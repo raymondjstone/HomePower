@@ -22,7 +22,7 @@ export default (U) => {
       }
       if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile
         const m = (this.data.meters || []).find((x) => x.meter_id === id);
-        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has no reading: HomePower goes without its readings until it answers again (see its card on the Batteries tab).</div>`);
+        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has no reading: HomePower goes without its readings until it answers again (see its card on the Meters tab).</div>`);
         continue;
       }
       if (kind === "tariffdrift") { out.push(`<div class="banner warn">Your cheap-rate hours no longer match the price history: check them in Settings.</div>`); continue; }

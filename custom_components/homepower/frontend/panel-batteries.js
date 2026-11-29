@@ -5,7 +5,7 @@ export default (U) => {
   // ---- batteries tab -----------------------------------------------------
   _batteries() {
     const head = `<div class="bar-actions"><h2>Batteries</h2><button class="btn pri" data-act="add-battery"><ha-icon icon="mdi:plus"></ha-icon>Add battery</button></div>`;
-    if (!this.data.devices.length) return head + `<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>No batteries yet</h3>HomePower controls your batteries through the integrations you already have in Home Assistant (Anker SOLIX, EcoFlow…).<br><br><button class="btn pri" data-act="add-battery">Add your first battery</button></div>` + this._metersSection();
+    if (!this.data.devices.length) return head + `<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>No batteries yet</h3>HomePower controls your batteries through the integrations you already have in Home Assistant (Anker SOLIX, EcoFlow…).<br><br><button class="btn pri" data-act="add-battery">Add your first battery</button></div>`;
     const cards = this.data.devices.map((d, i) => {
       const r = this._reading(d);
       return `<div class="card"><div class="bat">${this._ring(r.soc, 80)}<div class="info">
@@ -14,7 +14,7 @@ export default (U) => {
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center"><button class="btn sm" title="Move earlier" data-act="move-battery" data-dir="-1" data-id="${esc(d.device_id)}" ${i === 0 ? "disabled" : ""}><ha-icon icon="mdi:arrow-left" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="Move later" data-act="move-battery" data-dir="1" data-id="${esc(d.device_id)}" ${i === this.data.devices.length - 1 ? "disabled" : ""}><ha-icon icon="mdi:arrow-right" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="All settings and readings" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon>Details</button><button class="btn sm" data-act="edit-battery" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>Edit</button>
           <button class="btn sm" data-act="toggle-control" data-id="${esc(d.device_id)}" data-on="${d.control_enabled === false ? 1 : 0}">${d.control_enabled === false ? "Allow control" : "Stop control (monitor only)"}</button></div></div>`;
     }).join("");
-    return head + `<div class="grid g-cards">${cards}</div>` + this._metersSection();
+    return head + `<div class="grid g-cards">${cards}</div>`;
   },
 
   get _cat() { return this.data.catalogue || { profiles: [], drivers: {}, vendors: {} }; },

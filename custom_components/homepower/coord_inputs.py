@@ -154,8 +154,8 @@ class InputsMixin:
 
     def _grid_w(self, actuals: dict[str, Actual]) -> float | None:
         """House grid power (+ importing), from the first source in the user's order (Settings > Grid meter) that has a
-        reading. Sources: "sensor" = the sensor the user picked; "meter" = a smart meter added in HomePower (Batteries tab >
-        Smart meters) with a channel on the grid connection; "battery" = a battery on the local network whose meter
+        reading. Sources: "sensor" = the sensor the user picked; "meter" = a smart meter added in HomePower (the panel's
+        Meters tab) with a channel on the grid connection; "battery" = a battery on the local network whose meter
         measures the whole house (many only measure themselves: see _measures_house); "glow" = Hildebrand Glow found
         automatically (smart-meter data, which can run late); "cloud" = a cloud-reported figure (EcoFlow)."""
         s = self.settings

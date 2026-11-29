@@ -220,7 +220,7 @@ class HomePowerPanel extends HTMLElement {
     this._lastTabLoad = Date.now();
     this._tabError = null;
     try {
-      if (this.tab === "batteries") await this._loadFoundMeters(false);
+      if (this.tab === "meters") await this._loadFoundMeters(false);
       else if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
       else if (this.tab === "diagnostics") this._diag = await this._hass.callWS({ type: "homepower/diagnostics" });
@@ -238,7 +238,7 @@ class HomePowerPanel extends HTMLElement {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
-    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
+    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["meters", "mdi:meter-electric", "Meters"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>Loading HomePower…</h3></div>`;
@@ -247,6 +247,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "flow") body = this._flowView();
       else if (this.tab === "schedules") body = this._schedules();
       else if (this.tab === "batteries") body = this._batteries();
+      else if (this.tab === "meters") body = this._meters();
       else if (this.tab === "plan") body = this._planView();
       else if (this.tab === "insights") body = this._insightsView();
       else if (this.tab === "diagnostics") body = this._diagView();

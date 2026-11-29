@@ -19,7 +19,7 @@ export default (U) => {
         { k: "grid_export_entity", t: "entity", dom: ["sensor"], label: "Smart meter export sensor - optional", hint: "Subtracted from import. Power or energy counter." },
         { k: "grid_invert", t: "bool", label: "Sensor is positive when exporting" },
         { k: "grid_order", t: "order", label: "Where the grid reading comes from, most trusted first", hint: (this.live.grid_source ? `Using now: ${this.live.grid_source}. ` : "No grid reading right now. ") + "The first one with a reading is used. Untick one to never use it.",
-          items: [["sensor", "The sensor chosen above"], ["meter", "A smart meter added on the Batteries tab (Smart meters)"], ["battery", "A battery that measures the whole house (set per battery)"], ["glow", "Hildebrand Glow smart-meter sensor, found automatically"], ["cloud", "EcoFlow's cloud figure"]], added: [["meter", "sensor"]] }]],
+          items: [["sensor", "The sensor chosen above"], ["meter", "A smart meter added on the Meters tab"], ["battery", "A battery that measures the whole house (set per battery)"], ["glow", "Hildebrand Glow smart-meter sensor, found automatically"], ["cloud", "EcoFlow's cloud figure"]], added: [["meter", "sensor"]] }]],
       ["Limits", "mdi:shield-check", [
         num("import_limit_w", "House import limit (W)", "Caps total charging; with peak shaving on, batteries also discharge to stay under it."),
         { k: "peak_shaving", t: "bool", label: "Peak shaving: discharge to keep import under the limit" },

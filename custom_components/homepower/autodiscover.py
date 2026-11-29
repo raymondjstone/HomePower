@@ -4,7 +4,7 @@ Anker batteries announce nothing (no zeroconf or DHCP name to match), so Home As
 (the one behind "Add battery") is run in the background instead. A battery found that HomePower does not have yet is offered
 in Settings > Devices & services as discovered; one it has that has moved to another address gets its new address. The
 addresses HomePower already talks to are left out of the scan: an Anker battery accepts one Modbus client at a time.
-Anker Smart Meter Gen 2s the scan finds are offered on the panel (Batteries tab > Smart meters); one HomePower already reads
+Anker Smart Meter Gen 2s the scan finds are offered on the panel (Meters tab); one HomePower already reads
 that has moved to another address gets its new address.
 Switched off with Settings > "Find batteries automatically".
 """

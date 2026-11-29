@@ -1,4 +1,4 @@
-// The Smart meters section on the Batteries tab and its form: an Anker Smart Meter Gen 2 (address and what each clamp set
+// The Meters tab and its form: an Anker Smart Meter Gen 2 (address and what each clamp set
 // measures), a Shelly found in Home Assistant (its channels with their usual roles), and any other meter's sensors.
 // usage: node meter_form.mjs [payload.json]
 import fs from "fs";
@@ -38,7 +38,10 @@ const change = (id, v) => { const e = root.getElementById(id); e.value = v; e.di
 must("the backend sends the meter kinds", !!(payload.get.meter_catalogue && payload.get.meter_catalogue.kinds.anker_smart_meter_gen2 && payload.get.meter_catalogue.kinds.shelly));
 
 el.tab = "batteries"; el._render();
-must("the Batteries tab has a Smart meters section", /Smart meters/.test(root.textContent) && !!root.querySelector('[data-act="add-meter"]'));
+must("the Batteries tab has no meters (they have their own tab)", !/Smart meters/.test(root.textContent) && !root.querySelector('[data-act="add-meter"]'));
+must("there is a Meters tab", !!root.querySelector('[data-tab="meters"]'));
+el.tab = "meters"; el._render();
+must("the Meters tab has the smart meters", /Smart meters/.test(root.textContent) && !!root.querySelector('[data-act="add-meter"]') && !!root.querySelector('[data-act="find-meter"]'));
 
 // Anker Smart Meter Gen 2
 click('[data-act="add-meter"]'); await wait(50);
@@ -85,7 +88,7 @@ el._closeModal();
 
 // meters found by themselves: listed on the tab, one click opens the form filled in; "Look for meters" also scans the network
 el._closeModal();
-el.tab = "batteries"; await el._tabLoad(); await wait(20);
+el.tab = "meters"; await el._tabLoad(); await wait(20);
 must("found meters are listed", /Found/.test(root.textContent) && /Garage Anker meter/.test(root.textContent) && /Anker SOLIX integration/.test(root.textContent));
 click('[data-act="find-meter"]'); await wait(80);
 must("Look for meters scans the network too", sent.some((x) => x.type === "homepower/meter/found" && x.scan === true) && /10\.0\.0\.7/.test(root.textContent));
@@ -111,7 +114,7 @@ el._closeModal();
 // the section shows each meter's readings, and the solar from another inverter
 el.data.meters = [{ meter_id: "house", name: "House meter", kind: "anker_smart_meter_gen2", connection: { host: "x" }, channels: [{ key: "ct1", label: "Clamp set 1 (CT1)", role: "grid" }, { key: "ct2", label: "Clamp set 2 (CT2)", role: "solar" }] }];
 el.live = { ...el.live, solar_ext_w: 2300, solar_ext_source: "House meter", meters: { house: { online: true, grid_w: -700, solar_w: 2300, channels: { ct1: -700, ct2: -2300 }, info: { model: "A17X8", firmware: "1.2.3.4" } } } };
-el.tab = "batteries"; el._render();
+el.tab = "meters"; el._render();
 const txt = root.textContent;
 must("card: name, model, grid export and solar", /House meter/.test(txt) && /A17X8/.test(txt) && /export/.test(txt) && /Solar 2\.30? kW/.test(txt), txt.slice(txt.indexOf("Smart meters"), txt.indexOf("Smart meters") + 400));
 must("other solar now is shown", /Solar from another inverter now/.test(txt));
