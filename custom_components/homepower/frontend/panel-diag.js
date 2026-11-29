@@ -53,8 +53,12 @@ export default (U) => {
       count.set(label, (count.get(label) || 0) + 1);
     }
     const batteries = [...count].map(([label, n]) => `- ${label}${n > 1 ? ` x${n}` : ""}`).join("\n") || "- none added yet";
+    const kinds = ((this.data.meter_catalogue || {}).kinds) || {}, mcount = new Map();
+    for (const m of this.data.meters || []) { const l = (kinds[m.kind] || {}).label || m.kind; mcount.set(l, (mcount.get(l) || 0) + 1); }
+    const meters = [...mcount].map(([label, n]) => `- ${label}${n > 1 ? ` x${n}` : ""}`).join("\n");
     const body = `### What happened\n\n\n### What you expected\n\n\n### Steps to reproduce\n\n\n---\n`
-      + `- HomePower: ${v.homepower || "unknown"}\n- Home Assistant: ${v.home_assistant || (this._hass.config || {}).version || "unknown"}\n\n**Batteries**\n${batteries}\n`;
+      + `- HomePower: ${v.homepower || "unknown"}\n- Home Assistant: ${v.home_assistant || (this._hass.config || {}).version || "unknown"}\n\n**Batteries**\n${batteries}\n`
+      + (meters ? `\n**Smart meters**\n${meters}\n` : "");
     return `https://github.com/raymondjstone/HomePower/issues/new?body=${encodeURIComponent(body)}`;
   },
 

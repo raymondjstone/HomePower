@@ -82,12 +82,12 @@ const early = await page.evaluate(() => { const r = window.__panel.shadowRoot; r
 must("while the parts are still arriving the panel shows 'Loading' and the sidebar button, not a blank page", /Loading HomePower/.test(early.text) && early.menu, JSON.stringify(early));
 await page.waitForFunction(() => window.__panel._loaded === true, null, { timeout: 15000 });
 
-const parts = ["homepower-panel.js", "panel-util.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings"].map((f) => `panel-${f}.js`)];
+const parts = ["homepower-panel.js", "panel-util.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"].map((f) => `panel-${f}.js`)];
 const fetched = new Set(requests.map((r) => r.path.slice(1)));
 must("every part of the panel was fetched by the browser", parts.every((p) => fetched.has(p)), parts.filter((p) => !fetched.has(p)).join(", "));
 must("every part was fetched with the version tag", requests.filter((r) => /^\/(panel-.*|homepower-panel)\.js$/.test(r.path)).every((r) => r.query === "?v=1.2.3-browser"), JSON.stringify(requests.filter((r) => r.query !== "?v=1.2.3-browser")));
 
-const tabs = ["overview", "plan", "schedules", "batteries", "insights", "diagnostics", "settings"];
+const tabs = ["overview", "flow", "plan", "schedules", "batteries", "meters", "insights", "diagnostics", "settings"];
 for (const tab of tabs) {
   await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._render(); }, tab);
   await page.waitForTimeout(150);
@@ -107,6 +107,23 @@ for (const tab of tabs) {
 }
 
 // real clicks through the browser's own event system
+// the Overview's power chart with an hour of readings: a battery, and the grid (dashed) with 20 minutes of no reading
+await page.evaluate(() => {
+  const p = window.__panel, now = Date.now(), id = p.data.devices[0].device_id;
+  p._hist = { [id]: Array.from({ length: 720 }, (_, i) => ({ t: now - 3600e3 + i * 5000, p: 1500 * Math.sin(i / 90) })),
+              __grid: Array.from({ length: 720 }, (_, i) => ({ t: now - 3600e3 + i * 5000, p: i > 300 && i < 540 ? null : 900 - 1800 * Math.cos(i / 60) })) };
+  p._flowMinV = 60; p._flowBack = { key: "x", at: Date.now(), data: {} }; p.tab = "overview"; p._lastHtml = null; p._render();
+});
+const chart = page.locator(".card", { has: page.locator("h2", { hasText: "Power, last" }) }).first();
+await chart.screenshot({ path: path.join(SHOTS, "overview-power-chart.png") });
+const chartInfo = await page.evaluate(() => {
+  const card = [...window.__panel.shadowRoot.querySelectorAll(".card")].find((c) => /Power, last/.test(c.textContent));
+  const paths = [...card.querySelectorAll("svg path")].map((e) => ({ dash: e.getAttribute("stroke-dasharray"), moves: (e.getAttribute("d").match(/M/g) || []).length }));
+  return { paths, legend: [...card.querySelectorAll(".legend .lg")].map((b) => b.textContent.trim()) };
+});
+must("power chart: a battery line and a dashed grid line broken at its gap, both in the legend",
+  chartInfo.paths.length === 2 && chartInfo.paths.some((x) => x.dash && x.moves === 2) && chartInfo.paths.some((x) => !x.dash && x.moves === 1)
+  && chartInfo.legend.includes("Grid"), JSON.stringify(chartInfo));
 await page.evaluate(() => { window.__panel.tab = "overview"; window.__panel._render(); });
 await page.locator('[data-act="safe"]').first().click();
 await page.waitForTimeout(100);

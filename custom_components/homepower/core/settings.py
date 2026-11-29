@@ -1,5 +1,6 @@
 """All user settings in one place: parsing, defaults and validation (HA-free)."""
 from __future__ import annotations
+from typing import Any
 
 import json
 from dataclasses import dataclass, field
@@ -8,10 +9,10 @@ from datetime import time
 from .engine import Settings as EngineSettings
 
 # key -> default. Everything the panel / Configure flow can change lives under these keys.
-DEFAULTS: dict = {
+DEFAULTS: dict[str, Any] = {
     "import_limit_w": 7000, "cooldown_s": 120, "total_charge_limit_w": 0, "total_discharge_limit_w": 0,
     "export_limit_w": 0, "peak_shaving": False,
-    "grid_import_entity": "", "grid_export_entity": "", "grid_invert": False, "grid_order": "sensor,battery,glow,cloud", "zero_import_device": "",
+    "grid_import_entity": "", "grid_export_entity": "", "grid_invert": False, "grid_order": "sensor,meter,battery,glow,cloud", "zero_import_device": "",
     "rates_entity": "", "rates_unit": "auto", "price_peak": None, "price_offpeak": None, "export_price": None,
     "offpeak_start": "", "offpeak_end": "", "offpeak_auto": True, "currency": "£",
     "forecast_entity": "", "forecast_share": 0.5, "forecast_use_pct": 100,
@@ -20,13 +21,13 @@ DEFAULTS: dict = {
     "ecoflow_live": False, "dry_run": False, "erase_on_remove": False, "solar_room": True, "base_load_w": 0, "notify_full": False, "offpeak_extra": "", "save_for_peak": False, "hold_for_dearer": False,
     "weather_boost": False, "weather_entity": "", "temp_sensor_entity": "", "forecast_temp_entity": "", "weather_online": False,
     "compare_tariffs": "", "weekly_digest": False, "export_rates_entity": "", "export_discharge": False, "export_keep_pct": 0, "wear_cost": None, "event_entity": "", "event_charge_pct": 0, "forecast_reserve_kwh": 0, "forecast_reserve_pct": 50, "divert_cheap": False, "x1_grid_limits": False, "daily_summary_time": "", "divert_entity": "", "divert_export_w": 500, "divert_min_soc": 95, "notify_low_pct": 0, "notify_cheap_soon": False, "cheap_soon_below_pct": 60,
-    "offline_after_min": 5,
+    "offline_after_min": 5, "auto_discover": True,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
             "offline_after_min", "forecast_use_pct")
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost")
-BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge")
+BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity")
@@ -46,23 +47,43 @@ def _t(v: str) -> time | None:
         raise SettingsError(f"'{v}' is not a time (HH:MM)") from e
 
 
-GRID_SOURCES = ("sensor", "battery", "glow", "cloud")
+GRID_SOURCES = ("sensor", "meter", "battery", "glow", "cloud")
 
 
-def parse_grid_order(v) -> list[str]:
-    """'battery, sensor' -> ['battery', 'sensor']: which grid readings to use, most trusted first. Left-out ones are never used."""
-    out: list[str] = []
+def _grid_parts(v: Any) -> tuple[list[str], set[str]]:
+    on: list[str] = []
+    off: set[str] = set()
     for part in str(v or "").replace(";", ",").split(","):
         part = part.strip().lower()
         if not part:
             continue
-        if part not in GRID_SOURCES:
-            raise SettingsError(f"'{part}' is not a grid reading source ({', '.join(GRID_SOURCES)})")
-        if part not in out:
-            out.append(part)
-    if not out:
+        name = part.lstrip("-")
+        if name not in GRID_SOURCES:
+            raise SettingsError(f"'{name}' is not a grid reading source ({', '.join(GRID_SOURCES)})")
+        if part.startswith("-"):
+            off.add(name)
+        elif name not in on:
+            on.append(name)
+    return on, off - set(on)
+
+
+def parse_grid_order(v: Any) -> list[str]:
+    """'battery, sensor' -> ['battery', 'sensor']: which grid readings to use, most trusted first. Left-out ones are never used,
+    except a source added after the order was saved: "meter" (a smart meter added in HomePower) goes in after "sensor" unless
+    it was switched off ("-meter"), as the panel saves an unticked source."""
+    on, off = _grid_parts(v)
+    if not on:
         raise SettingsError("choose at least one source for the grid reading")
-    return out
+    if "meter" not in on and "meter" not in off:
+        on.insert(on.index("sensor") + 1 if "sensor" in on else 0, "meter")
+    return on
+
+
+def grid_order_text(v: Any) -> str:
+    """The order as saved: the sources in use, then the ones switched off ("-name")."""
+    on, off = _grid_parts(v)
+    parse_grid_order(v)
+    return ",".join(on + [f"-{x}" for x in GRID_SOURCES if x in off])
 
 
 def parse_windows(v: str) -> list[tuple[time, time]]:
@@ -82,9 +103,9 @@ def parse_windows(v: str) -> list[tuple[time, time]]:
     return out
 
 
-def clean(raw: dict) -> dict:
+def clean(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate/normalise user-supplied settings; unknown keys are dropped. Partial updates allowed."""
-    out: dict = {}
+    out: dict[str, Any] = {}
     for k, v in raw.items():
         if k not in DEFAULTS:
             continue
@@ -117,7 +138,7 @@ def clean(raw: dict) -> dict:
         if k in out:
             _t(out[k])
     if "grid_order" in out:
-        out["grid_order"] = ",".join(parse_grid_order(out["grid_order"]))
+        out["grid_order"] = grid_order_text(out["grid_order"])
     if "offpeak_extra" in out:
         parse_windows(out["offpeak_extra"])
     if "offline_after_min" in out and not 1 <= out["offline_after_min"] <= 1440:
@@ -144,7 +165,7 @@ def clean(raw: dict) -> dict:
     return out
 
 
-def clean_rules(v) -> list[dict]:
+def clean_rules(v: Any) -> list[dict[str, Any]]:
     if isinstance(v, str):
         v = json.loads(v) if v.strip() else []
     rules = []
@@ -160,7 +181,7 @@ def clean_rules(v) -> list[dict]:
     return rules
 
 
-def _bool(v) -> bool:
+def _bool(v: Any) -> bool:
     """A switch setting. bool("false") is True, so text from a restored or hand-edited file is read as words."""
     if isinstance(v, str):
         t = v.strip().lower()
@@ -172,7 +193,7 @@ def _bool(v) -> bool:
     return bool(v)
 
 
-def _finite(v) -> float:
+def _finite(v: Any) -> float:
     """float(v), but NaN and infinity are refused (they would flow into prices, savings and comparisons)."""
     f = float(v)
     if f != f or f in (float("inf"), float("-inf")):
@@ -187,7 +208,7 @@ class AppSettings:
     grid_entity: str = ""
     grid_export_entity: str = ""
     grid_invert: bool = False
-    grid_order: list = field(default_factory=lambda: list(GRID_SOURCES))   # grid reading sources, most trusted first
+    grid_order: list[Any] = field(default_factory=lambda: list(GRID_SOURCES))   # grid reading sources, most trusted first
     rates_entity: str = ""
     rates_unit: str = "auto"   # auto | pence | main
     price_peak: float | None = None
@@ -207,7 +228,7 @@ class AppSettings:
     storm_entity: str = ""
     away_entity: str = ""
     notify_service: str = ""
-    load_rules: list[dict] = field(default_factory=list)
+    load_rules: list[dict[str, Any]] = field(default_factory=list)
     ecoflow_live: bool = False
     x1_grid_limits: bool = False   # mirror the import/export limits into an Anker X1's own registers
     divert_cheap: bool = False     # also run the surplus load during cheap-rate hours
@@ -218,7 +239,7 @@ class AppSettings:
     dry_run: bool = False          # work everything out and log it, but send no commands
     solar_room: bool = True        # cap overnight charging of batteries with panels to leave room for the solar forecast
     base_load_w: int = 0           # the house's steady use, assumed taken from the batteries outside cheap hours
-    offpeak_extra: list = field(default_factory=list)   # further cheap windows [(start, end)]
+    offpeak_extra: list[Any] = field(default_factory=list)   # further cheap windows [(start, end)]
     daily_summary_time: time | None = None
     divert_entity: str = ""
     divert_export_w: int = 500
@@ -235,12 +256,12 @@ class AppSettings:
     offline_after_min: int = 5        # a battery whose reads keep failing is shown offline after this long (stale readings before)
 
 
-def _int_or(v, default: int) -> int:
+def _int_or(v: Any, default: int) -> int:
     """The saved number, with 0 kept as 0 (only a missing value falls back to the default)."""
     return default if v in (None, "") else int(v)
 
 
-def build(cfg: dict) -> AppSettings:
+def build(cfg: dict[str, Any]) -> AppSettings:
     c = {**DEFAULTS, **{k: v for k, v in cfg.items() if k in DEFAULTS}}
     eng = EngineSettings(
         charge_cap_w=c["total_charge_limit_w"] or None, discharge_cap_w=c["total_discharge_limit_w"] or None,

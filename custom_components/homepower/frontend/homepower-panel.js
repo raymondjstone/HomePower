@@ -2,7 +2,12 @@
    The panel is split over several files (panel-*.js). Each adds its methods to the class below; they are loaded with
    this file's own ?v= tag so a new version is never mixed with cached old parts. */
 const V = new URL(import.meta.url).search;
-const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings"];
+// Which panel files this page runs (the ?v= tag Home Assistant loaded it with). After an update and a restart of Home
+// Assistant, an open page keeps running these older files (a custom element cannot be redefined): the server tells the
+// page its tag, and a page whose tag differs reloads itself (see _checkVersion).
+const MY_TAG = new URLSearchParams(V).get("v") || "";
+const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
+const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS;
@@ -98,6 +103,7 @@ class HomePowerPanel extends HTMLElement {
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
+    this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
     this._parts = true;
     this._render();                                  // the page with 'Loading' until the data arrives, never a blank one
     await this._reload(first);
@@ -106,11 +112,28 @@ class HomePowerPanel extends HTMLElement {
   }
 
   _subscribe() {
-    if (this._unsub) this._unsub.then?.((u) => u(), () => {});
-    const p = this._hass.connection.subscribeMessage((ev) => { this.live = ev; if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
+    // the old subscription (if any) is dropped first; it may already be dead (Home Assistant restarted), so failing is fine
+    if (this._unsub) this._unsub.then?.((u) => { try { Promise.resolve(u()).catch(() => {}); } catch (e) { /* already gone */ } }, () => {});
+    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
     this._unsub = p;
     Promise.resolve(p).catch(() => { if (this._unsub === p) this._unsub = null; });   // refused (still starting): subscribe again later
   }
+
+  // The server has newer panel files than this page runs (HomePower was updated and Home Assistant restarted): reload the
+  // page, which fetches them, so a forced refresh is never needed. Not in the middle of a form (it waits until the form is
+  // closed, with a banner meanwhile), and only once for each version: if the browser still hands back the old files, the
+  // banner asks for a reload instead of reloading over and over.
+  _checkVersion(serverTag) {
+    if (!serverTag || !MY_TAG || serverTag === MY_TAG) { this._staleTag = null; return; }
+    this._staleTag = serverTag;
+    let tried = null;
+    try { tried = sessionStorage.getItem("homepower.reloadedFor"); } catch (e) { /* storage unavailable */ }
+    if (this._modal || tried === serverTag) return;       // shown as a banner (_render); a form open: tried again when it closes
+    try { sessionStorage.setItem("homepower.reloadedFor", serverTag); } catch (e) { /* storage unavailable */ }
+    this._reloadPage();
+  }
+
+  _reloadPage() { location.reload(); }
 
   _subscribeIfNeeded() {
     if (!this._unsub) this._subscribe();
@@ -119,7 +142,9 @@ class HomePowerPanel extends HTMLElement {
   async _reload(pending) {
     try {
       this.data = await (pending || this._hass.callWS({ type: "homepower/get" }));
+      this._checkVersion((this.data.versions || {}).asset_tag);
       this.live = this.data.live || this.live;
+      if (this.data.live) this._liveAt = Date.now();
       this._loaded = true;
       this._loadError = null;                       // a later success clears an earlier failure
     } catch (e) {
@@ -187,13 +212,16 @@ class HomePowerPanel extends HTMLElement {
     const now = Date.now();
     if (now - this._lastSample < 5000 || !this._loaded) return;
     this._lastSample = now;
+    // No live update for a minute (Home Assistant restarting, the connection lost, the computer asleep): what the page last
+    // heard is no reading of now. Recorded as none, the charts show a gap, not the old figures drawn flat across it.
+    const fresh = now - (this._liveAt || 0) < LIVE_FRESH_MS;
     for (const d of this.data.devices) {
       const r = this._reading(d);
       const h = (this._hist[d.device_id] ||= []);
-      h.push({ t: now, p: r.stale ? null : r.power });     // a held (stale) reading is not a new sample
+      h.push({ t: now, p: r.stale || !fresh ? null : r.power });     // a held (stale) reading is not a new sample
       while (h.length && h[0].t < now - 24 * 3600e3) h.shift();
     }
-    const g = this._gridW();
+    const g = fresh ? this._gridW() : null;
     (this._hist.__grid ||= []).push({ t: now, p: g });
     while (this._hist.__grid.length && this._hist.__grid[0].t < now - 24 * 3600e3) this._hist.__grid.shift();
   }
@@ -206,11 +234,20 @@ class HomePowerPanel extends HTMLElement {
       }
       return;
     }
-    if (this._modal) return;
     const now = Date.now();
+    // No live update for a minute although the page is loaded: the subscription is dead. After a restart Home Assistant
+    // subscribes an open page again by itself, but if that comes before HomePower has started it is refused, and nothing
+    // would try again: the page would sit on old figures (and never hear that there is a newer version). Try again, every
+    // 30 s until updates come.
+    if (now - (this._liveAt || 0) > LIVE_FRESH_MS && now - (this._resubAt || 0) > 30000) {
+      this._resubAt = now;
+      this._subscribe();
+    }
+    if (this._modal) return;
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
-    if (this.tab === "overview") this._render();
+    // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
+    if (["overview", "flow", "batteries", "meters"].includes(this.tab)) this._render();
     else if (["plan", "insights", "diagnostics"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
 
@@ -219,7 +256,8 @@ class HomePowerPanel extends HTMLElement {
     this._lastTabLoad = Date.now();
     this._tabError = null;
     try {
-      if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
+      if (this.tab === "meters") await this._loadFoundMeters(false);
+      else if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
       else if (this.tab === "diagnostics") this._diag = await this._hass.callWS({ type: "homepower/diagnostics" });
       else if (this.tab === "insights") {
@@ -236,14 +274,16 @@ class HomePowerPanel extends HTMLElement {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
-    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
+    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["meters", "mdi:meter-electric", "Meters"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>Loading HomePower…</h3></div>`;
       else if (this._loadError) body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>Couldn't load HomePower</h3>${esc(this._loadError)}</div>`;
       else if (this.tab === "overview") body = this._overview();
+      else if (this.tab === "flow") body = this._flowView();
       else if (this.tab === "schedules") body = this._schedules();
       else if (this.tab === "batteries") body = this._batteries();
+      else if (this.tab === "meters") body = this._meters();
       else if (this.tab === "plan") body = this._planView();
       else if (this.tab === "insights") body = this._insightsView();
       else if (this.tab === "diagnostics") body = this._diagView();
@@ -264,17 +304,26 @@ ${esc(where)}</pre></div>`;
       <button class="btn sm" data-act="pause" title="Stop HomePower sending any commands">${paused ? "Resume control" : "Pause control"}</button>
       <button class="btn sm ${this.data.safe ? "pri" : ""}" data-act="safe" title="Hand every battery back to its own control and send nothing until you switch this off (stronger than Pause, which leaves them as they are)">${this.data.safe ? "Leave safe mode" : "Safe mode"}</button></header>
       ${!paused && (this.data.settings || {}).dry_run ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500">Test run: HomePower works out its plan but sends no commands. Turn it off in Settings.</div>` : ""}
+      ${this._staleTag ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">HomePower has been updated: this page is still running the previous version. <button class="btn sm" data-act="reload-page">Reload now</button></div>` : ""}
       ${paused ? `<div style="background:#b45309;color:#fff;padding:10px 20px;font-weight:500">HomePower is paused: it is only reading your batteries and will not send any commands. Batteries keep whatever they were last told to do.</div>` : ""}
       <nav>${tabs.map(([k, i, l]) => `<button class="${this.tab === k ? "on" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon>${l}</button>`).join("")}</nav>
       <main>${body}</main>`;
-    if (html === this._lastHtml) return;
+    if (html === this._lastHtml) { if (this.tab === "flow") this._flowPatch(); return; }   // Flow: the figures change in place
     this._lastHtml = html;
     // A header button (Pause, Backup, Away, Safe) redraws the page: keep what was typed into Settings and not yet saved.
     const typed = this._keepForm && this.tab === "settings" ? [...app.querySelectorAll('[id^="st-"]')].filter((e) => "value" in e || "checked" in e).map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]) : null;
+    // Keyboard focus survives a redraw (readings arrive every few seconds): the same control, found by what it does, is focused again.
+    const had = this.shadowRoot.activeElement, focusKey = had && app.contains(had) ? ["id", "data-act", "data-id", "data-tab", "data-k", "data-dir", "data-flag", "data-i"]
+      .map((k) => [k, had.getAttribute(k)]).filter(([, v]) => v != null) : null;
     app.innerHTML = html;
+    if (focusKey && focusKey.length) {
+      const again = [...app.querySelectorAll("button,a,input,select,textarea,[tabindex]")].find((e) => focusKey.every(([k, v]) => e.getAttribute(k) === v));
+      if (again) again.focus({ preventScroll: true });
+    }
     if (typed) { const now = [...app.querySelectorAll('[id^="st-"]')]; for (const [id, v] of typed) { const e = now.find((x) => x.id === id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } } }
     const mb = app.querySelector("ha-menu-button");
     if (mb) { mb.hass = this._hass; mb.narrow = this._narrow; }
+    if (this.tab === "flow") this._flowPatch();
   }
 
   _color(i) { return SERIES[i % SERIES.length]; }
@@ -296,7 +345,7 @@ ${esc(where)}</pre></div>`;
 
   _openModal(html) { this._modal = true; this.shadowRoot.getElementById("modal").innerHTML = html; }
 
-  _closeModal() { this._modal = null; this.shadowRoot.getElementById("modal").innerHTML = ""; this._render(); }
+  _closeModal() { this._modal = null; this.shadowRoot.getElementById("modal").innerHTML = ""; this._render(); if (this._staleTag) this._checkVersion(this._staleTag); }
 
   _err(m) { const e = this.shadowRoot.getElementById("m-err"); if (e) e.textContent = m; }
 
@@ -322,6 +371,14 @@ ${esc(where)}</pre></div>`;
     catch (e) { (errTarget || ((m) => this._err(m)))(e.message || String(e)); return false; }
   }
 
+  // A figure that opens a popup (role="button" on a card, not a real button) opens with Enter or Space too; Escape closes the
+  // history popup (only that one: the others may hold unsaved edits).
+  _key(e) {
+    if (e.key === "Escape" && this._modal && this.shadowRoot.querySelector(".modal.hist")) { e.preventDefault(); this._closeModal(); return; }
+    const t = e.target;
+    if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button" && t.dataset.act) { e.preventDefault(); t.click(); }
+  }
+
   async _click(e) {
     const bg = e.target.closest("[data-close-bg]");
     if (bg && e.target === bg) return this._closeModal();
@@ -330,8 +387,10 @@ ${esc(where)}</pre></div>`;
     if (t.dataset.tab) { this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }
     const { act, id } = t.dataset;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
+    if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
     switch (act) {
       case "close": return this._closeModal();
+      case "reload-page": return this._reloadPage();
       case "override": return this._overrideModal(id);
       case "clear-override":
         await this._call({ type: "homepower/override/clear", device_ids: [id] }, (m) => alert(m));
@@ -575,6 +634,9 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "legend": return this._toggleSeries(t.dataset.chart, t.dataset.key);
+      case "hist": return this._histModal(t.dataset.k);
+      case "hist-range": return this._histRange(parseInt(t.dataset.h, 10));
+      case "hist-legend": return this._histToggle(t.dataset.key);
       case "flowdur":
         this._flowMinV = parseInt(t.dataset.m, 10);
         try { localStorage.setItem("homepower.flowMin", String(this._flowMinV)); } catch (e) { /* optional */ }
@@ -604,6 +666,7 @@ ${esc(where)}</pre></div>`;
       return;
     }
     if (t.name === "s-mode" || t.id === "s-allday" || t.id === "s-source") this._syncSchedForm();     // the source changes the help and which batteries can do it
+    if (this._meterChange(t)) return;
     if (t.id === "b-kind") this._renderProfile(t.value, {}, false);
     if (t.id === "b-devsel" && t.value) this._autofill(t.value);
     if (t.id === "b-control" && t.checked && !confirm("Allow HomePower to send charge/discharge commands to this battery?")) t.checked = false;

@@ -13,6 +13,18 @@ export default (U) => {
       health: "its round-trip efficiency has dropped (see Insights)", trend: "its temperature or voltage is drifting (see Insights)" };
     for (const a of this.live.alerts || []) {
       const [kind, id, ...rest] = a.split(":");                      // alerts are "kind:device_id[:detail]", or a bare kind
+      if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
+        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : "the grid reading in use";
+        const [k1, k2] = a.slice("griddisagree:".length).split("|");
+        out.push(k2 ? `<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} give different readings for your house's grid: one of them does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for the one that does not (Batteries > Edit > Limits).</div>`
+          : `<div class="banner warn">${esc(label(k1))} disagrees with your other readings of the house's grid: it probably does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for it (Batteries > Edit > Limits).</div>`);
+        continue;
+      }
+      if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile
+        const m = (this.data.meters || []).find((x) => x.meter_id === id);
+        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has no reading: HomePower goes without its readings until it answers again (see its card on the Meters tab).</div>`);
+        continue;
+      }
       if (kind === "tariffdrift") { out.push(`<div class="banner warn">Your cheap-rate hours no longer match the price history: check them in Settings.</div>`); continue; }
       const what = kind === "alarm" ? `reports: ${rest.join(":")}` : TEXT[kind] || kind;   // an alarm key carries the battery's own alarm text
       out.push(`<div class="banner warn">${id ? esc(nameOf(id)) + ": " : ""}${esc(what)}</div>`);

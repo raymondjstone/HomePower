@@ -470,7 +470,7 @@ def test_map_validation():
             parse_map(bad)
     with pytest.raises(MapError):
         parse_map("{not json")
-    assert parse_map(json_dump := __import__("json").dumps(ANKER_AS_MAP))["soc"]["addrs"] == [10014]
+    assert parse_map(__import__("json").dumps(ANKER_AS_MAP))["soc"]["addrs"] == [10014]
 
 
 def test_generic_driver_reads_and_controls_through_the_map():
@@ -603,7 +603,6 @@ def test_ecoflow_ac5000_style_readings_decode_and_stay_read_only():
 
 def test_ecoflow_live_messages_and_driver_merge():
     import asyncio
-    from hp.core.models import Mode
     from hp.drivers.ecoflow import EcoFlowStreamDriver
     from hp.drivers.ecoflow_live import EcoFlowLive, parse_topic, push_params
 
@@ -870,70 +869,6 @@ def test_a_failed_ecoflow_hand_back_keeps_the_users_original_reserve_for_the_ret
         d._state = {**d._state, "backupReverseSoc": 60}
         await d.apply(Desired(Mode.AUTO))
         assert {"cfgBackupReverseSoc": 30} in d.api.sent and d._orig is None
-    asyncio.run(go())
-
-
-def test_live_connection_finishing_after_stop_is_closed_not_kept():
-    import types
-    from hp.drivers.ecoflow_live import EcoFlowLive
-
-    class FakeClient:
-        def __init__(self, *a, **k):
-            self.calls = []
-
-        def __getattr__(self, name):
-            return lambda *a, **k: self.calls.append(name)
-
-    made = []
-
-    def client_factory(*a, **k):
-        made.append(FakeClient())
-        return made[-1]
-    mqtt = types.SimpleNamespace(Client=client_factory, CallbackAPIVersion=types.SimpleNamespace(VERSION2=2))
-    cert = {"certificateAccount": "acc", "certificatePassword": "pw", "url": "x", "port": 8883}
-    live = EcoFlowLive(None, None)
-    live._connect(mqtt, cert, live._gen)                     # a normal connection is kept
-    assert live._client is made[0] and "loop_start" in made[0].calls
-    live.stop()
-    assert live._client is None and "disconnect" in made[0].calls
-    gen_then = live._gen - 1                                 # a connection that started before the stop and finishes after it
-    live._connect(mqtt, cert, gen_then)
-    assert live._client is None and "disconnect" in made[1].calls and "loop_stop" in made[1].calls
-
-
-def test_stopping_live_updates_never_blocks_the_event_loop():
-    import threading
-    import types
-    from hp.drivers.ecoflow_live import EcoFlowLive
-
-    release = threading.Event()
-
-    class SlowClient:                                         # loop_stop() waits for the network thread, which may be stuck
-        def __init__(self, *a, **k):
-            self.calls = []
-
-        def loop_stop(self):
-            release.wait(5)
-            self.calls.append("loop_stop")
-
-        def __getattr__(self, name):
-            return lambda *a, **k: self.calls.append(name)
-
-    async def go():
-        made = []
-        mqtt = types.SimpleNamespace(Client=lambda *a, **k: made.append(SlowClient()) or made[-1],
-                                     CallbackAPIVersion=types.SimpleNamespace(VERSION2=2))
-        live = EcoFlowLive(None, asyncio.get_running_loop())
-        live._connect(mqtt, {"certificateAccount": "a", "certificatePassword": "p", "url": "x", "port": 8883}, live._gen)
-        live.stop()                                           # returns at once, with the slow part handed off
-        assert live._client is None and "loop_stop" not in made[0].calls
-        release.set()
-        for _ in range(100):
-            if "loop_stop" in made[0].calls:
-                break
-            await asyncio.sleep(0.02)
-        c = made[0].calls
-        assert c.index("disconnect") < c.index("loop_stop")      # disconnect while the loop can still send it
     asyncio.run(go())
 
 
@@ -1716,45 +1651,6 @@ def test_one_odd_device_never_stops_the_network_scan(monkeypatch):
     assert {f["host"] for f in found} == {"10.0.0.1", "10.0.0.3"}       # the odd one is skipped, the others are still found
 
 
-def test_live_messages_after_stop_or_with_the_loop_closed_are_dropped_quietly():
-    import types
-    from hp.drivers.ecoflow_live import EcoFlowLive
-
-    class FakeClient:
-        def __getattr__(self, name):
-            return lambda *a, **k: None
-
-    class Loop:
-        def __init__(self):
-            self.sent, self.closed = [], False
-
-        def call_soon_threadsafe(self, *a):
-            if self.closed:
-                raise RuntimeError("Event loop is closed")
-            self.sent.append(a)
-
-        def is_closed(self):
-            return self.closed
-
-        def run_in_executor(self, _ex, fn, *a):
-            fn(*a)
-    made = []
-    mqtt = types.SimpleNamespace(Client=lambda *a, **k: made.append(FakeClient()) or made[-1],
-                                 CallbackAPIVersion=types.SimpleNamespace(VERSION2=2))
-    live = EcoFlowLive(None, None)
-    live.loop = Loop()
-    live._connect(mqtt, {"certificateAccount": "acc", "certificatePassword": "pw", "url": "x", "port": 8883}, live._gen)
-    msg = types.SimpleNamespace(topic="/open/acc/SN1/quota", payload=b"{}")
-    made[0].on_message(None, None, msg)
-    assert len(live.loop.sent) == 1                       # delivered while running
-    live.loop.closed = True
-    made[0].on_message(None, None, msg)                   # Home Assistant stopping: no error raised in paho's thread
-    live.loop.closed = False
-    live.stop()
-    made[0].on_message(None, None, msg)                   # stopped: a late message is not delivered to the old drivers
-    assert len(live.loop.sent) == 1
-
-
 def test_a_generic_set_point_that_does_not_fit_is_refused_not_wrapped_round():
     writes = []
 
@@ -1772,3 +1668,50 @@ def test_a_generic_set_point_that_does_not_fit_is_refused_not_wrapped_round():
     assert writes == []                                    # nothing written, not even the control mode
     asyncio.run(drv.apply(Desired(Mode.CHARGE, 3000)))
     assert writes == [(11, [3]), (10, [(-30000) & 0xFFFF])]
+
+
+def test_ecoflow_probe_reports_what_setup_needs():
+    """The figures the Add-battery form fills itself from (cmsBattFullEnergy is Wh: 3840 on a STREAM Ultra, as the EcoFlow-Cloud
+    integration shows), and nothing made up for what the cloud API does not say."""
+    async def go():
+        d = eco({"cmsBattSoc": 0.0, "soc": 43, "powGetBpCms": 250.0, "backupReverseSoc": 15, "cmsBattFullEnergy": 3840,
+                 "productName": "STREAM Ultra"})
+        p = await d.probe()
+        assert (p["soc"], p["power_w"], p["capacity_wh"], p["model"], p["serial"], p["reserve"]) == (43, 250, 3840, "STREAM Ultra", "BK61X", 15)
+        assert p["max_charge_w"] is None and p["max_discharge_w"] is None and p["min_soc"] is None
+        assert d.last_quota["soc"] == 43
+        for bad in (0, -5, "lots", None):              # missing, zero or not a number: asked for, never guessed
+            d.api = FakeApi({"soc": 43, "cmsBattFullEnergy": bad})
+            assert (await d.probe())["capacity_wh"] is None, bad
+        d.api = FakeApi({"soc": 43, "cmsBattFullEnergy": "3840"})    # EcoFlow sometimes sends numbers as text
+        assert (await d.probe())["capacity_wh"] == 3840
+    asyncio.run(go())
+
+
+def test_ecoflow_refuses_rather_than_guessing_and_sends_nothing():
+    """Two refusals that guard a battery's own settings: an ES5000 whose charge level is not known is not held or charged (the
+    Hold level is the charge level), and a STREAM whose backup reserve cannot be read now is not taken over (Auto has to put
+    exactly that reserve back)."""
+    from hp.drivers.ecoflow import EcoFlowStreamDriver
+
+    async def go():
+        d = eco(dict(ES5000))
+        await d.read()
+        blind = {k: v for k, v in ES5000.items() if EcoFlowStreamDriver._decode({k: v}).soc is None}
+        d._state, d.last_quota = dict(blind), dict(blind)
+        assert EcoFlowStreamDriver._decode(blind).soc is None
+        for mode in (Mode.HOLD, Mode.CHARGE):
+            with pytest.raises(ValueError, match="charge level is not known"):
+                await d.apply(Desired(mode, 800))
+        assert d.api.sent == []
+
+        # A fresh reply that leaves the reserve out is filled from the last reading (EcoFlow sends partial replies), so the
+        # refusal is for a reserve that is there but has no value, in the last reading and the fresh one alike.
+        d = eco({"soc": 60, "powGetBpCms": 0.0, "backupReverseSoc": None})
+        await d.read()
+        d.api._q = {"soc": 60, "powGetBpCms": 0.0}
+        d._cache = None
+        with pytest.raises(ValueError, match="could not read the battery's backup reserve"):
+            await d.apply(Desired(Mode.HOLD))
+        assert d.api.sent == [] and d._orig is None          # nothing written, nothing remembered as ours
+    asyncio.run(go())

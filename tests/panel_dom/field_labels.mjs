@@ -42,12 +42,12 @@ const sane = (root, where) => {
 };
 
 const found = [];
-for (const tab of ["overview", "plan", "schedules", "batteries", "insights", "diagnostics", "settings"]) {
+for (const tab of ["overview", "plan", "schedules", "batteries", "meters", "insights", "diagnostics", "settings"]) {
   el.tab = tab; el._lastHtml = null; await el._tabLoad(); el._render(); await tick();
   found.push(...unnamed(el.shadowRoot, tab), ...sane(el.shadowRoot, tab));
 }
 const id = payload.get.devices[0].device_id;
-const forms = [["add-battery", {}], ["edit-battery", { id }], ["add-schedule", { tpl: "cheap" }], ["add-goal", {}], ["add-scene", {}], ["override", { id }]];
+const forms = [["add-battery", {}], ["edit-battery", { id }], ["add-schedule", { tpl: "cheap" }], ["add-goal", {}], ["add-scene", {}], ["override", { id }], ["add-meter", {}]];
 for (const [act, data] of forms) {
   const b = document.createElement("button"); b.dataset.act = act; Object.assign(b.dataset, data);
   try { await el._click({ target: b }); } catch (e) { found.push(`${act}: could not open (${e.message})`); continue; }

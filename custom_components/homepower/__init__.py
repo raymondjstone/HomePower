@@ -1,5 +1,7 @@
 """HomePower: central battery scheduling for Anker SOLIX and EcoFlow STREAM systems."""
 from __future__ import annotations
+from datetime import datetime
+from typing import Any
 
 import logging
 import json
@@ -8,15 +10,17 @@ from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
-from homeassistant.core import HomeAssistant, callback
+from homeassistant.core import Event, HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
 
-from . import services
+from . import autodiscover, services
 from .const import DOMAIN, SIGNAL_UPDATE, STORAGE_KEY, STORAGE_VERSION
 from .coordinator import HomePowerCoordinator
+from .core.found import new_device_id
 from .entity import battery_ids, prepare_devices
 from .manager import HomePowerManager
 from .runtime import HomePowerConfigEntry, HomePowerData
@@ -49,7 +53,7 @@ PLATFORMS = ["sensor", "switch"]
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)     # set up from the UI only, nothing in configuration.yaml
 
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+async def async_setup(hass: HomeAssistant, config: dict[str, Any]) -> bool:
     """HomePower's actions are registered here, once, so they exist even while the integration is not loaded (they then
     say so instead of doing nothing)."""
     services.async_register(hass)
@@ -67,13 +71,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     await manager.async_load()
     adapters, schedules, goals = manager.build()
     coordinator = HomePowerCoordinator(hass, entry, manager, adapters, schedules, goals)
+    coordinator.set_meters(manager.build_meters())
     manager.coordinator = coordinator
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     entry.async_on_unload(coordinator.stop_listening)      # the phone-notification buttons: gone when this setup is
 
     # If HA shuts down while a battery is being forced, hand it back (best effort; the
     # persisted flag makes the next start retry if this does not complete).
-    async def _on_stop(_event) -> None:
+    async def _on_stop(_event: Event) -> None:
         await coordinator.release_all(closing=True)
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop))
@@ -92,11 +97,14 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
         async_dispatcher_send(hass, SIGNAL_UPDATE)
 
     entry.async_on_unload(coordinator.async_add_listener(_cycle_done))
-    prepare_devices(hass, entry, manager.devices)
+    prepare_devices(hass, entry, manager.devices, manager.meters)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    await _add_discovered(hass, entry, manager)
+    autodiscover.async_start(hass, entry, manager)        # Anker batteries found on the network (Settings: find automatically)
+
     # A daily safety copy of batteries, schedules, goals, scenes and settings (no secrets), newest 7 kept.
-    async def _backup(_now=None) -> None:
+    async def _backup(_now: datetime | None = None) -> None:
         try:
             from homeassistant.util import dt as dt_util
             await hass.async_add_executor_job(_write_backup, hass.config.path("homepower_backups"),
@@ -112,10 +120,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     return True
 
 
+async def _add_discovered(hass: HomeAssistant, entry: HomePowerConfigEntry, manager: HomePowerManager) -> None:
+    """A battery found and confirmed before HomePower was set up (the discovery set HomePower up with it): add it now that
+    HomePower runs, then forget it, so it is added once. If it cannot be added, say so; it can be added by hand."""
+    pending = entry.data.get("discovered")
+    if not pending:
+        return
+    hass.config_entries.async_update_entry(entry, data={k: v for k, v in entry.data.items() if k != "discovered"})
+    for raw in pending if isinstance(pending, list) else [pending]:
+        try:
+            await manager.save_device({**raw, "device_id": raw.get("device_id") or new_device_id(raw.get("name"), manager.devices)}, new=True)
+        except Exception as err:  # noqa: BLE001 - one battery that will not save must not stop HomePower starting
+            _LOGGER.warning("the battery found on the network could not be added: %s", err)
+            from homeassistant.components import persistent_notification
+
+            persistent_notification.async_create(
+                hass, f"HomePower could not add {raw.get('name') or 'the battery'} it found ({err}). Add it in HomePower > Batteries > Add.",
+                title="HomePower", notification_id="homepower_discovered")
+
+
 BACKUPS_KEPT = 7
 
 
-async def _backup_if_missing(hass, manager, entry) -> None:
+async def _backup_if_missing(hass: HomeAssistant, manager: HomePowerManager, entry: ConfigEntry) -> None:
     from homeassistant.util import dt as dt_util
 
     folder = hass.config.path("homepower_backups")
@@ -127,7 +154,7 @@ async def _backup_if_missing(hass, manager, entry) -> None:
         _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
 
 
-def _write_backup(folder: str, data: dict, day: str | None = None, only_if_missing: bool = False) -> None:
+def _write_backup(folder: str, data: dict[str, Any], day: str | None = None, only_if_missing: bool = False) -> None:
     """Write the copy for `day` (Home Assistant's date; the system date if not given) and delete the oldest beyond the
     newest BACKUPS_KEPT. With only_if_missing, a copy already made that day is left as it is."""
     from datetime import date
@@ -162,7 +189,7 @@ def _notify(hass: HomeAssistant, key: str, message: str) -> None:
         _LOGGER.debug("could not create notification", exc_info=True)
 
 
-async def _async_setup_ui_api(hass: HomeAssistant, domain_data: dict) -> None:
+async def _async_setup_ui_api(hass: HomeAssistant, domain_data: dict[str, Any]) -> None:
     if domain_data.get("ui_api"):
         return
     try:
@@ -206,10 +233,10 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
                 "Services > HomePower > Configure to add batteries and schedules.")
 
 
-async def async_remove_config_entry_device(hass: HomeAssistant, entry: HomePowerConfigEntry, device) -> bool:
+async def async_remove_config_entry_device(hass: HomeAssistant, entry: HomePowerConfigEntry, device: dr.DeviceEntry) -> bool:
     """May the user delete this device in Home Assistant? Only one left over from a battery HomePower no longer has."""
     rd = getattr(entry, "runtime_data", None)
-    return isinstance(rd, HomePowerData) and not device.identifiers & battery_ids(entry.entry_id, rd.manager.devices)
+    return isinstance(rd, HomePowerData) and not device.identifiers & battery_ids(entry.entry_id, rd.manager.devices, rd.manager.meters)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -> bool:

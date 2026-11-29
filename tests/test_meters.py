@@ -1,0 +1,252 @@
+"""Smart meters (core/meters.py, meter_sources.py): settings, the Anker Smart Meter Gen 2's registers, Shelly channels, and
+solar from another inverter counted once."""
+import asyncio
+
+import pytest
+
+from core.meters import (MeterReading, channel_watts, combine, decode_anker_meter, ext_solar, measures, meter_from_dict,
+                         shelly_channels)
+from core.serde import ValidationError
+from hp.drivers.anker import AnkerModbusDriver
+from hp.drivers.modbus import from_i32
+from hp.meter_sources import AnkerMeterSource, reading_view
+from test_drivers import cfg as battery_cfg, fake_anker
+
+
+def anker(**chan):
+    return {"meter_id": "house", "name": "House meter", "kind": "anker_smart_meter_gen2",
+            "connection": {"host": "192.168.1.30"}, "channels": [{"key": k, "role": r} for k, r in chan.items()]}
+
+
+def test_meter_settings_are_checked_and_tidied():
+    m = meter_from_dict(anker())
+    assert m["connection"] == {"host": "192.168.1.30", "port": 502, "unit_id": 1}
+    assert [(c["key"], c["role"]) for c in m["channels"]] == [("ct1", "grid"), ("ct2", "solar")]     # the usual wiring
+    assert [c["role"] for c in meter_from_dict(anker(ct2="none", ct1="grid"))["channels"]] == ["grid", "none"]   # its own order
+    s = meter_from_dict({"meter_id": "shelly", "name": "Shelly", "kind": "shelly", "ha_device": "abc",
+                         "channels": [{"entity": "sensor.em_power", "role": "grid", "invert": "yes"}, {"entity": "sensor.pv", "role": "solar"}]})
+    assert s["channels"][0] == {"key": "sensor.em_power", "entity": "sensor.em_power", "role": "grid", "invert": True, "label": "sensor.em_power"}
+    assert s["ha_device"] == "abc"
+    for bad in ({**anker(), "meter_id": "House!"}, {**anker(), "name": ""}, {**anker(), "kind": "toaster"},
+                {**anker(), "connection": {}}, anker(ct1="wind"), anker(ct3="grid"), anker(ct1="none", ct2="none"),
+                {"meter_id": "x", "name": "x", "kind": "entities", "channels": [{"entity": "not an entity", "role": "grid"}]},
+                {"meter_id": "x", "name": "x", "kind": "entities", "channels": [{"entity": "sensor.a", "role": "grid"}, {"entity": "sensor.a", "role": "solar"}]},
+                {"meter_id": "x", "name": "x", "kind": "entities", "channels": []}, "nonsense"):
+        with pytest.raises(ValidationError):
+            meter_from_dict(bad)
+
+
+def test_channel_roles():
+    assert channel_watts("grid", 500.0, False) == 500.0 and channel_watts("grid", 500.0, True) == -500.0
+    assert channel_watts("solar", -2400.0, False) == 2400.0           # a solar clamp fitted either way round
+    assert channel_watts("solar", -4.0, False) == 0.0                 # the inverter's own draw at night: no solar
+    assert channel_watts("grid", float("nan"), False) is None and channel_watts("grid", 5e6, False) is None
+    m = meter_from_dict({"meter_id": "s", "name": "S", "kind": "shelly", "channels": [
+        {"entity": "sensor.a", "role": "grid"}, {"entity": "sensor.b", "role": "grid"}, {"entity": "sensor.c", "role": "grid"},
+        {"entity": "sensor.pv", "role": "solar"}, {"entity": "sensor.x", "role": "none"}]})
+    r = combine(m, {"sensor.a": 100.0, "sensor.b": -50.0, "sensor.c": 20.0, "sensor.pv": -1500.0, "sensor.x": 9.0})
+    assert (r.online, r.grid_w, r.solar_w) == (True, 70.0, 1500.0)      # three phases add up to the grid
+    r = combine(m, {"sensor.a": 100.0, "sensor.b": None, "sensor.c": 20.0, "sensor.pv": 800.0})
+    assert r.grid_w is None and r.solar_w == 800.0                      # half a sum is a wrong figure, not a smaller one
+    assert r.missing == ("grid",)                                       # ...and it says which part is missing
+    r = combine(m, {"sensor.a": None, "sensor.b": None, "sensor.c": None, "sensor.pv": None})
+    assert not r.online and r.error
+    r = combine(m, {"sensor.a": None, "sensor.b": None, "sensor.c": None, "sensor.pv": None, "sensor.x": 9.0})
+    assert not r.online, "a channel that is not used answering is no reading of the meter"
+
+
+def _meter_regs(ct1=-850, ct2=-2300, order="big"):
+    regs = {a: 0 for a in range(10620, 10713)}
+
+    def put(a, v):
+        regs[a], regs[a + 1] = from_i32(v, order)
+
+    for i, w in enumerate(b"A17X8".ljust(20, b"\x00")[::2]):
+        regs[10620 + i] = (w << 8) | b"A17X8".ljust(20, b"\x00")[2 * i + 1]
+    for i, w in enumerate(range(0, 20, 2)):
+        pair = b"AZV8E0A1234567890000"[w:w + 2]
+        regs[10702 + i] = (pair[0] << 8) | pair[1]
+    regs[10630] = 1
+    regs[10632] = 2398                       # 239.8 V
+    regs[10635] = 0xFFFF & -362              # -3.62 A
+    put(10638, ct1)
+    put(10644, ct1)
+    put(10669, ct2)
+    put(10675, ct2)
+    put(10656, 123456)                       # 12345.6 kWh bought
+    put(10664, 789)                          # 78.9 kWh sold
+    regs[10696], regs[10697] = 0x0102, 0x0304
+    return regs
+
+
+def test_anker_smart_meter_gen2_registers():
+    raw, info = decode_anker_meter(_meter_regs())
+    assert raw == {"ct1": -850.0, "ct2": -2300.0}
+    assert info["model"] == "A17X8" and info["serial"] == "AZV8E0A1234567890000" and info["firmware"] == "1.2.3.4"
+    assert info["phases"] == "single phase" and info["voltage"][0] == 239.8 and info["ct1_current"][0] == -3.62
+    assert info["ct1_import_kwh"] == 12345.6 and info["ct1_export_kwh"] == 78.9
+    assert decode_anker_meter(_meter_regs(order="little"))[0] == raw              # words the other way round are recognised
+    r = combine(meter_from_dict(anker()), raw, info)
+    assert (r.grid_w, r.solar_w) == (-850.0, 2300.0)                              # exporting 850 W while the panels give 2.3 kW
+
+
+def test_anker_meter_read_over_modbus_and_a_meter_that_does_not_answer():
+    async def go():
+        async with fake_anker() as dev:
+            dev.inp.update(_meter_regs(ct1=420, ct2=-1900))
+            m = meter_from_dict({**anker(), "connection": {"host": "127.0.0.1", "port": dev.port}})
+            src = AnkerMeterSource(m)
+            r = await src.read()
+            assert (r.online, r.grid_w, r.solar_w) == (True, 420.0, 1900.0)
+            v = reading_view(m, r)
+            assert v["channels"] == {"ct1": 420, "ct2": -1900} and v["info"]["model"] == "A17X8"
+            await src.close()
+        dead = AnkerMeterSource(meter_from_dict({**anker(), "connection": {"host": "127.0.0.1", "port": 1}}))
+        r = await dead.read()
+        assert not r.online and r.error and r.grid_w is None
+        await dead.close()
+    asyncio.run(go())
+
+
+def test_shelly_channels_and_their_usual_roles():
+    pro3em = [{"entity_id": f"sensor.pro3em_phase_{p}_power", "unique_id": f"aa:bb-em:0-{p}_act_power", "name": f"Phase {p.upper()}"} for p in "abc"]
+    pro3em.append({"entity_id": "sensor.pro3em_total_power", "unique_id": "aa:bb-em:0-total_act_power", "name": "Total"})
+    ch = shelly_channels(pro3em)
+    assert ch[0]["entity"] == "sensor.pro3em_total_power" and ch[0]["role"] == "grid"
+    assert [c["role"] for c in ch[1:]] == ["none"] * 3                          # the phases are in the total already
+    no_total = shelly_channels(pro3em[:3])
+    assert [c["role"] for c in no_total] == ["grid"] * 3
+    proem = [{"entity_id": f"sensor.proem_{n}", "unique_id": f"cc-em1:{n}-power_em1", "name": f"Channel {n + 1}"} for n in (1, 0)]
+    assert [(c["entity"], c["role"]) for c in shelly_channels(proem)] == [("sensor.proem_0", "grid"), ("sensor.proem_1", "solar")]
+    em = [{"entity_id": f"sensor.em_{n}", "unique_id": f"dd-emeter_{n}-power", "name": f"EM {n}"} for n in (0, 1)]
+    assert [c["role"] for c in shelly_channels(em)] == ["grid", "solar"]
+    em3 = [{"entity_id": f"sensor.em3_{n}", "unique_id": f"ee-emeter_{n}-power", "name": f"Phase {n}"} for n in (0, 1, 2)]
+    assert [c["role"] for c in shelly_channels(em3)] == ["grid"] * 3            # a 3EM's three phases are the grid
+    relay = [{"entity_id": "sensor.plug_power", "unique_id": "ff-switch:0-power", "name": "Plug"}]
+    assert [c["role"] for c in shelly_channels(relay)] == ["none"]
+
+
+def test_solar_from_another_inverter_is_counted_once():
+    m_solar = meter_from_dict(anker())
+    m_grid = meter_from_dict(anker(ct1="grid", ct2="none"))
+    ok = MeterReading(online=True, grid_w=-500.0, solar_w=1800.0)
+    assert measures(m_solar, "solar") and not measures(m_grid, "solar")
+    assert ext_solar([(m_solar, ok)], [1750.0]) == (1800.0, "House meter")            # the meter, not the battery's copy as well
+    assert ext_solar([(m_solar, MeterReading(online=False))], [1750.0]) == (None, "")  # the meter measures it but is offline
+    assert ext_solar([(m_grid, ok)], [1750.0]) == (1750.0, "the batteries' paired meter")
+    assert ext_solar([], []) == (None, "")
+
+
+def test_solarbank_reports_third_party_pv_apart_from_its_own_panels():
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10002, 600)                      # its own panels
+            dev.put(10004, -1200)                    # solar from another inverter, as its paired Anker meter measures it
+            d = AnkerModbusDriver(battery_cfg(dev.port))
+            a = await d.read()
+            assert a.pv_w == 600 and a.pv_ext_w == 1200
+            dev.put(10004, 9_000_000)                # a misread
+            assert (await d.read()).pv_ext_w is None
+            await d.close()
+        async with fake_anker() as dev:
+            dev.put(10004, 2100)
+            x1 = AnkerModbusDriver(battery_cfg(dev.port, house_meter=True))
+            assert (await x1.read()).pv_ext_w == 2100   # an X1 has the same reading (Anker's X1 document)
+            await x1.close()
+    asyncio.run(go())
+
+
+def test_finding_meters_by_themselves():
+    from core.meters import anker_product_code, integration_meters, looks_like_anker_meter, not_added
+
+    assert anker_product_code("AZVDNSL1234567890") == "DNSL" and anker_product_code("123QNA4567890123") == "QNA"
+    assert anker_product_code("short") is None
+    assert looks_like_anker_meter(None, "AZVDNSM1234567890", None)                  # the serial says so
+    assert looks_like_anker_meter("A17X8", "", 2) and not looks_like_anker_meter("A17X8", "", 0)
+    assert not looks_like_anker_meter("", "", 1) and not looks_like_anker_meter("\x00\x01", None, 1)
+    sensors = [
+        {"entity_id": "sensor.meter_ct1", "unique_id": "01J_primary_total_active_power", "platform": "anker_solix_official", "device_id": "d1", "device_name": "Anker meter"},
+        {"entity_id": "sensor.meter_ct2", "unique_id": "01J_secondary_total_active_power", "platform": "anker_solix_official", "device_id": "d1", "device_name": "Anker meter"},
+        {"entity_id": "sensor.meter_v", "unique_id": "01J_primary_phase_1_voltage", "platform": "anker_solix_official", "device_id": "d1"},
+        {"entity_id": "sensor.sb_power", "unique_id": "01K_battery_power", "platform": "anker_solix_official", "device_id": "d2"},
+        {"entity_id": "sensor.ef_meter", "unique_id": "ecoflow-api-M123-powGetSysGrid", "platform": "ecoflow_cloud", "device_id": "d3", "device_name": "EF meter", "device_model": "Smart Meter"},
+        {"entity_id": "sensor.stream_grid", "unique_id": "ecoflow-api-BK1-powGetSysGrid", "platform": "ecoflow_cloud", "device_id": "d4", "device_model": "STREAM Ultra X"},
+    ]
+    found = integration_meters(sensors)
+    assert [(f["name"], [(c["entity"], c["role"]) for c in f["channels"]]) for f in found] == [
+        ("Anker meter", [("sensor.meter_ct1", "grid"), ("sensor.meter_ct2", "solar")]), ("EF meter", [("sensor.ef_meter", "grid")])]
+    assert all(meter_from_dict({**f, "meter_id": "x"}) for f in found)                 # ready to save as they are
+    have = [{"meter_id": "a", "kind": "entities", "channels": [{"entity": "sensor.ef_meter", "role": "grid"}]},
+            {"meter_id": "b", "kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.5", "serial": "AZVDNSL1"}}]
+    net = [{"kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.9", "serial": "azvdnsl1"}},   # moved: same serial
+           {"kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.5"}},
+           {"kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.7", "serial": "OTHER"}}]
+    left = not_added(found + net, have)
+    assert [f.get("name") or f["connection"]["host"] for f in left] == ["Anker meter", "10.0.0.7"]
+
+
+def test_the_network_scan_tells_a_meter_from_a_battery():
+    from hp.drivers import discovery
+
+    async def go():
+        async with fake_anker() as dev:                       # a battery: still a battery
+            r = await discovery.probe_host("127.0.0.1", dev.port)
+            assert r and not r.get("meter") and r["soc"] == 62
+        async with fake_anker() as dev:                       # an X1 in standby: no power limits, and its own meter's block
+            dev.inp[10014], dev.inp[10000] = 40, 3
+            for a in range(10036, 10040):
+                dev.inp[a] = 0
+            dev.inp.update(_meter_regs())
+            r = await discovery.probe_host("127.0.0.1", dev.port)
+            assert r and not r.get("meter"), r                # still a battery
+        async with fake_anker() as dev:                       # a meter: no battery figures, its meter registers
+            for a in range(10000, 10260):
+                dev.inp[a] = 0
+            dev.inp[10014] = 0
+            dev.inp.update(_meter_regs())
+            r = await discovery.probe_host("127.0.0.1", dev.port)
+            assert r and r["meter"] and r["kind"] == "anker_smart_meter_gen2" and r["serial"] == "AZV8E0A1234567890000", r
+    asyncio.run(go())
+
+
+def test_a_meter_that_does_not_answer_is_not_asked_every_cycle():
+    import time
+
+    async def go():
+        from hp.drivers.modbus import ModbusTcpClient
+        src = AnkerMeterSource(meter_from_dict({**anker(), "connection": {"host": "127.0.0.1", "port": 1}}),
+                               client=ModbusTcpClient("127.0.0.1", 1, 1, timeout=0.2))
+        r = await src.read()
+        assert not r.online and "the meter" in r.error and "battery" not in r.error, r.error
+        t = time.monotonic()
+        r = await src.read()                                  # straight after: not asked again (no connection attempt)
+        assert time.monotonic() - t < 0.2 and "trying again in" in r.error, r.error
+        first = src._wait
+        src._retry_at = 0
+        await src.read()
+        assert src._wait == 2 * first                        # longer each time it still does not answer
+        src._wait, src._retry_at = 240, 0
+        await src.read()
+        assert src._wait == 300                              # five minutes at most
+        await src.close()
+        async with fake_anker() as dev:                       # and as soon as it answers again, back to every cycle
+            dev.inp.update(_meter_regs())
+            src.client = type(src.client)("127.0.0.1", dev.port, 1)
+            assert (await src.read(force=True)).online and src._retry_at == 0 and src._wait == 0
+            assert (await src.read()).online
+            await src.close()
+    asyncio.run(go())
+
+
+def test_one_meter_two_ways_in_is_offered_once():
+    from core.meters import merge_found
+
+    net = {"kind": "anker_smart_meter_gen2", "name": "A17X8", "connection": {"host": "10.0.0.7", "port": 502}}
+    integ = {"kind": "entities", "name": "Anker meter", "host": "10.0.0.7", "ha_device": "d1",
+             "channels": [{"entity": "sensor.ct1", "role": "grid"}]}
+    shelly = {"kind": "shelly", "name": "Shelly", "ha_device": "d2", "channels": [{"entity": "sensor.sh", "role": "grid"}]}
+    got = merge_found([net, shelly], [integ], [])
+    assert [f["name"] for f in got] == ["Shelly", "Anker meter"] and all("host" not in f for f in got)   # via its integration only
+    mine = [{"meter_id": "m", "kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.7"}, "channels": []}]
+    assert [f["name"] for f in merge_found([net, shelly], [integ], mine)] == ["Shelly"]     # read over Modbus already: neither
+    assert [f["name"] for f in merge_found([net], [], [])] == ["A17X8"]                    # no integration: the network one

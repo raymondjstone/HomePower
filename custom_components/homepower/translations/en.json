@@ -12,18 +12,42 @@
           "access_key": "Access key",
           "secret_key": "Secret key"
         }
+      },
+      "discovery_confirm": {
+        "title": "Battery found: {name}",
+        "description": "HomePower found a battery at {host}. Add it to HomePower? It starts monitor-only: HomePower reads and shows it but sends no commands until you allow control. EcoFlow STREAM: switch on Modbus TCP in the EcoFlow app first (STREAM system > Energy management > Device integration > Third-party control). {error}",
+        "data": {
+          "name": "Name",
+          "kind": "Model",
+          "control_enabled": "Let HomePower send commands to this battery"
+        }
+      },
+      "discovery_details": {
+        "title": "Connected: {readings}",
+        "description": "The battery did not report these; enter them from its label or the vendor app.",
+        "data": {
+          "capacity_wh": "Capacity (Wh)",
+          "max_charge_w": "Max charge (W)",
+          "max_discharge_w": "Max discharge (W)"
+        }
       }
     },
     "abort": {
       "single_instance_allowed": "Only one HomePower instance is supported.",
       "already_configured": "HomePower is already set up.",
       "not_loaded": "HomePower is not running yet. Try again in a moment.",
-      "reauth_successful": "The new keys are saved."
+      "reauth_successful": "The new keys are saved.",
+      "battery_added": "{name} was added to HomePower (monitor-only until you allow control). Open HomePower > Batteries to check its readings.",
+      "battery_known": "HomePower already has this battery (its address was updated if it had changed).",
+      "discovery_off": "Finding batteries automatically is switched off in HomePower's settings.",
+      "invalid": "The battery could not be added: {error}"
     },
     "error": {
       "cannot_connect": "EcoFlow did not accept these keys.",
-      "no_match": "These keys work, but their account has none of your batteries."
-    }
+      "no_match": "These keys work, but their account has none of your batteries.",
+      "cannot_connect_battery": "HomePower could not read the battery."
+    },
+    "flow_title": "{name}"
   },
   "options": {
     "step": {
@@ -393,6 +417,128 @@
           "not_ready": "HomePower is not set up."
         }
       }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "battery_power": {
+        "name": "Battery power"
+      },
+      "stored_energy": {
+        "name": "Stored energy"
+      },
+      "target": {
+        "name": "target"
+      },
+      "grid_power": {
+        "name": "Grid power"
+      },
+      "charge": {
+        "name": "charge"
+      },
+      "battery_device_power": {
+        "name": "power"
+      },
+      "solar_power": {
+        "name": "solar power"
+      },
+      "pv_total": {
+        "name": "PV input power"
+      },
+      "pv_string_voltage": {
+        "name": "PV{index} voltage"
+      },
+      "pv_string_current": {
+        "name": "PV{index} current"
+      },
+      "pv_string_power": {
+        "name": "PV{index} power"
+      },
+      "grid_energy_imported": {
+        "name": "Grid energy imported"
+      },
+      "grid_energy_exported": {
+        "name": "Grid energy exported"
+      },
+      "solar_energy": {
+        "name": "Solar energy"
+      },
+      "energy_charged": {
+        "name": "energy charged"
+      },
+      "energy_discharged": {
+        "name": "energy discharged"
+      },
+      "savings_today": {
+        "name": "Savings today"
+      },
+      "savings_month": {
+        "name": "Savings this month"
+      },
+      "export_earnings": {
+        "name": "Export earnings"
+      },
+      "battery_savings": {
+        "name": "Battery savings"
+      },
+      "price_now": {
+        "name": "Electricity price now"
+      },
+      "efficiency": {
+        "name": "round-trip efficiency"
+      },
+      "cycles": {
+        "name": "cycles"
+      },
+      "home_battery": {
+        "name": "Home battery"
+      },
+      "self_consumption": {
+        "name": "Solar self-consumption today"
+      },
+      "cheap_share": {
+        "name": "Cheap-rate share of grid import today"
+      },
+      "external_solar_power": {
+        "name": "Solar power (other inverter)"
+      },
+      "meter_grid_power": {
+        "name": "grid power"
+      },
+      "meter_solar_power": {
+        "name": "solar power"
+      },
+      "meter_ct1_power": {
+        "name": "CT1 power"
+      },
+      "meter_ct2_power": {
+        "name": "CT2 power"
+      }
+    },
+    "switch": {
+      "pause": {
+        "name": "Pause control"
+      },
+      "backup": {
+        "name": "Backup mode"
+      },
+      "away": {
+        "name": "Away mode"
+      }
+    }
+  },
+  "exceptions": {
+    "not_loaded": {
+      "message": "HomePower is not loaded (it may still be starting, or be disabled)"
+    },
+    "unknown_battery": {
+      "message": "no battery called {names} (known: {known})"
+    },
+    "override_refused": {
+      "message": "The override was not set: {error}"
+    },
+    "scene_refused": {
+      "message": "The scene was not applied: {error}"
     }
   }
 }

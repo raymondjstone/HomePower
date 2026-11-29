@@ -4,7 +4,7 @@ Part of HomePowerCoordinator (coordinator.py), kept in its own file so each file
 run on the coordinator itself and use its state."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar, cast
 
 import re
 import time as _time
@@ -17,6 +17,33 @@ from .core.report import ecoflow_report
 from .core.sanity import explain_idle, offline_hint
 from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY
 
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+    from .adapters.base import DeviceAdapter
+    from .coord_base import Snapshot
+    from .core.alerts import AlertTracker
+    from .core.energy import EnergyMeter
+    from .core.energy import Ledger
+    from .core.insights import DailyStats
+    from .core.insights import Diverter
+    from .core.insights import GridEvents
+    from .core.insights import Health
+    from .core.insights import HealthTrend
+    from .core.insights import LoadProfile
+    from .core.insights import PlanLog
+    from .core.insights import UsageHistory
+
+    from .core.pv_health import PvHealth
+    from .core.sanity import RateLearner
+    from .core.settings import AppSettings
+
+    from .core.traces import CommandTrace
+    from .manager import HomePowerManager
+
+
+_T = TypeVar("_T")
+
 
 class ReportsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
@@ -28,52 +55,58 @@ class ReportsMixin:
         _export_view: Any
         _forecast_by_day: Any
         _has_solar: Any
+        _house_load: Any
+        _solar_total: Any
+        meters: list[tuple[dict[str, Any], Any]]
+        meter_readings: dict[str, Any]
+        solar_ext_w: float | None
+        solar_ext_source: str
         _log_failure: Any
         _price_now: Any
         _price_slots: Any
         _rates: Any
         _rates_entity: Any
-        _snap: Any
+        _snap: Snapshot
         _tariff: Any
-        adapters: Any
-        alerts: Any
+        adapters: list[DeviceAdapter]
+        alerts: AlertTracker
         away: Any
         backup_active: Any
-        daily: Any
+        daily: DailyStats
         day_plan: Any
-        diverter: Any
+        diverter: Diverter
         forecast_floor: Any
         grid_age_s: Any
         grid_event: Any
-        grid_events: Any
+        grid_events: GridEvents
         grid_source: Any
-        hass: Any
-        health: Any
-        last_grid: Any
+        hass: HomeAssistant
+        health: Health
+        last_grid: float | None
         last_result: Any
-        ledger: Any
+        ledger: Ledger
         link: Any
-        manager: Any
-        meter: Any
+        manager: HomePowerManager
+        meter: EnergyMeter
         overrides: Any
         paused: Any
-        plan_log: Any
-        profile: Any
-        pv_health: Any
-        rate_learner: Any
+        plan_log: PlanLog
+        profile: LoadProfile
+        pv_health: PvHealth
+        rate_learner: RateLearner
         schedules: Any
-        settings: Any
+        settings: AppSettings
         shown_actual: Any
         shown_actuals: Any
         solar_room: Any
         solar_view: Any
         startup_note: Any
-        traces: Any
-        trend: Any
-        usage: Any
+        traces: CommandTrace
+        trend: HealthTrend
+        usage: UsageHistory
         weather: Any
 
-    def readiness(self) -> dict | None:
+    def readiness(self) -> dict[str, Any] | None:
         """How long the batteries could run the house if the grid went down now: the usable energy (above each battery's
         minimum) against the usual household load for the coming hours, or the current load if that is not learned yet.
         Ignores solar, so it is the cautious figure."""
@@ -112,7 +145,7 @@ class ReportsMixin:
             return ""
         return f" About {'more than ' if r['capped'] else ''}{r['hours']:g} h of cover left at {r['basis']}, ignoring solar."
 
-    def whatif(self, days: int, base: dict, alt: dict) -> dict:
+    def whatif(self, days: int, base: dict[str, Any], alt: dict[str, Any]) -> dict[str, Any]:
         """Replay the recorded house load and solar with two different sets of battery settings (core/whatif.py)."""
         from .core.tariffs import parse_tariffs
         from .core.whatif import simulate
@@ -131,7 +164,7 @@ class ReportsMixin:
         return {"days": len(keys), "capacity_kwh": round(cap, 1), "max_kw": round(kw, 1), "tariff": ts[0]["name"],
                 "base": simulate(data, ts[0], cap, kw, **base), "alt": simulate(data, ts[0], cap, kw, **alt)}
 
-    def setup_check(self) -> list[dict]:
+    def setup_check(self) -> list[dict[str, Any]]:
         """Is everything set up? A plain checklist for the panel (ok / what is missing / where to fix it)."""
         s, items = self.settings, []
 
@@ -181,13 +214,15 @@ class ReportsMixin:
                 f"{', '.join(big)} looks like an EV charger or heat pump that no load rule covers, so a battery could be emptied into it. "
                 "In Settings > Protect loads, add a rule for it (for example: busy above 1000 W, block discharge).", "tab", "settings")
         add("grid", self.last_grid is not None, "Grid meter reading available", "" if self.last_grid is not None else
-            "Needed for peak shaving, the export limit, solar-only charging and savings. Pick a grid sensor in Settings.", "tab", "settings")
+            "Needed for peak shaving, the export limit, solar-only charging and savings. Pick a grid sensor in Settings, add a smart "
+            "meter (Meters tab), or say which battery measures the whole house (Batteries > Edit > Limits).", "tab", "settings")
         if self.last_grid is not None:
             age = self.grid_age_s
             fresh = age is None or age <= GRID_SLOW_AFTER_S
             add("grid_fresh", fresh, "Grid reading is live", "" if fresh else
                 f"The reading from {self.grid_source} is {age / 60:.0f} min old. Solar-only charging, peak shaving and the export "
-                "limit need a live reading: pick a faster grid sensor in Settings.", "tab", "settings")
+                "limit need a live reading: pick a faster grid sensor in Settings, or add a smart meter (Meters tab) and put it first in "
+                "Settings > Grid meter.", "tab", "settings")
         return items
 
     def _big_loads(self) -> list[str]:
@@ -195,7 +230,7 @@ class ReportsMixin:
         now = _time.monotonic()
         cache = getattr(self, "_big_cache", None)
         if cache is not None and now - cache[0] < 300 and cache[1] == repr(self.settings.load_rules):
-            return cache[2]
+            return cast("list[str]", cache[2])
         from .core.loads import big_load_sensors
 
         try:
@@ -208,7 +243,7 @@ class ReportsMixin:
         self._big_cache = (now, repr(self.settings.load_rules), found)
         return found
 
-    def pv_view(self, did: str) -> dict | None:
+    def pv_view(self, did: str) -> dict[str, Any] | None:
         """One X1's solar strings for the panel: live volts, amps and watts with each string's health."""
         st = self._snap.devices.get(did)
         act = self.shown_actual(did) or (st.actual if st else None)     # the last reading while only stale, like the card
@@ -224,7 +259,7 @@ class ReportsMixin:
                 r.update({"volts": round(v, 1), "amps": round(a, 2), "watts": round(v * a)})
         return {"strings": rows, "total_w": None if not (act and act.online and act.pv_total_w is not None) else round(act.pv_total_w)}
 
-    def preview_view(self, hours: int = 24) -> dict:
+    def preview_view(self, hours: int = 24) -> dict[str, Any]:
         now = dt_util.now()
         ids = [a.config.device_id for a in self.adapters]
         kw = dict(condition_ok=self._condition_ok, away=self.away)
@@ -247,13 +282,16 @@ class ReportsMixin:
 
     _IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w])")
 
-    def scrub(self, obj, strict: bool = False):
+    def scrub(self, obj: _T, strict: bool = False) -> _T:
         """Remove what must never be shared from any text: the keys and passwords always, and (strict, for anything the
         user may paste or attach) also each battery's address and serial number and any IPv4 address. Error messages are
         where these end up, so this works on every string, however deep."""
         secrets: set[str] = set()
         conns = [a.config.extra.get("connection", {}) for a in self.adapters]
         conns += [d.get("connection", {}) for d in self.manager.devices.values() if isinstance(d, dict)]   # also ones that failed to build
+        conns += [m.get("connection") or {} for m in getattr(self.manager, "meters", {}).values() if isinstance(m, dict)]   # smart meters
+        if strict:      # a meter's serial as it reports it (one saved before its serial was learnt has none in its settings)
+            conns += [{"serial": r.info.get("serial")} for r in getattr(self, "meter_readings", {}).values() if r.info.get("serial")]
         keys = ("access_key", "secret_key", "password", "token") + (("host", "sn", "serial") if strict else ())
         for conn in conns:
             if isinstance(conn, dict):
@@ -265,7 +303,7 @@ class ReportsMixin:
                 text = text.replace(s, "<hidden>")
             return self._IPV4.sub("<ip>", text) if strict else text
 
-        def walk(x):
+        def walk(x: Any) -> Any:
             if isinstance(x, str):
                 return clean(x)
             if isinstance(x, dict):
@@ -273,9 +311,9 @@ class ReportsMixin:
             if isinstance(x, (list, tuple)):
                 return [walk(v) for v in x]
             return x
-        return walk(obj)
+        return cast(_T, walk(obj))        # (a tuple comes back as a list: the same once sent as JSON)
 
-    def debug_bundle(self) -> dict:
+    def debug_bundle(self) -> dict[str, Any]:
         """One file for a bug report: everything below is already free of keys; serial numbers and addresses are removed too."""
         now = dt_util.now()
         diag = self.diagnostics()
@@ -288,9 +326,26 @@ class ReportsMixin:
         return self.scrub({"made_at": now.isoformat(), "startup": self.startup_note, "settings": plain,
                 "batteries": diag, "command_traces": self.traces.dump(), "charge_rates": dict(self.rate_learner.rates),
                 "plan_against_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
-                "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active())}, strict=True)
+                "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active()),
+                "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w}, strict=True)
 
-    def hardware_report(self) -> dict:
+    def _meters_for_report(self) -> list[dict[str, Any]]:
+        """The smart meters for a bug report: kind, what each channel measures and reads, and how it is going; no names,
+        addresses, serials or entity ids."""
+        out = []
+        for n, (m, _src) in enumerate(self.meters, 1):
+            r = self.meter_readings.get(m["meter_id"])
+            info = dict(r.info) if r is not None else {}
+            for k in ("serial",):
+                info.pop(k, None)
+            out.append({"meter": f"meter {n}", "kind": m["kind"], "online": bool(r and r.online), "error": r.error if r else None,
+                        "grid_w": r.grid_w if r else None, "solar_w": r.solar_w if r else None,
+                        "channels": [{"channel": f"channel {i}", "role": c["role"], "reverse": bool(c.get("invert")),
+                                      "w": (r.channels.get(c["key"]) if r else None)} for i, c in enumerate(m["channels"], 1)],
+                        "info": info})
+        return out
+
+    def hardware_report(self) -> dict[str, Any]:
         """What each battery really did under HomePower's control, to share so a model can be marked as proven on real hardware.
         Only model, firmware, limits and results: no names, keys, serial numbers or addresses (scrubbed again to be sure)."""
         now = dt_util.now()
@@ -331,7 +386,7 @@ class ReportsMixin:
                            "how_to_read": "proven = Test control passed and the battery followed at least 80% of HomePower's plan over the last day"},
                           strict=True)
 
-    def diagnostics(self) -> dict:
+    def diagnostics(self) -> dict[str, Any]:
         out = {}
         for a in self.adapters:
             did, st = a.config.device_id, self._snap.devices.get(a.config.device_id)
@@ -364,7 +419,7 @@ class ReportsMixin:
             }
         return out
 
-    def devices_view(self, now: datetime | None = None) -> dict:
+    def devices_view(self, now: datetime | None = None) -> dict[str, Any]:
         """Per-battery part of the live view (also what the sensors' attributes are built from)."""
         now = now or dt_util.now()
         out = {}
@@ -425,7 +480,29 @@ class ReportsMixin:
                             "view_error": True, "alarms": [], "active_schedules": [], "traces": [], "setting_changes": []}
         return out
 
-    def view(self) -> dict:
+    def meters_view(self) -> dict[str, Any]:
+        """Each smart meter's last reading, for the panel."""
+        from .meter_sources import reading_view
+
+        out: dict[str, Any] = {}
+        for m, _src in self.meters:
+            try:
+                out[m["meter_id"]] = reading_view(m, self.meter_readings.get(m["meter_id"]))
+            except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
+                _LOGGER.debug("meter view failed", exc_info=True)
+                out[m["meter_id"]] = {"online": False, "channels": {}}
+        return out
+
+    def _house_now(self, actuals: dict[str, Any]) -> int | None:
+        """What the house is using now (the Flow tab's house figure): the same figure the energy accounting records."""
+        try:
+            w = self._house_load(actuals, self.last_grid, self._solar_total(actuals) or 0.0)
+            return None if w is None else round(w)
+        except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
+            _LOGGER.debug("house load for the live view failed", exc_info=True)
+            return None
+
+    def view(self) -> dict[str, Any]:
         """JSON-safe live view for the panel."""
         now = dt_util.now()
         day_key = now.strftime("%Y-%m-%d")
@@ -435,7 +512,10 @@ class ReportsMixin:
         rates = self._rates()
         return {
             "devices": out,
+            "meters": self.meters_view(),
+            "solar_ext_w": None if self.solar_ext_w is None else round(self.solar_ext_w), "solar_ext_source": self.solar_ext_source,
             "events": [list(e) for e in list(self._snap.events)[-60:]],
+            "house_w": self._house_now(actuals),
             "grid_w": self.last_grid, "grid_source": self.grid_source, "grid_age_s": None if self.grid_age_s is None else round(self.grid_age_s),
             "now": now.isoformat(),
             "paused": self.paused, "backup": self.backup_active, "away": self.away,

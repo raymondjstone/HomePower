@@ -8,9 +8,9 @@ sidebar panel, and schedules and optimises how they charge and discharge.
 
 [![Watch the HomePower promo video on YouTube](https://img.youtube.com/vi/qVNSPHF0my8/maxresdefault.jpg)](https://www.youtube.com/watch?v=qVNSPHF0my8)
 
-**Contents:** [Install](#install) · [Screenshots](#screenshots) · [Supported batteries](#supported-batteries) · [Getting started](#getting-started) ·
-[How HomePower decides](#how-homepower-decides) · [Schedules](#schedules) · [Goals](#goals) ·
-[Tariff and prices](#tariff-and-prices) · [Grid reading](#grid-reading) · [Solar](#solar) ·
+**Contents:** [Install](#install) · [Screenshots](#screenshots) · [Use cases](#use-cases) · [Supported batteries](#supported-batteries) · [Getting started](#getting-started) ·
+[How data is updated](#how-data-is-updated) · [How HomePower decides](#how-homepower-decides) · [Schedules](#schedules) · [Goals](#goals) ·
+[Tariff and prices](#tariff-and-prices) · [Grid reading](#grid-reading) · [Smart meters](#smart-meters) · [Solar](#solar) ·
 [Limits and protection](#limits-and-protection) · [Taking and handing back control](#taking-and-handing-back-control) ·
 [Modes, scenes and overrides](#modes-scenes-and-overrides) ·
 [Several batteries](#several-batteries) · [Messages and alerts](#messages-and-alerts) · [The panel](#the-panel) ·
@@ -74,6 +74,31 @@ Savings, battery health and plan against actual.
 
 ![The Insights tab: savings, battery health and plan against actual](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/insights.png)
 
+## Use cases
+
+What people set HomePower up to do, and where each is described:
+
+- **Charge on a cheap night rate, run the house on it by day** (Octopus Go, Intelligent, Cosy, Economy 7 and the like):
+  enter the cheap-rate hours, add a goal such as "90 % by 07:00", and HomePower charges in the cheapest half-hours before
+  then. See [Goals](#goals) and [Tariff and prices](#tariff-and-prices).
+- **Follow a dynamic tariff** (Octopus Agile, Nord Pool): HomePower reads the price entity and charges in the cheapest
+  slots before a goal's deadline. See [Tariff and prices](#tariff-and-prices).
+- **Use more of your own solar:** charge from surplus only, leave room in the battery for tomorrow's forecast, and switch
+  on a load such as an immersion heater once the battery is full. See [Solar](#solar).
+- **Sell at the best price:** export stored energy only in the best-paid half-hours, down to a level you choose. See
+  [Paid export](#paid-export).
+- **Take part in saving sessions** (Octopus Saving Sessions or similar, from a binary sensor, calendar or event entity): charge beforehand, then run the
+  house and export through the event. See [Grid events](#grid-events-saving-sessions).
+- **Keep power for a storm or outage:** backup mode keeps a reserve, by hand or while an entity (a weather alert) is on.
+  See [Modes, scenes and overrides](#modes-scenes-and-overrides).
+- **Never import, or never export past a limit:** one battery follows the grid meter to hold import at 0 W, and the
+  import / export limits cap the house. See [Limits and protection](#limits-and-protection).
+- **Manage batteries from two makers as one:** an Anker and an EcoFlow side by side, sharing one plan and one set of
+  limits, shown as one home battery. See [Several batteries](#several-batteries).
+- **See what the batteries earn:** savings, export earnings and round-trip efficiency, as sensors for the Energy
+  dashboard. See [Entities, services and card](#entities-services-and-card) and [How savings are estimated](#how-savings-are-estimated).
+- **Just watch:** a new battery is monitor-only, so HomePower can be used purely as a dashboard without sending a single command.
+
 ## Supported batteries
 
 | Battery | How HomePower connects | Modes |
@@ -106,12 +131,15 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
   or tool that talks to it over Modbus.
 - **What has been checked on real hardware:** readings from an Anker E5000 Pro, an EcoFlow STREAM Ultra X and an ES5000.
   Sending commands is tested against simulators only, which is why new batteries start monitor-only.
+  [Smart meters](#smart-meters) are read from the vendors' own register maps and Home Assistant's sensors, tested against
+  simulators; use **Test** in the meter's form to check the readings and which way the grid figure reads.
 
 ## Getting started
 
 1. **Add a battery** (panel > Batteries > Add, or Configure > Add battery). Anker batteries are found by a network scan;
    EcoFlow batteries are listed from your account once you enter your keys. Capacity, power limits and minimum charge are
-   read from the battery itself where it reports them.
+   read from the battery itself where it reports them. Batteries on your network may also simply turn up as **discovered**
+   in Settings > Devices & services: see [Batteries found automatically](#batteries-found-automatically).
 2. **Check the readings.** A new battery is **monitor-only**: HomePower reads and shows it but sends no commands.
 3. **Allow control** on the battery when you are ready, then run **Test control** (Diagnostics). The test sends a tiny,
    safe command, checks the battery follows it, and hands it back. Taking control changes settings in the battery itself
@@ -119,11 +147,56 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
    there after HomePower hands the battery back. See [Taking and handing back control](#taking-and-handing-back-control).
 4. **Enter your tariff** (Settings > Tariff & prices) and, if you want peak shaving, the export limit or solar-only
    charging, make sure there is a [grid reading](#grid-reading).
-5. **Add schedules or goals.**
+5. **Add a smart meter** if you have one (the **Meters** tab), and always if you have solar on another inverter:
+   without one HomePower cannot see that solar. See [Smart meters](#smart-meters).
+6. **Add schedules or goals.**
 
 The **Setup check** (on Overview until everything is done, always on Diagnostics) lists each of these with a *Fix* or
 *Test now* button: batteries reporting, control allowed and tested, prices known, cheap-rate hours confirmed, grid reading
 available and live.
+
+### Batteries found automatically
+
+Batteries can be added by hand as above, or found for you:
+
+- **EcoFlow STREAM** batteries with Modbus TCP switched on (EcoFlow app: STREAM system > Energy management > Device
+  integration > Third-party control) announce themselves on your network (zeroconf `_ecoflow._tcp`), and Home Assistant
+  passes them to HomePower. They are added as *EcoFlow STREAM 5000 / AC 5000 - local Modbus*.
+- **Anker** batteries announce nothing, so HomePower looks for them itself: the same network scan as *Add battery*, a couple
+  of minutes after Home Assistant starts and then every 12 hours. It reads only, and never contacts an address HomePower
+  already talks to (an Anker battery accepts one Modbus client at a time). It scans your own subnet only (at most a /24),
+  and only private addresses.
+
+A battery found this way appears under **Settings > Devices & services** as *Discovered: HomePower*. Press **Add**, give
+it a name (and, for an Anker Solarbank, pick the model: an X1 is recognised by itself), and it is added
+**monitor-only**, like any new battery; HomePower asks only for what the battery does not report. **Ignore** keeps
+that battery from being offered again. If HomePower is not set up yet, adding a discovered battery sets it up with that
+battery.
+
+**A battery that moves to another IP address** (a new DHCP lease) is recognised by its serial number, and its address is
+updated by itself the next time it is found; nothing has to be re-entered. Batteries added before this kept no serial:
+HomePower reads it once over its own connection to the battery, so later moves are recognised too.
+
+Switch it all off with Settings > Finding batteries > *Find batteries automatically*: then nothing is scanned and nothing
+is offered.
+
+## How data is updated
+
+HomePower polls: the batteries do not push their readings to Home Assistant (the one exception is EcoFlow's opt-in live feed, below).
+
+| What | How often |
+|---|---|
+| Every battery's readings, the decision, and any command | Every **10 seconds**, all batteries in one cycle. A command is sent only when the battery is not already doing it, then read back to confirm. |
+| Anker X1 extras | PV string voltages and currents every 15 s; temperature every minute; pack voltages every 5 minutes; software version every 6 hours |
+| EcoFlow (developer API) | Every **30 seconds** through EcoFlow's cloud (the cycles in between use the last reading). With the opt-in [live feed](#settings-reference) on, readings arrive over EcoFlow's MQTT feed within seconds instead; if it cannot connect, the 30-second polling carries on and the feed is tried again every 10 minutes. After a rate limit or a refused request EcoFlow is left alone for 5 minutes. |
+| EcoFlow (local Modbus) | Every 10 seconds, like Anker |
+| Grid reading, price, solar forecast, weather and other entities you chose | Read from Home Assistant's own state each cycle, so they are as fresh as the integration behind them. A grid reading older than 5 minutes is not steered by. |
+| Cheap-rate hours learned from a price sensor's history | Re-checked every 6 hours |
+| Energy, money and plan history | Saved every 5 minutes, and at shutdown |
+
+When a battery stops answering, its last readings are shown as **stale**, and after the *offline after* setting (5 minutes
+by default) it is shown **offline** and its sensors become unavailable. A battery the network reports as not there at all is
+shown offline straight away. Its readings come back as soon as it answers again; nothing has to be reloaded.
 
 ## How HomePower decides
 
@@ -249,6 +322,7 @@ a reading is used, and an unticked one is never used:
 
 - **Your own sensor:** an import sensor, optionally an export sensor to subtract. Each may be a power sensor (W/kW) or a
   cumulative energy counter (Wh/kWh). Tick *positive when exporting* if it is the other way round.
+- **A smart meter** added on the Meters tab (see [Smart meters](#smart-meters)) with a channel on the grid connection.
 - **A battery that measures the whole house.** Each battery has a setting for this. An Anker X1 sits at the grid connection
   and does; plug-in batteries normally only measure themselves and are not used unless you say so.
 - **Hildebrand Glow**, found automatically (smart-meter data, which can run late).
@@ -256,6 +330,118 @@ a reading is used, and an unticked one is never used:
 
 Settings shows which source is in use. The setup check warns when the reading is more than two minutes old, and a reading
 more than five minutes old is not used to steer solar charging.
+
+When several batteries could stand for the house, one you set to **Yes** ("Does this battery's meter measure the whole
+house?") comes before one that only usually does, then the order of your battery list. An Anker X1 counts as measuring
+the house only while its own grid meter answers (without it, the X1's grid figure is no meter reading); set it to **No**
+if the X1 is on another building's supply or a circuit of its own. If two readings that should both be the house's grid
+(batteries, smart meters, your sensor) clearly disagree for 10 minutes (more than 300 W and 30% apart), an alert names
+both and the one in use, so the one that does not measure the whole house can be set to No.
+
+## Smart meters
+
+A smart meter tells HomePower what the whole house does at the grid connection, and how much **solar from another
+inverter** there is (panels not wired through a battery, such as an older solar system with its own inverter). Without one,
+HomePower only knows about solar a battery reports itself. HomePower reads a meter every cycle and never controls it.
+Meters have a tab of their own in the panel: **Meters**.
+
+Meters HomePower can read:
+
+| Meter | How HomePower reads it | Before you add it |
+|---|---|---|
+| **Anker SOLIX Smart Meter Gen 2** | Directly, over Modbus TCP on your network | In the Anker app open the Smart Meter > Settings and switch on **Modbus TCP**. Note the meter's IP address (your router's device list shows it; give it a fixed address there if you can). |
+| **Shelly** energy meter (Pro 3EM, Pro EM, 3EM, EM...), for example the one an EcoFlow STREAM is paired with | Through Home Assistant's own Shelly integration | Add the Shelly in Settings > Devices & services (Home Assistant usually finds it by itself). |
+| A meter in **Anker's official integration**, or an **EcoFlow Smart Meter** in the EcoFlow-Cloud integration | Through that integration's sensors | Nothing: it is found by itself (below). |
+| **Any other meter or solar inverter** Home Assistant already shows | Its power (W / kW) or energy (kWh) sensors | Have the sensors in Home Assistant. |
+
+### Adding a meter
+
+1. Open HomePower in the sidebar and go to the **Meters** tab.
+2. If your meter is listed under **Found**, click it: the form opens filled in. Otherwise click **Look for meters** (this
+   also scans your network for Anker meters, which takes a few seconds), or **Add smart meter** to fill in the form yourself.
+3. **Which meter?** Pick the kind. For an Anker meter, type its IP address (the port is 502 and the unit ID 1 unless you
+   changed them). For a Shelly, pick it from the list. For any other meter, pick its grid sensor and/or its solar sensor.
+4. **What each part measures.** Every clamp set, clamp or phase is one of:
+   - **Grid connection**: it measures what the house takes from or gives to the grid. HomePower expects + while importing;
+     tick **Reverse** if yours reads the other way round.
+   - **Solar (another inverter)**: it measures the output of a solar inverter that is not part of a battery. Which way the
+     clamp faces does not matter: solar is read as a size, and under 10 W counts as none (an inverter's own draw at night).
+   - **Not used**: nothing HomePower needs (a clamp on a heat pump, say, or an empty clamp set).
+
+   Several grid channels (a three-phase meter with no total, say) are added together, and so are several solar ones.
+5. Click **Test**. It reads the meter once and shows each part's reading and the grid and solar figures. Check that the grid
+   figure says **import** while the house is using power from the grid (at night with the batteries idle, for example). If
+   it says export, tick Reverse and test again.
+6. Give the meter a name and click **Save**.
+
+Usual setups:
+
+- **Anker Smart Meter Gen 2:** CT1 on the grid connection and CT2 on the other solar inverter (the defaults). With nothing
+  on CT2, set it to Not used.
+- **Shelly Pro 3EM / 3EM** on a three-phase supply: the total is the grid (or the three phases, on a 3EM without a total);
+  HomePower suggests that. A phase used for solar instead can be set to Solar; the others stay Grid.
+- **Shelly Pro EM / EM** (two clamps): usually clamp 1 on the grid and clamp 2 on the solar inverter, as HomePower suggests.
+- **A Shelly plug or PM Mini on a (balcony) solar inverter:** it is not listed as a Shelly meter (it is a plug, and every
+  plug in the house would be listed). Add it as **Other meter or solar inverter** and pick its power sensor as the solar
+  sensor.
+- **EcoFlow STREAM with a Shelly:** the STREAM already passes on the Shelly's grid figure, but not its solar. Add the Shelly
+  here so HomePower gets the solar from another inverter, and a grid reading that does not depend on EcoFlow's cloud.
+- **Anker's own integration already reads the meter:** add it from **Found** rather than as an Anker Smart Meter Gen 2.
+  HomePower then uses that integration's sensors, so the meter, which may accept only one Modbus connection, is not asked
+  for a second one.
+
+### After adding it
+
+- The meter's card shows whether it is reading, its grid and solar figures, and each part's own reading. **Edit** changes
+  the meter or removes it (removing it from HomePower leaves the meter itself untouched).
+- Each meter is a device of its own in Home Assistant (*HomePower* + its name), with a **grid power** sensor and/or a
+  **solar power** sensor, and for an Anker meter each clamp set's power (as diagnostics). The model, serial and firmware are
+  filled in once the meter has been read.
+- **Grid reading:** a meter with a grid part is a source for HomePower's grid reading. In **Settings > Grid meter** it is
+  "A smart meter added on the Meters tab": by default it is used after your own sensor and before the batteries' readings.
+  Move it or untick it there. See [Grid reading](#grid-reading).
+- **Solar from another inverter** counts in HomePower's solar energy, the house's use, self-consumption, the Flow tab and
+  the forecast comparison, and has a sensor of its own (*Solar power (other inverter)*, on the HomePower device). It is
+  never counted as a battery's own solar, since it does not charge a battery directly.
+- **Counted once:** solar comes from the meters that measure it. When none does, HomePower uses an Anker battery's own
+  "3rd party PV power" reading (the solar its paired Anker meter measures; the Solarbanks and the X1 report it), so the same
+  solar is never counted twice. A battery that reads 0 there because nothing is paired adds nothing.
+- **When a meter stops answering:** its last reading is kept for a minute (one missed reading is not a meter gone). After
+  that its card says why it has no reading, its sensors become unavailable, and its figures are not used until it answers
+  again. Meanwhile the grid reading moves to the next source in the order. An Anker meter that does not answer is asked
+  again after 30 seconds, then less and less often (every 5 minutes at most), so a meter that is switched off does not slow
+  HomePower down; its card says when it will try again, and **Test** always tries at once.
+- **Alert:** a meter that has had no reading for as long as a battery takes to count as offline (Settings, "offline after",
+  5 minutes by default) raises an alert: a notification (and on your phone, if you chose that), a banner in the panel and
+  an entry under Settings > Repairs saying what HomePower is going without. It clears itself when the meter answers again,
+  and goes if you remove the meter.
+
+### Found by themselves
+
+The **Meters** tab lists meters HomePower does not read yet, each one click to add (check what each part measures,
+then save):
+
+- Shelly energy meters in Home Assistant's Shelly integration (plugs and relays that report power are left out);
+- meters in **Anker's official integration** (its CT1 / CT2 power sensors), and EcoFlow Smart Meters in the
+  **EcoFlow-Cloud integration**. An Anker meter that Anker's integration reads is offered that way only, not also as found
+  on the network, and neither is offered once HomePower reads that meter over Modbus;
+- **Anker Smart Meter Gen 2s on your network**, found by the same quiet scan that finds Anker batteries (after start-up and
+  twice a day, Settings > "Find batteries automatically"), or straight away with **Look for meters**. The scan never
+  contacts a meter HomePower already reads, and a meter that has moved to another address (recognised by its serial) gets
+  its new address.
+
+### If it does not work
+
+- **Anker meter: "No reading"**: check that Modbus TCP is on for the meter in the Anker app, that the IP address is right,
+  and that nothing else reads the meter over Modbus (Anker's own integration, for example: add the meter from Found
+  instead, as above).
+- **Not in Found**: an Anker meter needs Modbus TCP switched on, and a Shelly must be in Home Assistant's Shelly
+  integration. You can always add a meter by hand.
+- **The grid figure has the wrong sign**: tick Reverse on its grid part (Test shows which way it reads).
+- **Solar shows on the wrong clamp, or the house's use looks wrong**: edit the meter and check which part is Grid and which
+  is Solar. A solar clamp counted as Grid makes the house look as if it imports less than it does.
+- For a bug report, the **Download debug file** button (Diagnostics tab) includes each meter's kind, parts and readings,
+  without names, addresses or serial numbers.
 
 ## Solar
 
@@ -269,8 +455,8 @@ more than five minutes old is not used to steer solar charging.
   planned with) beside the solar measured, for the last 30 days, with how close the forecast has been as a percentage;
   and today or yesterday hour by hour (each hour's forecast as it stood when the hour began: later revisions, and the
   estimated actuals Solcast puts in place of past hours, do not overwrite it),
-  with a CSV of the daily figures. Measured solar is what your batteries report, so panels on a separate inverter are not
-  included. The forecast history is kept for 120 days.
+  with a CSV of the daily figures. Measured solar is what your batteries report, plus solar from another inverter that a
+  [smart meter](#smart-meters) measures. The forecast history is kept for 120 days.
 - **Leave room for the solar forecast** (on by default). Batteries with panels are charged overnight only as far as the
   next day's solar allows, so the sun never has to be wasted on a full battery:
   - The day's forecast (Forecast.Solar or Solcast, found automatically, or a "tomorrow" sensor you pick) is spread over
@@ -450,7 +636,9 @@ notifications. Both optionally go to a `notify.*` service as well.
 - **Alerts:** a battery is offline (a minute after it is shown Offline: see
   *Readings stale* under [Modes, scenes and overrides](#modes-scenes-and-overrides)), a command failed, a battery is not following commands, manufacturer protection is
   active, a battery's round-trip efficiency has dropped well below its usual, a battery alarm, a solar string that has
-  stopped or weakened, or the cheap-rate hours no longer match the price history. Each clears itself from Repairs when
+  stopped or weakened, a [smart meter](#smart-meters) with no reading, two whole-house grid readings that disagree (see
+  [Grid reading](#grid-reading)), or the cheap-rate hours no longer match the price
+  history. Each clears itself from Repairs when
   resolved; any left from before a restart are cleared at start and raised again if still true. Some can be fixed right
   there: a battery that is not following commands, or not charging when told to, offers *Run Test control now* and
   *Switch this battery to monitor-only*; changed cheap-rate hours offer to use the hours found in the price history.
@@ -465,10 +653,12 @@ notifications. Both optionally go to a `notify.*` service as well.
 
 | Tab | What is there |
 |---|---|
-| Overview | Live state of every battery with its *Why*, the home battery card, grid power, today's solar forecast, scenes, quick overrides, tariff notice, setup check, and a live power chart with a time scale you can change (15 minutes to 24 hours) |
+| Overview | Live state of every battery with its *Why*, the home battery card, grid power, today's solar forecast, scenes, quick overrides, tariff notice, setup check, and a live power chart of each battery and the grid (dashed: + importing, − exporting) with a time scale you can change (15 minutes to 24 hours). Click the Home battery figures or any tile from Battery flow to Price now for a popup chart of it over the last 6 hours to 7 days |
+| Flow | A live diagram of the house, the grid, solar and each battery, joined by lines whose dots move the way the power is flowing (faster for more), with the live figure on each line and a summary of where the house's power is coming from. Click the grid, solar or a battery for its history |
 | Plan | Goals, the price chart with planned charging, planned export, energy kept for dearer hours and grid events, the next 24 hours per battery, schedule clashes |
 | Schedules | Add, edit, enable and delete schedules |
 | Batteries | Add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house |
+| Meters | Smart meters on the grid connection or on solar from another inverter: add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
 | Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
 | Settings | Everything in the [settings reference](#settings-reference) |
 | Diagnostics | Setup check, per-battery status and last command, Test control, the raw readings received, event log, copy debug info, hardware report, **Report an issue** (opens GitHub with your HomePower and Home Assistant versions and battery types filled in, for you to complete and send) |
@@ -497,6 +687,7 @@ EcoFlow keys are only included if you tick the box.
 | Alerts & heads-ups | Extra notify service, battery full, battery low level, cheap-rate-soon warning and its level, daily summary time |
 | Solar surplus | The switch to run, export needed, minimum home battery charge |
 | EcoFlow | Live feed (see below) |
+| Finding batteries | Find batteries automatically (on by default: see [Batteries found automatically](#batteries-found-automatically)) |
 | Backup & restore | Save to file, restore from file |
 | If you remove HomePower | Erase everything when HomePower is deleted |
 
@@ -557,7 +748,12 @@ sensors there.
 - Whole system: battery power, stored energy, grid power, electricity price now, savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today, cheap-rate share of grid
   import today.
-- Energy counters for the **Energy dashboard**: grid energy imported, grid energy exported, solar energy.
+- Energy counters for the **Energy dashboard**: grid energy imported, grid energy exported, solar energy. Solar energy
+  is all the solar HomePower measures: the batteries' own panels and solar from another inverter that a
+  [smart meter](#smart-meters) (or an Anker battery's paired meter) measures. If the Energy dashboard already has that
+  other inverter as a solar source of its own, do not add HomePower's solar energy as well, or that solar counts twice.
+- Per meter: each [smart meter](#smart-meters) is a device with its grid power and/or solar power; on the HomePower device,
+  *Solar power (other inverter)*.
 - Money totals Home Assistant keeps long-term statistics of, in Home Assistant's own currency: **Export earnings** (every
   kWh sent to the grid at the export price then; pick it as the export's *entity tracking the total compensation* in the
   Energy dashboard) and **Battery savings** (the running total of the estimate below).

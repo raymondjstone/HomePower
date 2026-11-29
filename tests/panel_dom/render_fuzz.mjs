@@ -30,7 +30,7 @@ function mutate(o, depth = 0) {
   }
 }
 const found = new Map();
-const tabs = ["overview", "plan", "schedules", "batteries", "insights", "diagnostics", "settings"];
+const tabs = ["overview", "plan", "schedules", "batteries", "meters", "insights", "diagnostics", "settings"];
 for (let i = 0; i < 3000; i++) {
   const live = clone(payload.get.live); mutate(live);
   el.live = live; el.data = clone(payload.get); el.data.live = live;
