@@ -37,7 +37,7 @@ async def main():
                               source="user", subentries_data=[], title="Anker Solix 192.168.9.9", unique_id="192.168.9.9", version=1)
     entries = {"e1": entry, "anker1": anker_entry}
     hass.config_entries = SimpleNamespace(async_get_known_entry=lambda i: entries[i], async_entries=lambda d=None: [entry],
-                                          async_get_entry=lambda i: entries.get(i))
+                                          async_get_entry=lambda i: entries.get(i), async_wait_initialized=lambda: asyncio.sleep(0))
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     for reg_mod in (dr, er):                       # newer releases set each registry up before it can load
         if hasattr(reg_mod, "async_setup"):
@@ -49,7 +49,7 @@ async def main():
     coord.set_meters(mgr.build_meters())
     _harness.attach(hass, entry, mgr)
     hass.config_entries = SimpleNamespace(async_get_known_entry=lambda i: entry, async_entries=lambda d=None: [entry],
-                                          async_get_entry=lambda i: entries.get(i),
+                                          async_get_entry=lambda i: entries.get(i), async_wait_initialized=lambda: asyncio.sleep(0),
                                           async_update_entry=lambda e, options=None, **kw: coord.apply_settings(options) or True)
     hass.data.setdefault("websocket_api", {})
     H.async_register(hass)
