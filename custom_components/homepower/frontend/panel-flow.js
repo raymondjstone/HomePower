@@ -114,7 +114,9 @@ export default (U) => {
       p.classList.toggle("on", on);
       if (p.classList.contains("fdots")) {
         p.style.strokeWidth = on ? (4 + 6 * a).toFixed(1) : "";
-        this._flowSpeed[p.dataset.k] = on && !reduce ? Math.sign(l.w) * (28 + 150 * a) : 0;   // viewBox units per second
+        // viewBox units per second. With reduced motion asked for (Windows' "Animation effects" off sets it) the dots still
+        // move, so the page never reads as frozen, but at one calm pace: direction only, not strength.
+        this._flowSpeed[p.dataset.k] = on ? Math.sign(l.w) * (reduce ? 18 : 28 + 150 * a) : 0;
       } else p.style.strokeWidth = on ? (10 + 14 * a).toFixed(1) : "";
     }
     for (const el of root.querySelectorAll(".flbl")) {

@@ -53,6 +53,11 @@ must("an update changes the figures in place, without redrawing the lines", sr.q
 must("exporting reverses the grid line", el._flowSpeed.grid < 0 && /Exporting/.test(txt("fn-grid")), JSON.stringify(el._flowSpeed));
 must("an idle battery's line stops and loses its label", el._flowSpeed["bat:a"] === 0 && lbl("bat:a").textContent === "" && /idle/.test(txt("fn-bat-a")));
 
+globalThis.matchMedia = (q) => ({ matches: /reduce/.test(q) });
+el.live = { ...el.live, grid_w: 3000 }; el._tick(true); await wait(10);
+must("with reduced motion asked for, the dots still move, calmly and the right way", el._flowSpeed.grid > 0 && el._flowSpeed.grid < 28 && el._flowSpeed["bat:b:2"] < 0, JSON.stringify(el._flowSpeed));
+delete globalThis.matchMedia;
+
 el.live = { ...el.live, grid_w: null, house_w: null, devices: { ...el.live.devices, a: { online: false } } };
 el._tick(true); await wait(10);
 must("no grid reading and an offline battery are shown as such", /No reading/.test(txt("fn-grid")) && /Offline/.test(txt("fn-bat-a")) && sr.getElementById("fn-bat-a").classList.contains("off"));

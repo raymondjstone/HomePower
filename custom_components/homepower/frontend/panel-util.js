@@ -92,7 +92,7 @@ main{padding:16px;max-width:1200px;margin:0 auto}
 .flbl.on{opacity:1;box-shadow:0 1px 4px rgba(0,0,0,.15)}
 .fsum{margin-top:10px}.fsi{white-space:nowrap;margin-right:6px}
 .fbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--divider-color);margin-bottom:8px}.fbar i{display:block;height:100%;transition:width .6s}
-@media (prefers-reduced-motion:reduce){.fglow.on{animation:none;opacity:.15}}
+@media (prefers-reduced-motion:reduce){.fglow.on{animation-duration:4s}}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card-background-color);border:1px solid var(--warning-color,#b45309);border-left-width:5px;border-radius:12px;padding:12px 16px;margin-bottom:16px}
 .banner .t{flex:1;min-width:200px}
 .scenes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
