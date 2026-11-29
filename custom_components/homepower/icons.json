@@ -16,6 +16,15 @@
       "export_earnings": {
         "default": "mdi:cash-plus"
       },
+      "external_solar_power": {
+        "default": "mdi:solar-power-variant"
+      },
+      "meter_grid_power": {
+        "default": "mdi:transmission-tower"
+      },
+      "meter_solar_power": {
+        "default": "mdi:solar-power-variant"
+      },
       "price_now": {
         "default": "mdi:cash-clock"
       },

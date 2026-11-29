@@ -19,6 +19,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
     data = async_redact_data({
         "settings": {**entry.options},
         "devices": coord.diagnostics(),
+        "meters": list(rd.manager.meters.values()) if isinstance(rd, HomePowerData) else [],
         "view": {k: v for k, v in coord.view().items() if k != "events"},
         "events": [list(e) for e in list(coord._snap.events)[-50:]],
         "plan_notes": coord.last_result.notes,

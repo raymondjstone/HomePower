@@ -44,7 +44,9 @@ class MeterReader:
             c["kwh"], c["t"] = kwh, now
             return cast("float | None", c["w"])
         if c["w"] is None:
-            return None
+            # never moved since it was first seen: no power yet, but once it has been still a full window that is "no power"
+            # (a solar counter at night, after a restart), not "no reading"
+            return 0.0 if now - c["t"] > MAX_WINDOW_S else None
         if now - c["t"] > min(MAX_WINDOW_S, 2 * max(c["step"] or 60, 60)):
             return 0.0
         return cast("float | None", c["w"])

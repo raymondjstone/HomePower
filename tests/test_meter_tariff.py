@@ -23,6 +23,11 @@ def test_energy_counter_becomes_power():
     assert m.read("g", "100.010", "kWh", 200) == 0.0          # still for >2 steps: no power
     assert m.read("g", "5.0", "kWh", 230) is None             # counter reset
     assert round(m.read("g", "5.005", "kWh", 260)) == 600
+    # a counter that never moves after it is first seen (a solar counter at night, after a restart): unknown at first,
+    # then no power once it has been still a full window, never "no reading" all night
+    n = MeterReader()
+    assert n.read("pv", "812.4", "kWh", 0) is None and n.read("pv", "812.4", "kWh", 600) is None
+    assert n.read("pv", "812.4", "kWh", 901) == 0.0
 
 
 def _go(days=7, tz=UTC):

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import logging
 
 from .core.insights import SceneError, clean_scene
+from .core.meters import meter_from_dict
 from .core.serde import (
     ValidationError,
     device_from_dict,
@@ -33,6 +34,7 @@ class BackupMixin:
         schedules: dict[str, dict[str, Any]]
         goals: dict[str, dict[str, Any]]
         scenes: dict[str, dict[str, Any]]
+        meters: dict[str, dict[str, Any]]
         _apply: Any
         _check_new_device: Any
         _hand_back: Any
@@ -80,7 +82,7 @@ class BackupMixin:
                     if k in d["connection"]:
                         d["connection"][k] = ""
             devices.append(d)
-        return {"homepower_export": 1, "includes_secrets": include_secrets, "devices": devices,
+        return {"homepower_export": 1, "includes_secrets": include_secrets, "devices": devices, "meters": list(self.meters.values()),
                 "schedules": list(self.schedules.values()), "goals": list(self.goals.values()),
                 "scenes": list(self.scenes.values()), "settings": settings}
 
@@ -89,12 +91,12 @@ class BackupMixin:
         unexpected goes wrong the stored batteries, schedules, goals and scenes are put back as they were."""
         if not isinstance(data, dict) or data.get("homepower_export") != 1:
             raise ValidationError("this is not a HomePower export file")
-        before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes))
+        before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes), dict(self.meters))
         options_before = dict(entry.options) if entry is not None else None
         try:
             return await self._import_rows(data, entry)
         except Exception as err:  # noqa: BLE001 - nothing may stay half restored
-            self.devices, self.schedules, self.goals, self.scenes = before
+            self.devices, self.schedules, self.goals, self.scenes, self.meters = before
             if entry is not None and dict(entry.options) != options_before:
                 self.hass.config_entries.async_update_entry(entry, options=cast("dict[str, Any]", options_before))   # the settings too
             if isinstance(err, ValidationError):
@@ -107,7 +109,7 @@ class BackupMixin:
         return next((str(raw[k]) for k in keys if isinstance(raw, dict) and raw.get(k)), "?")
 
     async def _import_rows(self, data: dict[str, Any], entry: ConfigEntry[Any] | None) -> dict[str, Any]:
-        added, skipped = {"devices": 0, "schedules": 0, "goals": 0, "scenes": 0}, []
+        added, skipped = {"devices": 0, "meters": 0, "schedules": 0, "goals": 0, "scenes": 0}, []
         for raw in data.get("devices") or []:
             try:
                 if not isinstance(raw, dict):
@@ -123,6 +125,13 @@ class BackupMixin:
             except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
                 name = self._row_name(raw, "name", "device_id")
                 skipped.append(f"battery {name}: {err} (re-add it, keys are not in the file)" if "required" in str(err) else f"battery {name}: {err}")
+        for raw in data.get("meters") or []:
+            try:
+                m = meter_from_dict(raw)
+                self.meters[m["meter_id"]] = m
+                added["meters"] += 1
+            except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
+                skipped.append(f"smart meter {self._row_name(raw, 'name', 'meter_id')}: {err}")
         tables: tuple[tuple[str, dict[str, dict[str, Any]], Callable[[Any], Any], Callable[[Any], dict[str, Any]]], ...] = (
             ("schedules", self.schedules, schedule_from_dict, schedule_to_dict), ("goals", self.goals, goal_from_dict, goal_to_dict))
         for kind, coll, parse, dump in tables:

@@ -64,18 +64,48 @@ def battery_device(hass: HomeAssistant, entry_id: str, config: DeviceConfig) -> 
     )
 
 
-def battery_ids(entry_id: str, stored: Iterable[str]) -> set[tuple[str, str]]:
-    """The device identifiers that belong to something HomePower still has: itself and each stored battery."""
-    return {(DOMAIN, entry_id)} | {battery_identifier(entry_id, d) for d in stored}
+METER_SENSOR_SUFFIXES = ("grid", "solar", "ct1", "ct2")      # sensor.py's per-meter sensors
 
 
-def prepare_devices(hass: HomeAssistant, entry: ConfigEntry, stored: Iterable[str]) -> None:
+def meter_identifier(entry_id: str, meter_id: str) -> tuple[str, str]:
+    """A smart meter's device. The ":" keeps it apart from every battery's (battery ids are letters, digits and _ only)."""
+    return (DOMAIN, f"{entry_id}_meter:{meter_id}")
+
+
+def meter_unique_id(entry_id: str, meter_id: str, suffix: str) -> str:
+    return f"{entry_id}_meter:{meter_id}_{suffix}"
+
+
+def meter_device(hass: HomeAssistant, entry_id: str, meter: dict[str, Any], info: dict[str, Any] | None = None) -> DeviceInfo:
+    from .core.meters import KINDS
+
+    kind = KINDS.get(meter.get("kind", "")) or {}
+    info = info or {}
+    extra: dict[str, Any] = {}
+    if info.get("serial"):
+        extra["serial_number"] = str(info["serial"])
+    if info.get("firmware"):
+        extra["sw_version"] = str(info["firmware"])
+    return DeviceInfo(
+        identifiers={meter_identifier(entry_id, meter["meter_id"])}, name=battery_device_name(meter["name"]),
+        manufacturer=kind.get("vendor"), model=info.get("model") or kind.get("label"),
+        configuration_url="homeassistant://homepower", **cast(DeviceInfo, {**_under_system(hass, entry_id), **extra}),
+    )
+
+
+def battery_ids(entry_id: str, stored: Iterable[str], meters: Iterable[str] = ()) -> set[tuple[str, str]]:
+    """The device identifiers that belong to something HomePower still has: itself, each stored battery and each smart meter."""
+    return ({(DOMAIN, entry_id)} | {battery_identifier(entry_id, d) for d in stored}
+            | {meter_identifier(entry_id, m) for m in meters})
+
+
+def prepare_devices(hass: HomeAssistant, entry: ConfigEntry, stored: Iterable[str], meters: Iterable[str] = ()) -> None:
     """Before the sensors are added: HomePower's own device exists (the batteries hang off it), and devices of batteries
     deleted while HomePower was not loaded are gone. Cosmetic: it never stops setup."""
     try:
         registry = dr.async_get(hass)
         registry.async_get_or_create(config_entry_id=entry.entry_id, **system_device(entry.entry_id))
-        keep = battery_ids(entry.entry_id, stored)
+        keep = battery_ids(entry.entry_id, stored, meters)
         for device in list(dr.async_entries_for_config_entry(registry, entry.entry_id)):
             if not device.identifiers & keep:
                 registry.async_remove_device(device.id)

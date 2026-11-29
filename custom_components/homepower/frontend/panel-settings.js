@@ -19,7 +19,7 @@ export default (U) => {
         { k: "grid_export_entity", t: "entity", dom: ["sensor"], label: "Smart meter export sensor - optional", hint: "Subtracted from import. Power or energy counter." },
         { k: "grid_invert", t: "bool", label: "Sensor is positive when exporting" },
         { k: "grid_order", t: "order", label: "Where the grid reading comes from, most trusted first", hint: (this.live.grid_source ? `Using now: ${this.live.grid_source}. ` : "No grid reading right now. ") + "The first one with a reading is used. Untick one to never use it.",
-          items: [["sensor", "The sensor chosen above"], ["battery", "A battery that measures the whole house (set per battery)"], ["glow", "Hildebrand Glow smart-meter sensor, found automatically"], ["cloud", "EcoFlow's cloud figure"]] }]],
+          items: [["sensor", "The sensor chosen above"], ["meter", "A smart meter added on the Batteries tab (Smart meters)"], ["battery", "A battery that measures the whole house (set per battery)"], ["glow", "Hildebrand Glow smart-meter sensor, found automatically"], ["cloud", "EcoFlow's cloud figure"]], added: [["meter", "sensor"]] }]],
       ["Limits", "mdi:shield-check", [
         num("import_limit_w", "House import limit (W)", "Caps total charging; with peak shaving on, batteries also discharge to stay under it."),
         { k: "peak_shaving", t: "bool", label: "Peak shaving: discharge to keep import under the limit" },
@@ -106,6 +106,7 @@ export default (U) => {
       if (f.t === "device") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}"><option value="">None</option>${this.data.devices.map((d) => `<option value="${esc(d.device_id)}" ${v === d.device_id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>`;
       if (f.t === "order") {
         const cur = String(s[f.k] || f.items.map(([k]) => k).join(",")).split(",").map((x) => x.trim()).filter(Boolean);
+        for (const [k, after] of f.added || []) if (!cur.includes(k) && !cur.includes("-" + k)) cur.splice(cur.includes(after) ? cur.indexOf(after) + 1 : 0, 0, k);   // as the backend reads an order saved before k existed
         const all = [...cur.filter((k) => f.items.some(([i]) => i === k)), ...f.items.map(([k]) => k).filter((k) => !cur.includes(k))];
         const label = Object.fromEntries(f.items);
         return `<div class="f"><label>${esc(f.label)}</label><div id="st-${f.k}" class="ordlist">${all.map((k) => `<div class="ord" data-key="${k}"><input type="checkbox" class="o-on" ${cur.includes(k) ? "checked" : ""} aria-label="Use ${esc(label[k])}"><span>${esc(label[k])}</span><button class="btn sm" data-act="ord-up" title="Move up" aria-label="Move up">▲</button><button class="btn sm" data-act="ord-down" title="Move down" aria-label="Move down">▼</button></div>`).join("")}</div>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
@@ -150,7 +151,7 @@ export default (U) => {
       }
       const el = r.getElementById("st-" + f.k);
       if (!el) continue;
-      if (f.t === "order") { out[f.k] = [...(el.querySelectorAll ? el.querySelectorAll(".ord") : [])].filter((row) => row.querySelector(".o-on").checked).map((row) => row.dataset.key).join(","); continue; }
+      if (f.t === "order") { out[f.k] = [...(el.querySelectorAll ? el.querySelectorAll(".ord") : [])].map((row) => (row.querySelector(".o-on").checked ? "" : "-") + row.dataset.key).join(","); continue; }      // "-key": switched off (a source added in a later version is then not switched on by itself)
       out[f.k] = f.t === "bool" ? el.checked : el.value.trim ? el.value.trim() : el.value;
     }
     return out;

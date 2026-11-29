@@ -35,11 +35,12 @@ export default (U) => {
     return { bats, lines, solar, G };
   },
 
-  // Solar is shown once any battery has panels; it then stays, so the page is not redrawn when the sun goes down.
+  // Solar is shown once any battery has panels, or solar from another inverter is measured (a smart meter, an Anker battery's
+  // paired meter); it then stays, so the page is not redrawn when the sun goes down.
   _flowHasSolar() {
     if (!this._flowSolar) {
       const lvs = Object.values(this.live.devices || {});
-      this._flowSolar = lvs.some((lv) => lv && (lv.has_solar || (lv.pv_w || 0) > 0));
+      this._flowSolar = lvs.some((lv) => lv && (lv.has_solar || (lv.pv_w || 0) > 0)) || this.live.solar_ext_w != null;
     }
     return this._flowSolar;
   },
@@ -77,6 +78,7 @@ export default (U) => {
     const bats = ds.map((d) => { const r = this._reading(d); return { d, r, w: r.online && !r.waiting && r.power != null ? r.power : null }; });
     let pv = null;
     for (const lv of Object.values(this.live.devices || {})) if (lv && lv.online && lv.pv_w != null) pv = (pv || 0) + lv.pv_w;
+    if (this.live.solar_ext_w != null) pv = (pv || 0) + this.live.solar_ext_w;        // solar from another inverter, measured by a meter
     let house = this.live.house_w;
     if (house == null && grid != null) house = Math.max(0, grid - bats.reduce((a, b) => a + (b.w || 0), 0) + (pv || 0));
     return { grid, pv, house, bats };

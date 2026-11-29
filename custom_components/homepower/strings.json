@@ -498,6 +498,21 @@
       },
       "cheap_share": {
         "name": "Cheap-rate share of grid import today"
+      },
+      "external_solar_power": {
+        "name": "Solar power (other inverter)"
+      },
+      "meter_grid_power": {
+        "name": "grid power"
+      },
+      "meter_solar_power": {
+        "name": "solar power"
+      },
+      "meter_ct1_power": {
+        "name": "CT1 power"
+      },
+      "meter_ct2_power": {
+        "name": "CT2 power"
       }
     },
     "switch": {

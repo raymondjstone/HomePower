@@ -13,6 +13,9 @@ export default (U) => {
       .filter((s) => s.eid);
     const one = (eid, name) => (eid ? [{ eid, name, color: "var(--primary-text-color)", width: 2.6 }] : []);
     const many = ds.length > 1;
+    // solar from another inverter (a smart meter, or an Anker battery's paired meter): its own line once there is any
+    const hasExt = this.live.solar_ext_w != null || (this.data.meters || []).length > 0;
+    const extSolar = ids.external_solar_power && hasExt ? [{ eid: ids.external_solar_power, name: "Another inverter", color: "var(--hp-solar)", width: 1.6 }] : [];
     const specs = {
       flow: { title: "Battery flow", icon: "mdi:lightning-bolt", unit: "power", signed: true, fmt: (v) => (v === 0 ? "0" : fmtW(v)),
         lead: "Power into (+) or out of (−) the batteries.", series: [...one(ids.battery_power, "All batteries"), ...(many ? perDevice("power") : [])] },
@@ -25,8 +28,8 @@ export default (U) => {
       savings: { title: "Saved today", icon: "mdi:piggy-bank-outline", raw: true, signed: true, fmt: (v) => `${cur}${(+v).toFixed(2)}`,
         lead: "The day's estimated saving as it built up (it starts again from 0 each midnight).", series: one(ids.savings_today, "Saved today") },
       solar: { title: "Solar power", icon: "mdi:solar-power", unit: "power", zero: true, fmt: (v) => (v === 0 ? "0" : fmtW(v)),
-        lead: "The solar power the batteries really measured (the forecast itself is not recorded over time).",
-        series: perDevice("solar") },
+        lead: "The solar power really measured: each battery's own panels, and solar from another inverter that a smart meter measures (the forecast itself is not recorded over time).",
+        series: [...perDevice("solar"), ...extSolar] },
       price: { title: "Price", icon: "mdi:tag-outline", raw: true, step: true, zero: true, fmt: (v) => `${cur}${(+v).toFixed(3)}`,
         lead: "Your import price per kWh, from your rates.", series: one(ids.price_now, "Price") },
     };

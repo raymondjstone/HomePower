@@ -10,6 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ._schema import vol
 from .const import DOMAIN, SIGNAL_UPDATE
+from .core.meters import catalogue as meter_catalogue
 from .core.profiles import catalogue
 from .core.serde import ValidationError
 from .core.settings import DEFAULTS, SettingsError, clean
@@ -60,6 +61,7 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
         "goals": list(mgr.goals.values()),
         "settings": _settings(entry) if entry else {},
         "catalogue": catalogue(),
+        "meters": list(mgr.meters.values()), "meter_catalogue": meter_catalogue(),
         "paused": mgr.paused, "safe": mgr.safe, "backup": mgr.backup, "away": mgr.away, "scenes": list(mgr.scenes.values()),
         "entity_ids": mgr.entity_ids(),
         "live": mgr.coordinator.view() if mgr.coordinator else {"devices": {}, "events": []},
@@ -73,7 +75,8 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
                 ws_save_goal, ws_delete_goal, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
-                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report):
+                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report,
+                ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -130,6 +133,50 @@ def _guard(fn: _Command) -> Callable[[HomeAssistant, websocket_api.ActiveConnect
 @_guard
 async def ws_save_device(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     return await _mgr(hass).save_device(msg["device"], new=msg["new"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "homepower/meter/save", vol.Required("meter"): dict, vol.Optional("new", default=False): bool}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_save_meter(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).save_meter(msg["meter"], new=msg["new"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/meter/delete", vol.Required("meter_id"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_delete_meter(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    await _mgr(hass).delete_meter(msg["meter_id"])
+    return {}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/meter/probe", vol.Required("meter"): dict})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_probe_meter(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).probe_meter(msg["meter"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/meter/shelly"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_shelly_meters(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return {"devices": _mgr(hass).shelly_meters()}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/meter/found", vol.Optional("scan", default=False): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_found_meters(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Meters found by themselves, not added yet. scan: also look on the network for Anker smart meters (a few seconds)."""
+    return {"found": await _mgr(hass).found_meter_list(scan=msg["scan"])}
 
 
 @websocket_api.websocket_command(

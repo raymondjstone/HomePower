@@ -15,7 +15,7 @@ from .const import DOMAIN
 from .core.models import Actual
 from .core.anker_x1_map import X1_ALARMS
 from .core.rates import RateTable
-from .core.sanity import grid_sign_mismatch, offline_hint
+from .core.sanity import grid_sign_mismatch, offline_hint, readings_disagree
 from .core.reconcile import Decision
 from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, REPAIR_KINDS, repair_id)
 
@@ -47,6 +47,8 @@ class AlertsMixin:
         _log_failure: Any
         _snap: Snapshot
         adapters: list[DeviceAdapter]
+        meters: list[tuple[dict[str, Any], Any]]
+        meter_readings: dict[str, Any]
         alerts: AlertTracker
         charge_watch: ChargeWatch
         daily: DailyStats
@@ -54,6 +56,10 @@ class AlertsMixin:
         hass: HomeAssistant
         health: Health
         last_grid: float | None
+        grid_source: str
+        grid_source_key: str
+        grid_age_s: float | None
+        _house_batteries: Any
         ledger: Ledger
         manager: HomePowerManager
         paused: Any
@@ -287,6 +293,104 @@ class AlertsMixin:
                         await self._notify(key, msg, ev == "raised")
             except Exception:  # noqa: BLE001 - one battery whose alerts cannot be worked out must not silence the others
                 self._log_failure(f"alerts {a.config.device_id}", "could not check the alerts of battery %s", a.config.device_id)
+        await self._check_meter_alerts(now_s)
+        try:
+            await self._check_grid_sources(now_s)
+        except Exception:  # noqa: BLE001 - a comparison of readings must never stop the alerts
+            self._log_failure("alerts grid sources", "could not compare the grid readings")
+
+    def _grid_is_counter(self) -> bool:
+        """Is the grid reading in use worked out from a kWh counter (your sensor, or Glow's usage)? Then it is an average over
+        minutes, and comparing it with a battery's or meter's reading of the moment would find differences that are not there."""
+        ent = str(getattr(self, "grid_source", "") or "")
+        st = self.hass.states.get(ent) if ent else None
+        unit = str((st.attributes.get("unit_of_measurement") if st is not None else "") or "").strip().lower()
+        return unit in ("wh", "kwh", "mwh")
+
+    async def _check_meter_alerts(self, now_s: float) -> None:
+        """A smart meter that has had no reading for as long as a battery would be called offline (Settings, "offline after"):
+        filed under Repairs, cleared when it answers again. Its grid reading has gone to the next source meanwhile."""
+        after = max(OFFLINE_ALERT_AFTER_S, 60.0 * float(getattr(self.settings, "offline_after_min", 1) or 1))
+        for m, _src in list(getattr(self, "meters", [])):
+            try:
+                mid, name = m["meter_id"], m["name"]
+                r = getattr(self, "meter_readings", {}).get(mid)
+                part = bool(r is not None and r.online and r.missing)     # it reads, but not a part HomePower needs
+                # a kWh counter that has not moved yet (a solar counter at night after a restart) is waiting, not broken
+                down = r is not None and (not r.online or part) and not r.waiting
+                what = " and ".join(x for x, role in (("the grid reading", "grid"), ("the solar from another inverter", "solar"))
+                                    if any(c["role"] == role for c in m["channels"]))
+                why = (f"its {' and '.join(r.missing)} part has no reading (check that part's sensors)" if part and r
+                       else r.error if r and r.error else "it does not answer")
+                if part and r:
+                    what = " and ".join(x for x, role in (("the grid reading", "grid"), ("the solar from another inverter", "solar")) if role in r.missing)
+                msg = (f"Smart meter {name} has no reading: {why}. "
+                       f"HomePower goes without {what or 'its readings'} from it until it answers again"
+                       + (" (the grid reading comes from the next source in Settings > Grid meter meanwhile)." if "grid" in what else ".")
+                       if down else f"Smart meter {name} is reading again.")
+                key = f"meteroffline:{mid}"
+                ev = self.alerts.observe(key, down, now_s, after)
+                if ev:
+                    self._log("meters", ("ALERT: " if ev == "raised" else "resolved: ") + msg)
+                    await self._notify(key, msg, ev == "raised")
+            except Exception:  # noqa: BLE001 - a meter whose alert cannot be worked out must not stop the others
+                self._log_failure(f"alerts meter {m.get('meter_id')}", "could not check the alerts of meter %s", m.get("meter_id"))
+
+    async def _check_grid_sources(self, now_s: float) -> None:
+        """Readings that should all be the house's grid power and clearly disagree, for 10 minutes running: at least one of
+        them measures something else (a battery that only sees its own socket, an X1 on another building's supply). Only
+        readings taken this cycle count (a battery whose reads are failing is shown with its last reading for a while: that
+        is no reading to compare). With three or more, the one that disagrees with all the others (which agree) is named on
+        its own; otherwise each disagreeing pair is an alert. Each says which reading HomePower is using."""
+        found: dict[str, tuple[str, float]] = {}            # source key -> (name, watts)
+        snap = getattr(self, "_snap", None)
+        fresh = {did: st.actual for did, st in (snap.devices.items() if snap is not None else ()) if st.actual is not None and st.actual.online}
+        names = {x.config.device_id: x.config.name for x in getattr(self, "adapters", [])}
+        for did, a in self._house_batteries(fresh, True):
+            if a.grid_w is not None and did in names:
+                found[f"bat.{did}"] = (names[did], a.grid_w)
+        for m, _src in list(getattr(self, "meters", [])):
+            r = getattr(self, "meter_readings", {}).get(m["meter_id"])
+            if (r is not None and r.online and r.grid_w is not None and not (r.error or "").startswith("last reading kept")
+                    and not r.info.get("averaged")):      # worked out from a kWh counter: an average, not comparable with a moment
+                found[f"meter.{m['meter_id']}"] = (f"smart meter {m['name']}", r.grid_w)
+        using, key_used = str(getattr(self, "grid_source", "") or ""), str(getattr(self, "grid_source_key", "") or "")
+        age = getattr(self, "grid_age_s", None)
+        if (self.last_grid is not None and key_used in ("sensor", "glow") and (age is None or age <= 120)
+                and not self._grid_is_counter()):
+            found["inuse"] = (using, self.last_grid)            # your own sensor (Glow only while it is up to date)
+        keys = sorted(found)
+        apart = {(k1, k2) for i, k1 in enumerate(keys) for k2 in keys[i + 1:] if readings_disagree(found[k1][1], found[k2][1])}
+
+        def pair(a: str, b: str) -> tuple[str, str]:
+            return (a, b) if a < b else (b, a)
+
+        odd = [k for k in keys if len(keys) >= 3 and all(pair(k, o) in apart for o in keys if o != k)
+               and all(k in p for p in apart)]
+        want: dict[str, str] = {}                          # alert key -> message while it lasts
+        use_txt = f"HomePower is using {using or 'neither'}."
+        fix = ('For a battery that only measures itself or another building, set Batteries > Edit > Limits > "Does this battery\'s '
+               'meter measure the whole house?" to No; or put the right source first in Settings > Grid meter.')
+        if odd:
+            k = odd[0]
+            others = ", ".join(f"{found[o][0]} ({found[o][1]:+.0f} W)" for o in keys if o != k)
+            want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has disagreed for 10 minutes with the other readings of "
+                                         f"your house's grid, which agree: {others}. It probably does not measure the whole house. {use_txt} {fix}")
+        else:
+            for k1, k2 in sorted(apart):
+                (n1, w1), (n2, w2) = found[k1], found[k2]
+                want[f"griddisagree:{k1}|{k2}"] = (f"{n1} ({w1:+.0f} W) and {n2} ({w2:+.0f} W) should both be your house's grid reading but "
+                                                   f"have disagreed for 10 minutes: at least one of them does not measure the whole house. {use_txt} {fix}")
+        for key in sorted(set(want) | {k for k in self.alerts.keys() if k.startswith("griddisagree:")}):
+            try:
+                active = key in want
+                ev = self.alerts.observe(key, active, now_s, 600)
+                if ev:
+                    msg = want[key] if active else "The house's grid readings agree again."
+                    self._log("grid", ("ALERT: " if ev == "raised" else "resolved: ") + msg)
+                    await self._notify(key, msg, ev == "raised")
+            except Exception:  # noqa: BLE001 - one alert that cannot be sent must not stop the others
+                self._log_failure(f"alerts {key}", "could not send the grid-reading alert %s", key)
 
     async def _on_action(self, event: Event) -> None:
         """A button on a HomePower phone notification was tapped."""

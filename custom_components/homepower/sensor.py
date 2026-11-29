@@ -11,10 +11,12 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .const import DOMAIN
 from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
 from .core.models import Actual
-from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device
+from .core.meters import KINDS as METER_KINDS
+from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator does the fetching
 _LOGGER = logging.getLogger(__name__)
@@ -26,8 +28,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
          EnergyTotal(coord, entry, "grid_in", "grid_energy_imported"), EnergyTotal(coord, entry, "grid_out", "grid_energy_exported"),
          EnergyTotal(coord, entry, "pv_in", "solar_energy"), Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
-         HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share")])
+         HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
+         ExtSolarPower(coord, entry)])
     known: set[str] = set()
+    known_meters: dict[str, tuple[str, frozenset[str]]] = {}     # meter id -> (name, what it has sensors for)
     names: dict[str, str] = {}              # each battery's name when its sensors were made, to follow a rename
 
     def _rename(did: str, new: str) -> None:
@@ -40,7 +44,73 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         except Exception:  # noqa: BLE001 - only a name: it must never stop the sensors updating
             _LOGGER.debug("could not rename the device of %s", did, exc_info=True)
 
+    def _sync_meters() -> None:
+        """Each smart meter is a device of its own with its grid and solar power (an Anker meter: each clamp set's too). A
+        meter that stops measuring something loses that sensor; its device gets the model, serial and firmware once read."""
+        now = {m["meter_id"]: m for m, _src in coord.meters}
+        for mid in list(known_meters):
+            if mid not in now:
+                known_meters.pop(mid)
+        ents: list[SensorEntity] = []
+        for mid, m in now.items():
+            want = frozenset(c["role"] for c in m["channels"] if c["role"] != "none")
+            if METER_KINDS[m["kind"]]["driver"] == "anker_meter":
+                want |= {"ct1", "ct2"}
+            was = known_meters.get(mid)
+            if was is not None and was[0] != m["name"]:
+                _rename_meter(mid, m["name"])
+            have = was[1] if was else frozenset()
+            if gone := have - want:
+                _drop_meter_sensors(mid, gone)
+            for suffix in sorted(want - have):
+                ents.append(MeterChannelPower(coord, entry, m, suffix) if suffix in ("ct1", "ct2") else MeterPower(coord, entry, m, suffix))
+            known_meters[mid] = (m["name"], want)
+            _describe_meter(mid)
+        if ents:
+            add(ents)
+
+    described: dict[str, tuple[Any, ...]] = {}
+
+    def _describe_meter(mid: str) -> None:
+        r = coord.meter_readings.get(mid)
+        info = r.info if r is not None and r.online else {}
+        what = (info.get("model"), info.get("serial"), info.get("firmware"))
+        if not any(what) or described.get(mid) == what:
+            return
+        try:
+            registry = dr.async_get(hass)
+            if device := find_device(registry, meter_identifier(entry.entry_id, mid), entry.entry_id):
+                model, serial, firmware = (str(v) if v else None for v in what)
+                registry.async_update_device(device.id, model=model or device.model, serial_number=serial or device.serial_number,
+                                             sw_version=firmware or device.sw_version)
+                described[mid] = what
+        except Exception:  # noqa: BLE001 - only how the device is described
+            _LOGGER.debug("could not describe the device of meter %s", mid, exc_info=True)
+
+    def _drop_meter_sensors(mid: str, suffixes: frozenset[str]) -> None:
+        from homeassistant.helpers import entity_registry as er
+
+        try:
+            reg = er.async_get(hass)
+            for suffix in suffixes:
+                if eid := reg.async_get_entity_id("sensor", DOMAIN, meter_unique_id(entry.entry_id, mid, suffix)):
+                    reg.async_remove(eid)
+        except Exception:  # noqa: BLE001 - a sensor left over is untidy, not harmful
+            _LOGGER.debug("could not remove a sensor of meter %s", mid, exc_info=True)
+
+    def _rename_meter(mid: str, new: str) -> None:
+        try:
+            registry = dr.async_get(hass)
+            if device := find_device(registry, meter_identifier(entry.entry_id, mid), entry.entry_id):
+                registry.async_update_device(device.id, name=battery_device_name(new))
+        except Exception:  # noqa: BLE001 - only a name
+            _LOGGER.debug("could not rename the device of meter %s", mid, exc_info=True)
+
     def _sync() -> None:
+        try:
+            _sync_meters()
+        except Exception:  # noqa: BLE001 - the meters' sensors must never stop the batteries' being added
+            _LOGGER.debug("could not add the smart meters' sensors", exc_info=True)
         known.intersection_update({a.config.device_id for a in coord.adapters})   # a re-added battery gets fresh sensors
         for a in coord.adapters:
             did, n = a.config.device_id, a.config.name
@@ -280,6 +350,83 @@ class PvString(_LiveReading):
         v, amps = a.pv_strings[self._i]
         digits: int = self._digits
         return round({"voltage": v, "current": amps, "power": v * amps}[self._kind], digits)
+
+
+class ExtSolarPower(_Base):
+    """Solar from another inverter (not a battery's own panels): what HomePower's smart meters measure, else what an Anker
+    battery's paired meter measures. Counted in HomePower's solar energy and the house's use."""
+
+    _attr_translation_key = "external_solar_power"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coord, entry)
+        self._attr_unique_id = f"{entry.entry_id}_external_solar_power"
+
+    @property
+    def native_value(self) -> int | None:
+        v = self.coordinator.solar_ext_w
+        return None if v is None else round(v)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {"source": self.coordinator.solar_ext_source or None}
+
+
+class _MeterBase(_Base):
+    """A reading of one of HomePower's smart meters, on the meter's own device."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], suffix: str) -> None:
+        super().__init__(coord, entry)
+        self._mid = meter["meter_id"]
+        self._attr_device_info = meter_device(coord.hass, entry.entry_id, meter)
+        self._attr_unique_id = meter_unique_id(entry.entry_id, self._mid, suffix)
+
+    def _reading(self) -> Any:
+        return self.coordinator.meter_readings.get(self._mid)
+
+    @property
+    def available(self) -> bool:
+        r = self._reading()
+        return super().available and any(m["meter_id"] == self._mid for m, _s in self.coordinator.meters) and r is not None and r.online
+
+
+class MeterPower(_MeterBase):
+    """The meter's grid power (+ importing) or solar power: the sum of its channels that measure it."""
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], role: str) -> None:
+        super().__init__(coord, entry, meter, role)
+        self._role = role
+        self._attr_translation_key = "meter_grid_power" if role == "grid" else "meter_solar_power"
+
+    @property
+    def native_value(self) -> int | None:
+        r = self._reading()
+        v = None if r is None else (r.grid_w if self._role == "grid" else r.solar_w)
+        return None if v is None else round(v)
+
+
+class MeterChannelPower(_MeterBase):
+    """Anker Smart Meter Gen 2: one clamp set's power as the meter measures it (+ from the grid side)."""
+
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], key: str) -> None:
+        super().__init__(coord, entry, meter, key)
+        self._key = key
+        self._attr_translation_key = "meter_ct1_power" if key == "ct1" else "meter_ct2_power"
+
+    @property
+    def native_value(self) -> int | None:
+        r = self._reading()
+        v = None if r is None else r.channels.get(self._key)
+        return None if v is None else round(v)
 
 
 class EnergyTotal(_Base):

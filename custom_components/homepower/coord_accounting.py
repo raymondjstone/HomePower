@@ -11,7 +11,7 @@ from datetime import datetime
 from .core.models import Actual, Mode
 from .core.insights import Diverter
 from .core.rates import RateTable, to_main_units
-from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT
+from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT, OTHER_SOLAR
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -42,6 +42,7 @@ class AccountingMixin:
         _export_price_now: Any
         _grid_charging: Any
         _house_load: Any
+        _solar_total: Any
         _is_cheap: Any
         _log: Any
         _price_now: Any
@@ -99,12 +100,14 @@ class AccountingMixin:
         for did, act in actuals.items():
             if act.online and (act.pv_w or 0) > 50 and did not in self.manager.pv_seen:
                 self.manager.pv_seen.add(did)      # this battery has panels: remembered for 'solar: auto'
-        pv = [a.pv_w for a in actuals.values() if a.online and a.pv_w is not None]
-        pv_in, _ = self.meter.add("pv", wall, sum(pv) if pv else None)
+        if (getattr(self, "solar_ext_w", None) or 0) > 50 and OTHER_SOLAR not in self.manager.pv_seen:
+            self.manager.pv_seen.add(OTHER_SOLAR)  # solar from another inverter is measured: the forecast can be compared with it
+        pv = self._solar_total(actuals)       # the batteries' own panels and solar measured by a smart meter
+        pv_in, _ = self.meter.add("pv", wall, pv)
         price = self._price_now(rates, now)
         self._cheap_now = self._is_cheap(rates, now, price)
         self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price))
-        load_w = self._house_load(actuals, grid, sum(pv) if pv else 0.0)
+        load_w = self._house_load(actuals, grid, pv or 0.0)
         l_in, _ = self.meter.add("load", wall, load_w)
         self.usage.add(now, g_in, g_out, l_in, pv_in)
         self.profile.record(now, load_w)

@@ -2,7 +2,7 @@
    The panel is split over several files (panel-*.js). Each adds its methods to the class below; they are loaded with
    this file's own ?v= tag so a new version is never mixed with cached old parts. */
 const V = new URL(import.meta.url).search;
-const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow"];
+const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS;
@@ -220,7 +220,8 @@ class HomePowerPanel extends HTMLElement {
     this._lastTabLoad = Date.now();
     this._tabError = null;
     try {
-      if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
+      if (this.tab === "batteries") await this._loadFoundMeters(false);
+      else if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
       else if (this.tab === "diagnostics") this._diag = await this._hass.callWS({ type: "homepower/diagnostics" });
       else if (this.tab === "insights") {
@@ -341,6 +342,7 @@ ${esc(where)}</pre></div>`;
     if (t.dataset.tab) { this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }
     const { act, id } = t.dataset;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
+    if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
     switch (act) {
       case "close": return this._closeModal();
       case "override": return this._overrideModal(id);
@@ -618,6 +620,7 @@ ${esc(where)}</pre></div>`;
       return;
     }
     if (t.name === "s-mode" || t.id === "s-allday" || t.id === "s-source") this._syncSchedForm();     // the source changes the help and which batteries can do it
+    if (this._meterChange(t)) return;
     if (t.id === "b-kind") this._renderProfile(t.value, {}, false);
     if (t.id === "b-devsel" && t.value) this._autofill(t.value);
     if (t.id === "b-control" && t.checked && !confirm("Allow HomePower to send charge/discharge commands to this battery?")) t.checked = false;

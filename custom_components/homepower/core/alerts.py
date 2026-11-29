@@ -25,6 +25,10 @@ class AlertTracker:
     def active(self) -> set[str]:
         return set(self._raised)
 
+    def keys(self) -> set[str]:
+        """Every alert being watched: raised, or a problem seen and not yet lasted long enough."""
+        return set(self._since) | self._raised
+
     def forget(self, key: str) -> list[str]:
         """Drop one alert (an exact key), or every alert under a prefix that ends in ":". Returns the raised ones dropped, so the
         caller can dismiss their notifications. (An exact match matters: "offline:garage" must not also drop "offline:garage_2".)"""

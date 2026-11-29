@@ -12,7 +12,7 @@ from .engine import Settings as EngineSettings
 DEFAULTS: dict[str, Any] = {
     "import_limit_w": 7000, "cooldown_s": 120, "total_charge_limit_w": 0, "total_discharge_limit_w": 0,
     "export_limit_w": 0, "peak_shaving": False,
-    "grid_import_entity": "", "grid_export_entity": "", "grid_invert": False, "grid_order": "sensor,battery,glow,cloud", "zero_import_device": "",
+    "grid_import_entity": "", "grid_export_entity": "", "grid_invert": False, "grid_order": "sensor,meter,battery,glow,cloud", "zero_import_device": "",
     "rates_entity": "", "rates_unit": "auto", "price_peak": None, "price_offpeak": None, "export_price": None,
     "offpeak_start": "", "offpeak_end": "", "offpeak_auto": True, "currency": "£",
     "forecast_entity": "", "forecast_share": 0.5, "forecast_use_pct": 100,
@@ -47,23 +47,43 @@ def _t(v: str) -> time | None:
         raise SettingsError(f"'{v}' is not a time (HH:MM)") from e
 
 
-GRID_SOURCES = ("sensor", "battery", "glow", "cloud")
+GRID_SOURCES = ("sensor", "meter", "battery", "glow", "cloud")
 
 
-def parse_grid_order(v: Any) -> list[str]:
-    """'battery, sensor' -> ['battery', 'sensor']: which grid readings to use, most trusted first. Left-out ones are never used."""
-    out: list[str] = []
+def _grid_parts(v: Any) -> tuple[list[str], set[str]]:
+    on: list[str] = []
+    off: set[str] = set()
     for part in str(v or "").replace(";", ",").split(","):
         part = part.strip().lower()
         if not part:
             continue
-        if part not in GRID_SOURCES:
-            raise SettingsError(f"'{part}' is not a grid reading source ({', '.join(GRID_SOURCES)})")
-        if part not in out:
-            out.append(part)
-    if not out:
+        name = part.lstrip("-")
+        if name not in GRID_SOURCES:
+            raise SettingsError(f"'{name}' is not a grid reading source ({', '.join(GRID_SOURCES)})")
+        if part.startswith("-"):
+            off.add(name)
+        elif name not in on:
+            on.append(name)
+    return on, off - set(on)
+
+
+def parse_grid_order(v: Any) -> list[str]:
+    """'battery, sensor' -> ['battery', 'sensor']: which grid readings to use, most trusted first. Left-out ones are never used,
+    except a source added after the order was saved: "meter" (a smart meter added in HomePower) goes in after "sensor" unless
+    it was switched off ("-meter"), as the panel saves an unticked source."""
+    on, off = _grid_parts(v)
+    if not on:
         raise SettingsError("choose at least one source for the grid reading")
-    return out
+    if "meter" not in on and "meter" not in off:
+        on.insert(on.index("sensor") + 1 if "sensor" in on else 0, "meter")
+    return on
+
+
+def grid_order_text(v: Any) -> str:
+    """The order as saved: the sources in use, then the ones switched off ("-name")."""
+    on, off = _grid_parts(v)
+    parse_grid_order(v)
+    return ",".join(on + [f"-{x}" for x in GRID_SOURCES if x in off])
 
 
 def parse_windows(v: str) -> list[tuple[time, time]]:
@@ -118,7 +138,7 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         if k in out:
             _t(out[k])
     if "grid_order" in out:
-        out["grid_order"] = ",".join(parse_grid_order(out["grid_order"]))
+        out["grid_order"] = grid_order_text(out["grid_order"])
     if "offpeak_extra" in out:
         parse_windows(out["offpeak_extra"])
     if "offline_after_min" in out and not 1 <= out["offline_after_min"] <= 1440:

@@ -1,0 +1,191 @@
+"""Which battery's grid reading stands for the house, and what happens when two that should both be the house's disagree.
+The case reported: an X1 on another building's supply (its own meter reads +2 kW: that building, not the house) and a
+battery at the house's grid connection reading about 0. Runs in real Home Assistant against simulated batteries."""
+import os, sys
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
+
+import asyncio, tempfile, time
+from types import SimpleNamespace
+import conftest  # noqa: F401
+import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
+from test_drivers import FakeAnker
+from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.util import dt as dt_util
+from custom_components.homepower.manager import HomePowerManager
+from custom_components.homepower.coordinator import HomePowerCoordinator
+
+
+async def main():
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
+    tmp = tempfile.mkdtemp(); hass = HomeAssistant(tmp); hass.config.config_dir = tmp
+    x1, sb = FakeAnker(), FakeAnker()
+    x1.inp[10631] = 0                     # the X1's own grid meter answers
+    x1.put(10012, 2000)                   # ...and reads 2 kW: the other building's supply, not the house
+    sb.put(10012, 20)                     # the house's grid connection: about nothing (as the Glow display showed)
+    srvs = [await asyncio.start_server(d.handle, "127.0.0.1", 0) for d in (x1, sb)]
+    xport, sport = (s.sockets[0].getsockname()[1] for s in srvs)
+    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1, options={},
+                        pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
+                        title="HomePower", unique_id="homepower", version=1)
+    mgr = HomePowerManager(hass); await mgr.async_load()
+    coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
+    _harness.attach(hass, entry, mgr)
+    hass.config_entries = SimpleNamespace(async_get_known_entry=lambda i: entry, async_entries=lambda d=None: [entry],
+                                          async_get_entry=lambda i: entry, async_update_entry=lambda e, options=None, **kw: True)
+    notes = []
+
+    async def note(key, msg, raised):
+        notes.append((key, raised, msg))
+    coord._notify = note
+
+    # the X1 first in the list, as an X1 usually is at the grid connection; the Solarbank said by the user to measure the house
+    await mgr.save_device({"device_id": "x1", "name": "Garden X1", "kind": "anker_x1", "connection": {"host": "127.0.0.1", "port": xport}})
+    await mgr.save_device({"device_id": "sb", "name": "House Solarbank", "kind": "anker_e5000_pro", "grid_meter": "yes",
+                           "connection": {"host": "127.0.0.1", "port": sport}})
+    await coord.async_refresh()
+    print("grid     :", coord.last_grid, "from", coord.grid_source)
+    assert coord.grid_source.startswith("House Solarbank") and coord.last_grid == 20, "the battery you said measures the house comes first"
+
+    # both claim the house and clearly disagree: after 10 minutes, one alert naming both and the one in use
+    t = time.monotonic()
+    await coord._check_grid_sources(t)
+    await coord._check_grid_sources(t + 601)
+    raised = [n for n in notes if n[0].startswith("griddisagree:") and n[1]]
+    assert len(raised) == 1 and "Garden X1 (+2000 W)" in raised[0][2] and "House Solarbank (+20 W)" in raised[0][2] \
+        and "HomePower is using House Solarbank" in raised[0][2], notes
+    print("alert    :", raised[0][2][:120], "...")
+    # readings a little apart (taken seconds apart) are not a disagreement; the alert clears when they agree
+    x1.put(10012, 150)
+    await coord.async_refresh()
+    await coord._check_grid_sources(t + 700)
+    assert notes[-1][0] == raised[0][0] and notes[-1][1] is False, notes[-1]
+
+    # three readings of the house's grid, one of them off: that one is named on its own (not one alert per pair)
+    third = FakeAnker(); third.put(10012, 40)
+    tsrv = await asyncio.start_server(third.handle, "127.0.0.1", 0); srvs.append(tsrv)
+    await mgr.save_device({"device_id": "th", "name": "Hall Solarbank", "kind": "anker_e5000_pro", "grid_meter": "yes",
+                           "connection": {"host": "127.0.0.1", "port": tsrv.sockets[0].getsockname()[1]}})
+    x1.put(10012, 2000)
+    await coord.async_refresh()
+    seen = len(notes)
+    t2 = time.monotonic() + 1000
+    await coord._check_grid_sources(t2)
+    await coord._check_grid_sources(t2 + 601)
+    new = [n for n in notes[seen:] if n[1]]
+    assert [n[0] for n in new] == ["griddisagree:bat.x1"], notes[seen:]
+    assert "Garden X1 (+2000 W) has disagreed" in new[0][2] and "House Solarbank (+20 W)" in new[0][2] and "Hall Solarbank (+40 W)" in new[0][2], new[0][2]
+    # a battery whose reads are failing (shown with its last reading for a while) is no reading to compare
+    tsrv.close()
+    for a in coord.adapters:
+        if a.config.device_id == "th":
+            await a.driver.client.close()
+    await coord.async_refresh()
+    assert coord.link("th") in ("stale", "offline") and coord.shown_actual("th") is not None   # still shown...
+    await coord._check_grid_sources(t2 + 700)
+    since = notes[seen:]
+    assert ("griddisagree:bat.x1", False) in [n[:2] for n in since], since       # ...but not compared: the odd-one-out alert goes
+    assert not any("th" in n[0] and n[1] for n in notes[seen + 1:]), since         # and nothing is raised about the stale one
+    await mgr.delete_device("th")
+    await coord.async_refresh()
+    await coord._check_grid_sources(t2 + 800)
+
+    # readings worked out from kWh counters are averages over minutes: never compared with a reading of the moment
+    from custom_components.homepower.meter_sources import EntityMeterSource
+    from custom_components.homepower.core.meters import meter_from_dict
+    hass.states.async_set("sensor.grid_kwh", "1000.000", {"unit_of_measurement": "kWh"})
+    cm = meter_from_dict({"meter_id": "cnt", "name": "Counter meter", "kind": "entities",
+                          "channels": [{"entity": "sensor.grid_kwh", "role": "grid"}]})
+    src = EntityMeterSource(hass, cm)
+    await src.read()
+    src.reader._c["cnt:sensor.grid_kwh"]["t"] -= 30                          # 30 s later the counter has moved 30 Wh: 3.6 kW
+    hass.states.async_set("sensor.grid_kwh", "1000.030", {"unit_of_measurement": "kWh"})
+    coord.set_meters([(cm, src)])
+    await coord._read_meters()
+    r = coord.meter_readings["cnt"]
+    assert r.online and r.grid_w is not None and r.grid_w > 3000 and r.info.get("averaged"), r
+    seen = len(notes)
+    t3 = time.monotonic() + 3000
+    await coord._check_grid_sources(t3)
+    await coord._check_grid_sources(t3 + 601)
+    assert not any("meter.cnt" in n[0] and n[1] for n in notes[seen:]), notes[seen:]
+    coord.set_meters([])
+    # the same for your own grid sensor when it is a kWh counter
+    coord.grid_source, coord.grid_source_key, coord.grid_age_s, real_last = "sensor.grid_kwh", "sensor", 0.0, coord.last_grid
+    coord.last_grid = 3600.0
+    assert coord._grid_is_counter()
+    await coord._check_grid_sources(t3 + 700)
+    await coord._check_grid_sources(t3 + 1400)
+    assert not any("inuse" in n[0] and n[1] for n in notes[seen:]), notes[seen:]
+    hass.states.async_set("sensor.grid_w", "3600", {"unit_of_measurement": "W"})       # a power sensor, by contrast, is compared
+    coord.grid_source = "sensor.grid_w"
+    assert not coord._grid_is_counter()
+    coord.last_grid = real_last
+    await coord.async_refresh()
+
+    # an X1 whose own grid meter is not answering is no whole-house meter (unless you said it is)
+    x1.put(10012, 2000)
+    x1.inp[10631] = 1
+    await mgr.save_device({**mgr.devices["sb"], "grid_meter": "auto"})       # nothing said for either now
+    coord._snap.devices  # (rebuilt)
+    for a in coord.adapters:
+        drv = getattr(a, "driver", None)
+        if drv is not None:
+            drv._slow_at = 0.0                                                # read the extras now, not in a minute
+    await coord.async_refresh()
+    act = coord.shown_actual("x1")
+    assert act is not None and act.grid_metered is False, act
+    assert not coord.grid_source.startswith("Garden X1"), coord.grid_source
+    x1.inp[10631] = 0
+    for a in coord.adapters:
+        if getattr(a, "driver", None) is not None:
+            a.driver._slow_at = 0.0
+    await coord.async_refresh()
+    assert coord.shown_actual("x1").grid_metered is True and coord.grid_source.startswith("Garden X1"), coord.grid_source
+
+    # the house's use: from a battery that measures the house, never the largest load of any battery (the X1 here reports
+    # the other building's 5 kW)
+    await mgr.save_device({**mgr.devices["x1"], "grid_meter": "no"})              # as you would set it: the X1 is elsewhere
+    await mgr.save_device({**mgr.devices["sb"], "grid_meter": "yes"})
+    x1.put(10010, 5000)
+    sb.put(10010, 600)
+    await coord.async_refresh()
+    assert coord.view()["house_w"] == 600, coord.view()["house_w"]
+    assert coord._combined(coord.shown_actuals())["load_w"] == 600                 # the "batteries could run the house" figure too
+    # ...and with no load from it, worked out from the grid reading and the batteries (not the X1's 5 kW)
+    sb.put(10010, -1)
+    await coord.async_refresh()
+    acts = coord.shown_actuals()
+    expect = max(0.0, coord.last_grid - sum(a.power_w or 0.0 for a in acts.values() if a.online) + (coord._solar_total(acts) or 0.0))
+    assert coord.view()["house_w"] == round(expect) and coord.view()["house_w"] != 5000, (coord.view()["house_w"], expect)
+    print("house    :", coord.view()["house_w"], "W (the X1's other building at 5 kW is not the house)")
+
+    # the X1 limit mirror (an option): the house's import/export limits go into an X1 that measures the house, and come back
+    # off one you say does not (on another building's supply its limits are that building's, not the house's)
+    x1.hold[10077], x1.hold[10078], x1.hold[10079] = 0, 0, 0           # import limit off, as the installer left it
+    await mgr.save_device({**mgr.devices["x1"], "control_enabled": True, "grid_meter": "auto"})
+    coord.apply_settings({"x1_grid_limits": True, "import_limit_w": 3000})
+    await coord.async_refresh()
+    coord._last_limit_sync = -1e9
+    await coord._sync_x1_limits(time.monotonic(), coord.adapters)
+    assert (x1.hold[10077], x1.hold[10078] << 16 | x1.hold[10079]) == (2, 3000), (x1.hold[10077], x1.hold[10079])
+    await mgr.save_device({**mgr.devices["x1"], "grid_meter": "no"})
+    await coord.async_refresh()
+    coord._last_limit_sync = -1e9
+    await coord._sync_x1_limits(time.monotonic(), coord.adapters)
+    assert x1.hold[10077] == 0, "taken back off: the import limit is disabled again, as the installer left it"
+    assert not any(k.startswith("x1lim:x1:") for k in coord._event_state), "and HomePower no longer counts it as its own"
+    writes = len(x1.writes)
+    coord._last_limit_sync = -1e9
+    await coord._sync_x1_limits(time.monotonic(), coord.adapters)
+    assert len(x1.writes) == writes, "and nothing more is written to it"
+    print("x1 limits: mirrored while it measures the house, taken back off once it does not")
+
+    await coord.async_close(); await mgr.async_close()
+    for s in srvs:
+        s.close()
+    print("OK: the battery you name comes first; disagreeing whole-house readings raise an alert; an X1 without its meter is not one")
+
+
+asyncio.run(main())

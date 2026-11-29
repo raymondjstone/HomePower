@@ -30,12 +30,14 @@ GRID_SLOW_AFTER_S = 120     # setup check: warn that the grid reading is not liv
 GRID_STALE_AFTER_S = 300    # control: too old to steer by (solar surplus tracking waits instead)
 ACTION_PAUSE, ACTION_HAND_BACK = "HOMEPOWER_PAUSE", "HOMEPOWER_HAND_BACK"   # buttons on phone notifications
 MONEY_SAVED, MONEY_EXPORT = "money:saved", "money:export"   # lifetime money counters, kept with the energy counters
+OTHER_SOLAR = "~other_solar"   # in pv_seen: solar from another inverter has been measured (never a battery id: those have no "~")
 FORCING_REASONS = ("schedule", "goal", "manual override", "backup reserve")
 REPAIR_KINDS = {   # alert kinds shown under Settings > Repairs (until fixed), with the title shown there
     "offline": "battery offline", "error": "command failed", "unconfirmed": "battery not following commands",
     "grid": "grid down", "protect": "battery protection active", "stuck": "battery not charging", "gridsign": "grid readings disagree",
     "alarm": "battery alarm", "health": "battery health", "trend": "battery health trend", "pv": "solar string",
-    "tariffdrift": "cheap-rate hours changed",
+    "tariffdrift": "cheap-rate hours changed", "meteroffline": "smart meter offline",
+    "griddisagree": "whole-house grid readings disagree",
 }
 
 

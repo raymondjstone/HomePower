@@ -1,9 +1,11 @@
-"""Finding Anker batteries by themselves: a quiet scan of the local network after start-up and twice a day.
+"""Finding Anker batteries (and Anker smart meters) by themselves: a quiet scan of the local network after start-up and twice a day.
 
 Anker batteries announce nothing (no zeroconf or DHCP name to match), so Home Assistant cannot find them; HomePower's own scan
 (the one behind "Add battery") is run in the background instead. A battery found that HomePower does not have yet is offered
 in Settings > Devices & services as discovered; one it has that has moved to another address gets its new address. The
 addresses HomePower already talks to are left out of the scan: an Anker battery accepts one Modbus client at a time.
+Anker Smart Meter Gen 2s the scan finds are offered on the panel (Batteries tab > Smart meters); one HomePower already reads
+that has moved to another address gets its new address.
 Switched off with Settings > "Find batteries automatically".
 """
 from __future__ import annotations
@@ -64,7 +66,8 @@ async def scan_once(hass: HomeAssistant, entry: ConfigEntry[Any], manager: HomeP
     if not enabled(entry):
         return []
     await learn_serials(manager)
-    skip = known_hosts(manager.devices)
+    await manager.learn_meter_serials()
+    skip = known_hosts(manager.devices)          # the smart meters HomePower reads are left out by discover_anker itself
     found = [f for f in await manager.discover_anker(skip=skip) if f.get("host") not in skip]
     for f in found:
         host, port, serial = f["host"], int(f.get("port") or 502), norm_serial(f.get("serial"))

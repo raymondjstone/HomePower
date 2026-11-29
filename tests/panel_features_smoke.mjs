@@ -78,7 +78,13 @@ must("grid order list: saved order first, unused ones unticked", go.indexOf('dat
   && /data-key="glow"><input type="checkbox" class="o-on" checked/.test(go) && /data-key="battery"><input type="checkbox" class="o-on" {2}aria/.test(go) && go.includes("Using now: sensor.glow_power"));
 const mkRow = (k, on) => ({ dataset: { key: k }, querySelector: () => ({ checked: on }) });
 els["st-grid_order"] = { querySelectorAll: () => [mkRow("battery", true), mkRow("glow", false), mkRow("sensor", true)] };
-must("grid order collects ticked rows in order", p._collectSettings().grid_order === "battery,sensor");
+must("grid order collects the rows in order, unticked ones as switched off", p._collectSettings().grid_order === "battery,-glow,sensor", p._collectSettings().grid_order);
+p.data.settings = { grid_order: "sensor,battery,glow,cloud" };          // saved before smart meters existed: the meter goes in after the sensor, ticked
+const go2 = p._settingsView();
+must("an order saved before the smart meter source shows it ticked after the sensor", go2.indexOf('data-key="sensor"') < go2.indexOf('data-key="meter"') && go2.indexOf('data-key="meter"') < go2.indexOf('data-key="battery"')
+  && /data-key="meter"><input type="checkbox" class="o-on" checked/.test(go2));
+p.data.settings = { grid_order: "sensor,battery,-meter" };
+must("a switched-off meter stays unticked", /data-key="meter"><input type="checkbox" class="o-on" {2}aria/.test(p._settingsView()));
 
 // ---- EcoFlow report, plan versus actual, weather, why-idle chips, safe mode
 p.live.devices.a = { online: true, soc: 40, power_w: 1200, mode: "charge", desired_mode: "charge", why: "Held by the software charge limit.", awaiting_confirm: true,

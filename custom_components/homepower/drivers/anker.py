@@ -60,6 +60,7 @@ class AnkerModbusDriver:
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
         self._firmware: str | None = None
         self._temp: float | None = None
+        self._meter_status: int | None = None       # X1: its external grid meter's status (10631: 0 normal, 1 offline, 3 fault)
         self._limits: tuple[Any, ...] | None = None
         self._pack_v: tuple[Any, ...] = ()
         self._packs_at = 0.0
@@ -145,11 +146,13 @@ class AnkerModbusDriver:
         off_grid = (plant == 2) if plant in (1, 2) else None
         return Actual(
             online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v,
+            grid_metered=None if not x1 or self._meter_status is None else self._meter_status == 0,
             pv_strings=self._pv, pv_total_w=self._pv_total_now(),
             soc=float(inp[14]),
             power_w=float(-self._i32(inp, 10008)),  # register: negative = charging; we use + charging
             mode=mode, set_power_w=set_w,
             grid_w=float(self._i32(inp, 10012)), pv_w=self._solar_w(inp), load_w=float(self._i32(inp, 10010)),
+            pv_ext_w=self._ext_solar_w(inp),
         )
 
     async def _refresh_extras(self) -> None:
@@ -172,6 +175,10 @@ class AnkerModbusDriver:
         except ModbusError as err:
             if err.code is None:
                 return          # it is not answering at all: the other extras would only wait as long again
+        try:   # its external grid meter: without it the X1's "grid power" is no meter reading (Anker's integration checks the same)
+            self._meter_status = (await self.client.read_input(10631, 1))[0]
+        except ModbusError:
+            self._meter_status = None
         if now >= self._packs_at:      # battery pack voltages every 5 minutes (pack n voltage = 10321 + 56 (n-1))
             self._packs_at = now + 300
             volts = []
@@ -201,6 +208,12 @@ class AnkerModbusDriver:
         other models, and on an X1 only while 10183 cannot be read."""
         total = self._pv_total_now()
         return total if total is not None else float(self._i32(inp, 10002))
+
+    def _ext_solar_w(self, inp: list[int]) -> float | None:
+        """"3rd Party PV Power" (10004, in Anker's Modbus documents for the Solarbanks and the X1): solar from another inverter,
+        as the Anker smart meter paired with the battery measures it. Its direction is not documented, so it is read as a size; a misread is no reading."""
+        w = abs(float(self._i32(inp, 10004)))
+        return None if w > 100_000 else w
 
     async def _refresh_pv(self) -> None:
         """X1: each PV string's voltage (0.1 V) and current (0.01 A), 10167-10182, and the total PV power (10183, 32-bit),
@@ -262,7 +275,7 @@ class AnkerModbusDriver:
         a = self._decode(inp, hold)
         info: dict[str, Any] = {
             "soc": a.soc, "power_w": a.power_w, "mode": a.mode.value if a.mode else None,
-            "grid_w": a.grid_w, "pv_w": a.pv_w, "load_w": a.load_w, "word_order": self._order,
+            "grid_w": a.grid_w, "pv_w": a.pv_w, "pv_ext_w": a.pv_ext_w, "load_w": a.load_w, "word_order": self._order,
             "max_charge_w": self._i32(inp, 10036) or None, "max_discharge_w": self._i32(inp, 10038) or None,
             "min_soc": None,
         }

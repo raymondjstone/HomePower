@@ -71,6 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     await manager.async_load()
     adapters, schedules, goals = manager.build()
     coordinator = HomePowerCoordinator(hass, entry, manager, adapters, schedules, goals)
+    coordinator.set_meters(manager.build_meters())
     manager.coordinator = coordinator
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     entry.async_on_unload(coordinator.stop_listening)      # the phone-notification buttons: gone when this setup is
@@ -96,7 +97,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
         async_dispatcher_send(hass, SIGNAL_UPDATE)
 
     entry.async_on_unload(coordinator.async_add_listener(_cycle_done))
-    prepare_devices(hass, entry, manager.devices)
+    prepare_devices(hass, entry, manager.devices, manager.meters)
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     await _add_discovered(hass, entry, manager)
@@ -235,7 +236,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
 async def async_remove_config_entry_device(hass: HomeAssistant, entry: HomePowerConfigEntry, device: dr.DeviceEntry) -> bool:
     """May the user delete this device in Home Assistant? Only one left over from a battery HomePower no longer has."""
     rd = getattr(entry, "runtime_data", None)
-    return isinstance(rd, HomePowerData) and not device.identifiers & battery_ids(entry.entry_id, rd.manager.devices)
+    return isinstance(rd, HomePowerData) and not device.identifiers & battery_ids(entry.entry_id, rd.manager.devices, rd.manager.meters)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -> bool:

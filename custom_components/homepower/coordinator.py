@@ -71,6 +71,12 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
         self.testing: set[str] = set()                              # batteries under a control test
         self.meter = EnergyMeter(manager.energy)
         self._meter = MeterReader()   # smart-meter sensors -> watts
+        self.meters: list[tuple[dict[str, Any], Any]] = []        # the smart meters (stored settings, reader): see set_meters
+        self.meter_readings: dict[str, Any] = {}                    # each meter's last reading (core/meters.MeterReading)
+        self._meter_good: dict[str, Any] = {}                       # each meter's last good reading and when (see _read_meters)
+        self.solar_ext_w: float | None = None                       # solar measured outside the batteries (meters, Anker 10004)
+        self.solar_ext_source = ""
+        self.grid_source_key = ""                                   # which source the grid reading came from (see _grid_w)
         self._tariff = None           # cheap window learnt from the rates sensor's history
         self._tariff_key: tuple[str, Any] | None = None
         self._tariff_checked, self._tariff_busy = 0.0, False
@@ -289,8 +295,9 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
                 continue
             c = a.config.caps
             items.append(BatteryFigures(c.capacity_wh, act.soc, act.online, act.power_w, c.min_soc, act.load_w, c.max_charge_w))
-        loads = [a.load_w for a in actuals.values() if a.online and a.load_w is not None]
-        return combine(items, max(loads) if loads else None)
+        # the house's use, worked out as everywhere else (_house_load): not just the largest load any battery reports
+        load = self._house_load(actuals, self.last_grid, self._solar_total(actuals) or 0.0)
+        return combine(items, load)
 
     # ------------------------------------------------------------------ the loop
     _asked_for_keys = False
@@ -373,14 +380,14 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
     @staticmethod
     def _finite(act: Actual) -> Actual:
         """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved totals."""
-        bad: dict[str, Any] = {f: None for f in ("soc", "power_w", "grid_w", "pv_w", "load_w", "temp_c", "pv_total_w")
+        bad: dict[str, Any] = {f: None for f in ("soc", "power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "temp_c", "pv_total_w")
                if isinstance(getattr(act, f), float) and (getattr(act, f) != getattr(act, f) or abs(getattr(act, f)) == float("inf"))}
         return _replace(act, **bad) if bad else act
 
     async def _async_update_data(self) -> Snapshot:
         now, mono, wall = dt_util.now(), _time.monotonic(), _time.time()
         adapters = list(self.adapters)   # a snapshot: the panel can add/remove batteries while we await I/O
-        reads = await asyncio.gather(*(self._read(a) for a in adapters))
+        reads, _ = await asyncio.gather(asyncio.gather(*(self._read(a) for a in adapters)), self._read_meters())
         actuals = {a.config.device_id: act for a, act in zip(adapters, reads)}
         # A battery removed while we were reading is dropped; one added meanwhile waits for the next cycle.
         adapters = [a for a in adapters if a.config.device_id in self._snap.devices]
@@ -398,6 +405,7 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
+        self.solar_ext_w = self._ext_solar(actuals)
         rates = self._rates()
         self._exp_table = self._export_table()
         event = self._grid_event_on()
@@ -546,7 +554,9 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
 
     async def _sync_x1_limits(self, mono: float, adapters: list[DeviceAdapter]) -> None:
         """Optional: keep an Anker X1's own import/export limits in line with HomePower's (every few minutes). With the option
-        off, or the battery monitor-only, the limits HomePower wrote are taken back off, putting back what was there before."""
+        off, the battery monitor-only, or an X1 that does not measure the house (you said No, or its own grid meter is not
+        answering: an X1 on another building's supply, say, where the house's limits are not its limits), the limits HomePower
+        wrote are taken back off, putting back what was there before."""
         s = self.settings
         if self.paused or mono - self._last_limit_sync < 300:
             return                                     # paused: batteries are left exactly as they are
@@ -556,12 +566,14 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
             if not (a.config.extra.get("house_meter") and hasattr(drv, "set_grid_limits")):
                 continue
             did = a.config.device_id
-            mirror = s.x1_grid_limits and a.config.extra.get("control_enabled", True)
+            st = self._snap.devices.get(did)
+            house = self._measures_house(a.config) and not (a.config.extra.get("grid_meter", "auto") == "auto"
+                                                            and st is not None and st.actual is not None and st.actual.grid_metered is False)
+            mirror = s.x1_grid_limits and a.config.extra.get("control_enabled", True) and house
             if mirror and s.dry_run:
                 continue                               # test run: nothing new is written (handing back still is, below)
             if not mirror and not any(k.startswith(f"x1lim:{did}:") for k in self._event_state):
                 continue                               # nothing of HomePower's in the inverter
-            st = self._snap.devices.get(did)
             if st is None or not (st.actual and st.actual.online) or (st.actual and st.actual.off_grid):
                 continue
             await self._x1_limits(a, s.engine.import_limit_w if mirror else None, s.engine.export_limit_w if mirror else None)

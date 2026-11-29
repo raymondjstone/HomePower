@@ -56,6 +56,11 @@ class ReportsMixin:
         _forecast_by_day: Any
         _has_solar: Any
         _house_load: Any
+        _solar_total: Any
+        meters: list[tuple[dict[str, Any], Any]]
+        meter_readings: dict[str, Any]
+        solar_ext_w: float | None
+        solar_ext_source: str
         _log_failure: Any
         _price_now: Any
         _price_slots: Any
@@ -282,6 +287,9 @@ class ReportsMixin:
         secrets: set[str] = set()
         conns = [a.config.extra.get("connection", {}) for a in self.adapters]
         conns += [d.get("connection", {}) for d in self.manager.devices.values() if isinstance(d, dict)]   # also ones that failed to build
+        conns += [m.get("connection") or {} for m in getattr(self.manager, "meters", {}).values() if isinstance(m, dict)]   # smart meters
+        if strict:      # a meter's serial as it reports it (one saved before its serial was learnt has none in its settings)
+            conns += [{"serial": r.info.get("serial")} for r in getattr(self, "meter_readings", {}).values() if r.info.get("serial")]
         keys = ("access_key", "secret_key", "password", "token") + (("host", "sn", "serial") if strict else ())
         for conn in conns:
             if isinstance(conn, dict):
@@ -316,7 +324,24 @@ class ReportsMixin:
         return self.scrub({"made_at": now.isoformat(), "startup": self.startup_note, "settings": plain,
                 "batteries": diag, "command_traces": self.traces.dump(), "charge_rates": dict(self.rate_learner.rates),
                 "plan_against_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
-                "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active())}, strict=True)
+                "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active()),
+                "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w}, strict=True)
+
+    def _meters_for_report(self) -> list[dict[str, Any]]:
+        """The smart meters for a bug report: kind, what each channel measures and reads, and how it is going; no names,
+        addresses, serials or entity ids."""
+        out = []
+        for n, (m, _src) in enumerate(self.meters, 1):
+            r = self.meter_readings.get(m["meter_id"])
+            info = dict(r.info) if r is not None else {}
+            for k in ("serial",):
+                info.pop(k, None)
+            out.append({"meter": f"meter {n}", "kind": m["kind"], "online": bool(r and r.online), "error": r.error if r else None,
+                        "grid_w": r.grid_w if r else None, "solar_w": r.solar_w if r else None,
+                        "channels": [{"channel": f"channel {i}", "role": c["role"], "reverse": bool(c.get("invert")),
+                                      "w": (r.channels.get(c["key"]) if r else None)} for i, c in enumerate(m["channels"], 1)],
+                        "info": info})
+        return out
 
     def hardware_report(self) -> dict[str, Any]:
         """What each battery really did under HomePower's control, to share so a model can be marked as proven on real hardware.
@@ -453,11 +478,23 @@ class ReportsMixin:
                             "view_error": True, "alarms": [], "active_schedules": [], "traces": [], "setting_changes": []}
         return out
 
+    def meters_view(self) -> dict[str, Any]:
+        """Each smart meter's last reading, for the panel."""
+        from .meter_sources import reading_view
+
+        out: dict[str, Any] = {}
+        for m, _src in self.meters:
+            try:
+                out[m["meter_id"]] = reading_view(m, self.meter_readings.get(m["meter_id"]))
+            except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
+                _LOGGER.debug("meter view failed", exc_info=True)
+                out[m["meter_id"]] = {"online": False, "channels": {}}
+        return out
+
     def _house_now(self, actuals: dict[str, Any]) -> int | None:
         """What the house is using now (the Flow tab's house figure): the same figure the energy accounting records."""
         try:
-            pv = [a.pv_w for a in actuals.values() if a.online and a.pv_w is not None]
-            w = self._house_load(actuals, self.last_grid, sum(pv) if pv else 0.0)
+            w = self._house_load(actuals, self.last_grid, self._solar_total(actuals) or 0.0)
             return None if w is None else round(w)
         except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
             _LOGGER.debug("house load for the live view failed", exc_info=True)
@@ -473,6 +510,8 @@ class ReportsMixin:
         rates = self._rates()
         return {
             "devices": out,
+            "meters": self.meters_view(),
+            "solar_ext_w": None if self.solar_ext_w is None else round(self.solar_ext_w), "solar_ext_source": self.solar_ext_source,
             "events": [list(e) for e in list(self._snap.events)[-60:]],
             "house_w": self._house_now(actuals),
             "grid_w": self.last_grid, "grid_source": self.grid_source, "grid_age_s": None if self.grid_age_s is None else round(self.grid_age_s),

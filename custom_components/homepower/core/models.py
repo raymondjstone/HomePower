@@ -51,6 +51,8 @@ class Actual:
     protected: bool = False         # manufacturer protection/calibration active
     grid_w: float | None = None     # house grid power if the device can see it (+ importing)
     pv_w: float | None = None
+    grid_metered: bool | None = None  # X1: its external grid meter answers (status 10631 = 0); False = its grid figure is no meter reading
+    pv_ext_w: float | None = None   # solar from another inverter that the battery's paired meter measures (Anker 10004); never in pv_w
     load_w: float | None = None
     limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank
     firmware: str | None = None     # software version the device reports (X1)

@@ -33,6 +33,19 @@ class ChargeWatch:
         self._since.pop(did, None)
 
 
+DISAGREE_MIN_W, DISAGREE_SHARE = 300.0, 0.3
+
+
+def readings_disagree(a: float | None, b: float | None, min_w: float = DISAGREE_MIN_W, share: float = DISAGREE_SHARE) -> bool:
+    """Two readings that should both be the house's grid power (+ importing) clearly differ: by more than `min_w` and more
+    than `share` of the larger. Readings taken a few seconds apart differ a little; one that measures something else (a
+    battery's own socket, another building) differs a lot, or points the other way."""
+    if a is None or b is None:
+        return False
+    gap = abs(a - b)
+    return gap > min_w and gap > share * max(abs(a), abs(b))
+
+
 def grid_sign_mismatch(meter_w: float | None, device_w: float | None, min_w: float = SIGN_MIN_W) -> bool:
     """The house meter and a battery's own grid reading point opposite ways by a clear margin (import is positive for both)."""
     if meter_w is None or device_w is None or abs(meter_w) < min_w or abs(device_w) < min_w:
