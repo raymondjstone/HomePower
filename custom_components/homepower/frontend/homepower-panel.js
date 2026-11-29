@@ -2,6 +2,10 @@
    The panel is split over several files (panel-*.js). Each adds its methods to the class below; they are loaded with
    this file's own ?v= tag so a new version is never mixed with cached old parts. */
 const V = new URL(import.meta.url).search;
+// Which panel files this page runs (the ?v= tag Home Assistant loaded it with). After an update and a restart of Home
+// Assistant, an open page keeps running these older files (a custom element cannot be redefined): the server tells the
+// page its tag, and a page whose tag differs reloads itself (see _checkVersion).
+const MY_TAG = new URLSearchParams(V).get("v") || "";
 const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
@@ -108,10 +112,26 @@ class HomePowerPanel extends HTMLElement {
 
   _subscribe() {
     if (this._unsub) this._unsub.then?.((u) => u(), () => {});
-    const p = this._hass.connection.subscribeMessage((ev) => { this.live = ev; if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
+    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
     this._unsub = p;
     Promise.resolve(p).catch(() => { if (this._unsub === p) this._unsub = null; });   // refused (still starting): subscribe again later
   }
+
+  // The server has newer panel files than this page runs (HomePower was updated and Home Assistant restarted): reload the
+  // page, which fetches them, so a forced refresh is never needed. Not in the middle of a form (it waits until the form is
+  // closed, with a banner meanwhile), and only once for each version: if the browser still hands back the old files, the
+  // banner asks for a reload instead of reloading over and over.
+  _checkVersion(serverTag) {
+    if (!serverTag || !MY_TAG || serverTag === MY_TAG) { this._staleTag = null; return; }
+    this._staleTag = serverTag;
+    let tried = null;
+    try { tried = sessionStorage.getItem("homepower.reloadedFor"); } catch (e) { /* storage unavailable */ }
+    if (this._modal || tried === serverTag) return;       // shown as a banner (_render); a form open: tried again when it closes
+    try { sessionStorage.setItem("homepower.reloadedFor", serverTag); } catch (e) { /* storage unavailable */ }
+    this._reloadPage();
+  }
+
+  _reloadPage() { location.reload(); }
 
   _subscribeIfNeeded() {
     if (!this._unsub) this._subscribe();
@@ -120,6 +140,7 @@ class HomePowerPanel extends HTMLElement {
   async _reload(pending) {
     try {
       this.data = await (pending || this._hass.callWS({ type: "homepower/get" }));
+      this._checkVersion((this.data.versions || {}).asset_tag);
       this.live = this.data.live || this.live;
       this._loaded = true;
       this._loadError = null;                       // a later success clears an earlier failure
@@ -269,6 +290,7 @@ ${esc(where)}</pre></div>`;
       <button class="btn sm" data-act="pause" title="Stop HomePower sending any commands">${paused ? "Resume control" : "Pause control"}</button>
       <button class="btn sm ${this.data.safe ? "pri" : ""}" data-act="safe" title="Hand every battery back to its own control and send nothing until you switch this off (stronger than Pause, which leaves them as they are)">${this.data.safe ? "Leave safe mode" : "Safe mode"}</button></header>
       ${!paused && (this.data.settings || {}).dry_run ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500">Test run: HomePower works out its plan but sends no commands. Turn it off in Settings.</div>` : ""}
+      ${this._staleTag ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">HomePower has been updated: this page is still running the previous version. <button class="btn sm" data-act="reload-page">Reload now</button></div>` : ""}
       ${paused ? `<div style="background:#b45309;color:#fff;padding:10px 20px;font-weight:500">HomePower is paused: it is only reading your batteries and will not send any commands. Batteries keep whatever they were last told to do.</div>` : ""}
       <nav>${tabs.map(([k, i, l]) => `<button class="${this.tab === k ? "on" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon>${l}</button>`).join("")}</nav>
       <main>${body}</main>`;
@@ -309,7 +331,7 @@ ${esc(where)}</pre></div>`;
 
   _openModal(html) { this._modal = true; this.shadowRoot.getElementById("modal").innerHTML = html; }
 
-  _closeModal() { this._modal = null; this.shadowRoot.getElementById("modal").innerHTML = ""; this._render(); }
+  _closeModal() { this._modal = null; this.shadowRoot.getElementById("modal").innerHTML = ""; this._render(); if (this._staleTag) this._checkVersion(this._staleTag); }
 
   _err(m) { const e = this.shadowRoot.getElementById("m-err"); if (e) e.textContent = m; }
 
@@ -354,6 +376,7 @@ ${esc(where)}</pre></div>`;
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
     switch (act) {
       case "close": return this._closeModal();
+      case "reload-page": return this._reloadPage();
       case "override": return this._overrideModal(id);
       case "clear-override":
         await this._call({ type: "homepower/override/clear", device_ids: [id] }, (m) => alert(m));

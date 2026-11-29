@@ -51,11 +51,12 @@ def _settings(entry: ConfigEntry[Any]) -> dict[str, Any]:
 
 
 def _payload(hass: HomeAssistant) -> dict[str, Any]:
-    from . import VERSION                          # here, not at the top: __init__ imports this module
+    from . import ASSET_TAG, VERSION               # here, not at the top: __init__ imports this module
 
     mgr, entry = _mgr(hass), _entry(hass)
     return {
-        "versions": {"homepower": VERSION, "home_assistant": HA_VERSION},
+        # asset_tag: which panel files this server serves; a page still running older ones reloads itself (homepower-panel.js)
+        "versions": {"homepower": VERSION, "home_assistant": HA_VERSION, "asset_tag": ASSET_TAG},
         "devices": mgr.public_devices(),
         "schedules": list(mgr.schedules.values()),
         "goals": list(mgr.goals.values()),
@@ -106,6 +107,9 @@ async def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConn
             except Exception:  # noqa: BLE001 - never let a drawing bug escape into Home Assistant's dispatcher every cycle
                 coord._log_failure("live view", "could not build the panel's live view")
                 return
+            from . import ASSET_TAG
+            # Home Assistant subscribes a page again after a restart: the first push tells a page with older panel files
+            view["asset_tag"] = ASSET_TAG
             connection.send_message(websocket_api.event_message(msg["id"], view))
 
     connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, SIGNAL_UPDATE, push)

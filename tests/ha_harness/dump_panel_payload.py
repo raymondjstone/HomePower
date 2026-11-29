@@ -47,6 +47,9 @@ async def main():
         "preview": coord.preview_view(24),
         "tariffs": coord.tariff_comparison(30),
     }
+    # The panel tests load the panel files from disk under made-up tags (?v=1): a page with its server's files. The tag that
+    # makes an open page reload itself after an update is tested on its own (tests/panel_dom/reload_on_update.mjs).
+    payload["get"]["versions"].pop("asset_tag", None)
     try:
         payload["whatif"] = coord.whatif(30, {"reserve_pct": 20, "cheap_pct": 80}, {"reserve_pct": 10, "cheap_pct": 60})
     except ValueError as err:
