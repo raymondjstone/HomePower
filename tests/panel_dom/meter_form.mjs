@@ -142,6 +142,19 @@ const gb = el._alertsBanner();
 must("the disagreement banner names both", /Garden X1 and House meter give different readings/.test(gb) && !/griddisagree/.test(gb), gb);
 el.live = { ...el.live, alerts: [] };
 
+// the Meters tab follows the live readings (a push redraws it), as the Overview does
+el._closeModal();
+el.tab = "meters"; el.live = { ...el.live, meters: { house: { online: true, grid_w: 100, solar_w: 0, channels: {}, info: {} } } }; el._render();
+el.live = { ...el.live, meters: { house: { online: false, error: "gone quiet", channels: {} } } };
+el._lastRender = 0; el._tick(true);
+must("a live update redraws the Meters tab", /No reading: gone quiet/.test(root.textContent), root.textContent.slice(0, 300));
+// ...and keyboard focus stays on the control it was on
+root.querySelector('[data-act="edit-meter"][data-id="house"]').focus();
+el.live = { ...el.live, meters: { house: { online: true, grid_w: 250, solar_w: 0, channels: {}, info: {} } } };
+el._lastRender = 0; el._tick(true);
+const fa = root.activeElement;
+must("focus survives the redraw", /Grid 250 W import/.test(root.textContent) && fa && fa.dataset.act === "edit-meter" && fa.dataset.id === "house", fa && fa.outerHTML);
+
 // the Flow tab counts the other solar
 el.live = { ...el.live, solar_ext_w: 1200 };
 el._flowSolar = false;

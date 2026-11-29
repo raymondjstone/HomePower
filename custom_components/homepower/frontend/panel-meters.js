@@ -13,7 +13,7 @@ export default (U) => {
     const head = `<div class="bar-actions"><h2>Smart meters</h2><span style="display:flex;gap:8px"><button class="btn" data-act="find-meter" ${this._meterScanning ? "disabled" : ""}><ha-icon icon="mdi:magnify"></ha-icon>${this._meterScanning ? "Looking…" : "Look for meters"}</button><button class="btn" data-act="add-meter"><ha-icon icon="mdi:plus"></ha-icon>Add smart meter</button></span></div>` + this._foundMeters();
     const ext = this.live && this.live.solar_ext_w != null
       ? `<p class="hint" style="font-size:13px;color:var(--secondary-text-color)">Solar from another inverter now: <b>${fmtW(this.live.solar_ext_w)}</b>${this.live.solar_ext_source ? ` (${esc(this.live.solar_ext_source)})` : ""}. It counts in HomePower's solar energy and the house's use.</p>` : "";
-    if (!meters.length) return head + ext + `<div class="card empty"><ha-icon icon="mdi:meter-electric-outline"></ha-icon><h3>No smart meters yet</h3>A meter on the grid connection, or on solar from another inverter (not wired through a battery), lets HomePower see the whole house: an Anker SOLIX Smart Meter Gen 2, a Shelly (Pro 3EM, Pro EM, EM...) or any meter Home Assistant already reads. HomePower only reads a meter, it never controls it.<br><br><button class="btn pri" data-act="find-meter">Look for meters</button> <button class="btn" data-act="add-meter">Add one yourself</button></div>`;
+    if (!meters.length) return head + ext + `<div class="card empty"><ha-icon icon="mdi:meter-electric-outline"></ha-icon><h3>No smart meters yet</h3>A meter on the grid connection, or on solar from another inverter (not wired through a battery), lets HomePower see the whole house: an Anker SOLIX Smart Meter Gen 2, a Shelly (Pro 3EM, Pro EM, EM...) or any meter Home Assistant already reads. HomePower only reads a meter, it never controls it.<br><br><button class="btn pri" data-act="find-meter" ${this._meterScanning ? "disabled" : ""}>${this._meterScanning ? "Looking…" : "Look for meters"}</button> <button class="btn" data-act="add-meter">Add one yourself</button></div>`;
     const cards = meters.map((m) => {
       const r = live[m.meter_id] || {}, k = cat[m.kind] || { label: m.kind };
       const state = r.pending ? `<span class="chip">Waiting for the first reading</span>`
@@ -175,6 +175,7 @@ export default (U) => {
     const id = t.dataset.id;
     switch (act) {
       case "find-meter": {
+        if (this._meterScanning) return true;            // one scan at a time
         this._meterScanning = true; this._render();
         await this._loadFoundMeters(true);
         this._meterScanning = false; if (!this._modal) this._render(); return true;

@@ -214,13 +214,15 @@ class ReportsMixin:
                 f"{', '.join(big)} looks like an EV charger or heat pump that no load rule covers, so a battery could be emptied into it. "
                 "In Settings > Protect loads, add a rule for it (for example: busy above 1000 W, block discharge).", "tab", "settings")
         add("grid", self.last_grid is not None, "Grid meter reading available", "" if self.last_grid is not None else
-            "Needed for peak shaving, the export limit, solar-only charging and savings. Pick a grid sensor in Settings.", "tab", "settings")
+            "Needed for peak shaving, the export limit, solar-only charging and savings. Pick a grid sensor in Settings, add a smart "
+            "meter (Meters tab), or say which battery measures the whole house (Batteries > Edit > Limits).", "tab", "settings")
         if self.last_grid is not None:
             age = self.grid_age_s
             fresh = age is None or age <= GRID_SLOW_AFTER_S
             add("grid_fresh", fresh, "Grid reading is live", "" if fresh else
                 f"The reading from {self.grid_source} is {age / 60:.0f} min old. Solar-only charging, peak shaving and the export "
-                "limit need a live reading: pick a faster grid sensor in Settings.", "tab", "settings")
+                "limit need a live reading: pick a faster grid sensor in Settings, or add a smart meter (Meters tab) and put it first in "
+                "Settings > Grid meter.", "tab", "settings")
         return items
 
     def _big_loads(self) -> list[str]:

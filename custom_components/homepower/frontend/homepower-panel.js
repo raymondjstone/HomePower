@@ -211,7 +211,8 @@ class HomePowerPanel extends HTMLElement {
     const now = Date.now();
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
-    if (this.tab === "overview" || this.tab === "flow") this._render();
+    // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
+    if (["overview", "flow", "batteries", "meters"].includes(this.tab)) this._render();
     else if (["plan", "insights", "diagnostics"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
 
@@ -275,7 +276,14 @@ ${esc(where)}</pre></div>`;
     this._lastHtml = html;
     // A header button (Pause, Backup, Away, Safe) redraws the page: keep what was typed into Settings and not yet saved.
     const typed = this._keepForm && this.tab === "settings" ? [...app.querySelectorAll('[id^="st-"]')].filter((e) => "value" in e || "checked" in e).map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]) : null;
+    // Keyboard focus survives a redraw (readings arrive every few seconds): the same control, found by what it does, is focused again.
+    const had = this.shadowRoot.activeElement, focusKey = had && app.contains(had) ? ["id", "data-act", "data-id", "data-tab", "data-k", "data-dir", "data-flag", "data-i"]
+      .map((k) => [k, had.getAttribute(k)]).filter(([, v]) => v != null) : null;
     app.innerHTML = html;
+    if (focusKey && focusKey.length) {
+      const again = [...app.querySelectorAll("button,a,input,select,textarea,[tabindex]")].find((e) => focusKey.every(([k, v]) => e.getAttribute(k) === v));
+      if (again) again.focus({ preventScroll: true });
+    }
     if (typed) { const now = [...app.querySelectorAll('[id^="st-"]')]; for (const [id, v] of typed) { const e = now.find((x) => x.id === id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } } }
     const mb = app.querySelector("ha-menu-button");
     if (mb) { mb.hass = this._hass; mb.narrow = this._narrow; }
