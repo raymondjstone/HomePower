@@ -60,9 +60,27 @@ el._closeModal();
 await wait(20);
 must("...but as soon as it is closed", reloads === 3, String(reloads));
 
+// the restart's own resubscription was refused (HomePower still starting): no live update comes, so the page subscribes
+// again by itself (not on every tick), and once updates come it hears of the new version and reloads
+let subs = 0;
+el.hass = { ...el._hass, connection: { subscribeMessage: (cb) => { subs++; push = cb; return Promise.resolve(() => {}); } } };
+el._liveAt = Date.now() - 120e3; el._resubAt = 0;
+el._tick(false);
+must("a dead live feed is subscribed again", subs === 1, String(subs));
+el._tick(false);
+must("...not on every tick", subs === 1, String(subs));
+el._resubAt = Date.now() - 31e3; el._tick(false);
+must("...but again 30 s later while still nothing comes", subs === 2, String(subs));
+serverTag = "0.3.15-dddddddd";
+push({ ...payload.get.live, asset_tag: serverTag });
+await wait(20);
+must("updates come again: the new version is heard and the page reloads", reloads === 4 && Date.now() - el._liveAt < 1000, String(reloads));
+el._resubAt = 0; el._tick(false);
+must("a live feed that works is left alone", subs === 2, String(subs));
+
 // a server that does not say (an older HomePower): nothing happens
 el._checkVersion(undefined);
-must("no tag from the server: nothing happens", reloads === 3 && !el._staleTag);
+must("no tag from the server: nothing happens", reloads === 4 && !el._staleTag);
 
 console.log(failures ? `${failures} FAILED` : "all reload-on-update checks passed");
 process.exit(failures ? 1 : 0);

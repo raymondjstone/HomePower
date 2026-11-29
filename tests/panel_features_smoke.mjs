@@ -244,3 +244,60 @@ p.live.alerts = [];
   p.live = { ...p.live, ecoflow_live: { on: false, connected: false, messages: 0, problem: null } };
   must("settings: nothing said while the live feed is off", !p._settingsView().includes("Right now:"));
 }
+
+// ---- the Overview's "Power, last ..." chart: the house's grid power as a line of its own (#52)
+{
+  const now = Date.now();
+  p.data = { ...p.data, devices: [dev("a", "A")], entity_ids: { devices: { a: { power: "sensor.a_p" } }, grid_power: "sensor.hp_grid" } };
+  p._hist = { a: Array.from({ length: 60 }, (_, i) => ({ t: now - (60 - i) * 5000, p: 1200 })),
+              __grid: Array.from({ length: 60 }, (_, i) => ({ t: now - (60 - i) * 5000, p: i < 30 ? 2600 : -900 })) };
+  p._flowMinV = 30; p._flowBack = null;
+  const h = p._flowChart();
+  must("power chart: a grid line", h.includes('data-key="__grid"') && h.includes(">Grid<") && h.includes('stroke-dasharray="7 5"'));
+  must("power chart: the scale covers the grid's 2.6 kW", /2[.,]?\d* kW|3 kW|3[.,]0 kW/.test(h));
+  must("power chart: the caption says what each sign means", h.includes("Grid: above 0 = importing, below = exporting"));
+  // longer periods: the grid's history comes from Home Assistant's statistics, with the batteries'
+  let asked = null;
+  p._hass = { states: {}, callWS: async (m) => { asked = m; return { "sensor.hp_grid": [{ start: now - 3 * 3600e3, mean: 400 }, { start: now - 2 * 3600e3, mean: -300 }] }; } };
+  p._flowMinV = 180; p._flowBack = null;
+  await p._backfillFlow();
+  must("power chart: the grid sensor's history is fetched", asked && asked.statistic_ids.includes("sensor.hp_grid") && asked.statistic_ids.includes("sensor.a_p"));
+  const h2 = p._flowChart();
+  const gridPath = (h2.match(/<path[^>]*stroke="var\(--primary-text-color, #3c4043\)"[^>]*>/) || [""])[0];
+  must("power chart: and drawn before the page was open", (gridPath.match(/L/g) || []).length >= 3);
+  // the legend hides it like any other line
+  // a stretch with no grid reading (the source dropped out for 40 minutes) is a break in the line, not a made-up straight line
+  p._hist.__grid = [...Array.from({ length: 20 }, (_, i) => ({ t: now - 3600e3 + i * 5000, p: 500 })),
+                    ...Array.from({ length: 20 }, (_, i) => ({ t: now - 600e3 + i * 5000, p: -500 }))];
+  p._flowMinV = 60; p._flowBack = null;
+  const hg = p._flowChart();
+  const gp = (hg.match(/<path[^>]*stroke="var\(--primary-text-color, #3c4043\)"[^>]*>/) || [""])[0];
+  must("power chart: a gap in the readings breaks the line", (gp.match(/M/g) || []).length === 2);
+  const bp = (hg.match(/<path d="[^"]*"[^>]*stroke="(?!var\(--primary-text-color, #3c4043\))[^"]*"/) || [""])[0];
+  must("power chart: a battery read all along stays one line", (bp.match(/M/g) || []).length === 1);
+  // thinned for drawing (thousands of readings), a 20-minute gap is still a break: no averaged point lands inside it
+  p._hist.__grid = [...Array.from({ length: 2000 }, (_, i) => ({ t: now - 3 * 3600e3 + i * 2000, p: 800 })),
+                    ...Array.from({ length: 2000 }, (_, i) => ({ t: now - 3 * 3600e3 + 4000e3 + 1200e3 + i * 2000, p: -800 }))];
+  p._flowMinV = 180; p._flowBack = { key: "x", at: Date.now(), data: {} };
+  const ht = p._flowChart();
+  const tp = (ht.match(/<path[^>]*stroke="var\(--primary-text-color, #3c4043\)"[^>]*>/) || [""])[0];
+  must("power chart: thinning the readings does not bridge a gap", (tp.match(/M/g) || []).length === 2);
+  const pts = p._downsample(p._hist.__grid.map((x) => ({ t: x.t, v: x.p })), 300, 15 * 60e3);
+  const gapStart = now - 3 * 3600e3 + 3998e3, gapEnd = now - 3 * 3600e3 + 5200e3;
+  must("power chart: no thinned point inside the gap", !pts.some((x) => x.t > gapStart + 1 && x.t < gapEnd - 1) && pts.length <= 302);
+  // while Home Assistant restarts (no live update), the page records no reading, not the last figures again
+  {
+    const keepHist = p._hist;
+    p._hist = {}; p._loaded = true; p.live = { ...p.live, grid_w: 1500, devices: { a: { online: true, power_w: 700 } } };
+    p.data.devices = [{ ...dev("a", "A"), driver: "anker_modbus" }];
+    p._liveAt = Date.now(); p._lastSample = 0; p._sample();
+    p._liveAt = Date.now() - 120e3; p._lastSample = 0; p._sample();          // two minutes without a live update
+    must("samples: a live reading is recorded", p._hist.__grid[0].p === 1500 && p._hist.a[0].p === 700);
+    must("samples: none while no live updates come (not the old figures again)", p._hist.__grid[1].p === null && p._hist.a[1].p === null);
+    p._hist = keepHist; p.data.devices = [dev("a", "A")];
+  }
+  p._toggleSeries("flow", "__grid");                       // a click on its legend entry
+  const h3 = p._flowChart();
+  must("power chart: the grid line can be hidden from the legend", h3.includes('data-key="__grid"') && h3.includes('aria-pressed="false"') && !h3.includes('stroke="var(--primary-text-color, #3c4043)" stroke-width="1.8"'));
+  p._toggleSeries("flow", "__grid");
+}

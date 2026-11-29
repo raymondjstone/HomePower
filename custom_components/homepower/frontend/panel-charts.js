@@ -1,6 +1,8 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class). */
 export default (U) => {
   const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS } = U;
+  const GRID_INK = "var(--primary-text-color, #3c4043)";   // the grid's line: the theme's text colour (a fallback if a theme has none)
+  const FLOW_GAP_MS = 15 * 60e3;      // the power chart: no reading for this long is a break in the line, not a straight line across
   return {
   _path(pts, W, H, color, area) {
     const max = Math.max(500, ...pts.map((x) => Math.abs(x.p)));
@@ -24,13 +26,18 @@ export default (U) => {
     return { lo: a, hi: b, ticks };
   },
 
-  _downsample(pts, maxN = 300) {
+  // At most about maxN points, each the mean of a run of neighbours. With gapMs, a run never spans a gap (points further
+  // apart than that): a mean across it would be a reading in the middle of the gap that never happened.
+  _downsample(pts, maxN = 300, gapMs = 0) {
     if (pts.length <= maxN) return pts;
     const k = Math.ceil(pts.length / maxN), out = [];
-    for (let i = 0; i < pts.length; i += k) {
-      const c = pts.slice(i, i + k);
-      out.push({ t: c.reduce((a, x) => a + x.t, 0) / c.length, v: c.reduce((a, x) => a + x.v, 0) / c.length });
+    let c = [];
+    const flush = () => { if (c.length) out.push({ t: c.reduce((a, x) => a + x.t, 0) / c.length, v: c.reduce((a, x) => a + x.v, 0) / c.length }); c = []; };
+    for (const p of pts) {
+      if (c.length && (c.length >= k || (gapMs && p.t - c[c.length - 1].t > gapMs))) flush();
+      c.push(p);
     }
+    flush();
     return out;
   },
 
@@ -52,7 +59,7 @@ export default (U) => {
     return d.toLocaleDateString([], this._tzOpt({ month: "short", day: "numeric" }));
   },
 
-  // series: [{pts:[{t,v}], color, width}]; o: {lo, hi, ticks, tmin, tmax, fmtY, height, ariaLabel}
+  // series: [{pts:[{t,v}], color, width, dash}]; o: {lo, hi, ticks, tmin, tmax, fmtY, height, ariaLabel, gapMs}
   _plot(series, o) {
     const W = 800, H = 200, { lo, hi, ticks, tmin, tmax } = o, height = o.height || 210;
     const X = (t) => ((t - tmin) / Math.max(1, tmax - tmin)) * W;
@@ -60,7 +67,10 @@ export default (U) => {
     const xt = [0, 0.25, 0.5, 0.75, 1].map((f) => tmin + f * (tmax - tmin));
     const grid = ticks.map((v) => `<line x1="0" x2="${W}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--divider-color)" stroke-opacity="${v === 0 && lo < 0 ? 1 : 0.5}" ${v === 0 && lo < 0 ? "" : 'stroke-dasharray="3 4"'} vector-effect="non-scaling-stroke"/>`).join("")
       + xt.slice(1, -1).map((t) => `<line x1="${X(t).toFixed(1)}" x2="${X(t).toFixed(1)}" y1="0" y2="${H}" stroke="var(--divider-color)" stroke-opacity=".3" vector-effect="non-scaling-stroke"/>`).join("");
-    const lines = series.map((s) => s.pts.length < 2 ? "" : `<path d="${s.pts.map((p, i) => `${i ? "L" : "M"}${X(p.t).toFixed(1)},${Math.min(H, Math.max(0, Y(p.v))).toFixed(1)}`).join("")}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2.2}"${s.dash ? ' stroke-dasharray="7 5"' : ""} stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`).join("");
+    // o.gapMs: points further apart than this were not read in between (a reading source that dropped out, a restart):
+    // the line breaks there instead of drawing a made-up straight line across the gap
+    const joined = (s, i) => i > 0 && !(o.gapMs && s.pts[i].t - s.pts[i - 1].t > o.gapMs);
+    const lines = series.map((s) => s.pts.length < 2 ? "" : `<path d="${s.pts.map((p, i) => `${joined(s, i) ? "L" : "M"}${X(p.t).toFixed(1)},${Math.min(H, Math.max(0, Y(p.v))).toFixed(1)}`).join("")}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2.2}"${s.dash ? ' stroke-dasharray="7 5"' : ""} stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`).join("");
     const ylab = ticks.map((v) => `<span style="top:${((1 - (v - lo) / Math.max(1e-9, hi - lo)) * 100).toFixed(2)}%">${o.fmtY(v)}</span>`).join("");
     const xlab = xt.map((t, i) => `<span style="left:${i * 25}%">${this._fmtT(t, tmax - tmin)}</span>`).join("");
     return `<div class="plot"><div class="plot-y" style="height:${height}px">${ylab}</div>
@@ -114,7 +124,7 @@ export default (U) => {
   // History older than this page has been open comes from Home Assistant's own statistics (5-minute averages).
   async _backfillFlow() {
     const mins = this._flowMin(), ids = (this.data.entity_ids || {}).devices || {};
-    const list = Object.values(ids).map((e) => e && e.power).filter(Boolean);
+    const list = [...Object.values(ids).map((e) => e && e.power), (this.data.entity_ids || {}).grid_power].filter(Boolean);   // each battery, and the grid
     const key = `${mins}:${list.join(",")}`;
     if (!list.length || mins <= 30 || (this._flowBack && this._flowBack.key === key && Date.now() - this._flowBack.at < 120000)) return;
     this._flowBack = { key, at: Date.now(), data: (this._flowBack && this._flowBack.key === key) ? this._flowBack.data : {} };
@@ -131,22 +141,27 @@ export default (U) => {
     const ds = this.data.devices, mins = this._flowMin(), now = Date.now(), tmin = now - mins * 60e3;
     this._backfillFlow();
     const back = (this._flowBack && this._flowBack.data) || {}, ids = (this.data.entity_ids || {}).devices || {};
-    const series = ds.map((d, i) => {
-      const live = (this._hist[d.device_id] || []).filter((x) => x.p != null && x.t >= tmin).map((x) => ({ t: x.t, v: x.p }));
+    // what the page recorded while open, and before that (longer periods) Home Assistant's 5-minute statistics of the sensor
+    const line = (samples, eid) => {
+      const live = (samples || []).filter((x) => x.p != null && x.t >= tmin).map((x) => ({ t: x.t, v: x.p }));
       const first = live.length ? live[0].t : now;
-      const eid = (ids[d.device_id] || {}).power;
       const old = mins > 30 && eid ? (back[eid] || []).filter((r) => r.mean != null).map((r) => ({ t: typeof r.start === "number" ? r.start : Date.parse(r.start), v: r.mean })).filter((x) => x.t >= tmin && x.t < first) : [];
-      return { key: d.device_id, name: d.name, pts: this._downsample([...old, ...live]), color: this._color(i), width: 2.4 };
-    }).filter((s) => s.pts.length > 1);
+      return this._downsample([...old, ...live], 300, FLOW_GAP_MS);
+    };
+    const series = ds.map((d, i) => ({ key: d.device_id, name: d.name, pts: line(this._hist[d.device_id], (ids[d.device_id] || {}).power), color: this._color(i), width: 2.4 }));
+    // the house's grid power (+ importing): dashed, in the text colour, so it is never taken for a battery
+    series.push({ key: "__grid", name: "Grid", pts: line(this._hist.__grid, (this.data.entity_ids || {}).grid_power), color: GRID_INK, width: 1.8, dash: true,
+      mark: `<i class="sw" style="background:repeating-linear-gradient(90deg,${GRID_INK} 0 5px,transparent 5px 8px)"></i>` });
+    for (let i = series.length - 1; i >= 0; i--) if (series[i].pts.length < 2) series.splice(i, 1);
     if (!series.length) return `<div class="sub" style="color:var(--secondary-text-color)">Collecting live data… the chart fills in as readings arrive.</div>`;
     const all = series.flatMap((s) => s.pts), shown = series.filter((s) => !this._isHidden("flow", s.key));
     const m = Math.max(500, ...shown.flatMap((s) => s.pts).map((x) => Math.abs(x.v)));      // the scale fits what is shown
     const nt = this._niceTicks(-m, m, 4);
     const t0 = Math.min(tmin, ...all.map((x) => x.t));
     const covered = Math.round((now - Math.min(...all.map((x) => x.t))) / 60e3);
-    return `${this._plot(shown, { lo: nt.lo, hi: nt.hi, ticks: nt.ticks, tmin: t0, tmax: now, fmtY: (v) => (v === 0 ? "0" : fmtW(v)), ariaLabel: "Battery power over time" })}
+    return `${this._plot(shown, { lo: nt.lo, hi: nt.hi, ticks: nt.ticks, tmin: t0, tmax: now, fmtY: (v) => (v === 0 ? "0" : fmtW(v)), ariaLabel: "Battery and grid power over time", gapMs: FLOW_GAP_MS })}
       <div class="legend">${this._legend("flow", series)}
-      <span>Above 0 = charging, below = discharging${covered < mins - 2 ? ` · showing the last ${covered} min so far (the page records while open${mins > 30 ? "; older data comes from Home Assistant history" : ""})` : ""}</span></div>`;
+      <span>Batteries: above 0 = charging, below = discharging. Grid: above 0 = importing, below = exporting${covered < mins - 2 ? ` · showing the last ${covered} min so far (the page records while open${mins > 30 ? "; older data comes from Home Assistant history" : ""})` : ""}</span></div>`;
   },
 
   // "Now" on Home Assistant's clock (schedules run in its time zone), as a Date whose local fields show that time: a browser in another

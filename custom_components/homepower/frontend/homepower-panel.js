@@ -6,6 +6,7 @@ const V = new URL(import.meta.url).search;
 // Assistant, an open page keeps running these older files (a custom element cannot be redefined): the server tells the
 // page its tag, and a page whose tag differs reloads itself (see _checkVersion).
 const MY_TAG = new URLSearchParams(V).get("v") || "";
+const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
 const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
@@ -111,8 +112,9 @@ class HomePowerPanel extends HTMLElement {
   }
 
   _subscribe() {
-    if (this._unsub) this._unsub.then?.((u) => u(), () => {});
-    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
+    // the old subscription (if any) is dropped first; it may already be dead (Home Assistant restarted), so failing is fine
+    if (this._unsub) this._unsub.then?.((u) => { try { Promise.resolve(u()).catch(() => {}); } catch (e) { /* already gone */ } }, () => {});
+    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
     this._unsub = p;
     Promise.resolve(p).catch(() => { if (this._unsub === p) this._unsub = null; });   // refused (still starting): subscribe again later
   }
@@ -142,6 +144,7 @@ class HomePowerPanel extends HTMLElement {
       this.data = await (pending || this._hass.callWS({ type: "homepower/get" }));
       this._checkVersion((this.data.versions || {}).asset_tag);
       this.live = this.data.live || this.live;
+      if (this.data.live) this._liveAt = Date.now();
       this._loaded = true;
       this._loadError = null;                       // a later success clears an earlier failure
     } catch (e) {
@@ -209,13 +212,16 @@ class HomePowerPanel extends HTMLElement {
     const now = Date.now();
     if (now - this._lastSample < 5000 || !this._loaded) return;
     this._lastSample = now;
+    // No live update for a minute (Home Assistant restarting, the connection lost, the computer asleep): what the page last
+    // heard is no reading of now. Recorded as none, the charts show a gap, not the old figures drawn flat across it.
+    const fresh = now - (this._liveAt || 0) < LIVE_FRESH_MS;
     for (const d of this.data.devices) {
       const r = this._reading(d);
       const h = (this._hist[d.device_id] ||= []);
-      h.push({ t: now, p: r.stale ? null : r.power });     // a held (stale) reading is not a new sample
+      h.push({ t: now, p: r.stale || !fresh ? null : r.power });     // a held (stale) reading is not a new sample
       while (h.length && h[0].t < now - 24 * 3600e3) h.shift();
     }
-    const g = this._gridW();
+    const g = fresh ? this._gridW() : null;
     (this._hist.__grid ||= []).push({ t: now, p: g });
     while (this._hist.__grid.length && this._hist.__grid[0].t < now - 24 * 3600e3) this._hist.__grid.shift();
   }
@@ -228,8 +234,16 @@ class HomePowerPanel extends HTMLElement {
       }
       return;
     }
-    if (this._modal) return;
     const now = Date.now();
+    // No live update for a minute although the page is loaded: the subscription is dead. After a restart Home Assistant
+    // subscribes an open page again by itself, but if that comes before HomePower has started it is refused, and nothing
+    // would try again: the page would sit on old figures (and never hear that there is a newer version). Try again, every
+    // 30 s until updates come.
+    if (now - (this._liveAt || 0) > LIVE_FRESH_MS && now - (this._resubAt || 0) > 30000) {
+      this._resubAt = now;
+      this._subscribe();
+    }
+    if (this._modal) return;
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
