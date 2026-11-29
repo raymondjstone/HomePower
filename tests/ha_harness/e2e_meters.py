@@ -110,6 +110,8 @@ async def main():
     # as Home Assistant does it: each Pro EM clamp on a child device of its own, and each Pro 3EM phase too (the total stays
     # on the Shelly itself)
     def child(parent, ident, name):
+        if hasattr(dreg, "async_get_or_create_child"):     # newer releases: a child device under its parent (as the Shelly integration does)
+            return dreg.async_get_or_create_child(config_entry_id="e1", identifiers={("shelly", ident)}, name=name, parent_device_id=parent.id)
         return dreg.async_get_or_create(config_entry_id="e1", identifiers={("shelly", ident)}, name=name, via_device=next(iter(parent.identifiers)))
     ch1, ch2 = child(shelly_dev, "aabbcc-em1:0", "Channel 1"), child(shelly_dev, "aabbcc-em1:1", "Channel 2")
     pro3 = dreg.async_get_or_create(config_entry_id="e1", identifiers={("shelly", "112233")}, name="House Pro 3EM", model="SPEM-003CEBEU")
@@ -331,7 +333,8 @@ async def main():
     t = await must("homepower/meter/probe", meter=mgr.meters["house"])
     assert t["online"] and mgr._meter_srcs["house"][1].client is live_client
     # renaming a meter renames its device (its sensors' entity ids stay)
-    house_dev = dreg.async_get_device(identifiers={meter_identifier("e1", "house")})
+    from custom_components.homepower.entity import find_device
+    house_dev = find_device(dreg, meter_identifier("e1", "house"), "e1")
     await must("homepower/meter/save", meter={**mgr.meters["house"], "name": "Main meter"})
     coord.async_update_listeners()
     assert dreg.async_get(house_dev.id).name == "HomePower Main meter", dreg.async_get(house_dev.id).name
@@ -351,7 +354,9 @@ async def main():
     assert reading_view({}, None) == {"online": False, "pending": True, "channels": {}}
     # a Shelly hung under a device of another integration (a hub) is its own meter; its voltage sensors are not channels
     hub = dreg.async_get_or_create(config_entry_id="e1", identifiers={("somehub", "h1")}, name="Hub")
-    em = dreg.async_get_or_create(config_entry_id="e1", identifiers={("shelly", "778899")}, name="Garage EM", via_device=("somehub", "h1"))
+    em = (dreg.async_get_or_create(config_entry_id="e1", identifiers={("shelly", "778899")}, name="Garage EM", via_device_id=hub.id)
+          if "via_device_id" in __import__("inspect").signature(dreg.async_get_or_create).parameters
+          else dreg.async_get_or_create(config_entry_id="e1", identifiers={("shelly", "778899")}, name="Garage EM", via_device=("somehub", "h1")))
     for uid, dc, obj in (("778899-emeter_0-power", "power", "garage_em_power"), ("778899-emeter_0-voltage", "voltage", "garage_em_voltage")):
         e = ereg.async_get_or_create("sensor", "shelly", uid, device_id=em.id, original_device_class=dc, suggested_object_id=obj)
         hass.states.async_set(e.entity_id, "5", {})

@@ -133,13 +133,20 @@ def shelly_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
 
     ereg, dreg = er.async_get(hass), dr.async_get(hass)
 
+    def up(dev: Any) -> str | None:
+        """The device this one hangs under: a child device's parent (Home Assistant's child devices, which have no
+        via_device_id), else the device it is connected via (older releases)."""
+        if hasattr(dev, "parent_device_id"):
+            return dev.parent_device_id   # type: ignore[no-any-return]
+        return getattr(dev, "via_device_id", None)
+
     def root(device_id: str) -> str:
         """The Shelly itself: Home Assistant puts each clamp of a Pro EM, and each phase of a Pro 3EM, on a child device of
-        its own ("Channel 1", "Phase A"), linked to the Shelly by via_device_id. One meter is the whole Shelly."""
+        its own ("Channel 1", "Phase A") under the Shelly. One meter is the whole Shelly."""
         seen = {device_id}
         dev = dreg.async_get(device_id)
-        while dev is not None and dev.via_device_id and dev.via_device_id not in seen:
-            parent = dreg.async_get(dev.via_device_id)
+        while dev is not None and (pid := up(dev)) and pid not in seen:
+            parent = dreg.async_get(pid)
             if parent is None or not any(d == "shelly" for d, _ in parent.identifiers):
                 break
             seen.add(parent.id)
@@ -183,7 +190,9 @@ def integration_meter_list(hass: HomeAssistant) -> list[dict[str, Any]]:
     found = integration_meters(sensors)
     for f in found:      # the address Anker's integration reads the meter at: the same meter, found on the network too
         dev = dreg.async_get(f["ha_device"])
-        for ce_id in (dev.config_entries if dev else ()):
+        # newer releases give each device one config_entry_id (and report reading the old config_entries); older ones the set
+        ids = {dev.config_entry_id} if dev is not None and hasattr(dev, "config_entry_id") else set(getattr(dev, "config_entries", None) or ())
+        for ce_id in (ids if dev else ()):
             ce = hass.config_entries.async_get_entry(ce_id)
             if ce is not None and ce.domain == "anker_solix_official" and ce.data.get("ip_address"):
                 f["host"] = str(ce.data["ip_address"])
