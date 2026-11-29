@@ -44,6 +44,7 @@ from .coord_alerts import AlertsMixin
 from .coord_forecast import ForecastMixin
 from .coord_reports import ReportsMixin
 from .coord_inputs import InputsMixin
+from .coord_meters import CoordMetersMixin
 from .coord_accounting import AccountingMixin
 
 if TYPE_CHECKING:
@@ -58,7 +59,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -77,6 +78,9 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
         self.solar_ext_w: float | None = None                       # solar measured outside the batteries (meters, Anker 10004)
         self.solar_ext_source = ""
         self.grid_source_key = ""                                   # which source the grid reading came from (see _grid_w)
+        from .glow_local import GlowLocal
+        self.glow_local = GlowLocal()                               # a Glow display's live readings over local MQTT
+        self.grid_mirror: set[str] = set()                          # grid-disagreement pairs that are mirror images (coord_alerts)
         self._tariff = None           # cheap window learnt from the rates sensor's history
         self._tariff_key: tuple[str, Any] | None = None
         self._tariff_checked, self._tariff_busy = 0.0, False
@@ -387,6 +391,7 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
     async def _async_update_data(self) -> Snapshot:
         now, mono, wall = dt_util.now(), _time.monotonic(), _time.time()
         adapters = list(self.adapters)   # a snapshot: the panel can add/remove batteries while we await I/O
+        await self.glow_local.async_ensure(self.hass)     # a Glow display's MQTT feed, once there is a broker
         reads, _ = await asyncio.gather(asyncio.gather(*(self._read(a) for a in adapters)), self._read_meters())
         actuals = {a.config.device_id: act for a, act in zip(adapters, reads)}
         # A battery removed while we were reading is dropped; one added meanwhile waits for the next cycle.

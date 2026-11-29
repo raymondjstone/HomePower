@@ -250,3 +250,44 @@ def test_one_meter_two_ways_in_is_offered_once():
     mine = [{"meter_id": "m", "kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.7"}, "channels": []}]
     assert [f["name"] for f in merge_found([net, shelly], [integ], mine)] == ["Shelly"]     # read over Modbus already: neither
     assert [f["name"] for f in merge_found([net], [], [])] == ["A17X8"]                    # no integration: the network one
+
+
+def test_a_meters_grid_energy_from_its_own_counters():
+    from core.meters import counted_grid_kwh, meter_energy_keys
+
+    info = {"ct1_import_kwh": 1200.5, "ct1_export_kwh": 300.0, "ct2_import_kwh": 2.0, "ct2_export_kwh": 900.0}
+    assert counted_grid_kwh(meter_from_dict(anker(ct1="grid", ct2="solar")), info) == (1200.5, 300.0)
+    rev = meter_from_dict({**anker(), "channels": [{"key": "ct1", "role": "grid", "invert": True}, {"key": "ct2", "role": "solar"}]})
+    assert counted_grid_kwh(rev, info) == (300.0, 1200.5)                    # a reversed clamp counts the other way round
+    both = meter_from_dict(anker(ct1="grid", ct2="grid"))
+    assert counted_grid_kwh(both, info) == (1202.5, 1200.0)                  # two grid clamp sets add up
+    assert counted_grid_kwh(meter_from_dict(anker(ct1="none", ct2="solar")), info) == (None, None)   # no grid clamp: none
+    assert counted_grid_kwh(meter_from_dict(anker()), {"ct1_import_kwh": 5.0}) == (5.0, None)        # a counter not read
+    assert meter_energy_keys("house") == ("mgrid:house", "msolar:house")
+
+
+def test_a_reading_the_wrong_way_round():
+    from core.sanity import cannot_export, mirror_images, readings_disagree
+
+    assert mirror_images(1200, -1150) and mirror_images(-800, 820)            # the same power, turned round
+    assert not mirror_images(1200, 1150) and not mirror_images(1200, -300)     # agreeing; or another place altogether
+    assert not mirror_images(100, -100)                                        # too small to tell
+    assert readings_disagree(1200, -1150)                                       # (and they do disagree)
+    assert cannot_export(True, 0, 0) and not cannot_export(False, 0, 0)        # night, nothing making power
+    assert not cannot_export(True, 600, 0) and not cannot_export(True, 0, 300)  # a battery discharging, or solar: it can
+
+
+def test_when_to_ask_for_a_hardware_report():
+    from datetime import datetime, timedelta, timezone
+    from core.report import hw_report_due
+
+    now = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
+    old, new = (now - timedelta(days=4)).isoformat(), (now - timedelta(days=1)).isoformat()
+    b = lambda kind, at=old, pct=95, ok=True: {"kind": kind, "test_ok": ok, "test_at": at, "plan_pct": pct}
+    assert hw_report_due([b("anker_e5000_pro"), b("anker_e5000_pro")], set(), False, now) == ["anker_e5000_pro"]   # once per type
+    assert hw_report_due([b("x", new)], set(), False, now) == []          # passed only yesterday: not yet
+    assert hw_report_due([b("x", pct=60)], set(), False, now) == []       # does not follow the plan
+    assert hw_report_due([b("x", pct=None)], set(), False, now) == []     # not known yet
+    assert hw_report_due([b("x", ok=False)], set(), False, now) == []
+    assert hw_report_due([b("x", at="nonsense")], set(), False, now) == []
+    assert hw_report_due([b("x")], {"x"}, False, now) == [] and hw_report_due([b("x")], set(), True, now) == []

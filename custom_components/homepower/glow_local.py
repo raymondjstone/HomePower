@@ -1,0 +1,76 @@
+"""A Glow display's live smart-meter readings over local MQTT (core/glow.py), through Home Assistant's MQTT integration.
+
+Used by the "glow" grid source while a reading is up to date (FRESH_S), ahead of the Hildebrand cloud sensor, which can run
+many minutes late. Nothing is needed from the user but the display publishing to the broker Home Assistant uses; without
+the MQTT integration this does nothing.
+"""
+from __future__ import annotations
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any
+
+import logging
+import time
+
+from .core.glow import TOPIC, device_of, parse
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+_LOGGER = logging.getLogger(__name__)
+FRESH_S = 60.0          # the display sends every ~10 s: a reading older than this is not the grid now
+
+
+class GlowLocal:
+    def __init__(self) -> None:
+        self.w: float | None = None
+        self.at: float | None = None          # monotonic time of the last usable reading
+        self.device: str | None = None
+        self.messages = 0
+        self._unsub: Callable[[], None] | None = None
+        self._tried_at: float | None = None
+        self._stopped = False
+
+    def on_message(self, topic: str, payload: Any, now: float | None = None) -> None:
+        w = parse(payload)
+        self.messages += 1
+        if w is None:
+            return
+        self.w, self.at, self.device = w, time.monotonic() if now is None else now, device_of(topic)
+
+    def reading(self, now: float | None = None) -> tuple[float, float] | None:
+        """(watts, age in seconds) while up to date, else None."""
+        if self.w is None or self.at is None:
+            return None
+        age = (time.monotonic() if now is None else now) - self.at
+        return (self.w, age) if age <= FRESH_S else None
+
+    async def async_start(self, hass: HomeAssistant) -> None:
+        """Listen on Home Assistant's MQTT broker, if there is one. Never fails setup."""
+        self._tried_at = time.monotonic()
+        try:
+            if "mqtt" not in hass.config.components:
+                return
+            from homeassistant.components import mqtt
+            from homeassistant.core import callback
+
+            @callback
+            def _msg(msg: Any) -> None:
+                self.on_message(msg.topic, msg.payload)
+
+            self._unsub = await mqtt.async_subscribe(hass, TOPIC, _msg, 0)
+        except Exception:  # noqa: BLE001 - the Glow feed is a convenience: without it the other grid sources are used
+            _LOGGER.debug("could not listen for a Glow display's MQTT readings", exc_info=True)
+
+    async def async_ensure(self, hass: HomeAssistant) -> None:
+        """Each cycle: start listening once MQTT is there (a broker set up after HomePower), trying at most once a minute."""
+        if self._unsub is None and not self._stopped and "mqtt" in hass.config.components                 and (self._tried_at is None or time.monotonic() - self._tried_at >= 60):
+            await self.async_start(hass)
+
+    def stop(self) -> None:
+        self._stopped = True
+        if self._unsub is not None:
+            try:
+                self._unsub()
+            except Exception:  # noqa: BLE001
+                pass
+            self._unsub = None

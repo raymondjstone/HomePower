@@ -177,6 +177,7 @@ input:focus,select:focus{outline:2px solid var(--primary-color);outline-offset:-
 details summary{cursor:pointer;color:var(--secondary-text-color);font-size:13px;margin:12px 0 0}
 .rng{display:flex;gap:10px;align-items:center}.rng input[type=range]{flex:1}.rng output{min-width:70px;text-align:right;font-weight:600}
 .tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tblw{overflow-x:auto;max-width:100%}
 .tbl th,.tbl td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--divider-color)}
 .tbl th{color:var(--secondary-text-color);font-weight:500}
 .banner{border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:14px}

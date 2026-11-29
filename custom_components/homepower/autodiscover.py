@@ -1,7 +1,7 @@
 """Finding Anker batteries (and Anker smart meters) by themselves: a quiet scan of the local network after start-up and twice a day.
 
-Anker batteries announce nothing (no zeroconf or DHCP name to match), so Home Assistant cannot find them; HomePower's own scan
-(the one behind "Add battery") is run in the background instead. A battery found that HomePower does not have yet is offered
+Anker devices announce themselves (mDNS _anker_power._udp: config_flow.async_step_zeroconf); this scan, the one behind
+"Add battery", is run in the background as well, for any that do not (an older firmware, mDNS blocked between networks). A battery found that HomePower does not have yet is offered
 in Settings > Devices & services as discovered; one it has that has moved to another address gets its new address. The
 addresses HomePower already talks to are left out of the scan: an Anker battery accepts one Modbus client at a time.
 Anker Smart Meter Gen 2s the scan finds are offered on the panel (Meters tab); one HomePower already reads

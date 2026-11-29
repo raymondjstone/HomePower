@@ -9,7 +9,8 @@ from homeassistant.core import callback
 
 from ._schema import vol
 from .const import DOMAIN
-from .core.found import ECOFLOW_LOCAL_KIND, anker_kinds, discovered_name, match_known, new_device_id, norm_serial
+from .core.found import ECOFLOW_LOCAL_KIND, anker_kinds, discovered_name, known_hosts, match_known, new_device_id, norm_serial
+from .core.meters import ANKER_METER_CODES, anker_product_code
 from .core.serde import ValidationError, fill_from_probe
 from .options_flow import HomePowerOptionsFlow, _dropdown, _num, _readings
 from .runtime import running_manager
@@ -47,12 +48,34 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             return self.async_create_entry(title="HomePower", data={})
         return self.async_show_form(step_id="user")
 
-    # ---- a battery found on the network: EcoFlow announces itself (zeroconf); Anker is found by HomePower's own scan
+    # ---- a battery found on the network: EcoFlow (_ecoflow._tcp) and Anker (_anker_power._udp, with its serial and part
+    # number, as Anker's own integration finds it) announce themselves; HomePower's own scan finds Anker ones too
     async def async_step_zeroconf(self, discovery_info: ZeroconfServiceInfo) -> config_entries.ConfigFlowResult:
         props = discovery_info.properties or {}
+        if str(getattr(discovery_info, "type", "") or "").startswith("_anker_power."):
+            serial = norm_serial(props.get("sn"))
+            if anker_product_code(serial) in ANKER_METER_CODES:          # an Anker smart meter: offered on the Meters tab
+                return await self._anker_meter_announced(str(discovery_info.host), serial, str(props.get("pn") or "").strip() or None)
+            # an address HomePower already talks to, whose serial matches no battery: the same battery, its announced serial
+            # written differently from the one it reports over Modbus (the scan, which reads that, catches a real swap)
+            mgr = running_manager(self.hass)
+            if mgr is not None and str(discovery_info.host) in known_hosts(mgr.devices)                     and match_known(mgr.devices, "anker", str(discovery_info.host), 502, serial)[0] is None:
+                return self.async_abort(reason="battery_known")
+            # its Modbus TCP service is on 502 (the announced port is Anker's own protocol)
+            return await self._discovered({"vendor": "anker", "host": str(discovery_info.host), "port": 502, "serial": serial,
+                                           "model": str(props.get("pn") or "").strip() or None})
         return await self._discovered({
             "vendor": "ecoflow", "host": str(discovery_info.host), "port": int(discovery_info.port or 502),
             "serial": norm_serial(props.get("serial")), "model": (str(props.get("model") or "").strip() or None)})
+
+    async def _anker_meter_announced(self, host: str, serial: str | None, model: str | None) -> config_entries.ConfigFlowResult:
+        """An Anker smart meter announced itself: one HomePower reads gets its new address if it moved; a new one is offered
+        on the Meters tab (Found). No flow is shown: a meter is added there, where what each clamp measures is chosen."""
+        home, mgr = self._home(), running_manager(self.hass)
+        if mgr is None or (home is not None and not home.options.get("auto_discover", True)):
+            return self.async_abort(reason="meter_found")
+        await mgr.meter_announced(host, 502, serial, model)
+        return self.async_abort(reason="meter_found")
 
     async def async_step_integration_discovery(self, discovery_info: DiscoveryInfoType) -> config_entries.ConfigFlowResult:
         return await self._discovered(dict(discovery_info))

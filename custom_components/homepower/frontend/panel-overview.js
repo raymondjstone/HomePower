@@ -41,6 +41,17 @@ export default (U) => {
       <button class="btn pri sm" data-act="goto-tariff">Set my tariff</button></div>`;
   },
 
+  // A battery type that has been under HomePower's control for a few days after passing Test control: sharing its hardware
+  // report lets that model be listed as proven. Asked once per type; "Don't ask again" stops it for good.
+  _hwReportBanner() {
+    const kinds = this.live.hw_report_ask || [];
+    if (!kinds.length) return "";
+    const profiles = (this.data.catalogue || {}).profiles || [];
+    const names = kinds.map((k) => (profiles.find((p) => p.id === k) || {}).label || k).join(", ");
+    return `<div class="banner"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><div class="t">HomePower has been controlling your <b>${esc(names)}</b> for a few days. Would you share its hardware report? It shows how the battery responded (model, firmware, test and command results; no names, keys, serial numbers or addresses) and lets that model be listed as proven for everyone.</div>
+      <button class="btn pri sm" data-act="hw-share">Share report</button> <button class="btn sm" data-act="hw-later" title="Not for this type of battery">No thanks</button> <button class="btn sm" data-act="hw-never">Don't ask again</button></div>`;
+  },
+
   _scenesCard() {
     const sc = this.data.scenes || [], L = this.live, paused = !!this.data.paused;
     const on = (x) => !!x.backup === !!L.backup && !!x.away === !!L.away && !!x.paused === paused;
@@ -104,7 +115,7 @@ export default (U) => {
       ${this.live.price_now != null ? tile("Price now", `${esc(this.live.currency || "£")}${this.live.price_now.toFixed(3)}<small>/kWh</small>`, "From your rates", "", "mdi:tag-outline", "", "price") : ""}
     </div>`;
     const cards = ds.map((d, i) => this._batCard(d, rd[i], i)).join("");
-    return `${this._alertsBanner()}${this._setupCard(false)}${this._tariffBanner()}${this._homeBattery()}${this._readinessCard()}${tiles}
+    return `${this._alertsBanner()}${this._setupCard(false)}${this._tariffBanner()}${this._hwReportBanner()}${this._homeBattery()}${this._readinessCard()}${tiles}
       <h2 style="margin:22px 0 10px;font-size:18px">Batteries</h2>
       <div class="grid g-cards">${cards}</div>
       ${this._scenesCard()}

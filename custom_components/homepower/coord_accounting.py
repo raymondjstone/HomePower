@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 
 class AccountingMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        _account_meters: Any
         _divert_entity: Any
         diverter: Diverter
         _cheapest_price: Any
@@ -42,6 +43,8 @@ class AccountingMixin:
         _export_price_now: Any
         _grid_charging: Any
         _house_load: Any
+        meters: list[tuple[dict[str, Any], Any]]
+        meter_readings: dict[str, Any]
         _solar_total: Any
         _is_cheap: Any
         _log: Any
@@ -100,8 +103,11 @@ class AccountingMixin:
         for did, act in actuals.items():
             if act.online and (act.pv_w or 0) > 50 and did not in self.manager.pv_seen:
                 self.manager.pv_seen.add(did)      # this battery has panels: remembered for 'solar: auto'
+            if act.online and (act.pv_ext_w or 0) > 50 and f"~ext:{did}" not in self.manager.pv_seen:
+                self.manager.pv_seen.add(f"~ext:{did}")   # its paired meter sees another inverter's solar (room for solar, at night too)
         if (getattr(self, "solar_ext_w", None) or 0) > 50 and OTHER_SOLAR not in self.manager.pv_seen:
             self.manager.pv_seen.add(OTHER_SOLAR)  # solar from another inverter is measured: the forecast can be compared with it
+        self._account_meters(wall)
         pv = self._solar_total(actuals)       # the batteries' own panels and solar measured by a smart meter
         pv_in, _ = self.meter.add("pv", wall, pv)
         price = self._price_now(rates, now)

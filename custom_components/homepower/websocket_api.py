@@ -76,7 +76,7 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
                 ws_save_goal, ws_delete_goal, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
-                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report,
+                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters):
         websocket_api.async_register_command(hass, cmd)
 
@@ -475,6 +475,17 @@ async def ws_hardware_report(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     """How each battery really responded to control (model, firmware, test and command results), to share: no names, keys,
     serial numbers or addresses."""
     return _coord(hass).hardware_report()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/hardware_report/answer", vol.Required("kinds"): [str],
+                                  vol.Optional("never", default=False): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_hw_report_answer(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """The hardware-report prompt answered (shared, or not now for these types; never: not again)."""
+    await _mgr(hass).hw_report_answered(msg["kinds"], msg["never"])
+    return {}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/device/confirm", vol.Required("device_id"): str})

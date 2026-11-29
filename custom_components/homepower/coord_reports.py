@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core.preview import find_conflicts, preview as build_preview
-from .core.report import ecoflow_report
+from .core.report import ecoflow_report, hw_report_due
 from .core.sanity import explain_idle, offline_hint
 from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY
 
@@ -47,6 +47,8 @@ _T = TypeVar("_T")
 
 class ReportsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        _meters_for_report: Any
+        meters_view: Any
         _combined: Any
         _condition_ok: Any
         _cycling: Any
@@ -329,21 +331,17 @@ class ReportsMixin:
                 "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active()),
                 "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w}, strict=True)
 
-    def _meters_for_report(self) -> list[dict[str, Any]]:
-        """The smart meters for a bug report: kind, what each channel measures and reads, and how it is going; no names,
-        addresses, serials or entity ids."""
-        out = []
-        for n, (m, _src) in enumerate(self.meters, 1):
-            r = self.meter_readings.get(m["meter_id"])
-            info = dict(r.info) if r is not None else {}
-            for k in ("serial",):
-                info.pop(k, None)
-            out.append({"meter": f"meter {n}", "kind": m["kind"], "online": bool(r and r.online), "error": r.error if r else None,
-                        "grid_w": r.grid_w if r else None, "solar_w": r.solar_w if r else None,
-                        "channels": [{"channel": f"channel {i}", "role": c["role"], "reverse": bool(c.get("invert")),
-                                      "w": (r.channels.get(c["key"]) if r else None)} for i, c in enumerate(m["channels"], 1)],
-                        "info": info})
-        return out
+    def _hw_report_ask(self, now: datetime) -> list[str]:
+        """Battery types to ask the user to share a hardware report for (core/report.hw_report_due)."""
+        bats = []
+        for a in self.adapters:
+            did = a.config.device_id
+            test = self.manager.tests.get(did) or {}
+            if not test.get("ok"):
+                continue
+            bats.append({"kind": a.config.kind, "test_ok": True, "test_at": test.get("at"),
+                         "plan_pct": self.plan_log.view(did, now).get("match_pct")})
+        return hw_report_due(bats, getattr(self.manager, "hw_asked", set()), bool(getattr(self.manager, "hw_never", False)), now)
 
     def hardware_report(self) -> dict[str, Any]:
         """What each battery really did under HomePower's control, to share so a model can be marked as proven on real hardware.
@@ -480,19 +478,6 @@ class ReportsMixin:
                             "view_error": True, "alarms": [], "active_schedules": [], "traces": [], "setting_changes": []}
         return out
 
-    def meters_view(self) -> dict[str, Any]:
-        """Each smart meter's last reading, for the panel."""
-        from .meter_sources import reading_view
-
-        out: dict[str, Any] = {}
-        for m, _src in self.meters:
-            try:
-                out[m["meter_id"]] = reading_view(m, self.meter_readings.get(m["meter_id"]))
-            except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
-                _LOGGER.debug("meter view failed", exc_info=True)
-                out[m["meter_id"]] = {"online": False, "channels": {}}
-        return out
-
     def _house_now(self, actuals: dict[str, Any]) -> int | None:
         """What the house is using now (the Flow tab's house figure): the same figure the energy accounting records."""
         try:
@@ -522,6 +507,7 @@ class ReportsMixin:
             "alerts": sorted(self.alerts.active()), "notes": self.last_result.notes,
             "price_now": self._price_now(rates, now),
             "meter_entity": self.grid_source, "rates_entity": self._rates_entity(),
+            "hw_report_ask": self._hw_report_ask(now), "grid_mirror": sorted(getattr(self, "grid_mirror", ())),
             "combined": self._combined(actuals), "solar_forecast": self.solar_view(now), "ecoflow_live": self.manager.live_status(), "setup": self.setup_check(), "solar_room": self.solar_room, "export_better": self._export_better(rates, now),
             "export": self._export_view(rates, now), "grid_event": self.grid_event,
             "divert": {"entity": self.settings.divert_entity, "on": self.diverter.on} if self.settings.divert_entity else None,

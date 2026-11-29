@@ -411,6 +411,23 @@ ${esc(where)}</pre></div>`;
         if (await this._call({ type: "homepower/safe", enabled: next }, (m) => alert(m))) { this._keepForm = true; await this._reload(); this._keepForm = false; }
         return;
       }
+      case "hw-share": case "hw-later": case "hw-never": {
+        const kinds = (this.live && this.live.hw_report_ask) || [];
+        if (act === "hw-share") {
+          const r = await this._call({ type: "homepower/hardware_report" }, (m) => alert(m), true);
+          if (!r) return;
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
+          a.download = `homepower-hardware-report-${this._today()}.json`;
+          a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+          window.open(this._hwIssueUrl(kinds), "_blank", "noopener");
+        }
+        if (await this._call({ type: "homepower/hardware_report/answer", kinds, never: act === "hw-never" }, (m) => alert(m))) {
+          this.live = { ...this.live, hw_report_ask: [] };
+          this._render();
+        }
+        return;
+      }
       case "download-debug":
       case "download-hw-report": {
         const hw = act === "download-hw-report";

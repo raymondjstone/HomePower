@@ -8,16 +8,14 @@ from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-import asyncio
 import time as _time
 
 from homeassistant.util import dt as dt_util
 
-from .core.meters import SOLAR_FLOOR_W, MeterReading, ext_solar
+from .core.meters import MeterReading
 from .core.models import Actual
 from .coord_base import _LOGGER, GLOW_DOMAIN, OTHER_SOLAR, _real
 
-METER_HOLD_S = 60          # a smart meter's last reading is kept this long through failed reads
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -39,6 +37,7 @@ class InputsMixin:
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, MeterReading]
         grid_source_key: str
+        glow_local: Any
         _meter_good: dict[str, tuple[MeterReading, float]]
         solar_ext_source: str
         _log_failure: Any
@@ -73,59 +72,6 @@ class InputsMixin:
             _LOGGER.debug("glow lookup failed: %s", err)
         self._glow_cache, self._glow_at = found, _time.monotonic()
         return found
-
-    def set_meters(self, meters: list[tuple[dict[str, Any], Any]]) -> None:
-        """The smart meters to read (manager.build_meters): readings of a removed meter are forgotten."""
-        self.meters = meters
-        keep = {m["meter_id"] for m, _src in meters}
-        self.meter_readings = {k: v for k, v in self.meter_readings.items() if k in keep}
-        alerts = getattr(self, "alerts", None)
-        if alerts is not None:          # a removed meter's alert goes with it (and its notification is taken down)
-            for key in alerts.keys():
-                if key.startswith("meteroffline:") and key.split(":", 1)[1] not in keep:
-                    for k in alerts.forget(key):
-                        self.hass.async_create_task(self._notify(k, "", False))
-
-    async def _read_meters(self) -> None:
-        """Read every smart meter, side by side (with the batteries). A meter that fails is a reading that says so."""
-        meters = list(self.meters)
-
-        async def one(m: dict[str, Any], src: Any) -> MeterReading:
-            try:
-                r: MeterReading = await src.read()
-                return r
-            except Exception as err:  # noqa: BLE001 - one meter can never stop the cycle
-                self._log_failure(f"meter {m['meter_id']}", "could not read the meter %s", m["name"])
-                return MeterReading(online=False, error=str(err) or type(err).__name__)
-
-        reads = await asyncio.gather(*(one(m, src) for m, src in meters))
-        now = _time.monotonic()
-        good = self._meter_good
-        current = {m["meter_id"] for m, _s in self.meters}
-        for (m, _src), r in zip(meters, reads):
-            mid = m["meter_id"]
-            if mid not in current:
-                continue          # removed while it was being read
-            if r.online:
-                good[mid] = (r, now)
-            elif mid in good and now - good[mid][1] <= METER_HOLD_S:
-                # one missed read (a busy meter, a dropped connection) is not a meter gone: its last reading stands a little
-                # while, so the grid reading does not jump to another source and back
-                last, at = good[mid]
-                r = MeterReading(online=True, channels=last.channels, grid_w=last.grid_w, solar_w=last.solar_w, missing=last.missing,
-                                 info={**last.info, "age_s": (last.info.get("age_s") or 0.0) + now - at}, error=f"last reading kept: {r.error}")
-            self.meter_readings[mid] = r
-        for mid in set(good) - current:
-            good.pop(mid, None)
-
-    def _ext_solar(self, actuals: dict[str, Actual]) -> float | None:
-        """Solar from another inverter (not a battery's own panels): what the smart meters measure, else what the Anker
-        batteries say their paired meter measures. Kept out of the batteries' own solar: it never charges a battery directly."""
-        bat = [a.pv_ext_w for a in actuals.values() if a.online and a.pv_ext_w is not None]
-        if not any(v >= SOLAR_FLOOR_W for v in bat) and OTHER_SOLAR not in self.manager.pv_seen:
-            bat = []          # every Anker battery reports 0 there when nothing is paired: that is no solar system, not "0 W of solar"
-        w, self.solar_ext_source = ext_solar([(m, self.meter_readings.get(m["meter_id"])) for m, _src in self.meters], bat)
-        return w
 
     def _solar_total(self, actuals: dict[str, Actual]) -> float | None:
         """All the house's solar now: the batteries' own panels and solar measured elsewhere (None = no reading of either)."""
@@ -190,6 +136,11 @@ class InputsMixin:
             return None
 
         def glow() -> float | None:
+            # the display's own feed over local MQTT first (every ~10 s), the Hildebrand cloud sensor (minutes late) after
+            live: tuple[float, float] | None = self.glow_local.reading() if getattr(self, "glow_local", None) is not None else None
+            if live is not None:
+                self.grid_source, self.grid_age_s, self.grid_source_key = "Glow display (local MQTT)", live[1], "glow"
+                return live[0]
             g = self._glow()
             ent = g.get("power", "") or g.get("usage", "")
             v = from_sensor(ent) if ent and not (s.grid_entity or s.grid_export_entity) else None
@@ -270,6 +221,16 @@ class InputsMixin:
             return max(0.0, grid - bat + pv_w)
         reported = [a.load_w for a in actuals.values() if a.online and a.load_w is not None and a.load_w >= 0]
         return max(reported) if reported else None
+
+    def _takes_other_solar(self, actuals: dict[str, Actual]) -> set[str]:
+        """Batteries that soak up solar from another inverter by themselves (its surplus shows at the house's grid, which
+        they follow): once such solar is measured, a battery that measures the house, or one whose paired meter sees that
+        solar (an Anker battery's 3rd party PV). A plug-in battery that sees only its own socket cannot see the surplus."""
+        if OTHER_SOLAR not in self.manager.pv_seen:
+            return set()
+        out = {did for local in (True, False) for did, _a in self._house_batteries(actuals, local)}
+        out |= {did for did in actuals if f"~ext:{did}" in self.manager.pv_seen}    # seen by day, remembered for the night
+        return out
 
     def _has_solar(self, cfg: DeviceConfig) -> bool | None:
         """Are panels attached to this battery? What the user said, else whether it has ever reported solar power."""

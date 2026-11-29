@@ -46,6 +46,23 @@ def readings_disagree(a: float | None, b: float | None, min_w: float = DISAGREE_
     return gap > min_w and gap > share * max(abs(a), abs(b))
 
 
+def mirror_images(a: float | None, b: float | None, min_w: float = DISAGREE_MIN_W) -> bool:
+    """Two readings of the same thing that are each other turned round (+1.2 kW against -1.2 kW, give or take): one of them
+    reads the wrong way round, rather than measuring something else."""
+    if a is None or b is None or min(abs(a), abs(b)) < min_w or (a > 0) == (b > 0):
+        return False
+    return abs(a + b) <= 0.25 * max(abs(a), abs(b))
+
+
+REVERSED_MIN_W = 200.0
+
+
+def cannot_export(night: bool, battery_out_w: float, solar_w: float) -> bool:
+    """With nothing that makes power (night, no battery discharging, no solar measured) a house cannot export: a grid
+    reading that says it does reads the wrong way round."""
+    return night and battery_out_w < 50 and solar_w < 20
+
+
 def grid_sign_mismatch(meter_w: float | None, device_w: float | None, min_w: float = SIGN_MIN_W) -> bool:
     """The house meter and a battery's own grid reading point opposite ways by a clear margin (import is positive for both)."""
     if meter_w is None or device_w is None or abs(meter_w) < min_w or abs(device_w) < min_w:

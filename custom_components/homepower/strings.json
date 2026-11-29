@@ -40,7 +40,8 @@
       "battery_added": "{name} was added to HomePower (monitor-only until you allow control). Open HomePower > Batteries to check its readings.",
       "battery_known": "HomePower already has this battery (its address was updated if it had changed).",
       "discovery_off": "Finding batteries automatically is switched off in HomePower's settings.",
-      "invalid": "The battery could not be added: {error}"
+      "invalid": "The battery could not be added: {error}",
+      "meter_found": "An Anker smart meter was found on your network. Add it in HomePower > Meters (it is listed under Found)."
     },
     "error": {
       "cannot_connect": "EcoFlow did not accept these keys.",
@@ -513,6 +514,18 @@
       },
       "meter_ct2_power": {
         "name": "CT2 power"
+      },
+      "house_energy": {
+        "name": "House energy used"
+      },
+      "meter_grid_energy_imported": {
+        "name": "grid energy imported"
+      },
+      "meter_grid_energy_exported": {
+        "name": "grid energy exported"
+      },
+      "meter_solar_energy": {
+        "name": "solar energy"
       }
     },
     "switch": {

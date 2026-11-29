@@ -1,8 +1,8 @@
 """Batteries found on the network, matched against the ones HomePower already has (HA-free).
 
-A battery is found two ways: EcoFlow STREAM batteries announce themselves (zeroconf `_ecoflow._tcp.local.`, the service
-EcoFlow's own integration listens for), and Anker batteries are found by HomePower's scan of the local network (Anker's
-batteries announce nothing). Either way the same question comes first: is this a battery HomePower already has? If so, and
+A battery is found two ways: EcoFlow STREAM batteries (zeroconf `_ecoflow._tcp.local.`, the service EcoFlow's own
+integration listens for) and Anker devices (`_anker_power._udp.local.`, with their serial and part number) announce
+themselves, and Anker batteries are also found by HomePower's scan of the local network. Either way the same question comes first: is this a battery HomePower already has? If so, and
 it has moved to another address (a new DHCP lease), the stored address is put right; nothing is offered.
 """
 from __future__ import annotations

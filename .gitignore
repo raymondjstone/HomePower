@@ -9,3 +9,4 @@ __pycache__/
 .coverage
 .coveragerc
 node_modules/
+.ha-venvs/

@@ -152,6 +152,25 @@ const wideText = await page.evaluate(() => window.__panel.shadowRoot.textContent
 must("wide scan: real click, shows the open ports and the counts", wideText.includes("2 open: 502 (Modbus TCP), 4321") && wideText.includes("9,998 closed") && wideText.includes("wide scan"));
 await page.locator(".card", { has: page.locator("h2", { hasText: "Find local control ports" }) }).first().screenshot({ path: path.join(SHOTS, "diagnostics-ports-wide.png") });
 
+// a phone: every tab at 390 px wide renders and does not scroll sideways (the page itself; wide tables scroll inside their card)
+await page.setViewportSize({ width: 390, height: 844 });
+for (const tab of tabs) {
+  await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._lastHtml = null; p._render(); }, tab);
+  await page.waitForTimeout(150);
+  const info = await page.evaluate(() => {
+    const root = window.__panel.shadowRoot, app = root.getElementById("app");
+    const wide = [...root.querySelectorAll(".card")].filter((c) => c.getBoundingClientRect().right > window.innerWidth + 2)
+      .map((c) => (c.querySelector("h2, h3") || {}).textContent || c.className).slice(0, 3);
+    return { text: app.innerText, cards: root.querySelectorAll(".card").length, wide,
+             overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2 };
+  });
+  if (info.overflowX) console.log("  too wide:", await page.evaluate(() => [...window.__panel.shadowRoot.querySelectorAll("*")]
+    .filter((e) => e.getBoundingClientRect().right > window.innerWidth + 2 && !e.closest("nav"))
+    .map((e) => `${e.tagName} [${(e.textContent || "").trim().slice(0, 30)}]`).slice(0, 6).join(" | ")));
+  must(`phone, tab ${tab}: renders and fits the width`, info.cards > 0 && !info.overflowX && !info.wide.length, JSON.stringify({ overflowX: info.overflowX, wide: info.wide }));
+  await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
+}
+
 must("no console errors, warnings or failed requests", errors.length === 0, errors.slice(0, 5).join(" | "));
 await browser.close(); server.close();
 console.log("screenshots in", SHOTS);

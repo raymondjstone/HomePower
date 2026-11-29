@@ -2,9 +2,34 @@
 from __future__ import annotations
 from typing import Any
 
-from datetime import time
+from datetime import datetime, time
 from math import sqrt
 from statistics import mean
+
+
+HW_ASK_DAYS = 3        # days of control after Test control passed before asking for a hardware report
+HW_ASK_PLAN_PCT = 80   # and how well it must follow the plan (as the report's "proven")
+
+
+def hw_report_due(batteries: list[dict[str, Any]], asked: set[str], never: bool, now: datetime) -> list[str]:
+    """The battery types worth a hardware report now: Test control passed at least HW_ASK_DAYS ago and the battery follows
+    the plan, and the user has not been asked about that type before (or said never). Each entry: kind, test_ok, test_at
+    (ISO time), plan_pct."""
+    if never:
+        return []
+    out: list[str] = []
+    for b in batteries:
+        kind = str(b.get("kind") or "")
+        if not kind or kind in asked or kind in out or not b.get("test_ok") or (b.get("plan_pct") or 0) < HW_ASK_PLAN_PCT:
+            continue
+        try:
+            at = datetime.fromisoformat(str(b.get("test_at")))
+            if (now - at).total_seconds() < HW_ASK_DAYS * 86400:
+                continue
+        except (TypeError, ValueError):
+            continue
+        out.append(kind)
+    return out
 
 
 def ecoflow_report(results: list[dict[str, Any]], match_pct: int | None, rate_w: int | None, verdict: str) -> dict[str, Any]:

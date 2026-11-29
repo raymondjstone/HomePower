@@ -165,7 +165,17 @@ async def main():
     entry.async_on_unload = lambda f: None
     await S.async_setup_entry(hass, entry, lambda ents: added.extend(ents))
     ids = sorted(e.unique_id for e in added if e.unique_id.startswith("e1_meter:"))
-    assert ids == ["e1_meter:house_ct1", "e1_meter:house_ct2", "e1_meter:house_grid", "e1_meter:house_solar", "e1_meter:shed_solar"], ids
+    assert ids == ["e1_meter:house_ct1", "e1_meter:house_ct2", "e1_meter:house_grid", "e1_meter:house_grid_in", "e1_meter:house_grid_out",
+                   "e1_meter:house_solar", "e1_meter:house_solar_in", "e1_meter:shed_solar", "e1_meter:shed_solar_in"], ids
+    # energy for the Energy dashboard: an Anker meter's grid from its own counters, solar added up by HomePower; the house's use
+    by_uid = {e.unique_id: e for e in added}
+    assert by_uid["e1_meter:house_grid_in"].native_value == 12345.6 and by_uid["e1_meter:house_grid_out"].native_value == 78.9
+    assert by_uid["e1_meter:house_grid_in"].state_class == "total_increasing" and by_uid["e1_meter:house_grid_in"].native_unit_of_measurement == "kWh"
+    for _ in range(3):
+        await asyncio.sleep(0.2); await coord.async_refresh()
+    assert coord.meter.get("msolar:house_in") > 0 and coord.meter.get("msolar:shed_in") > 0           # added up each cycle
+    assert by_uid["e1_meter:house_solar_in"].native_value == round(coord.meter.get("msolar:house_in"), 3)
+    assert "e1_energy_load_in" in by_uid and by_uid["e1_energy_load_in"].native_value >= 0
     from custom_components.homepower.entity import meter_identifier
     house_dev = dreg.async_get_or_create(config_entry_id="e1", identifiers={meter_identifier("e1", "house")}, name="HomePower House meter")
     ereg.async_get_or_create("sensor", "homepower", "e1_meter:house_solar", config_entry=None, device_id=house_dev.id)
@@ -182,7 +192,7 @@ async def main():
     before = len(added)
     await must("homepower/meter/save", meter={**mgr.meters["house"], "channels": [{"key": "ct1", "role": "grid"}, {"key": "ct2", "role": "solar"}]})
     coord.async_update_listeners()
-    assert [e.unique_id for e in added[before:]] == ["e1_meter:house_solar"], [e.unique_id for e in added[before:]]   # back again
+    assert [e.unique_id for e in added[before:]] == ["e1_meter:house_solar", "e1_meter:house_solar_in"], [e.unique_id for e in added[before:]]   # back again (power and energy)
     await coord.async_refresh()
 
     # solar energy and the house's use include the other solar
@@ -424,6 +434,7 @@ async def main():
     ereg.async_get_or_create("sensor", "homepower", "e1_meter:house_grid", config_entry=entry)        # its sensor goes with it
     await must("homepower/meter/delete", meter_id="house")
     assert ereg.async_get_entity_id("sensor", "homepower", "e1_meter:house_grid") is None
+    assert not any(k.startswith(("mgrid:house_", "msolar:house_")) for k in coord.meter.totals), "its own energy totals go with it"
     await must("homepower/meter/delete", meter_id="shed")
     await coord.async_refresh()
     assert coord.meters == [] and coord.solar_ext_w == 1500, coord.solar_ext_w          # back to the battery's own copy

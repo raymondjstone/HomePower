@@ -96,6 +96,53 @@ async def main():
     print("schedule :", st.desired, "|", st.reason)
     assert "room left for solar" in st.reason and (st.desired.target_soc == ceiling or st.desired.mode.value == "hold")
 
+    # --- solar from another inverter: a battery that measures the house soaks it up too, and gets room; a plug-in one does not
+    devs = [FakeAnker(), FakeAnker()]
+    srvs = [await asyncio.start_server(d.handle, "127.0.0.1", 0) for d in devs]
+    await mgr.save_device({"device_id": "house", "name": "House", "kind": "anker_e5000_pro", "grid_meter": "yes", "solar": "no",
+                           "connection": {"host": "127.0.0.1", "port": srvs[0].sockets[0].getsockname()[1]}, "control_enabled": True})
+    await mgr.save_device({"device_id": "plug", "name": "Plug", "kind": "anker_e5000_pro", "grid_meter": "no", "solar": "no",
+                           "connection": {"host": "127.0.0.1", "port": srvs[1].sockets[0].getsockname()[1]}, "control_enabled": True})
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert set(room["batteries"]) == {"a"}, room["batteries"]                     # no other solar measured yet: panels only
+    mgr.pv_seen.add("~other_solar")                                              # solar from another inverter has been measured
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    print("other    :", room["other_solar_batteries"], {k: v["solar_kwh"] for k, v in room["batteries"].items()})
+    assert set(room["batteries"]) == {"a", "house"} and room["other_solar_batteries"] == ["House"], room
+    assert abs(sum(b["solar_kwh"] for b in room["batteries"].values()) - 40.0) < 0.02     # the forecast shared, not doubled
+    # a plug-in battery whose paired meter saw that solar by day: counted at night too (when the ceilings are worked out)
+    devs[1].put(10004, 800)                                     # 3rd party PV through its paired meter, by day
+    await coord._async_update_data()
+    assert "~ext:plug" in mgr.pv_seen
+    devs[1].put(10004, 0)                                       # night
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert set(room["batteries"]) == {"a", "house", "plug"}, room["batteries"]
+    await mgr.delete_device("plug")
+    assert "~ext:plug" not in mgr.pv_seen
+    mgr.pv_seen.discard("~other_solar")
+    await mgr.delete_device("house")
+    for x in srvs:
+        x.close()
+
+    # --- the hardware-report prompt: a battery that passed Test control days ago and follows the plan is asked about once
+    assert coord.view()["hw_report_ask"] == []
+    mgr.tests["a"] = {"ok": True, "at": (dt_util.now() - dtm.timedelta(days=4)).isoformat(), "steps": []}
+    real_view = coord.plan_log.view
+    coord.plan_log.view = lambda did, now, hours=24: {"rows": [], "match_pct": 92}
+    assert coord.view()["hw_report_ask"] == ["anker_e5000_pro"], coord.view()["hw_report_ask"]
+    await mgr.hw_report_answered(["anker_e5000_pro"], False)
+    assert coord.view()["hw_report_ask"] == []
+    again = HomePowerManager(hass); await again.async_load()
+    assert again.hw_asked == {"anker_e5000_pro"} and again.hw_never is False, "the answer is kept over a restart"
+    await mgr.hw_report_answered([], True)
+    again = HomePowerManager(hass); await again.async_load()
+    assert again.hw_never is True
+    coord.plan_log.view = real_view
+    print("hw ask   : asked once per type after Test control and a few days of control; never is kept")
+
     # --- switched off: nothing capped
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": 14.0, "solar_room": False, "forecast_entity": "sensor.fc_tomorrow",
                           "offpeak_start": hhmm(now - dtm.timedelta(hours=1)), "offpeak_end": hhmm(now + dtm.timedelta(hours=1))})

@@ -6,6 +6,7 @@ socket. They are not part of the normal `pytest` run because they need Home Assi
 
     pip install homeassistant pytest      # Linux / macOS / WSL; on Windows the classes import and run too
     python tests/ha_harness/run_all.py    # every script below, one line each (also run by GitHub Actions on each push)
+    python tools/test_ha.py               # all of it on the oldest and the newest Home Assistant, as CI does (needs uv)
 
 Each script imports `_harness.py`, which stops Python 3.12+'s `Server.wait_closed()` waiting for the connection HomePower keeps
 open to the simulated battery (without it most scripts hang at the end). The scripts one by one:

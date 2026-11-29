@@ -15,7 +15,7 @@ from .const import DOMAIN
 from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
 from .core.models import Actual
-from .core.meters import KINDS as METER_KINDS
+from .core.meters import KINDS as METER_KINDS, counted_grid_kwh, meter_energy_keys
 from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator does the fetching
@@ -26,7 +26,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
     coord: HomePowerCoordinator = entry.runtime_data.coordinator
     add([BatteryFlow(coord, entry), StoredEnergy(coord, entry), GridPower(coord, entry),
          EnergyTotal(coord, entry, "grid_in", "grid_energy_imported"), EnergyTotal(coord, entry, "grid_out", "grid_energy_exported"),
-         EnergyTotal(coord, entry, "pv_in", "solar_energy"), Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
+         EnergyTotal(coord, entry, "pv_in", "solar_energy"), EnergyTotal(coord, entry, "load_in", "house_energy"),
+         Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
          HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
          ExtSolarPower(coord, entry)])
@@ -56,6 +57,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             want = frozenset(c["role"] for c in m["channels"] if c["role"] != "none")
             if METER_KINDS[m["kind"]]["driver"] == "anker_meter":
                 want |= {"ct1", "ct2"}
+            want |= {"grid_in", "grid_out"} if "grid" in want else set()        # its energy, for the Energy dashboard
+            want |= {"solar_in"} if "solar" in want else set()
             was = known_meters.get(mid)
             if was is not None and was[0] != m["name"]:
                 _rename_meter(mid, m["name"])
@@ -63,7 +66,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             if gone := have - want:
                 _drop_meter_sensors(mid, gone)
             for suffix in sorted(want - have):
-                ents.append(MeterChannelPower(coord, entry, m, suffix) if suffix in ("ct1", "ct2") else MeterPower(coord, entry, m, suffix))
+                ents.append(MeterChannelPower(coord, entry, m, suffix) if suffix in ("ct1", "ct2")
+                            else MeterEnergy(coord, entry, m, suffix) if suffix in ("grid_in", "grid_out", "solar_in")
+                            else MeterPower(coord, entry, m, suffix))
             known_meters[mid] = (m["name"], want)
             _describe_meter(mid)
         if ents:
@@ -378,9 +383,9 @@ class ExtSolarPower(_Base):
 class _MeterBase(_Base):
     """A reading of one of HomePower's smart meters, on the meter's own device."""
 
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_device_class: SensorDeviceClass | None = SensorDeviceClass.POWER
+    _attr_state_class: SensorStateClass | str | None = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement: str | None = UnitOfPower.WATT
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], suffix: str) -> None:
         super().__init__(coord, entry)
@@ -427,6 +432,54 @@ class MeterChannelPower(_MeterBase):
         r = self._reading()
         v = None if r is None else r.channels.get(self._key)
         return None if v is None else round(v)
+
+
+class MeterEnergy(_MeterBase):
+    """A meter's energy for the Energy dashboard: grid energy imported / exported (an Anker meter's own counters, which
+    survive restarts; other meters' grid power added up by HomePower) and the solar energy it measures (added up)."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], kind: str) -> None:
+        super().__init__(coord, entry, meter, kind)
+        self._kind = kind
+        if kind == "grid_in":
+            self._attr_translation_key = "meter_grid_energy_imported"
+        elif kind == "grid_out":
+            self._attr_translation_key = "meter_grid_energy_exported"
+        else:
+            self._attr_translation_key = "meter_solar_energy"
+
+    def _meter_cfg(self) -> dict[str, Any] | None:
+        return next((m for m, _s in self.coordinator.meters if m["meter_id"] == self._mid), None)
+
+    @property
+    def available(self) -> bool:
+        if self._kind == "solar_in" or not self._counted():
+            return super(_MeterBase, self).available and self._meter_cfg() is not None    # HomePower's own total: kept while offline
+        return super().available
+
+    def _counted(self) -> bool:
+        m = self._meter_cfg()
+        return m is not None and METER_KINDS[m["kind"]]["driver"] == "anker_meter"
+
+    @property
+    def native_value(self) -> float | None:
+        m = self._meter_cfg()
+        if m is None:
+            return None
+        gkey, skey = meter_energy_keys(self._mid)
+        if self._kind == "solar_in":
+            return round(self.coordinator.meter.get(f"{skey}_in"), 3)
+        if self._counted():
+            r = self._reading()
+            imp, exp = counted_grid_kwh(m, r.info if r is not None else {})
+            v = imp if self._kind == "grid_in" else exp
+            return None if v is None else round(v, 2)
+        return round(self.coordinator.meter.get(f"{gkey}_{'in' if self._kind == 'grid_in' else 'out'}"), 3)
 
 
 class EnergyTotal(_Base):

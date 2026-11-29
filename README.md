@@ -162,8 +162,10 @@ Batteries can be added by hand as above, or found for you:
 - **EcoFlow STREAM** batteries with Modbus TCP switched on (EcoFlow app: STREAM system > Energy management > Device
   integration > Third-party control) announce themselves on your network (zeroconf `_ecoflow._tcp`), and Home Assistant
   passes them to HomePower. They are added as *EcoFlow STREAM 5000 / AC 5000 - local Modbus*.
-- **Anker** batteries announce nothing, so HomePower looks for them itself: the same network scan as *Add battery*, a couple
-  of minutes after Home Assistant starts and then every 12 hours. It reads only, and never contacts an address HomePower
+- **Anker** batteries and smart meters announce themselves too (mDNS `_anker_power._udp`, with their serial number), so
+  they are found as soon as they are on the network; a smart meter is offered on the **Meters** tab (under *Found*), not
+  here. HomePower also looks for Anker batteries itself, for any that do not announce themselves: the same network scan as
+  *Add battery*, a couple of minutes after Home Assistant starts and then every 12 hours. It reads only, and never contacts an address HomePower
   already talks to (an Anker battery accepts one Modbus client at a time). It scans your own subnet only (at most a /24),
   and only private addresses.
 
@@ -325,7 +327,11 @@ a reading is used, and an unticked one is never used:
 - **A smart meter** added on the Meters tab (see [Smart meters](#smart-meters)) with a channel on the grid connection.
 - **A battery that measures the whole house.** Each battery has a setting for this. An Anker X1 sits at the grid connection
   and does; plug-in batteries normally only measure themselves and are not used unless you say so.
-- **Hildebrand Glow**, found automatically (smart-meter data, which can run late).
+- **Hildebrand Glow**, found automatically. Best is the **Glow display's own live feed** (Glow Bright IHD or Glow Stick):
+  in the Glow app, under the display's settings, switch on **MQTT** and point it at the broker Home Assistant uses (for
+  example the Mosquitto add-on: its address, port 1883, and a Home Assistant user name and password). HomePower then
+  reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. Without
+  that feed, or when it goes quiet for a minute, the Hildebrand cloud sensor is used, which can run many minutes late.
 - **EcoFlow's cloud figure**, as a last resort.
 
 Settings shows which source is in use. The setup check warns when the reading is more than two minutes old, and a reading
@@ -397,6 +403,10 @@ Usual setups:
 - Each meter is a device of its own in Home Assistant (*HomePower* + its name), with a **grid power** sensor and/or a
   **solar power** sensor, and for an Anker meter each clamp set's power (as diagnostics). The model, serial and firmware are
   filled in once the meter has been read.
+- **Energy for the Energy dashboard:** each meter also has **grid energy imported** and **grid energy exported** (an Anker
+  meter's own counters, which survive restarts; for other meters HomePower adds up the grid power) and **solar energy**
+  (added up by HomePower). Use them as the Energy dashboard's grid and solar sources, instead of HomePower's whole-house
+  totals, if you prefer the meter's own figures; not both for the same thing.
 - **Grid reading:** a meter with a grid part is a source for HomePower's grid reading. In **Settings > Grid meter** it is
   "A smart meter added on the Meters tab": by default it is used after your own sensor and before the batteries' readings.
   Move it or untick it there. See [Grid reading](#grid-reading).
@@ -437,7 +447,10 @@ then save):
   instead, as above).
 - **Not in Found**: an Anker meter needs Modbus TCP switched on, and a Shelly must be in Home Assistant's Shelly
   integration. You can always add a meter by hand.
-- **The grid figure has the wrong sign**: tick Reverse on its grid part (Test shows which way it reads).
+- **The grid figure has the wrong sign**: tick Reverse on its grid part (Test shows which way it reads). HomePower spots
+  this by itself too: a meter that says the house is exporting at night, with no battery discharging and no solar, for
+  half an hour, raises an alert (a house cannot export with nothing making power). And when two whole-house readings are
+  mirror images of each other (+1.2 kW against −1.2 kW), the disagreement alert says one of them reads the wrong way round.
 - **Solar shows on the wrong clamp, or the house's use looks wrong**: edit the meter and check which part is Grid and which
   is Solar. A solar clamp counted as Grid makes the house look as if it imports less than it does.
 - For a bug report, the **Download debug file** button (Diagnostics tab) includes each meter's kind, parts and readings,
@@ -473,7 +486,9 @@ then save):
     charging itself from the cheap rate (its own time-of-use setting) is held there. Manual overrides and backup mode are
     not limited. The battery card shows "Room for solar: up to X%", and Settings > Solar forecast explains the figures.
   - Without a forecast, solar counts as zero and batteries charge fully; the setup check suggests adding Forecast.Solar or
-    Solcast. Only batteries marked as having panels (or that have reported solar power) are limited.
+    Solcast. Only batteries marked as having panels (or that have reported solar power) are limited, and, once solar
+    from another inverter is measured (a [smart meter](#smart-meters), or an Anker battery's paired meter), the batteries
+    that soak it up by themselves: those that measure the whole house, and those whose paired meter sees that solar.
 - **How much of the forecast to use** (Settings > Solar forecast, 100% by default): 75% means HomePower plans with three
   quarters of every forecast figure, for room for solar, goals, the dull-day reserve and the Overview tile. The Insights
   comparison keeps the forecast as given, so its percentage shows what to set.
@@ -636,7 +651,7 @@ notifications. Both optionally go to a `notify.*` service as well.
 - **Alerts:** a battery is offline (a minute after it is shown Offline: see
   *Readings stale* under [Modes, scenes and overrides](#modes-scenes-and-overrides)), a command failed, a battery is not following commands, manufacturer protection is
   active, a battery's round-trip efficiency has dropped well below its usual, a battery alarm, a solar string that has
-  stopped or weakened, a [smart meter](#smart-meters) with no reading, two whole-house grid readings that disagree (see
+  stopped or weakened, a [smart meter](#smart-meters) with no reading or that reads the wrong way round, two whole-house grid readings that disagree (see
   [Grid reading](#grid-reading)), or the cheap-rate hours no longer match the price
   history. Each clears itself from Repairs when
   resolved; any left from before a restart are cleared at start and raised again if still true. Some can be fixed right
@@ -748,7 +763,9 @@ sensors there.
 - Whole system: battery power, stored energy, grid power, electricity price now, savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today, cheap-rate share of grid
   import today.
-- Energy counters for the **Energy dashboard**: grid energy imported, grid energy exported, solar energy. Solar energy
+- Energy counters for the **Energy dashboard**: grid energy imported, grid energy exported, solar energy, and **house
+  energy used** (what the house consumed: from a battery that measures the house, else worked out from the grid reading,
+  the batteries and all solar). Solar energy
   is all the solar HomePower measures: the batteries' own panels and solar from another inverter that a
   [smart meter](#smart-meters) (or an Anker battery's paired meter) measures. If the Energy dashboard already has that
   other inverter as a solar source of its own, do not add HomePower's solar energy as well, or that solar counts twice.
@@ -997,7 +1014,9 @@ HomePower) before deleting; that also deletes its daily backup copies in `homepo
   the model, software version, limits, Test control steps, how many commands worked, the measured charge rate and how
   closely the battery followed the plan: no names, keys, serial numbers or addresses. A model is listed as proven once a
   report shows Test control passed and at least 80% of the plan followed (the report says `"proven": true`). No model has
-  a report yet.
+  a report yet. HomePower asks by itself: once a battery type has passed Test control and followed the plan for a few
+  days, the Overview offers **Share report** (downloads the file and opens a prefilled issue to attach it to), **No thanks**
+  (not for that type) or **Don't ask again** (for any); each type is asked about once.
 - Over the cloud, EcoFlow STREAM batteries can be set to Auto, Hold or Charge (no set power, no discharge); Charge has not been tried on a real battery. The ES5000's local Modbus profile does set watts, but has not been run on real hardware either.
 - **ES5000:** controlled through the same backup-reserve idea as the Ultra X, using EcoFlow's "STREAM 5000 Series" commands (reserve switch + level, operating mode). While HomePower holds or charges it, the unit is put in Self-consumption, and its own reserve and operating mode (for example Timer tasks) are put back on Auto. Untested on hardware: keep control off until Test control passes. An ES22 may be refused by EcoFlow's API. The reserve and mode HomePower replaced are saved, so a Home Assistant restart while a battery is held does not lose them.
 - **EcoFlow checks:** Test control on an EcoFlow battery waits for the cloud and then reports whether it really started charging (an info line, not a pass/fail). Diagnostics lists the settings that changed between readings (`recent_setting_changes`), which shows what the EcoFlow app changed. After error 1006 (a model that refuses the commands) or a rate limit, HomePower backs off for five minutes and says so. An alert is raised if a battery told to charge does not for 20 minutes, and another if an EcoFlow battery's grid reading has the opposite sign to your grid meter.
@@ -1044,11 +1063,18 @@ is in `core/engine.py` (one pure function, fuzz-tested against safety invariants
 split by concern: `coord_prices.py` (rates, export, wear, the day plan, grid events), `coord_alerts.py` (alerts, Repairs,
 notifications), `coord_forecast.py` (solar forecast, room for solar, weather), `coord_inputs.py` (grid and other readings
 from Home Assistant), `coord_accounting.py` (energy, savings and money totals, learning), `coord_reports.py` (the panel's
-views, setup check, debug file and hardware report) and `coord_base.py` (what they share). The manager likewise:
-`manager.py`, `manager_details.py` (registers, battery settings, the details sheet) and `manager_backup.py`; a loaded
+views, setup check, debug file and hardware report), `coord_meters.py` (smart meters: reading them, their energy, alerts
+and views) and `coord_base.py` (what they share). The manager likewise: `manager.py`, `manager_details.py` (registers,
+battery settings, the details sheet), `manager_meters.py` (adding, testing, finding and following smart meters) and
+`manager_backup.py`; a loaded
 HomePower keeps them on its config entry (`runtime.py`). Checks against
 the real Home Assistant classes are in `tests/ha_harness/` (see its README; `python tests/ha_harness/run_all.py` runs them
 all, and GitHub Actions runs them on each push; a release is published only when the whole suite, these included, passes).
+**`python tools/test_ha.py`** runs what CI runs against both ends of the supported range (the oldest Home Assistant
+release and the newest) on your own machine: it needs [uv](https://docs.astral.sh/uv/), sets up the two environments in
+`.ha-venvs/` the first time (with the versions CI uses, read from its workflow), and runs the real-Home-Assistant checks
+and pytest on each, and mypy on the oldest. `--only oldest|newest`, `--fast` (the real-Home-Assistant checks only) and
+`--upgrade` (pick up a new Home Assistant release) narrow it down.
 See [docs/DESIGN.md](docs/DESIGN.md).
 Other checks: `tests/*.mjs` and `tests/panel_dom/*.mjs` run the panel in jsdom (`node tests/panel_features_smoke.mjs`; GitHub
 Actions runs them on each push too), `tests/panel_dom/panel_browser.mjs` runs it in real headless Chromium (needs

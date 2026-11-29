@@ -16,7 +16,6 @@ from .adapters.ha_entities import HaEntityAdapter
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 from .coordinator import HomePowerCoordinator
 from .core.insights import DEFAULT_SCENES, SceneError, clean_scene
-from .core.found import known_hosts
 from .core.meters import meter_from_dict
 from .core.models import Desired, Mode
 from .core.profiles import PROFILE_BY_ID
@@ -39,6 +38,7 @@ from .drivers.ecoflow_live import EcoFlowLive
 from .drivers.modbus_generic import GenericModbusDriver
 from .manager_details import DetailsMixin
 from .manager_backup import BackupMixin
+from .manager_meters import MetersMixin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -56,7 +56,7 @@ BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cyc
     f"pv{i}_{kind}" for i in range(1, 9) for kind in ("voltage", "current", "power"))                  # (the PV ones: Anker X1 only)
 
 
-class HomePowerManager(DetailsMixin, BackupMixin):
+class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
     """Source of truth for user-defined batteries, schedules and goals (JSON dicts, validated)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -88,6 +88,8 @@ class HomePowerManager(DetailsMixin, BackupMixin):
         self.scenes: dict[str, dict[str, Any]] = {}        # saved combinations of modes and limits
         self.event_state: dict[str, Any] = {}    # heads-up messages currently showing (and each battery's last firmware)
         self.tests: dict[str, dict[str, Any]] = {}         # last control-test result per battery
+        self.hw_asked: set[str] = set()                    # battery types already asked about for a hardware report
+        self.hw_never = False                              # "don't ask again" for hardware reports
         self.pv_seen: set[str] = set()           # batteries that have reported solar power (so they have panels)
         self.forecast_days: dict[str, float] = {}   # solar forecast kWh by date, kept so 'tomorrow' is still known after midnight
         self.divert_on: str = ""                 # the solar-surplus load we switched on (to switch it off after a restart)
@@ -138,6 +140,9 @@ class HomePowerManager(DetailsMixin, BackupMixin):
         self.event_state, self.tests = dict(plain("event_state")), dict(plain("tests"))
         self.divert_on = str(data.get("divert_on") or "")
         self.pv_seen = {x for x in seq("pv_seen") if isinstance(x, str)}
+        hw: Any = data.get("hw_report") if isinstance(data.get("hw_report"), dict) else {}
+        self.hw_asked = {x for x in (hw.get("asked") or []) if isinstance(x, str)}
+        self.hw_never = bool(hw.get("never"))
         self.forecast_days = {k: v for k, v in plain("forecast_days").items() if isinstance(v, (int, float)) and v == v and abs(v) != float("inf")}
         self.plan_log_data, self.trace_data, self.weather_data = dict(plain("plan_log")), dict(plain("traces")), dict(plain("weather"))
         self.pv_health_data = dict(plain("pv_health"))
@@ -162,6 +167,7 @@ class HomePowerManager(DetailsMixin, BackupMixin):
             "grid_events": c.grid_events.dump() if c else self.grid_events, "trend": c.trend.dump() if c else self.trend_data, "register_notes": self.register_notes,
             "health": c.health.dump() if c else self.health_data, "scenes": list(self.scenes.values()),
             "event_state": {k: v for k, v in (c._event_state if c else self.event_state).items() if v}, "tests": self.tests, "divert_on": self.divert_on, "pv_seen": sorted(self.pv_seen), "forecast_days": self.forecast_days,
+            "hw_report": {"asked": sorted(self.hw_asked), "never": self.hw_never},
             "ecoflow_orig": self.ecoflow_orig, "charge_rates": c.rate_learner.rates if c else self.charge_rates,
             "plan_log": c.plan_log.dump() if c else self.plan_log_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,
@@ -268,39 +274,6 @@ class HomePowerManager(DetailsMixin, BackupMixin):
                 continue
         return adapters, schedules, goals
 
-    @staticmethod
-    def _same_address(a: dict[str, Any], b: dict[str, Any]) -> bool:
-        ca, cb = a.get("connection") or {}, b.get("connection") or {}
-        return bool(ca) and all(ca.get(k) == cb.get(k) for k in ("host", "port", "unit_id"))
-
-    def build_meters(self) -> list[tuple[dict[str, Any], Any]]:
-        """The smart meters with their readers; a meter whose settings did not change keeps its reader (and connection).
-        One whose other settings changed (what each part measures, its name, the serial learnt) keeps its connection: a
-        meter that takes one Modbus client would refuse a second one opened before the first is closed."""
-        from .meter_sources import AnkerMeterSource, make_source
-
-        out: list[tuple[dict[str, Any], Any]] = []
-        keep: dict[str, tuple[dict[str, Any], Any]] = {}
-        handed: set[int] = set()            # readers whose connection went to their replacement: not closed
-        for raw in self.meters.values():
-            m = meter_from_dict(raw)         # a fresh copy: every stored meter was checked when it was loaded or saved
-            cached = self._meter_srcs.get(m["meter_id"])
-            if cached and cached[0] == m:
-                src = cached[1]
-            else:
-                src = make_source(self.hass, m)
-                if (cached and isinstance(src, AnkerMeterSource) and isinstance(cached[1], AnkerMeterSource)
-                        and self._same_address(cached[0], m)):
-                    src.client = cached[1].client
-                    handed.add(id(cached[1]))
-            keep[m["meter_id"]] = (m, src)
-            out.append((m, src))
-        for mid, (_, old) in self._meter_srcs.items():
-            if keep.get(mid, (None, None))[1] is not old and id(old) not in handed:
-                self.hass.async_create_task(old.close())
-        self._meter_srcs = keep
-        return out
-
     async def async_close(self) -> None:
         for hub in self._hubs.values():
             hub.stop()
@@ -315,65 +288,6 @@ class HomePowerManager(DetailsMixin, BackupMixin):
             self.coordinator.set_config(*self.build())
             self.coordinator.set_meters(self.build_meters())
             await self.coordinator.async_request_refresh()
-
-    # ------------------------------------------------------------------ smart meters
-    async def save_meter(self, raw: dict[str, Any], new: bool = False) -> dict[str, Any]:
-        m = meter_from_dict(raw)
-        if new and m["meter_id"] in self.meters:
-            raise ValidationError("A meter with that name already exists. Give this one a different name.")
-        self.meters[m["meter_id"]] = m
-        await self._apply()
-        return m
-
-    async def delete_meter(self, meter_id: str) -> None:
-        if meter_id not in self.meters:
-            raise ValidationError("unknown meter")
-        self.meters.pop(meter_id)
-        self._remove_meter_entities(meter_id)
-        await self._apply()
-
-    async def probe_meter(self, raw: dict[str, Any]) -> dict[str, Any]:
-        """Read a meter once with the given settings (the form's Test button); never changes anything."""
-        from .meter_sources import AnkerMeterSource, make_source, reading_view
-
-        m = meter_from_dict(raw)
-        cached = self._meter_srcs.get(m["meter_id"])
-        live = cached is not None and cached[0]["kind"] == m["kind"] and self._same_address(cached[0], m)
-        src = make_source(self.hass, m)
-        if live and cached is not None and isinstance(src, AnkerMeterSource) and isinstance(cached[1], AnkerMeterSource):
-            src.client = cached[1].client           # a meter may take one Modbus client: reuse the connection the loop has
-        try:
-            return reading_view(m, await src.read())
-        finally:
-            if not live:
-                await src.close()
-
-    def shelly_meters(self) -> list[dict[str, Any]]:
-        from .meter_sources import shelly_devices
-
-        return shelly_devices(self.hass)
-
-    def _remove_meter_entities(self, meter_id: str) -> None:
-        """Drop the sensors and the Home Assistant device of a removed meter."""
-        from homeassistant.helpers import device_registry as dr
-        from homeassistant.helpers import entity_registry as er
-
-        from .entity import METER_SENSOR_SUFFIXES, find_device, meter_identifier, meter_unique_id
-
-        c = self.coordinator
-        if c is None:
-            return
-        try:  # cosmetic clean-up: it must never stop a meter being removed
-            reg, eid = er.async_get(self.hass), cast("ConfigEntry[Any]", c.config_entry).entry_id
-            mine = {meter_unique_id(eid, meter_id, s) for s in METER_SENSOR_SUFFIXES}
-            for ent in list(er.async_entries_for_config_entry(reg, eid)):
-                if ent.unique_id in mine:
-                    reg.async_remove(ent.entity_id)
-            devices = dr.async_get(self.hass)
-            if device := find_device(devices, meter_identifier(eid, meter_id), eid):
-                devices.async_remove_device(device.id)
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("could not remove the entities of meter %s", meter_id, exc_info=True)
 
     # ------------------------------------------------------------------ setup helpers (panel + Configure flow)
     async def probe(self, raw: dict[str, Any]) -> dict[str, Any]:
@@ -411,10 +325,6 @@ class HomePowerManager(DetailsMixin, BackupMixin):
         keys = ("host", "port", "unit_id", "sn", "region", "access_key", "secret_key")
         return cached[1] if all(old_conn.get(k) == new_conn.get(k) for k in keys) else None
 
-    def meter_hosts(self) -> set[str]:
-        """Addresses of the smart meters HomePower reads over Modbus: a scan leaves them alone (one client at a time)."""
-        return {str(m["connection"]["host"]) for m in self.meters.values() if (m.get("connection") or {}).get("host")}
-
     async def discover_anker(self, skip: set[str] | frozenset[str] = frozenset()) -> list[dict[str, Any]]:
         """Anker batteries on the local network. Addresses in `skip` are not contacted at all. Anker smart meters the scan
         finds are kept in found_meters (offered on the panel), and one HomePower reads that has moved gets its new address."""
@@ -425,49 +335,11 @@ class HomePowerManager(DetailsMixin, BackupMixin):
             await self._move_meters(meters)
         return [f for f in found if not f.get("meter")]
 
-    async def _move_meters(self, found: list[dict[str, Any]]) -> None:
-        moved = False
-        for f in found:
-            sn = str(f.get("serial") or "").upper()
-            for m in self.meters.values():
-                conn = m.get("connection") or {}
-                where = (f["host"], int(f.get("port") or 502))
-                if sn and str(conn.get("serial") or "").upper() == sn and (conn.get("host"), int(conn.get("port") or 502)) != where:
-                    m["connection"] = {**conn, "host": f["host"], "port": int(f.get("port") or 502)}
-                    _LOGGER.info("smart meter %s is now at %s; its address was updated", m["name"], f["host"])
-                    moved = True
-        if moved:
-            await self._apply()
-
-    async def learn_meter_serials(self) -> None:
-        """An Anker meter saved without its serial gets it from its last reading, so a later move of address is recognised."""
-        c, changed = self.coordinator, False
-        for mid, m in self.meters.items():
-            conn = m.get("connection")
-            r = c.meter_readings.get(mid) if c else None
-            if conn is not None and not conn.get("serial") and r is not None and r.online and r.info.get("serial"):
-                conn["serial"] = str(r.info["serial"])[:64]
-                changed = True
-        if changed:
-            await self._apply()
-
-    async def found_meter_list(self, scan: bool = False) -> list[dict[str, Any]]:
-        """Meters found by themselves that HomePower does not read yet, ready to add: Shelly meters and meters of Anker's
-        and EcoFlow's integrations in Home Assistant, and Anker smart meters on the network (scanned now if asked)."""
-        from .core.meters import KINDS, merge_found
-        from .meter_sources import integration_meter_list
-
-        if scan:
-            await self.discover_anker(skip=known_hosts(self.devices))
-        found: list[dict[str, Any]] = []
-        for f in self.found_meters.values():
-            found.append({"kind": "anker_smart_meter_gen2", "name": f.get("model") or KINDS["anker_smart_meter_gen2"]["label"],
-                          "source": f"found on your network at {f['host']}",
-                          "connection": {"host": f["host"], "port": int(f.get("port") or 502), **({"serial": f["serial"]} if f.get("serial") else {})},
-                          "channels": [{"key": c["key"], "label": c["label"], "role": c["role"]} for c in KINDS["anker_smart_meter_gen2"]["channels"]]})
-        for d in self.shelly_meters():
-            found.append({"kind": "shelly", "name": d["name"], "source": "Shelly integration", "ha_device": d["device_id"], "channels": d["channels"]})
-        return merge_found(found, integration_meter_list(self.hass), list(self.meters.values()))
+    async def hw_report_answered(self, kinds: list[str], never: bool) -> None:
+        """The user answered the hardware-report prompt: those types are not asked about again (nor any, with never)."""
+        self.hw_asked |= {str(k) for k in kinds}
+        self.hw_never = self.hw_never or bool(never)
+        await self._save()
 
     async def _scan_anker(self, skip: set[str]) -> list[dict[str, Any]]:
         hosts: list[str] = []
@@ -650,6 +522,7 @@ class HomePowerManager(DetailsMixin, BackupMixin):
         self.ecoflow_orig.pop(device_id, None)
         self.confirmed.discard(device_id)
         self.pv_seen.discard(device_id)
+        self.pv_seen.discard(f"~ext:{device_id}")
         self._remove_entities(device_id)
         for coll in (self.schedules, self.goals):  # drop references; an empty list would mean "all batteries"
             for item in coll.values():

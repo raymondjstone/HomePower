@@ -95,6 +95,9 @@ def to_text_low_first(regs: list[int]) -> str:
     return "".join(c for c in raw.decode("latin-1") if c.isprintable()).strip()
 
 
+CLOSE_WAIT_S = 3.0
+
+
 class ModbusTcpClient:
     def __init__(self, host: str, port: int = 502, unit: int = 1, timeout: float = 3.0, patience: float | None = None) -> None:
         self.host, self.port, self.unit, self.timeout = host, port, unit, timeout
@@ -112,8 +115,10 @@ class ModbusTcpClient:
         if self._w is not None:
             self._w.close()
             try:
-                await self._w.wait_closed()
-            except OSError:
+                # a few seconds at most: waiting for the close to finish can hang (seen on Windows when the other end has gone),
+                # which would stall a reload or a shutdown; the connection is closed on our side either way
+                await asyncio.wait_for(self._w.wait_closed(), CLOSE_WAIT_S)
+            except (OSError, asyncio.TimeoutError):
                 pass
         self._r = self._w = None
 

@@ -16,8 +16,17 @@ export default (U) => {
       if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
         const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : "the grid reading in use";
         const [k1, k2] = a.slice("griddisagree:".length).split("|");
+        if (k2 && (this.live.grid_mirror || []).includes(a)) {    // the same power, one turned round: a reversed reading
+          out.push(`<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} are mirror images of each other for your house's grid: one of them reads the wrong way round. Tick Reverse on a smart meter's grid part (Meters tab), or "positive when exporting" for your grid sensor (Settings > Grid meter).</div>`);
+          continue;
+        }
         out.push(k2 ? `<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} give different readings for your house's grid: one of them does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for the one that does not (Batteries > Edit > Limits).</div>`
           : `<div class="banner warn">${esc(label(k1))} disagrees with your other readings of the house's grid: it probably does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for it (Batteries > Edit > Limits).</div>`);
+        continue;
+      }
+      if (kind === "meterreversed") {      // a meter's grid clamp the wrong way round
+        const m = (this.data.meters || []).find((x) => x.meter_id === id);
+        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} says the house exports at night with nothing making power: its grid clamp probably faces the other way. Edit it on the Meters tab and tick Reverse.</div>`);
         continue;
       }
       if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile
@@ -106,7 +115,7 @@ export default (U) => {
       }).join("");
       const hrs = [0, 6, 12, 18, 24].map((h) => `<span>${new Date(t0 + h * 3600e3).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</span>`).join("");
       const conflicts = pv.conflicts.map((c) => `<div class="banner warn">Schedules ${c.schedules.map((x) => `"${esc(x)}"`).join(" and ")} clash on ${esc((this.data.devices.find((d) => d.device_id === c.device_id) || {}).name || c.device_id)} from ${new Date(c.start).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" }))} to ${new Date(c.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}. Give one a higher priority.</div>`).join("");
-      const plan = pv.plan.length ? `<details><summary>Planned cheap-rate charging (${pv.plan.length} slots)</summary><table class="tbl"><tr><th>Battery</th><th>From</th><th>To</th><th>Power</th><th>Price</th></tr>${pv.plan.map((x) => `<tr><td>${esc((this.data.devices.find((d) => d.device_id === x.device_id) || {}).name || x.device_id)}</td><td>${new Date(x.start).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${new Date(x.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${fmtW(x.power_w)}</td><td>${x.price}</td></tr>`).join("")}</table></details>` : "";
+      const plan = pv.plan.length ? `<details><summary>Planned cheap-rate charging (${pv.plan.length} slots)</summary><div class="tblw"><table class="tbl"><tr><th>Battery</th><th>From</th><th>To</th><th>Power</th><th>Price</th></tr>${pv.plan.map((x) => `<tr><td>${esc((this.data.devices.find((d) => d.device_id === x.device_id) || {}).name || x.device_id)}</td><td>${new Date(x.start).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${new Date(x.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${fmtW(x.power_w)}</td><td>${x.price}</td></tr>`).join("")}</table></div></details>` : "";
       timeline = `${conflicts}<div class="tl">${rows}<div class="axis"><div></div><div>${hrs}</div></div></div>${plan}
         <div class="legend">${Object.entries(MODES).map(([k, m]) => `<span><i class="sw" style="background:${m.color}"></i>${m.label}</span>`).join("")}<span>Gaps = no instruction (the battery runs itself)</span></div>`;
     }

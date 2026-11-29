@@ -42,6 +42,7 @@ class ForecastMixin:
         _weather_busy: Any
         _weather_at: Any
         _has_solar: Any
+        _takes_other_solar: Any
         adapters: list[DeviceAdapter]
         cold_model: ColdModel
         daily: DailyStats
@@ -254,15 +255,17 @@ class ForecastMixin:
         return dt_util.as_local(rise), dt_util.as_local(sset)
 
     def _solar_ceilings(self, now: datetime, actuals: dict[str, Actual], rates: RateTable | None) -> dict[str, int]:
-        """For batteries with panels: the highest charge to reach before the cheap rate ends so that the coming day's solar,
-        less the base load, never takes them over 100% (see core/solar_room.py). Without a forecast solar counts as zero
-        and nothing is capped."""
+        """For batteries with panels, and those that soak up solar from another inverter (_takes_other_solar): the highest
+        charge to reach before the cheap rate ends so that the coming day's solar, less the base load, never takes them over
+        100% (see core/solar_room.py). Without a forecast solar counts as zero and nothing is capped."""
         s = self.settings
         info: dict[str, Any] = {"enabled": s.solar_room, "base_load_w": s.base_load_w, "batteries": {}}
         self.solar_room = info
         cfgs = {a.config.device_id: a.config for a in self.adapters}
-        solar = {did: cfgs[did] for did in cfgs if self._has_solar(cfgs[did])}
+        other = self._takes_other_solar(actuals)
+        solar = {did: cfgs[did] for did in cfgs if self._has_solar(cfgs[did]) or did in other}
         info["solar_batteries"] = [cfgs[d].name for d in solar]
+        info["other_solar_batteries"] = [cfgs[d].name for d in solar if d in other and not self._has_solar(cfgs[d])]
         if not s.solar_room or not solar:
             return {}
         windows = bool(rates and rates.windows)

@@ -64,7 +64,7 @@ def battery_device(hass: HomeAssistant, entry_id: str, config: DeviceConfig) -> 
     )
 
 
-METER_SENSOR_SUFFIXES = ("grid", "solar", "ct1", "ct2")      # sensor.py's per-meter sensors
+METER_SENSOR_SUFFIXES = ("grid", "solar", "ct1", "ct2", "grid_in", "grid_out", "solar_in")   # sensor.py's per-meter sensors
 
 
 def meter_identifier(entry_id: str, meter_id: str) -> tuple[str, str]:

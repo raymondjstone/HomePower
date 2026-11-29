@@ -167,6 +167,43 @@ async def main():
     assert updated["data"] == {"kept": 1}, "added once: forgotten from the entry"
     print("not set up: HomePower set up with the battery, added at start")
 
+    # ---- Anker devices announce themselves (mDNS _anker_power._udp, with serial and part number)
+    def anker_info(host, sn, pn):
+        return SimpleNamespace(type="_anker_power._udp.local.", host=host, port=12345, properties={"sn": sn, "pn": pn})
+    # a new Anker battery: offered like one the scan found (its Modbus port, the model to pick)
+    f = flow_for(hass, "zeroconf")
+    r = await f.async_step_zeroconf(anker_info("192.168.7.20", "AZVDN7M1234567890", "A17C5"))
+    assert r["type"] == "form" and r["step_id"] == "discovery_confirm" and f.unique_id == "anker_AZVDN7M1234567890", r
+    assert f._found["port"] == 502 and "kind" in {str(k) for k in r["data_schema"].schema}
+    # a battery HomePower has, at a new address: put right, not offered (the scan's serial and mDNS's are the same)
+    r = await flow_for(hass, "zeroconf").async_step_zeroconf(anker_info("192.168.7.21", "AZV1SHED", "A17C5"))
+    assert r["reason"] == "battery_known" and mgr.devices["shed"]["connection"]["host"] == "192.168.7.21", mgr.devices["shed"]["connection"]
+    # a battery HomePower talks to, announcing a serial written differently: still that battery, not a new one
+    r = await flow_for(hass, "zeroconf").async_step_zeroconf(anker_info("192.168.7.21", "AZV1SHED-X", "A17C5"))
+    assert r["reason"] == "battery_known" and mgr.devices["shed"]["connection"]["serial"] == "AZV1SHED", r
+    # an Anker smart meter: not a battery; offered on the Meters tab, and one HomePower reads gets its new address
+    r = await flow_for(hass, "zeroconf").async_step_zeroconf(anker_info("192.168.7.30", "AZVDNSL1234567890", "A17X8"))
+    assert r["type"] == "abort" and r["reason"] == "meter_found", r
+    assert mgr.found_meters["192.168.7.30"]["serial"] == "AZVDNSL1234567890" and mgr.found_meters["192.168.7.30"]["meter"], mgr.found_meters
+    await mgr.save_meter({"meter_id": "m", "name": "Meter", "kind": "anker_smart_meter_gen2",
+                          "connection": {"host": "192.168.7.30", "serial": "AZVDNSL1234567890"}}, new=True)
+    r = await flow_for(hass, "zeroconf").async_step_zeroconf(anker_info("192.168.7.31", "AZVDNSL1234567890", "A17X8"))
+    assert r["reason"] == "meter_found" and mgr.meters["m"]["connection"]["host"] == "192.168.7.31", mgr.meters["m"]["connection"]
+    from custom_components.homepower.core.meters import not_added
+    offered = [{"kind": "anker_smart_meter_gen2", "connection": {"host": x["host"], "serial": x["serial"]}} for x in mgr.found_meters.values()]
+    assert not not_added(offered, list(mgr.meters.values())), offered       # the meter HomePower reads is not offered again
+    # "find automatically" off: nothing offered, nothing moved
+    mgr.found_meters.clear()
+    f = flow_for(hass, "zeroconf")
+    f._home = lambda: SimpleNamespace(options={"auto_discover": False})
+    r = await f.async_step_zeroconf(anker_info("192.168.7.40", "AZVDNSM1234567890", "A17X8"))
+    assert r["reason"] == "meter_found" and not mgr.found_meters, mgr.found_meters
+    f = flow_for(hass, "zeroconf")
+    f._home = lambda: SimpleNamespace(options={"auto_discover": False})
+    r = await f.async_step_zeroconf(anker_info("192.168.7.41", "AZVNEWBAT1234567", "A17C1"))
+    assert r["reason"] == "discovery_off", r
+    print("mdns     : Anker batteries offered or moved; Anker meters to the Meters tab, a read one moved")
+
     srv.close()
     await h.stop()
     print("E2E DISCOVERY OK")

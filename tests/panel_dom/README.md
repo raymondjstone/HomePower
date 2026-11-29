@@ -2,7 +2,8 @@
 
 Loads the real panel (all of its parts, with a `?v=` tag like Home Assistant does) in jsdom, feeds it the payloads the real
 backend produces, renders every tab and presses every button. Not part of the normal `pytest` run: it needs Home Assistant
-(for the payloads) and jsdom. CI runs all of these except the browser test (the `panel` job in `.github/workflows/tests.yml`).
+(for the payloads) and jsdom. CI runs all of these, the browser test too (the `panel` job in `.github/workflows/tests.yml`, which keeps the screenshots as
+an artifact).
 
     pip install homeassistant
     npm install jsdom@29.1.1                # in this folder (the version CI uses)
@@ -24,7 +25,9 @@ backend produces, renders every tab and presses every button. Not part of the no
 
     npm install playwright && npx playwright install chromium
     node tests/panel_dom/panel_browser.mjs  # the same in real headless Chromium: module loading with the ?v= tag, console errors,
-                                            # every tab, real clicks, and a screenshot of each tab in tests/panel_dom/shots/
+                                            # every tab, real clicks, every tab again at phone width (no sideways
+                                            # scrolling), and a screenshot of each tab in tests/panel_dom/shots/
+    node tests/panel_dom/hw_report_prompt.mjs   # the hardware-report prompt: shown, Share downloads and opens the issue
 
     python tests/ha_harness/dump_demo_payload.py tests/panel_dom/demo.json
     npm install --no-save @mdi/js

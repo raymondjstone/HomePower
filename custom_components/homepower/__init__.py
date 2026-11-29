@@ -72,6 +72,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     adapters, schedules, goals = manager.build()
     coordinator = HomePowerCoordinator(hass, entry, manager, adapters, schedules, goals)
     coordinator.set_meters(manager.build_meters())
+    await coordinator.glow_local.async_start(hass)                  # a Glow display's live readings, if it publishes over MQTT
+    entry.async_on_unload(coordinator.glow_local.stop)
     manager.coordinator = coordinator
     entry.async_on_unload(entry.add_update_listener(_options_updated))
     entry.async_on_unload(coordinator.stop_listening)      # the phone-notification buttons: gone when this setup is
