@@ -1,5 +1,5 @@
 """A battery's own counters against HomePower's, and how much of each day it could be read (core/tracking.py)."""
-from core.tracking import Availability, OwnCounters
+from core.tracking import Availability, OwnCounters, ReadingLog
 
 
 def test_readings_missed_are_found_from_the_batterys_own_counters():
@@ -86,3 +86,29 @@ def test_only_charging_short_is_the_power_reading_not_missed_readings():
     assert (r["in_pct"], r["out_pct"]) == (62, 99)
     msg = oc.gap("x1", "2026-11-30")
     assert msg and "discharging matches" in msg and "firmware fault" in msg and "missed" not in msg, msg
+
+
+def test_only_two_weeks_are_kept_and_damaged_days_are_left_out():
+    oc, av = OwnCounters({"a": {"2026-11-01": {"own0": [1, 1], "hp0": [1, 1], "own": [1, 1], "hp": [1, 1]}, "bad": "junk",
+                                "2026-11-02": {"own0": "x"}}}), Availability()
+    assert list(oc.days["a"]) == ["2026-11-01"]
+    for n in range(20):
+        day = f"2026-11-{n + 1:02d}"
+        oc.update(day, "b", (float(n), 0.0), (float(n), 0.0))
+        av.update(day, "b", True, float(n))
+    assert len(oc.days["b"]) == 14 and len(av.days["b"]) == 14 and min(av.days["b"]) == "2026-11-07"
+
+
+def test_the_reading_log_keeps_one_row_per_step_for_a_day():
+    log = ReadingLog()
+    log.add("t0", 0.0, 1234.56, {"a": (1, 55.55, -300.04, None, 12)})
+    assert log.rows == [{"t": "t0", "grid_w": 1234.6, "b": {"a": [True, 55.5, -300.0, None, 12.0]}}]
+    log.add("t1", ReadingLog.STEP_S - 1, 99.0, {})                 # too soon after the last row: not kept
+    assert len(log.rows) == 1
+    log.add("t2", ReadingLog.STEP_S, None, {"a": (0, None, None, None, None)})
+    assert log.rows[-1] == {"t": "t2", "grid_w": None, "b": {"a": [False, None, None, None, None]}}
+    for i in range(3, ReadingLog.KEEP + 10):                       # only the last day is kept
+        log.add(f"t{i}", i * ReadingLog.STEP_S, 1.0, {})
+    assert len(log.rows) == ReadingLog.KEEP and log.rows[-1]["t"] == f"t{ReadingLog.KEEP + 9}"
+    d = log.dump()
+    assert d["step_s"] == ReadingLog.STEP_S and d["columns"][0] == "online" and d["rows"] == log.rows and d["rows"] is not log.rows

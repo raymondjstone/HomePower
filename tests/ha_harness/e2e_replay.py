@@ -39,6 +39,21 @@ async def main():
 
     first = await R.replay(debug)
     assert len(first) == 12 and all("a" in r["decisions"] for r in first), first[:2]
+    # the recorded grid reading is the one HomePower reads during the replay
+    import replay as R2
+    seen = []
+    from custom_components.homepower import coordinator as C
+    real_grid = C.HomePowerCoordinator._grid_w
+    def spy(self, actuals):
+        w = real_grid(self, actuals)
+        seen.append((self.grid_source, w))
+        return w
+    C.HomePowerCoordinator._grid_w = spy
+    try:
+        await R2.replay(debug)
+    finally:
+        C.HomePowerCoordinator._grid_w = real_grid
+    assert seen and all(src == "sensor.replay_grid" for src, _w in seen[-12:]) and seen[-1][1] == 510.0, seen[-3:]
     held = [r["t"][11:16] for r in first if r["decisions"]["a"].startswith("hold")]
     assert held and len(held) == 3, [(r["t"][11:16], r["decisions"]["a"][:40]) for r in first]
     again = await R.replay(debug)

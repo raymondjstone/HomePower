@@ -65,12 +65,14 @@ async def replay(debug: dict[str, Any]) -> list[dict[str, Any]]:
                 print("a goal could not be loaded:", err, file=sys.stderr)
         # the saved options as they were (files from before they were included: the settings, which are only part of them)
         settings = {k: v for k, v in (debug.get("options") or debug.get("settings") or {}).items() if v is not None}
-        settings.update({"grid_entity": "sensor.replay_grid", "grid_order": "sensor,meter,battery,glow,cloud"})
+        settings.update({"grid_import_entity": "sensor.replay_grid", "grid_order": "sensor,meter,battery,glow,cloud"})
         try:
             coord.apply_settings(settings)
         except Exception as err:  # noqa: BLE001 - a setting this version does not know: the rest still apply
             print("some settings could not be applied:", err, file=sys.stderr)
-            coord.apply_settings({"grid_entity": "sensor.replay_grid", "grid_order": "sensor,meter,battery,glow,cloud"})
+            coord.apply_settings({"grid_import_entity": "sensor.replay_grid", "grid_order": "sensor,meter,battery,glow,cloud"})
+        if coord.settings.grid_entity != "sensor.replay_grid":      # the recorded grid reading must be the one HomePower reads
+            raise SystemExit("the replay could not set its grid sensor (a setting this version names differently?)")
         out = []
         for row in rows:
             clock[0] = dtm.datetime.fromisoformat(row["t"])

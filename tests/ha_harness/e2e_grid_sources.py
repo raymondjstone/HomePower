@@ -183,6 +183,30 @@ async def main():
     assert coord.view()["house_w"] == round(expect) and coord.view()["house_w"] != 5000, (coord.view()["house_w"], expect)
     print("house    :", coord.view()["house_w"], "W (the X1's other building at 5 kW is not the house)")
 
+    # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.homepower.coord_base import GLOW_DOMAIN
+    if not hasattr(hass.config_entries, "async_wait_initialized"):      # (the newest releases wait on it before loading)
+        hass.config_entries.async_wait_initialized = lambda: asyncio.sleep(0)
+    for reg in (dr, er):                      # as e2e_devices.py: newer releases set a registry up before it loads
+        if hasattr(reg, "async_setup"):
+            reg.async_setup(hass)
+        if hasattr(reg, "DATA_REGISTRY") and reg.DATA_REGISTRY in hass.data:
+            await reg.async_get(hass).async_load()
+        else:
+            await reg.async_load(hass)
+    ent = er.async_get(hass).async_get_or_create("sensor", GLOW_DOMAIN, "abc123-power", suggested_object_id="glow_power")
+    hass.states.async_set(ent.entity_id, "750", {"unit_of_measurement": "W", "device_class": "power"})
+    kept = {k: coord.config_entry.options.get(k) for k in ("grid_entity", "grid_export_entity")}
+    coord.apply_settings({**coord.config_entry.options, "grid_entity": "", "grid_export_entity": "", "grid_order": "glow,battery,sensor,meter,cloud"})
+    coord._glow_at = 0
+    await coord.async_refresh()
+    assert coord.grid_source_key == "glow" and coord.last_grid == 750 and coord.grid_source == ent.entity_id, (coord.grid_source, coord.last_grid)
+    er.async_get(hass).async_remove(ent.entity_id); hass.states.async_remove(ent.entity_id); coord._glow_at = 0
+    coord.apply_settings({**coord.config_entry.options, **{k: v or "" for k, v in kept.items()}})
+    print("glow     : the cloud sensor, found by itself, used while there is no live feed")
+
     # a Glow display's live MQTT feed: the grid reading while it is up to date, the next source once it goes quiet
     import json as _json
     await coord.glow_local.async_start(hass)                     # no MQTT integration here: nothing, and no error
@@ -276,6 +300,13 @@ async def main():
     await coord._check_meters_reversed(t5 + 1802); await coord._check_meters_reversed(t5 + 1802 + 1801)
     hit = [n for n in notes[seen:] if n[0] == "meterreversed:back" and n[1]]
     assert hit and "tick Reverse" in hit[0][2] and "650 W" in hit[0][2], notes[seen:]
+    # the meter removed while its alert is up: the alert goes with it
+    coord.set_meters([])
+    await coord._check_meters_reversed(t5 + 1802 + 1900)
+    assert ("meterreversed:back", False) in [n[:2] for n in notes[seen:]], notes[seen:]
+    coord.set_meters([(bm, EntityMeterSource(hass, bm))])
+    await coord._read_meters()
+    await coord._check_meters_reversed(t5 + 1802 + 2000); await coord._check_meters_reversed(t5 + 1802 + 3900)
     hass.states.async_set("sensor.backwards_grid", "650", {"unit_of_measurement": "W"})     # Reverse ticked (or the clamp turned)
     await coord._read_meters()
     await coord._check_meters_reversed(t5 + 6000)

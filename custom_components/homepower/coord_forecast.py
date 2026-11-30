@@ -114,20 +114,21 @@ class ForecastMixin:
                     sys.modules.get("homeassistant.components.forecast_solar.coordinator"), "energy_by_period_start")
                 total: dict[str, list[float]] = {}
                 whole = len(entries) == len(wanted)
+                failed = False
                 for e in entries:
                     try:
                         data = await fetch(self.hass, e.entry_id)
                     except Exception:  # noqa: BLE001 - one plane failing must not stop the refresh
                         _LOGGER.debug("solar forecast from %s failed", domain, exc_info=True)
-                        data = None
+                        data, failed = None, True
                     found = hours_by_day(data.get("wh_hours") if isinstance(data, dict) else None, tz, by_end)
                     whole = whole and bool(found)
                     for day, hours in found.items():
                         acc = total.setdefault(day, [0.0] * 24)
                         for i, v in enumerate(hours):
                             acc[i] += v
-                if total and not whole:
-                    self._solar_at -= 840                 # try again in a minute
+                if (total or failed) and not whole:
+                    self._solar_at -= 840                 # try again in a minute (a fetch that failed keeps what there was too)
                     return
                 if total:
                     self.solar_hours = total

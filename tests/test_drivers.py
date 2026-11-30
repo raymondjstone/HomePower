@@ -1749,3 +1749,118 @@ def test_ecoflow_reports_its_own_lifetime_energy_when_it_sends_it():
     assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": 1234500, "accuDsgEnergy": 987600}) == (1234.5, 987.6)
     assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": 1234500}) is None          # one missing: none
     assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": "x", "accuDsgEnergy": 0}) is None
+
+
+def _failing_reads(client, fails):
+    """Make some input-register reads fail: {address: ModbusError to raise}."""
+    real = client.read_input
+
+    async def read_input(addr, n):
+        if addr in fails:
+            raise fails[addr]
+        return await real(addr, n)
+    client.read_input = read_input
+
+
+def test_extras_stop_at_the_first_read_that_gets_no_answer_and_carry_on_past_a_refused_one():
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10262, 50); dev.put(10264, 40)
+            dev.inp[10156] = 250
+            # its own counters get no answer at all: nothing else is tried this time (it would only wait as long again)
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                d._firmware = "1.0.19.16"
+                _failing_reads(d.client, {10262: ModbusError("no reply")})
+                a = await d.read()
+                assert a.own_kwh is None and a.temp_c is None
+            finally:
+                await d.close()
+            # refused (the battery answered with an error): the other extras are still read; a failed firmware read is harmless
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                d._firmware = "1.0.19.16"
+                _failing_reads(d.client, {10262: ModbusError("illegal address", code=2), 10112: ModbusError("illegal address", code=2)})
+                a = await d.read()
+                assert a.own_kwh is None and a.temp_c == 25.0 and a.firmware == "1.0.19.16"
+            finally:
+                await d.close()
+            # the temperature gets no answer: the rest of the extras are skipped too
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                d._firmware = "1.0.19.16"
+                _failing_reads(d.client, {10156: ModbusError("no reply")})
+                a = await d.read()
+                assert a.temp_c is None and a.own_kwh == (0.5, 0.4) and a.grid_metered is None
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
+def test_the_scan_tries_something_that_answers_without_battery_registers_as_a_meter(monkeypatch):
+    from hp.drivers import modbus
+
+    async def go():
+        async with fake_anker() as dev:
+            calls = []
+
+            async def no_battery(self, addr, n):
+                calls.append(addr)
+                raise ModbusError("illegal address", code=2)
+            monkeypatch.setattr(modbus.ModbusTcpClient, "read_input", no_battery)
+            assert await discovery.probe_host("127.0.0.1", dev.port, timeout=0.5) is None    # tried as a meter: not one either
+            assert calls[0] == 10000 and len(calls) > 1, calls
+
+            async def silent(self, addr, n):
+                calls.append(addr)
+                raise ModbusError("no reply")
+            calls.clear()
+            monkeypatch.setattr(modbus.ModbusTcpClient, "read_input", silent)
+            assert await discovery.probe_host("127.0.0.1", dev.port, timeout=0.5) is None
+            assert calls == [10000], "nothing answering Modbus: not tried as a meter"
+    asyncio.run(go())
+
+
+def test_ecoflow_quota_falls_back_to_the_signed_post_when_the_get_signature_is_refused():
+    from hp.drivers.ecoflow import EcoFlowApi, EcoFlowError
+
+    calls = []
+
+    async def call(method, path, params=None, body=None):
+        calls.append(method)
+        if method == "GET":
+            err = EcoFlowError("signature wrong"); err.code = "8521"
+            raise err
+        return {"soc": 55}
+    api = EcoFlowApi(None, "eu", "AK", "SK")
+    api._call = call
+    assert asyncio.run(api.quota("BK61X")) == {"soc": 55} and calls == ["GET", "POST"]
+
+    async def other(method, path, params=None, body=None):
+        err = EcoFlowError("device offline"); err.code = "1000"
+        raise err
+    api._call = other
+    with pytest.raises(EcoFlowError):                    # any other refusal is not retried
+        asyncio.run(api.quota("BK61X"))
+
+
+def test_ecoflow_backs_off_after_a_rate_limit():
+    from hp.drivers.ecoflow import EcoFlowError
+
+    class Limited(FakeApi):
+        async def quota(self, sn):
+            err = EcoFlowError("too many requests"); err.code = "429"
+            raise err
+    d = eco({})
+    d.api = Limited({})
+    a = asyncio.run(d.read())
+    assert a.online is False and d._blocked_until > 0 and d.last_error
+
+
+def test_a_refused_port_is_closed(monkeypatch):
+    from hp.drivers import portscan
+
+    async def refuse(*_a, **_k):           # (as Linux answers a port nothing listens on; Windows lets it time out instead)
+        raise ConnectionRefusedError
+    monkeypatch.setattr(portscan.asyncio, "open_connection", refuse)
+    assert asyncio.run(portscan._probe("127.0.0.1", 9, 1.0)) == {"port": 9, "service": "", "state": "closed", "banner": ""}

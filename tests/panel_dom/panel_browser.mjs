@@ -169,7 +169,23 @@ await page.locator(".card", { has: page.locator("h2", { hasText: "Find local con
 
 // a phone: every tab at 390 px wide renders and does not scroll sideways (the page itself; wide tables scroll inside their card)
 await page.setViewportSize({ width: 390, height: 844 });
-await page.evaluate(() => { const p = window.__panel; p.live = { ...p.live, alerts: [`offline:${p.data.devices[0].device_id}`] }; });   // a banner, with its buttons
+await page.evaluate(() => {        // a banner with its buttons, and every newer card with data in it
+  const p = window.__panel, id = p.data.devices[0].device_id, day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  p.live = { ...p.live, alerts: [`offline:${id}`, `griddisagree:bat.${id}|glow`],
+    own_check: { [id]: { round_trip: 88.5, days: [0, 1, 2].map((n) => ({ day: day(n), own_in: 6.25, own_out: 5.5, hp_in: 4.5, hp_out: 5.4, counted_pct: 84, in_pct: 72, out_pct: 98 })) } },
+    availability: { [id]: [0, 1].map((n) => ({ day: day(n), online_pct: 93.4, dropouts: 4, longest_min: 95, in_kwh: 6, out_kwh: 5 })) },
+    grid_compare: { reference: "glow", reference_name: "Glow display", sources: [
+      { key: "glow", name: "Glow display", now_w: 1234, avg_w: 987, agree_pct: null, ok: true, verdict: "reference" },
+      { key: `bat.${id}`, name: "Garden X1 on the other building", now_w: -2345, avg_w: -2100, agree_pct: 3, ok: false,
+        verdict: "does not measure the whole house: set Batteries > Edit > Limits > \"Does this battery's meter measure the whole house?\" to No" }] },
+    suppressed: [{ key: `alarm:${id}:Meter communication failure`, label: "Garden X1 - battery alarm - Meter communication failure", at: "2026-11-30T10:00", until: "", active: true },
+                 { key: "meteroffline:house", label: "smart meter House - smart meter offline", at: "2026-11-30T10:00", until: new Date(Date.now() + 864e5).toISOString(), active: false }],
+    solar_room: { ...(p.live.solar_room || {}), base_load_learnt_w: 432, base_load_typed_w: 300, base_load_used: "typed" } };
+  p.data = { ...p.data, entity_ids: { ...(p.data.entity_ids || {}), energy: { grid_in: "sensor.homepower_grid_energy_imported", grid_out: "sensor.homepower_grid_energy_exported",
+    solar: "sensor.homepower_solar_energy", house: "sensor.homepower_house_energy_used",
+    batteries: { [id]: { in: "sensor.homepower_garden_x1_energy_charged", out: "sensor.homepower_garden_x1_energy_discharged" } }, meters: {} } } };
+  p._energyPrefs = { energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.homepower_grid_energy_imported" }, { stat_energy_from: "sensor.glow_electricity_import_today_long_name" }], flow_to: [] }] };
+});
 for (const tab of tabs) {
   await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._lastHtml = null; p._render(); }, tab);
   await page.waitForTimeout(150);

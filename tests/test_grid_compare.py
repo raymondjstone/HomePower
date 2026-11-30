@@ -39,3 +39,11 @@ def test_too_little_to_go_on():
 def test_two_readings_and_no_glow_cannot_say_which():
     r = judge_grid_sources([{"bat.x1": 2000, "meter.house": 20}] * 5, NAMES, prefer="meter.house")
     assert r["reference"] == "meter.house" and "one of the two" in by(r)["bat.x1"]["verdict"]
+
+
+def test_a_meter_or_your_own_sensor_that_measures_something_else():
+    samples = [{"glow": 400, "meter.shed": 2500, "inuse": -1800} for _ in range(5)]
+    s = by(judge_grid_sources(samples, {**NAMES, "meter.shed": "smart meter Shed"}))
+    assert "grid clamp" in s["meter.shed"]["verdict"] and "Settings > Grid meter" in s["inuse"]["verdict"]
+    from core.sanity import mirror_images
+    assert not mirror_images(None, 100) and not mirror_images(1000, 900)

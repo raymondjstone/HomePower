@@ -38,6 +38,11 @@ open to the simulated battery (without it most scripts hang at the end). The scr
     python tests/ha_harness/e2e_flows_diag_details.py   # set-up flow, diagnostics download, actions, switches, Repairs and one battery's registers and settings
     python tests/ha_harness/e2e_offline_and_keys.py   # offline sensors and logging, EcoFlow keys refused
     python tests/ha_harness/e2e_refusals.py   # refused forms, restore and removal
+    python tests/ha_harness/e2e_safety_nets.py   # each add-on part made to fail on purpose: alerts, summary, live view, Glow feed carry on
+    python tests/ha_harness/e2e_less_common.py   # prices run out, older records loaded, one command failing, unloaded mid-dialog
+    python tests/ha_harness/e2e_own_counters.py  # a battery's own lifetime counters: used for its efficiency, given up when they stop
+    python tests/ha_harness/e2e_replay.py        # tools/replay.py: a recorded day played through the control loop, the same twice
+    python tests/ha_harness/e2e_suppress.py      # suppress and snooze one alert for one battery; kept over a restart and in backups
     python tests/ha_harness/e2e_inputs_and_messages.py   # missing or odd prices, forecast, meter; digests and alerts
     python tests/ha_harness/e2e_loop_safety.py   # failing parts of the control loop, Test control, hand-back
     python tests/ha_harness/e2e_setup_failures.py   # setup, unload and the panel API failing

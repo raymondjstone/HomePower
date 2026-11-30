@@ -91,6 +91,17 @@ async def main():
     coord._solar_at = -1e9
     await coord._refresh_solar_hours()
 
+    # a plane whose forecast cannot be fetched (it raises): the refresh carries on and what there was stands
+    broken = ForecastSolarDataUpdateCoordinator.__new__(ForecastSolarDataUpdateCoordinator)
+    broken.data = None                                     # Forecast.Solar's own fetch then raises (no data to read)
+    good, fs.runtime_data = fs.runtime_data, broken
+    kept, coord._solar_at = dict(coord.solar_hours), -1e9
+    await coord._refresh_solar_hours()
+    assert coord.solar_hours == kept and kept, ("a failed fetch wiped the forecast", coord.solar_hours)
+    fs.runtime_data, coord._solar_at = good, -1e9
+    await coord._refresh_solar_hours()
+    print("failed   : a plane whose forecast cannot be fetched leaves the forecast as it was")
+
     coord.daily.days[today.isoformat()] = {"pv": 1.25, "export": 0, "import": 0, "import_cheap": 0, "import_known": 0}
     coord.usage.days[today.isoformat()] = {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * (2 * now.hour) + [0.3, 0.35] + [0.0] * (46 - 2 * now.hour)}   # this hour
     await coord._async_update_data()                       # the cycle notes the forecast history
