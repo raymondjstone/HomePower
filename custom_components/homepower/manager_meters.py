@@ -138,7 +138,10 @@ class MetersMixin:
         and one HomePower reads that has moved gets its new address."""
         if host in self.meter_hosts():
             return
-        found = {"host": host, "port": port, "meter": True, "kind": "anker_smart_meter_gen2", "model": model, "serial": serial}
+        found = {"host": host, "port": port, "meter": True, "kind": "anker_smart_meter_gen2", "model": model, "serial": serial,
+                 "announced": True}
+        for h in [h for h, f in self.found_meters.items() if serial and f.get("serial") == serial and h != host]:
+            self.found_meters.pop(h)                       # the same meter, announced again from a new address
         self.found_meters[host] = found
         await self._move_meters([found])
 

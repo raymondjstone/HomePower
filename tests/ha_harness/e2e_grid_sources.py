@@ -187,6 +187,23 @@ async def main():
     assert "Glow display" not in coord.grid_source, coord.grid_source
     coord.apply_settings({"grid_order": "sensor,meter,battery,glow,cloud"})
     await coord.async_refresh()
+    # the live Glow reading is compared even when another source is in use: here a battery's, which disagrees with it
+    coord.apply_settings({"grid_order": "battery,sensor,meter,glow,cloud"})
+    coord.glow_local.on_message("glow/AABB/SENSOR/electricitymeter",
+                                _json.dumps({"electricitymeter": {"power": {"value": 1.5, "units": "kW"}}}))
+    await coord.async_refresh()
+    assert coord.grid_source_key.startswith("bat."), coord.grid_source_key
+    tg = time.monotonic() + 30000
+    seen = len(notes)
+    await coord._check_grid_sources(tg); await coord._check_grid_sources(tg + 601)
+    hit = [n for n in notes[seen:] if n[0].startswith("griddisagree:") and n[1] and "glow" in n[0]]
+    assert hit and "Glow display (+1500 W)" in hit[0][2], notes[seen:]
+    coord.glow_local.at -= 120                                   # the Glow goes quiet: nothing left to disagree with
+    await coord._check_grid_sources(tg + 700)
+    assert (hit[0][0], False) in [n[:2] for n in notes[seen:]], notes[seen:]
+    coord.apply_settings({"grid_order": "sensor,meter,battery,glow,cloud"})
+    await coord.async_refresh()
+
     # ...and with Home Assistant's MQTT integration: HomePower subscribes to the display's topic, and a message reaches it
     from homeassistant.components import mqtt as _mqtt
     from types import SimpleNamespace as _NS

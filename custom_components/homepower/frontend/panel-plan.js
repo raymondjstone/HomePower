@@ -14,7 +14,7 @@ export default (U) => {
     for (const a of this.live.alerts || []) {
       const [kind, id, ...rest] = a.split(":");                      // alerts are "kind:device_id[:detail]", or a bare kind
       if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
-        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : "the grid reading in use";
+        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? "Your Glow display" : "the grid reading in use";
         const [k1, k2] = a.slice("griddisagree:".length).split("|");
         if (k2 && (this.live.grid_mirror || []).includes(a)) {    // the same power, one turned round: a reversed reading
           out.push(`<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} are mirror images of each other for your house's grid: one of them reads the wrong way round. Tick Reverse on a smart meter's grid part (Meters tab), or "positive when exporting" for your grid sensor (Settings > Grid meter).</div>`);

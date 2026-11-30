@@ -124,6 +124,21 @@ const chartInfo = await page.evaluate(() => {
 must("power chart: a battery line and a dashed grid line broken at its gap, both in the legend",
   chartInfo.paths.length === 2 && chartInfo.paths.some((x) => x.dash && x.moves === 2) && chartInfo.paths.some((x) => !x.dash && x.moves === 1)
   && chartInfo.legend.includes("Grid"), JSON.stringify(chartInfo));
+// the charge-level chart: a day of readings, charging overnight and running down in the evening
+await page.evaluate(() => {
+  const p = window.__panel, now = Date.now(), id = p.data.devices[0].device_id;
+  p._hist[id] = Array.from({ length: 1440 }, (_, i) => ({ t: now - 86400e3 + i * 60e3, p: 0, s: Math.round(55 + 40 * Math.sin(i / 230)) }));
+  p._socMinV = 1440; p._socBack = { key: "x", at: Date.now(), data: {} }; p.tab = "overview"; p._lastHtml = null; p._render();
+});
+const soc = page.locator(".card", { has: page.locator("h2", { hasText: "Charge level" }) }).first();
+await soc.screenshot({ path: path.join(SHOTS, "overview-charge-level.png") });
+must("charge-level chart: a line on a 0-100 % scale", await soc.evaluate((c) => c.querySelectorAll("svg path").length === 1 && /100%/.test(c.textContent)));
+await page.evaluate(async () => { const p = window.__panel; await p._batteryDetails(p.data.devices[0].device_id); });
+await page.waitForTimeout(300);
+const sheetSoc = await page.evaluate(() => { const m = window.__panel.shadowRoot.getElementById("modal"); return { text: m.textContent, paths: m.querySelectorAll("svg path").length }; });
+must("details sheet: a charge-level chart for the battery", /Charge level, last 24 hours/.test(sheetSoc.text) && sheetSoc.paths >= 1, JSON.stringify(sheetSoc).slice(0, 200));
+await page.locator(".modal").first().screenshot({ path: path.join(SHOTS, "details-charge-level.png") });
+await page.evaluate(() => window.__panel._closeModal());
 await page.evaluate(() => { window.__panel.tab = "overview"; window.__panel._render(); });
 await page.locator('[data-act="safe"]').first().click();
 await page.waitForTimeout(100);

@@ -113,7 +113,7 @@ export default (U) => {
     return (this._flowMinV = [15, 30, 60, 180, 360, 720, 1440].includes(v) ? v : 30);
   },
 
-  _durLabel(m) { return m < 60 ? `${m} minutes` : m === 60 ? "hour" : `${m / 60} hours`; },
+  _durLabel(m) { return m < 60 ? `${m} minutes` : m === 60 ? "hour" : m >= 2880 ? `${m / 1440} days` : `${m / 60} hours`; },
 
   _durButtons() {
     const cur = this._flowMin();
@@ -162,6 +162,57 @@ export default (U) => {
     return `${this._plot(shown, { lo: nt.lo, hi: nt.hi, ticks: nt.ticks, tmin: t0, tmax: now, fmtY: (v) => (v === 0 ? "0" : fmtW(v)), ariaLabel: "Battery and grid power over time", gapMs: FLOW_GAP_MS })}
       <div class="legend">${this._legend("flow", series)}
       <span>Batteries: above 0 = charging, below = discharging. Grid: above 0 = importing, below = exporting${covered < mins - 2 ? ` · showing the last ${covered} min so far (the page records while open${mins > 30 ? "; older data comes from Home Assistant history" : ""})` : ""}</span></div>`;
+  },
+
+  // ---- charge level (%) over time: every battery on the Overview, one in its details sheet ----------------------------------
+  _socMin() {
+    let v = this._socMinV;
+    if (!v) { try { v = parseInt(localStorage.getItem("homepower.socMin"), 10); } catch (e) { /* storage unavailable */ } }
+    return (this._socMinV = [60, 180, 360, 720, 1440, 4320].includes(v) ? v : 1440);
+  },
+
+  _socDurButtons() {
+    const cur = this._socMin();
+    return [[60, "1h"], [180, "3h"], [360, "6h"], [720, "12h"], [1440, "24h"], [4320, "3d"]]
+      .map(([m, l]) => `<button class="btn sm ${m === cur ? "pri" : ""}" data-act="socdur" data-m="${m}">${l}</button>`).join("");
+  },
+
+  // Before the page was open: Home Assistant's 5-minute statistics of each battery's charge-level sensor (all of them at once,
+  // so the Overview and a details sheet share one fetch).
+  async _backfillSoc() {
+    const mins = this._socMin(), ids = (this.data.entity_ids || {}).devices || {};
+    const list = Object.values(ids).map((e) => e && e.soc).filter(Boolean);
+    const key = `${mins}:${list.join(",")}`;
+    if (!list.length || (this._socBack && this._socBack.key === key && Date.now() - this._socBack.at < 120000)) return;
+    this._socBack = { key, at: Date.now(), data: (this._socBack && this._socBack.key === key) ? this._socBack.data : {} };
+    try {
+      const end = new Date(), start = new Date(end - mins * 60e3);
+      const res = await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
+        statistic_ids: list, period: "5minute", types: ["mean"] });
+      this._socBack.data = res || {};
+      if (this._modal && this._detail) this._paintDetails();
+      else if (this.tab === "overview" && !this._modal) this._render();
+    } catch (e) { /* recorder statistics are optional: the live samples still draw */ }
+  },
+
+  // devs: the batteries to draw; chart: the legend's name (what is hidden is remembered per chart)
+  _socChart(devs, chart) {
+    const mins = this._socMin(), now = Date.now(), tmin = now - mins * 60e3;
+    this._backfillSoc();
+    const back = (this._socBack && this._socBack.data) || {}, ids = (this.data.entity_ids || {}).devices || {};
+    const all = this.data.devices;
+    const series = devs.map((d) => {
+      const live = (this._hist[d.device_id] || []).filter((x) => x.s != null && x.t >= tmin).map((x) => ({ t: x.t, v: x.s }));
+      const first = live.length ? live[0].t : now, eid = (ids[d.device_id] || {}).soc;
+      const old = eid ? (back[eid] || []).filter((r) => r.mean != null).map((r) => ({ t: typeof r.start === "number" ? r.start : Date.parse(r.start), v: r.mean }))
+        .filter((x) => x.t >= tmin && x.t < first) : [];
+      return { key: d.device_id, name: d.name, pts: this._downsample([...old, ...live], 300, FLOW_GAP_MS), color: this._color(Math.max(0, all.indexOf(d))), width: 2.4 };
+    }).filter((s) => s.pts.length >= 2);
+    if (!series.length) return `<div class="sub" style="color:var(--secondary-text-color)">Collecting readings… the chart fills in as they arrive${(ids[(devs[0] || {}).device_id] || {}).soc ? "" : " (Home Assistant's history of the charge level is not available)"}.</div>`;
+    const shown = devs.length > 1 ? series.filter((s) => !this._isHidden(chart, s.key)) : series;
+    const t0 = Math.min(tmin, ...series.flatMap((s) => s.pts.map((x) => x.t)));
+    return `${this._plot(shown, { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100], tmin: t0, tmax: now, fmtY: (v) => `${v}%`, ariaLabel: "Battery charge level over time", gapMs: FLOW_GAP_MS, height: devs.length > 1 ? 210 : 160 })}
+      ${devs.length > 1 ? `<div class="legend">${this._legend(chart, series)}</div>` : ""}`;
   },
 
   // "Now" on Home Assistant's clock (schedules run in its time zone), as a Date whose local fields show that time: a browser in another

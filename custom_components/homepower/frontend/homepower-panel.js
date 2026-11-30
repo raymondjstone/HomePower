@@ -218,7 +218,8 @@ class HomePowerPanel extends HTMLElement {
     for (const d of this.data.devices) {
       const r = this._reading(d);
       const h = (this._hist[d.device_id] ||= []);
-      h.push({ t: now, p: r.stale || !fresh ? null : r.power });     // a held (stale) reading is not a new sample
+      const ok = !r.stale && fresh;                                   // a held (stale) reading is not a new sample
+      h.push({ t: now, p: ok ? r.power : null, s: ok && r.online && r.soc != null ? r.soc : null });   // an offline battery's last level is no reading of now
       while (h.length && h[0].t < now - 24 * 3600e3) h.shift();
     }
     const g = fresh ? this._gridW() : null;
@@ -414,13 +415,13 @@ ${esc(where)}</pre></div>`;
       case "hw-share": case "hw-later": case "hw-never": {
         const kinds = (this.live && this.live.hw_report_ask) || [];
         if (act === "hw-share") {
+          window.open(this._hwIssueUrl(kinds), "_blank", "noopener");     // first, while the click still counts (popup blockers)
           const r = await this._call({ type: "homepower/hardware_report" }, (m) => alert(m), true);
           if (!r) return;
           const a = document.createElement("a");
           a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
           a.download = `homepower-hardware-report-${this._today()}.json`;
           a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-          window.open(this._hwIssueUrl(kinds), "_blank", "noopener");
         }
         if (await this._call({ type: "homepower/hardware_report/answer", kinds, never: act === "hw-never" }, (m) => alert(m))) {
           this.live = { ...this.live, hw_report_ask: [] };
@@ -654,6 +655,11 @@ ${esc(where)}</pre></div>`;
       case "hist": return this._histModal(t.dataset.k);
       case "hist-range": return this._histRange(parseInt(t.dataset.h, 10));
       case "hist-legend": return this._histToggle(t.dataset.key);
+      case "socdur":
+        this._socMinV = parseInt(t.dataset.m, 10);
+        try { localStorage.setItem("homepower.socMin", String(this._socMinV)); } catch (e) { /* optional */ }
+        if (this._modal && this._detail) return this._paintDetails();
+        return this._render();
       case "flowdur":
         this._flowMinV = parseInt(t.dataset.m, 10);
         try { localStorage.setItem("homepower.flowMin", String(this._flowMinV)); } catch (e) { /* optional */ }

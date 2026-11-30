@@ -120,6 +120,7 @@ export default (U) => {
       <div class="grid g-cards">${cards}</div>
       ${this._scenesCard()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:chart-areaspline"></ha-icon>Power, last ${this._durLabel(this._flowMin())}<span class="durs">${this._durButtons()}</span></h2>${this._flowChart()}</div>
+      <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-charging-60"></ha-icon>Charge level, last ${this._durLabel(this._socMin())}<span class="durs">${this._socDurButtons()}</span></h2>${this._socChart(ds, "soc")}</div>
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>Today's plan</h2>${this._timeline()}</div>
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:text-box-outline"></ha-icon>Activity</h2>${this._log()}</div>`;
   },

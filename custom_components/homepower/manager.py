@@ -330,7 +330,9 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         finds are kept in found_meters (offered on the panel), and one HomePower reads that has moved gets its new address."""
         found = await self._scan_anker(set(skip) | self.meter_hosts())
         meters = [f for f in found if f.get("meter")]
-        self.found_meters = {f["host"]: f for f in meters}          # what this scan found: a meter gone is no longer offered
+        # what this scan found (a meter gone is no longer offered), and the ones that announced themselves, which a scan of
+        # this subnet may not reach (a meter on another network): those stay until they are added
+        self.found_meters = {**{h: f for h, f in self.found_meters.items() if f.get("announced")}, **{f["host"]: f for f in meters}}
         if meters:
             await self._move_meters(meters)
         return [f for f in found if not f.get("meter")]

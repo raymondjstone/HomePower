@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        glow_local: Any
         _check_meter_alerts: Any
         _check_meters_reversed: Any
         _combined: Any
@@ -332,8 +333,12 @@ class AlertsMixin:
                     and not r.info.get("averaged")):      # worked out from a kWh counter: an average, not comparable with a moment
                 found[f"meter.{m['meter_id']}"] = (f"smart meter {m['name']}", r.grid_w)
         using, key_used = str(getattr(self, "grid_source", "") or ""), str(getattr(self, "grid_source_key", "") or "")
+        live = self.glow_local.reading() if getattr(self, "glow_local", None) is not None else None
+        if live is not None and not (key_used == "glow" and using.startswith("Glow display")):
+            found["glow"] = ("Glow display", live[0])     # the supplier's own meter, live: compared even when not in use
         age = getattr(self, "grid_age_s", None)
         if (self.last_grid is not None and key_used in ("sensor", "glow") and (age is None or age <= 120)
+                and not (key_used == "glow" and "glow" in found)
                 and not self._grid_is_counter()):
             found["inuse"] = (using, self.last_grid)            # your own sensor (Glow only while it is up to date)
         keys = sorted(found)

@@ -21,6 +21,7 @@ await new Promise((r) => setTimeout(r, 200));
 el._flowMinV = 180; el._backfillFlow();
 await el._loadHistory();
 await new Promise((r) => setTimeout(r, 50));
-const ok = asked.length >= 2 && asked.every((m) => m.units && m.units.power === "W");
-console.log(ok ? "ok  " : "FAIL", "both history requests ask for watts", ok ? "" : JSON.stringify(asked.map((m) => m.units)));
+const power = asked.filter((m) => !m.statistic_ids.every((i) => i.endsWith("_soc")));   // charge level (%) has no unit to convert
+const ok = power.length >= 2 && power.every((m) => m.units && m.units.power === "W") && asked.filter((m) => !power.includes(m)).every((m) => !m.units);
+console.log(ok ? "ok  " : "FAIL", "both history requests ask for watts", ok ? "" : JSON.stringify(asked.map((m) => [m.statistic_ids, m.units])));
 process.exit(ok ? 0 : 1);

@@ -193,6 +193,17 @@ async def main():
     offered = [{"kind": "anker_smart_meter_gen2", "connection": {"host": x["host"], "serial": x["serial"]}} for x in mgr.found_meters.values()]
     assert not not_added(offered, list(mgr.meters.values())), offered       # the meter HomePower reads is not offered again
     # "find automatically" off: nothing offered, nothing moved
+    # an announced meter the scan does not reach (another subnet) stays offered; announced again from elsewhere, it moves
+    r = await flow_for(hass, "zeroconf").async_step_zeroconf(anker_info("10.9.0.5", "AZVDNSM0000000001", "A17X8"))
+    real_scan = mgr._scan_anker
+    async def nothing(skip):
+        return []
+    mgr._scan_anker = nothing
+    await type(mgr).discover_anker(mgr)
+    assert "10.9.0.5" in mgr.found_meters, mgr.found_meters
+    await flow_for(hass, "zeroconf").async_step_zeroconf(anker_info("10.9.0.6", "AZVDNSM0000000001", "A17X8"))
+    assert "10.9.0.6" in mgr.found_meters and "10.9.0.5" not in mgr.found_meters, mgr.found_meters
+    mgr._scan_anker = real_scan
     mgr.found_meters.clear()
     f = flow_for(hass, "zeroconf")
     f._home = lambda: SimpleNamespace(options={"auto_discover": False})
