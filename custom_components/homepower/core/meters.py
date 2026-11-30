@@ -237,24 +237,6 @@ def meter_energy_keys(meter_id: str) -> tuple[str, str]:
     return f"mgrid:{meter_id}", f"msolar:{meter_id}"
 
 
-def counted_grid_kwh(meter: dict[str, Any], info: dict[str, Any]) -> tuple[float | None, float | None]:
-    """An Anker meter's grid energy from its own counters: (imported, exported) kWh, the sum over its grid clamp sets (a
-    reversed one counts the other way round). None when a counter is not known."""
-    imp: float | None = 0.0
-    exp: float | None = 0.0
-    any_grid = False
-    for c in meter.get("channels", []):
-        if c.get("role") != "grid":
-            continue
-        any_grid = True
-        fwd, rev = info.get(f"{c['key']}_import_kwh"), info.get(f"{c['key']}_export_kwh")
-        if c.get("invert"):
-            fwd, rev = rev, fwd
-        imp = None if imp is None or fwd is None else imp + float(fwd)
-        exp = None if exp is None or rev is None else exp + float(rev)
-    return (imp, exp) if any_grid else (None, None)
-
-
 def decode_anker_meter(regs: dict[int, int]) -> tuple[dict[str, float | None], dict[str, Any]]:
     """The Smart Meter Gen 2's registers (address -> value) as channel readings (W) and its details."""
     order = _word_order(regs, (10638, 10640, 10642, 10644, 10669, 10671, 10673, 10675))

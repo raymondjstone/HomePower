@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         glow_local: Any
+        _alert_msgs: dict[str, str]
         _check_meter_alerts: Any
         _check_meters_reversed: Any
         _combined: Any
@@ -145,6 +146,11 @@ class AlertsMixin:
         """Tell the user: a notification in Home Assistant and, if chosen, one on the phone. Each is tried on its own, so a
         failure of one never stops the other (and alerts never break the control loop)."""
         nid = f"homepower_alert_{key}"
+        if raised:
+            self._alert_msgs[key] = message
+        silenced = key in getattr(self.manager, "suppressed", {})
+        if raised and silenced:
+            raised, message = False, ""            # silenced by the user: nothing on screen or phone (taken down if it was)
         repair = self._repair(key, message, raised)
         try:
             if raised and not repair:
@@ -156,7 +162,7 @@ class AlertsMixin:
             _LOGGER.debug("in-app alert delivery failed", exc_info=True)
         try:
             svc = self.settings.notify_service
-            if svc and "." in svc:
+            if svc and "." in svc and message and not silenced:      # (a bare take-down has nothing to say on the phone)
                 domain, name = svc.split(".", 1)
                 note: dict[str, Any] = {"title": "HomePower", "message": message if raised else f"Resolved: {message}"}
                 if raised and name.startswith("mobile_app_"):     # the phone app shows these as buttons on the notification
@@ -165,6 +171,30 @@ class AlertsMixin:
                 await self.hass.services.async_call(domain, name, note)
         except Exception:  # noqa: BLE001
             _LOGGER.debug("phone alert delivery failed", exc_info=True)
+
+    def alert_label(self, key: str) -> str:
+        """An alert in words, for the list of silenced ones: what it is and which battery or meter."""
+        kind, _, rest = key.partition(":")
+        bats = {a.config.device_id: a.config.name for a in self.adapters}
+        meters = {m["meter_id"]: m["name"] for m, _s in getattr(self, "meters", [])}
+        what = REPAIR_KINDS.get(kind, kind)
+        if kind == "griddisagree":
+            def one(k: str) -> str:
+                return (bats.get(k[4:], k[4:]) if k.startswith("bat.") else meters.get(k[6:], k[6:]) if k.startswith("meter.")
+                        else "your Glow display" if k == "glow" else "the grid reading in use")
+            return f"{what}: " + " and ".join(one(k) for k in rest.split("|"))
+        target, _, detail = rest.partition(":")
+        who = bats.get(target) or (f"smart meter {meters[target]}" if target in meters else target)
+        if kind == "pv" and detail:
+            detail = f"PV{detail}"
+        return " - ".join(x for x in (who, what, detail) if x)
+
+    async def alert_suppressed(self, key: str, on: bool) -> None:
+        """Silenced now: its notification and repair are taken down. Brought back while still active: shown again."""
+        if on:
+            await self._notify(key, "", False)
+        elif key in self.alerts.active():
+            await self._notify(key, self._alert_msgs.get(key) or self.alert_label(key), True)
 
     async def _check_events(self, now: datetime, now_s: float, actuals: dict[str, Actual], rates: RateTable | None) -> None:
         """Optional heads-up messages: battery full, battery low, cheap rate starting soon with a low battery."""

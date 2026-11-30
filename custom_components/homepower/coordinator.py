@@ -80,6 +80,7 @@ class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, Price
         self.grid_source_key = ""                                   # which source the grid reading came from (see _grid_w)
         from .glow_local import GlowLocal
         self.glow_local = GlowLocal()                               # a Glow display's live readings over local MQTT
+        self._alert_msgs: dict[str, str] = {}                      # each alert's last message (shown again when unsilenced)
         self.grid_mirror: set[str] = set()                          # grid-disagreement pairs that are mirror images (coord_alerts)
         self._tariff = None           # cheap window learnt from the rates sensor's history
         self._tariff_key: tuple[str, Any] | None = None

@@ -12,36 +12,47 @@ export default (U) => {
       gridsign: "its grid reading points the opposite way to your grid meter (one of them is reversed)",
       health: "its round-trip efficiency has dropped (see Insights)", trend: "its temperature or voltage is drifting (see Insights)" };
     for (const a of this.live.alerts || []) {
+      const before = out.length;
+      this._alertBanner(a, out, nameOf, TEXT);
+      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="Stop this alert${a.startsWith("meter") ? " for this meter only" : a.startsWith("griddisagree") || a === "tariffdrift" ? "" : " for this battery only"} (Settings > Alerts lists it, to bring back)">Suppress</button></div>`);
+    }
+    const sup = (this.live.suppressed || []).filter((x) => x.active).length;
+    if (sup) out.push(`<div class="banner info">${sup} suppressed alert${sup > 1 ? "s are" : " is"} active (Settings > Alerts &amp; heads-ups).</div>`);
+    for (const n of this.live.notes || []) out.push(`<div class="banner info">${esc(n)}</div>`);
+    if (this.live.backup) out.push(`<div class="banner info">Backup mode is on: batteries are topped up to the backup reserve and not discharged below it.</div>`);
+    if (this.live.away) out.push(`<div class="banner info">Away mode is on: only schedules for "away" (or "always") apply.</div>`);
+    return out.join("");
+  },
+
+  // One alert's banner (pushed onto out).
+  _alertBanner(a, out, nameOf, TEXT) {
+    {
       const [kind, id, ...rest] = a.split(":");                      // alerts are "kind:device_id[:detail]", or a bare kind
       if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
         const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? "Your Glow display" : "the grid reading in use";
         const [k1, k2] = a.slice("griddisagree:".length).split("|");
         if (k2 && (this.live.grid_mirror || []).includes(a)) {    // the same power, one turned round: a reversed reading
           out.push(`<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} are mirror images of each other for your house's grid: one of them reads the wrong way round. Tick Reverse on a smart meter's grid part (Meters tab), or "positive when exporting" for your grid sensor (Settings > Grid meter).</div>`);
-          continue;
+          return;
         }
         out.push(k2 ? `<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} give different readings for your house's grid: one of them does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for the one that does not (Batteries > Edit > Limits).</div>`
           : `<div class="banner warn">${esc(label(k1))} disagrees with your other readings of the house's grid: it probably does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for it (Batteries > Edit > Limits).</div>`);
-        continue;
+        return;
       }
       if (kind === "meterreversed") {      // a meter's grid clamp the wrong way round
         const m = (this.data.meters || []).find((x) => x.meter_id === id);
         out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} says the house exports at night with nothing making power: its grid clamp probably faces the other way. Edit it on the Meters tab and tick Reverse.</div>`);
-        continue;
+        return;
       }
       if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile
         const m = (this.data.meters || []).find((x) => x.meter_id === id);
         out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has no reading: HomePower goes without its readings until it answers again (see its card on the Meters tab).</div>`);
-        continue;
+        return;
       }
-      if (kind === "tariffdrift") { out.push(`<div class="banner warn">Your cheap-rate hours no longer match the price history: check them in Settings.</div>`); continue; }
+      if (kind === "tariffdrift") { out.push(`<div class="banner warn">Your cheap-rate hours no longer match the price history: check them in Settings.</div>`); return; }
       const what = kind === "alarm" ? `reports: ${rest.join(":")}` : TEXT[kind] || kind;   // an alarm key carries the battery's own alarm text
       out.push(`<div class="banner warn">${id ? esc(nameOf(id)) + ": " : ""}${esc(what)}</div>`);
     }
-    for (const n of this.live.notes || []) out.push(`<div class="banner info">${esc(n)}</div>`);
-    if (this.live.backup) out.push(`<div class="banner info">Backup mode is on: batteries are topped up to the backup reserve and not discharged below it.</div>`);
-    if (this.live.away) out.push(`<div class="banner info">Away mode is on: only schedules for "away" (or "always") apply.</div>`);
-    return out.join("");
   },
 
   // ---- plan tab: goals, 24h preview, conflicts ----------------------------------

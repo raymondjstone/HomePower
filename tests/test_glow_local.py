@@ -1,12 +1,14 @@
 """A Glow display's local MQTT readings (core/glow.py, glow_local.py)."""
 import json
+from datetime import datetime, timedelta, timezone
 
-from core.glow import ERROR_KW, TOPIC, device_of, parse
+from core.glow import ERROR_KW, TOPIC, device_of, parse, sent_at
 from hp.glow_local import FRESH_S, GlowLocal
 
 
-def msg(kw, units="kW"):
-    return json.dumps({"electricitymeter": {"timestamp": "2026-11-29T20:38:00Z", "energy": {"import": {"cumulative": 6613.405}},
+def msg(kw, units="kW", at=None):
+    at = at or datetime.now(timezone.utc)
+    return json.dumps({"electricitymeter": {"timestamp": at.strftime("%Y-%m-%dT%H:%M:%SZ"), "energy": {"import": {"cumulative": 6613.405}},
                                             "power": {"value": kw, "units": units}}})
 
 
@@ -32,3 +34,17 @@ def test_only_an_up_to_date_reading_is_used():
     g.on_message("glow/abc/SENSOR/electricitymeter", "garbage", now=110.0)        # a bad message keeps the last good one
     assert g.reading(110.0) == (1500.0, 10.0) and g.messages == 2
     assert g.reading(100.0 + FRESH_S + 1) is None                                  # gone quiet: no longer the grid now
+
+
+def test_an_old_message_is_not_the_grid_now():
+    """A broker hands over its retained copy of the last message on subscribing, however old: its own timestamp says so."""
+    g = GlowLocal()
+    now = datetime(2026, 11, 30, 12, 0, tzinfo=timezone.utc)
+    g.on_message("glow/a/SENSOR/electricitymeter", msg(2.0, at=now - timedelta(hours=3)), now=100.0, utc_now=now)
+    assert g.reading(100.0) is None and g.messages == 1
+    g.on_message("glow/a/SENSOR/electricitymeter", msg(0.4, at=now - timedelta(seconds=8)), now=101.0, utc_now=now)
+    assert g.reading(101.0) == (400.0, 0.0)
+    no_stamp = json.dumps({"electricitymeter": {"power": {"value": 0.5, "units": "kW"}}})        # says nothing: used
+    g.on_message("glow/a/SENSOR/electricitymeter", no_stamp, now=102.0, utc_now=now)
+    assert g.reading(102.0) == (500.0, 0.0)
+    assert sent_at(msg(1, at=now)) == now and sent_at("junk") is None and sent_at(json.dumps({"electricitymeter": {"timestamp": "x"}})) is None

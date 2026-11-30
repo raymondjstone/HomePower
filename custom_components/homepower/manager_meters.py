@@ -25,6 +25,7 @@ _LOGGER = logging.getLogger(__name__.rsplit(".", 1)[0] + ".manager")   # the man
 class MetersMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _apply: Any
+        _forget_suppressed: Any
         _meter_srcs: dict[str, tuple[dict[str, Any], Any]]
         coordinator: HomePowerCoordinator | None
         devices: dict[str, dict[str, Any]]
@@ -78,12 +79,15 @@ class MetersMixin:
         if meter_id not in self.meters:
             raise ValidationError("unknown meter")
         self.meters.pop(meter_id)
+        self._forget_suppressed(meter_id)
         self._remove_meter_entities(meter_id)
         if self.coordinator is not None:                 # its energy totals: a new meter with the same name starts from zero
             from .core.meters import meter_energy_keys
             for key in meter_energy_keys(meter_id):
                 for end in ("_in", "_out"):
                     self.coordinator.meter.totals.pop(key + end, None)
+            for key in [k for k in self.coordinator.meter.totals if k.startswith(f"mcount:{meter_id}:")]:
+                self.coordinator.meter.totals.pop(key)            # its last counter readings
         await self._apply()
 
     async def probe_meter(self, raw: dict[str, Any]) -> dict[str, Any]:

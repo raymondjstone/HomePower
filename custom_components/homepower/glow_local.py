@@ -11,7 +11,9 @@ from typing import TYPE_CHECKING, Any
 import logging
 import time
 
-from .core.glow import TOPIC, device_of, parse
+from datetime import datetime, timezone
+
+from .core.glow import STALE_S, TOPIC, device_of, parse, sent_at
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -30,11 +32,14 @@ class GlowLocal:
         self._tried_at: float | None = None
         self._stopped = False
 
-    def on_message(self, topic: str, payload: Any, now: float | None = None) -> None:
+    def on_message(self, topic: str, payload: Any, now: float | None = None, utc_now: datetime | None = None) -> None:
         w = parse(payload)
         self.messages += 1
         if w is None:
             return
+        at = sent_at(payload)
+        if at is not None and ((utc_now or datetime.now(timezone.utc)) - at).total_seconds() > STALE_S:
+            return             # an old reading (the broker's retained copy, handed over on subscribing): not the grid now
         self.w, self.at, self.device = w, time.monotonic() if now is None else now, device_of(topic)
 
     def reading(self, now: float | None = None) -> tuple[float, float] | None:

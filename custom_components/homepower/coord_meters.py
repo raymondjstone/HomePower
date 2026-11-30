@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import asyncio
 import time as _time
 
-from .core.meters import SOLAR_FLOOR_W, MeterReading, ext_solar
+from .core.meters import KINDS as METER_KINDS, SOLAR_FLOOR_W, MeterReading, ext_solar
 from .core.models import Actual
 from .core.sanity import REVERSED_MIN_W, cannot_export
 from .coord_base import _LOGGER, OFFLINE_ALERT_AFTER_S, OTHER_SOLAR
@@ -23,6 +23,9 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
     from .manager import HomePowerManager
 
+# a rise of more than this, and more than half of what the counter said before, is a scale change (a firmware that counts in
+# other steps), not use; days of real use after a long restart are a small part of a counter's lifetime total
+METER_MAX_RISE_KWH = 50.0
 METER_HOLD_S = 60          # a smart meter's last reading is kept this long through failed reads
 
 
@@ -189,5 +192,31 @@ class CoordMetersMixin:
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
             ok = r is not None and r.online and not (r.error or "").startswith("last reading kept")
             gkey, skey = meter_energy_keys(m["meter_id"])
-            self.meter.add(gkey, wall, r.grid_w if ok and r is not None else None)
+            if (METER_KINDS.get(m.get("kind")) or {}).get("driver") == "anker_meter":
+                self._count_meter_grid(m, r.info if ok and r is not None else None, gkey)
+            else:
+                self.meter.add(gkey, wall, r.grid_w if ok and r is not None else None)
             self.meter.add(skey, wall, r.solar_w if ok and r is not None else None)
+
+    def _count_meter_grid(self, m: dict[str, Any], info: dict[str, Any] | None, gkey: str) -> None:
+        """An Anker meter's grid energy from its own kWh counters, added as they rise. Only the rise is added (to HomePower's
+        own totals, which only ever go up), so ticking Reverse changes where the next energy is counted and never swaps the
+        totals already shown (which the Energy dashboard would take as thousands of kWh at once), and a counter that resets
+        or changes scale (a firmware update) is a new starting point, not a jump. The last counts are kept with the totals,
+        so energy used while Home Assistant was restarting is not lost."""
+        totals = self.meter.totals
+        for c in m.get("channels", []):
+            if c.get("role") != "grid":
+                continue
+            for end in ("import", "export"):
+                last_key = f"mcount:{m['meter_id']}:{c['key']}_{end}"
+                now = (info or {}).get(f"{c['key']}_{end}_kwh")
+                if not isinstance(now, (int, float)) or now != now or now < 0:
+                    continue                                       # no reading: the next one counts from the last
+                last = totals.get(last_key)
+                totals[last_key] = float(now)
+                rise = float(now) - last if last is not None else 0.0
+                if last is None or rise <= 0 or (rise > METER_MAX_RISE_KWH and rise > 0.5 * last):
+                    continue                                       # the first count, a reset, or a jump (x10 steps): a new start
+                into = ("_out" if end == "import" else "_in") if c.get("invert") else ("_in" if end == "import" else "_out")
+                totals[gkey + into] = totals.get(gkey + into, 0.0) + rise

@@ -15,7 +15,7 @@ from .const import DOMAIN
 from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
 from .core.models import Actual
-from .core.meters import KINDS as METER_KINDS, counted_grid_kwh, meter_energy_keys
+from .core.meters import KINDS as METER_KINDS, meter_energy_keys
 from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator does the fetching
@@ -458,27 +458,16 @@ class MeterEnergy(_MeterBase):
 
     @property
     def available(self) -> bool:
-        if self._kind == "solar_in" or not self._counted():
-            return super(_MeterBase, self).available and self._meter_cfg() is not None    # HomePower's own total: kept while offline
-        return super().available
-
-    def _counted(self) -> bool:
-        m = self._meter_cfg()
-        return m is not None and METER_KINDS[m["kind"]]["driver"] == "anker_meter"
+        return super(_MeterBase, self).available and self._meter_cfg() is not None    # HomePower's own total: kept while offline
 
     @property
     def native_value(self) -> float | None:
-        m = self._meter_cfg()
-        if m is None:
+        # HomePower's own totals (an Anker meter's: its counters' rises, coord_meters._count_meter_grid), which only go up
+        if self._meter_cfg() is None:
             return None
         gkey, skey = meter_energy_keys(self._mid)
         if self._kind == "solar_in":
             return round(self.coordinator.meter.get(f"{skey}_in"), 3)
-        if self._counted():
-            r = self._reading()
-            imp, exp = counted_grid_kwh(m, r.info if r is not None else {})
-            v = imp if self._kind == "grid_in" else exp
-            return None if v is None else round(v, 2)
         return round(self.coordinator.meter.get(f"{gkey}_{'in' if self._kind == 'grid_in' else 'out'}"), 3)
 
 

@@ -10,11 +10,26 @@ from typing import Any
 
 import json
 import re
+from datetime import datetime, timezone
 
 TOPIC = "+/+/SENSOR/electricitymeter"               # any prefix the display was given
 _TOPIC_RX = re.compile(r"^[^/]+/([^/]+)/SENSOR/electricitymeter$")
 ERROR_KW = -8388.608
 MAX_W = 200_000.0                                     # anything bigger is a misread, not a house
+
+
+STALE_S = 300.0      # a message stamped this long ago is an old one (a retained message handed over on subscribing)
+
+
+def sent_at(payload: Any) -> datetime | None:
+    """When the display sent the reading (the message's own UTC timestamp), or None when it does not say."""
+    try:
+        data = json.loads(payload) if isinstance(payload, (str, bytes, bytearray)) else payload
+        ts = str(data["electricitymeter"]["timestamp"]).strip()
+        at = datetime.fromisoformat(ts.replace("Z", "+00:00"))
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    return at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
 
 
 def device_of(topic: str) -> str | None:

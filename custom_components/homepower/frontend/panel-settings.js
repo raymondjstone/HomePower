@@ -71,7 +71,7 @@ export default (U) => {
         { k: "storm_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "switch"], label: "Turn backup mode on automatically while this is on (e.g. a weather alert)" },
         { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker"], label: "Away entity (on / away / not_home turns away mode on)" }]],
       ["Protect loads", "mdi:ev-station", [{ k: "load_rules", t: "rules", label: "Don't charge/discharge the battery while these are busy (EV charger, heat pump...)" }]],
-      ["Alerts & heads-ups", "mdi:bell", [{ k: "notify_service", t: "text", label: "Also send alerts to (e.g. notify.mobile_app_phone)", hint: "Alerts always appear as Home Assistant notifications." },
+      ["Alerts & heads-ups", "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: "Also send alerts to (e.g. notify.mobile_app_phone)", hint: "Alerts always appear as Home Assistant notifications." },
         { k: "notify_full", t: "bool", label: "Tell me when the home battery is full" },
         num("notify_low_pct", "Tell me when the charge falls to (%, 0 = never)"),
         { k: "notify_cheap_soon", t: "bool", label: "Warn me 30 minutes before the cheap rate starts if the battery is below..." },
@@ -112,6 +112,11 @@ export default (U) => {
         return `<div class="f"><label>${esc(f.label)}</label><div id="st-${f.k}" class="ordlist">${all.map((k) => `<div class="ord" data-key="${k}"><input type="checkbox" class="o-on" ${cur.includes(k) ? "checked" : ""} aria-label="Use ${esc(label[k])}"><span>${esc(label[k])}</span><button class="btn sm" data-act="ord-up" title="Move up" aria-label="Move up">▲</button><button class="btn sm" data-act="ord-down" title="Move down" aria-label="Move down">▼</button></div>`).join("")}</div>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
       }
       if (f.t === "area") return `<div class="f"><label>${esc(f.label)}</label><textarea id="st-${f.k}" rows="5" style="width:100%;box-sizing:border-box;font-family:inherit" autocomplete="off">${esc(v ?? "")}</textarea></div>`;
+      if (f.t === "suppressed") {     // alerts silenced from their banner: one battery's (or meter's) only, brought back here
+        const list = this.live.suppressed || [];
+        return `<div class="f"><label>Suppressed alerts</label>${list.length ? `<div class="tblw"><table class="tbl">${list.map((x) => `<tr><td>${esc(x.label)}${x.active ? ' <span class="chip">active now</span>' : ""}</td><td class="sub" style="color:var(--secondary-text-color);font-size:12px">${esc((x.at || "").replace("T", " "))}</td><td style="text-align:right"><button class="btn sm" data-act="alert-unsuppress" data-key="${esc(x.key)}">Unsuppress</button></td></tr>`).join("")}</table></div>`
+          : `<p class="hint" style="margin:0">None. An alert's <b>Suppress</b> button silences it for that battery or meter only (no banner, notification, Repairs entry or phone message); it is listed here to bring back.</p>`}</div>`;
+      }
       if (f.t === "note") return `<p class="hint" style="margin:0 0 8px">${esc(f.label)}</p>`;
       if (f.t === "presets") return `<div class="presets">${[["Octopus Go", "00:30", "05:30", ""], ["Intelligent Octopus Go", "23:30", "05:30", ""], ["Economy 7 (check your bill)", "00:30", "07:30", ""], ["23:30 - 07:30", "23:30", "07:30", ""], ["Cosy Octopus (3 periods)", "04:00", "07:00", "13:00-16:00, 22:00-00:00"]]
         .map(([n, a, b, x]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${esc(n)}${x ? "" : ` ${a}-${b}`}</button>`).join("")}</div><span class="hint">Fills the two time boxes below. Prices differ by tariff, so also enter the standard and cheap rate (or a rates sensor).</span>`;

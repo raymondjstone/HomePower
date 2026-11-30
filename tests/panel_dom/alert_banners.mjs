@@ -33,4 +33,24 @@ t = show([key], [key]);
 check(t.includes("mirror images") && t.includes("Reverse") && !t.includes("does not measure the whole house"), "mirror images: one reads the wrong way round");
 t = show(["meterreversed:m1"], []);
 check(t.includes("Smart meter Main meter") && t.includes("tick Reverse"), "a meter reading the wrong way round is named");
+// Suppress: a button on each banner, for that alert only; the Settings list brings it back
+const sent = [];
+el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Promise.resolve(() => {}) },
+  callWS: async (m) => { sent.push(m); return m.type === "homepower/get" ? clone(payload.get) : {}; } };
+globalThis.confirm = w.confirm = () => true;
+const x1 = payload.get.devices[0].device_id, k = `alarm:${x1}:Meter communication failure`;
+show([k, "meteroffline:m1"], []);
+const btn = [...el.shadowRoot.querySelectorAll('[data-act="alert-suppress"]')];
+check(btn.length === 2 && btn[0].dataset.key === k && btn[1].dataset.key === "meteroffline:m1", "each banner has its own Suppress button");
+btn[0].click(); await new Promise((r) => setTimeout(r, 50));
+const call = sent.find((m) => m.type === "homepower/alert/suppress");
+check(call && call.key === k && call.suppressed === true, "Suppress sends that alert's key");
+check(![...el.shadowRoot.querySelectorAll('[data-act="alert-suppress"]')].some((b) => b.dataset.key === k) && /1 suppressed alert is active/.test(el.shadowRoot.textContent), "its banner goes, and a note says one is suppressed");
+el.live = { ...el.live, suppressed: [{ key: k, label: "X1 - battery alarm - Meter communication failure", at: "2026-11-30T10:00", active: true }] };
+el.tab = "settings"; el._render();
+const un = el.shadowRoot.querySelector('[data-act="alert-unsuppress"]');
+check(!!un && /X1 - battery alarm - Meter communication failure/.test(el.shadowRoot.textContent) && /active now/.test(el.shadowRoot.textContent), "Settings lists it, with Unsuppress");
+un.click(); await new Promise((r) => setTimeout(r, 50));
+const back = sent.filter((m) => m.type === "homepower/alert/suppress").pop();
+check(back.key === k && back.suppressed === false && !el.shadowRoot.querySelector('[data-act="alert-unsuppress"]') && /None\./.test(el.shadowRoot.textContent), "Unsuppress sends it back, and the list empties");
 process.exit(failures ? 1 : 0);

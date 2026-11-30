@@ -90,6 +90,7 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         self.tests: dict[str, dict[str, Any]] = {}         # last control-test result per battery
         self.hw_asked: set[str] = set()                    # battery types already asked about for a hardware report
         self.hw_never = False                              # "don't ask again" for hardware reports
+        self.suppressed: dict[str, dict[str, Any]] = {}    # alert key -> {"label", "at"}: alerts the user silenced (one battery's)
         self.pv_seen: set[str] = set()           # batteries that have reported solar power (so they have panels)
         self.forecast_days: dict[str, float] = {}   # solar forecast kWh by date, kept so 'tomorrow' is still known after midnight
         self.divert_on: str = ""                 # the solar-surplus load we switched on (to switch it off after a restart)
@@ -143,6 +144,9 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         hw: Any = data.get("hw_report") if isinstance(data.get("hw_report"), dict) else {}
         self.hw_asked = {x for x in (hw.get("asked") or []) if isinstance(x, str)}
         self.hw_never = bool(hw.get("never"))
+        sup: Any = data.get("suppressed") if isinstance(data.get("suppressed"), dict) else {}
+        self.suppressed = {str(k): {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or "")}
+                           for k, v in sup.items() if isinstance(v, dict) and k}
         self.forecast_days = {k: v for k, v in plain("forecast_days").items() if isinstance(v, (int, float)) and v == v and abs(v) != float("inf")}
         self.plan_log_data, self.trace_data, self.weather_data = dict(plain("plan_log")), dict(plain("traces")), dict(plain("weather"))
         self.pv_health_data = dict(plain("pv_health"))
@@ -167,7 +171,7 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
             "grid_events": c.grid_events.dump() if c else self.grid_events, "trend": c.trend.dump() if c else self.trend_data, "register_notes": self.register_notes,
             "health": c.health.dump() if c else self.health_data, "scenes": list(self.scenes.values()),
             "event_state": {k: v for k, v in (c._event_state if c else self.event_state).items() if v}, "tests": self.tests, "divert_on": self.divert_on, "pv_seen": sorted(self.pv_seen), "forecast_days": self.forecast_days,
-            "hw_report": {"asked": sorted(self.hw_asked), "never": self.hw_never},
+            "hw_report": {"asked": sorted(self.hw_asked), "never": self.hw_never}, "suppressed": self.suppressed,
             "ecoflow_orig": self.ecoflow_orig, "charge_rates": c.rate_learner.rates if c else self.charge_rates,
             "plan_log": c.plan_log.dump() if c else self.plan_log_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,
@@ -336,6 +340,32 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         if meters:
             await self._move_meters(meters)
         return [f for f in found if not f.get("meter")]
+
+    async def suppress_alert(self, key: str, on: bool) -> None:
+        """Silence one alert (one battery's or meter's: its key names it), or bring it back."""
+        key = str(key).strip()
+        if not key or ":" not in key and key not in ("tariffdrift",):
+            raise ValidationError("unknown alert")
+        c = self.coordinator
+        if on:
+            from homeassistant.util import dt as dt_util
+
+            self.suppressed[key] = {"label": c.alert_label(key) if c else key, "at": dt_util.now().isoformat(timespec="minutes")}
+        elif self.suppressed.pop(key, None) is None:
+            return
+        await self._save()
+        if c is not None:
+            await c.alert_suppressed(key, on)
+
+    def _forget_suppressed(self, target: str) -> None:
+        """A battery or meter removed: its silenced alerts go with it (a new one with the same name starts with none)."""
+        def mine(key: str) -> bool:
+            kind, _, rest = key.partition(":")
+            if kind == "griddisagree":               # names its readings: "bat.<id>", "meter.<id>", joined with "|"
+                return any(r in (f"bat.{target}", f"cloud.{target}", f"meter.{target}") for r in rest.split("|"))
+            return rest.partition(":")[0] == target
+        for key in [k for k in self.suppressed if mine(k)]:
+            self.suppressed.pop(key)
 
     async def hw_report_answered(self, kinds: list[str], never: bool) -> None:
         """The user answered the hardware-report prompt: those types are not asked about again (nor any, with never)."""
@@ -525,6 +555,7 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         self.confirmed.discard(device_id)
         self.pv_seen.discard(device_id)
         self.pv_seen.discard(f"~ext:{device_id}")
+        self._forget_suppressed(device_id)
         self._remove_entities(device_id)
         for coll in (self.schedules, self.goals):  # drop references; an empty list would mean "all batteries"
             for item in coll.values():

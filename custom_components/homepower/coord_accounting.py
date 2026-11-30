@@ -117,8 +117,12 @@ class AccountingMixin:
         l_in, _ = self.meter.add("load", wall, load_w)
         self.usage.add(now, g_in, g_out, l_in, pv_in)
         self.profile.record(now, load_w)
-        self.health.update(now.strftime("%G-W%V"), {did: (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out"))
-                                                     for did in actuals})
+        caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
+
+        def stored(did: str, act: Actual) -> float | None:   # kWh it holds now (the week's efficiency counts what it kept)
+            return act.soc / 100 * caps[did] / 1000 if act.online and act.soc is not None and caps.get(did) else None
+        self.health.update(now.strftime("%G-W%V"), {did: (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out"), stored(did, act))
+                                                     for did, act in actuals.items()})
         self._account_savings(now, actuals, grid, rates, steps, g_out)
 
     def _account_savings(self, now: datetime, actuals: dict[str, Actual], grid: float | None, rates: RateTable | None,

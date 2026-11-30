@@ -403,10 +403,12 @@ Usual setups:
 - Each meter is a device of its own in Home Assistant (*HomePower* + its name), with a **grid power** sensor and/or a
   **solar power** sensor, and for an Anker meter each clamp set's power (as diagnostics). The model, serial and firmware are
   filled in once the meter has been read.
-- **Energy for the Energy dashboard:** each meter also has **grid energy imported** and **grid energy exported** (an Anker
-  meter's own counters, which survive restarts; for other meters HomePower adds up the grid power) and **solar energy**
-  (added up by HomePower). Use them as the Energy dashboard's grid and solar sources, instead of HomePower's whole-house
-  totals, if you prefer the meter's own figures; not both for the same thing.
+- **Energy for the Energy dashboard:** each meter also has **grid energy imported** and **grid energy exported** (for an
+  Anker meter, what its own kWh counters add from when it was added, including while Home Assistant was restarting; for
+  other meters HomePower adds up the grid power) and **solar energy** (added up by HomePower). They only ever go up:
+  ticking Reverse changes where the next energy is counted, never what is already counted, and a meter whose counters
+  reset or change steps (a firmware update) simply carries on. Use them as the Energy dashboard's grid and solar sources,
+  instead of HomePower's whole-house totals, if you prefer the meter's own figures; not both for the same thing.
 - **Grid reading:** a meter with a grid part is a source for HomePower's grid reading. In **Settings > Grid meter** it is
   "A smart meter added on the Meters tab": by default it is used after your own sensor and before the batteries' readings.
   Move it or untick it there. See [Grid reading](#grid-reading).
@@ -657,6 +659,11 @@ notifications. Both optionally go to a `notify.*` service as well.
   resolved; any left from before a restart are cleared at start and raised again if still true. Some can be fixed right
   there: a battery that is not following commands, or not charging when told to, offers *Run Test control now* and
   *Switch this battery to monitor-only*; changed cheap-rate hours offer to use the hours found in the price history.
+  **Suppress** on an alert's banner silences that alert for that one battery or meter only (for example the X1's meter
+  communication alarm, while the same alarm on another battery still shows): no banner, notification, Repairs entry or
+  phone message. Settings > *Alerts & heads-ups* lists the suppressed ones, with *active now* on any still happening, and
+  **Unsuppress** brings one back (shown again at once if it is still happening). Removing the battery or meter forgets its
+  suppressed alerts.
 - **Heads-ups (optional):** the home battery is full, the charge has fallen to a level you choose, or the cheap rate starts
   in 30 minutes and the battery is below a level you choose.
 - **Daily summary (optional):** one message at a time you choose with the battery level, yesterday's charging and

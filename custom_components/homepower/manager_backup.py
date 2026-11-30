@@ -30,6 +30,7 @@ _LOGGER = logging.getLogger(__name__.rsplit(".", 1)[0] + ".manager")   # the man
 
 class BackupMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        suppressed: dict[str, dict[str, Any]]
         devices: dict[str, dict[str, Any]]
         schedules: dict[str, dict[str, Any]]
         goals: dict[str, dict[str, Any]]
@@ -84,7 +85,8 @@ class BackupMixin:
             devices.append(d)
         return {"homepower_export": 1, "includes_secrets": include_secrets, "devices": devices, "meters": list(self.meters.values()),
                 "schedules": list(self.schedules.values()), "goals": list(self.goals.values()),
-                "scenes": list(self.scenes.values()), "settings": settings}
+                "scenes": list(self.scenes.values()), "settings": settings,
+                "suppressed": {k: dict(v) for k, v in getattr(self, "suppressed", {}).items()}}
 
     async def import_all(self, data: dict[str, Any], entry: ConfigEntry[Any] | None) -> dict[str, Any]:
         """Restore from export_all(). Every row is validated on its own; bad ones are reported, never half-applied: if anything
@@ -92,11 +94,13 @@ class BackupMixin:
         if not isinstance(data, dict) or data.get("homepower_export") != 1:
             raise ValidationError("this is not a HomePower export file")
         before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes), dict(self.meters))
+        suppressed_before = dict(self.suppressed)
         options_before = dict(entry.options) if entry is not None else None
         try:
             return await self._import_rows(data, entry)
         except Exception as err:  # noqa: BLE001 - nothing may stay half restored
             self.devices, self.schedules, self.goals, self.scenes, self.meters = before
+            self.suppressed = suppressed_before
             if entry is not None and dict(entry.options) != options_before:
                 self.hass.config_entries.async_update_entry(entry, options=cast("dict[str, Any]", options_before))   # the settings too
             if isinstance(err, ValidationError):
@@ -149,6 +153,10 @@ class BackupMixin:
                 added["scenes"] += 1
             except (SceneError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
                 skipped.append(f"scene {self._row_name(raw, 'name')}: {err}")
+        sup = data.get("suppressed")
+        for k, v in (sup.items() if isinstance(sup, dict) else ()):     # silenced alerts: added to the ones already silenced
+            if isinstance(k, str) and k and len(k) <= 300 and isinstance(v, dict):
+                self.suppressed.setdefault(k, {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or "")[:40]})
         if isinstance(data.get("settings"), dict) and entry is not None:
             from .core.settings import SettingsError, clean
 

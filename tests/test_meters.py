@@ -253,16 +253,28 @@ def test_one_meter_two_ways_in_is_offered_once():
 
 
 def test_a_meters_grid_energy_from_its_own_counters():
-    from core.meters import counted_grid_kwh, meter_energy_keys
+    """An Anker meter's grid energy: its counters' rises, added to totals that only go up (coord_meters._count_meter_grid)."""
+    from types import SimpleNamespace
+    from core.energy import EnergyMeter
+    from core.meters import meter_energy_keys
+    from hp.coord_meters import CoordMetersMixin
 
-    info = {"ct1_import_kwh": 1200.5, "ct1_export_kwh": 300.0, "ct2_import_kwh": 2.0, "ct2_export_kwh": 900.0}
-    assert counted_grid_kwh(meter_from_dict(anker(ct1="grid", ct2="solar")), info) == (1200.5, 300.0)
-    rev = meter_from_dict({**anker(), "channels": [{"key": "ct1", "role": "grid", "invert": True}, {"key": "ct2", "role": "solar"}]})
-    assert counted_grid_kwh(rev, info) == (300.0, 1200.5)                    # a reversed clamp counts the other way round
-    both = meter_from_dict(anker(ct1="grid", ct2="grid"))
-    assert counted_grid_kwh(both, info) == (1202.5, 1200.0)                  # two grid clamp sets add up
-    assert counted_grid_kwh(meter_from_dict(anker(ct1="none", ct2="solar")), info) == (None, None)   # no grid clamp: none
-    assert counted_grid_kwh(meter_from_dict(anker()), {"ct1_import_kwh": 5.0}) == (5.0, None)        # a counter not read
+    c = SimpleNamespace(meter=EnergyMeter())
+    count = lambda m, info: CoordMetersMixin._count_meter_grid(c, m, info, "mgrid:m")
+    both = meter_from_dict({**anker(), "channels": [{"key": "ct1", "role": "grid"}, {"key": "ct2", "role": "grid", "invert": True}]})
+    info = {"ct1_import_kwh": 100.0, "ct1_export_kwh": 10.0, "ct2_import_kwh": 50.0, "ct2_export_kwh": 5.0}
+    count(both, info)
+    assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (0.0, 0.0)          # the first counts: a starting point
+    count(both, {**info, "ct1_import_kwh": 101.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (1.5, 2.0)          # ct2 reversed: its import is export
+    count(both, None)                                                                      # no reading: nothing, and nothing lost
+    count(both, {**info, "ct1_import_kwh": 1010.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})   # x10: a scale change, no jump
+    count(both, {**info, "ct1_import_kwh": 1011.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (2.5, 2.0)
+    # Home Assistant down for four days: 120 kWh used meanwhile is real use (small beside the counter's 1011), not a jump
+    count(both, {**info, "ct1_import_kwh": 1131.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert c.meter.get("mgrid:m_in") == 122.5
+    count(meter_from_dict(anker(ct1="solar", ct2="solar")), info)                          # no grid clamp: nothing counted
     assert meter_energy_keys("house") == ("mgrid:house", "msolar:house")
 
 

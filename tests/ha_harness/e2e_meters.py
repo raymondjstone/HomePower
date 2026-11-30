@@ -169,7 +169,30 @@ async def main():
                    "e1_meter:house_solar", "e1_meter:house_solar_in", "e1_meter:shed_solar", "e1_meter:shed_solar_in"], ids
     # energy for the Energy dashboard: an Anker meter's grid from its own counters, solar added up by HomePower; the house's use
     by_uid = {e.unique_id: e for e in added}
-    assert by_uid["e1_meter:house_grid_in"].native_value == 12345.6 and by_uid["e1_meter:house_grid_out"].native_value == 78.9
+    # an Anker meter's grid energy: what its own counters add from now on (12345.6 kWh bought before is no use to a dashboard)
+    from test_meters import from_i32
+    def count(a, v):
+        meter.inp[a], meter.inp[a + 1] = from_i32(v, "big")
+    gin, gout = by_uid["e1_meter:house_grid_in"], by_uid["e1_meter:house_grid_out"]
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (0.0, 0.0), (gin.native_value, gout.native_value)
+    count(10656, 123471); count(10664, 791)                  # +1.5 kWh bought, +0.2 sold
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 0.2), (gin.native_value, gout.native_value)
+    # Reverse ticked: what comes next is counted the other way round, and nothing already counted moves
+    await mgr.save_meter({**mgr.meters["house"], "channels": [{**c, "invert": c["role"] == "grid"} for c in mgr.meters["house"]["channels"]]})
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 0.2), "no jump when Reverse changes"
+    count(10656, 123481)                                     # the meter "bought" 1 kWh: really sold, the clamp faces the other way
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 1.2), (gin.native_value, gout.native_value)
+    count(10656, 12)                                         # reset (or a firmware that counts in other steps): a new start
+    await coord.async_refresh()
+    count(10656, 22)
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 2.2), (gin.native_value, gout.native_value)
+    await mgr.save_meter({**mgr.meters["house"], "channels": [{**c, "invert": False} for c in mgr.meters["house"]["channels"]]})
+    assert "mcount:house:ct1_import" in coord.meter.totals and "mcount:house:ct1_import" not in str(coord.view()["energy"])
     assert by_uid["e1_meter:house_grid_in"].state_class == "total_increasing" and by_uid["e1_meter:house_grid_in"].native_unit_of_measurement == "kWh"
     for _ in range(3):
         await asyncio.sleep(0.2); await coord.async_refresh()

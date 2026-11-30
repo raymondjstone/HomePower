@@ -47,6 +47,7 @@ _T = TypeVar("_T")
 
 class ReportsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        alert_label: Any
         _meters_for_report: Any
         meters_view: Any
         _combined: Any
@@ -331,6 +332,17 @@ class ReportsMixin:
                 "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active()),
                 "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w}, strict=True)
 
+    def _suppressed_view(self) -> list[dict[str, Any]]:
+        """The alerts the user silenced, named as they are now (a battery renamed since shows its new name)."""
+        active, out = self.alerts.active(), []
+        for k, v in getattr(self.manager, "suppressed", {}).items():
+            try:
+                label = self.alert_label(k)
+            except Exception:  # noqa: BLE001 - the name it was saved with will do
+                label = v["label"]
+            out.append({"key": k, "label": label, "at": v["at"], "active": k in active})
+        return sorted(out, key=lambda x: x["label"].lower())
+
     def _hw_report_ask(self, now: datetime) -> list[str]:
         """Battery types to ask the user to share a hardware report for (core/report.hw_report_due)."""
         bats = []
@@ -504,7 +516,8 @@ class ReportsMixin:
             "grid_w": self.last_grid, "grid_source": self.grid_source, "grid_age_s": None if self.grid_age_s is None else round(self.grid_age_s),
             "now": now.isoformat(),
             "paused": self.paused, "backup": self.backup_active, "away": self.away,
-            "alerts": sorted(self.alerts.active()), "notes": self.last_result.notes,
+            "alerts": sorted(self.alerts.active() - set(getattr(self.manager, "suppressed", {}))), "notes": self.last_result.notes,
+            "suppressed": self._suppressed_view(),
             "price_now": self._price_now(rates, now),
             "meter_entity": self.grid_source, "rates_entity": self._rates_entity(),
             "hw_report_ask": self._hw_report_ask(now), "grid_mirror": sorted(getattr(self, "grid_mirror", ())),
@@ -525,5 +538,5 @@ class ReportsMixin:
                                 if self._tariff else None), "currency": self.settings.currency,
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
             "energy": {k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
-                       for k, v in self.meter.totals.items()},
+                       for k, v in self.meter.totals.items() if not k.startswith("mcount:")},     # (a meter's last raw counts)
         }

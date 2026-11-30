@@ -126,7 +126,7 @@ must("an offline meter says why", /No reading: no reply/.test(root.textContent))
 // an offline meter's alert names the meter, not "meteroffline"
 el.live = { ...el.live, alerts: ["meteroffline:house"] };
 const ban = el._alertsBanner();
-must("the meter alert banner names the meter", /Smart meter House meter has no reading/.test(ban) && !/meteroffline/.test(ban), ban);
+must("the meter alert banner names the meter", /Smart meter House meter has no reading/.test(ban) && !/meteroffline/.test(ban.replace(/<[^>]*>/g, "")), ban);    // (the Suppress button carries the key, unseen)
 el.live = { ...el.live, alerts: [] };
 
 // the solar history includes the other inverter's line (the Flow tab's solar figure includes it too)
@@ -139,7 +139,7 @@ must("solar history has the other inverter", !!hs && hs.series.some((x) => x.eid
 el.data.devices = [...(el.data.devices || []), { device_id: "x1", name: "Garden X1", kind: "anker_x1" }];
 el.live = { ...el.live, alerts: ["griddisagree:bat.x1|meter.house"] };
 const gb = el._alertsBanner();
-must("the disagreement banner names both", /Garden X1 and House meter give different readings/.test(gb) && !/griddisagree/.test(gb), gb);
+must("the disagreement banner names both", /Garden X1 and House meter give different readings/.test(gb) && !/griddisagree/.test(gb.replace(/<[^>]*>/g, "")), gb);
 el.live = { ...el.live, alerts: [] };
 
 // the Meters tab follows the live readings (a push redraws it), as the Overview does

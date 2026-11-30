@@ -412,6 +412,16 @@ ${esc(where)}</pre></div>`;
         if (await this._call({ type: "homepower/safe", enabled: next }, (m) => alert(m))) { this._keepForm = true; await this._reload(); this._keepForm = false; }
         return;
       }
+      case "alert-suppress": case "alert-unsuppress": {      // one alert for one battery or meter (Settings lists the silenced ones)
+        const key = t.dataset.key, on = act === "alert-suppress";
+        if (on && !confirm(`Stop this alert${key.startsWith("meter") ? " for this meter only" : key.startsWith("griddisagree") || key === "tariffdrift" ? "" : " for this battery only"}? It will not show here, in notifications, under Repairs or on your phone. Settings > Alerts & heads-ups lists it, to bring it back.`)) return;
+        if (await this._call({ type: "homepower/alert/suppress", key, suppressed: on }, (m) => alert(m))) {
+          const sup = (this.live.suppressed || []).filter((x) => x.key !== key);
+          this.live = { ...this.live, alerts: on ? (this.live.alerts || []).filter((x) => x !== key) : this.live.alerts, suppressed: on ? [...sup, { key, label: key, at: "", active: true }] : sup };
+          this._keepForm = true; this._render(); this._keepForm = false;
+        }
+        return;
+      }
       case "hw-share": case "hw-later": case "hw-never": {
         const kinds = (this.live && this.live.hw_report_ask) || [];
         if (act === "hw-share") {

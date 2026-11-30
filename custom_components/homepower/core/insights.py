@@ -216,16 +216,29 @@ class UsageHistory:
 
 
 class Health:
-    """Weekly charged/discharged energy per battery (from the lifetime counters) -> round-trip efficiency trend."""
+    """Weekly charged/discharged energy per battery (from the lifetime counters) -> round-trip efficiency trend.
+
+    A week's efficiency is what came out plus what it holds more at the end of the week than at the start, over what went
+    in: a week spent mostly charging (winter, a battery held full) keeps its energy, it does not lose it. Only weeks in which
+    the battery really cycled (MIN_KWH in and out) are judged."""
 
     KEEP_WEEKS = 26
+    MIN_KWH = 1.0
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         from .energy import finite
         d = data if isinstance(data, dict) else {}
 
-        def pair(v: Any) -> dict[str, float] | None:          # {"in": kWh, "out": kWh}, or None when damaged (then dropped)
-            return {"in": finite(v.get("in")), "out": finite(v.get("out"))} if isinstance(v, dict) else None
+        def pair(v: Any) -> dict[str, float] | None:
+            """{"in": kWh, "out": kWh[, "stored": kWh]}, or None when damaged (then dropped). "stored": in a week, how much more
+            it held at the end than at the start; in the base, what it held then (absent: not known)."""
+            if not isinstance(v, dict):
+                return None
+            out = {"in": finite(v.get("in")), "out": finite(v.get("out"))}
+            st = v.get("stored")
+            if isinstance(st, (int, float)) and not isinstance(st, bool) and st == st and abs(st) != float("inf"):
+                out["stored"] = float(st)
+            return out
 
         weeks: Any = d.get("weeks") if isinstance(d.get("weeks"), dict) else {}
         self.weeks: dict[str, dict[str, dict[str, float]]] = {
@@ -235,22 +248,33 @@ class Health:
         week: Any = d.get("base_week")
         self.base_week: str = week if isinstance(week, str) else ""
 
-    def update(self, week: str, lifetime: dict[str, tuple[float, float]]) -> None:
-        """`lifetime` = {device_id: (charged_kwh_total, discharged_kwh_total)} as of now."""
+    def update(self, week: str, lifetime: dict[str, tuple[Any, ...]]) -> None:
+        """`lifetime` = {device_id: (charged_kwh_total, discharged_kwh_total[, stored_kwh_now or None])} as of now."""
+        def start(v: tuple[Any, ...]) -> dict[str, float]:
+            rec = {"in": float(v[0]), "out": float(v[1])}
+            if len(v) > 2 and v[2] is not None:
+                rec["stored"] = float(v[2])
+            return rec
+
         if week != self.base_week:           # a new week: close the previous one against its starting totals
             if self.base_week:
                 done = self.weeks.setdefault(self.base_week, {})
-                for did, (c, d_) in lifetime.items():
+                for did, v in lifetime.items():
                     b = self.base.get(did)
                     if b is not None:
-                        done[did] = {"in": max(0.0, c - b["in"]), "out": max(0.0, d_ - b["out"])}
-            self.base = {did: {"in": c, "out": d_} for did, (c, d_) in lifetime.items()}
+                        rec = {"in": max(0.0, float(v[0]) - b["in"]), "out": max(0.0, float(v[1]) - b["out"])}
+                        if len(v) > 2 and v[2] is not None and "stored" in b:
+                            rec["stored"] = float(v[2]) - b["stored"]
+                        done[did] = rec
+            self.base = {did: start(v) for did, v in lifetime.items()}
             self.base_week = week
             for old in sorted(self.weeks)[:-self.KEEP_WEEKS]:
                 del self.weeks[old]
         else:
-            for did, (c, d_) in lifetime.items():
-                self.base.setdefault(did, {"in": c, "out": d_})
+            for did, v in lifetime.items():
+                b = self.base.setdefault(did, start(v))
+                if "stored" not in b and len(v) > 2 and v[2] is not None and abs(b["in"] - float(v[0])) < 1e-9                         and abs(b["out"] - float(v[1])) < 1e-9:
+                    b["stored"] = float(v[2])        # nothing charged or discharged since the week began: still its start
 
     def forget(self, did: str) -> None:
         """A battery was removed: a new one with the same name must not inherit its efficiency history."""
@@ -262,8 +286,9 @@ class Health:
         out = []
         for w in sorted(self.weeks):
             r = self.weeks[w].get(did)
-            if r and r["in"] >= 1.0:
-                out.append((w, round(100 * r["out"] / r["in"], 1)))
+            if r and r["in"] >= self.MIN_KWH and r["out"] >= self.MIN_KWH:      # it really cycled that week
+                kept = r.get("stored", 0.0)                                       # (older weeks did not record it)
+                out.append((w, round(100 * min(1.0, max(0.0, (r["out"] + kept) / r["in"])), 1)))
         return out
 
     def degraded(self, did: str, drop: float = 10.0) -> str | None:
