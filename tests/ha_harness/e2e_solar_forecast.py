@@ -6,7 +6,7 @@ import os, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
-import asyncio, tempfile, datetime as dtm
+import asyncio, tempfile, datetime as dtm, time as dtm_time
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -101,6 +101,19 @@ async def main():
     fs.runtime_data, coord._solar_at = good, -1e9
     await coord._refresh_solar_hours()
     print("failed   : a plane whose forecast cannot be fetched leaves the forecast as it was")
+
+    # Forecast.Solar being reloaded (not loaded for a moment): what there was stands, and it is tried again in a minute
+    kept = dict(coord.solar_hours)
+    for state in (ConfigEntryState.NOT_LOADED, ConfigEntryState.SETUP_IN_PROGRESS, ConfigEntryState.SETUP_RETRY):
+        fs._async_set_state(hass, state, None)
+        coord._solar_at = -1e9
+        await coord._refresh_solar_hours()
+        assert coord.solar_hours == kept and kept, ("a reload wiped the forecast", state, coord.solar_hours)
+        assert dtm_time.monotonic() - coord._solar_at > 800, "not tried again within a minute"
+    fs._async_set_state(hass, ConfigEntryState.LOADED, None)
+    coord._solar_at = -1e9
+    await coord._refresh_solar_hours()
+    print("reloading: the forecast integration reloading leaves the forecast as it was")
 
     coord.daily.days[today.isoformat()] = {"pv": 1.25, "export": 0, "import": 0, "import_cheap": 0, "import_known": 0}
     coord.usage.days[today.isoformat()] = {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * (2 * now.hour) + [0.3, 0.35] + [0.0] * (46 - 2 * now.hour)}   # this hour

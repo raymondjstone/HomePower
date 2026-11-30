@@ -96,3 +96,33 @@ def test_schedules_and_goals_naming_a_monitor_only_battery_say_it_does_nothing_t
     g = goal_warnings({"target_soc": 80, "device_ids": ["b"]}, devs)
     assert len(g) == 1 and "Shed is monitor-only" in g[0]                               # not also "none can charge on command"
     assert goal_warnings({"target_soc": 80, "device_ids": ["a"]}, devs) == []
+
+
+def test_a_monitor_only_battery_takes_none_of_the_charge_limit_or_a_goals_power():
+    from zoneinfo import ZoneInfo
+    from datetime import timedelta, timezone
+    from core.engine import DevIn, Settings, World, compute
+    from core.goals import Goal
+    from core.models import Capabilities, DeviceConfig
+    from core.rates import RateTable, Slot
+
+    c = Capabilities(capacity_wh=10000, max_charge_w=3000, max_discharge_w=3000, min_soc=10, supported_modes=frozenset(Mode), power_control=True)
+
+    def dev(i: int, ctl: bool, held: bool = False) -> DevIn:
+        return DevIn(DeviceConfig(f"b{i}", f"B{i}", "x", c, priority=i), Actual(online=True, soc=40.0, power_w=0.0, mode=Mode.AUTO),
+                     release_pending=held, controllable=ctl)
+    now = datetime(2026, 12, 1, 2, 0, tzinfo=ZoneInfo("Europe/London"))
+    night = [ScheduleEntry("night", frozenset(), time(0, 30), time(5, 30), Desired(Mode.CHARGE, 3000, 100))]
+    # the total charge limit: the controlled battery gets it, not the monitor-only one that is never sent anything
+    r = compute(World(now=now, devices=[dev(0, False), dev(1, True)], settings=Settings(charge_cap_w=3000), schedules=night, grid_w=500.0))
+    assert (r.wants["b1"].mode, r.wants["b1"].power_w) == (Mode.CHARGE, 3000), r.wants
+    assert r.wants["b0"].mode is Mode.CHARGE and r.reasons["b0"] == "schedule 'night'"     # what it would do, shown
+    # one HomePower was holding is still handed back
+    r = compute(World(now=now, devices=[dev(0, False, held=True), dev(1, True)], schedules=night, grid_w=500.0))
+    assert r.wants["b0"].mode is Mode.AUTO
+    # a goal's power cap is not shared with it
+    t0 = now.astimezone(timezone.utc)
+    rates = RateTable([Slot(t0 + timedelta(minutes=30 * k), t0 + timedelta(minutes=30 * k + 30), 0.07) for k in range(10)])
+    goal = [Goal("am", frozenset(), 90, time(7, 0), max_power_w=3000)]
+    r = compute(World(now=now, devices=[dev(0, False), dev(1, True)], goals=goal, rates=rates, grid_w=500.0))
+    assert r.wants["b1"].power_w == 3000, r.wants

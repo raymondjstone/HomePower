@@ -179,7 +179,7 @@ def _goal_solar_kwh(w: World, deadline: datetime) -> float | None:
     return w.forecast_by_day.get(day.isoformat())
 
 
-def _plan_goals(w: World, res: Result) -> dict[str, tuple[Desired, str, str]]:
+def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, tuple[Desired, str, str]]:
     out: dict[str, tuple[Desired, str, str]] = {}      # device -> (instruction, reason, source: grid / solar / both)
     if not w.goals:
         return out
@@ -191,10 +191,10 @@ def _plan_goals(w: World, res: Result) -> dict[str, tuple[Desired, str, str]]:
         deadline = next_deadline(g, w.now)
         if deadline is None:
             continue
-        devs = [d for d in w.devices if g.covers(d.config.device_id) and d.actual.online and d.actual.soc is not None
+        devs = [d for d in w.devices if g.covers(d.config.device_id) and (d.controllable or show_watched) and d.actual.online and d.actual.soc is not None
                 and Mode.CHARGE in d.config.caps.supported_modes and d.config.caps.max_charge_w > 0]
         if not devs:
-            if any(g.covers(d.config.device_id) for d in w.devices):
+            if any(g.covers(d.config.device_id) and (d.controllable or show_watched) for d in w.devices):
                 res.notes.append(f"goal '{g.id}': none of its batteries can charge right now (offline, or charge control is not "
                                  "supported: check the battery's control settings)")
             continue
@@ -258,9 +258,30 @@ def _plan_goals(w: World, res: Result) -> dict[str, tuple[Desired, str, str]]:
 
 
 def compute(w: World) -> Result:
+    """What every battery should do. Monitor-only batteries are sent nothing, so the decision is made without them: an
+    instruction that is never sent must not take its share of the total charge limit, a goal's power or the import / export
+    headroom from the batteries HomePower does control. What its schedules, goals and so on WOULD tell a monitor-only battery
+    (never the guards: peak shaving, export limiting, holds, paid export) is filled in afterwards, to show; a battery
+    HomePower was holding is still handed back."""
+    res = _compute(w)
+    watched = {d.config.device_id for d in w.devices if not d.controllable}
+    if not watched:
+        return res
+    preview = _compute(w, show_watched=True)
+    for did in watched:
+        if did not in res.wants and did in preview.wants:
+            res.wants[did], res.reasons[did] = preview.wants[did], preview.reasons[did]
+            res.guard_held[did] = preview.guard_held.get(did, False)
+    res.allocs += [a for a in preview.allocs if a.device_id in watched]
+    if len(watched) == len(w.devices):                # nothing is controlled: the notes are about what it would do
+        res.notes += [n for n in preview.notes if n not in res.notes]
+    return res
+
+
+def _compute(w: World, show_watched: bool = False) -> Result:
     S, res = w.settings, Result()
     by_id = {d.config.device_id: d for d in w.devices}
-    goal_plan = _plan_goals(w, res)
+    goal_plan = _plan_goals(w, res, show_watched)
     entries: dict[str, ScheduleEntry] = {}
     goal_src: dict[str, str] = {}      # batteries whose instruction comes from a goal -> its charge source
 
@@ -280,6 +301,11 @@ def compute(w: World) -> Result:
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         want, reason = None, ""
+        if not d.controllable and not show_watched:
+            # monitor-only: sent nothing, so it is given nothing either (an instruction that is never sent would still take
+            # its share of the total charge limit, a goal's power and the import / export headroom from the others); one
+            # HomePower was holding is still handed back below
+            continue
         if did in w.overrides:
             want, reason = w.overrides[did], "manual override"
         elif w.backup_active and (b := backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, caps)):

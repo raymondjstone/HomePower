@@ -326,7 +326,8 @@ def goal_from_dict(d: dict[str, Any]) -> Goal:
         target_soc=_int(d.get("target_soc"), "target SOC", 1, 100),
         by=_time(d.get("by"), "deadline"), days=days,
         use_forecast=_flag(d.get("use_forecast"), "use forecast", False),
-        max_power_w=_opt_int(d.get("max_power_w"), "max power", 0, 200000),
+        # 0 is "no cap", as for HomePower's other limits (a cap of 0 W would quietly stop the goal ever charging)
+        max_power_w=_opt_int(d.get("max_power_w"), "max power", 0, 200000) or None,
         enabled=_flag(d.get("enabled"), "enabled", True), auto_target=_flag(d.get("auto_target"), "auto target", False), source=_goal_source(d.get("source")),
     )
 

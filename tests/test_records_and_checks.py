@@ -84,3 +84,9 @@ def test_why_a_battery_is_idle_names_the_first_thing_in_the_way():
                           ({"protected": True}, "protection"), ({"last_error": "boom"}, "boom"), ({"guard_held": True}, "charge limit"),
                           ({"unconfirmed": 2}, "not confirmed")):
         assert words in explain_idle(**{**base, **change}), change
+
+
+def test_a_goal_power_cap_of_0_means_no_cap():
+    # 0 is "no limit" everywhere else in HomePower; as a cap of 0 W the goal would never charge at all
+    assert goal_from_dict({"id": "g", "target_soc": 80, "by": "07:00", "max_power_w": 0}).max_power_w is None
+    assert goal_from_dict({"id": "g", "target_soc": 80, "by": "07:00", "max_power_w": 2500}).max_power_w == 2500

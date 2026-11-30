@@ -97,10 +97,14 @@ class ForecastMixin:
             from homeassistant.loader import async_get_integration
 
             tz = dt_util.now().tzinfo
+            starting = False         # a forecast integration being set up or reloaded: what there was stands for now
             for domain in FORECAST_PLATFORMS:
                 wanted = [e for e in self.hass.config_entries.async_entries(domain) if not e.disabled_by and e.source != "ignore"]
                 entries = [e for e in wanted if e.state is ConfigEntryState.LOADED]
                 if not entries:
+                    starting = starting or any(e.state in (ConfigEntryState.NOT_LOADED, ConfigEntryState.SETUP_IN_PROGRESS,
+                                                           ConfigEntryState.SETUP_RETRY, ConfigEntryState.UNLOAD_IN_PROGRESS)
+                                               for e in wanted)
                     continue
                 try:
                     platform = await (await async_get_integration(self.hass, domain)).async_get_platform("energy")
@@ -133,6 +137,9 @@ class ForecastMixin:
                 if total:
                     self.solar_hours = total
                     return
+            if starting:
+                self._solar_at -= 840                     # try again in a minute, keeping what there was
+                return
             self.solar_hours = {}
         except Exception:  # noqa: BLE001 - a background task: an error must not escape as "Task exception was never retrieved"
             _LOGGER.debug("hourly solar forecast refresh failed", exc_info=True)

@@ -81,7 +81,7 @@ def test_engine_invariants_hold_for_random_worlds():
                 tot_c += want.power_w or 0
             if want.mode is Mode.DISCHARGE:
                 assert want.power_w is None or 0 <= want.power_w <= caps.max_discharge_w, f"{ctx}: discharge power"
-                tot_d += want.power_w or 0
+                tot_d += (want.power_w or 0) if d.controllable else 0     # the cap is on what is sent: a monitor-only battery is shown, not sent
                 reason = r.reasons[did]
                 if d.actual.online and d.actual.soc is not None and reason != "manual override":
                     floor = max(caps.min_soc, w.settings.backup_pct) if w.backup_active else caps.min_soc
