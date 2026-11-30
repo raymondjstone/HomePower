@@ -477,8 +477,9 @@ then save):
   - The day's forecast (Forecast.Solar or Solcast, found automatically, or a "tomorrow" sensor you pick) is spread over
     the hours between sunrise and sunset (worked out from your home location, as the Sun integration does), most at
     midday.
-  - From the end of the cheap rate, the house's **base load** (Settings, in watts) is taken from the batteries outside
-    cheap-rate hours, and from solar first once the sun is up. So the hours between the cheap rate ending and the sun
+  - From the end of the cheap rate, the house's **base load** (Settings, in watts; or, if you choose *Use the base load
+    HomePower has learnt*, your house's average use in daylight hours on that kind of day, from what HomePower has
+    recorded, shown beside the typed value) is taken from the batteries outside cheap-rate hours, and from solar first once the sun is up. So the hours between the cheap rate ending and the sun
     getting strong use some of the battery, which makes room for the afternoon's solar.
   - HomePower works through the day in 15-minute steps and picks the **highest charge level at which the battery never
     goes over 100%**. A battery cannot go below its minimum charge; from there the grid runs the house.
@@ -652,14 +653,16 @@ notifications. Both optionally go to a `notify.*` service as well.
 
 - **Alerts:** a battery is offline (a minute after it is shown Offline: see
   *Readings stale* under [Modes, scenes and overrides](#modes-scenes-and-overrides)), a command failed, a battery is not following commands, manufacturer protection is
-  active, a battery's round-trip efficiency has dropped well below its usual, a battery alarm, a solar string that has
+  active, a battery's round-trip efficiency has dropped well below its usual, HomePower missing a battery's readings (it
+  counted clearly less than the battery's own lifetime totals two days running), a battery alarm, a solar string that has
   stopped or weakened, a [smart meter](#smart-meters) with no reading or that reads the wrong way round, two whole-house grid readings that disagree (see
   [Grid reading](#grid-reading)), or the cheap-rate hours no longer match the price
   history. Each clears itself from Repairs when
   resolved; any left from before a restart are cleared at start and raised again if still true. Some can be fixed right
   there: a battery that is not following commands, or not charging when told to, offers *Run Test control now* and
   *Switch this battery to monitor-only*; changed cheap-rate hours offer to use the hours found in the price history.
-  **Suppress** on an alert's banner silences that alert for that one battery or meter only (for example the X1's meter
+  **Snooze 1 day** / **Snooze 7 days** on an alert's banner silences it for that long (it comes back by itself), and
+  **Suppress** silences that alert for that one battery or meter only, until you bring it back (for example the X1's meter
   communication alarm, while the same alarm on another battery still shows): no banner, notification, Repairs entry or
   phone message. Settings > *Alerts & heads-ups* lists the suppressed ones, with *active now* on any still happening, and
   **Unsuppress** brings one back (shown again at once if it is still happening). Removing the battery or meter forgets its
@@ -667,7 +670,9 @@ notifications. Both optionally go to a `notify.*` service as well.
 - **Heads-ups (optional):** the home battery is full, the charge has fallen to a level you choose, or the cheap rate starts
   in 30 minutes and the battery is below a level you choose.
 - **Daily summary (optional):** one message at a time you choose with the battery level, yesterday's charging and
-  discharging, estimated savings, solar self-consumption and cheap-rate share.
+  discharging, estimated savings, solar self-consumption and cheap-rate share, the alerts happening now (not suppressed
+  or snoozed ones), and anything unusual about each battery's day: hard to read (with its dropouts), charged but never
+  discharged, or HomePower counting clearly less than the battery itself.
 
 ## The panel
 
@@ -677,13 +682,13 @@ notifications. Both optionally go to a `notify.*` service as well.
 |---|---|
 | Overview | Live state of every battery with its *Why*, the home battery card, grid power, today's solar forecast, scenes, quick overrides, tariff notice, setup check, and a live power chart of each battery and the grid (dashed: + importing, − exporting) with a time scale you can change (15 minutes to 24 hours), and a chart of each battery's charge level (%) over the last hour to 3 days. Click the Home battery figures or any tile from Battery flow to Price now for a popup chart of it over the last 6 hours to 7 days |
 | Flow | A live diagram of the house, the grid, solar and each battery, joined by lines whose dots move the way the power is flowing (faster for more), with the live figure on each line and a summary of where the house's power is coming from. Click the grid, solar or a battery for its history |
-| Plan | Goals, the price chart with planned charging, planned export, energy kept for dearer hours and grid events, the next 24 hours per battery, schedule clashes |
+| Plan | Goals, the price chart with planned charging, planned export, energy kept for dearer hours and grid events, the next 24 hours per battery (as a timeline and *In words*: each instruction with its time and why, and the room left for solar), schedule clashes |
 | Schedules | Add, edit, enable and delete schedules |
 | Batteries | Add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house |
 | Meters | Smart meters on the grid connection or on solar from another inverter: add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
-| Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
+| Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, EcoFlow over the cloud), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
 | Settings | Everything in the [settings reference](#settings-reference) |
-| Diagnostics | Setup check, per-battery status and last command, Test control, the raw readings received, event log, copy debug info, hardware report, **Report an issue** (opens GitHub with your HomePower and Home Assistant versions and battery types filled in, for you to complete and send) |
+| Diagnostics | Setup check, **Which grid reading is right?** (every reading that should be your house's grid power, side by side over the last hour, against the Glow display when there is one, with what to change for one that is off), per-battery status and last command, Test control, the raw readings received, event log, copy debug info, hardware report, **Report an issue** (opens GitHub with your HomePower and Home Assistant versions and battery types filled in, for you to complete and send) |
 
 **Settings > Devices & Services > HomePower > Configure** offers the essentials as native Home Assistant forms, with no
 panel needed: add and remove batteries, allow control, add / change / remove schedules, add and remove goals, the
@@ -770,7 +775,9 @@ sensors there.
 - Whole system: battery power, stored energy, grid power, electricity price now, savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today, cheap-rate share of grid
   import today.
-- Energy counters for the **Energy dashboard**: grid energy imported, grid energy exported, solar energy, and **house
+- Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy
+  imported and exported (while a Glow display's local feed is live, what the supplier's meter itself counts; else the
+  grid reading added up), solar energy, and **house
   energy used** (what the house consumed: from a battery that measures the house, else worked out from the grid reading,
   the batteries and all solar). Solar energy
   is all the solar HomePower measures: the batteries' own panels and solar from another inverter that a
@@ -1077,6 +1084,9 @@ battery settings, the details sheet), `manager_meters.py` (adding, testing, find
 HomePower keeps them on its config entry (`runtime.py`). Checks against
 the real Home Assistant classes are in `tests/ha_harness/` (see its README; `python tests/ha_harness/run_all.py` runs them
 all, and GitHub Actions runs them on each push; a release is published only when the whole suite, these included, passes).
+**`python tools/replay.py <debug file>`** replays a real day through the control loop: the debug file (Diagnostics >
+Download debug file) holds the last day of readings, each battery's limits, the settings, schedules and goals, and the
+replay shows what HomePower decides at each 5-minute step; `--save` / `--check` turn a real setup into a regression check.
 **`python tools/test_ha.py`** runs what CI runs against both ends of the supported range (the oldest Home Assistant
 release and the newest) on your own machine: it needs [uv](https://docs.astral.sh/uv/), sets up the two environments in
 `.ha-venvs/` the first time (with the versions CI uses, read from its workflow), and runs the real-Home-Assistant checks

@@ -54,6 +54,78 @@ export default (U) => {
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">Charging is above the line, discharging below. The dashed line is what HomePower told the battery to do (it stops where the battery was left to its own control); the solid line is what it really did. A big gap means the battery is not following commands, or something else (the app, a schedule on the battery) is overriding them.</p></div>`;
   },
 
+  // Each battery's own lifetime counters against what HomePower counted for it, day by day: a battery whose readings are
+  // being missed (dropping off the network while it works) shows here first.
+  _energyCheckCard() {
+    const oc = this.live.own_check || {};
+    const rows = this.data.devices.filter((d) => oc[d.device_id]).map((d) => {
+      const x = oc[d.device_id], days = x.days.slice(-3).reverse();
+      return days.map((r, i) => {
+        const cls = r.counted_pct == null ? "" : r.counted_pct >= 80 && r.counted_pct <= 120 ? "ok" : "bad";
+        return `<tr><td>${i ? "" : esc(d.name)}</td><td>${esc(r.day)}</td><td>${r.own_in.toFixed(1)} / ${r.own_out.toFixed(1)} kWh</td><td>${r.hp_in.toFixed(1)} / ${r.hp_out.toFixed(1)} kWh</td><td class="${cls}">${r.counted_pct == null ? "too little to judge" : r.counted_pct + "%"}</td><td>${i || x.round_trip == null ? "" : x.round_trip + "%"}</td></tr>`;
+      }).join("");
+    }).join("");
+    if (!rows) return "";
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>Energy check</h2>
+      <div class="tblw"><table class="tbl"><tr><th>Battery</th><th>Day</th><th>The battery counted (in / out)</th><th>HomePower counted</th><th>Counted by HomePower</th><th>Its own round trip</th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">Batteries that keep their own lifetime totals (X1, Solarbank, EcoFlow STREAM over the cloud) are compared with HomePower's. Well under 100% means HomePower is missing readings (see Readings below); HomePower's figures, and the efficiency worked out from them, are then too low. Its own round trip is over the last 14 days.</p></div>`;
+  },
+
+  // Which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there now, and a warning when
+  // the same energy is in it twice (HomePower's whole-house figure and a smart meter's, for instance).
+  _energyGuideCard() {
+    const e = (this.data.entity_ids || {}).energy;
+    if (!e || !e.grid_in) return "";
+    const prefs = this._energyPrefs, used = new Set();
+    const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (k.startsWith("stat_") && typeof v === "string") used.add(v); else walk(v); } };
+    if (prefs) walk(prefs.energy_sources || []);
+    const nm = (id) => (((this._hass.states || {})[id] || {}).attributes || {}).friendly_name || id;
+    const has = (id) => !prefs ? "" : used.has(id) ? '<span class="chip ok">in it</span>' : '<span class="chip">not in it</span>';
+    const row = (slot, id, note) => id ? `<tr><td>${slot}</td><td>${esc(nm(id))}<div class="sub" style="font-size:11px;color:var(--secondary-text-color)">${esc(id)}</div></td><td>${has(id)}</td><td class="sub" style="font-size:12px">${note || ""}</td></tr>` : "";
+    const names = Object.fromEntries((this.data.devices || []).map((d) => [d.device_id, d.name]));
+    let rows = row("Grid consumption", e.grid_in, "From your Glow display's own counters while its feed is live, else HomePower's grid reading added up")
+      + row("Return to grid", e.grid_out, "")
+      + row("Solar production", e.solar, "All your solar: the batteries' panels and any measured by a smart meter")
+      + Object.entries(e.batteries || {}).map(([d, b]) => row(`Battery: energy going in`, b.in, esc(names[d] || d)) + row(`Battery: energy coming out`, b.out, esc(names[d] || d))).join("");
+    const warn = [];
+    if (prefs) {
+      // what each slot of the dashboard holds: the grid's energy in, out, and the solar sources
+      const slot = { from: new Set(), to: new Set(), solar: new Set() };
+      for (const src of prefs.energy_sources || []) {
+        if (src.type === "grid") {
+          for (const f of [...(src.flow_from || []), src]) if (f.stat_energy_from) slot.from.add(f.stat_energy_from);
+          for (const f of [...(src.flow_to || []), src]) if (f.stat_energy_to) slot.to.add(f.stat_energy_to);
+        } else if (src.type === "solar" && src.stat_energy_from) slot.solar.add(src.stat_energy_from);
+      }
+      const others = (set, mine) => [...set].filter((x) => x !== mine).map((x) => nm(x));
+      if (slot.from.has(e.grid_in) && others(slot.from, e.grid_in).length) warn.push(`Your Energy dashboard's grid consumption has HomePower's grid energy and ${others(slot.from, e.grid_in).join(", ")}: the same grid energy counted twice (unless they measure different supplies). Keep one.`);
+      if (slot.to.has(e.grid_out) && others(slot.to, e.grid_out).length) warn.push(`Its return to grid has HomePower's and ${others(slot.to, e.grid_out).join(", ")}: counted twice. Keep one.`);
+      if (slot.solar.has(e.solar) && others(slot.solar, e.solar).length) warn.push(`Its solar production has HomePower's solar energy and ${others(slot.solar, e.solar).join(", ")}: HomePower's already includes every battery's panels and the solar a smart meter or paired meter measures, so that solar is probably counted twice. Keep HomePower's alone, or the others alone.`);
+    }
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:lightning-bolt-circle"></ha-icon>Energy dashboard</h2>
+      ${warn.map((w) => `<div class="banner warn">${esc(w)}</div>`).join("")}
+      <div class="tblw"><table class="tbl"><tr><th>Energy dashboard slot</th><th>HomePower sensor</th><th>${prefs ? "In your dashboard" : ""}</th><th></th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">Add these in Settings > Dashboards > Energy. Each smart meter also has its own grid and solar energy sensors (on its device): use those instead of HomePower's whole-house ones if you prefer the meter's own figures, never both.${prefs ? "" : " (HomePower could not read your Energy dashboard's set-up, so it cannot say which are in it.)"}</p></div>`;
+  },
+
+  // How much of each day each battery could be read: dropouts and the longest one.
+  _readingsCard() {
+    const av = this.live.availability || {};
+    const rows = this.data.devices.map((d) => {
+      const days = (av[d.device_id] || []).filter((r) => r.online_pct != null);
+      if (!days.length) return "";
+      const today = days[days.length - 1], week = days.slice(-7);
+      const pct = (r) => r.online_pct == null ? "–" : `${r.online_pct}%`;
+      const worst = week.reduce((m, r) => Math.max(m, r.longest_min), 0), drops = week.reduce((n, r) => n + r.dropouts, 0);
+      const cls = today.online_pct >= 99 ? "ok" : today.online_pct < 90 ? "bad" : "";
+      return `<tr><td>${esc(d.name)}</td><td class="${cls}">${pct(today)}</td><td>${today.dropouts}</td><td>${drops}</td><td>${worst >= 60 ? (worst / 60).toFixed(1) + " h" : worst.toFixed(0) + " min"}</td></tr>`;
+    }).join("");
+    if (!rows) return "";
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:lan-disconnect"></ha-icon>Readings</h2>
+      <div class="tblw"><table class="tbl"><tr><th>Battery</th><th>Readable today</th><th>Dropouts today</th><th>Dropouts, last 7 days</th><th>Longest dropout, last 7 days</th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">How much of the time HomePower could read each battery. Anker's Solarbank 4 and Max AC stop answering locally while they cannot reach Anker's cloud (a firmware fault Anker has confirmed); dropouts at the same time each night usually mean that.</p></div>`;
+  },
+
   _ecoflowCard() {
     const rows = this.data.devices.map((d) => {
       const r = ((this.live.devices || {})[d.device_id] || {}).report;
@@ -279,7 +351,7 @@ export default (U) => {
         ${L.daily && L.daily.self_consumption != null ? tile("Solar used at home today", `${L.daily.self_consumption}%`, "Not exported to the grid") : ""}
         ${L.daily && L.daily.cheap_share != null ? tile("Cheap-rate share today", `${L.daily.cheap_share}%`, "Of the grid energy you imported") : ""}
         ${L.export && L.export.price_now != null && L.export.buyback != null ? tile("Exporting now pays", `${cur}${L.export.price_now.toFixed(3)}`, `Buying back costs ${cur}${L.export.buyback.toFixed(3)}${L.export.pays ? ": worth exporting" : ""}${L.export.on ? "" : " (paid export is off)"}`) : ""}
-      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._ecoflowCard()}${this._planCard()}${this._trendCard()}${this._gridEventsCard()}${this._whatifCard()}
+      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._energyCheckCard()}${this._readingsCard()}${this._energyGuideCard()}${this._ecoflowCard()}${this._planCard()}${this._trendCard()}${this._gridEventsCard()}${this._whatifCard()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-sync"></ha-icon>Batteries (since HomePower started recording)</h2>
         <div class="tblw"><table class="tbl"><tr><th>Battery</th><th>Charged</th><th>Discharged</th><th>Round-trip</th><th>Cycles</th></tr>${rows || ""}</table></div>
         <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">These are also Home Assistant sensors, so you can add them to the Energy dashboard.</p></div>

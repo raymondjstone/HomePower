@@ -63,6 +63,7 @@ class Actual:
     pv_total_w: float | None = None  # X1: the inverter's own total PV power (register 10183)
     pack_v: tuple[Any, ...] = ()              # X1: raw voltage reading of each battery pack (for the health trend)
     gone: bool = False              # not read, and known to be off the network (not just a refused or unanswered request)
+    own_kwh: tuple[float, float] | None = None   # the battery's own lifetime (charged, discharged) kWh, where it reports them
 
 
 @dataclass(slots=True)

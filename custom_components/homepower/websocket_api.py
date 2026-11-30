@@ -489,13 +489,14 @@ async def ws_hw_report_answer(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/alert/suppress", vol.Required("key"): str,
-                                  vol.Optional("suppressed", default=True): bool})
+                                  vol.Optional("suppressed", default=True): bool,
+                                  vol.Optional("hours"): vol.All(vol.Coerce(float), vol.Range(min=0.1, max=24 * 366))})
 @websocket_api.require_admin
 @websocket_api.async_response
 @_guard
 async def ws_suppress_alert(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     """Silence one alert (for that battery or meter only), or bring it back."""
-    await _mgr(hass).suppress_alert(msg["key"], msg["suppressed"])
+    await _mgr(hass).suppress_alert(msg["key"], msg["suppressed"], msg.get("hours"))
     return {}
 
 

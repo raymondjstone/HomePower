@@ -32,6 +32,18 @@ def sent_at(payload: Any) -> datetime | None:
     return at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
 
 
+def counters(payload: Any) -> tuple[float, float] | None:
+    """The meter's own cumulative (imported, exported) kWh from one message, when it carries both."""
+    try:
+        data = json.loads(payload) if isinstance(payload, (str, bytes, bytearray)) else payload
+        en = data["electricitymeter"]["energy"]
+        imp, exp = float(en["import"]["cumulative"]), float(en["export"]["cumulative"])
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return None
+    ok = all(v == v and 0 <= v < 1e9 for v in (imp, exp))
+    return (imp, exp) if ok else None
+
+
 def device_of(topic: str) -> str | None:
     m = _TOPIC_RX.match(str(topic or ""))
     return m.group(1) if m else None

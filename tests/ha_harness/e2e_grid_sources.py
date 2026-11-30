@@ -56,6 +56,16 @@ async def main():
     assert len(raised) == 1 and "Garden X1 (+2000 W)" in raised[0][2] and "House Solarbank (+20 W)" in raised[0][2] \
         and "HomePower is using House Solarbank" in raised[0][2], notes
     print("alert    :", raised[0][2][:120], "...")
+    # Diagnostics: an hour of the house's grid readings side by side, one sample every 30 s, judged against each other
+    tc = time.monotonic() + 90000
+    for i in range(6):
+        await coord._check_grid_sources(tc + 30 * i)
+    gc = coord.view()["grid_compare"]
+    names = {x["name"] for x in gc["sources"]}
+    assert {"Garden X1", "House Solarbank"} <= names and gc["reference"], gc
+    assert any(not x["ok"] for x in gc["sources"]), gc
+    print("compare  :", gc["reference_name"], [(x["name"], x["agree_pct"]) for x in gc["sources"]])
+
     # readings a little apart (taken seconds apart) are not a disagreement; the alert clears when they agree
     x1.put(10012, 150)
     await coord.async_refresh()
@@ -182,6 +192,12 @@ async def main():
     await coord.async_refresh()
     assert coord.last_grid == -420 and coord.grid_source == "Glow display (local MQTT)" and coord.grid_source_key == "glow", (coord.last_grid, coord.grid_source)
     assert coord.grid_age_s is not None and coord.grid_age_s < 5 and not coord._grid_is_counter()   # live, and compared with the others
+    # the Glow in use is compared as the Glow (the reference), not as "the reading in use", and not twice
+    tg0 = time.monotonic() + 200000                              # (after the samples taken further down this script)
+    for i in range(4):
+        await coord._check_grid_sources(tg0 + 30 * i)
+    gc = coord.grid_compare()
+    assert gc["reference"] == "glow" and "inuse" not in {x["key"] for x in gc["sources"]}, gc
     coord.glow_local.at -= 120                                   # two minutes without a message
     await coord.async_refresh()
     assert "Glow display" not in coord.grid_source, coord.grid_source

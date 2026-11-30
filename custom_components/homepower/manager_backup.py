@@ -156,7 +156,8 @@ class BackupMixin:
         sup = data.get("suppressed")
         for k, v in (sup.items() if isinstance(sup, dict) else ()):     # silenced alerts: added to the ones already silenced
             if isinstance(k, str) and k and len(k) <= 300 and isinstance(v, dict):
-                self.suppressed.setdefault(k, {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or "")[:40]})
+                self.suppressed.setdefault(k, {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or "")[:40],
+                                               "until": str(v.get("until") or "")[:40]})
         if isinstance(data.get("settings"), dict) and entry is not None:
             from .core.settings import SettingsError, clean
 

@@ -1,0 +1,41 @@
+"""Which whole-house grid reading is right (core/sanity.judge_grid_sources)."""
+from core.sanity import judge_grid_sources
+
+NAMES = {"glow": "Glow display", "bat.x1": "Garden X1", "meter.house": "smart meter House", "inuse": "sensor.grid"}
+
+
+def by(r):
+    return {s["key"]: s for s in r["sources"]}
+
+
+def test_the_glow_is_the_reference_and_the_x1_on_another_building_is_named():
+    samples = [{"glow": 400 + i * 10, "bat.x1": -1500 + i * 5, "meter.house": 410 + i * 10} for i in range(20)]
+    r = judge_grid_sources(samples, NAMES)
+    s = by(r)
+    assert r["reference"] == "glow" and r["reference_name"] == "Glow display" and r["sources"][0]["key"] == "glow"
+    assert s["meter.house"]["ok"] and s["meter.house"]["agree_pct"] == 100 and s["meter.house"]["verdict"] == "agrees"
+    assert not s["bat.x1"]["ok"] and s["bat.x1"]["agree_pct"] == 0 and "measure the whole house?\" to No" in s["bat.x1"]["verdict"]
+    assert s["bat.x1"]["now_w"] == -1405 and s["glow"]["avg_w"] == 495
+
+
+def test_without_a_glow_the_most_agreed_reading_is_the_reference_and_a_reversed_one_is_called_reversed():
+    samples = [{"inuse": 1200, "meter.house": 1180, "bat.x1": 1210, "meter.shed": -1190} for _ in range(10)]
+    r = judge_grid_sources(samples, {**NAMES, "meter.shed": "smart meter Shed"})
+    s = by(r)
+    assert r["reference"] in ("inuse", "meter.house", "bat.x1") and s["meter.shed"]["verdict"].startswith("reads the wrong way round: tick Reverse")
+    samples = [{"glow": 900, "inuse": -880} for _ in range(5)]
+    assert "positive when exporting" in by(judge_grid_sources(samples, NAMES))["inuse"]["verdict"]
+
+
+def test_too_little_to_go_on():
+    assert judge_grid_sources([], NAMES) == {"reference": None, "sources": []}
+    assert judge_grid_sources([{"glow": 1}] * 10, NAMES)["sources"] == []                 # one reading: nothing to compare
+    r = judge_grid_sources([{"glow": 100, "bat.x1": 100}] * 3 + [{"glow": 100}] * 5, NAMES)
+    assert by(r)["bat.x1"]["agree_pct"] == 100
+    r = judge_grid_sources([{"glow": 100, "bat.x1": 100}] * 2 + [{"glow": 100}] * 5, NAMES)
+    assert by(r)["bat.x1"]["verdict"] == "not enough readings yet" and by(r)["bat.x1"]["agree_pct"] is None
+
+
+def test_two_readings_and_no_glow_cannot_say_which():
+    r = judge_grid_sources([{"bat.x1": 2000, "meter.house": 20}] * 5, NAMES, prefer="meter.house")
+    assert r["reference"] == "meter.house" and "one of the two" in by(r)["bat.x1"]["verdict"]

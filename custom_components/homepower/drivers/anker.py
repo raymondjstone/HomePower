@@ -60,6 +60,7 @@ class AnkerModbusDriver:
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
         self._firmware: str | None = None
         self._temp: float | None = None
+        self._own_kwh: tuple[float, float] | None = None     # its own lifetime charged / discharged kWh (10262 / 10264)
         self._meter_status: int | None = None       # X1: its external grid meter's status (10631: 0 normal, 1 offline, 3 fault)
         self._limits: tuple[Any, ...] | None = None
         self._pack_v: tuple[Any, ...] = ()
@@ -145,7 +146,7 @@ class AnkerModbusDriver:
         plant = inp[0] if x1 else None
         off_grid = (plant == 2) if plant in (1, 2) else None
         return Actual(
-            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v,
+            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v, own_kwh=self._own_kwh,
             grid_metered=None if not x1 or self._meter_status is None else self._meter_status == 0,
             pv_strings=self._pv, pv_total_w=self._pv_total_now(),
             soc=float(inp[14]),
@@ -162,6 +163,8 @@ class AnkerModbusDriver:
         if now < self._slow_at:
             return
         self._slow_at = now + 60
+        if not await self._read_own_kwh():
+            return              # it is not answering at all: the other extras would only wait as long again
         if not self.config.extra.get("house_meter"):
             try:   # Solarbank: its own charge / discharge limits and backup reserve (holding 60000-60003, Anker's register file)
                 lim = await self.client.read_holding(60000, 4)
@@ -196,6 +199,26 @@ class AnkerModbusDriver:
                 self._fw_at = now
             except ModbusError:
                 pass
+
+    async def _read_own_kwh(self) -> bool:
+        """Its own lifetime charged / discharged energy (10262 / 10264): a Solarbank's in 0.1 kWh, an X1's in 0.01 kWh except
+        on firmware 1.0.18.x (0.1 kWh); an X1 on firmware whose steps are not known gives none (no guessing). False when
+        the battery did not answer at all."""
+        from ..core.device_details import _x1_energy_gain
+
+        gain = _x1_energy_gain(self._firmware) if self.config.extra.get("house_meter") else 10
+        if not gain:
+            self._own_kwh = None
+            return True
+        try:
+            r = await self.client.read_input(10262, 4)
+        except ModbusError as err:
+            return err.code is not None     # refused (an answer): kept as it was; no answer at all: False
+        order = self._order or "big"
+        chg, dsg = to_u32(r[0], r[1], order) / gain, to_u32(r[2], r[3], order) / gain
+        # both at zero: a firmware that does not keep them (a battery in use has charged something): not reported
+        self._own_kwh = (chg, dsg) if chg > 0 or dsg > 0 else None
+        return True
 
     def _pv_total_now(self) -> float | None:
         """The X1's total PV power while it is recent. A kept value must not go on being counted as solar for hours."""

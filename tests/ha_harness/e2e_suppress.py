@@ -72,6 +72,21 @@ async def main():
     assert any(s == "phone" and m == f"X1 reports: {alarm}." for s, _i, m in sent), sent
     print("unsuppress: brought back, and shown again while it is still active")
 
+    # snoozed: silenced for a while, then back by itself (shown again at once, as it is still happening)
+    await mgr.suppress_alert(kx, True, hours=24)
+    assert mgr.suppressed[kx]["until"] and coord.view()["suppressed"][0]["until"], mgr.suppressed[kx]
+    sent.clear()
+    await coord._end_snoozes()
+    assert kx in mgr.suppressed, "not yet: a day has not passed"
+    mgr.suppressed[kx]["until"] = "2020-01-01T00:00+00:00"
+    await coord._end_snoozes()
+    await hass.async_block_till_done()
+    assert kx not in mgr.suppressed and any(s == "phone" and alarm in (m or "") for s, _i, m in sent), sent
+    mgr.suppressed["alarm:x1:junk"] = {"label": "x", "at": "", "until": "not a time"}
+    await coord._end_snoozes()
+    assert "alarm:x1:junk" not in mgr.suppressed, "a damaged time ends the snooze"
+    print("snooze   : silenced for a while, back by itself")
+
     # renamed: the list shows its new name
     await mgr.suppress_alert(kx, True)
     await mgr.save_device({**mgr.devices["x1"], "name": "Garden X1"})

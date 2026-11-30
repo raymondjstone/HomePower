@@ -80,6 +80,7 @@ class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, Price
         self.grid_source_key = ""                                   # which source the grid reading came from (see _grid_w)
         from .glow_local import GlowLocal
         self.glow_local = GlowLocal()                               # a Glow display's live readings over local MQTT
+        self._grid_names: dict[str, str] = {}                      # names of the whole-house grid readings compared (coord_alerts)
         self._alert_msgs: dict[str, str] = {}                      # each alert's last message (shown again when unsilenced)
         self.grid_mirror: set[str] = set()                          # grid-disagreement pairs that are mirror images (coord_alerts)
         self._tariff = None           # cheap window learnt from the rates sensor's history
@@ -129,6 +130,11 @@ class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, Price
         self.grid_events = GridEvents(manager.grid_events)  # each time a battery reported the grid down
         self.trend = HealthTrend(manager.trend_data)        # daily temperature and pack-voltage spread per battery
         self.pv_health = PvHealth(getattr(manager, "pv_health_data", None))   # X1: each solar string against the others
+        from .core.tracking import Availability, OwnCounters
+        self.own_counters = OwnCounters(getattr(manager, "own_check_data", None))       # its own kWh counters against HomePower's
+        self.availability = Availability(getattr(manager, "availability_data", None))   # how much of each day it could be read
+        from .core.tracking import ReadingLog
+        self.reading_log = ReadingLog()                             # the last day of readings, for the debug file (tools/replay.py)
         self._exp_table: RateTable | None = None            # export prices (Settings > export rates sensor), read each cycle
         self.grid_event = False                             # a saving session (or similar) is running
         self.day_plan = None                                # where stored energy is worth most (core/dayplan.py), for the Plan tab
@@ -202,6 +208,10 @@ class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, Price
             self.traces.forget(gone)
             self._forget_plan(gone)
             self.health.forget(gone)
+            self.own_counters.forget(gone)
+            self.availability.forget(gone)
+            for k in self.alerts.forget(f"countgap:{gone}"):
+                self.hass.async_create_task(self._notify(k, "", False))
             for key in (f"bat:{gone}_in", f"bat:{gone}_out"):      # exactly its own: a prefix would also catch "garage_2" for "garage"
                 self.meter.totals.pop(key, None)                      # its lifetime energy: a new battery with the same name starts from zero
             self._event_state.pop(f"fw:{gone}", None)

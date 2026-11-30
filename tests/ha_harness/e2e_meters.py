@@ -199,6 +199,17 @@ async def main():
     assert coord.meter.get("msolar:house_in") > 0 and coord.meter.get("msolar:shed_in") > 0           # added up each cycle
     assert by_uid["e1_meter:house_solar_in"].native_value == round(coord.meter.get("msolar:house_in"), 3)
     assert "e1_energy_load_in" in by_uid and by_uid["e1_energy_load_in"].native_value >= 0
+    # the Energy dashboard guide finds every energy sensor by its unique id (as the sensor platform makes them)
+    from homeassistant.helpers import entity_registry as er
+    ereg = er.async_get(hass)
+    for uid in by_uid:
+        if "energy" in uid or uid.endswith(("_grid_in", "_grid_out", "_solar_in")):
+            ereg.async_get_or_create("sensor", "homepower", uid, suggested_object_id=uid.replace(":", "_"))
+    en = mgr.entity_ids()["energy"]
+    did = next(iter(mgr.devices))
+    assert en["grid_in"] and en["grid_out"] and en["solar"] and en["house"], en
+    assert en["batteries"][did]["in"] and en["batteries"][did]["out"], en["batteries"]
+    assert en["meters"]["house"]["grid_in"] and en["meters"]["house"]["solar_in"] and en["meters"]["shed"]["grid_in"] is None, en["meters"]
     from custom_components.homepower.entity import meter_identifier
     house_dev = dreg.async_get_or_create(config_entry_id="e1", identifiers={meter_identifier("e1", "house")}, name="HomePower House meter")
     ereg.async_get_or_create("sensor", "homepower", "e1_meter:house_solar", config_entry=None, device_id=house_dev.id)

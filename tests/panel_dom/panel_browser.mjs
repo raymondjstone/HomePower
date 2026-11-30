@@ -169,6 +169,7 @@ await page.locator(".card", { has: page.locator("h2", { hasText: "Find local con
 
 // a phone: every tab at 390 px wide renders and does not scroll sideways (the page itself; wide tables scroll inside their card)
 await page.setViewportSize({ width: 390, height: 844 });
+await page.evaluate(() => { const p = window.__panel; p.live = { ...p.live, alerts: [`offline:${p.data.devices[0].device_id}`] }; });   // a banner, with its buttons
 for (const tab of tabs) {
   await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._lastHtml = null; p._render(); }, tab);
   await page.waitForTimeout(150);

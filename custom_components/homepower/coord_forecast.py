@@ -43,6 +43,7 @@ class ForecastMixin:
         _weather_at: Any
         _has_solar: Any
         _takes_other_solar: Any
+        profile: Any
         adapters: list[DeviceAdapter]
         cold_model: ColdModel
         daily: DailyStats
@@ -254,13 +255,30 @@ class ForecastMixin:
             return None
         return dt_util.as_local(rise), dt_util.as_local(sset)
 
+    def _learnt_base_load(self, sunrise: datetime, sunset: datetime) -> int | None:
+        """The house's average use between sunrise and sunset on that kind of day (weekday / weekend), from what HomePower has
+        recorded (core/insights.LoadProfile); None until every half-hour of it has been seen on enough days."""
+        hours = (sunset - sunrise).total_seconds() / 3600
+        if hours <= 0:
+            return None
+        wh = self.profile.expected_wh(sunrise, hours)
+        return None if wh is None else int(round(wh / hours))
+
     def _solar_ceilings(self, now: datetime, actuals: dict[str, Actual], rates: RateTable | None) -> dict[str, int]:
         """For batteries with panels, and those that soak up solar from another inverter (_takes_other_solar): the highest
         charge to reach before the cheap rate ends so that the coming day's solar, less the base load, never takes them over
         100% (see core/solar_room.py). Without a forecast solar counts as zero and nothing is capped."""
         s = self.settings
-        info: dict[str, Any] = {"enabled": s.solar_room, "base_load_w": s.base_load_w, "batteries": {}}
+        info: dict[str, Any] = {"enabled": s.solar_room, "base_load_w": s.base_load_w, "base_load_typed_w": s.base_load_w, "batteries": {},
+                                "base_load_used": "typed"}
         self.solar_room = info
+        try:      # the learnt base load is shown (Settings) whether or not anything below gets as far as using it
+            nxt = self._sun(now.date())
+            if nxt is not None and now >= nxt[1]:
+                nxt = self._sun(now.date() + timedelta(days=1))
+            info["base_load_learnt_w"] = self._learnt_base_load(nxt[0], nxt[1]) if nxt is not None else None
+        except Exception:  # noqa: BLE001 - only a figure to show
+            info["base_load_learnt_w"] = None
         cfgs = {a.config.device_id: a.config for a in self.adapters}
         other = self._takes_other_solar(actuals)
         solar = {did: cfgs[did] for did in cfgs if self._has_solar(cfgs[did]) or did in other}
@@ -286,7 +304,12 @@ class ForecastMixin:
             return {}
         online = {did: act for did, act in actuals.items() if act.online and did in cfgs}
         solar_share = split_by_capacity(forecast, {d: cfgs[d].caps.capacity_wh for d in solar})
-        base_share = split_by_capacity(s.base_load_w / 1000, {d: cfgs[d].caps.capacity_wh for d in online})
+        learnt = self._learnt_base_load(sun[0], sun[1])
+        info["base_load_learnt_w"] = learnt
+        use_learnt = s.base_load_auto and learnt is not None
+        base_w = learnt if use_learnt and learnt is not None else s.base_load_w
+        info["base_load_w"], info["base_load_used"] = base_w, "learnt" if use_learnt else "typed"
+        base_share = split_by_capacity(base_w / 1000, {d: cfgs[d].caps.capacity_wh for d in online})
 
         def battery_pays(t: datetime) -> bool:
             return not (windows and cast(RateTable, rates).in_cheap_window(t.time()))

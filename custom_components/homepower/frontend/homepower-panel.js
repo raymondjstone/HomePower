@@ -262,6 +262,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
       else if (this.tab === "diagnostics") this._diag = await this._hass.callWS({ type: "homepower/diagnostics" });
       else if (this.tab === "insights") {
+        this._energyPrefs = await this._hass.callWS({ type: "energy/get_prefs" }).catch(() => null);   // the Energy dashboard's set-up
         await this._loadHistory();
         this._tariffs = await this._hass.callWS({ type: "homepower/tariffs/compare", days: 30 }).catch((e) => ({ error: e.message || String(e) }));
         this._solarCmp = await this._hass.callWS({ type: "homepower/solar_forecast", days: 30, ...(this._solarDay ? { day: this._solarDay } : {}) }).catch(() => null);
@@ -316,7 +317,10 @@ ${esc(where)}</pre></div>`;
     // Keyboard focus survives a redraw (readings arrive every few seconds): the same control, found by what it does, is focused again.
     const had = this.shadowRoot.activeElement, focusKey = had && app.contains(had) ? ["id", "data-act", "data-id", "data-tab", "data-k", "data-dir", "data-flag", "data-i"]
       .map((k) => [k, had.getAttribute(k)]).filter(([, v]) => v != null) : null;
+    // Open sections (<details>) stay open: readings redraw the page every few seconds, which would otherwise shut them again.
+    const opened = new Map([...app.querySelectorAll("details")].map((e) => [(e.querySelector("summary") || {}).textContent, e.open]));
     app.innerHTML = html;
+    for (const e of app.querySelectorAll("details")) { const k = (e.querySelector("summary") || {}).textContent; if (opened.has(k)) e.open = opened.get(k); }
     if (focusKey && focusKey.length) {
       const again = [...app.querySelectorAll("button,a,input,select,textarea,[tabindex]")].find((e) => focusKey.every(([k, v]) => e.getAttribute(k) === v));
       if (again) again.focus({ preventScroll: true });
@@ -413,11 +417,11 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "alert-suppress": case "alert-unsuppress": {      // one alert for one battery or meter (Settings lists the silenced ones)
-        const key = t.dataset.key, on = act === "alert-suppress";
-        if (on && !confirm(`Stop this alert${key.startsWith("meter") ? " for this meter only" : key.startsWith("griddisagree") || key === "tariffdrift" ? "" : " for this battery only"}? It will not show here, in notifications, under Repairs or on your phone. Settings > Alerts & heads-ups lists it, to bring it back.`)) return;
-        if (await this._call({ type: "homepower/alert/suppress", key, suppressed: on }, (m) => alert(m))) {
+        const key = t.dataset.key, on = act === "alert-suppress", hours = t.dataset.h ? Number(t.dataset.h) : null;
+        if (on && !hours && !confirm(`Stop this alert${key.startsWith("meter") ? " for this meter only" : key.startsWith("griddisagree") || key === "tariffdrift" ? "" : " for this battery only"}? It will not show here, in notifications, under Repairs or on your phone. Settings > Alerts & heads-ups lists it, to bring it back.`)) return;
+        if (await this._call({ type: "homepower/alert/suppress", key, suppressed: on, ...(on && hours ? { hours } : {}) }, (m) => alert(m))) {
           const sup = (this.live.suppressed || []).filter((x) => x.key !== key);
-          this.live = { ...this.live, alerts: on ? (this.live.alerts || []).filter((x) => x !== key) : this.live.alerts, suppressed: on ? [...sup, { key, label: key, at: "", active: true }] : sup };
+          this.live = { ...this.live, alerts: on ? (this.live.alerts || []).filter((x) => x !== key) : this.live.alerts, suppressed: on ? [...sup, { key, label: key, at: "", until: hours ? new Date(Date.now() + hours * 3600e3).toISOString() : "", active: true }] : sup };
           this._keepForm = true; this._render(); this._keepForm = false;
         }
         return;

@@ -13,7 +13,7 @@ import time
 
 from datetime import datetime, timezone
 
-from .core.glow import STALE_S, TOPIC, device_of, parse, sent_at
+from .core.glow import STALE_S, TOPIC, counters, device_of, parse, sent_at
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -28,6 +28,7 @@ class GlowLocal:
         self.at: float | None = None          # monotonic time of the last usable reading
         self.device: str | None = None
         self.messages = 0
+        self.counts: tuple[float, float] | None = None     # the meter's own cumulative (imported, exported) kWh, last sent
         self._unsub: Callable[[], None] | None = None
         self._tried_at: float | None = None
         self._stopped = False
@@ -41,6 +42,7 @@ class GlowLocal:
         if at is not None and ((utc_now or datetime.now(timezone.utc)) - at).total_seconds() > STALE_S:
             return             # an old reading (the broker's retained copy, handed over on subscribing): not the grid now
         self.w, self.at, self.device = w, time.monotonic() if now is None else now, device_of(topic)
+        self.counts = counters(payload)
 
     def reading(self, now: float | None = None) -> tuple[float, float] | None:
         """(watts, age in seconds) while up to date, else None."""
@@ -48,6 +50,10 @@ class GlowLocal:
             return None
         age = (time.monotonic() if now is None else now) - self.at
         return (self.w, age) if age <= FRESH_S else None
+
+    def live_counters(self, now: float | None = None) -> tuple[float, float] | None:
+        """The meter's cumulative (imported, exported) kWh while the feed is up to date, else None."""
+        return self.counts if self.reading(now) is not None else None
 
     async def async_start(self, hass: HomeAssistant) -> None:
         """Listen on Home Assistant's MQTT broker, if there is one. Never fails setup."""

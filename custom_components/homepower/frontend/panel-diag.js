@@ -73,6 +73,17 @@ export default (U) => {
     return `https://github.com/raymondjstone/HomePower/issues/new?body=${encodeURIComponent(body)}`;
   },
 
+  // Which whole-house grid reading is right: each one against the reference (the Glow display, the supplier's own meter, when
+  // there is one) over the last hour, with what to change for one that is off.
+  _gridCompareCard() {
+    const g = this.live.grid_compare || {};
+    if (!(g.sources || []).length) return "";
+    const rows = g.sources.map((x) => `<tr><td>${esc(x.name)}${x.key === g.reference ? ' <span class="chip">reference</span>' : ""}</td><td>${fmtW(x.now_w)}</td><td>${fmtW(x.avg_w)}</td><td class="${x.key === g.reference ? "" : x.ok ? "ok" : x.agree_pct == null ? "" : "bad"}">${x.key === g.reference ? "–" : x.agree_pct == null ? "–" : x.agree_pct + "%"}</td><td>${esc(x.verdict)}</td></tr>`).join("");
+    return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:transmission-tower"></ha-icon>Which grid reading is right?</h2>
+      <div class="tblw"><table class="tbl"><tr><th>Reading</th><th>Now</th><th>Average, last hour</th><th>Agrees with the reference</th><th>What it means</th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">Every reading that should be your house's grid power (+ importing), compared every 30 seconds over the last hour. The reference is ${g.reference === "glow" ? "your Glow display: the supplier's own meter" : "the reading that agrees with the most others (add a Glow display for the supplier's own figure)"}. Positive = importing, negative = exporting.</p></div>`;
+  },
+
   _diagView() {
     const dg = this._diag;
     if (!dg) return `<div class="bar-actions"><h2>Diagnostics</h2></div><div class="card">Loading…</div>`;
@@ -97,7 +108,7 @@ export default (U) => {
     }).join("");
     return `<div class="bar-actions"><h2>Diagnostics</h2><span><a class="btn" href="${esc(this._issueUrl())}" target="_blank" rel="noopener noreferrer" title="Opens GitHub with your HomePower and Home Assistant versions and battery types filled in (no names, addresses or serial numbers). You add the details and send it; it is public."><ha-icon icon="mdi:bug-outline" style="--mdc-icon-size:16px"></ha-icon>Report an issue</a> <button class="btn" data-act="download-debug" title="One file with the readings, command results, plan against actual and recent events (no keys or serial numbers): attach it to a bug report"><ha-icon icon="mdi:download" style="--mdc-icon-size:16px"></ha-icon>Download debug file</button> <button class="btn" data-act="copy-debug"><ha-icon icon="mdi:content-copy" style="--mdc-icon-size:16px"></ha-icon>Copy debug info</button> <button class="btn" data-act="download-hw-report" title="How each battery really responded to HomePower's commands (model, firmware, Test control and command results; no names, keys, serial numbers or addresses). Sharing it lets that model be marked as proven on real hardware."><ha-icon icon="mdi:clipboard-check-outline" style="--mdc-icon-size:16px"></ha-icon>Hardware report</button></span></div>
       ${this.live.startup ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin:0 0 8px">${esc(this.live.startup)}</p>` : ""}
-      ${(dg.alerts || []).length ? `<div class="banner warn">Active alerts: ${esc(dg.alerts.join(", "))}</div>` : ""}${this._setupCard(true)}${rows || '<div class="card empty">No batteries yet.</div>'}${this._portScanCard()}
+      ${(dg.alerts || []).length ? `<div class="banner warn">Active alerts: ${esc(dg.alerts.join(", "))}</div>` : ""}${this._setupCard(true)}${this._gridCompareCard()}${rows || '<div class="card empty">No batteries yet.</div>'}${this._portScanCard()}
       <div class="card" style="margin-bottom:12px"><h2>Why it did that</h2><p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">Each time a battery's instruction changed: what it was told, the reason, and the readings behind it. Click one to open it.</p>${dec || '<span class="sub">Nothing yet.</span>'}</div>
       <div class="card"><h2>Recent activity</h2><div class="log">${ev || "Nothing yet."}</div></div>`;
   },

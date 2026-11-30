@@ -40,17 +40,24 @@ el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Pr
 globalThis.confirm = w.confirm = () => true;
 const x1 = payload.get.devices[0].device_id, k = `alarm:${x1}:Meter communication failure`;
 show([k, "meteroffline:m1"], []);
-const btn = [...el.shadowRoot.querySelectorAll('[data-act="alert-suppress"]')];
+const btn = [...el.shadowRoot.querySelectorAll('[data-act="alert-suppress"]:not([data-h])')];
 check(btn.length === 2 && btn[0].dataset.key === k && btn[1].dataset.key === "meteroffline:m1", "each banner has its own Suppress button");
 btn[0].click(); await new Promise((r) => setTimeout(r, 50));
 const call = sent.find((m) => m.type === "homepower/alert/suppress");
 check(call && call.key === k && call.suppressed === true, "Suppress sends that alert's key");
 check(![...el.shadowRoot.querySelectorAll('[data-act="alert-suppress"]')].some((b) => b.dataset.key === k) && /1 suppressed alert is active/.test(el.shadowRoot.textContent), "its banner goes, and a note says one is suppressed");
-el.live = { ...el.live, suppressed: [{ key: k, label: "X1 - battery alarm - Meter communication failure", at: "2026-11-30T10:00", active: true }] };
+// Snooze: a day or 7 days, sent with its hours and no question asked
+show(["meteroffline:m1"], []);
+el.shadowRoot.querySelector('[data-act="alert-suppress"][data-h="168"]').click(); await new Promise((r) => setTimeout(r, 50));
+const sn = sent.filter((m) => m.type === "homepower/alert/suppress").pop();
+check(sn.key === "meteroffline:m1" && sn.hours === 168 && sn.suppressed === true, "Snooze 7 days sends the alert with 168 hours");
+el.live = { ...el.live, suppressed: [{ key: k, label: "X1 - battery alarm - Meter communication failure", at: "2026-11-30T10:00", active: true },
+                                     { key: "meteroffline:m1", label: "Smart meter Main meter - smart meter offline", at: "2026-11-30T10:00", until: "2026-12-07T10:00:00Z", active: true }] };
 el.tab = "settings"; el._render();
 const un = el.shadowRoot.querySelector('[data-act="alert-unsuppress"]');
 check(!!un && /X1 - battery alarm - Meter communication failure/.test(el.shadowRoot.textContent) && /active now/.test(el.shadowRoot.textContent), "Settings lists it, with Unsuppress");
+check(/snoozed until/.test(el.shadowRoot.textContent), "a snoozed one says until when");
 un.click(); await new Promise((r) => setTimeout(r, 50));
 const back = sent.filter((m) => m.type === "homepower/alert/suppress").pop();
-check(back.key === k && back.suppressed === false && !el.shadowRoot.querySelector('[data-act="alert-unsuppress"]') && /None\./.test(el.shadowRoot.textContent), "Unsuppress sends it back, and the list empties");
+check(back.key === k && back.suppressed === false && el.shadowRoot.querySelectorAll('[data-act="alert-unsuppress"]').length === 1, "Unsuppress sends it back, and it leaves the list");
 process.exit(failures ? 1 : 0);

@@ -52,6 +52,8 @@ export default (U) => {
       ["Solar forecast", "mdi:weather-sunny", [
         { k: "solar_room", t: "bool", label: "Leave room for the solar forecast: charge batteries with panels overnight only as far as the next day's solar allows" },
         num("base_load_w", "House base load (W)", "Your steady use (fridge, standby...). Outside cheap hours it is assumed to come from the batteries, which frees room for solar before the sun is strong. 0 = none."),
+        { k: "base_load_auto", t: "bool", label: "Use the base load HomePower has learnt from your house's use instead (daylight hours, weekdays and weekends apart), once it knows it" },
+        { k: "base_load_learnt_note", t: "learnt" },
         { k: "solar_room_note", t: "note", label: this._solarRoomText() },
         num("forecast_use_pct", "Use this much of the solar forecast (%)", "100 takes the forecast as it is; 75 plans with three quarters of it. It applies to room for solar, goals, the dull-day reserve and the Overview. Insights compares the forecast as given with what came, which shows what to put here."),
         { k: "forecast_entity", t: "entity", dom: ["sensor"], label: "Tomorrow's solar forecast (kWh) - optional", hint: "Leave empty to use Forecast.Solar or Solcast automatically. If you pick one, use its 'tomorrow' sensor." },
@@ -112,10 +114,14 @@ export default (U) => {
         return `<div class="f"><label>${esc(f.label)}</label><div id="st-${f.k}" class="ordlist">${all.map((k) => `<div class="ord" data-key="${k}"><input type="checkbox" class="o-on" ${cur.includes(k) ? "checked" : ""} aria-label="Use ${esc(label[k])}"><span>${esc(label[k])}</span><button class="btn sm" data-act="ord-up" title="Move up" aria-label="Move up">▲</button><button class="btn sm" data-act="ord-down" title="Move down" aria-label="Move down">▼</button></div>`).join("")}</div>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
       }
       if (f.t === "area") return `<div class="f"><label>${esc(f.label)}</label><textarea id="st-${f.k}" rows="5" style="width:100%;box-sizing:border-box;font-family:inherit" autocomplete="off">${esc(v ?? "")}</textarea></div>`;
+      if (f.t === "learnt") {      // the learnt base load beside the typed one
+        const r = this.live.solar_room || {}, l = r.base_load_learnt_w;
+        return `<p class="hint" style="margin:0 0 8px">${l == null ? "Learnt base load: not known yet (HomePower needs a few days of your house's use for every daylight half-hour)." : `Learnt base load for ${esc(r.day || "the next day")}: <b>${fmtW(l)}</b> (you typed ${fmtW(r.base_load_typed_w || 0)}). In use: ${r.base_load_used === "learnt" ? "the learnt one" : "the one you typed"}.`}</p>`;
+      }
       if (f.t === "suppressed") {     // alerts silenced from their banner: one battery's (or meter's) only, brought back here
         const list = this.live.suppressed || [];
-        return `<div class="f"><label>Suppressed alerts</label>${list.length ? `<div class="tblw"><table class="tbl">${list.map((x) => `<tr><td>${esc(x.label)}${x.active ? ' <span class="chip">active now</span>' : ""}</td><td class="sub" style="color:var(--secondary-text-color);font-size:12px">${esc((x.at || "").replace("T", " "))}</td><td style="text-align:right"><button class="btn sm" data-act="alert-unsuppress" data-key="${esc(x.key)}">Unsuppress</button></td></tr>`).join("")}</table></div>`
-          : `<p class="hint" style="margin:0">None. An alert's <b>Suppress</b> button silences it for that battery or meter only (no banner, notification, Repairs entry or phone message); it is listed here to bring back.</p>`}</div>`;
+        return `<div class="f"><label>Suppressed alerts</label>${list.length ? `<div class="tblw"><table class="tbl">${list.map((x) => `<tr><td>${esc(x.label)}${x.active ? ' <span class="chip">active now</span>' : ""}</td><td class="sub" style="color:var(--secondary-text-color);font-size:12px">${x.until ? `snoozed until ${esc(new Date(x.until).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })))}` : `suppressed ${esc((x.at || "").replace("T", " "))}`}</td><td style="text-align:right"><button class="btn sm" data-act="alert-unsuppress" data-key="${esc(x.key)}">Unsuppress</button></td></tr>`).join("")}</table></div>`
+          : `<p class="hint" style="margin:0">None. An alert's <b>Snooze</b> (a day or 7 days) and <b>Suppress</b> buttons silence it for that battery or meter only (no banner, notification, Repairs entry or phone message); it is listed here to bring back.</p>`}</div>`;
       }
       if (f.t === "note") return `<p class="hint" style="margin:0 0 8px">${esc(f.label)}</p>`;
       if (f.t === "presets") return `<div class="presets">${[["Octopus Go", "00:30", "05:30", ""], ["Intelligent Octopus Go", "23:30", "05:30", ""], ["Economy 7 (check your bill)", "00:30", "07:30", ""], ["23:30 - 07:30", "23:30", "07:30", ""], ["Cosy Octopus (3 periods)", "04:00", "07:00", "13:00-16:00, 22:00-00:00"]]

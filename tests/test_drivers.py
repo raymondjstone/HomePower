@@ -17,7 +17,7 @@ class FakeAnker:
 
     def __init__(self, order="big"):
         self.order = order                                    # real units send the HIGH word first
-        self.inp = {a: 0 for a in range(10000, 10260)}
+        self.inp = {a: 0 for a in range(10000, 10266)}
         self.hold = {a: 0 for a in range(10060, 10085)}
         self.hold[60001] = 10                                 # the battery's own discharge floor
         self.writes = []
@@ -1715,3 +1715,37 @@ def test_ecoflow_refuses_rather_than_guessing_and_sends_nothing():
             await d.apply(Desired(Mode.HOLD))
         assert d.api.sent == [] and d._orig is None          # nothing written, nothing remembered as ours
     asyncio.run(go())
+
+
+def test_a_battery_reports_its_own_lifetime_energy():
+    """10262 / 10264: a Solarbank in 0.1 kWh; an X1 in 0.01 kWh (0.1 on firmware 1.0.18.x); an X1 on firmware not known: none."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10262, 12345); dev.put(10264, 9876)
+            d = AnkerModbusDriver(cfg(dev.port))
+            try:
+                assert (await d.read()).own_kwh == (1234.5, 987.6)
+            finally:
+                await d.close()
+            dev.put(10262, 0); dev.put(10264, 0)                      # never filled in: not reported (not "nothing charged")
+            d = AnkerModbusDriver(cfg(dev.port))
+            try:
+                assert (await d.read()).own_kwh is None
+            finally:
+                await d.close()
+            dev.put(10262, 12345); dev.put(10264, 9876)
+            for fw, want in (("1.0.19.16", (123.45, 98.76)), ("1.0.18.3", (1234.5, 987.6)), ("2.0.1.1", None)):
+                d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+                try:
+                    d._firmware = fw
+                    assert (await d.read()).own_kwh == want, fw
+                finally:
+                    await d.close()
+    asyncio.run(go())
+
+
+def test_ecoflow_reports_its_own_lifetime_energy_when_it_sends_it():
+    from hp.drivers.ecoflow import EcoFlowStreamDriver
+    assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": 1234500, "accuDsgEnergy": 987600}) == (1234.5, 987.6)
+    assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": 1234500}) is None          # one missing: none
+    assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": "x", "accuDsgEnergy": 0}) is None

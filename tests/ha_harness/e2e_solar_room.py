@@ -127,6 +127,27 @@ async def main():
     for x in srvs:
         x.close()
 
+    # --- the learnt base load: shown beside the typed one; used only when chosen, and only once it is known
+    room = coord.view()["solar_room"]
+    assert room["base_load_learnt_w"] is None and room["base_load_used"] == "typed" and room["base_load_w"] == 300, room
+    coord.profile.avg = {"wd": [700.0] * 48, "we": [700.0] * 48}; coord.profile.n = {"wd": [5] * 48, "we": [5] * 48}
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert room["base_load_learnt_w"] == 700 and room["base_load_used"] == "typed" and room["base_load_w"] == 300, room
+    typed_ceiling = room["batteries"]["a"]["ceiling"]
+    opts = {"price_peak": 30.0, "price_offpeak": 14.0, "base_load_w": 300, "base_load_auto": True, "forecast_entity": "sensor.fc_tomorrow",
+            "offpeak_start": hhmm(now - dtm.timedelta(hours=1)), "offpeak_end": hhmm(now + dtm.timedelta(hours=1))}
+    coord.apply_settings(opts)
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert room["base_load_used"] == "learnt" and room["base_load_w"] == 700 and room["batteries"]["a"]["ceiling"] >= typed_ceiling, room
+    print("base load: learnt", room["base_load_learnt_w"], "W; ceiling", typed_ceiling, "->", room["batteries"]["a"]["ceiling"])
+    coord.apply_settings({**opts, "solar_room": False})               # room for solar off: the learnt figure is still shown
+    await coord._async_update_data()
+    assert coord.view()["solar_room"]["base_load_learnt_w"] == 700, coord.view()["solar_room"]
+    coord.apply_settings({**opts, "base_load_auto": False})
+    await coord._async_update_data()
+
     # --- the hardware-report prompt: a battery that passed Test control days ago and follows the plan is asked about once
     assert coord.view()["hw_report_ask"] == []
     mgr.tests["a"] = {"ok": True, "at": (dt_util.now() - dtm.timedelta(days=4)).isoformat(), "steps": []}

@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import asyncio
+from datetime import timedelta
 import logging
 from functools import partial
 
@@ -83,6 +84,8 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         self.grid_events: list[Any] = []              # times a battery reported the grid down
         self.trend_data: dict[str, Any] = {}               # daily temperature / pack-voltage spread per battery
         self.pv_health_data: dict[str, Any] = {}           # X1: which solar strings are used and their energy per day
+        self.own_check_data: dict[str, Any] = {}           # each battery's own kWh counters against HomePower's, per day
+        self.availability_data: dict[str, Any] = {}        # how much of each day each battery could be read
         self.solar_forecast_data: dict[str, Any] = {}      # the solar forecast per day (first total, latest hours), for forecast vs actual
         self.register_notes: dict[str, dict[str, str]] = {}   # the user's own names for registers they have identified
         self.scenes: dict[str, dict[str, Any]] = {}        # saved combinations of modes and limits
@@ -145,11 +148,12 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         self.hw_asked = {x for x in (hw.get("asked") or []) if isinstance(x, str)}
         self.hw_never = bool(hw.get("never"))
         sup: Any = data.get("suppressed") if isinstance(data.get("suppressed"), dict) else {}
-        self.suppressed = {str(k): {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or "")}
+        self.suppressed = {str(k): {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or ""), "until": str(v.get("until") or "")[:40]}
                            for k, v in sup.items() if isinstance(v, dict) and k}
         self.forecast_days = {k: v for k, v in plain("forecast_days").items() if isinstance(v, (int, float)) and v == v and abs(v) != float("inf")}
         self.plan_log_data, self.trace_data, self.weather_data = dict(plain("plan_log")), dict(plain("traces")), dict(plain("weather"))
         self.pv_health_data = dict(plain("pv_health"))
+        self.own_check_data, self.availability_data = dict(plain("own_check")), dict(plain("availability"))
         self.solar_forecast_data = dict(plain("solar_forecast"))
         self.overrides_data = {k: v for k, v in plain("overrides").items() if isinstance(v, dict)}
         conf = data.get("confirmed")
@@ -174,6 +178,8 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
             "hw_report": {"asked": sorted(self.hw_asked), "never": self.hw_never}, "suppressed": self.suppressed,
             "ecoflow_orig": self.ecoflow_orig, "charge_rates": c.rate_learner.rates if c else self.charge_rates,
             "plan_log": c.plan_log.dump() if c else self.plan_log_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
+            "own_check": c.own_counters.dump() if c else self.own_check_data,
+            "availability": c.availability.dump() if c else self.availability_data,
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,
             "overrides": c.dump_overrides() if c else getattr(self, "overrides_data", {}),
             "traces": c.traces.dump() if c else self.trace_data,
@@ -341,8 +347,8 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
             await self._move_meters(meters)
         return [f for f in found if not f.get("meter")]
 
-    async def suppress_alert(self, key: str, on: bool) -> None:
-        """Silence one alert (one battery's or meter's: its key names it), or bring it back."""
+    async def suppress_alert(self, key: str, on: bool, hours: float | None = None) -> None:
+        """Silence one alert (one battery's or meter's: its key names it), for good or for `hours` (a snooze), or bring it back."""
         key = str(key).strip()
         if not key or ":" not in key and key not in ("tariffdrift",):
             raise ValidationError("unknown alert")
@@ -350,7 +356,8 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         if on:
             from homeassistant.util import dt as dt_util
 
-            self.suppressed[key] = {"label": c.alert_label(key) if c else key, "at": dt_util.now().isoformat(timespec="minutes")}
+            until = (dt_util.now() + timedelta(hours=hours)).isoformat(timespec="minutes") if hours else ""
+            self.suppressed[key] = {"label": c.alert_label(key) if c else key, "at": dt_util.now().isoformat(timespec="minutes"), "until": until}
         elif self.suppressed.pop(key, None) is None:
             return
         await self._save()
@@ -685,7 +692,12 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
                     "savings_today": find("savings_today"), "price_now": find("price_now"),
                     "external_solar_power": find("external_solar_power"),
                     "devices": {d: {"soc": find(f"{d}_soc"), "power": find(f"{d}_power"), "solar": find(f"{d}_solar")}
-                                for d in self.devices}}
+                                for d in self.devices},
+                    # the energy (kWh) sensors, for the Energy dashboard guide
+                    "energy": {"grid_in": find("energy_grid_in"), "grid_out": find("energy_grid_out"), "solar": find("energy_pv_in"),
+                               "house": find("energy_load_in"),
+                               "batteries": {d: {"in": find(f"energy_bat_{d}_in"), "out": find(f"energy_bat_{d}_out")} for d in self.devices},
+                               "meters": {m: {k: find(f"meter:{m}_{k}") for k in ("grid_in", "grid_out", "solar_in")} for m in self.meters}}}
         except Exception:  # noqa: BLE001
             _LOGGER.debug("entity id lookup failed", exc_info=True)
             return {}

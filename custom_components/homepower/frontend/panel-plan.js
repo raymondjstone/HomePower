@@ -10,11 +10,12 @@ export default (U) => {
       protect: "manufacturer protection is active", grid: "reports the grid is down and is running the house itself",
       stuck: "was told to charge but is not charging (check its own app for a mode or schedule overriding HomePower)",
       gridsign: "its grid reading points the opposite way to your grid meter (one of them is reversed)",
-      health: "its round-trip efficiency has dropped (see Insights)", trend: "its temperature or voltage is drifting (see Insights)" };
+      health: "its round-trip efficiency has dropped (see Insights)", countgap: "HomePower is missing some of its readings (Insights > Energy check)", trend: "its temperature or voltage is drifting (see Insights)" };
     for (const a of this.live.alerts || []) {
       const before = out.length;
       this._alertBanner(a, out, nameOf, TEXT);
-      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="Stop this alert${a.startsWith("meter") ? " for this meter only" : a.startsWith("griddisagree") || a === "tariffdrift" ? "" : " for this battery only"} (Settings > Alerts lists it, to bring back)">Suppress</button></div>`);
+      const scope = a.startsWith("meter") ? " for this meter only" : a.startsWith("griddisagree") || a === "tariffdrift" ? "" : " for this battery only";
+      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <span style="white-space:nowrap"><button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="24" title="Silence it${scope} for a day: it comes back by itself">Snooze 1 day</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="168" title="Silence it${scope} for 7 days: it comes back by itself">Snooze 7 days</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="Stop this alert${scope} until you bring it back (Settings > Alerts lists it)">Suppress</button></span></div>`);
     }
     const sup = (this.live.suppressed || []).filter((x) => x.active).length;
     if (sup) out.push(`<div class="banner info">${sup} suppressed alert${sup > 1 ? "s are" : " is"} active (Settings > Alerts &amp; heads-ups).</div>`);
@@ -127,13 +128,34 @@ export default (U) => {
       const hrs = [0, 6, 12, 18, 24].map((h) => `<span>${new Date(t0 + h * 3600e3).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</span>`).join("");
       const conflicts = pv.conflicts.map((c) => `<div class="banner warn">Schedules ${c.schedules.map((x) => `"${esc(x)}"`).join(" and ")} clash on ${esc((this.data.devices.find((d) => d.device_id === c.device_id) || {}).name || c.device_id)} from ${new Date(c.start).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" }))} to ${new Date(c.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}. Give one a higher priority.</div>`).join("");
       const plan = pv.plan.length ? `<details><summary>Planned cheap-rate charging (${pv.plan.length} slots)</summary><div class="tblw"><table class="tbl"><tr><th>Battery</th><th>From</th><th>To</th><th>Power</th><th>Price</th></tr>${pv.plan.map((x) => `<tr><td>${esc((this.data.devices.find((d) => d.device_id === x.device_id) || {}).name || x.device_id)}</td><td>${new Date(x.start).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${new Date(x.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${fmtW(x.power_w)}</td><td>${x.price}</td></tr>`).join("")}</table></div></details>` : "";
-      timeline = `${conflicts}<div class="tl">${rows}<div class="axis"><div></div><div>${hrs}</div></div></div>${plan}
+      timeline = `${conflicts}<div class="tl">${rows}<div class="axis"><div></div><div>${hrs}</div></div></div>${this._planWords(pv)}${plan}
         <div class="legend">${Object.entries(MODES).map(([k, m]) => `<span><i class="sw" style="background:${m.color}"></i>${m.label}</span>`).join("")}<span>Gaps = no instruction (the battery runs itself)</span></div>`;
     }
     return `<div class="bar-actions"><h2>Goals</h2><button class="btn pri" data-act="add-goal"><ha-icon icon="mdi:plus"></ha-icon>Add goal</button></div>
       ${goals.length ? `<div class="grid g-cards">${gcards}</div>` : `<div class="card empty"><ha-icon icon="mdi:target"></ha-icon><h3>No goals yet</h3>"Be at 90% by 07:00": HomePower charges in the cheapest half-hours to get there. It needs prices: set a rates entity or a cheap-rate tariff in Settings.<br><br><button class="btn pri" data-act="add-goal">Add a goal</button></div>`}
       ${this._priceChart()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>What will happen next (24 hours)</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}${timeline}</div>`;
+  },
+
+  // The same 24 hours in words, per battery: each instruction with its time and why, the room left for solar, and what the
+  // battery does the rest of the time.
+  _planWords(pv) {
+    const hm = (iso) => new Date(iso).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }));
+    const room = (this.live.solar_room || {}), rb = room.batteries || {};
+    const why = (src) => src === "goal plan" ? "to reach a goal in the cheapest half-hours" : src.startsWith("schedule ") ? `schedule "${src.slice(9)}"` : src;
+    const items = this.data.devices.map((d) => {
+      const segs = (pv.segments[d.device_id] || []).filter((sg) => Date.parse(sg.end) > Date.now());
+      const lines = segs.map((sg) => {
+        const m = MODES[sg.mode] || MODES.hold;
+        const pw = sg.power_w ? ` at ${fmtW(sg.power_w)}` : sg.shared_w ? ` (${fmtW(sg.shared_w)} shared with its other batteries)` : "";
+        return `<li>${hm(sg.start)}–${hm(sg.end)}: <b>${esc(m.label)}</b>${pw}, ${esc(why(sg.source))}</li>`;
+      });
+      const r = rb[d.device_id];
+      if (r && r.ceiling < 100) lines.push(`<li>Overnight charging stops at <b>${r.ceiling}%</b>, leaving room for about ${r.solar_kwh} kWh of ${esc(room.day || "the next day")}'s solar.</li>`);
+      lines.push(`<li>${segs.length ? "The rest of the time" : "All day"}: ${d.control_enabled === false ? "monitor only, nothing is sent to it" : "it runs itself, within HomePower's limits (reserve, export and protection rules still apply)"}.</li>`);
+      return `<div style="margin-top:8px"><b>${esc(d.name)}</b><ul style="margin:4px 0 0 18px;padding:0">${lines.join("")}</ul></div>`;
+    }).join("");
+    return items ? `<details style="margin-top:10px"><summary>In words</summary>${items}<p class="sub" style="font-size:12px;color:var(--secondary-text-color)">From the schedules, goals and prices as they are now; it changes if they, the forecast or the batteries' charge do.</p></details>` : "";
   },
 
   _goalModal(g, isNew) {

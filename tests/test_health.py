@@ -38,3 +38,32 @@ def test_a_battery_offline_at_the_start_of_the_week_learns_where_it_began():
     assert h.base["a"]["stored"] == 4.0
     h.update("2026-W45", {"a": (12.0, 9.0, 4.5)})
     assert h.efficiency("a") == [("2026-W44", 79.2)]                         # (9 out + 0.5 kWh more held) / 12 in
+
+
+def test_the_batterys_own_counters_are_used_and_never_mixed_with_homepowers():
+    h = Health()
+    # HomePower's counting at the start of the week, the battery's own counters (much larger lifetime totals) by its end
+    h.update("2026-W44", {"x1": (5.0, 4.0, 5.0, False)})
+    h.update("2026-W44", {"x1": (500.0, 440.0, 5.0, True)})        # it began reporting its own: the week starts again here
+    h.update("2026-W45", {"x1": (510.0, 449.0, 5.0, True)})
+    assert h.efficiency("x1") == [("2026-W44", 90.0)]                 # judged on its own counters only
+    assert Health(h.dump()).base["x1"]["own"] == 1.0                   # kept over a restart
+    # a week whose counter jumped (x10 steps after a firmware update) is not judged
+    h.update("2026-W46", {"x1": (5100.0, 449.0, 5.0, True)})
+    assert [w for w, _v in h.efficiency("x1")] == ["2026-W44"]                # W45: 510 -> 5100, not judged
+    # a week that began on its own counters and ends on HomePower's (it stopped reporting them) is not judged either
+    h.update("2026-W47", {"x1": (5110.0, 458.0, 5.0, True)})
+    h.update("2026-W47", {"x1": (12.0, 11.0, 5.0, False)})
+    h.update("2026-W48", {"x1": (22.0, 20.0, 5.0, False)})
+    assert [w for w, _v in h.efficiency("x1")] == ["2026-W44", "2026-W46", "2026-W47"]   # W47 restarted on HomePower's when it switched
+
+
+def test_switching_to_the_batterys_own_counters_is_not_a_drop():
+    h = Health({"weeks": {w: {"x1": {"in": 10, "out": 10}} for w in ("2026-W40", "2026-W41", "2026-W42")}})   # 100%: inflated
+    h.update("2026-W43", {"x1": (500.0, 440.0, 5.0, True)})
+    h.update("2026-W44", {"x1": (510.0, 449.0, 5.0, True)})        # the first week on its own counters: 90%
+    assert h.efficiency("x1")[-1] == ("2026-W43", 90.0)
+    assert h.degraded("x1") is None, "not compared with HomePower's (inflated) weeks"
+    for i, w in enumerate(("2026-W45", "2026-W46", "2026-W47")):
+        h.update(w, {"x1": (520.0 + 10 * i, 458.0 + 9 * i if i < 2 else 458.0 + 9 + 6, 5.0, True)})
+    assert h.degraded("x1") and "fell to 60%" in h.degraded("x1")    # a real drop on its own counters is still found

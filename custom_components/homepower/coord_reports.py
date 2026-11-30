@@ -47,6 +47,10 @@ _T = TypeVar("_T")
 
 class ReportsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        own_counters: Any
+        availability: Any
+        grid_compare: Any
+        reading_log: Any
         alert_label: Any
         _meters_for_report: Any
         meters_view: Any
@@ -330,7 +334,22 @@ class ReportsMixin:
                 "batteries": diag, "command_traces": self.traces.dump(), "charge_rates": dict(self.rate_learner.rates),
                 "plan_against_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
                 "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active()),
-                "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w}, strict=True)
+                "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w,
+                # what a replay needs (tools/replay.py): the saved options (the settings above are only part of them), each
+                # battery's limits, and the last day of readings. Nothing naming an entity or a notify target goes in.
+                "options": {k: v for k, v in dict(getattr(getattr(self, "config_entry", None), "options", None) or {}).items()
+                            if not re.search(r"notify|entity|rules|service", k)
+                            and not (isinstance(v, str) and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", v))},
+                "battery_setup": {a.config.device_id: {"kind": a.config.kind, "capacity_wh": a.config.caps.capacity_wh,
+                                                       "max_charge_w": a.config.caps.max_charge_w, "max_discharge_w": a.config.caps.max_discharge_w,
+                                                       "min_soc": a.config.caps.min_soc, "grid_meter": a.config.extra.get("grid_meter", "auto"),
+                                                       "solar": a.config.extra.get("solar", "auto"),
+                                                       "control_enabled": bool(a.config.extra.get("control_enabled", True))} for a in self.adapters},
+                "readings_log": self.reading_log.dump() if getattr(self, "reading_log", None) is not None else None,
+                # (their entity conditions left out, as entity ids are in the settings: a replay treats them as met)
+                "schedules": [{k: v for k, v in x.items() if "entity" not in k} for x in getattr(self.manager, "schedules", {}).values()],
+                "goals": [{k: v for k, v in x.items() if "entity" not in k} for x in getattr(self.manager, "goals", {}).values()]},
+                strict=True)
 
     def _suppressed_view(self) -> list[dict[str, Any]]:
         """The alerts the user silenced, named as they are now (a battery renamed since shows its new name)."""
@@ -340,7 +359,7 @@ class ReportsMixin:
                 label = self.alert_label(k)
             except Exception:  # noqa: BLE001 - the name it was saved with will do
                 label = v["label"]
-            out.append({"key": k, "label": label, "at": v["at"], "active": k in active})
+            out.append({"key": k, "label": label, "at": v["at"], "until": v.get("until") or "", "active": k in active})
         return sorted(out, key=lambda x: x["label"].lower())
 
     def _hw_report_ask(self, now: datetime) -> list[str]:
@@ -529,7 +548,11 @@ class ReportsMixin:
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "warning": self.health.degraded(a.config.device_id),
                                              "cycling": self._cycling(a.config.device_id, rates, now)} for a in self.adapters},
-            "grid_events": self.grid_events.view(),
+            "grid_events": self.grid_events.view(), "grid_compare": self.grid_compare(),
+            "own_check": {a.config.device_id: {"days": self.own_counters.rows(a.config.device_id),
+                                                "round_trip": self.own_counters.round_trip(a.config.device_id)}
+                          for a in self.adapters if self.own_counters.rows(a.config.device_id)},
+            "availability": {a.config.device_id: self.availability.view(a.config.device_id, _time.monotonic()) for a in self.adapters},
             "trend": {a.config.device_id: {"days": self.trend.series(a.config.device_id, 60), "warning": self.trend.warning(a.config.device_id)} for a in self.adapters},
             "forecast_reserve": self.forecast_floor, "readiness": self.readiness(), "startup": self.startup_note, "weather": self.weather,
             "learning": {"known_slots": sum(1 for n in self.profile.n["wd"] if n >= self.profile.MIN_VISITS)},

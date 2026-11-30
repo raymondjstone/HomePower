@@ -185,3 +185,54 @@ def explain_idle(*, control_enabled: bool, paused: bool, dry_run: bool, online: 
     if unconfirmed:
         return "The last command is not confirmed by the battery yet."
     return None
+
+
+def judge_grid_sources(samples: list[dict[str, float]], names: dict[str, str], prefer: str | None = None) -> dict[str, Any]:
+    """Which whole-house grid reading is right, from samples taken together (each: source key -> watts). The reference is
+    the Glow display (the supplier's own meter) when it is among them, else the reading that agrees with the most others.
+    Each source: its latest and average reading, how often it agreed with the reference, whether it is the reference turned
+    round, and what to do about one that is off."""
+    keys = sorted({k for s in samples for k in s})
+    if len(keys) < 2 or len(samples) < 3:
+        return {"reference": None, "sources": []}
+
+    def agree(a: str, b: str) -> float | None:
+        both = [(s[a], s[b]) for s in samples if a in s and b in s]
+        return None if len(both) < 3 else sum(1 for x, y in both if not readings_disagree(x, y)) / len(both)
+
+    if "glow" in keys:
+        ref = "glow"
+    else:
+        score = {k: sum(v for o in keys if o != k and (v := agree(k, o)) is not None) for k in keys}
+        ref = max(keys, key=lambda k: (score[k], k == prefer, k == "inuse"))     # a tie: the reading in use
+    undecided = "glow" not in keys and len(keys) == 2          # two readings and no supplier's meter: either could be wrong
+    out = []
+    for k in keys:
+        vals = [s[k] for s in samples if k in s]
+        a = None if k == ref else agree(k, ref)
+        both = [(s[k], s[ref]) for s in samples if k in s and ref in s]
+        mirrored = k != ref and len(both) >= 3 and sum(1 for x, y in both if mirror_images(x, y)) >= 0.6 * len(both)
+        if k == ref:
+            verdict = "reference"
+        elif a is None:
+            verdict = "not enough readings yet"
+        elif mirrored:
+            verdict = ("reads the wrong way round: tick Reverse on its grid part" if k.startswith("meter.") else
+                       "reads the wrong way round: tick 'positive when exporting' in Settings > Grid meter" if k == "inuse" else
+                       "reads the wrong way round")
+        elif a >= 0.9:
+            verdict = "agrees"
+        elif undecided:
+            verdict = ("disagrees with the reading in use: one of the two does not measure the whole house (with a third reading, "
+                       "such as a Glow display, HomePower can tell which)")
+        elif k.startswith(("bat.", "cloud.")):
+            verdict = "does not measure the whole house: set Batteries > Edit > Limits > \"Does this battery's meter measure the whole house?\" to No"
+        elif k.startswith("meter."):
+            verdict = "does not measure the whole house: check which part its grid clamp is on (or set that part to something else)"
+        else:
+            verdict = "does not match: check the sensor picked in Settings > Grid meter"
+        out.append({"key": k, "name": names.get(k, k), "now_w": round(vals[-1]), "avg_w": round(sum(vals) / len(vals)),
+                    "agree_pct": None if a is None else round(100 * a), "ok": k == ref or (a is not None and a >= 0.9),
+                    "verdict": verdict})
+    out.sort(key=lambda x: (x["key"] != ref, x["ok"], x["name"]))
+    return {"reference": ref, "reference_name": names.get(ref, ref), "sources": out}

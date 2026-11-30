@@ -15,7 +15,7 @@ from .const import DOMAIN
 from .core.models import Actual
 from .core.anker_x1_map import X1_ALARMS
 from .core.rates import RateTable
-from .core.sanity import grid_sign_mismatch, mirror_images, offline_hint, readings_disagree
+from .core.sanity import grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree
 from .core.reconcile import Decision
 from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, REPAIR_KINDS, repair_id)
 
@@ -39,8 +39,10 @@ if TYPE_CHECKING:
 
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        own_counters: Any
         glow_local: Any
         _alert_msgs: dict[str, str]
+        _grid_names: dict[str, str]
         _check_meter_alerts: Any
         _check_meters_reversed: Any
         _combined: Any
@@ -264,9 +266,49 @@ class AlertsMixin:
             parts.append(f"{ch:g}% of grid energy was bought at the cheap rate.")
         if fig.get("runtime_h") is not None:
             parts.append(f"At the current draw the battery lasts about {fig['runtime_h']:g} h.")
+        try:
+            parts += self._summary_extras(y)
+        except Exception:  # noqa: BLE001 - the summary itself must still go out
+            self._log_failure("summary extras", "could not add the alerts to the daily summary")
         return " ".join(parts)
 
+    def _summary_extras(self, day: str) -> list[str]:
+        """For the daily summary: the alerts happening now (not the silenced ones) and anything unusual about each
+        battery's day (core/tracking.day_notes)."""
+        from .core.tracking import day_notes
+
+        out = []
+        silenced = set(getattr(self.manager, "suppressed", {}))
+        now_alerts = [self.alert_label(k) for k in sorted(self.alerts.active() - silenced)]
+        if now_alerts:
+            out.append("Alerts now: " + "; ".join(now_alerts) + ".")
+        av, oc = getattr(self, "availability", None), getattr(self, "own_counters", None)
+        for a in self.adapters:
+            did = a.config.device_id
+            avail = next((r for r in (av.view(did, 0.0, 3) if av else []) if r["day"] == day), None)
+            counted = next((r for r in (oc.rows(did, 3) if oc else []) if r["day"] == day), None)
+            out += day_notes(a.config.name, avail, counted)
+        return out
+
+    async def _end_snoozes(self) -> None:
+        """A snoozed alert whose time is up comes back (shown at once if it is still happening)."""
+        now = dt_util.now()
+        for key, v in list(getattr(self.manager, "suppressed", {}).items()):
+            until = v.get("until")
+            if not until:
+                continue
+            try:
+                done = datetime.fromisoformat(until) <= now
+            except ValueError:
+                done = True                     # a damaged time: the snooze ends rather than lasting for ever
+            if done:
+                await self.manager.suppress_alert(key, False)
+
     async def _check_alerts(self, now_s: float, adapters: list[DeviceAdapter]) -> None:
+        try:
+            await self._end_snoozes()
+        except Exception:  # noqa: BLE001
+            self._log_failure("alerts snooze", "could not end the snoozed alerts")
         for a in adapters:
             try:
                 did, name = a.config.device_id, a.config.name
@@ -308,6 +350,9 @@ class AlertsMixin:
                         await self._notify(f"fwchg:{did}:{fw}", f"{name}'s software changed from {before} to {fw}. If something stops working, "
                                            "run Diagnostics > Registers: compare: register addresses can differ between versions.", True)
                     self._event_state[fw_key] = fw
+                oc = getattr(self, "own_counters", None)
+                gap = oc.gap(did, dt_util.now().strftime("%Y-%m-%d")) if oc is not None else None
+                checks[f"countgap:{did}"] = (gap is not None, f"{name}: {gap}", 0)
                 weak = self.health.degraded(did)
                 checks[f"health:{did}"] = (weak is not None, f"{name}: {weak}", 0)
                 if act and act.online:
@@ -344,6 +389,22 @@ class AlertsMixin:
         unit = str((st.attributes.get("unit_of_measurement") if st is not None else "") or "").strip().lower()
         return unit in ("wh", "kwh", "mwh")
 
+    def _sample_grid_sources(self, now_s: float, found: dict[str, tuple[str, float]]) -> None:
+        """An hour of the whole-house grid readings side by side, one sample every 30 s (Diagnostics: which one is right)."""
+        samples: list[tuple[float, dict[str, float]]] = self.__dict__.setdefault("_grid_samples", [])
+        if len(found) < 2 or (samples and now_s - samples[-1][0] < 30):
+            return
+        samples.append((now_s, {k: w for k, (_n, w) in found.items()}))
+        self._grid_names.update({k: n for k, (n, _w) in found.items()})
+        while samples and samples[0][0] < now_s - 3600:
+            samples.pop(0)
+
+    def grid_compare(self) -> dict[str, Any]:
+        """Diagnostics: which whole-house grid reading is right (core/sanity.judge_grid_sources) over the last hour."""
+        key = str(getattr(self, "grid_source_key", "") or "")
+        prefer = "glow" if key == "glow" else key if key.startswith(("bat.", "cloud.", "meter.")) else "inuse" if key == "sensor" else None
+        return judge_grid_sources([s for _t, s in self.__dict__.get("_grid_samples", [])], self._grid_names, prefer)
+
     async def _check_grid_sources(self, now_s: float) -> None:
         """Readings that should all be the house's grid power and clearly disagree, for 10 minutes running: at least one of
         them measures something else (a battery that only sees its own socket, an X1 on another building's supply). Only
@@ -364,13 +425,14 @@ class AlertsMixin:
                 found[f"meter.{m['meter_id']}"] = (f"smart meter {m['name']}", r.grid_w)
         using, key_used = str(getattr(self, "grid_source", "") or ""), str(getattr(self, "grid_source_key", "") or "")
         live = self.glow_local.reading() if getattr(self, "glow_local", None) is not None else None
-        if live is not None and not (key_used == "glow" and using.startswith("Glow display")):
-            found["glow"] = ("Glow display", live[0])     # the supplier's own meter, live: compared even when not in use
+        if live is not None:
+            found["glow"] = ("Glow display", live[0])     # the supplier's own meter, live: compared (and the reference) in use or not
         age = getattr(self, "grid_age_s", None)
         if (self.last_grid is not None and key_used in ("sensor", "glow") and (age is None or age <= 120)
                 and not (key_used == "glow" and "glow" in found)
                 and not self._grid_is_counter()):
             found["inuse"] = (using, self.last_grid)            # your own sensor (Glow only while it is up to date)
+        self._sample_grid_sources(now_s, found)
         keys = sorted(found)
         apart = {(k1, k2) for i, k1 in enumerate(keys) for k2 in keys[i + 1:] if readings_disagree(found[k1][1], found[k2][1])}
 
