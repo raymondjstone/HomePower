@@ -85,6 +85,11 @@ async def main():
     mgr.suppressed["alarm:x1:junk"] = {"label": "x", "at": "", "until": "not a time"}
     await coord._end_snoozes()
     assert "alarm:x1:junk" not in mgr.suppressed, "a damaged time ends the snooze"
+    mgr.suppressed["alarm:x1:nozone"] = {"label": "x", "at": "", "until": "2020-01-01T00:00"}      # an edited backup: no time zone
+    mgr.suppressed["alarm:x1:later"] = {"label": "x", "at": "", "until": "2999-01-01T00:00"}
+    await coord._end_snoozes()
+    assert "alarm:x1:nozone" not in mgr.suppressed and "alarm:x1:later" in mgr.suppressed, "a time without a zone is local time"
+    mgr.suppressed.pop("alarm:x1:later")
     print("snooze   : silenced for a while, back by itself")
 
     # renamed: the list shows its new name

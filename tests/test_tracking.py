@@ -61,6 +61,23 @@ def test_dropouts_and_time_readable():
     assert av.view("x1", 0) == []
 
 
+def test_a_dropout_going_on_counts_after_more_than_a_week_of_records():
+    av = Availability()
+    for n in range(10):                                  # ten days kept (more than the seven shown)
+        day = f"2026-11-{n + 1:02d}"
+        av.update(day, "x1", True, n * 1000.0)
+        av.update(day, "x1", True, n * 1000.0 + 100)
+    av.update("2026-11-10", "x1", False, 9200.0)
+    assert av.view("x1", 9200.0 + 1800)[-1]["longest_min"] == 30.0
+
+
+def test_the_reading_log_carries_on_after_the_clock_goes_back():
+    log = ReadingLog()
+    log.add("t0", 1e9, 1.0, {})
+    log.add("t1", 1e6, 2.0, {})                          # the clock set back (a Pi without a clock chip): not stuck for years
+    assert len(log.rows) == 2
+
+
 def test_what_the_daily_summary_says_about_a_batterys_day():
     from core.tracking import day_notes
 

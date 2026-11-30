@@ -298,7 +298,10 @@ class AlertsMixin:
             if not until:
                 continue
             try:
-                done = datetime.fromisoformat(until) <= now
+                end = datetime.fromisoformat(until)
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=now.tzinfo)    # saved without its time zone (an edited backup): local time
+                done = end <= now
             except ValueError:
                 done = True                     # a damaged time: the snooze ends rather than lasting for ever
             if done:

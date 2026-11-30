@@ -156,10 +156,11 @@ class Availability:
     def view(self, did: str, now_s: float, n: int = 7) -> list[dict[str, Any]]:
         out = []
         days = self.days.get(did, {})
-        for i, day in enumerate(sorted(days)[-n:]):
+        newest = max(days) if days else None
+        for day in sorted(days)[-n:]:
             r = days[day]
             longest = r["longest_s"]
-            if i == len(days) - 1 and did in self._gap:            # a dropout going on now
+            if day == newest and did in self._gap:                 # a dropout going on now
                 longest = max(longest, now_s - self._gap[did])
             seen = r["ok_s"] + r["off_s"]
             out.append({"day": day, "online_pct": round(100 * r["ok_s"] / seen, 1) if seen >= 60 else None,
@@ -183,8 +184,8 @@ class ReadingLog:
         self._at: float | None = None
 
     def add(self, now_iso: str, wall: float, grid_w: float | None, batteries: dict[str, tuple[Any, ...]]) -> None:
-        if self._at is not None and wall - self._at < self.STEP_S:
-            return
+        if self._at is not None and 0 <= wall - self._at < self.STEP_S:
+            return             # (a clock gone backwards starts the steps again, rather than stopping the log until it catches up)
         self._at = wall
         def r(v: Any) -> float | None:
             return None if v is None else round(float(v), 1)
