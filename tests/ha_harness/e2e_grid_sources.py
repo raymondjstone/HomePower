@@ -200,10 +200,10 @@ async def main():
     hass.states.async_set(ent.entity_id, "750", {"unit_of_measurement": "W", "device_class": "power"})
     kept = {k: coord.config_entry.options.get(k) for k in ("grid_entity", "grid_export_entity")}
     coord.apply_settings({**coord.config_entry.options, "grid_entity": "", "grid_export_entity": "", "grid_order": "glow,battery,sensor,meter,cloud"})
-    coord._glow_at = 0
+    coord._glow_at = -1e9
     await coord.async_refresh()
     assert coord.grid_source_key == "glow" and coord.last_grid == 750 and coord.grid_source == ent.entity_id, (coord.grid_source, coord.last_grid)
-    er.async_get(hass).async_remove(ent.entity_id); hass.states.async_remove(ent.entity_id); coord._glow_at = 0
+    er.async_get(hass).async_remove(ent.entity_id); hass.states.async_remove(ent.entity_id); coord._glow_at = -1e9
     coord.apply_settings({**coord.config_entry.options, **{k: v or "" for k, v in kept.items()}})
     print("glow     : the cloud sensor, found by itself, used while there is no live feed")
 

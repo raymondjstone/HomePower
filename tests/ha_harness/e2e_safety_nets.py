@@ -241,7 +241,7 @@ async def main():
         return -4.0, "test forecast"
     coord._tomorrow_temp = cold
     coord.apply_settings({**coord.config_entry.options, "weather_boost": True})
-    coord._weather_at = 0
+    coord._weather_at = -1e9                  # (not 0: a CI machine may have been up for under an hour)
     await coord._refresh_weather()
     assert coord.weather["status"] == "raising the overnight target" and coord.weather["extra_wh"] > 0, coord.weather
     coord.apply_settings({**coord.config_entry.options, "weather_boost": False})
