@@ -10,6 +10,8 @@ from typing import Any
 from datetime import date, datetime, tzinfo
 from math import isfinite
 
+from .energy import is_day
+
 BASE_C = 18.0           # below this the house is assumed to need heating
 MIN_DAYS = 7            # days of use and temperature needed before the link is trusted
 MIN_SPREAD = 3.0        # the days seen must differ by at least this many degree-days, or there is nothing to learn from
@@ -71,7 +73,7 @@ class TempLog:
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, list[float]] = {}
         for k, v in (data.items() if isinstance(data, dict) else ()):
-            if isinstance(v, list) and len(v) == 2 and all(isinstance(x, (int, float)) and isfinite(x) for x in v):
+            if is_day(k) and isinstance(v, list) and len(v) == 2 and all(isinstance(x, (int, float)) and isfinite(x) for x in v):
                 self.days[k] = [float(v[0]), float(v[1])]
 
     def add(self, day: str, temp_c: float) -> None:

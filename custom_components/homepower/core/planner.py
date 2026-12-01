@@ -67,9 +67,7 @@ def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot
     usable = [c for s in slots if (c := s.clipped(now, deadline))]
     allocs: list[Alloc] = []
     for slot in sorted(usable, key=lambda s: (s.price, s.start)):
-        hours = (slot.end - slot.start).total_seconds() / 3600
-        if hours <= 0:
-            continue
+        hours = (slot.end - slot.start).total_seconds() / 3600        # > 0: clipped() drops an empty slot
         budget = ceiling_w if ceiling_w is not None else sum(maxw.values())
         if share:
             # fixed-rate batteries first (whole slots, most efficient first), then the rest share what is left in proportion to need

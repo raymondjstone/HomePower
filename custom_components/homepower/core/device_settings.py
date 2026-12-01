@@ -145,8 +145,7 @@ def anker_write_plan(x1: bool, key: str, value: Any, regs: dict[int, int], order
     if x1:
         if key == "watchdog":
             return [(10080, [n])]
-        if order is None:
-            raise ValueError("the battery's 32-bit word order is not known yet, so no limit was written; try again in a minute")
+        # (a 32-bit limit is only offered once the word order is known: anker_settings leaves it out before, refused above)
         base = 10075 if key == "export_limit" else 10078
         v = n & 0xFFFFFFFF
         return [(base, [v >> 16, v & 0xFFFF] if order == "big" else [v & 0xFFFF, v >> 16])]

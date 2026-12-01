@@ -49,6 +49,7 @@ open to the simulated battery (without it most scripts hang at the end). The scr
     python tests/ha_harness/e2e_devices.py   # one device per battery on the real registries: upgrade, rename, delete
     python tests/ha_harness/e2e_panel_requests.py   # panel requests: ordering, registers, overrides, probe, control, comparisons
     python tests/ha_harness/e2e_solar_forecast.py   # Home Assistant's real Forecast.Solar platform: hourly forecast, history, the views
+    python tests/ha_harness/e2e_last_corners.py   # the panel set up with Home Assistant's web parts, older device lookups, failing Repairs and notifications
 
 What they cover: every module imports and every Home Assistant function used has the signature HomePower calls;
 the Configure flow for every battery model; the whole control loop (monitor-only, control, hand-back, override,

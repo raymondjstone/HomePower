@@ -15,6 +15,8 @@ from typing import Any, cast
 
 from datetime import datetime, timedelta, tzinfo
 
+from .energy import is_day
+
 KEEP_DAYS = 120
 
 
@@ -61,7 +63,7 @@ class SolarForecastLog:
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, Any]] = {}
         for day, row in (data.items() if isinstance(data, dict) else []):       # a damaged save never stops start-up
-            if not isinstance(day, str) or len(day) != 10 or not isinstance(row, dict):
+            if not is_day(day) or not isinstance(row, dict):
                 continue
             first = _num(row.get("first"))
             hours = row.get("hours")

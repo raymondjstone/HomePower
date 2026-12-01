@@ -3,6 +3,8 @@ of the time it could be read (dropouts). No Home Assistant imports."""
 from __future__ import annotations
 from typing import Any
 
+from .energy import is_day
+
 KEEP_DAYS = 14
 GAP_MIN_KWH = 2.0        # a day the battery moved less than this is not judged
 GAP_SHARE = 0.8          # HomePower counting less than this share of what the battery itself counted: readings are missed
@@ -29,7 +31,7 @@ class OwnCounters:
                 continue
             kept = {}
             for day, rec in days.items():
-                if isinstance(rec, dict) and all(_pair(rec.get(k)) for k in ("own0", "hp0", "own", "hp")):
+                if is_day(day) and isinstance(rec, dict) and all(_pair(rec.get(k)) for k in ("own0", "hp0", "own", "hp")):
                     kept[str(day)] = {k: _pair(rec[k]) for k in ("own0", "hp0", "own", "hp")}
             if kept:
                 self.days[str(did)] = kept        # type: ignore[assignment]
@@ -123,7 +125,7 @@ class Availability:
         for did, days in (data.items() if isinstance(data, dict) else ()):
             if isinstance(days, dict):
                 self.days[str(did)] = {str(d): {k: _num(r.get(k)) or 0.0 for k in ("ok_s", "off_s", "drops", "longest_s", "in_kwh", "out_kwh")}
-                                       for d, r in days.items() if isinstance(r, dict)}
+                                       for d, r in days.items() if isinstance(r, dict) and is_day(d)}
         self._last: dict[str, float] = {}           # when each battery was last seen (monotonic)
         self._gap: dict[str, float] = {}            # when its current dropout began
 

@@ -112,11 +112,11 @@ class DailyStats:
     KEEP_DAYS = 120
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
-        from .energy import finite
+        from .energy import finite, is_day
         blank = {"pv": 0.0, "export": 0.0, "import": 0.0, "import_cheap": 0.0, "import_known": 0.0}
         # every figure present (a damaged saved day missing one must not break today's percentages or the next update)
         self.days: dict[str, dict[str, float]] = {k: {**blank, **{kk: finite(vv) for kk, vv in v.items()}}
-                                                  for k, v in (data.items() if isinstance(data, dict) else ()) if isinstance(v, dict)}
+                                                  for k, v in (data.items() if isinstance(data, dict) else ()) if isinstance(v, dict) and is_day(k)}
 
     def add(self, day: str, pv_kwh: float = 0.0, export_kwh: float = 0.0, import_kwh: float = 0.0, cheap: bool | None = None,
             pv_used_kwh: float | None = None) -> None:
@@ -193,8 +193,9 @@ class UsageHistory:
                 raise ValueError("not finite")
             return f
 
-        for k, v in (data or {}).items():
-            if not isinstance(v, dict) or not isinstance(v.get("imp"), list) or not isinstance(v.get("exp"), list):
+        from .energy import is_day
+        for k, v in (data.items() if isinstance(data, dict) else ()):
+            if not is_day(k) or not isinstance(v, dict) or not isinstance(v.get("imp"), list) or not isinstance(v.get("exp"), list):
                 continue
             if len(v["imp"]) == 48 and len(v["exp"]) == 48:
                 try:
@@ -406,12 +407,15 @@ class HealthTrend:
     HOT_C = 65.0          # an inverter's internal temperature runs well above the air around it
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
+        from .energy import is_day
         self.days: dict[str, dict[str, dict[str, Any]]] = {}
         for did, rows in (data.items() if isinstance(data, dict) else ()):
             if isinstance(rows, dict):
                 def num(x: Any) -> float | None:
                     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) != float("inf") else None
-                self.days[did] = {d: {"tmax": num(v.get("tmax")), "spread": num(v.get("spread"))} for d, v in rows.items() if isinstance(v, dict)}
+                # a damaged day (not a date) would sort after the real ones and be taken as today
+                self.days[did] = {d: {"tmax": num(v.get("tmax")), "spread": num(v.get("spread"))} for d, v in rows.items()
+                                  if isinstance(v, dict) and is_day(d)}
 
     def update(self, day: str, did: str, temp_c: float | None, pack_v: tuple[Any, ...]) -> None:
         rec = self.days.setdefault(did, {}).setdefault(day, {"tmax": None, "spread": None})
@@ -438,10 +442,7 @@ class HealthTrend:
         before = [d[k]["spread"] for k in keys[:-1] if d[k]["spread"] is not None]
         # "usual" is judged on the days at least SETTLED_DAYS back where there are enough: a pack drifting a little more each
         # day would otherwise lift its own baseline and never be found (an X1 went from about 2.5 % to 5 % over two weeks)
-        try:
-            cut = (date.fromisoformat(keys[-1]) - timedelta(days=self.SETTLED_DAYS)).isoformat()
-        except ValueError:
-            cut = ""
+        cut = (date.fromisoformat(keys[-1]) - timedelta(days=self.SETTLED_DAYS)).isoformat()
         settled = [d[k]["spread"] for k in keys[:-1] if k <= cut and d[k]["spread"] is not None]
         if len(settled) >= self.MIN_DAYS:
             before = settled
@@ -582,8 +583,9 @@ class PlanLog:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[float]]]] = {}
+        from .energy import is_day
         for day, devs in (data.items() if isinstance(data, dict) else ()):
-            for did, r in (devs.items() if isinstance(devs, dict) else ()):
+            for did, r in (devs.items() if isinstance(devs, dict) and is_day(day) else ()):
                 try:
                     if all(len(r[k]) == 48 for k in ("ps", "pn", "as", "an")):
                         self.days.setdefault(day, {})[did] = {k: [float(x) for x in r[k]] for k in ("ps", "pn", "as", "an")}

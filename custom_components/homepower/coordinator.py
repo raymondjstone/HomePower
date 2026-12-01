@@ -215,6 +215,8 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
             self._forget_plan(gone)
             self.health.forget(gone)
             self.own_counters.forget(gone)
+            for kept in ("_own_last", "_own_wait"):     # its own lifetime counters: never a new battery's with the same name
+                (self.__dict__.get(kept) or {}).pop(gone, None)
             self.availability.forget(gone)
             for k in self.alerts.forget(f"countgap:{gone}"):
                 self.hass.async_create_task(self._notify(k, "", False))

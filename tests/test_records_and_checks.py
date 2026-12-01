@@ -12,10 +12,10 @@ NOON = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
 
 def test_a_damaged_day_of_usage_is_dropped_or_kept_without_what_is_broken():
     good = [0.0] * 48
-    usage = UsageHistory({"a": {"imp": good, "exp": good, "load": good, "pv": ["x"] * 48},
-                          "b": {"imp": ["nan"] * 48, "exp": good}, "c": {"imp": "no", "exp": good},
-                          "d": {"imp": good, "exp": good}})
-    assert sorted(usage.days) == ["a", "d"] and "pv" not in usage.days["a"]
+    usage = UsageHistory({"2026-01-01": {"imp": good, "exp": good, "load": good, "pv": ["x"] * 48},
+                          "2026-01-02": {"imp": ["nan"] * 48, "exp": good}, "2026-01-03": {"imp": "no", "exp": good},
+                          "2026-01-04": {"imp": good, "exp": good}, "junk": {"imp": good, "exp": good}})
+    assert sorted(usage.days) == ["2026-01-01", "2026-01-04"] and "pv" not in usage.days["2026-01-01"]   # (a day that is no date: dropped)
     usage.add(datetime(2026, 1, 1, 12), 0.0, 0.0)                      # nothing to add
     usage.add(datetime(2027, 1, 1, 12), 1.0, 0.0)
     assert "2027-01-01" in usage.days

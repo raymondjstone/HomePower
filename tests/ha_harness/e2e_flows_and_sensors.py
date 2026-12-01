@@ -68,6 +68,8 @@ async def main():
     r2 = await flow().async_step_settings({"import_limit_w": 6000})
     print("cleared  :", {k: r2["data"].get(k) for k in ("price_peak", "offpeak_start", "peak_shaving", "import_limit_w")})
     assert r2["data"]["price_peak"] is None and r2["data"]["offpeak_start"] == "" and r2["data"]["peak_shaving"] is False
+    r3 = await flow().async_step_settings({"forecast_use_pct": 500})          # past the form's own checks: refused, not saved
+    assert r3["type"] == "abort" and r3["reason"] == "invalid" and "0-200" in r3["description_placeholders"]["error"], r3
     hass.config_entries = SimpleNamespace(async_get_known_entry=lambda i: entry)
 
     # generic Modbus map through the flow
