@@ -53,6 +53,10 @@ class Actual:
     pv_w: float | None = None
     grid_metered: bool | None = None  # X1: its external grid meter answers (status 10631 = 0); False = its grid figure is no meter reading
     pv_ext_w: float | None = None   # solar from another inverter that the battery's paired meter measures (Anker 10004); never in pv_w
+    # what the battery puts out on its AC side now (+ into the house, - taken from it: its own solar and battery together),
+    # when the battery says (Solarbank 10006, an X1's inverter PV less its charging, a STREAM's onGridPwr). None: worked out
+    # as its solar - its charging. Weak solar its inverter cannot start on (clipped) reads in pv_w but is not in this.
+    ac_w: float | None = None
     load_w: float | None = None
     limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank
     firmware: str | None = None     # software version the device reports (X1)
@@ -74,3 +78,11 @@ class DeviceConfig:
     caps: Capabilities
     priority: int = 0               # lower = preferred discharge first
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def battery_ac_w(a: Actual) -> float:
+    """What a battery puts out on its AC side now (+ into the house): what it reports, else its solar less its charging (its
+    power is + charging). Weak solar its inverter cannot start on is then not counted as reaching the house."""
+    if a.ac_w is not None:
+        return a.ac_w
+    return (a.pv_w or 0.0) - (a.power_w or 0.0)

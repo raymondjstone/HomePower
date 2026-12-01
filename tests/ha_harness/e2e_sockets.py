@@ -81,11 +81,13 @@ async def main():
     await mgr.save_device({"device_id": "sb", "name": "Solarbank", "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": bport}})
     for ent, v, unit in (("sensor.kettle_plug_power", "1500", "W"), ("sensor.toaster_power", "-0.5", "kW"),
                          ("sensor.tv_energy", "100.0", "kWh"), ("sensor.ebike_charger_power", "300", "W"),
-                         ("sensor.outdoor_temp", "5", "°C")):
+                         ("sensor.outdoor_temp", "5", "°C"), ("sensor.smart_meter_electricity_power", "0.2", "kW"),
+                         ("sensor.anker_solix_smart_meter_gen_2_main_ct_total_active_power", "-27", "W")):
         hass.states.async_set(ent, v, {"unit_of_measurement": unit, "friendly_name": ent.split(".")[1].replace("_", " ").title()})
     cands = [c["entity"] for c in (await must("homepower/socket/candidates"))["sensors"]]
     assert "sensor.kettle_plug_power" in cands and "sensor.tv_energy" in cands, cands
     assert "sensor.grid" not in cands and "sensor.outdoor_temp" not in cands, cands          # the grid reading, and not power
+    assert "sensor.smart_meter_electricity_power" not in cands and not any("smart_meter_gen_2" in c for c in cands),         "a Glow's grid power (over MQTT, no device to go by) and a meter's clamps are never offered as sockets"
     assert cands.index("sensor.kettle_plug_power") < cands.index("sensor.tv_energy"), "power sensors (and plugs) first"
     assert (await must("homepower/get"))["sockets"] == []
 

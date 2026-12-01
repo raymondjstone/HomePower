@@ -356,6 +356,7 @@ class EcoFlowStreamDriver:
             mode=EcoFlowStreamDriver._mode(reserve, soc, min_soc),
             grid_w=_first(q, "powGetSysGrid", "gridPwr", "gridConnectionPower"),
             pv_w=_first(q, "powGetPvSum", "pvPwr"), load_w=_first(q, "powGetSysLoad", "loadPwr"),
+            ac_w=_first(q, "onGridPwr"),          # (+ out to the house side; e.g. the AC 5000)
             pv_strings=EcoFlowStreamDriver._strings(q),
             own_kwh=EcoFlowStreamDriver._own_kwh(q),
         )

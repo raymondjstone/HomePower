@@ -110,11 +110,10 @@ export default (U) => {
 
   // Solar is shown once any battery has panels, or solar from another inverter is measured (a smart meter, an Anker battery's
   // paired meter); it then stays, so the page is not redrawn when the sun goes down.
+  // (A battery's own panels are part of that battery: in its circle and its line into the house. The Solar circle is solar
+  // from other inverters, shown once one is measured.)
   _flowHasSolar() {
-    if (!this._flowSolar) {
-      const lvs = Object.values(this.live.devices || {});
-      this._flowSolar = lvs.some((lv) => lv && (lv.has_solar || (lv.pv_w || 0) > 0)) || this.live.solar_ext_w != null;
-    }
+    if (!this._flowSolar) this._flowSolar = this.live.solar_ext_w != null;
     return this._flowSolar;
   },
 
@@ -150,16 +149,22 @@ export default (U) => {
     const ds = this.data.devices || [];
     const grid = this._gridW();
     const bats = ds.map((d) => { const r = this._reading(d); return { d, r, w: r.online && !r.waiting && r.power != null ? r.power : null }; });
-    let pv = null;
-    for (const lv of Object.values(this.live.devices || {})) if (lv && lv.online && lv.pv_w != null) pv = (pv || 0) + lv.pv_w;
-    if (this.live.solar_ext_w != null) pv = (pv || 0) + this.live.solar_ext_w;        // solar from another inverter, measured by a meter
+    // the Solar circle: solar from other inverters (measured by a meter). A battery's own panels are in its own line.
+    const pv = this.live.solar_ext_w != null ? this.live.solar_ext_w : null;
     // what each battery's backup port gives the sockets on it: part of the battery's power that never reaches the house
     const sf = this.live.socket_flow, socks = {}, port = {};
     for (const b of (sf && sf.branches) || []) if (b.parent && b.w != null) port[b.parent] = (port[b.parent] || 0) + b.w;
-    for (const b of bats) b.toHouse = b.w == null ? null : -b.w - (port[b.d.device_id] || 0);     // + towards the house
-    const ported = Object.values(port).reduce((a, w) => a + w, 0);
+    // each battery's line into the house: what it puts out on its AC side (its own solar and its battery together: what it
+    // says, else its solar less its charging; weak solar its inverter cannot start on is then not counted), less what its
+    // backup port gives the sockets on it. + towards the house.
+    for (const b of bats) {
+      const lv = b.r.lv || {};
+      b.pv = lv.online && lv.pv_w != null ? lv.pv_w : null;
+      const ac = lv.ac_w != null ? lv.ac_w : b.w == null ? null : (b.pv || 0) - b.w;
+      b.toHouse = ac == null ? null : ac - (port[b.d.device_id] || 0);
+    }
     let house = this.live.house_w;
-    if (house == null && grid != null) house = Math.max(0, grid - bats.reduce((a, b) => a + (b.w || 0), 0) + (pv || 0) - ported);
+    if (house == null && grid != null) house = Math.max(0, grid + bats.reduce((a, b) => a + (b.toHouse || 0), 0) + (pv || 0));
     if (sf) {
       const by = Object.fromEntries((sf.branches || []).map((b) => [b.key, b.w]));
       by.other = sf.other_w;
@@ -187,7 +192,8 @@ export default (U) => {
       const lv = b.r.lv || {}, soc = b.r.soc;
       const n = set(`bat-${slugId(b.d.device_id)}`, soc != null && b.r.online ? `${Math.round(soc)}%` : b.r.online ? "–" : "Offline", b.d.name);
       if (n) {
-        n.querySelector(".fp").textContent = b.r.waiting ? "waiting" : !b.r.online ? "" : b.w == null ? "no reading" : Math.abs(b.w) < IDLE ? "idle" : b.w > 0 ? "charging" : "discharging";
+        n.querySelector(".fp").textContent = (b.r.waiting ? "waiting" : !b.r.online ? "" : b.w == null ? "no reading" : Math.abs(b.w) < IDLE ? "idle" : b.w > 0 ? "charging" : "discharging")
+          + (b.pv != null && b.pv >= IDLE ? ` · solar ${fmtW(b.pv)}` : "");     // its own panels, part of this battery
         n.classList.toggle("off", !b.r.online);
         const bar = n.querySelector(".fsoc i"); if (bar) bar.style.width = `${Math.max(0, Math.min(100, soc || 0))}%`;
         n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? "no power reading" : "offline") : Math.abs(b.w) < IDLE ? "idle" : (b.w > 0 ? "charging " : "discharging ") + fmtW(Math.abs(b.w))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
@@ -238,7 +244,8 @@ export default (U) => {
   _flowSummary(f) {
     const el = this.shadowRoot.getElementById("fsum");
     if (!el) return;
-    const dis = f.bats.reduce((a, b) => a + (b.toHouse != null && b.toHouse > 0 ? b.toHouse : 0), 0), chg = f.bats.reduce((a, b) => a + (b.w > 0 ? b.w : 0), 0);
+    // into the house from the batteries (their own solar included), and out of the house into them (not their own solar)
+    const dis = f.bats.reduce((a, b) => a + (b.toHouse != null && b.toHouse > 0 ? b.toHouse : 0), 0), chg = f.bats.reduce((a, b) => a + (b.toHouse != null && b.toHouse < 0 ? -b.toHouse : 0), 0);
     const imp = f.grid > 0 ? f.grid : 0, exp = f.grid < 0 ? -f.grid : 0, pv = f.pv > 0 ? f.pv : 0;
     const parts = [[imp, "Grid", U.INK.err], [dis, "Batteries", U.INK.discharge], [pv, "Solar", "var(--hp-solar)"]].filter((x) => x[0] >= IDLE);
     const tot = parts.reduce((a, x) => a + x[0], 0);

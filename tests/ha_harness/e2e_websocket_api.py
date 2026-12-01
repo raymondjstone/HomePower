@@ -244,6 +244,13 @@ async def main():
     assert "Last 7 days" in dig and "1 grid outage" in dig, dig
     rd = coord.readiness()
     assert rd is None or (rd["usable_kwh"] > 0 and rd["basis"]), rd
+    # with no usual use learnt yet: the house's use now (the same figure as the Flow's House), never one battery's own load
+    real_exp, real_hl = coord.profile.expected_wh, coord._house_load
+    coord.profile.expected_wh = lambda *_a, **_k: None
+    coord._house_load = lambda *_a, **_k: 1000.0
+    rd = coord.readiness()
+    assert rd is not None and rd["basis"] == "the load right now" and abs(rd["hours"] - min(rd["usable_kwh"], 72.0)) <= 0.1, rd
+    coord.profile.expected_wh, coord._house_load = real_exp, real_hl
     print("new      : registers, labels, what-if, readiness, decisions, backups OK |", dig[:60])
     # suppress and snooze one alert for one battery, and bring it back; a snooze of a silly length is refused by the schema
     await must("homepower/alert/suppress", key="offline:a", suppressed=True, hours=24)

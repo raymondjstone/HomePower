@@ -8,8 +8,10 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import logging
+import re
 
 from .core.serde import ValidationError
+from .coord_base import GLOW_DOMAIN
 from .core.sockets import clash, socket_from_dict
 
 if TYPE_CHECKING:
@@ -19,6 +21,9 @@ if TYPE_CHECKING:
     from .coordinator import HomePowerCoordinator
 
 _LOGGER = logging.getLogger(__name__.rsplit(".", 1)[0] + ".manager")   # the manager's own logger
+# sensors of the grid connection or a whole-house meter, by their names (a Glow display's MQTT sensors have no device to go
+# by): offered as sockets they would make every total wrong
+_METER_NAME = re.compile(r"(^|[._])(grid|smart_meter|electricity_meter|electricitymeter|glow)(_|$)")
 
 
 class SocketsMixin:
@@ -113,8 +118,10 @@ class SocketsMixin:
             if unit not in ("w", "kw", "wh", "kwh") or st.entity_id in used:
                 continue
             ent = reg.async_get(st.entity_id)
-            if ent is not None and ent.platform == "homepower":
+            if ent is not None and ent.platform in ("homepower", GLOW_DOMAIN):
                 continue
+            if _METER_NAME.search(st.entity_id):
+                continue                     # the grid connection or a whole-house meter (a Glow over MQTT, say): never a socket
             out.append({"entity": st.entity_id, "name": str(st.attributes.get("friendly_name") or st.entity_id),
                         "unit": st.attributes.get("unit_of_measurement"), "power": unit in ("w", "kw"),
                         "plug": bool(ent is not None and (ent.platform in ("shelly", "tplink", "tasmota", "zha", "mqtt", "tuya", "meross_lan", "hue")

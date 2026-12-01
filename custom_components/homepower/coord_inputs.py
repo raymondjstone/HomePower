@@ -13,7 +13,7 @@ import time as _time
 from homeassistant.util import dt as dt_util
 
 from .core.meters import MeterReading
-from .core.models import Actual
+from .core.models import Actual, battery_ac_w
 from .coord_base import _LOGGER, GLOW_DOMAIN, OTHER_SOLAR, _real
 
 
@@ -207,6 +207,7 @@ class InputsMixin:
         return imp - (exp or 0.0)
 
     def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float) -> float | None:
+        # (pv_w: all solar now, the batteries' own and other inverters', as _solar_total gives it)
         """Whole-house consumption, the best figure there is:
         1. with a grid reading, what flows into the house: the grid, every battery (+ discharging) and solar, less what a
            battery's backup port gives its own sockets. It is what the Flow chart's lines add up to, and it follows every
@@ -216,10 +217,14 @@ class InputsMixin:
         2. else, with no grid reading, what a battery that measures the whole house reports (the one you said does first);
         3. else the largest load any battery reports."""
         if grid is not None:
-            bat = sum(a.power_w or 0.0 for a in actuals.values() if a.online)   # + charging
-            # a battery's power includes what its backup port supplies: the sockets on it are not the house's use
+            on = [a for a in actuals.values() if a.online]
+            # each battery's AC side (its own solar and its battery together): what it says, else its solar less its charging.
+            # Its solar is in that already, so only solar from other inverters is added on its own (pv_w less the batteries').
+            out = sum(battery_ac_w(a) for a in on)
+            other_solar = max(0.0, (pv_w or 0.0) - sum(a.pv_w or 0.0 for a in on))
+            # a battery's output includes what its backup port supplies: the sockets on it are not the house's use
             port = self._backup_port_w(actuals) if hasattr(self, "_backup_port_w") else 0.0
-            return max(0.0, grid - bat + pv_w - port)
+            return max(0.0, grid + out + other_solar - port)
         for local in (True, False):
             for _did, a in self._house_batteries(actuals, local):
                 if a.online and a.load_w is not None and a.load_w >= 0:

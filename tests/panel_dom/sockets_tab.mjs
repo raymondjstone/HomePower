@@ -119,7 +119,7 @@ check(kidNodes[1].querySelector(".fv").textContent === "40 W" && kidNodes[0].que
 const fd = el.shadowRoot.querySelector(`.fdots[data-k="sock:b:${bid}:s:fridge"]`), ys = (fd.getAttribute("d").match(/-?[\d.]+/g) || []).map(Number);
 check(fd.classList.contains("on") && ys[1] < ys[ys.length - 1] && el._flowSpeed[`sock:b:${bid}:s:fridge`] > 0, "dots move from the battery down to the fridge");
 // the battery's line into the house: its power less what its backup port gives the sockets on it (not counted twice)
-el.live = { ...el.live, devices: { ...el.live.devices, [bid]: { ...(el.live.devices || {})[bid], online: true, waiting: false, power_w: -1000 } } };
+el.live = { ...el.live, devices: { ...el.live.devices, [bid]: { ...(el.live.devices || {})[bid], online: true, waiting: false, power_w: -1000, pv_w: 0, ac_w: null } } };
 el._flowPatch();
 const batLbl = el.shadowRoot.querySelector(`.flbl[data-k="bat:${bid}"]`);
 check(batLbl && batLbl.textContent === "820 W", `battery into the house: 1000 W less 180 W on its backup port (${batLbl && batLbl.textContent})`);

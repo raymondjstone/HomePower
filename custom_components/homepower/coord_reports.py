@@ -145,9 +145,11 @@ class ReportsMixin:
             t += timedelta(minutes=30)
             hours += 0.5
         if hours is None:
-            loads = [x.load_w for x in self.shown_actuals().values() if x.online and x.load_w]
+            # what the house uses now (the same figure as everywhere: _house_load), not one battery's own load figure
+            acts = self.shown_actuals()
+            now_w = self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0)
             basis = "the load right now"
-            hours = wh / max(loads) if loads else None
+            hours = wh / now_w if now_w and now_w > 0 else None
         return {"usable_kwh": round(wh / 1000, 1), "hours": None if hours is None else round(min(hours, 72.0), 1),
                 "capped": bool(hours is not None and hours >= 72), "basis": basis}
 
@@ -479,6 +481,7 @@ class ReportsMixin:
                     "soc": act.soc if act else None,
                     "power_w": act.power_w if act else None,
                     "pv_w": act.pv_w if act and act.online else None, "has_solar": self._has_solar(a.config),
+                    "ac_w": act.ac_w if act and act.online else None,
                     "mode": act.mode.value if act and act.mode else None,
                     "protected": bool(act and act.protected), "off_grid": bool(act and act.off_grid),
                     "limits": list(act.limits) if act and act.limits else None,

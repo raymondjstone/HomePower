@@ -31,6 +31,12 @@ class FakeAnker:
 
     def put(self, addr, value):
         self.inp[addr], self.inp[addr + 1] = from_i32(value, self.order)
+        if addr == 10006:
+            self.ac_set = True                                # a test gave the AC side itself
+        elif addr in (10002, 10008) and not getattr(self, "ac_set", False):
+            # as a real Solarbank: its AC side (10006, + out) is its battery (10008, + discharging) and its solar (10002)
+            v = lambda a: to_i32(self.inp[a], self.inp[a + 1], self.order)
+            self.inp[10006], self.inp[10007] = from_i32(v(10008) + v(10002), self.order)
 
     async def handle(self, r, w):
         self.conns = getattr(self, "conns", set()) | {w}
@@ -1874,3 +1880,36 @@ def test_x1_limit_is_not_written_before_the_word_order_is_known():
     with pytest.raises(ValueError, match="does not have that setting"):
         anker_write_plan(True, "export_limit", 2500, regs, None, False)
     assert anker_write_plan(True, "watchdog", 600, regs, None, False) == [(10080, [600])]     # one register: no order needed
+
+
+def test_each_battery_says_what_it_puts_out_on_its_ac_side():
+    """The house's figure adds up what each battery puts out on its AC side (its own solar and its battery together), so weak
+    solar its inverter cannot start on is never counted as reaching the house."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10008, 300); dev.put(10002, 0)                    # a Solarbank discharging 300 W: its AC side follows (10006)
+            sb = AnkerModbusDriver(cfg(dev.port))
+            assert (await sb.read()).ac_w == 300.0
+            dev.put(10006, 240)                                       # what it says itself wins (its own losses, say)
+            assert (await sb.read()).ac_w == 240.0
+            await sb.close()
+        async with fake_anker() as dev:
+            dev.put(10008, -300); dev.put(10002, 500); dev.put(10006, 455)   # X1: 500 W through its inverter, 300 W into its battery
+            x1 = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            assert (await x1.read()).ac_w == 200.0, "an X1's AC side: its inverter's PV less its charging (not its 10006)"
+            dev.put(10002, 0); dev.put(10008, 0)                      # its strings read some solar, but the inverter gives nothing
+            a = await x1.read()
+            assert a.ac_w == 0.0, "clipped solar is not counted as going anywhere"
+            await x1.close()
+    asyncio.run(go())
+    d = eco(dict(ES5000))
+    assert asyncio.run(d.read()).ac_w == 790.0                        # a STREAM's onGridPwr
+    d = eco({k: v for k, v in ES5000.items() if k != "onGridPwr"})
+    assert asyncio.run(d.read()).ac_w is None                         # not said: worked out from its solar and battery
+
+
+def test_the_house_adds_each_batterys_ac_side_and_only_other_inverters_solar():
+    from core.models import Actual, battery_ac_w
+    assert battery_ac_w(Actual(online=True, power_w=-400.0, pv_w=0.0)) == 400.0                 # discharging 400 W
+    assert battery_ac_w(Actual(online=True, power_w=200.0, pv_w=500.0)) == 300.0                # 500 W solar, 200 W into its battery
+    assert battery_ac_w(Actual(online=True, power_w=0.0, pv_w=147.0, ac_w=0.0)) == 0.0          # clipped: the battery says 0
