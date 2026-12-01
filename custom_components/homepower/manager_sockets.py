@@ -39,8 +39,9 @@ class SocketsMixin:
                 s = socket_from_dict(raw)
             except ValidationError:
                 continue
-            if s["parent"] and s["parent"] not in self.devices:
-                s = {**s, "parent": ""}
+            parent = self.devices.get(s["parent"]) if s["parent"] else None
+            if s["parent"] and (parent is None or parent.get("backup_powers_house")):
+                s = {**s, "parent": ""}          # battery gone, or its backup sockets are the house's supply: a house socket
             out.append(s)
         return out
 

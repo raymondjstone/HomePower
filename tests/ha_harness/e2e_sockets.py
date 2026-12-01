@@ -273,6 +273,20 @@ async def main():
     coord.socket_readings["fridge"] = {**coord.socket_readings["fridge"], "stale": True}
     without = coord._house_load(acts, 5000.0, coord._solar_total(acts) or 0.0)
     assert round(without - with_port) == 120, (with_port, without)
+    coord.socket_readings["fridge"] = {**coord.socket_readings["fridge"], "stale": False}
+    # a battery whose backup sockets power the house (a house wired to run from them): the sockets on them are the house's
+    await mgr.save_device({**mgr.devices["sb"], "backup_powers_house": True})
+    assert mgr.devices["sb"]["backup_powers_house"] is True and mgr.sockets["fridge"]["parent"] == "sb", "the socket's own setting kept"
+    await coord.async_refresh()
+    f2 = coord.view()["socket_flow"]
+    by2 = {b["key"]: b for b in f2["branches"]}
+    assert "s:fridge" in by2 and "b:sb:s:fridge" not in by2 and by2["s:fridge"]["parent"] == "", by2
+    assert f2["measured_w"] == round(sum(b["w"] or 0 for b in f2["branches"]), 1), "counted in the house's sockets"
+    acts = coord.shown_actuals()
+    assert coord._backup_port_w(acts) == 0.0, "nothing taken off the house: its backup port is the house's supply"
+    await mgr.save_device({**mgr.devices["sb"], "backup_powers_house": False})
+    await coord.async_refresh()
+    assert "b:sb:s:fridge" in {b["key"] for b in coord.view()["socket_flow"]["branches"]}, "back under the battery"
     assert '"on_battery": true' in json.dumps(coord.debug_bundle()), "the debug file says one is on a battery (not which)"
     saved = mgr.devices.pop("sb")
     assert next(s for s in mgr.build_sockets() if s["socket_id"] == "fridge")["parent"] == "", "battery gone: from the house"

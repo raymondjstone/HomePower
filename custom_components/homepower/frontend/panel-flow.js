@@ -83,7 +83,8 @@ export default (U) => {
   // Past `most` branches (`mostUnder` under one battery) the rest share one circle ("3 more"), so the circles stay big enough
   // to read; which ones depends only on the order the sockets were added, so the chart does not jump about.
   _flowSocketKeys(most = 8, mostUnder = 3) {
-    const bats = new Set((this.data.devices || []).map((d) => d.device_id)), all = this.data.sockets || [];
+    // (a battery whose backup sockets power the house: the sockets on them are the house's, drawn from the house)
+    const bats = new Set((this.data.devices || []).filter((d) => !d.backup_powers_house).map((d) => d.device_id)), all = this.data.sockets || [];
     const seen = new Set(), lists = { "": [] };
     // each socket by its name, in the order they were added, those in the same location pulled together (at the place
     // the first of them has)

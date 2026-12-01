@@ -25,7 +25,7 @@ export default (U) => {
       if (r.share != null) chips.push(`<span class="chip">${Math.round(r.share * 100)}% of the house today</span>`);
       if (r.today_cost != null) chips.push(`<span class="chip" title="${r.cost_part != null && r.cost_part < 0.99 ? `${Math.round(r.cost_part * 100)}% of today's energy had a known price` : "At the price of each moment"}">Cost today <b>${r.today_cost < 0 ? "−" : ""}${cur}${Math.abs(r.today_cost).toFixed(2)}</b></span>`);
       if (s.group) chips.push(`<span class="chip"><ha-icon icon="mdi:folder-outline" style="--mdc-icon-size:14px"></ha-icon>${esc(s.group)}</span>`);
-      const from = s.parent && (this.data.devices || []).find((d) => d.device_id === s.parent);
+      const from = s.parent && (this.data.devices || []).find((d) => d.device_id === s.parent && !d.backup_powers_house);
       if (from) chips.push(`<span class="chip" title="Run from this battery's own backup sockets"><ha-icon icon="mdi:home-battery" style="--mdc-icon-size:14px"></ha-icon>From ${esc(from.name)}</span>`);
       if (s.feeds_battery) chips.push(`<span class="chip" title="Its power is the battery's charging: kept out of the house's use">Feeds a battery</span>`);
       if (s.invert) chips.push(`<span class="chip">Reversed</span>`);

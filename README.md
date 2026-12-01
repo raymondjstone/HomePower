@@ -501,6 +501,8 @@ sensors not used for anything else, smart plugs first, but never adds one by its
   from that battery into the house carries the battery's power less what its backup port gives the sockets on it (that
   power is drawn on their own lines, not counted into the house as well), and so does the house's figure when HomePower
   works it out from the grid, battery and solar flows. If that battery is removed, the socket is drawn from the house again.
+  If the house itself is wired to run from a battery's backup sockets, tick **Its backup (EPS) sockets power the house** on
+  that battery (Batteries > Edit): sockets on them are then the house's own use, drawn from the house and counted in it.
 
 Once there is a socket, the **Flow** chart shows a row of them above the house, each by its name, taking power from it (and those on a
 battery's backup sockets below that battery), and **Unallocated**: the house's use the sockets do not measure, the house's

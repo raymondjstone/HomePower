@@ -166,21 +166,23 @@ async def main():
     await coord.async_refresh()
     assert coord.shown_actual("x1").grid_metered is True and coord.grid_source.startswith("Garden X1"), coord.grid_source
 
-    # the house's use: from a battery that measures the house, never the largest load of any battery (the X1 here reports
-    # the other building's 5 kW)
+    # the house's use: with a grid reading, what flows into the house (the grid, every battery, solar) - never one battery's
+    # own "load" figure (the X1 here reports the other building's 5 kW; the Solarbank what it gives its own output, 600 W)
     await mgr.save_device({**mgr.devices["x1"], "grid_meter": "no"})              # as you would set it: the X1 is elsewhere
     await mgr.save_device({**mgr.devices["sb"], "grid_meter": "yes"})
     x1.put(10010, 5000)
     sb.put(10010, 600)
     await coord.async_refresh()
-    assert coord.view()["house_w"] == 600, coord.view()["house_w"]
-    assert coord._combined(coord.shown_actuals())["load_w"] == 600                 # the "batteries could run the house" figure too
-    # ...and with no load from it, worked out from the grid reading and the batteries (not the X1's 5 kW)
-    sb.put(10010, -1)
-    await coord.async_refresh()
     acts = coord.shown_actuals()
     expect = max(0.0, coord.last_grid - sum(a.power_w or 0.0 for a in acts.values() if a.online) + (coord._solar_total(acts) or 0.0))
-    assert coord.view()["house_w"] == round(expect) and coord.view()["house_w"] != 5000, (coord.view()["house_w"], expect)
+    assert coord.view()["house_w"] == round(expect) and coord.view()["house_w"] not in (600, 5000), (coord.view()["house_w"], expect)
+    assert coord._combined(acts)["load_w"] == round(expect)                         # the "batteries could run the house" figure too
+    # with no grid reading at all: what the battery that measures the house reports (not the X1's 5 kW)
+    assert coord._house_load(acts, None, 0.0) == 600.0
+    sb.put(10010, -1)                                                                # no load from it either: the largest any reports
+    await coord.async_refresh()
+    acts = coord.shown_actuals()
+    assert coord._house_load(acts, None, 0.0) == 5000.0
     print("house    :", coord.view()["house_w"], "W (the X1's other building at 5 kW is not the house)")
 
     # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed

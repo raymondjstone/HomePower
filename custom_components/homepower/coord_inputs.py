@@ -208,19 +208,22 @@ class InputsMixin:
 
     def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float) -> float | None:
         """Whole-house consumption, the best figure there is:
-        1. what a battery that measures the whole house reports (the one you said does first, as for the grid reading);
-        2. else worked out from the grid reading and the batteries' and solar flows;
-        3. else, with no grid reading at all, the largest load any battery reports (a plug-in battery's is only what it
-           gives its own socket, and an X1 on another building's supply reports that building: never preferred to 1 or 2)."""
-        for local in (True, False):
-            for _did, a in self._house_batteries(actuals, local):
-                if a.online and a.load_w is not None and a.load_w >= 0:
-                    return a.load_w
+        1. with a grid reading, what flows into the house: the grid, every battery (+ discharging) and solar, less what a
+           battery's backup port gives its own sockets. It is what the Flow chart's lines add up to, and it follows every
+           battery: a battery's own "load" figure is only what that battery sees (an X1 in another building sees that
+           building; a Solarbank or a STREAM reports what it gives its own output, often a fixed setting), so it must not
+           stand for the house while other batteries power it;
+        2. else, with no grid reading, what a battery that measures the whole house reports (the one you said does first);
+        3. else the largest load any battery reports."""
         if grid is not None:
             bat = sum(a.power_w or 0.0 for a in actuals.values() if a.online)   # + charging
             # a battery's power includes what its backup port supplies: the sockets on it are not the house's use
             port = self._backup_port_w(actuals) if hasattr(self, "_backup_port_w") else 0.0
             return max(0.0, grid - bat + pv_w - port)
+        for local in (True, False):
+            for _did, a in self._house_batteries(actuals, local):
+                if a.online and a.load_w is not None and a.load_w >= 0:
+                    return a.load_w
         reported = [a.load_w for a in actuals.values() if a.online and a.load_w is not None and a.load_w >= 0]
         return max(reported) if reported else None
 

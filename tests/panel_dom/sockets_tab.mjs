@@ -129,6 +129,11 @@ check(JSON.stringify(topNames) === JSON.stringify(["Lamp", "Unallocated"]), `a r
 check(el.shadowRoot.querySelector("#fn-sock-other .fv").textContent === "3.01 kW", "Unallocated: the house less every socket");
 const H2 = +/aspect-ratio:\s*\d+\s*\/\s*(\d+)/.exec(el.shadowRoot.querySelector(".flow").getAttribute("style"))[1];
 check(H2 > H, `the chart grows again for the row below the batteries (${H2} > ${H})`);
+// a battery whose backup sockets power the house: the sockets on them are drawn from the house, as house sockets
+el.data = { ...el.data, devices: el.data.devices.map((d) => d.device_id === bid ? { ...d, backup_powers_house: true } : d) };
+el._lastHtml = null; el._render();
+check(!el.shadowRoot.querySelector('[id^="fn-sock-b_"]') && !!el.shadowRoot.querySelector('[id^="fn-sock-s_3a_fridge"]'), "backup sockets that power the house: drawn from the house");
+el.data = { ...el.data, devices: el.data.devices.map((d) => d.device_id === bid ? { ...d, backup_powers_house: false } : d) };
 // many on one battery: past 3 they share one circle under it
 el.data = { ...el.data, sockets: Array.from({ length: 5 }, (_, i) => ({ socket_id: `k${i}`, name: `K${i}`, entity: `sensor.k${i}`, group: "", icon: "", feeds_battery: false, parent: bid })) };
 el.live = { ...el.live, socket_flow: { branches: Array.from({ length: 5 }, (_, i) => ({ key: `b:${bid}:s:k${i}`, w: 10 * (i + 1), parent: bid })), measured_w: 150, other_w: 0, over: false } };
