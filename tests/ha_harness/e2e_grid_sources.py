@@ -311,6 +311,25 @@ async def main():
     await coord._read_meters()
     await coord._check_meters_reversed(t5 + 6000)
     assert notes[-1][:2] == ("meterreversed:back", False), notes[-1]
+    # exporting for real, from something HomePower does not know of: another reading of the house's grid says so too
+    hass.states.async_set("sensor.backwards_grid", "-650", {"unit_of_measurement": "W"})
+    await coord._read_meters()
+    seen = len(notes)
+    coord.grid_found = {"meter.back": ("smart meter Back meter", -650.0), "glow": ("Glow display", -640.0)}
+    await coord._check_meters_reversed(t5 + 7000); await coord._check_meters_reversed(t5 + 9000)
+    assert not any(n[0] == "meterreversed:back" for n in notes[seen:]), "another reading agrees: the house is exporting"
+    # a battery HomePower cannot read could be the one discharging: nothing is called reversed meanwhile
+    import dataclasses
+    coord.grid_found = {}
+    st0 = next(iter(coord._snap.devices.values()))
+    real = st0.actual
+    for gone in (dataclasses.replace(real, online=False), dataclasses.replace(real, power_w=None), None):
+        st0.actual = gone
+        await coord._check_meters_reversed(t5 + 9100); await coord._check_meters_reversed(t5 + 11000)
+        assert not any(n[0] == "meterreversed:back" for n in notes[seen:]), ("a battery unread", gone)
+    st0.actual = real
+    await coord._check_meters_reversed(t5 + 11100); await coord._check_meters_reversed(t5 + 13000)
+    assert any(n[0] == "meterreversed:back" and n[1] for n in notes[seen:]), "every battery read again, nothing agrees: flagged"
     coord.set_meters([])
     await coord._check_meters_reversed(t5 + 6100)
     print("reversed : a meter that says the house exports at night with nothing making power is flagged")

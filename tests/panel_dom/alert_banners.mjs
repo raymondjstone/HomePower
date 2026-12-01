@@ -60,4 +60,16 @@ check(/snoozed until/.test(el.shadowRoot.textContent), "a snoozed one says until
 un.click(); await new Promise((r) => setTimeout(r, 50));
 const back = sent.filter((m) => m.type === "homepower/alert/suppress").pop();
 check(back.key === k && back.suppressed === false && el.shadowRoot.querySelectorAll('[data-act="alert-unsuppress"]').length === 1, "Unsuppress sends it back, and it leaves the list");
+// Copy: the alert in full (as in the notification) when there is one, else the words on its banner (not the buttons)
+let copied = null;
+Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (s) => { copied = s; } } }, configurable: true });
+const full = "Smart meter Main meter has said the house is exporting (now 650 W, over 200 W throughout the last 30 minutes) at night.";
+el.tab = "overview"; show(["meterreversed:m1", "meteroffline:m1"], []);
+el.live = { ...el.live, alert_text: { "meterreversed:m1": full } }; el._render();
+const cps = [...el.shadowRoot.querySelectorAll('[data-act="alert-copy"]')];
+check(cps.length === 2 && cps[0].dataset.key === "meterreversed:m1", "each banner has a Copy button");
+cps[0].click(); await new Promise((r) => setTimeout(r, 50));
+check(copied === full, "Copy puts the alert's full text on the clipboard");
+el.shadowRoot.querySelector('[data-act="alert-copy"][data-key="meteroffline:m1"]').click(); await new Promise((r) => setTimeout(r, 50));
+check(/^Smart meter Main meter has no reading/.test(copied) && !/Snooze|Suppress|Copy/.test(copied), `without one, the banner's words: ${copied}`);
 process.exit(failures ? 1 : 0);

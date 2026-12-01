@@ -436,6 +436,7 @@ class AlertsMixin:
                 and not self._grid_is_counter()):
             found["inuse"] = (using, self.last_grid)            # your own sensor (Glow only while it is up to date)
         self._sample_grid_sources(now_s, found)
+        self.grid_found = found                            # (the meter direction check, next, looks at these too)
         keys = sorted(found)
         apart = {(k1, k2) for i, k1 in enumerate(keys) for k2 in keys[i + 1:] if readings_disagree(found[k1][1], found[k2][1])}
 

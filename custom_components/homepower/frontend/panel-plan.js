@@ -15,7 +15,7 @@ export default (U) => {
       const before = out.length;
       this._alertBanner(a, out, nameOf, TEXT);
       const scope = a.startsWith("meter") ? " for this meter only" : a.startsWith("griddisagree") || a === "tariffdrift" ? "" : " for this battery only";
-      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <span style="white-space:nowrap"><button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="24" title="Silence it${scope} for a day: it comes back by itself">Snooze 1 day</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="168" title="Silence it${scope} for 7 days: it comes back by itself">Snooze 7 days</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="Stop this alert${scope} until you bring it back (Settings > Alerts lists it)">Suppress</button></span></div>`);
+      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <span style="white-space:nowrap"><button class="btn sm" data-act="alert-copy" data-key="${esc(a)}" title="Copy this alert's full text, to paste into a message or an issue">Copy</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="24" title="Silence it${scope} for a day: it comes back by itself">Snooze 1 day</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="168" title="Silence it${scope} for 7 days: it comes back by itself">Snooze 7 days</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="Stop this alert${scope} until you bring it back (Settings > Alerts lists it)">Suppress</button></span></div>`);
     }
     const sup = (this.live.suppressed || []).filter((x) => x.active).length;
     if (sup) out.push(`<div class="banner info">${sup} suppressed alert${sup > 1 ? "s are" : " is"} active (Settings > Alerts &amp; heads-ups).</div>`);
@@ -42,7 +42,7 @@ export default (U) => {
       }
       if (kind === "meterreversed") {      // a meter's grid clamp the wrong way round
         const m = (this.data.meters || []).find((x) => x.meter_id === id);
-        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} says the house exports at night with nothing making power: its grid clamp probably faces the other way. Edit it on the Meters tab and tick Reverse.</div>`);
+        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has said the house is exporting at night for half an hour, with no battery HomePower reads discharging and no solar. Either its grid clamp faces the other way (edit it on the Meters tab and tick Reverse), or something HomePower does not know of is making power: then snooze or suppress this alert.</div>`);
         return;
       }
       if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile

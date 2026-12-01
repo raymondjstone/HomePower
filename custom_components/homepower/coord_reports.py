@@ -77,6 +77,7 @@ class ReportsMixin:
         _tariff: Any
         adapters: list[DeviceAdapter]
         alerts: AlertTracker
+        _alert_msgs: dict[str, str]
         away: Any
         backup_active: Any
         daily: DailyStats
@@ -537,6 +538,7 @@ class ReportsMixin:
             "paused": self.paused, "backup": self.backup_active, "away": self.away,
             "alerts": sorted(self.alerts.active() - set(getattr(self.manager, "suppressed", {}))), "notes": self.last_result.notes,
             "suppressed": self._suppressed_view(),
+            "alert_text": {k: v for k in self.alerts.active() if (v := self._alert_msgs.get(k))},   # each alert in full (the Copy button)
             "price_now": self._price_now(rates, now),
             "meter_entity": self.grid_source, "rates_entity": self._rates_entity(),
             "hw_report_ask": self._hw_report_ask(now), "grid_mirror": sorted(getattr(self, "grid_mirror", ())),

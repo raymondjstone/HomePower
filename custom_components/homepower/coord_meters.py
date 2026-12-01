@@ -104,18 +104,28 @@ class CoordMetersMixin:
             return                                         # no meters, nothing raised: nothing to look at
         sun = self.hass.states.get("sun.sun")
         night = sun is not None and sun.state == "below_horizon"
-        acts = [st.actual for st in getattr(self, "_snap").devices.values() if st.actual is not None and st.actual.online] if getattr(self, "_snap", None) else []
+        snap = getattr(self, "_snap", None)
+        states = [st.actual for st in snap.devices.values()] if snap is not None else []
+        acts = [a for a in states if a is not None and a.online]
         out_w = sum(max(0.0, -(a.power_w or 0.0)) for a in acts)
         solar = sum(max(0.0, a.pv_w or 0.0) for a in acts) + float(getattr(self, "solar_ext_w", None) or 0.0)
-        quiet = cannot_export(night, out_w, solar)
+        # a battery that cannot be read (offline, or no power figure) may be discharging all the same: nothing can be ruled out
+        unseen = any(a is None or not a.online or a.power_w is None for a in states)
+        quiet = cannot_export(night, out_w, solar) and not unseen
+        found: dict[str, tuple[str, float]] = getattr(self, "grid_found", None) or {}
         for m, _src in list(getattr(self, "meters", [])):
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
-            backwards = bool(quiet and r is not None and r.online and r.grid_w is not None and r.grid_w < -REVERSED_MIN_W
+            # another reading of the house's grid that also says exporting: the house really is exporting (something HomePower
+            # does not know of is making power), and this meter reads it the right way round
+            agreed = any(w < -REVERSED_MIN_W / 2 for k, (_n, w) in found.items() if k != f"meter.{m['meter_id']}")
+            backwards = bool(quiet and not agreed and r is not None and r.online and r.grid_w is not None and r.grid_w < -REVERSED_MIN_W
                              and not (r.error or "").startswith("last reading kept"))
             key = f"meterreversed:{m['meter_id']}"
-            msg = (f"Smart meter {m['name']} says the house is exporting ({-(r.grid_w or 0):.0f} W) at night with no battery "
-                   "discharging and no solar, which cannot be: its grid clamp probably faces the other way. Edit it on the Meters tab "
-                   "and tick Reverse on its grid part." if backwards and r is not None else f"Smart meter {m['name']} reads the right way round.")
+            msg = (f"Smart meter {m['name']} has said the house is exporting (now {-(r.grid_w or 0):.0f} W, over {REVERSED_MIN_W:.0f} W "
+                   "throughout the last 30 minutes) at night, with no battery HomePower reads discharging and no solar. Either its grid "
+                   "clamp faces the other way (edit it on the Meters tab and tick Reverse on its grid part), or something HomePower does "
+                   "not know of is making power (a battery or inverter not added to HomePower): then snooze or suppress this alert."
+                   if backwards and r is not None else f"Smart meter {m['name']} no longer looks as if it reads the wrong way round.")
             ev = self.alerts.observe(key, backwards, now_s, 1800)
             if ev:
                 self._log("meters", ("ALERT: " if ev == "raised" else "resolved: ") + msg)

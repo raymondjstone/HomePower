@@ -426,6 +426,14 @@ ${esc(where)}</pre></div>`;
         }
         return;
       }
+      case "alert-copy": {      // the alert in full (as in the notification), else the words on its banner
+        const banner = t.closest(".banner"), shown = banner ? [...banner.childNodes].filter((n) => !(n.nodeType === 1 && n.tagName === "SPAN" && n.querySelector("button"))).map((n) => n.textContent).join("").trim() : "";
+        const txt = ((this.live && this.live.alert_text) || {})[t.dataset.key] || shown;
+        if (!txt) return;
+        try { await navigator.clipboard.writeText(txt); const was = t.textContent; t.textContent = "Copied"; setTimeout(() => { t.textContent = was; }, 1500); }
+        catch (e) { prompt("Copy this alert:", txt); }      // no clipboard (Home Assistant opened over plain http)
+        return;
+      }
       case "hw-share": case "hw-later": case "hw-never": {
         const kinds = (this.live && this.live.hw_report_ask) || [];
         if (act === "hw-share") {
