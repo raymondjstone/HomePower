@@ -83,6 +83,29 @@ def test_scan_survives_a_device_that_breaks_the_reader(monkeypatch):
     assert asyncio.run(discovery.probe_host("127.0.0.1", 1)) is None
 
 
+def test_scan_finds_a_battery_whose_quick_check_connection_fails_to_close(monkeypatch):
+    # the cheap TCP check before the Modbus probe: the device resets that connection as it is closed. Not a reason to skip
+    # the address, the battery is still probed and found.
+    class Writer:
+        closed = False
+
+        def close(self):
+            Writer.closed = True
+
+        async def wait_closed(self):
+            raise ConnectionResetError("reset by peer")
+
+    async def opened(host, port):
+        return object(), Writer()
+
+    async def probe(host, port, unit):
+        return {"host": host, "port": port, "model": "A17C5", "serial": "S1", "x1": False}
+    monkeypatch.setattr(asyncio, "open_connection", opened)
+    monkeypatch.setattr(discovery, "probe_host", probe)
+    found = asyncio.run(discovery.scan(["192.168.1.40"]))
+    assert found == [{"host": "192.168.1.40", "port": 502, "model": "A17C5", "serial": "S1", "x1": False}] and Writer.closed
+
+
 def test_port_scan_a_name_that_does_not_resolve(monkeypatch):
     async def nothing(*a, **k):
         return []

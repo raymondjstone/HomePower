@@ -147,6 +147,12 @@ async def main():
     driver.last_quota = {"bmsBattSoc": 55, "serialNumber": "SN123456", "wifiSsid": "secret-net", "token": "secret"}
     details = await mgr.device_details("a")
     assert details["raw"]["bmsBattSoc"] == 55 and "secret" not in json.dumps(details["raw"]), details["raw"]
+    # with no registers read (an EcoFlow battery has none), what it sent is listed by name instead
+    driver.read_registers = broken
+    details = await mgr.device_details("a")
+    assert details["registers"] and any(r.get("value") in (55, "55") or "55" in str(r) for r in details["registers"]), details["registers"]
+    assert "secret" not in json.dumps(details["registers"])
+    driver.read_registers = real_read
     del driver.last_quota
 
     # a battery that is not answering is not sent a burst of reads, and nothing is changed

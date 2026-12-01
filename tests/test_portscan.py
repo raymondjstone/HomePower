@@ -68,6 +68,37 @@ def test_a_silent_address_is_reported_as_no_answer(monkeypatch):
     assert out["results"][0]["state"] == "no answer"
 
 
+def test_an_unreachable_address_is_closed_not_an_error(monkeypatch):
+    # no route to the device (another subnet, Wi-Fi down): neither refused nor silent, still just "closed"
+    async def unreachable(*a, **k):
+        raise OSError(113, "No route to host")
+    monkeypatch.setattr(asyncio, "open_connection", unreachable)
+    out = run(scan("192.168.1.50", {502: "Modbus TCP"}, timeout=0.05))
+    assert out["results"] == [{"port": 502, "service": "Modbus TCP", "state": "closed", "banner": ""}]
+
+
+def test_an_open_port_whose_connection_fails_to_close_is_still_open(monkeypatch):
+    # the device drops the connection as it is closed: the port was open and its banner is kept
+    class Reader:
+        async def read(self, n):
+            return b"ready"
+
+    class Writer:
+        closed = False
+
+        def close(self):
+            Writer.closed = True
+
+        async def wait_closed(self):
+            raise ConnectionResetError("reset by peer")
+
+    async def opened(*a, **k):
+        return Reader(), Writer()
+    monkeypatch.setattr(asyncio, "open_connection", opened)
+    out = run(scan("192.168.1.50", {502: "Modbus TCP"}, timeout=0.05))
+    assert out["results"][0]["state"] == "open" and out["results"][0]["banner"] == "ready" and Writer.closed
+
+
 def test_a_banner_is_made_printable_and_short():
     from hp.drivers.portscan import _printable
     assert _printable(b"\x00\x01OK\xff\xfe  fine\r\n") == "OK fine"

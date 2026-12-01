@@ -146,6 +146,10 @@ async def main():
     ad = next(x for x in coord.adapters if x.config.device_id == "a")    # control off: the target says so, not what the plan would want
     was = ad.config.extra.get("control_enabled", True); ad.config.extra["control_enabled"] = False
     assert S.BatteryTarget(coord, entry, "a", "A").native_value == "monitor_only"
+    mgr.paused = True                                                    # paused: every battery's target says so, first
+    assert S.BatteryTarget(coord, entry, "a", "A").native_value == "paused"
+    mgr.paused = False
+    assert S.BatteryTarget(coord, entry, "not_read_yet", "N").native_value is None   # no reading of it yet: no target to show
     ad.config.extra["control_enabled"] = was
     # (renaming, and each battery's own device, are checked in e2e_devices.py)
     from custom_components.homepower.runtime import HomePowerData
