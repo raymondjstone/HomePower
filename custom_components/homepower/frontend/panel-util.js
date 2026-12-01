@@ -90,7 +90,7 @@ main{padding:16px;max-width:1200px;margin:0 auto}
 .fnode[data-act=hist]:hover{background:none}.fnode[data-act=hist]:hover .fcirc{box-shadow:0 0 0 3px var(--primary-color)}
 .flbl{position:absolute;transform:translate(-50%,-50%);font-size:clamp(11px,1.7cqi,14px);font-weight:600;padding:1px 8px;border-radius:10px;background:var(--card-background-color);border:2px solid transparent;white-space:nowrap;opacity:0;transition:opacity .3s}
 .flbl.on{opacity:1;box-shadow:0 1px 4px rgba(0,0,0,.15)}
-.fsum{margin-top:10px}.fsi{white-space:nowrap;margin-right:6px}
+.fsum{margin-top:10px}.fsum .legend>span{flex-wrap:wrap}.fsi{white-space:nowrap;margin-right:6px}
 .fbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--divider-color);margin-bottom:8px}.fbar i{display:block;height:100%;transition:width .6s}
 @media (prefers-reduced-motion:reduce){.fglow.on{animation-duration:4s}}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card-background-color);border:1px solid var(--warning-color,#b45309);border-left-width:5px;border-radius:12px;padding:12px 16px;margin-bottom:16px}

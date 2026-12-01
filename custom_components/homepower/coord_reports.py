@@ -54,6 +54,10 @@ class ReportsMixin:
         alert_label: Any
         _meters_for_report: Any
         meters_view: Any
+        sockets_view: Any
+        sockets: list[dict[str, Any]]
+        socket_readings: dict[str, dict[str, Any]]
+        socket_flow: Any
         _combined: Any
         _condition_ok: Any
         _cycling: Any
@@ -336,6 +340,10 @@ class ReportsMixin:
                 "plan_against_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
                 "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active()),
                 "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w,
+                "sockets": [{"socket": f"socket {n}", "reverse": bool(sk.get("invert")), "grouped": bool(sk.get("group")),
+                             "feeds_battery": bool(sk.get("feeds_battery")), "on_battery": bool(sk.get("parent")), **{k: v for k, v in (self.socket_readings.get(sk["socket_id"]) or {}).items()
+                                                                                 if k in ("w", "online", "stale", "age_s", "error")}}
+                            for n, sk in enumerate(getattr(self, "sockets", []), 1)],
                 # what a replay needs (tools/replay.py): the saved options (the settings above are only part of them), each
                 # battery's limits, and the last day of readings. Nothing naming an entity or a notify target goes in.
                 "options": {k: v for k, v in dict(getattr(getattr(self, "config_entry", None), "options", None) or {}).items()
@@ -527,12 +535,14 @@ class ReportsMixin:
         actuals = self.shown_actuals()
         day, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
         rates = self._rates()
+        house_w = self._house_now(actuals)
         return {
             "devices": out,
             "meters": self.meters_view(),
+            "sockets": self.sockets_view(now), "socket_flow": self.socket_flow(house_w),
             "solar_ext_w": None if self.solar_ext_w is None else round(self.solar_ext_w), "solar_ext_source": self.solar_ext_source,
             "events": [list(e) for e in list(self._snap.events)[-60:]],
-            "house_w": self._house_now(actuals),
+            "house_w": house_w,
             "grid_w": self.last_grid, "grid_source": self.grid_source, "grid_age_s": None if self.grid_age_s is None else round(self.grid_age_s),
             "now": now.isoformat(),
             "paused": self.paused, "backup": self.backup_active, "away": self.away,

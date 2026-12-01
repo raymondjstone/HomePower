@@ -45,6 +45,7 @@ from .coord_forecast import ForecastMixin
 from .coord_reports import ReportsMixin
 from .coord_inputs import InputsMixin
 from .coord_meters import CoordMetersMixin
+from .coord_sockets import CoordSocketsMixin
 from .coord_accounting import AccountingMixin
 
 if TYPE_CHECKING:
@@ -59,7 +60,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -72,6 +73,7 @@ class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, Price
         self.testing: set[str] = set()                              # batteries under a control test
         self.meter = EnergyMeter(manager.energy)
         self._meter = MeterReader()   # smart-meter sensors -> watts
+        self._init_sockets(getattr(manager, "socket_log_data", None))   # sockets: in-house power sensors (coord_sockets)
         self.meters: list[tuple[dict[str, Any], Any]] = []        # the smart meters (stored settings, reader): see set_meters
         self.meter_readings: dict[str, Any] = {}                    # each meter's last reading (core/meters.MeterReading)
         self._meter_good: dict[str, Any] = {}                       # each meter's last good reading and when (see _read_meters)
@@ -404,6 +406,10 @@ class HomePowerCoordinator(CoordMetersMixin, InputsMixin, AccountingMixin, Price
         adapters = list(self.adapters)   # a snapshot: the panel can add/remove batteries while we await I/O
         await self.glow_local.async_ensure(self.hass)     # a Glow display's MQTT feed, once there is a broker
         reads, _ = await asyncio.gather(asyncio.gather(*(self._read(a) for a in adapters)), self._read_meters())
+        try:
+            self._read_sockets()
+        except Exception:  # noqa: BLE001 - a socket is only shown: it must never stop control
+            _LOGGER.debug("could not read the sockets", exc_info=True)
         actuals = {a.config.device_id: act for a, act in zip(adapters, reads)}
         # A battery removed while we were reading is dropped; one added meanwhile waits for the next cycle.
         adapters = [a for a in adapters if a.config.device_id in self._snap.devices]

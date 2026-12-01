@@ -10,7 +10,7 @@ sidebar panel, and schedules and optimises how they charge and discharge.
 
 **Contents:** [Install](#install) · [Screenshots](#screenshots) · [Use cases](#use-cases) · [Supported batteries](#supported-batteries) · [Getting started](#getting-started) ·
 [How data is updated](#how-data-is-updated) · [How HomePower decides](#how-homepower-decides) · [Schedules](#schedules) · [Goals](#goals) ·
-[Tariff and prices](#tariff-and-prices) · [Grid reading](#grid-reading) · [Smart meters](#smart-meters) · [Solar](#solar) ·
+[Tariff and prices](#tariff-and-prices) · [Grid reading](#grid-reading) · [Smart meters](#smart-meters) · [Sockets](#sockets) · [Solar](#solar) ·
 [Limits and protection](#limits-and-protection) · [Taking and handing back control](#taking-and-handing-back-control) ·
 [Modes, scenes and overrides](#modes-scenes-and-overrides) ·
 [Several batteries](#several-batteries) · [Messages and alerts](#messages-and-alerts) · [The panel](#the-panel) ·
@@ -50,6 +50,12 @@ All batteries together, each battery, savings and the price now.
 
 ![The Overview tab: all batteries together, each battery, savings and the price now](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/overview.png)
 
+### Flow
+
+Live power between the grid, solar, the batteries and the house, and out of the house to its sockets.
+
+![The Flow tab: live power between the grid, solar, the batteries, the house and its sockets](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/flow.png)
+
 ### Plan
 
 Goals, prices with the planned charging, and what happens next.
@@ -67,6 +73,18 @@ Today at a glance, and each schedule.
 Add, edit and control each battery.
 
 ![The Batteries tab: add, edit and control each battery](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/batteries.png)
+
+### Meters
+
+Smart meters on the grid connection or on another inverter's solar, with their live readings.
+
+![The Meters tab: a smart meter's grid and solar readings](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/meters.png)
+
+### Sockets
+
+Smart plugs and sub-meters inside the house: power now, energy, share of the house and cost today, and the last week.
+
+![The Sockets tab: each socket's power now, energy, share and cost today, and the last week](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/sockets.png)
 
 ### Insights
 
@@ -356,6 +374,7 @@ Meters HomePower can read:
 | Meter | How HomePower reads it | Before you add it |
 |---|---|---|
 | **Anker SOLIX Smart Meter Gen 2** | Directly, over Modbus TCP on your network | In the Anker app open the Smart Meter > Settings and switch on **Modbus TCP**. Note the meter's IP address (your router's device list shows it; give it a fixed address there if you can). |
+| The meter wired to an **Anker SOLIX X1** | Through the X1 itself: the X1 keeps its own copy of the meter's readings, read over the Modbus connection HomePower already has to the X1 (no address, no second connection) | Add the X1 on the Batteries tab. Its meter is then listed under **Found**. |
 | **Shelly** energy meter (Pro 3EM, Pro EM, 3EM, EM...), for example the one an EcoFlow STREAM is paired with | Through Home Assistant's own Shelly integration | Add the Shelly in Settings > Devices & services (Home Assistant usually finds it by itself). |
 | A meter in **Anker's official integration**, or an **EcoFlow Smart Meter** in the EcoFlow-Cloud integration | Through that integration's sensors | Nothing: it is found by itself (below). |
 | **Any other meter or solar inverter** Home Assistant already shows | Its power (W / kW) or energy (kWh) sensors | Have the sensors in Home Assistant. |
@@ -392,6 +411,10 @@ Usual setups:
   sensor.
 - **EcoFlow STREAM with a Shelly:** the STREAM already passes on the Shelly's grid figure, but not its solar. Add the Shelly
   here so HomePower gets the solar from another inverter, and a grid reading that does not depend on EcoFlow's cloud.
+- **Anker X1:** add **Anker SOLIX X1's own meter** from **Found** (or pick the kind and then the X1). Its one part is the grid
+  connection. Its card shows what the X1 reads from the meter: each phase's power, the voltage, the power factor and the
+  meter's own import / export kWh counters, which HomePower's energy figures for it are counted from. If the X1 says its
+  meter is offline or at fault, the meter shows no reading and says so. One meter per X1.
 - **Anker's own integration already reads the meter:** add it from **Found** rather than as an Anker Smart Meter Gen 2.
   HomePower then uses that integration's sensors, so the meter, which may accept only one Modbus connection, is not asked
   for a second one.
@@ -457,6 +480,34 @@ then save):
   is Solar. A solar clamp counted as Grid makes the house look as if it imports less than it does.
 - For a bug report, the **Download debug file** button (Diagnostics tab) includes each meter's kind, parts and readings,
   without names, addresses or serial numbers.
+
+## Sockets
+
+A **socket** is a sensor Home Assistant already has that measures power used *inside* the house: a smart plug, a
+sub-meter on a circuit, an appliance monitor. Add them by hand on the **Sockets** tab (HomePower lists the power and energy
+sensors not used for anything else, smart plugs first, but never adds one by itself). HomePower only reads them.
+
+- **The sensor** can be power (W or kW) or an energy counter (Wh or kWh: its power is worked out as the counter moves).
+  Tick **Reverse** for one that reads negative while drawing power; the form shows what the sensor reads as you pick it.
+  A sensor already used for the grid reading, a smart meter or a battery cannot be a socket too, and a socket's sensor
+  cannot then be picked for any of those (it would be counted twice).
+- **Group or room** (optional): sockets in the same group are added together on the Flow chart.
+- **Feeds a battery**: for a plug that charges a battery HomePower already counts (a plug-in battery's charger). Its power
+  is that battery's charging, so it is kept out of the house's use.
+- **Powered from**: the house (the usual), or a battery, for a circuit run from that battery's own backup (EPS) sockets rather
+  than plugged in to the house. The Flow chart then draws it below that battery, the power going from the battery to it. It
+  still counts in the house's use: HomePower's house figure is what the grid, solar and the batteries give out, and a battery's
+  power includes what its backup sockets supply. If that battery is removed, the socket is drawn from the house again.
+
+Once there is a socket, the **Flow** chart shows a row of them above the house, each taking power from it (and those on a
+battery's backup sockets below that battery), and **Unallocated**: the house's use the sockets do not measure, the house's
+figure less every socket's (never below 0). Unallocated is there whenever any socket is. A socket with no reading, or drawing power with no update for an hour, is shown but
+not counted (one at 0 W may send nothing for hours: that stands); if the sockets add up to more than the house is using, the chart says so (two may measure the same thing).
+
+The Sockets tab shows each one's power now, its energy, share of the house's use and cost today (at the price of each
+moment), today by half hour and the last 7 days. HomePower adds up each socket's energy itself (kept 35 days by day, and
+for good as **HomePower &lt;socket&gt; energy**, a sensor for the Energy dashboard's individual devices). Sockets go in
+backups and the debug file (without their names or sensors).
 
 ## Solar
 
@@ -681,11 +732,12 @@ notifications. Both optionally go to a `notify.*` service as well.
 | Tab | What is there |
 |---|---|
 | Overview | Live state of every battery with its *Why*, the home battery card, grid power, today's solar forecast, scenes, quick overrides, tariff notice, setup check, and a live power chart of each battery and the grid (dashed: + importing, − exporting) with a time scale you can change (15 minutes to 24 hours), and a chart of each battery's charge level (%) over the last hour to 3 days. Click the Home battery figures or any tile from Battery flow to Price now for a popup chart of it over the last 6 hours to 7 days |
-| Flow | A live diagram of the house, the grid, solar and each battery, joined by lines whose dots move the way the power is flowing (faster for more), with the live figure on each line and a summary of where the house's power is coming from. Click the grid, solar or a battery for its history |
+| Flow | A live diagram of the house, the grid, solar and each battery, joined by lines whose dots move the way the power is flowing (faster for more), with the live figure on each line and a summary of where the house's power is coming from. With [sockets](#sockets), a row of them above the house (grouped by room), those on a battery's backup sockets below that battery, and **Unallocated**, the house's use they do not measure. Click the grid, solar or a battery for its history |
 | Plan | Goals, the price chart with planned charging, planned export, energy kept for dearer hours and grid events, the next 24 hours per battery (as a timeline and *In words*: each instruction with its time and why, and the room left for solar), schedule clashes |
 | Schedules | Add, edit, enable and delete schedules |
 | Batteries | Add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house |
 | Meters | Smart meters on the grid connection or on solar from another inverter: add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
+| Sockets | Sensors that measure power used inside the house (smart plugs, sub-meters): add, edit and remove them, each one's power now, energy, share of the house and cost today, and the last week. See [Sockets](#sockets) |
 | Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, EcoFlow over the cloud), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
 | Settings | Everything in the [settings reference](#settings-reference) |
 | Diagnostics | Setup check, **Which grid reading is right?** (every reading that should be your house's grid power, side by side over the last hour, against the Glow display when there is one, with what to change for one that is off), per-battery status and last command, Test control, the raw readings received, event log, copy debug info, hardware report, **Report an issue** (opens GitHub with your HomePower and Home Assistant versions and battery types filled in, for you to complete and send) |

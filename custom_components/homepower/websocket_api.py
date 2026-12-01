@@ -63,6 +63,7 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
         "settings": _settings(entry) if entry else {},
         "catalogue": catalogue(),
         "meters": list(mgr.meters.values()), "meter_catalogue": meter_catalogue(),
+        "sockets": list(mgr.sockets.values()),
         "paused": mgr.paused, "safe": mgr.safe, "backup": mgr.backup, "away": mgr.away, "scenes": list(mgr.scenes.values()),
         "entity_ids": mgr.entity_ids(),
         "live": mgr.coordinator.view() if mgr.coordinator else {"devices": {}, "events": []},
@@ -77,7 +78,8 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
                 ws_save_goal, ws_delete_goal, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
                 ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert,
-                ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters):
+                ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
+                ws_save_socket, ws_delete_socket, ws_socket_candidates):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -147,6 +149,34 @@ async def ws_save_device(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 @_guard
 async def ws_save_meter(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     return await _mgr(hass).save_meter(msg["meter"], new=msg["new"])
+
+
+@websocket_api.websocket_command(
+    {vol.Required("type"): "homepower/socket/save", vol.Required("socket"): dict, vol.Optional("new", default=False): bool}
+)
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_save_socket(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).save_socket(msg["socket"], new=msg["new"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/socket/delete", vol.Required("socket_id"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_delete_socket(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    await _mgr(hass).delete_socket(msg["socket_id"])
+    return {}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/socket/candidates"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_socket_candidates(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Power and energy sensors that could be a socket (not used for anything else), smart plugs' first."""
+    return {"sensors": _mgr(hass).socket_candidates()}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/meter/delete", vol.Required("meter_id"): str})
@@ -337,6 +367,9 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
         new = clean(msg["settings"])
     except SettingsError as err:
         raise ValidationError(str(err)) from err
+    if (mgr := running_manager(hass)) is not None:     # a newly picked grid sensor may not be one a socket measures
+        mgr.check_not_a_socket([new.get(k) for k in ("grid_import_entity", "grid_export_entity") if new.get(k) != entry.options.get(k)],
+                               "the grid reading")
     # The options update listener applies these in place (no reload).
     hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
     return new

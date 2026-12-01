@@ -526,6 +526,9 @@
       },
       "meter_solar_energy": {
         "name": "solar energy"
+      },
+      "socket_energy": {
+        "name": "{name} energy"
       }
     },
     "switch": {

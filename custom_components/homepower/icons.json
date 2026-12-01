@@ -45,6 +45,9 @@
       },
       "target": {
         "default": "mdi:home-battery"
+      },
+      "socket_energy": {
+        "default": "mdi:power-socket-uk"
       }
     },
     "switch": {

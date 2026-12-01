@@ -113,25 +113,45 @@ class CoordMetersMixin:
         unseen = any(a is None or not a.online or a.power_w is None for a in states)
         quiet = cannot_export(night, out_w, solar) and not unseen
         found: dict[str, tuple[str, float]] = getattr(self, "grid_found", None) or {}
+        cfgs: dict[str, str] = self.__dict__.setdefault("_reversed_cfg", {})     # each raised alert: the meter's settings then
         for m, _src in list(getattr(self, "meters", [])):
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
+            key = f"meterreversed:{m['meter_id']}"
+            now_cfg = repr(m.get("channels"))
+            if key in self.alerts.active() and cfgs.get(key, now_cfg) != now_cfg:
+                # its settings changed since (Reverse ticked, another sensor): judged afresh, from the next night
+                for k in self.alerts.forget(key):
+                    self._log("meters", f"resolved: smart meter {m['name']}'s settings changed: its direction is checked again")
+                    await self._notify(k, "", False)
+            readable = r is not None and r.online and r.grid_w is not None and not (r.error or "").startswith("last reading kept")
+            if not (quiet and readable):
+                # no verdict now (daytime, solar or a battery discharging or unread, or no reading of the meter): a raised alert
+                # stands as it is (sunrise does not turn the clamp round); one not raised yet starts its half hour again
+                if key not in self.alerts.active():
+                    self.alerts.observe(key, False, now_s)
+                continue
             # another reading of the house's grid that also says exporting: the house really is exporting (something HomePower
             # does not know of is making power), and this meter reads it the right way round
-            agreed = any(w < -REVERSED_MIN_W / 2 for k, (_n, w) in found.items() if k != f"meter.{m['meter_id']}")
-            backwards = bool(quiet and not agreed and r is not None and r.online and r.grid_w is not None and r.grid_w < -REVERSED_MIN_W
-                             and not (r.error or "").startswith("last reading kept"))
-            key = f"meterreversed:{m['meter_id']}"
+            # (not the X1 an X1's meter is read through: its grid figure is this same meter, not another reading)
+            same = {f"meter.{m['meter_id']}", f"bat.{(m.get('connection') or {}).get('battery')}"}
+            agreed = any(w < -REVERSED_MIN_W / 2 for k, (_n, w) in found.items() if k not in same)
+            backwards = bool(not agreed and r is not None and r.grid_w is not None and r.grid_w < -REVERSED_MIN_W)
             msg = (f"Smart meter {m['name']} has said the house is exporting (now {-(r.grid_w or 0):.0f} W, over {REVERSED_MIN_W:.0f} W "
                    "throughout the last 30 minutes) at night, with no battery HomePower reads discharging and no solar. Either its grid "
                    "clamp faces the other way (edit it on the Meters tab and tick Reverse on its grid part), or something HomePower does "
                    "not know of is making power (a battery or inverter not added to HomePower): then snooze or suppress this alert."
                    if backwards and r is not None else f"Smart meter {m['name']} no longer looks as if it reads the wrong way round.")
             ev = self.alerts.observe(key, backwards, now_s, 1800)
+            if ev == "raised":
+                cfgs[key] = now_cfg
+            elif ev:
+                cfgs.pop(key, None)
             if ev:
                 self._log("meters", ("ALERT: " if ev == "raised" else "resolved: ") + msg)
                 await self._notify(key, msg, ev == "raised")
         for key in self.alerts.keys():                     # a meter removed: its alert goes
             if key.startswith("meterreversed:") and key.split(":", 1)[1] not in {m["meter_id"] for m, _s in getattr(self, "meters", [])}:
+                cfgs.pop(key, None)
                 for k in self.alerts.forget(key):
                     await self._notify(k, "", False)
 
@@ -202,7 +222,7 @@ class CoordMetersMixin:
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
             ok = r is not None and r.online and not (r.error or "").startswith("last reading kept")
             gkey, skey = meter_energy_keys(m["meter_id"])
-            if (METER_KINDS.get(m.get("kind")) or {}).get("driver") == "anker_meter":
+            if (METER_KINDS.get(m.get("kind")) or {}).get("driver") in ("anker_meter", "x1_meter"):
                 self._count_meter_grid(m, r.info if ok and r is not None else None, gkey)
             else:
                 self.meter.add(gkey, wall, r.grid_w if ok and r is not None else None)

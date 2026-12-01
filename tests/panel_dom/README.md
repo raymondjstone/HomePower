@@ -28,6 +28,7 @@ an artifact).
                                             # every tab, real clicks, every tab again at phone width (no sideways
                                             # scrolling), and a screenshot of each tab in tests/panel_dom/shots/
     node tests/panel_dom/soc_chart.mjs      # charge level over time: the Overview and a battery's details sheet
+    node tests/panel_dom/sockets_tab.mjs    # the Sockets tab and form, and sockets on the Flow chart
     node tests/panel_dom/hw_report_prompt.mjs   # the hardware-report prompt: shown, Share downloads and opens the issue
 
     python tests/ha_harness/dump_demo_payload.py tests/panel_dom/demo.json

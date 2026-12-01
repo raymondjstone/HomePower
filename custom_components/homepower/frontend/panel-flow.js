@@ -8,8 +8,11 @@ export default (U) => {
   const IDLE = 20, DASH = 20;
   // Wide: grid, house and solar in a row with the batteries below. Narrow (a phone): grid and solar above the house, so the
   // circles stay big enough to read.
-  const WIDE = { W: 800, H: 410, R: 54, HOUSE: [400, 100], GRID: [105, 100], SOLAR: [695, 100], BAT_Y: 340, SPAN: 620, STEP: 220 };
-  const TALL = { W: 400, H: 560, R: 52, HOUSE: [200, 250], GRID: [78, 80], SOLAR: [322, 80], BAT_Y: 470, SPAN: 300, STEP: 120 };
+  // (UNDER: the room added below the batteries for sockets powered from a battery's backup sockets)
+  const WIDE = { W: 800, H: 410, R: 54, HOUSE: [400, 100], GRID: [105, 100], SOLAR: [695, 100], BAT_Y: 340, SPAN: 620, STEP: 220, SOCK_ROW: 140, SOCK_Y: 60, SOCK_R: 44, UNDER: 135 };
+  const TALL = { W: 400, H: 560, R: 52, HOUSE: [200, 250], GRID: [78, 80], SOLAR: [322, 80], BAT_Y: 470, SPAN: 300, STEP: 120, SOCK_ROW: 0, SOCK_Y: 52, SOCK_R: 40, UNDER: 120 };
+  // a phone with sockets: the sockets in a row at the top, grid and solar beside the house below them
+  const TALL_SOCK = { H: 575, HOUSE: [200, 265], GRID: [64, 265], SOLAR: [336, 265], BAT_Y: 485 };
   // a straight line between two circles, from edge to edge, with its label just beside the middle
   const edge = (a, b, ra, rb) => {
     const dx = b[0] - a[0], dy = b[1] - a[1], len = Math.hypot(dx, dy) || 1, ux = dx / len, uy = dy / len;
@@ -20,7 +23,15 @@ export default (U) => {
   // Where everything sits (viewBox units): the same numbers place the SVG lines and the HTML circles over them.
   _flowLayout() {
     const ds = this.data.devices || [], n = ds.length, solar = this._flowHasSolar();
-    const w = this.clientWidth || 0, G = w && w < 640 ? TALL : WIDE, { R, HOUSE, BAT_Y } = G, HR = R + 8;
+    const w = this.clientWidth || 0, G0 = w && w < 640 ? TALL : WIDE, SK = this._flowSocketKeys(G0 === TALL ? 4 : 8, G0 === TALL ? 2 : 3);
+    const socks = SK.top, kids = ds.flatMap((d) => SK.under[d.device_id] || []);
+    // with sockets, a row of them above the house (everything else moves down to make room), joined to the house's top
+    // (on a phone the grid and solar then sit beside the house, so the lines up to the sockets pass clear of them)
+    const OY = socks.length ? G0.SOCK_ROW : 0, down = (p) => [p[0], p[1] + OY];
+    const G1 = !socks.length ? G0 : G0 === TALL ? { ...TALL, ...TALL_SOCK }
+      : { ...G0, H: G0.H + OY, HOUSE: down(G0.HOUSE), GRID: down(G0.GRID), SOLAR: down(G0.SOLAR), BAT_Y: G0.BAT_Y + OY };
+    const G = kids.length ? { ...G1, H: G1.H + G0.UNDER } : G1;             // a row below the batteries for their own sockets
+    const { R, HOUSE, BAT_Y } = G, HR = R + 8;
     const span = Math.min(G.SPAN, G.STEP * (n - 1)), r = n > 4 ? Math.max(30, Math.min(R, (G.SPAN / n) * 0.45)) : R;
     const bats = ds.map((d, i) => ({ d, i, x: n === 1 ? HOUSE[0] : HOUSE[0] - span / 2 + (span * i) / (n - 1), y: BAT_Y, r }));
     const lines = [{ key: "grid", ...edge(G.GRID, HOUSE, R, HR) }];
@@ -32,7 +43,63 @@ export default (U) => {
       const mx = (b.x + 3 * c1[0] + 3 * c2[0] + ex) / 8, my = (sy + 3 * c1[1] + 3 * c2[1] + ey) / 8;
       lines.push({ key: "bat:" + b.d.device_id, d: `M${b.x},${sy} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${ex},${ey}`, mid: [mx, my] });
     }
-    return { bats, lines, solar, G };
+    // on a phone with sockets the grid and solar sit right beside the house: no room for a label between (their figures are
+    // in their circles)
+    if (G0 === TALL && socks.length) for (const l of lines) if (l.key === "grid" || l.key === "solar") l.nolabel = true;
+    const m = socks.length, rs = Math.max(24, Math.min(G.SOCK_R, ((G.W - 40) / m) * 0.4));
+    const sock = socks.map((k, i) => ({ ...k, x: 20 + ((G.W - 40) * (i + 0.5)) / m, y: G0.SOCK_Y, r: rs }));
+    for (const k of sock) {
+      const sx = HOUSE[0] + (m > 1 ? (((sock.indexOf(k)) - (m - 1) / 2) * Math.min(22, 70 / (m - 1))) : 0), sy = HOUSE[1] - HR + 4;
+      const ey = k.y + k.r, bend = (sy - ey) * 0.45, c1 = [sx, sy - bend], c2 = [k.x, ey + bend];
+      const mx = (sx + 3 * c1[0] + 3 * c2[0] + k.x) / 8, my = (sy + 3 * c1[1] + 3 * c2[1] + ey) / 8;
+      // a label on each line where there is room for one (the figure is in the socket's circle anyway)
+      lines.push({ key: "sock:" + k.key, d: `M${sx},${sy} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${k.x},${ey}`, mid: [mx, my], nolabel: G0 === TALL || m > 6 });
+    }
+    // sockets on a battery's backup sockets: a row below the batteries (in the batteries' order, so each sits under or near
+    // its own), each joined to the bottom of its battery, the power going from the battery to the socket
+    const q = kids.length, rk = Math.max(22, Math.min(G.SOCK_R - 4, ((G.W - 40) / q) * 0.4)), ky = BAT_Y + G0.UNDER;
+    // under its own battery where they fit (side by side, centred on it); else spread evenly across the width
+    const gap = 2 * rk + 14, near = kids.map((k) => {
+      const b = bats.find((x) => x.d.device_id === k.parent), mine = kids.filter((x) => x.parent === k.parent);
+      return b.x + (mine.indexOf(k) - (mine.length - 1) / 2) * gap;
+    });
+    const fits = near.every((x, i) => x - rk >= 10 && x + rk <= G.W - 10 && (i === 0 || x - near[i - 1] >= 2 * rk + 6));
+    const under = kids.map((k, i) => ({ ...k, x: fits ? near[i] : 20 + ((G.W - 40) * (i + 0.5)) / q, y: ky, r: rk }));
+    for (const k of under) {
+      const b = bats.find((x) => x.d.device_id === k.parent), mine = under.filter((x) => x.parent === k.parent), j = mine.indexOf(k);
+      const sx = b.x + (mine.length > 1 ? (j - (mine.length - 1) / 2) * Math.min(16, 40 / (mine.length - 1)) : 0), sy = b.y + b.r - 4;
+      const ey = k.y - k.r, bend = (ey - sy) * 0.45, c1 = [sx, sy + bend], c2 = [k.x, ey - bend];
+      const mx = (sx + 3 * c1[0] + 3 * c2[0] + k.x) / 8, my = (sy + 3 * c1[1] + 3 * c2[1] + ey) / 8;
+      lines.push({ key: "sock:" + k.key, d: `M${sx},${sy} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${k.x},${ey}`, mid: [mx, my], nolabel: G0 === TALL || q > 4 });
+    }
+    return { bats, lines, solar, G, sock: [...sock, ...under] };
+  },
+
+  // The Flow chart's branches, from the sockets' settings (so the page is drawn again only when they change): `top`, out of
+  // the house (each group, or a socket with no group, then "Unallocated": the house's use the sockets do not measure, there
+  // whenever any socket is), and `under`, by battery, the ones powered from that battery's backup sockets. A socket feeding
+  // a battery is not one: that is the battery's charging, not the house's use. The keys are the backend's (core/sockets.py
+  // branch_key); one powered from a battery no longer in HomePower is drawn from the house, as the backend counts it.
+  // Past `most` branches (`mostUnder` under one battery) the rest share one circle ("3 more"), so the circles stay big enough
+  // to read; which ones depends only on the order the sockets were added, so the chart does not jump about.
+  _flowSocketKeys(most = 8, mostUnder = 3) {
+    const bats = new Set((this.data.devices || []).map((d) => d.device_id)), all = this.data.sockets || [];
+    const seen = new Set(), lists = { "": [] };
+    for (const s of all) {
+      if (s.feeds_battery) continue;
+      const parent = s.parent && bats.has(s.parent) ? s.parent : "";
+      const own = s.group ? "g:" + s.group.toLowerCase() : "s:" + s.socket_id, key = parent ? `b:${parent}:${own}` : own;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      (lists[parent] = lists[parent] || []).push({ key, parent, name: s.group || s.name, icon: s.group ? "mdi:folder-home-outline" : s.icon || "mdi:power-socket-uk", members: [key] });
+    }
+    const fold = (list, n, key, parent) => list.length <= n ? list : [...list.slice(0, n - 1),
+      { key, parent, name: `${list.length - n + 1} more`, icon: "mdi:power-socket-uk", members: list.slice(n - 1).flatMap((k) => k.members) }];
+    const top = fold(lists[""], most, "more", "");
+    if (all.length) top.push({ key: "other", parent: "", name: "Unallocated", icon: "mdi:help-circle-outline", members: ["other"] });
+    const under = {};
+    for (const [p, list] of Object.entries(lists)) if (p) under[p] = fold(list, mostUnder, `b:${p}:more`, p);
+    return { top, under };
   },
 
   // Solar is shown once any battery has panels, or solar from another inverter is measured (a smart meter, an Anker battery's
@@ -52,21 +119,22 @@ export default (U) => {
         Add a battery to see how power flows around your home.<br><br><button class="btn pri" data-act="add-battery"><ha-icon icon="mdi:plus"></ha-icon>Add battery</button></div>`;
     }
     const L = this._flowLayout(), { W, H, R, HOUSE, GRID, SOLAR } = L.G;
+    this._flowLayoutNow = L;                       // which circles the sockets have (the figures are put in by _flowPatch)
     const pos = (x, y) => `left:${(x / W) * 100}%;top:${(y / H) * 100}%`;
     const size = (r) => `width:${((2 * r) / W) * 100}%`;
     const node = (id, x, y, r, icon, label, extra = "", attrs = "", css = "") => `<div class="fnode" id="fn-${id}" style="${pos(x, y)};${size(r)}${css}"${attrs}>
       <div class="fcirc"><ha-icon icon="${icon}"></ha-icon><b class="fv">–</b><span class="fs">${label}</span>${extra}</div></div>`;
     const paths = L.lines.map((l) => `<path class="ftrack" d="${l.d}"/><path class="fglow" data-k="${esc(l.key)}" d="${l.d}"/><path class="fdots" data-k="${esc(l.key)}" d="${l.d}" stroke-dasharray="0 ${DASH}"/>`).join("");
-    const labels = L.lines.map((l) => `<div class="flbl" data-k="${esc(l.key)}" style="${pos(l.mid[0], l.mid[1])}"></div>`).join("");
+    const labels = L.lines.filter((l) => !l.nolabel).map((l) => `<div class="flbl" data-k="${esc(l.key)}" style="${pos(l.mid[0], l.mid[1])}"></div>`).join("");
     const bats = L.bats.map((b) => node(`bat-${slugId(b.d.device_id)}`, b.x, b.y, b.r, "mdi:home-battery", esc(b.d.name),
       `<span class="fp">–</span><div class="fsoc"><i style="background:${this._color(b.i)}"></i></div>`, this._histAttr("flow"), `;--bc:${this._color(b.i)}`)).join("");
     return `<div class="card flowcard"><h2><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon>Power flow <span class="sub" style="font-weight:400;font-size:13px">live</span></h2>
-      <div class="flow" style="aspect-ratio:${W}/${H}" role="img" aria-label="Live power flow between the grid, ${L.solar ? "solar, " : ""}the batteries and the house">
+      <div class="flow" style="aspect-ratio:${W}/${H}" role="img" aria-label="Live power flow between the grid, ${L.solar ? "solar, " : ""}the batteries and the house${L.sock.length ? ", and out to the sockets" : ""}">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${paths}</svg>
         ${node("grid", GRID[0], GRID[1], R, "mdi:transmission-tower", "Grid", "", this._histAttr("grid"))}
         ${node("house", HOUSE[0], HOUSE[1], R + 8, "mdi:home", "House")}
         ${L.solar ? node("solar", SOLAR[0], SOLAR[1], R, "mdi:solar-power", "Solar", "", this._histAttr("solar")) : ""}
-        ${bats}${labels}
+        ${bats}${L.sock.map((k) => node(sockId(k.key), k.x, k.y, k.r, esc(k.icon), esc(k.name), "", "", ";--bc:var(--secondary-text-color, #6b7280)")).join("")}${labels}
       </div>
       <div class="fsum" id="fsum" aria-live="polite"></div></div>`;
   },
@@ -81,7 +149,17 @@ export default (U) => {
     if (this.live.solar_ext_w != null) pv = (pv || 0) + this.live.solar_ext_w;        // solar from another inverter, measured by a meter
     let house = this.live.house_w;
     if (house == null && grid != null) house = Math.max(0, grid - bats.reduce((a, b) => a + (b.w || 0), 0) + (pv || 0));
-    return { grid, pv, house, bats };
+    const sf = this.live.socket_flow, socks = {};
+    if (sf) {
+      const by = Object.fromEntries((sf.branches || []).map((b) => [b.key, b.w]));
+      by.other = sf.other_w;
+      // each circle drawn: its branch's figure, or the sum of those it stands for (none when none of them has a reading)
+      for (const k of (this._flowLayoutNow || {}).sock || []) {
+        const vals = k.members.map((m) => by[m]).filter((v) => v != null);
+        socks[k.key] = vals.length ? vals.reduce((a, b) => a + b, 0) : null;
+      }
+    }
+    return { grid, pv, house, bats, socks, over: !!(sf && sf.over), measured: sf ? sf.measured_w : null };
   },
 
   _flowPatch() {
@@ -106,6 +184,12 @@ export default (U) => {
       }
       // a battery discharging (-) sends power towards the house
       lines["bat:" + b.d.device_id] = { w: b.w == null ? null : -b.w, col: b.w > 0 ? U.INK.charge : U.INK.discharge };
+    }
+    // sockets: power going out of the house to each (+ from the house towards the socket)
+    for (const [key, w] of Object.entries(f.socks || {})) {
+      const n = set(sockId(key), w == null ? "–" : fmtW(w));
+      if (n) { n.classList.toggle("off", w == null); n.title = `${n.querySelector(".fs").textContent}: ${w == null ? "no reading" : fmtW(w)}${key === "other" ? " (the house's use the sockets do not measure: the house's figure less every socket's)" : ""}`; }
+      lines["sock:" + key] = { w, col: "var(--secondary-text-color, #6b7280)" };
     }
     const reduce = this._flowReduced();
     this._flowSpeed = {};
@@ -143,7 +227,9 @@ export default (U) => {
     const sw = (c) => `<i class="sw" style="background:${c}"></i>`;
     const from = parts.length ? `Power in: ${parts.map(([v, n, c]) => `<span class="fsi">${sw(c)}${n} <b>${fmtW(v)}</b> (${Math.round((v / tot) * 100)}%)</span>`).join(" ")}` : "Nothing flowing in right now";
     const to = [chg >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}charging batteries <b>${fmtW(chg)}</b></span>` : "", exp >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}exporting <b>${fmtW(exp)}</b></span>` : ""].filter(Boolean);
-    el.innerHTML = `${bar}<div class="legend"><span>${from}</span>${f.house != null ? `<span class="fsi">House using <b>${fmtW(f.house)}</b></span>` : ""}${to.length ? `<span>Going to: ${to.join(" ")}</span>` : ""}</div>`;
+    const sk = f.measured != null ? `<span class="fsi">Sockets <b>${fmtW(f.measured)}</b></span>${f.socks && f.socks.other != null ? `<span class="fsi">Unallocated <b>${fmtW(f.socks.other)}</b></span>` : ""}` : "";
+    el.innerHTML = `${bar}<div class="legend"><span>${from}</span>${f.house != null ? `<span class="fsi">House using <b>${fmtW(f.house)}</b></span>` : ""}${sk}${to.length ? `<span>Going to: ${to.join(" ")}</span>` : ""}</div>`
+      + (f.over ? `<p class="hint" style="font-size:12px;color:#b45309;margin:6px 0 0">The sockets add up to more than the house is using: two may measure the same thing, or one feeds a battery (Sockets tab).</p>` : "");
   },
 
   _flowReduced() {
@@ -174,4 +260,7 @@ export default (U) => {
 };
 
 // A device id as an element id part (ids may hold characters an id selector would choke on).
+// A socket branch's circle: every character but letters, digits and "-" written as _<hex>_, so no two branches ("g:a:b" and
+// "g:a_3ab", say) ever share one.
+function sockId(k) { return "sock-" + [...String(k)].map((c) => /[A-Za-z0-9-]/.test(c) ? c : "_" + c.codePointAt(0).toString(16) + "_").join(""); }
 function slugId(s) { return String(s).replace(/[^A-Za-z0-9_-]/g, (c) => "_" + c.charCodeAt(0).toString(16)); }

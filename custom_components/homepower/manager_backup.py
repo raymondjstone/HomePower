@@ -11,6 +11,7 @@ import logging
 
 from .core.insights import SceneError, clean_scene
 from .core.meters import meter_from_dict
+from .core.sockets import clash, socket_from_dict
 from .core.serde import (
     ValidationError,
     device_from_dict,
@@ -36,6 +37,8 @@ class BackupMixin:
         goals: dict[str, dict[str, Any]]
         scenes: dict[str, dict[str, Any]]
         meters: dict[str, dict[str, Any]]
+        sockets: dict[str, dict[str, Any]]
+        used_sensors: Any
         _apply: Any
         _check_new_device: Any
         _hand_back: Any
@@ -84,6 +87,7 @@ class BackupMixin:
                         d["connection"][k] = ""
             devices.append(d)
         return {"homepower_export": 1, "includes_secrets": include_secrets, "devices": devices, "meters": list(self.meters.values()),
+                "sockets": list(getattr(self, "sockets", {}).values()),
                 "schedules": list(self.schedules.values()), "goals": list(self.goals.values()),
                 "scenes": list(self.scenes.values()), "settings": settings,
                 "suppressed": {k: dict(v) for k, v in getattr(self, "suppressed", {}).items()}}
@@ -93,13 +97,13 @@ class BackupMixin:
         unexpected goes wrong the stored batteries, schedules, goals and scenes are put back as they were."""
         if not isinstance(data, dict) or data.get("homepower_export") != 1:
             raise ValidationError("this is not a HomePower export file")
-        before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes), dict(self.meters))
+        before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes), dict(self.meters), dict(self.sockets))
         suppressed_before = dict(self.suppressed)
         options_before = dict(entry.options) if entry is not None else None
         try:
             return await self._import_rows(data, entry)
         except Exception as err:  # noqa: BLE001 - nothing may stay half restored
-            self.devices, self.schedules, self.goals, self.scenes, self.meters = before
+            self.devices, self.schedules, self.goals, self.scenes, self.meters, self.sockets = before
             self.suppressed = suppressed_before
             if entry is not None and dict(entry.options) != options_before:
                 self.hass.config_entries.async_update_entry(entry, options=cast("dict[str, Any]", options_before))   # the settings too
@@ -113,7 +117,7 @@ class BackupMixin:
         return next((str(raw[k]) for k in keys if isinstance(raw, dict) and raw.get(k)), "?")
 
     async def _import_rows(self, data: dict[str, Any], entry: ConfigEntry[Any] | None) -> dict[str, Any]:
-        added, skipped = {"devices": 0, "meters": 0, "schedules": 0, "goals": 0, "scenes": 0}, []
+        added, skipped = {"devices": 0, "meters": 0, "sockets": 0, "schedules": 0, "goals": 0, "scenes": 0}, []
         for raw in data.get("devices") or []:
             try:
                 if not isinstance(raw, dict):
@@ -132,10 +136,21 @@ class BackupMixin:
         for raw in data.get("meters") or []:
             try:
                 m = meter_from_dict(raw)
+                if check := getattr(self, "_check_x1_meter", None):
+                    check(m)                               # an X1's meter: only an X1 that is here, one meter per X1
                 self.meters[m["meter_id"]] = m
                 added["meters"] += 1
             except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
                 skipped.append(f"smart meter {self._row_name(raw, 'name', 'meter_id')}: {err}")
+        for raw in data.get("sockets") or []:
+            try:
+                sk = socket_from_dict(raw)
+                if why := clash(sk, self.used_sensors(but=sk["socket_id"])):
+                    raise ValidationError(why)
+                self.sockets[sk["socket_id"]] = sk
+                added["sockets"] += 1
+            except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
+                skipped.append(f"socket {self._row_name(raw, 'name', 'socket_id')}: {err}")
         tables: tuple[tuple[str, dict[str, dict[str, Any]], Callable[[Any], Any], Callable[[Any], dict[str, Any]]], ...] = (
             ("schedules", self.schedules, schedule_from_dict, schedule_to_dict), ("goals", self.goals, goal_from_dict, goal_to_dict))
         for kind, coll, parse, dump in tables:
@@ -162,7 +177,13 @@ class BackupMixin:
             from .core.settings import SettingsError, clean
 
             try:
-                self.hass.config_entries.async_update_entry(entry, options={**entry.options, **clean(data["settings"])})
+                new = clean(data["settings"])
+                socks = {s["entity"]: s["name"] for s in self.sockets.values()}
+                for k in ("grid_import_entity", "grid_export_entity"):
+                    if new.get(k) and new.get(k) != entry.options.get(k) and new[k] in socks:   # it would be counted twice
+                        ent = new.pop(k)
+                        skipped.append(f"settings: the grid reading {ent} is already used by socket {socks[ent]}")
+                self.hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
                 added["settings"] = len(data["settings"])
             except SettingsError as err:
                 skipped.append(f"settings: {err}")

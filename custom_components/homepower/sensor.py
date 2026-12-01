@@ -8,7 +8,7 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL, PERCENTAGE, EntityCategory, UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
@@ -111,7 +111,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         except Exception:  # noqa: BLE001 - only a name
             _LOGGER.debug("could not rename the device of meter %s", mid, exc_info=True)
 
+    known_sockets: dict[str, SocketEnergy] = {}
+
+    def _sync_sockets() -> None:
+        """Each socket's energy (HomePower's own total of what it drew), on HomePower's device, for the Energy dashboard's
+        individual devices. A renamed socket's sensor is renamed; a removed one's goes (manager_sockets)."""
+        now = {s["socket_id"]: s for s in coord.sockets}
+        for sid in [k for k in known_sockets if k not in now]:
+            known_sockets.pop(sid)
+        ents: list[SensorEntity] = []
+        reg = er.async_get(hass)
+        for sid, sk in now.items():
+            had = known_sockets.get(sid)
+            if had is not None and had.entity_id and reg.async_get(had.entity_id) is None:
+                had = None          # removed and added again before this ran (manager_sockets dropped its sensor): a new one
+            if had is None:
+                known_sockets[sid] = SocketEnergy(coord, entry, sk)
+                ents.append(known_sockets[sid])
+            elif had.translation_placeholders.get("name") != sk["name"] or (had.icon or "") != (sk.get("icon") or ""):
+                had.follow(sk)
+        if ents:
+            add(ents)
+
     def _sync() -> None:
+        try:
+            _sync_sockets()
+        except Exception:  # noqa: BLE001 - the sockets' sensors must never stop the batteries' being added
+            _LOGGER.debug("could not add the sockets' sensors", exc_info=True)
         try:
             _sync_meters()
         except Exception:  # noqa: BLE001 - the meters' sensors must never stop the batteries' being added
@@ -469,6 +495,52 @@ class MeterEnergy(_MeterBase):
         if self._kind == "solar_in":
             return round(self.coordinator.meter.get(f"{skey}_in"), 3)
         return round(self.coordinator.meter.get(f"{gkey}_{'in' if self._kind == 'grid_in' else 'out'}"), 3)
+
+
+class SocketEnergy(_Base):
+    """A socket's energy: what it has drawn, added up by HomePower from its sensor (core/sockets.py). Kept while the socket's
+    sensor has no reading: it is a lifetime total."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+    _attr_translation_key = "socket_energy"
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, sock: dict[str, Any]) -> None:
+        super().__init__(coord, entry)
+        self._sid = sock["socket_id"]
+        self._attr_translation_placeholders = {"name": sock["name"]}
+        self._attr_unique_id = f"{entry.entry_id}_socket_{self._sid}_energy"
+        if sock.get("icon"):
+            self._attr_icon = sock["icon"]
+
+    def follow(self, sock: dict[str, Any]) -> None:
+        """The socket's new name or icon (changed on the Sockets tab)."""
+        self._attr_translation_placeholders = {"name": sock["name"]}
+        self.__dict__.pop("name", None)          # Home Assistant keeps the name it worked out: it is worked out again
+        self._attr_icon = sock.get("icon") or None    # none: the usual socket icon (icons.json)
+        if self.hass is not None and self.entity_id:
+            self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return super().available and any(s["socket_id"] == self._sid for s in self.coordinator.sockets)
+
+    @property
+    def native_value(self) -> float:
+        from .coord_sockets import socket_energy_key
+
+        return round(self.coordinator.meter.get(socket_energy_key(self._sid) + "_in"), 3)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        from homeassistant.util import dt as dt_util
+
+        d = self.coordinator.socket_log.day(dt_util.now().strftime("%Y-%m-%d"), self._sid)
+        r = self.coordinator.socket_readings.get(self._sid) or {}
+        return {"power_w": r.get("w"), "today_kwh": round(sum(d["kwh"]), 3) if d else 0.0,
+                "today_cost": round(d["cost"], 2) if d and d["priced"] > 0 else None}
 
 
 class EnergyTotal(_Base):

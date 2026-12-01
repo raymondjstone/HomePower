@@ -260,3 +260,38 @@ def test_an_unreadable_target_is_handed_back_without_rewriting_it():
     assert f.regs[0x1610] == 2 and 0x1612 not in [w[0] for w in f.writes]
     d2 = EcoFlowModbusDriver(d.config, client=f, orig={"prev": [2, None]})        # remembered across a restart
     assert d2._prev == (2, None)
+
+
+def test_a_dropped_connection_while_taking_control_is_not_called_a_refusal():
+    # the keep-alive write fails because the link went, not because the device said no: the error is passed on as it is
+    # (the read-only-access advice is only for a real Modbus refusal), and nothing else is written
+    d, f = driver()
+    real = f.write_register
+
+    async def drop(addr, value):
+        if addr - OFF == 0x25F:
+            raise ModbusError("unreachable")
+        return await real(addr, value)
+    f.write_register = drop
+    with pytest.raises(ModbusError) as err:
+        run(d.apply(Desired(Mode.CHARGE, 1000)))
+    assert "refused control" not in str(err.value) and err.value.code is None
+    assert not [w for w in f.writes if w[0] in (0x1610, 0x1611)], "no target or control point written"
+
+
+def test_taking_over_from_another_point_stops_if_its_target_cannot_be_read_for_the_link():
+    # another tool has control point 2; its target cannot be read in the block (a register missing) and the single read
+    # then fails because the link went: control is not taken (its target would be lost), the error is passed on
+    d, f = driver()
+    f.regs[0x1610] = 2
+    del f.regs[0x1614]                                     # the 5-register block read is refused (exception 2)
+    real = f.read_holding
+
+    async def drop(addr, count):
+        if addr - OFF == 0x1612 and count == 1:
+            raise ModbusError("unreachable")
+        return await real(addr, count)
+    f.read_holding = drop
+    with pytest.raises(ModbusError, match="unreachable"):
+        run(d.apply(Desired(Mode.CHARGE, 1000)))
+    assert f.regs[0x1610] == 2 and d._prev is None, "the other tool's point is left as it was"

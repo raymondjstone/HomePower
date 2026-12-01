@@ -303,3 +303,71 @@ def test_when_to_ask_for_a_hardware_report():
     assert hw_report_due([b("x", ok=False)], set(), False, now) == []
     assert hw_report_due([b("x", at="nonsense")], set(), False, now) == []
     assert hw_report_due([b("x")], {"x"}, False, now) == [] and hw_report_due([b("x")], set(), True, now) == []
+
+
+# ---- the X1's own meter, read through the X1
+def x1m(**kw):
+    return {"meter_id": "x1m", "name": "X1 meter", "kind": "anker_x1_meter", "connection": {"battery": "x1"}, **kw}
+
+
+def test_an_x1_meter_is_checked_and_its_one_part_is_the_grid():
+    m = meter_from_dict(x1m())
+    assert m["connection"] == {"battery": "x1"} and [(c["key"], c["role"]) for c in m["channels"]] == [("ct1", "grid")]
+    assert meter_from_dict(x1m(channels=[{"key": "ct1", "role": "grid", "invert": True}]))["channels"][0]["invert"] is True
+    with pytest.raises(ValidationError, match="pick the X1"):
+        meter_from_dict(x1m(connection={}))
+    with pytest.raises(ValidationError, match="not a channel"):
+        meter_from_dict(x1m(channels=[{"key": "ct2", "role": "solar"}]))
+
+
+def test_the_x1s_copy_of_its_meter_counts_in_hundredths_and_says_volts_either_way():
+    from core.meters import decode_x1_meter
+    regs = {a: v for a, v in _meter_regs(ct1=-640).items() if a < 10665}     # the X1 has no second clamp set, firmware or serial
+    regs[10656], regs[10657] = from_i32(123456, "big")                         # 1234.56 kWh bought (0.01 kWh steps)
+    regs[10664], regs[10665] = from_i32(789, "big")
+    raw, info = decode_x1_meter(regs)
+    assert raw == {"ct1": -640.0} and info["ct1_import_kwh"] == 1234.56 and info["ct1_export_kwh"] == 7.89
+    assert info["voltage"][0] == 239.8 and "ct2_import_kwh" not in info and "serial" not in info
+    regs[10632] = 241                                                           # whole volts (firmware 1.0.19.16)
+    assert decode_x1_meter(regs)[1]["voltage"][0] == 241.0
+
+
+def test_an_x1_meter_is_read_over_the_x1s_own_connection():
+    from hp.meter_sources import X1MeterSource
+
+    async def go():
+        async with fake_anker() as dev:
+            regs = {a: v for a, v in _meter_regs(ct1=1250).items() if a < 10665}
+            for a, v in regs.items():
+                dev.inp[a] = v
+            drv = AnkerModbusDriver(battery_cfg(dev.port, house_meter=True))
+            m = meter_from_dict(x1m())
+            src = X1MeterSource(m, lambda did: drv if did == "x1" else None)
+            r = await src.read()
+            assert (r.online, r.grid_w) == (True, 1250.0) and r.info["phases"] == "single phase", r
+            dev.inp[10631] = 1                                                   # the X1 says its meter is offline
+            r = await src.read()
+            assert not r.online and "meter is offline" in r.error
+            dev.inp[10631] = 3
+            assert "at fault" in (await src.read()).error
+            dev.inp[10631] = 2                                                   # not in Anker's list: not a reading either
+            r2 = await src.read()
+            assert not r2.online and "in state 2" in r2.error
+            dev.inp[10631] = 0                                                   # normal again: read again
+            assert (await src.read()).online
+            assert "not in HomePower" in (await X1MeterSource(m, lambda did: None).read()).error
+            await drv.close()
+        r = await src.read()                                                     # the X1 gone from the network
+        assert not r.online and "did not answer" in r.error
+        again = await src.read()                                                 # not asked again at once: no timeouts every cycle
+        assert not again.online and "trying again in" in again.error
+        assert "trying again" not in (await src.read(force=True)).error          # the Test button asks now
+        await src.close()
+    asyncio.run(go())
+
+
+def test_an_x1_meter_already_read_is_not_offered_again():
+    from core.meters import not_added
+    found = [{"kind": "anker_x1_meter", "name": "X1 meter", "connection": {"battery": "x1"}, "channels": []},
+             {"kind": "anker_x1_meter", "name": "Shed X1 meter", "connection": {"battery": "shed"}, "channels": []}]
+    assert [f["name"] for f in not_added(found, [meter_from_dict(x1m())])] == ["Shed X1 meter"]

@@ -49,6 +49,22 @@ async def main():
     print("saved    :", left, "| other flags kept:", "unrelated_flag" in m1.event_state, "| devices kept:", list(m1.devices))
     assert left == [] and "unrelated_flag" in m1.event_state and list(m1.devices) == ["x1"]
 
+    # The X1 answers but its limits could not be written (e.g. its word order was not learned): kept as HomePower's too.
+    from custom_components.homepower.drivers.anker import AnkerModbusDriver
+    real_set = AnkerModbusDriver.set_grid_limits
+
+    async def no_write(self, *a, **k):
+        return []
+    AnkerModbusDriver.set_grid_limits = no_write
+    m1.event_state.update({"x1lim:x1:export:3000": True, "x1orig:x1:export:2:6000": True})
+    await m1._save()
+    await HP._release_x1_limits_on_remove(hass)
+    AnkerModbusDriver.set_grid_limits = real_set
+    mw = HomePowerManager(hass); await mw.async_load()
+    print("unwritten:", sorted(k for k in mw.event_state if k.startswith(("x1lim:", "x1orig:"))))
+    assert {"x1lim:x1:export:3000", "x1orig:x1:export:2:6000"} <= set(mw.event_state), "not written: still known to be HomePower's"
+    m1 = mw
+
     # The X1 cannot be reached at removal: nothing is lost from the saved state, so it is still known to be HomePower's.
     m1.event_state.update({"x1lim:x1:export:3000": True, "x1orig:x1:export:2:6000": True})
     dev.hold[10076] = 3000

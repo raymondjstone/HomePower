@@ -164,6 +164,13 @@ async def main():
     coord.plan_log.view = real_view
     print("hw ask   : asked once per type after Test control and a few days of control; never is kept")
 
+    # --- late evening with no cheap-rate window: charging "ends" now, after today's sunset, so the room is left for tomorrow's sun
+    late = dt_util.now().replace(hour=23, minute=30)
+    coord._solar_ceilings(late, {a.config.device_id: coord._snap.devices[a.config.device_id].actual for a in coord.adapters}, None)
+    tomorrow = (late.date() + dtm.timedelta(days=1)).isoformat()
+    assert coord.solar_room["day"] == tomorrow and coord.solar_room["charge_ends"] == "23:30", coord.solar_room
+    print("evening  : after sunset with no cheap window the room is for tomorrow's sun")
+
     # --- switched off: nothing capped
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": 14.0, "solar_room": False, "forecast_entity": "sensor.fc_tomorrow",
                           "offpeak_start": hhmm(now - dtm.timedelta(hours=1)), "offpeak_end": hhmm(now + dtm.timedelta(hours=1))})

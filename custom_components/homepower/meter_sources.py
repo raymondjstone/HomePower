@@ -8,7 +8,7 @@ import logging
 import time
 
 from .core.meter import MeterReader
-from .core.meters import ANKER_METER_BLOCKS, KINDS, MeterReading, combine, decode_anker_meter, shelly_channels
+from .core.meters import ANKER_METER_BLOCKS, KINDS, X1_METER_BLOCKS, MeterReading, combine, decode_anker_meter, decode_x1_meter, shelly_channels
 from .drivers.modbus import ModbusError, ModbusTcpClient, describe_failure
 
 if TYPE_CHECKING:
@@ -54,6 +54,48 @@ class AnkerMeterSource:
 
     async def close(self) -> None:
         await self.client.close()
+
+
+class X1MeterSource:
+    """The meter wired to an Anker X1, read through the X1: the X1's own copy of the meter's registers, over the Modbus
+    connection HomePower already has to the X1 (`driver` finds the X1's driver now; its client queues each request, so this
+    and the X1's own reads never cross). Nothing to close: the connection is the X1's."""
+
+    def __init__(self, cfg: dict[str, Any], driver: Any) -> None:
+        self.cfg = cfg
+        self._driver = driver
+        self._retry_at = 0.0                 # as for a Gen 2 meter: an X1 that stopped answering is not asked again for a while,
+        self._wait = 0.0                     # so it does not add its timeouts to every control cycle (the cycle waits for it)
+        self._last_error = ""
+
+    async def read(self, force: bool = False) -> MeterReading:
+        drv = self._driver(self.cfg["connection"]["battery"])
+        client = getattr(drv, "client", None)
+        if client is None:
+            return MeterReading(online=False, error="its X1 is not in HomePower")
+        now = time.monotonic()
+        if not force and now < self._retry_at:
+            return MeterReading(online=False, error=f"{self._last_error}; trying again in {round(self._retry_at - now)} s")
+        regs: dict[int, int] = {}
+        try:
+            for addr, n in X1_METER_BLOCKS:
+                vals = await asyncio.wait_for(client.read_input(addr, n), READ_TIMEOUT_S)
+                regs.update(zip(range(addr, addr + n), vals))
+        except (ModbusError, asyncio.TimeoutError, OSError) as err:
+            self._last_error = "its X1 did not answer: " + describe_failure(err)
+            self._wait = min(RETRY_MAX_S, max(RETRY_FIRST_S, self._wait * 2))
+            self._retry_at = time.monotonic() + self._wait
+            return MeterReading(online=False, error=self._last_error)
+        self._wait, self._retry_at = 0.0, 0.0
+        status = regs.get(10631)
+        if status not in (None, 0):          # 1 offline, 3 fault: the X1 has no reading from its meter, only its last numbers
+            return MeterReading(online=False, error="the X1 says its meter is " + {1: "offline", 3: "at fault"}.get(status, f"in state {status}"))
+        raw, info = decode_x1_meter(regs)
+        info["age_s"] = 0.0
+        return combine(self.cfg, raw, info)
+
+    async def close(self) -> None:
+        return None
 
 
 class EntityMeterSource:
@@ -105,12 +147,16 @@ def _number(state: Any) -> bool:
     return True
 
 
-MeterSource = AnkerMeterSource | EntityMeterSource
+MeterSource = AnkerMeterSource | X1MeterSource | EntityMeterSource
 
 
-def make_source(hass: HomeAssistant, cfg: dict[str, Any]) -> MeterSource:
-    if KINDS[cfg["kind"]]["driver"] == "anker_meter":
+def make_source(hass: HomeAssistant, cfg: dict[str, Any], x1_driver: Any = None) -> MeterSource:
+    """A meter's reader. `x1_driver(device_id)`: the X1 battery's driver now (an X1's meter is read through it)."""
+    driver = KINDS[cfg["kind"]]["driver"]
+    if driver == "anker_meter":
         return AnkerMeterSource(cfg)
+    if driver == "x1_meter":
+        return X1MeterSource(cfg, x1_driver or (lambda _did: None))
     return EntityMeterSource(hass, cfg)
 
 

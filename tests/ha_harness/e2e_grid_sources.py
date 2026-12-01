@@ -318,6 +318,17 @@ async def main():
     coord.grid_found = {"meter.back": ("smart meter Back meter", -650.0), "glow": ("Glow display", -640.0)}
     await coord._check_meters_reversed(t5 + 7000); await coord._check_meters_reversed(t5 + 9000)
     assert not any(n[0] == "meterreversed:back" for n in notes[seen:]), "another reading agrees: the house is exporting"
+    # an X1's meter: the X1's own grid figure is that same meter, so it agreeing is no second opinion: still flagged
+    on_x1 = {**bm, "connection": {"battery": "x1"}}
+    coord.set_meters([(on_x1, EntityMeterSource(hass, on_x1))])
+    await coord._read_meters()
+    coord.grid_found = {"meter.back": ("smart meter Back meter", -650.0), "bat.x1": ("X1", -650.0)}
+    await coord._check_meters_reversed(t5 + 9010); await coord._check_meters_reversed(t5 + 9010 + 1801)
+    assert "meterreversed:back" in coord.alerts.active(), "the X1 it is read through does not count as agreeing"
+    coord.alerts.forget("meterreversed:back")
+    coord.set_meters([(bm, EntityMeterSource(hass, bm))])
+    await coord._read_meters()
+    seen = len(notes)
     # a battery HomePower cannot read could be the one discharging: nothing is called reversed meanwhile
     import dataclasses
     coord.grid_found = {}
@@ -330,6 +341,24 @@ async def main():
     st0.actual = real
     await coord._check_meters_reversed(t5 + 11100); await coord._check_meters_reversed(t5 + 13000)
     assert any(n[0] == "meterreversed:back" and n[1] for n in notes[seen:]), "every battery read again, nothing agrees: flagged"
+    # once raised it stands while no verdict can be made: sunrise, a battery unread for a moment (no "resolved", no new
+    # notification each night); a change to the meter's settings (Reverse ticked) clears it at once, by day too
+    seen = len(notes)
+    hass.states.async_set("sun.sun", "above_horizon")
+    await coord._check_meters_reversed(t5 + 13100)
+    st0.actual = None
+    hass.states.async_set("sun.sun", "below_horizon")
+    await coord._check_meters_reversed(t5 + 13200)
+    st0.actual = real
+    await coord._check_meters_reversed(t5 + 13300)
+    assert "meterreversed:back" in coord.alerts.active() and not [n for n in notes[seen:] if n[0] == "meterreversed:back"], notes[seen:]
+    hass.states.async_set("sun.sun", "above_horizon")
+    fixed = meter_from_dict({**bm, "channels": [{"entity": "sensor.backwards_grid", "role": "grid", "invert": True}]})
+    coord.set_meters([(fixed, EntityMeterSource(hass, fixed))])
+    await coord._read_meters()
+    await coord._check_meters_reversed(t5 + 13400)
+    assert "meterreversed:back" not in coord.alerts.active() and ("meterreversed:back", False) in [n[:2] for n in notes[seen:]], notes[seen:]
+    hass.states.async_set("sun.sun", "below_horizon")
     coord.set_meters([])
     await coord._check_meters_reversed(t5 + 6100)
     print("reversed : a meter that says the house exports at night with nothing making power is flagged")

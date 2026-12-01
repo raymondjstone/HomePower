@@ -36,6 +36,13 @@ async def main():
     await mgr.save_device({"device_id": "a", "name": "Anker", "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": port}, "control_enabled": True})
     await mgr.save_schedule({"id": "Night", "start": "23:30", "end": "07:30", "mode": "charge", "power_w": 2000})
     await mgr.save_goal({"id": "G", "target_soc": 90, "by": "07:00", "days": [0, 1, 2, 3, 4, 5, 6]})
+    # sockets (a group of two, one on its own with a long name, one feeding a battery), so every page that draws them is checked
+    for ent, v in (("sensor.kettle_power", "1500"), ("sensor.toaster_power", "800"), ("sensor.washing_machine_power", "430"), ("sensor.ebike_power", "200")):
+        hass.states.async_set(ent, v, {"unit_of_measurement": "W"})
+    for sid, name, ent, group, bat, parent in (("kettle", "Kettle", "sensor.kettle_power", "Kitchen", False, ""), ("toaster", "Toaster", "sensor.toaster_power", "Kitchen", False, ""),
+                                               ("washer", "Washing machine in the utility room", "sensor.washing_machine_power", "", False, "a"),   # on the battery's backup sockets
+                                               ("ebike", "E-bike", "sensor.ebike_power", "", True, "")):
+        await mgr.save_socket({"socket_id": sid, "name": name, "entity": ent, "group": group, "feeds_battery": bat, "parent": parent}, new=True)
     for _ in range(3):
         await coord.async_refresh()
     coord.plan_log.add(dt_util.now(), "a", 1500.0, 1400.0)

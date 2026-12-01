@@ -189,10 +189,19 @@ async def x1_limits_and_removal():
     await coord._sync_x1_limits(1e9, [adapter])
     assert calls == []                                                # test run: nothing new is written
     coord.apply_settings({"x1_grid_limits": True, "export_limit_w": 500})
+    # not answering, or running off the grid (a power cut): nothing is written to it now
+    for act, when in ((Actual(online=False), 1.5e9), (Actual(online=True, soc=50, off_grid=True), 1.6e9)):
+        coord._snap.devices["a"].actual = act
+        await coord._sync_x1_limits(when, [adapter])
+        assert calls == [], (act, calls)
     coord._snap.devices["a"].actual = Actual(online=True, soc=50)
     coord._x1_at = -1e9
     await coord._sync_x1_limits(2e9, [adapter])
     assert calls and calls[-1][1] == 500, calls
+    coord.testing.add("a")                                            # under Test control the test reads the battery itself:
+    held = coord._snap.devices["a"].actual                            # the loop reuses its last reading, never a second read
+    assert await coord._read(adapter) is held
+    coord.testing.discard("a")
     calls.extend([(0, 0), (0, 0)])
     await coord.release_x1_limits("a")                                # being deleted while the X1 does not answer: the user is told
     assert not [k for k in coord._event_state if k.startswith("x1lim:a:")]
@@ -203,8 +212,27 @@ async def x1_limits_and_removal():
     await h.stop()
 
 
+async def conditional_schedule():
+    """A schedule with a condition runs only while its Home Assistant entity is on (a tariff's cheap window, say)."""
+    h = await _home.Home().start()
+    h.hass.states.async_set("binary_sensor.cheap", "off")
+    await h.mgr.save_schedule({"id": "Cheap", "all_day": True, "mode": "charge", "power_w": 1500, "condition_entity": "binary_sensor.cheap"})
+    await h.coord._async_update_data()
+    off = h.coord.view()["devices"]["a"]["desired_mode"]
+    h.hass.states.async_set("binary_sensor.cheap", "on")
+    await h.coord._async_update_data()
+    on = h.coord.view()["devices"]["a"]
+    print("condition:", off, "->", on["desired_mode"], on["power_w"])
+    assert off != "charge" and on["desired_mode"] == "charge" and on["power_w"] == 1500
+    h.hass.states.async_set("binary_sensor.cheap", "unavailable")
+    await h.coord._async_update_data()
+    assert h.coord.view()["devices"]["a"]["desired_mode"] != "charge", "unavailable is not on"
+    await h.stop()
+
+
 async def main():
     await loop()
+    await conditional_schedule()
     await test_control()
     await x1_limits_and_removal()
     print("E2E LOOP OK")

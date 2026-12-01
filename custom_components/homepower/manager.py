@@ -18,6 +18,7 @@ from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 from .coordinator import HomePowerCoordinator
 from .core.insights import DEFAULT_SCENES, SceneError, clean_scene
 from .core.meters import meter_from_dict
+from .core.sockets import socket_from_dict
 from .core.models import Desired, Mode
 from .core.profiles import PROFILE_BY_ID
 from .core.serde import (check_new_device, 
@@ -40,6 +41,7 @@ from .drivers.modbus_generic import GenericModbusDriver
 from .manager_details import DetailsMixin
 from .manager_backup import BackupMixin
 from .manager_meters import MetersMixin
+from .manager_sockets import SocketsMixin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -57,7 +59,7 @@ BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cyc
     f"pv{i}_{kind}" for i in range(1, 9) for kind in ("voltage", "current", "power"))                  # (the PV ones: Anker X1 only)
 
 
-class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
+class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
     """Source of truth for user-defined batteries, schedules and goals (JSON dicts, validated)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -68,6 +70,8 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         self.goals: dict[str, dict[str, Any]] = {}
         self.meters: dict[str, dict[str, Any]] = {}         # smart meters (core/meters.py), not batteries: read, never controlled
         self._meter_srcs: dict[str, tuple[dict[str, Any], Any]] = {}     # their readers, kept while their settings are unchanged
+        self.sockets: dict[str, dict[str, Any]] = {}        # sockets (core/sockets.py): in-house power sensors, read, never controlled
+        self.socket_log_data: dict[str, Any] = {}          # each socket's energy per half hour of each day
         self.found_meters: dict[str, dict[str, Any]] = {}   # Anker smart meters the network scan found, by address (not saved)
         self.coordinator: HomePowerCoordinator | None = None
         self.paused = False
@@ -128,6 +132,13 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
                 self.meters[mid] = meter_from_dict(raw)
             except ValidationError as err:
                 _LOGGER.warning("a stored smart meter (%s) is damaged and was left out: %s", mid, err)
+        self.sockets = {}
+        for sid, raw in rows("sockets", "socket_id").items():
+            try:
+                self.sockets[sid] = socket_from_dict(raw)
+            except ValidationError as err:
+                _LOGGER.warning("a stored socket (%s) is damaged and was left out: %s", sid, err)
+        self.socket_log_data = dict(plain("socket_log"))
         self.paused = bool(data.get("paused", False))
         self.backup = bool(data.get("backup", False))
         self.away = bool(data.get("away", False))
@@ -167,6 +178,7 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         c = self.coordinator
         await self._store.async_save({
             "devices": list(self.devices.values()), "schedules": list(self.schedules.values()), "meters": list(self.meters.values()),
+            "sockets": list(self.sockets.values()), "socket_log": c.socket_log.dump() if c else self.socket_log_data,
             "goals": list(self.goals.values()), "paused": self.paused, "backup": self.backup, "away": self.away, "safe": self.safe,
             "forced": sorted(self.forced),
             "energy": c.meter.totals if c else self.energy, "ledger": c.ledger.dump() if c else self.ledger_days,
@@ -297,6 +309,7 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         if self.coordinator:
             self.coordinator.set_config(*self.build())
             self.coordinator.set_meters(self.build_meters())
+            self.coordinator.set_sockets(self.build_sockets())
             await self.coordinator.async_request_refresh()
 
     # ------------------------------------------------------------------ setup helpers (panel + Configure flow)
@@ -522,6 +535,8 @@ class HomePowerManager(MetersMixin, DetailsMixin, BackupMixin):
         self._check_new_device(raw)
         raw = self._with_saved_serial(raw)
         d = device_to_dict(device_from_dict(await self._autofill(self._with_saved_secret(raw))))
+        had = set(((self.devices.get(d["device_id"]) or {}).get("entities") or {}).values())     # only a newly picked one
+        self.check_not_a_socket([e for e in (d.get("entities") or {}).values() if e not in had], "a battery's sensor")
         old = self.devices.get(d["device_id"])
         if old and old.get("control_enabled", True) and not d["control_enabled"]:
             await self._hand_back(d["device_id"])   # control is being revoked: don't leave it forced

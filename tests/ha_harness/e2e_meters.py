@@ -476,6 +476,46 @@ async def main():
     assert res["added"]["meters"] == 2 and set(mgr.meters) == {"house", "shed"}, res
     assert (await call("homepower/meter/delete", meter_id="nope"))[0] == "err"
 
+    # an Anker X1's own meter: offered once the X1 is added, read through the X1's own connection (its copy of the meter's
+    # registers, counters in 0.01 kWh), counted from its own kWh counters; one per X1, and only an X1's
+    x1 = FakeAnker(); x1.inp.update({a: v for a, v in _meter_regs(ct1=900).items() if a < 10665})
+    x1.inp[10656], x1.inp[10657] = 0, 50000                                   # 500.00 kWh bought so far
+    x1_srv = await asyncio.start_server(x1.handle, "127.0.0.1", 0)
+    await mgr.save_device({"device_id": "x1", "name": "Garage X1", "kind": "anker_x1", "connection": {"host": "127.0.0.1", "port": x1_srv.sockets[0].getsockname()[1]},
+                           "control_enabled": False})
+    offered = [f for f in (await must("homepower/meter/found"))["found"] if f["kind"] == "anker_x1_meter"]
+    assert len(offered) == 1 and offered[0]["connection"] == {"battery": "x1"} and offered[0]["name"] == "Garage X1 meter", offered
+    not_x1 = await call("homepower/meter/save", meter={**offered[0], "meter_id": "bad", "connection": {"battery": "sb"}}, new=True)
+    assert not_x1[0] == "err" and "Anker X1" in not_x1[2], not_x1
+    await must("homepower/meter/save", meter={**offered[0], "meter_id": "x1meter"}, new=True)
+    twice = await call("homepower/meter/save", meter={**offered[0], "meter_id": "x1meter2"}, new=True)
+    assert twice[0] == "err" and "already here" in twice[2], twice
+    assert not [f for f in (await must("homepower/meter/found"))["found"] if f["kind"] == "anker_x1_meter"], "not offered again once read"
+    res = await must("homepower/import", data={"homepower_export": 1, "meters": [{**mgr.meters["x1meter"], "meter_id": "x1copy"},
+                                                                                 {**mgr.meters["x1meter"], "meter_id": "nox1", "connection": {"battery": "sb"}}]})
+    assert res["added"]["meters"] == 0 and len([x for x in res["skipped"] if "already here" in x or "Anker X1" in x]) == 2, res
+    assert "x1copy" not in mgr.meters and "nox1" not in mgr.meters
+    await coord.async_refresh()
+    v = coord.view()["meters"]["x1meter"]
+    assert v["online"] and v["grid_w"] == 900 and v["info"]["ct1_import_kwh"] == 500.0 and v["info"]["voltage"][0] == 239.8, v
+    probe = await must("homepower/meter/probe", meter=mgr.meters["x1meter"])
+    assert probe["online"] and probe["grid_w"] == 900, probe
+    x1.inp[10656], x1.inp[10657] = 0, 50125                                   # its own counter rises 1.25 kWh
+    await coord.async_refresh()
+    from custom_components.homepower.core.meters import meter_energy_keys
+    assert abs(coord.meter.get(meter_energy_keys("x1meter")[0] + "_in") - 1.25) < 1e-6, "counted from its own counter"
+    x1.inp[10631] = 1                                                          # the X1 has lost its meter
+    await coord.async_refresh()
+    lost = coord.view()["meters"]["x1meter"]                                   # (its last reading is shown a minute, marked so)
+    assert "meter is offline" in lost["error"] and (not lost["online"] or lost["error"].startswith("last reading kept")), lost
+    x1.inp[10631] = 0
+    await mgr.delete_device("x1")                                              # the X1 removed: its meter says why it has no reading
+    await coord.async_refresh()
+    assert "not in HomePower" in coord.view()["meters"]["x1meter"]["error"]
+    await must("homepower/meter/delete", meter_id="x1meter")
+    x1_srv.close()
+    print("x1 meter : offered, read through the X1, its own kWh counted, one per X1, says why when it cannot be read")
+
     await coord.async_close()
     await mgr.async_close()
     for s in srvs + [meter_srv]:

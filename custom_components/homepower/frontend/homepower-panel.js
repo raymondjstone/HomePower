@@ -7,7 +7,7 @@ const V = new URL(import.meta.url).search;
 // page its tag, and a page whose tag differs reloads itself (see _checkVersion).
 const MY_TAG = new URLSearchParams(V).get("v") || "";
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
-const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"];
+const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS;
@@ -276,7 +276,7 @@ class HomePowerPanel extends HTMLElement {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
-    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["meters", "mdi:meter-electric", "Meters"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
+    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["meters", "mdi:meter-electric", "Meters"], ["sockets", "mdi:power-socket-uk", "Sockets"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>Loading HomePower…</h3></div>`;
@@ -286,6 +286,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "schedules") body = this._schedules();
       else if (this.tab === "batteries") body = this._batteries();
       else if (this.tab === "meters") body = this._meters();
+      else if (this.tab === "sockets") body = this._sockets();
       else if (this.tab === "plan") body = this._planView();
       else if (this.tab === "insights") body = this._insightsView();
       else if (this.tab === "diagnostics") body = this._diagView();
@@ -393,6 +394,7 @@ ${esc(where)}</pre></div>`;
     const { act, id } = t.dataset;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
+    if (/-socket$/.test(act || "") && await this._socketAct(act, t)) return;
     switch (act) {
       case "close": return this._closeModal();
       case "reload-page": return this._reloadPage();
@@ -543,7 +545,7 @@ ${esc(where)}</pre></div>`;
         if (!res) return;
         await this._reload();
         const a = res.added || {};
-        alert(`Restored ${a.devices || 0} batteries, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
+        alert(`Restored ${a.devices || 0} batteries, ${a.meters || 0} smart meters, ${a.sockets || 0} sockets, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
         return;
       }
       case "scan-ports": return this._scanPorts(false);
@@ -670,7 +672,7 @@ ${esc(where)}</pre></div>`;
         if (!res) return;
         await this._reload();
         const a = res.added || {};
-        alert(`Restored ${a.devices || 0} batteries, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
+        alert(`Restored ${a.devices || 0} batteries, ${a.meters || 0} smart meters, ${a.sockets || 0} sockets, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
         return;
       }
       case "legend": return this._toggleSeries(t.dataset.chart, t.dataset.key);
@@ -712,6 +714,7 @@ ${esc(where)}</pre></div>`;
     }
     if (t.name === "s-mode" || t.id === "s-allday" || t.id === "s-source") this._syncSchedForm();     // the source changes the help and which batteries can do it
     if (this._meterChange(t)) return;
+    if (this._socketChange(t)) return;
     if (t.id === "b-kind") this._renderProfile(t.value, {}, false);
     if (t.id === "b-devsel" && t.value) this._autofill(t.value);
     if (t.id === "b-control" && t.checked && !confirm("Allow HomePower to send charge/discharge commands to this battery?")) t.checked = false;
@@ -720,6 +723,7 @@ ${esc(where)}</pre></div>`;
   }
 
   _input(e) {
+    if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();
     if (e.target.id === "ps-host") this._ports = { ...(this._ports || {}), host: e.target.value };   // kept across the tab's refresh
     const m = /^wi-(br|bc|ar|ac)$/.exec(e.target.id || "");

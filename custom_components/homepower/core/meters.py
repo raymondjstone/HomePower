@@ -6,6 +6,9 @@ reads such meters as devices of their own, next to the batteries:
   anker_smart_meter_gen2  Anker SOLIX Smart Meter Gen 2, read directly over Modbus TCP. Two clamp sets: CT1 (usually the grid
                           connection) and CT2 (usually the other solar inverter). Register map from Anker's own integration
                           (ha-anker-solix-official, config/42bcf12f...yaml); the same block as the X1's external meter.
+  anker_x1_meter          The meter wired to an Anker SOLIX X1 at the grid connection, read through the X1 itself (the X1
+                          keeps its own copy of the meter's registers, the same block as the Gen 2's CT1): over the X1's own
+                          Modbus connection, which HomePower already has, so there is no address to give and no second client.
   shelly                  A Shelly energy meter (Pro 3EM, Pro EM, 3EM, EM...), read through Home Assistant's Shelly integration,
                           e.g. the one an EcoFlow STREAM is paired with. Each clamp / phase is a channel.
   entities                Any other meter or solar inverter that Home Assistant already shows as power (or energy) sensors.
@@ -69,6 +72,9 @@ ANKER_METER: dict[str, Any] = {
     "ct2_import_kwh": 10686, "ct2_export_kwh": 10694, "firmware": 10696, "serial": 10702,
 }
 
+# The X1's copy of its external meter (10620-10664): the Gen 2's CT1 block, with no second clamp set, firmware or serial.
+X1_METER_BLOCKS = ((10620, 28), (10648, 17))
+
 KINDS: dict[str, dict[str, Any]] = {
     "anker_smart_meter_gen2": {
         "vendor": "Anker", "label": "Anker SOLIX Smart Meter Gen 2", "driver": "anker_meter",
@@ -83,6 +89,14 @@ KINDS: dict[str, dict[str, Any]] = {
             "In the Anker app open the Smart Meter > Settings and switch on Modbus TCP, then give the meter's IP address here. "
             "CT1 is normally on the grid connection and CT2 on the other solar inverter: change them below if yours are wired "
             "differently. The meter may accept one Modbus client at a time, so switch off any other integration that reads it."),
+    },
+    "anker_x1_meter": {
+        "vendor": "Anker", "label": "Anker SOLIX X1's own meter (read through the X1)", "driver": "x1_meter",
+        "connection": [{"k": "battery", "label": "The X1 it is wired to", "type": "x1", "req": True}],
+        "channels": [{"key": "ct1", "label": "The X1's meter (grid connection)", "role": "grid"}],
+        "setup_help": (
+            "The meter wired to your Anker X1 at the grid connection. HomePower reads it through the X1 itself, over the "
+            "connection it already has to the X1: there is no address to give, and nothing else connects to it."),
     },
     "shelly": {
         "vendor": "Shelly", "label": "Shelly energy meter (Pro 3EM, Pro EM, 3EM, EM...)", "driver": "entities", "platform": "shelly",
@@ -147,17 +161,23 @@ def meter_from_dict(raw: Any) -> dict[str, Any]:
     if spec is None:
         raise ValidationError(f"'{kind}' is not a meter HomePower knows")
     out: dict[str, Any] = {"meter_id": mid, "name": name, "kind": kind}
-    if spec["driver"] == "anker_meter":
+    if spec["driver"] in ("anker_meter", "x1_meter"):
         conn = raw.get("connection") or {}
         if not isinstance(conn, dict):
             raise ValidationError("the connection settings are not valid")
-        host = _field_text(conn.get("host"), "IP address")
-        if not host:
-            raise ValidationError("the meter's IP address is required")
-        out["connection"] = {"host": host, "port": _int(conn.get("port"), "port", 1, 65535, 502),
-                             "unit_id": _int(conn.get("unit_id"), "unit id", 0, 255, 1)}
-        if serial := _field_text(conn.get("serial"), "serial")[:64]:
-            out["connection"]["serial"] = serial
+        if spec["driver"] == "x1_meter":
+            battery = _field_text(conn.get("battery"), "X1")[:200]
+            if not battery:
+                raise ValidationError("pick the X1 this meter is wired to")
+            out["connection"] = {"battery": battery}
+        else:
+            host = _field_text(conn.get("host"), "IP address")
+            if not host:
+                raise ValidationError("the meter's IP address is required")
+            out["connection"] = {"host": host, "port": _int(conn.get("port"), "port", 1, 65535, 502),
+                                 "unit_id": _int(conn.get("unit_id"), "unit id", 0, 255, 1)}
+            if serial := _field_text(conn.get("serial"), "serial")[:64]:
+                out["connection"]["serial"] = serial
         known = {c["key"]: c for c in spec["channels"]}
         chans = raw.get("channels") or []
         if not isinstance(chans, list) or not all(isinstance(c, dict) for c in chans):
@@ -275,6 +295,27 @@ def decode_anker_meter(regs: dict[int, int]) -> tuple[dict[str, float | None], d
     return {"ct1": i32(10644), "ct2": i32(10675)}, info
 
 
+def _x1_volts(v: int | None) -> float | None:
+    """The X1's meter voltage: whole volts on some firmware (1.0.19.16), tenths of a volt on older (anker-x1-ha issue #7). Mains
+    is 100-500 V, so a figure in that range is whole volts and a figure ten times it is tenths."""
+    if v is None:
+        return None
+    return float(v) if 80 <= v <= 500 else round(v / 10, 1)
+
+
+def decode_x1_meter(regs: dict[int, int]) -> tuple[dict[str, float | None], dict[str, Any]]:
+    """The X1's copy of its external meter (X1_METER_BLOCKS), as the Gen 2's CT1: its grid power (+ from the grid) and details.
+    Its energy counters count in 0.01 kWh (the Gen 2's in 0.1 kWh: every X1 firmware reported so far, anker-x1-ha / cbource)."""
+    raw, info = decode_anker_meter(regs)
+    for k in ("ct1_import_kwh", "ct1_export_kwh"):
+        if isinstance(info.get(k), (int, float)):
+            info[k] = round(info[k] / 10, 2)
+    info["voltage"] = [_x1_volts(regs.get(a)) for a in (10632, 10633, 10634)]
+    for k in ("ct2_phase_w", "ct2_current", "ct2_pf", "ct2_import_kwh", "ct2_export_kwh", "serial", "firmware"):
+        info.pop(k, None)                                  # not in the X1's copy
+    return {"ct1": raw["ct1"]}, info
+
+
 # ---- Shelly: which of a Shelly device's power sensors are its clamps / phases, and what each usually measures
 _SHELLY_TOTAL = re.compile(r"-em:\d+-total_act_power$")                     # Pro 3EM (three-phase profile): the total
 _SHELLY_PHASE = re.compile(r"-em:\d+-([abc])_act_power$")                   # Pro 3EM: each phase
@@ -370,9 +411,12 @@ def not_added(found: list[dict[str, Any]], meters: list[dict[str, Any]]) -> list
     ents = {c.get("entity") for m in meters for c in m.get("channels", []) if c.get("entity")}
     serials = {str((m.get("connection") or {}).get("serial") or "").upper() for m in meters} - {""}
     hosts = {(c["host"], int(c.get("port") or 502)) for m in meters if (c := m.get("connection") or {}).get("host")}
+    x1s = {str((m.get("connection") or {}).get("battery")) for m in meters if m.get("kind") == "anker_x1_meter"}
     out = []
     for f in found:
         conn = f.get("connection") or {}
+        if f.get("kind") == "anker_x1_meter" and str(conn.get("battery")) in x1s:
+            continue                                       # that X1's meter is read already
         if (f.get("ha_device") and f["ha_device"] in devs) or any(c.get("entity") in ents for c in f.get("channels", [])):
             continue
         if (conn.get("serial") and str(conn["serial"]).upper() in serials) or (conn.get("host") and (conn["host"], int(conn.get("port") or 502)) in hosts):

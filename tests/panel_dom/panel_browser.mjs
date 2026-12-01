@@ -82,12 +82,12 @@ const early = await page.evaluate(() => { const r = window.__panel.shadowRoot; r
 must("while the parts are still arriving the panel shows 'Loading' and the sidebar button, not a blank page", /Loading HomePower/.test(early.text) && early.menu, JSON.stringify(early));
 await page.waitForFunction(() => window.__panel._loaded === true, null, { timeout: 15000 });
 
-const parts = ["homepower-panel.js", "panel-util.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"].map((f) => `panel-${f}.js`)];
+const parts = ["homepower-panel.js", "panel-util.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"].map((f) => `panel-${f}.js`)];
 const fetched = new Set(requests.map((r) => r.path.slice(1)));
 must("every part of the panel was fetched by the browser", parts.every((p) => fetched.has(p)), parts.filter((p) => !fetched.has(p)).join(", "));
 must("every part was fetched with the version tag", requests.filter((r) => /^\/(panel-.*|homepower-panel)\.js$/.test(r.path)).every((r) => r.query === "?v=1.2.3-browser"), JSON.stringify(requests.filter((r) => r.query !== "?v=1.2.3-browser")));
 
-const tabs = ["overview", "flow", "plan", "schedules", "batteries", "meters", "insights", "diagnostics", "settings"];
+const tabs = ["overview", "flow", "plan", "schedules", "batteries", "meters", "sockets", "insights", "diagnostics", "settings"];
 for (const tab of tabs) {
   await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._render(); }, tab);
   await page.waitForTimeout(150);
@@ -180,7 +180,9 @@ await page.evaluate(() => {        // a banner with its buttons, and every newer
         verdict: "does not measure the whole house: set Batteries > Edit > Limits > \"Does this battery's meter measure the whole house?\" to No" }] },
     suppressed: [{ key: `alarm:${id}:Meter communication failure`, label: "Garden X1 - battery alarm - Meter communication failure", at: "2026-11-30T10:00", until: "", active: true },
                  { key: "meteroffline:house", label: "smart meter House - smart meter offline", at: "2026-11-30T10:00", until: new Date(Date.now() + 864e5).toISOString(), active: false }],
-    solar_room: { ...(p.live.solar_room || {}), base_load_learnt_w: 432, base_load_typed_w: 300, base_load_used: "typed" } };
+    solar_room: { ...(p.live.solar_room || {}), base_load_learnt_w: 432, base_load_typed_w: 300, base_load_used: "typed" },
+    // power coming in from all three (grid, a battery, solar): the Flow summary's longest line
+    solar_ext_w: 450, grid_w: 1234, devices: Object.fromEntries(Object.entries(p.live.devices).map(([k, d]) => [k, { ...d, online: true, power_w: -1500 }])) };
   p.data = { ...p.data, entity_ids: { ...(p.data.entity_ids || {}), energy: { grid_in: "sensor.homepower_grid_energy_imported", grid_out: "sensor.homepower_grid_energy_exported",
     solar: "sensor.homepower_solar_energy", house: "sensor.homepower_house_energy_used",
     batteries: { [id]: { in: "sensor.homepower_garden_x1_energy_charged", out: "sensor.homepower_garden_x1_energy_discharged" } }, meters: {} } } };

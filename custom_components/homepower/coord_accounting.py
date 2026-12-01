@@ -41,6 +41,7 @@ class AccountingMixin:
         own_counters: Any
         availability: Any
         _account_meters: Any
+        _account_sockets: Any
         _divert_entity: Any
         diverter: Diverter
         _cheapest_price: Any
@@ -149,6 +150,10 @@ class AccountingMixin:
         load_w = self._house_load(actuals, grid, pv or 0.0)
         l_in, _ = self.meter.add("load", wall, load_w)
         self.usage.add(now, g_in, g_out, l_in, pv_in)
+        try:
+            self._account_sockets(now, wall, price)
+        except Exception:  # noqa: BLE001 - a socket's figures must never stop the house's
+            _LOGGER.debug("could not count the sockets' energy", exc_info=True)
         self.profile.record(now, load_w)
         caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
 

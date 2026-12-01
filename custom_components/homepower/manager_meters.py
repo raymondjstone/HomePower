@@ -24,15 +24,37 @@ _LOGGER = logging.getLogger(__name__.rsplit(".", 1)[0] + ".manager")   # the man
 
 class MetersMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        check_not_a_socket: Any
         _apply: Any
         _forget_suppressed: Any
         _meter_srcs: dict[str, tuple[dict[str, Any], Any]]
+        _adapters: dict[str, tuple[dict[str, Any], Any]]
         coordinator: HomePowerCoordinator | None
         devices: dict[str, dict[str, Any]]
         discover_anker: Any
         found_meters: dict[str, dict[str, Any]]
         hass: HomeAssistant
         meters: dict[str, dict[str, Any]]
+
+    def _x1_driver(self, device_id: str) -> Any:
+        """The X1 battery's driver now (an X1's meter is read through it), or None when that battery is not here."""
+        d = self.devices.get(device_id)
+        if not d or d.get("kind") != "anker_x1":
+            return None
+        cached = self._adapters.get(device_id)
+        return getattr(cached[1], "driver", None) if cached else None
+
+    def _check_x1_meter(self, m: dict[str, Any]) -> None:
+        """An X1's meter: its battery must be an X1 HomePower has, and one meter per X1 (the same readings twice would be
+        counted twice)."""
+        did = str((m.get("connection") or {}).get("battery") or "")
+        if m.get("kind") != "anker_x1_meter":
+            return
+        if (self.devices.get(did) or {}).get("kind") != "anker_x1":
+            raise ValidationError("pick one of your Anker X1 batteries: this meter is read through it")
+        if any(o.get("kind") == "anker_x1_meter" and (o.get("connection") or {}).get("battery") == did and o["meter_id"] != m["meter_id"]
+               for o in self.meters.values()):
+            raise ValidationError("that X1's meter is already here")
 
     @staticmethod
     def _same_address(a: dict[str, Any], b: dict[str, Any]) -> bool:
@@ -54,7 +76,7 @@ class MetersMixin:
             if cached and cached[0] == m:
                 src = cached[1]
             else:
-                src = make_source(self.hass, m)
+                src = make_source(self.hass, m, self._x1_driver)
                 if (cached and isinstance(src, AnkerMeterSource) and isinstance(cached[1], AnkerMeterSource)
                         and self._same_address(cached[0], m)):
                     src.client = cached[1].client
@@ -71,6 +93,9 @@ class MetersMixin:
         m = meter_from_dict(raw)
         if new and m["meter_id"] in self.meters:
             raise ValidationError("A meter with that name already exists. Give this one a different name.")
+        self._check_x1_meter(m)
+        had = {c.get("entity") for c in (self.meters.get(m["meter_id"]) or {}).get("channels", [])}     # only a newly picked one
+        self.check_not_a_socket([c.get("entity") for c in m.get("channels", []) if c.get("entity") not in had], "a smart meter's reading")
         self.meters[m["meter_id"]] = m
         await self._apply()
         return m
@@ -97,7 +122,7 @@ class MetersMixin:
         m = meter_from_dict(raw)
         cached = self._meter_srcs.get(m["meter_id"])
         live = cached is not None and cached[0]["kind"] == m["kind"] and self._same_address(cached[0], m)
-        src = make_source(self.hass, m)
+        src = make_source(self.hass, m, self._x1_driver)
         if live and cached is not None and isinstance(src, AnkerMeterSource) and isinstance(cached[1], AnkerMeterSource):
             src.client = cached[1].client           # a meter may take one Modbus client: reuse the connection the loop has
         try:
@@ -189,6 +214,11 @@ class MetersMixin:
                           "source": f"found on your network at {f['host']}",
                           "connection": {"host": f["host"], "port": int(f.get("port") or 502), **({"serial": f["serial"]} if f.get("serial") else {})},
                           "channels": [{"key": c["key"], "label": c["label"], "role": c["role"]} for c in KINDS["anker_smart_meter_gen2"]["channels"]]})
+        for d in self.devices.values():           # each X1's own meter, read through the X1
+            if d.get("kind") == "anker_x1":
+                found.append({"kind": "anker_x1_meter", "name": f"{d.get('name') or d['device_id']} meter", "source": f"wired to the X1 {d.get('name') or d['device_id']}",
+                              "connection": {"battery": d["device_id"]},
+                              "channels": [{"key": c["key"], "label": c["label"], "role": c["role"]} for c in KINDS["anker_x1_meter"]["channels"]]})
         for d in self.shelly_meters():
             found.append({"kind": "shelly", "name": d["name"], "source": "Shelly integration", "ha_device": d["device_id"], "channels": d["channels"]})
         return merge_found(found, integration_meter_list(self.hass), list(self.meters.values()))

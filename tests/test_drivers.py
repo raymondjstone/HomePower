@@ -1864,3 +1864,13 @@ def test_a_refused_port_is_closed(monkeypatch):
         raise ConnectionRefusedError
     monkeypatch.setattr(portscan.asyncio, "open_connection", refuse)
     assert asyncio.run(portscan._probe("127.0.0.1", 9, 1.0)) == {"port": 9, "service": "", "state": "closed", "banner": ""}
+
+
+def test_x1_limit_is_not_written_before_the_word_order_is_known():
+    from core.device_settings import anker_write_plan
+
+    regs = {10064: 20, 10074: 2, 10077: 0, 10080: 1800, 10075: 0, 10076: 3600}
+    # before the order is known the limit is not even offered (its value cannot be read), so nothing can be written to it
+    with pytest.raises(ValueError, match="does not have that setting"):
+        anker_write_plan(True, "export_limit", 2500, regs, None, False)
+    assert anker_write_plan(True, "watchdog", 600, regs, None, False) == [(10080, [600])]     # one register: no order needed

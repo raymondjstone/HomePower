@@ -72,6 +72,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     adapters, schedules, goals = manager.build()
     coordinator = HomePowerCoordinator(hass, entry, manager, adapters, schedules, goals)
     coordinator.set_meters(manager.build_meters())
+    coordinator.set_sockets(manager.build_sockets())
     await coordinator.glow_local.async_start(hass)                  # a Glow display's live readings, if it publishes over MQTT
     entry.async_on_unload(coordinator.glow_local.stop)
     manager.coordinator = coordinator
