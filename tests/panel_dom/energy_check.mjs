@@ -49,6 +49,20 @@ el._energyPrefs = { energy_sources: [{ type: "grid", stat_energy_from: "sensor.g
 el._render();
 const eg2 = card("Energy dashboard").textContent;
 check(/grid consumption has HomePower's grid energy and sensor.glow_import_today/.test(eg2) && /solar production has HomePower's solar energy and sensor.x1_pv_energy/.test(eg2) && !/return to grid has/.test(eg2), "another integration's grid or solar sensor beside HomePower's is warned about");
+// HomePower's solar energy and its solar energy used both in it: the second is part of the first
+el.data = { ...el.data, entity_ids: { ...el.data.entity_ids, energy: { ...E, solar_used: "sensor.hp_solar_used" } } };
+el._energyPrefs = { energy_sources: [{ type: "grid", stat_energy_from: "sensor.hp_grid_in" },
+                                      { type: "solar", stat_energy_from: "sensor.hp_solar" }, { type: "solar", stat_energy_from: "sensor.hp_solar_used" }] };
+el._render();
+const eg3 = card("Energy dashboard").textContent;
+check(/or this instead/.test(eg3) && /sensor\.hp_solar_used/.test(eg3), "the guide lists solar energy used as the other choice for solar production");
+check(/both HomePower's solar energy and its solar energy used/.test(eg3) && !/HomePower's solar energy and sensor\.hp_solar_used/.test(eg3), "both of HomePower's solar figures in it: one warning that says so");
+el._energyPrefs = { energy_sources: [{ type: "solar", stat_energy_from: "sensor.hp_solar_used" }, { type: "solar", stat_energy_from: "sensor.x1_pv_energy" }] };
+el._render();
+check(/solar energy used and sensor\.x1_pv_energy/.test(card("Energy dashboard").textContent), "solar energy used beside another solar sensor: warned about too");
+check(/using the other/.test(card("Energy dashboard").textContent), "solar energy used in it: the plain solar row is not shown as missing");
+el._energyPrefs = { energy_sources: [{ type: "solar", stat_energy_from: "sensor.hp_solar" }] }; el._render();
+check(/using the other/.test(card("Energy dashboard").textContent) && !/both HomePower's solar/.test(card("Energy dashboard").textContent), "solar energy in it: the solar-used row is not shown as missing either");
 el._energyPrefs = null; el._render();
 check(/could not read your Energy dashboard/.test(card("Energy dashboard").textContent), "without the dashboard's set-up it still lists the sensors");
 

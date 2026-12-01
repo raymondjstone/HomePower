@@ -98,6 +98,17 @@ async def main():
     new = [n for n in notes[seen:] if n[1]]
     assert [n[0] for n in new] == ["griddisagree:bat.x1"], notes[seen:]
     assert "Garden X1 (+2000 W) has disagreed" in new[0][2] and "House Solarbank (+20 W)" in new[0][2] and "Hall Solarbank (+40 W)" in new[0][2], new[0][2]
+    assert "griddisagree:bat.x1" not in coord.grid_mirror
+    # the odd one out reading the others' power turned round: it is named as reading the wrong way round
+    x1.put(10012, -2000); third.put(10012, 2000); sb.put(10012, 2010)
+    await coord.async_refresh()
+    await coord._check_grid_sources(t2 + 1)
+    await coord._check_grid_sources(t2 + 602)
+    assert "griddisagree:bat.x1" in coord.grid_mirror, coord.grid_mirror
+    x1.put(10012, 2000); third.put(10012, 40); sb.put(10012, 20)
+    await coord.async_refresh()
+    await coord._check_grid_sources(t2 + 603)
+    assert "griddisagree:bat.x1" not in coord.grid_mirror
     # a battery whose reads are failing (shown with its last reading for a while) is no reading to compare
     tsrv.close()
     for a in coord.adapters:

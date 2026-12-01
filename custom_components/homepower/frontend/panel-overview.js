@@ -24,7 +24,7 @@ export default (U) => {
           <div><b>${fmtKwh(c.usable_kwh * 1000)}</b> <span>usable above the minimum</span></div></div>
         <div class="nums">
         ${n(flowIcon, flowCol, fmtW(Math.abs(flow)), `${kind} right now`, "flow")}
-        ${c.runtime_h != null ? n("mdi:clock-outline", U.INK.auto, this._hours(c.runtime_h), `lasts at ${fmtW(Math.abs(flow) > 20 ? Math.abs(flow) : c.load_w)}`) : ""}
+        ${c.runtime_h != null ? n("mdi:clock-outline", U.INK.auto, this._hours(c.runtime_h), `lasts at ${fmtW(flow < -20 ? -flow : c.load_w)}`) : ""}
         ${c.full_in_h != null ? n("mdi:timer-sand", U.INK.auto, this._hours(c.full_in_h), "until full at this rate") : ""}
         ${c.load_w != null ? n("mdi:home", U.INK.auto, fmtW(c.load_w), "house load") : ""}</div></div></div>`;
   },

@@ -136,9 +136,10 @@ class CoordMetersMixin:
             same = {f"meter.{m['meter_id']}", f"bat.{(m.get('connection') or {}).get('battery')}"}
             agreed = any(w < -REVERSED_MIN_W / 2 for k, (_n, w) in found.items() if k not in same)
             backwards = bool(not agreed and r is not None and r.grid_w is not None and r.grid_w < -REVERSED_MIN_W)
+            flip = "untick Reverse on its grid part: it is ticked" if any(c.get("role") == "grid" and c.get("invert") for c in (m.get("channels") or []))                 else "tick Reverse on its grid part"
             msg = (f"Smart meter {m['name']} has said the house is exporting (now {-(r.grid_w or 0):.0f} W, over {REVERSED_MIN_W:.0f} W "
                    "throughout the last 30 minutes) at night, with no battery HomePower reads discharging and no solar. Either its grid "
-                   "clamp faces the other way (edit it on the Meters tab and tick Reverse on its grid part), or something HomePower does "
+                   f"clamp faces the other way (edit it on the Meters tab and {flip}), or something HomePower does "
                    "not know of is making power (a battery or inverter not added to HomePower): then snooze or suppress this alert."
                    if backwards and r is not None else f"Smart meter {m['name']} no longer looks as if it reads the wrong way round.")
             ev = self.alerts.observe(key, backwards, now_s, 1800)

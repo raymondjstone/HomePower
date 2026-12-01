@@ -13,7 +13,7 @@ import time as _time
 from homeassistant.util import dt as dt_util
 
 from .core.meters import MeterReading
-from .core.models import Actual, battery_ac_w
+from .core.models import Actual, battery_ac_w, battery_pv_used
 from .coord_base import _LOGGER, GLOW_DOMAIN, OTHER_SOLAR, _real
 
 
@@ -76,6 +76,13 @@ class InputsMixin:
     def _solar_total(self, actuals: dict[str, Actual]) -> float | None:
         """All the house's solar now: the batteries' own panels and solar measured elsewhere (None = no reading of either)."""
         pv = [a.pv_w for a in actuals.values() if a.online and a.pv_w is not None]
+        ext = getattr(self, "solar_ext_w", None)
+        return None if not pv and ext is None else sum(pv) + (ext or 0.0)
+
+    def _solar_used_total(self, actuals: dict[str, Actual]) -> float | None:
+        """All the house's solar that is actually used now: the part of each battery's own solar its inverter passes on (weak
+        solar it cannot start on left out) and solar measured elsewhere. _solar_total is what the panels give."""
+        pv = [u for a in actuals.values() if a.online and (u := battery_pv_used(a)) is not None]
         ext = getattr(self, "solar_ext_w", None)
         return None if not pv and ext is None else sum(pv) + (ext or 0.0)
 

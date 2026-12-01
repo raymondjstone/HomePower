@@ -1913,3 +1913,14 @@ def test_the_house_adds_each_batterys_ac_side_and_only_other_inverters_solar():
     assert battery_ac_w(Actual(online=True, power_w=-400.0, pv_w=0.0)) == 400.0                 # discharging 400 W
     assert battery_ac_w(Actual(online=True, power_w=200.0, pv_w=500.0)) == 300.0                # 500 W solar, 200 W into its battery
     assert battery_ac_w(Actual(online=True, power_w=0.0, pv_w=147.0, ac_w=0.0)) == 0.0          # clipped: the battery says 0
+
+
+def test_how_much_of_a_batterys_own_solar_is_used():
+    from core.models import Actual, battery_pv_used
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=147.0, ac_w=0.0)) == 0.0          # clipped: none of it used
+    assert battery_pv_used(Actual(online=True, power_w=300.0, pv_w=500.0, ac_w=200.0)) == 500.0     # 300 W into its battery, 200 W out
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=500.0, ac_w=420.0)) == 420.0       # 80 W lost on the way
+    assert battery_pv_used(Actual(online=True, power_w=-400.0, pv_w=0.0, ac_w=400.0)) == 0.0        # discharging, no panels
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=300.0, ac_w=900.0)) == 300.0       # never more than its panels give
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=300.0)) == 300.0                   # no AC figure: all of it
+    assert battery_pv_used(Actual(online=True, power_w=0.0)) is None

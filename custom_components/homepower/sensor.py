@@ -26,7 +26,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
     coord: HomePowerCoordinator = entry.runtime_data.coordinator
     add([BatteryFlow(coord, entry), StoredEnergy(coord, entry), GridPower(coord, entry),
          EnergyTotal(coord, entry, "grid_in", "grid_energy_imported"), EnergyTotal(coord, entry, "grid_out", "grid_energy_exported"),
-         EnergyTotal(coord, entry, "pv_in", "solar_energy"), EnergyTotal(coord, entry, "load_in", "house_energy"),
+         EnergyTotal(coord, entry, "pv_in", "solar_energy"), EnergyTotal(coord, entry, "pv_used_in", "solar_energy_used"),
+         EnergyTotal(coord, entry, "load_in", "house_energy"),
          Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
          HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
@@ -632,7 +633,9 @@ class PriceNow(_Base):
 
 
 class Efficiency(_BatteryBase):
-    """Round-trip efficiency: energy discharged / energy charged over the battery's recorded life."""
+    """Round-trip efficiency: energy discharged / energy charged over the battery's recorded life. From the battery's own
+    lifetime counters where it reports them (as the Health card and the energy check do): HomePower's counting can miss
+    what it does, such as an X1 whose battery-power register reads 0 W while its charge falls."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = PERCENTAGE
@@ -643,9 +646,13 @@ class Efficiency(_BatteryBase):
 
     @property
     def native_value(self) -> float | None:
-        m = self.coordinator.meter
-        cin = m.get(f"bat:{self._did}_in")
-        return round(100 * m.get(f"bat:{self._did}_out") / cin, 1) if cin >= 1.0 else None   # needs >= 1 kWh of history
+        own = (self.coordinator.__dict__.get("_own_last") or {}).get(self._did)     # ((charged, discharged), when)
+        if own is not None:
+            cin, cout = float(own[0][0]), float(own[0][1])
+        else:
+            m = self.coordinator.meter
+            cin, cout = m.get(f"bat:{self._did}_in"), m.get(f"bat:{self._did}_out")
+        return round(100 * cout / cin, 1) if cin >= 1.0 else None   # needs >= 1 kWh of history
 
 
 class Cycles(_BatteryBase):
@@ -662,7 +669,11 @@ class Cycles(_BatteryBase):
     def native_value(self) -> float:
         a = next((x for x in self.coordinator.adapters if x.config.device_id == self._did), None)
         cap_kwh = max(a.config.caps.capacity_wh if a else 1, 1) / 1000   # follows edits to the capacity
-        return round(self.coordinator.meter.get(f"bat:{self._did}_out") / cap_kwh, 1)
+        # what it has discharged: by its own lifetime counter where it reports one (HomePower's counting can miss some, as for
+        # the efficiency), else HomePower's
+        own = (self.coordinator.__dict__.get("_own_last") or {}).get(self._did)
+        out = float(own[0][1]) if own is not None else self.coordinator.meter.get(f"bat:{self._did}_out")
+        return round(out / cap_kwh, 1)
 
 
 class HomeBattery(_Base):

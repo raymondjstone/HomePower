@@ -12,6 +12,7 @@ from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
+from .core.models import battery_pv_used
 from .core.preview import find_conflicts, preview as build_preview
 from .core.report import ecoflow_report, hw_report_due
 from .core.sanity import explain_idle, offline_hint
@@ -482,6 +483,7 @@ class ReportsMixin:
                     "power_w": act.power_w if act else None,
                     "pv_w": act.pv_w if act and act.online else None, "has_solar": self._has_solar(a.config),
                     "ac_w": act.ac_w if act and act.online else None,
+                    "pv_used_w": battery_pv_used(act) if act and act.online else None,
                     "mode": act.mode.value if act and act.mode else None,
                     "protected": bool(act and act.protected), "off_grid": bool(act and act.off_grid),
                     "limits": list(act.limits) if act and act.limits else None,
@@ -575,6 +577,13 @@ class ReportsMixin:
                                  "offpeak": self._tariff.offpeak, "peak": self._tariff.peak, "days": round(self._tariff.days, 1)}
                                 if self._tariff else None), "currency": self.settings.currency,
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
-            "energy": {k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
-                       for k, v in self.meter.totals.items() if not k.startswith("mcount:")},     # (a meter's last raw counts)
+            "energy": {**{k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
+                          for k, v in self.meter.totals.items() if not k.startswith("mcount:")},     # (a meter's last raw counts)
+                       "pv_since_used": self._pv_since_used()},
         }
+
+    def _pv_since_used(self) -> float:
+        """What the panels gave since solar energy used started being counted, the figure that is compared with it."""
+        t = self.meter.totals
+        since = t.get("pv_in", 0.0) - t.get("pv_used_from", 0.0)
+        return round(max(since, t.get("pv_used_in", 0.0)), 3)

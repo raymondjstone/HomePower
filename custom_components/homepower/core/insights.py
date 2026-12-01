@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from statistics import median
 
 # ---------------------------------------------------------------- usual load by time of day
@@ -118,11 +118,20 @@ class DailyStats:
         self.days: dict[str, dict[str, float]] = {k: {**blank, **{kk: finite(vv) for kk, vv in v.items()}}
                                                   for k, v in (data.items() if isinstance(data, dict) else ()) if isinstance(v, dict)}
 
-    def add(self, day: str, pv_kwh: float = 0.0, export_kwh: float = 0.0, import_kwh: float = 0.0, cheap: bool | None = None) -> None:
-        if pv_kwh <= 0 and export_kwh <= 0 and import_kwh <= 0:
+    def add(self, day: str, pv_kwh: float = 0.0, export_kwh: float = 0.0, import_kwh: float = 0.0, cheap: bool | None = None,
+            pv_used_kwh: float | None = None) -> None:
+        """pv_used_kwh: the part of the solar the inverters passed on (no clipped solar), when it is counted. A day only
+        keeps it when it was counted from the day's start, so a day half counted is not judged on a part of it."""
+        if pv_kwh <= 0 and export_kwh <= 0 and import_kwh <= 0 and not pv_used_kwh:
             return
-        d = self.days.setdefault(day, {"pv": 0.0, "export": 0.0, "import": 0.0, "import_cheap": 0.0, "import_known": 0.0})
+        if day not in self.days:
+            self.days[day] = {"pv": 0.0, "export": 0.0, "import": 0.0, "import_cheap": 0.0, "import_known": 0.0}
+            if pv_used_kwh is not None:
+                self.days[day]["pv_used"] = 0.0
+        d = self.days[day]
         d["pv"] += pv_kwh
+        if "pv_used" in d and pv_used_kwh is not None:
+            d["pv_used"] += pv_used_kwh
         d["export"] += export_kwh
         d["import"] += import_kwh
         if cheap is not None:
@@ -133,11 +142,14 @@ class DailyStats:
             del self.days[old]
 
     def self_consumption(self, day: str) -> float | None:
-        """Share (0-100) of the solar generated that was used in the house or stored rather than exported."""
+        """Share (0-100) of the solar generated that was used in the house or stored rather than exported. Over the solar
+        the inverters passed on, where the day has it: weak solar they cannot start on (clipped) is neither exported nor
+        used, and counting it would lift the share."""
         d = self.days.get(day)
-        if not d or d["pv"] < 0.2:
+        pv = d.get("pv_used", d["pv"]) if d else 0.0
+        if not d or pv < 0.2:
             return None
-        return round(100 * (1 - min(d["export"], d["pv"]) / d["pv"]), 1)
+        return round(100 * (1 - min(d["export"], pv) / pv), 1)
 
     def cheap_share(self, day: str) -> float | None:
         d = self.days.get(day)
@@ -224,6 +236,7 @@ class Health:
 
     KEEP_WEEKS = 26
     MIN_KWH = 1.0
+    MAX_EFF = 1.05     # a week a little over 100 % is rounding (what it holds is read from its charge level): 100 %
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         from .energy import finite
@@ -299,7 +312,13 @@ class Health:
             r = self.weeks[w].get(did)
             if r and r["in"] >= self.MIN_KWH and r["out"] >= self.MIN_KWH:      # it really cycled that week
                 kept = r.get("stored", 0.0)                                       # (older weeks did not record it)
-                out.append((w, round(100 * min(1.0, max(0.0, (r["out"] + kept) / r["in"])), 1), r.get("own", 0.0)))
+                eff = max(0.0, (r["out"] + kept) / r["in"])
+                if eff > self.MAX_EFF:
+                    # more out than went in: impossible, so something was not counted (what it held at the start, a dropout
+                    # in the counting). No figure for that week: shown as 100 %, it would also lift the weeks a later one
+                    # is judged against, and warn of a fall that never happened.
+                    continue
+                out.append((w, round(100 * min(1.0, eff), 1), r.get("own", 0.0)))
         return out
 
     def efficiency(self, did: str) -> list[tuple[str, float]]:
@@ -382,6 +401,7 @@ class HealthTrend:
 
     KEEP_DAYS = 60
     MIN_DAYS = 5          # days of history needed before the drift check speaks
+    SETTLED_DAYS = 7      # the last week is not part of "usual": a slow drift is judged against where it began
     ABS_SPREAD = 1.5      # percentage points: a spread under this is never worth a warning
     HOT_C = 65.0          # an inverter's internal temperature runs well above the air around it
 
@@ -416,6 +436,15 @@ class HealthTrend:
         if last["tmax"] is not None and last["tmax"] >= self.HOT_C:
             return f"it reached {last['tmax']:g} °C today"
         before = [d[k]["spread"] for k in keys[:-1] if d[k]["spread"] is not None]
+        # "usual" is judged on the days at least SETTLED_DAYS back where there are enough: a pack drifting a little more each
+        # day would otherwise lift its own baseline and never be found (an X1 went from about 2.5 % to 5 % over two weeks)
+        try:
+            cut = (date.fromisoformat(keys[-1]) - timedelta(days=self.SETTLED_DAYS)).isoformat()
+        except ValueError:
+            cut = ""
+        settled = [d[k]["spread"] for k in keys[:-1] if k <= cut and d[k]["spread"] is not None]
+        if len(settled) >= self.MIN_DAYS:
+            before = settled
         if last["spread"] is not None and len(before) >= self.MIN_DAYS:
             base = median(before)
             if last["spread"] >= max(self.ABS_SPREAD, 2 * base):

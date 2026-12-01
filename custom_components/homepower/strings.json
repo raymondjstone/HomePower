@@ -464,6 +464,9 @@
       "solar_energy": {
         "name": "Solar energy"
       },
+      "solar_energy_used": {
+        "name": "Solar energy used"
+      },
       "energy_charged": {
         "name": "energy charged"
       },

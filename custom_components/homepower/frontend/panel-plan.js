@@ -25,6 +25,21 @@ export default (U) => {
     return out.join("");
   },
 
+  // What turns a whole-house grid reading the other way round: untick the setting that reverses it when it is ticked already
+  // (core/sanity.reverse_fix). key: "meter.<id>", "inuse" (the grid sensor in Settings), or a battery's / the Glow's.
+  _reverseFix(key) {
+    if (key.startsWith("meter.")) {
+      const m = (this.data.meters || []).find((x) => x.meter_id === key.slice(6));
+      const on = !!(m && (m.channels || []).some((c) => c.role === "grid" && c.invert));
+      return on ? "Untick Reverse on its grid part (Meters tab): it is ticked." : "Tick Reverse on its grid part (Meters tab).";
+    }
+    if (key === "inuse") {
+      return (this.data.settings || {}).grid_invert ? 'Untick "positive when exporting" for your grid sensor (Settings > Grid meter): it is ticked.'
+        : 'Tick "positive when exporting" for your grid sensor (Settings > Grid meter).';
+    }
+    return "Check which way round it is set up.";
+  },
+
   // One alert's banner (pushed onto out).
   _alertBanner(a, out, nameOf, TEXT) {
     {
@@ -32,8 +47,12 @@ export default (U) => {
       if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
         const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? "Your Glow display" : "the grid reading in use";
         const [k1, k2] = a.slice("griddisagree:".length).split("|");
+        if (!k2 && (this.live.grid_mirror || []).includes(a)) {   // the other readings' power turned round: this one is reversed
+          out.push(`<div class="banner warn">${esc(label(k1))} reads the opposite way to your other readings of the house's grid: it reads the wrong way round. ${this._reverseFix(k1)}</div>`);
+          return;
+        }
         if (k2 && (this.live.grid_mirror || []).includes(a)) {    // the same power, one turned round: a reversed reading
-          out.push(`<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} are mirror images of each other for your house's grid: one of them reads the wrong way round. Tick Reverse on a smart meter's grid part (Meters tab), or "positive when exporting" for your grid sensor (Settings > Grid meter).</div>`);
+          out.push(`<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} are mirror images of each other for your house's grid: one of them reads the wrong way round. ${[k1, k2].filter((k) => k.startsWith("meter.") || k === "inuse").map((k) => `${esc(label(k))}: ${this._reverseFix(k)}`).join(" Or ") || "Check which way round each is set up."}</div>`);
           return;
         }
         out.push(k2 ? `<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} give different readings for your house's grid: one of them does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for the one that does not (Batteries > Edit > Limits).</div>`
@@ -42,7 +61,7 @@ export default (U) => {
       }
       if (kind === "meterreversed") {      // a meter's grid clamp the wrong way round
         const m = (this.data.meters || []).find((x) => x.meter_id === id);
-        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has said the house is exporting at night for half an hour, with no battery HomePower reads discharging and no solar. Either its grid clamp faces the other way (edit it on the Meters tab and tick Reverse), or something HomePower does not know of is making power: then snooze or suppress this alert.</div>`);
+        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has said the house is exporting at night for half an hour, with no battery HomePower reads discharging and no solar. Either its grid clamp faces the other way (${this._reverseFix("meter." + id).replace(/\.$/, "")}), or something HomePower does not know of is making power: then snooze or suppress this alert.</div>`);
         return;
       }
       if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile

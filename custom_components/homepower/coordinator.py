@@ -72,6 +72,10 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         self.overrides: dict[str, tuple[Desired, datetime]] = self._load_overrides(getattr(manager, "overrides_data", None))   # manual "charge now" etc.: kept over a restart
         self.testing: set[str] = set()                              # batteries under a control test
         self.meter = EnergyMeter(manager.energy)
+        # Solar energy used was added later than solar energy: what the panels gave before it was counted is remembered, so
+        # the two are compared over the same time (else the whole history before it reads as solar that was not used).
+        t = self.meter.totals
+        t.setdefault("pv_used_from", max(0.0, t.get("pv_in", 0.0) - t.get("pv_used_in", 0.0)))
         self._meter = MeterReader()   # smart-meter sensors -> watts
         self._init_sockets(getattr(manager, "socket_log_data", None))   # sockets: in-house power sensors (coord_sockets)
         self.meters: list[tuple[dict[str, Any], Any]] = []        # the smart meters (stored settings, reader): see set_meters

@@ -81,11 +81,14 @@ export default (U) => {
     if (prefs) walk(prefs.energy_sources || []);
     const nm = (id) => (((this._hass.states || {})[id] || {}).attributes || {}).friendly_name || id;
     const has = (id) => !prefs ? "" : used.has(id) ? '<span class="chip ok">in it</span>' : '<span class="chip">not in it</span>';
-    const row = (slot, id, note) => id ? `<tr><td>${slot}</td><td>${esc(nm(id))}<div class="sub" style="font-size:11px;color:var(--secondary-text-color)">${esc(id)}</div></td><td>${has(id)}</td><td class="sub" style="font-size:12px">${note || ""}</td></tr>` : "";
+    const row = (slot, id, note, chip) => id ? `<tr><td>${slot}</td><td>${esc(nm(id))}<div class="sub" style="font-size:11px;color:var(--secondary-text-color)">${esc(id)}</div></td><td>${chip != null ? chip : has(id)}</td><td class="sub" style="font-size:12px">${note || ""}</td></tr>` : "";
+    // the two solar figures are either/or: with one in it, the other is not something missing
+    const solarChip = (id, other) => prefs && other && used.has(other) && !used.has(id) ? '<span class="chip">using the other</span>' : null;
     const names = Object.fromEntries((this.data.devices || []).map((d) => [d.device_id, d.name]));
     let rows = row("Grid consumption", e.grid_in, "From your Glow display's own counters while its feed is live, else HomePower's grid reading added up")
       + row("Return to grid", e.grid_out, "")
-      + row("Solar production", e.solar, "All your solar: the batteries' panels and any measured by a smart meter")
+      + row("Solar production", e.solar, "All your solar: the batteries' panels and any measured by a smart meter", solarChip(e.solar, e.solar_used))
+      + row("Solar production (or this instead)", e.solar_used, "The part of that solar actually used: what the inverters lose, and weak solar they cannot start on, left out. Use one of the two, never both", solarChip(e.solar_used, e.solar))
       + Object.entries(e.batteries || {}).map(([d, b]) => row(`Battery: energy going in`, b.in, esc(names[d] || d)) + row(`Battery: energy coming out`, b.out, esc(names[d] || d))).join("");
     const warn = [];
     if (prefs) {
@@ -100,7 +103,10 @@ export default (U) => {
       const others = (set, mine) => [...set].filter((x) => x !== mine).map((x) => nm(x));
       if (slot.from.has(e.grid_in) && others(slot.from, e.grid_in).length) warn.push(`Your Energy dashboard's grid consumption has HomePower's grid energy and ${others(slot.from, e.grid_in).join(", ")}: the same grid energy counted twice (unless they measure different supplies). Keep one.`);
       if (slot.to.has(e.grid_out) && others(slot.to, e.grid_out).length) warn.push(`Its return to grid has HomePower's and ${others(slot.to, e.grid_out).join(", ")}: counted twice. Keep one.`);
-      if (slot.solar.has(e.solar) && others(slot.solar, e.solar).length) warn.push(`Its solar production has HomePower's solar energy and ${others(slot.solar, e.solar).join(", ")}: HomePower's already includes every battery's panels and the solar a smart meter or paired meter measures, so that solar is probably counted twice. Keep HomePower's alone, or the others alone.`);
+      if (e.solar_used && slot.solar.has(e.solar) && slot.solar.has(e.solar_used)) warn.push(`Your Energy dashboard's solar production has both HomePower's solar energy and its solar energy used: the second is part of the first, so that solar is counted twice. Keep one (solar energy is what the panels give; solar energy used leaves out weak solar the inverters cannot start on).`);
+      else if (e.solar_used && slot.solar.has(e.solar_used) && others(slot.solar, e.solar_used).length) warn.push(`Its solar production has HomePower's solar energy used and ${others(slot.solar, e.solar_used).join(", ")}: HomePower's already includes every battery's panels and the solar a smart meter or paired meter measures, so that solar is probably counted twice. Keep HomePower's alone, or the others alone.`);
+      const notMine = [...slot.solar].filter((x) => x !== e.solar && x !== e.solar_used).map((x) => nm(x));
+      if (slot.solar.has(e.solar) && notMine.length) warn.push(`Its solar production has HomePower's solar energy and ${notMine.join(", ")}: HomePower's already includes every battery's panels and the solar a smart meter or paired meter measures, so that solar is probably counted twice. Keep HomePower's alone, or the others alone.`);
     }
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:lightning-bolt-circle"></ha-icon>Energy dashboard</h2>
       ${warn.map((w) => `<div class="banner warn">${esc(w)}</div>`).join("")}
@@ -347,7 +353,7 @@ export default (U) => {
         ${tile("Saved today", `${cur}${(+(L.savings && L.savings.today) || 0).toFixed(2)}`, "Estimate: avoided import minus grid-charging cost")}
         ${tile("Saved this month", `${cur}${(+(L.savings && L.savings.month) || 0).toFixed(2)}`, "Needs prices set in Settings")}
         ${tile("Grid imported", `${kwh("grid_in")} kWh`, `Exported ${kwh("grid_out")} kWh`)}
-        ${tile("Solar", `${kwh("pv_in")} kWh`, "As reported by your batteries")}
+        ${tile("Solar", `${kwh("pv_in")} kWh`, E.pv_used_in != null && E.pv_since_used ? `What the panels gave. Since HomePower began counting it: ${kwh("pv_used_in")} of ${kwh("pv_since_used")} kWh used (the rest lost in the inverters or too weak for them to start on)` : "As reported by your batteries")}
         ${L.daily && L.daily.self_consumption != null ? tile("Solar used at home today", `${L.daily.self_consumption}%`, "Not exported to the grid") : ""}
         ${L.daily && L.daily.cheap_share != null ? tile("Cheap-rate share today", `${L.daily.cheap_share}%`, "Of the grid energy you imported") : ""}
         ${L.export && L.export.price_now != null && L.export.buyback != null ? tile("Exporting now pays", `${cur}${L.export.price_now.toFixed(3)}`, `Buying back costs ${cur}${L.export.buyback.toFixed(3)}${L.export.pays ? ": worth exporting" : ""}${L.export.on ? "" : " (paid export is off)"}`) : ""}

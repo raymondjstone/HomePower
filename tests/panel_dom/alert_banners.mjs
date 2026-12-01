@@ -31,8 +31,19 @@ let t = show([key], []);
 check(t.includes("Main meter") && t.includes("does not measure the whole house") && !t.includes("mirror"), "apart: the one that does not measure the house");
 t = show([key], [key]);
 check(t.includes("mirror images") && t.includes("Reverse") && !t.includes("does not measure the whole house"), "mirror images: one reads the wrong way round");
+// three readings, one of them the others turned round (the user's Anker smart meter): it is named as reversed on its own
+t = show(["griddisagree:meter.m1"], ["griddisagree:meter.m1"]);
+check(t.includes("Main meter reads the opposite way") && t.includes("Tick Reverse on its grid part") && !t.includes("does not measure the whole house"), "the odd one out, turned round: named as reversed");
+t = show(["griddisagree:meter.m1"], []);
+check(t.includes("Main meter disagrees") && t.includes("does not measure the whole house"), "the odd one out, not turned round: does not measure the house");
 t = show(["meterreversed:m1"], []);
-check(t.includes("Smart meter Main meter") && t.includes("tick Reverse"), "a meter reading the wrong way round is named");
+check(t.includes("Smart meter Main meter") && /tick Reverse/i.test(t) && !/untick/i.test(t), "a meter reading the wrong way round is named");
+// Reverse already ticked on its grid part (the user's Anker meter): the fix is to untick it
+const ticked = [{ ...meters[0], channels: [{ key: "sensor.g", role: "grid", invert: true }] }];
+const showT = (alerts, mirror) => { el.data = { ...clone(payload.get), meters: ticked }; el.live = { ...clone(el.live || {}), alerts, grid_mirror: mirror }; el._render(); return el.shadowRoot.textContent; };
+check(/Untick Reverse on its grid part/.test(showT(["meterreversed:m1"], [])), "night alert, Reverse already ticked: untick it");
+check(/Untick Reverse on its grid part/.test(showT(["griddisagree:meter.m1"], ["griddisagree:meter.m1"])), "odd one out turned round, Reverse already ticked: untick it");
+check(/Main meter: Untick Reverse/.test(showT([key], [key])), "mirror pair: the meter's own fix named");
 // Suppress: a button on each banner, for that alert only; the Settings list brings it back
 const sent = [];
 el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Promise.resolve(() => {}) },

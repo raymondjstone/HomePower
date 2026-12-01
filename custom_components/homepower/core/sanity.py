@@ -187,7 +187,20 @@ def explain_idle(*, control_enabled: bool, paused: bool, dry_run: bool, online: 
     return None
 
 
-def judge_grid_sources(samples: list[dict[str, float]], names: dict[str, str], prefer: str | None = None) -> dict[str, Any]:
+def reverse_fix(key: str, flipped: set[str] | frozenset[str] = frozenset()) -> str:
+    """What turns a whole-house grid reading the other way round, for a reading HomePower takes as reversed: `flipped` holds
+    the readings set to read reversed now (a smart meter's grid part with Reverse ticked; "inuse" with the grid sensor's
+    'positive when exporting' ticked), whose fix is to untick it, not tick it."""
+    if key.startswith("meter."):
+        return "untick Reverse on its grid part (it is ticked)" if key in flipped else "tick Reverse on its grid part"
+    if key == "inuse":
+        return ("untick 'positive when exporting' in Settings > Grid meter (it is ticked)" if key in flipped
+                else "tick 'positive when exporting' in Settings > Grid meter")
+    return "check which way round it is set up"
+
+
+def judge_grid_sources(samples: list[dict[str, float]], names: dict[str, str], prefer: str | None = None,
+                       flipped: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
     """Which whole-house grid reading is right, from samples taken together (each: source key -> watts). The reference is
     the Glow display (the supplier's own meter) when it is among them, else the reading that agrees with the most others.
     Each source: its latest and average reading, how often it agreed with the reference, whether it is the reference turned
@@ -211,15 +224,16 @@ def judge_grid_sources(samples: list[dict[str, float]], names: dict[str, str], p
         vals = [s[k] for s in samples if k in s]
         a = None if k == ref else agree(k, ref)
         both = [(s[k], s[ref]) for s in samples if k in s and ref in s]
-        mirrored = k != ref and len(both) >= 3 and sum(1 for x, y in both if mirror_images(x, y)) >= 0.6 * len(both)
+        # judged on the samples clear of zero only: near 0 W (batteries holding the grid there) two readings agree whichever
+        # way round one of them is, so counting those would hide a meter that is turned round behind its "agreeing" ones
+        telling = [(x, y) for x, y in both if min(abs(x), abs(y)) >= DISAGREE_MIN_W]
+        mirrored = k != ref and len(telling) >= 3 and sum(1 for x, y in telling if mirror_images(x, y)) >= 0.6 * len(telling)
         if k == ref:
             verdict = "reference"
         elif a is None:
             verdict = "not enough readings yet"
         elif mirrored:
-            verdict = ("reads the wrong way round: tick Reverse on its grid part" if k.startswith("meter.") else
-                       "reads the wrong way round: tick 'positive when exporting' in Settings > Grid meter" if k == "inuse" else
-                       "reads the wrong way round")
+            verdict = ("reads the wrong way round: " + reverse_fix(k, flipped)) if k.startswith("meter.") or k == "inuse" else "reads the wrong way round"
         elif a >= 0.9:
             verdict = "agrees"
         elif undecided:
@@ -232,7 +246,7 @@ def judge_grid_sources(samples: list[dict[str, float]], names: dict[str, str], p
         else:
             verdict = "does not match: check the sensor picked in Settings > Grid meter"
         out.append({"key": k, "name": names.get(k, k), "now_w": round(vals[-1]), "avg_w": round(sum(vals) / len(vals)),
-                    "agree_pct": None if a is None else round(100 * a), "ok": k == ref or (a is not None and a >= 0.9),
+                    "agree_pct": None if a is None else round(100 * a), "ok": k == ref or (a is not None and a >= 0.9 and not mirrored),
                     "verdict": verdict})
     out.sort(key=lambda x: (x["key"] != ref, x["ok"], x["name"]))
     return {"reference": ref, "reference_name": names.get(ref, ref), "sources": out}

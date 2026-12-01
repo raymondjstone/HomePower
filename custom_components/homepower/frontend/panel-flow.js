@@ -164,7 +164,8 @@ export default (U) => {
       b.toHouse = ac == null ? null : ac - (port[b.d.device_id] || 0);
     }
     let house = this.live.house_w;
-    if (house == null && grid != null) house = Math.max(0, grid + bats.reduce((a, b) => a + (b.toHouse || 0), 0) + (pv || 0));
+    // (other inverters' solar never below 0 here, as in the backend's figure: a standby draw is not the house's use)
+    if (house == null && grid != null) house = Math.max(0, grid + bats.reduce((a, b) => a + (b.toHouse || 0), 0) + Math.max(0, pv || 0));
     if (sf) {
       const by = Object.fromEntries((sf.branches || []).map((b) => [b.key, b.w]));
       by.other = sf.other_w;
@@ -193,7 +194,9 @@ export default (U) => {
       const n = set(`bat-${slugId(b.d.device_id)}`, soc != null && b.r.online ? `${Math.round(soc)}%` : b.r.online ? "–" : "Offline", b.d.name);
       if (n) {
         n.querySelector(".fp").textContent = (b.r.waiting ? "waiting" : !b.r.online ? "" : b.w == null ? "no reading" : Math.abs(b.w) < IDLE ? "idle" : b.w > 0 ? "charging" : "discharging")
-          + (b.pv != null && b.pv >= IDLE ? ` · solar ${fmtW(b.pv)}` : "");     // its own panels, part of this battery
+          + (b.pv != null && b.pv >= IDLE ? ` · solar ${fmtW(b.pv)}` : "")     // its own panels, part of this battery
+          // and how much of it its inverter passes on, when that is less (what it loses, and weak solar it cannot start on)
+          + (b.pv != null && b.pv >= IDLE && lv.pv_used_w != null && b.pv - lv.pv_used_w >= IDLE ? ` (${fmtW(lv.pv_used_w)} used)` : "");
         n.classList.toggle("off", !b.r.online);
         const bar = n.querySelector(".fsoc i"); if (bar) bar.style.width = `${Math.max(0, Math.min(100, soc || 0))}%`;
         n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? "no power reading" : "offline") : Math.abs(b.w) < IDLE ? "idle" : (b.w > 0 ? "charging " : "discharging ") + fmtW(Math.abs(b.w))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
@@ -245,14 +248,23 @@ export default (U) => {
     const el = this.shadowRoot.getElementById("fsum");
     if (!el) return;
     // into the house from the batteries (their own solar included), and out of the house into them (not their own solar)
-    const dis = f.bats.reduce((a, b) => a + (b.toHouse != null && b.toHouse > 0 ? b.toHouse : 0), 0), chg = f.bats.reduce((a, b) => a + (b.toHouse != null && b.toHouse < 0 ? -b.toHouse : 0), 0);
+    const dis = f.bats.reduce((a, b) => a + (b.toHouse != null && b.toHouse > 0 ? b.toHouse : 0), 0);
+    // what goes from the house into a battery is charging only up to what it charges at: the rest passes through it to the
+    // sockets on its backup port (a battery putting out less than they draw takes the difference from the house)
+    let chg = 0, thru = 0;
+    for (const b of f.bats) {
+      if (b.toHouse == null || b.toHouse >= 0) continue;
+      const c = Math.min(-b.toHouse, Math.max(0, b.w || 0));
+      chg += c; thru += -b.toHouse - c;
+    }
     const imp = f.grid > 0 ? f.grid : 0, exp = f.grid < 0 ? -f.grid : 0, pv = f.pv > 0 ? f.pv : 0;
     const parts = [[imp, "Grid", U.INK.err], [dis, "Batteries", U.INK.discharge], [pv, "Solar", "var(--hp-solar)"]].filter((x) => x[0] >= IDLE);
     const tot = parts.reduce((a, x) => a + x[0], 0);
     const bar = tot ? `<div class="fbar">${parts.map(([v, n, c]) => `<i style="width:${((v / tot) * 100).toFixed(1)}%;background:${c}" title="${n} ${fmtW(v)}"></i>`).join("")}</div>` : "";
     const sw = (c) => `<i class="sw" style="background:${c}"></i>`;
     const from = parts.length ? `Power in: ${parts.map(([v, n, c]) => `<span class="fsi">${sw(c)}${n} <b>${fmtW(v)}</b> (${Math.round((v / tot) * 100)}%)</span>`).join(" ")}` : "Nothing flowing in right now";
-    const to = [chg >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}charging batteries <b>${fmtW(chg)}</b></span>` : "", exp >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}exporting <b>${fmtW(exp)}</b></span>` : ""].filter(Boolean);
+    const to = [chg >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}charging batteries <b>${fmtW(chg)}</b></span>` : "",
+      thru >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}through a battery to its backup sockets <b>${fmtW(thru)}</b></span>` : "", exp >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}exporting <b>${fmtW(exp)}</b></span>` : ""].filter(Boolean);
     const sk = f.measured != null ? `<span class="fsi">Sockets <b>${fmtW(f.measured)}</b></span>${f.socks && f.socks.other != null ? `<span class="fsi">Unallocated <b>${fmtW(f.socks.other)}</b></span>` : ""}` : "";
     el.innerHTML = `${bar}<div class="legend"><span>${from}</span>${f.house != null ? `<span class="fsi">House using <b>${fmtW(f.house)}</b></span>` : ""}${sk}${to.length ? `<span>Going to: ${to.join(" ")}</span>` : ""}</div>`
       + (f.over ? `<p class="hint" style="font-size:12px;color:#b45309;margin:6px 0 0">The sockets add up to more than the house is using: two may measure the same thing, or one feeds a battery (Sockets tab).</p>` : "");

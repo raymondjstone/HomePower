@@ -709,7 +709,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
                     "devices": {d: {"soc": find(f"{d}_soc"), "power": find(f"{d}_power"), "solar": find(f"{d}_solar")}
                                 for d in self.devices},
                     # the energy (kWh) sensors, for the Energy dashboard guide
-                    "energy": {"grid_in": find("energy_grid_in"), "grid_out": find("energy_grid_out"), "solar": find("energy_pv_in"),
+                    "energy": {"grid_in": find("energy_grid_in"), "grid_out": find("energy_grid_out"), "solar": find("energy_pv_in"), "solar_used": find("energy_pv_used_in"),
                                "house": find("energy_load_in"),
                                "batteries": {d: {"in": find(f"energy_bat_{d}_in"), "out": find(f"energy_bat_{d}_out")} for d in self.devices},
                                "meters": {m: {k: find(f"meter:{m}_{k}") for k in ("grid_in", "grid_out", "solar_in")} for m in self.meters}}}

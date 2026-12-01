@@ -52,6 +52,7 @@ class AccountingMixin:
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]
         _solar_total: Any
+        _solar_used_total: Any
         _is_cheap: Any
         _log: Any
         _price_now: Any
@@ -144,9 +145,11 @@ class AccountingMixin:
         self._account_meters(wall)
         pv = self._solar_total(actuals)       # the batteries' own panels and solar measured by a smart meter
         pv_in, _ = self.meter.add("pv", wall, pv)
+        pv_used_in, _ = self.meter.add("pv_used", wall, self._solar_used_total(actuals))     # (what the inverters passed on: no clipped solar)
         price = self._price_now(rates, now)
         self._cheap_now = self._is_cheap(rates, now, price)
-        self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price))
+        self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price),
+                       pv_used_kwh=pv_used_in)
         load_w = self._house_load(actuals, grid, pv or 0.0)
         l_in, _ = self.meter.add("load", wall, load_w)
         self.usage.add(now, g_in, g_out, l_in, pv_in)

@@ -47,3 +47,32 @@ def test_a_meter_or_your_own_sensor_that_measures_something_else():
     assert "grid clamp" in s["meter.shed"]["verdict"] and "Settings > Grid meter" in s["inuse"]["verdict"]
     from core.sanity import mirror_images
     assert not mirror_images(None, 100) and not mirror_images(1000, 900)
+
+
+def test_a_meter_turned_round_is_found_while_batteries_hold_the_grid_near_zero():
+    # the user's Anker smart meter: the batteries keep the grid within a few watts of 0 most of the time, where the two
+    # readings agree whichever way round; when the house does import (cheap-rate charging), it reads the same as export
+    near0 = [{"glow": 10 + i, "meter.anker": -8 - i} for i in range(26)]
+    charging = [{"glow": 1500 + 20 * i, "meter.anker": -1490 - 20 * i} for i in range(4)]
+    s = by(judge_grid_sources(near0 + charging, {**NAMES, "meter.anker": "smart meter Anker"}))["meter.anker"]
+    assert s["agree_pct"] == 87, s
+    assert s["verdict"].startswith("reads the wrong way round: tick Reverse"), s
+    assert not s["ok"]
+    # a meter that measures something else, not turned round, near 0 most of the time too: still "does not measure"
+    other = [{"glow": 1500, "meter.anker": 200}] * 4
+    s = by(judge_grid_sources(near0 + other, {**NAMES, "meter.anker": "smart meter Anker"}))["meter.anker"]
+    assert s["verdict"].startswith("does not measure the whole house"), s
+    # mirrored when clear of zero, but near 0 so often it agrees 90 %+: still called turned round, never "ok"
+    s = by(judge_grid_sources(near0 * 2 + charging, NAMES | {"meter.anker": "A"}))["meter.anker"]
+    assert s["agree_pct"] >= 90 and s["verdict"].startswith("reads the wrong way round") and not s["ok"], s
+
+
+def test_the_fix_for_a_reversed_reading_follows_its_setting_now():
+    samples = [{"glow": 1200, "meter.anker": -1190, "inuse": -1180} for _ in range(5)]
+    s = by(judge_grid_sources(samples, NAMES))
+    assert s["meter.anker"]["verdict"] == "reads the wrong way round: tick Reverse on its grid part"
+    assert "tick 'positive when exporting'" in s["inuse"]["verdict"] and "untick" not in s["inuse"]["verdict"]
+    # the user's Anker meter: Reverse already ticked on its grid part, which is what turned it round
+    s = by(judge_grid_sources(samples, NAMES, flipped={"meter.anker", "inuse"}))
+    assert s["meter.anker"]["verdict"] == "reads the wrong way round: untick Reverse on its grid part (it is ticked)"
+    assert "untick 'positive when exporting'" in s["inuse"]["verdict"]

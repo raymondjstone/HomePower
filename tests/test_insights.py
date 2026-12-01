@@ -67,6 +67,19 @@ def test_daily_stats():
     assert d.self_consumption("2026-11-11") is None and DailyStats(d.dump()).cheap_share("2026-11-10") == 75.0
 
 
+def test_solar_used_at_home_leaves_out_clipped_solar():
+    d = DailyStats()
+    # the panels report 4 kWh, but 1.5 kWh of it was weak solar the inverters could not start on; 0.5 kWh exported
+    d.add("2026-12-02", import_kwh=0.3, pv_used_kwh=0.0)                     # (the day begins at night)
+    d.add("2026-12-02", pv_kwh=4.0, export_kwh=0.5, pv_used_kwh=2.5)
+    assert d.self_consumption("2026-12-02") == 80.0, d.days                  # 2 of the 2.5 kWh used: not 3.5 of 4
+    assert DailyStats(d.dump()).self_consumption("2026-12-02") == 80.0       # kept over a restart
+    # the day solar used began being counted (an update mid-day): that day stays on the panels' figure, not on a part
+    old = DailyStats({"2026-12-01": {"pv": 3.0, "export": 0.3}})
+    old.add("2026-12-01", pv_kwh=1.0, pv_used_kwh=0.2)
+    assert "pv_used" not in old.days["2026-12-01"] and old.self_consumption("2026-12-01") == 92.5
+
+
 def test_health_efficiency_and_degradation():
     h = Health()
     totals = {"a": (0.0, 0.0)}
@@ -468,3 +481,16 @@ def test_outages_seen_by_two_batteries_are_counted_once():
     g.observe("a", "a", True, t0 + timedelta(days=2), 60)    # a second, separate outage (still open)
     count, mins = g.outages_since((t0 - timedelta(days=1)).isoformat(), t0 + timedelta(days=2, minutes=10))
     assert count == 2 and abs(mins - 40) < 0.5, (count, mins)
+
+
+def test_a_slow_pack_drift_is_judged_against_where_it_began():
+    from core.insights import HealthTrend
+    # the user's X1: the pack voltage spread (%) each day, about 2.5 for a week, then creeping up to 5.06 on 29 November
+    spread = [2.49, 3.06, 2.5, 2.48, 2.28, 2.47, 2.85, 3.43, 2.85, 4.0, 4.0, 4.32, 4.31, 4.58, 5.06]
+    h = HealthTrend()
+    for i, sp in enumerate(spread):
+        h.update(f"2026-11-{15 + i}", "x1", 30.0, (100.0, 100.0 + sp))     # (packs 100 V and 100 + sp V: about sp % apart)
+    assert "drifted apart" in (h.warning("x1") or ""), h.series("x1")      # 5 % against the 2.5 % it began at
+    # a day back down to the usual: no warning
+    h.update("2026-11-30", "x1", 30.0, (100.0, 102.9))
+    assert h.warning("x1") is None

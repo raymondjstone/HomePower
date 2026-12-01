@@ -67,3 +67,16 @@ def test_switching_to_the_batterys_own_counters_is_not_a_drop():
     for i, w in enumerate(("2026-W45", "2026-W46", "2026-W47")):
         h.update(w, {"x1": (520.0 + 10 * i, 458.0 + 9 * i if i < 2 else 458.0 + 9 + 6, 5.0, True)})
     assert h.degraded("x1") and "fell to 60%" in h.degraded("x1")    # a real drop on its own counters is still found
+
+
+def test_a_week_with_more_out_than_in_is_no_figure_and_raises_no_false_warning():
+    # the user's Ultra X: a week that read over 100 % (what it held at the start not recorded), then 77 %, then 73 %.
+    # Shown as 100 % it lifted the weeks before to "about 88.6 %" and warned of a fall from it.
+    h = Health({"weeks": {"2026-W46": {"u": {"in": 2.0, "out": 3.0}}, "2026-W47": {"u": {"in": 10.0, "out": 7.72, "stored": 0.0}}},
+                "base": {"u": {"in": 12.0, "out": 10.72, "stored": 5.0}}, "base_week": "2026-W48"})
+    h.update("2026-W49", {"u": (22.0, 18.0, 5.0)})                        # 10 in, 7.28 out, holds the same: 72.8 %
+    assert h.efficiency("u") == [("2026-W47", 77.2), ("2026-W48", 72.8)], h.efficiency("u")
+    assert h.degraded("u") is None, h.degraded("u")
+    # a little over 100 % is rounding in what it holds (read from its charge level): 100 %
+    h2 = Health({"weeks": {"2026-W40": {"b": {"in": 10.0, "out": 9.0, "stored": 1.3}}}})
+    assert h2.efficiency("b") == [("2026-W40", 100.0)]

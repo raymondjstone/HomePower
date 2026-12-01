@@ -830,15 +830,19 @@ sensors there.
 **Sensors:**
 
 - Whole system: battery power, stored energy, grid power, electricity price now, savings today, savings this month, home
-  battery (all batteries as one, with totals in its attributes), solar self-consumption today, cheap-rate share of grid
-  import today.
+  battery (all batteries as one, with totals in its attributes), solar self-consumption today (the share of the solar the
+  inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy
   imported and exported (while a Glow display's local feed is live, what the supplier's meter itself counts; else the
   grid reading added up), solar energy, and **house
-  energy used** (what the house consumed: from a battery that measures the house, else worked out from the grid reading,
-  the batteries and all solar). Solar energy
+  energy used** (what the house consumed: the grid reading plus what each battery puts out plus other inverters' solar,
+  less what a battery's backup sockets supply; a battery's own load figure only with no grid reading). Solar energy
   is all the solar HomePower measures: the batteries' own panels and solar from another inverter that a
-  [smart meter](#smart-meters) (or an Anker battery's paired meter) measures. If the Energy dashboard already has that
+  [smart meter](#smart-meters) (or an Anker battery's paired meter) measures. **Solar energy used** is the part of it that
+  is actually used: what a battery's inverter loses, and weak solar it cannot start on (its panels report it, but it is
+  clipped), are left out. Put one of the two in the Energy dashboard, never both. Insights shows both (solar energy used
+  against what the panels gave since it began being counted); a battery's circle on the Flow chart shows its panels'
+  figure and, when it is less, how much of it is used. If the Energy dashboard already has that
   other inverter as a solar source of its own, do not add HomePower's solar energy as well, or that solar counts twice.
 - Per meter: each [smart meter](#smart-meters) is a device with its grid power and/or solar power; on the HomePower device,
   *Solar power (other inverter)*.
@@ -847,7 +851,7 @@ sensors there.
   Energy dashboard) and **Battery savings** (the running total of the estimate below).
 - Per battery: charge, power, solar power (the battery's own reading, the same figure as the side panel's *Solar* chip;
   a Solarbank's PV power; on an X1 the total of its PV inputs, the same as *PV input power*), target (what HomePower wants it to do, with the reason in its attributes), energy charged,
-  energy discharged, round-trip efficiency, cycles. In the Energy dashboard, add each battery under *Battery systems* with
+  energy discharged, round-trip efficiency and cycles (both from the battery's own lifetime counters where it reports them). In the Energy dashboard, add each battery under *Battery systems* with
   its *energy charged* as "energy going in" and *energy discharged* as "energy coming out". While a battery's readings
   are only stale (see *Readings stale*), its sensors keep their last good value and its target sensor's `stale` attribute
   is true; once it is shown Offline its charge, power, solar and PV sensors

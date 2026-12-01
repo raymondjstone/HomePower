@@ -86,3 +86,14 @@ def battery_ac_w(a: Actual) -> float:
     if a.ac_w is not None:
         return a.ac_w
     return (a.pv_w or 0.0) - (a.power_w or 0.0)
+
+
+def battery_pv_used(a: Actual) -> float | None:
+    """How much of a battery's own solar (pv_w, what its panels give) it actually uses now: its AC side plus its charging,
+    never more than its panels give. What its inverter loses, and weak solar it cannot start on (clipped), read in pv_w but not here. With no
+    AC figure from the battery, all of it."""
+    if a.pv_w is None:
+        return None
+    if a.ac_w is None or a.power_w is None:
+        return a.pv_w
+    return max(0.0, min(a.pv_w, a.ac_w + a.power_w))

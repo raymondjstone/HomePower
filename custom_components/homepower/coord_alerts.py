@@ -15,7 +15,7 @@ from .const import DOMAIN
 from .core.models import Actual
 from .core.anker_x1_map import X1_ALARMS
 from .core.rates import RateTable
-from .core.sanity import grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree
+from .core.sanity import grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree, reverse_fix
 from .core.reconcile import Decision
 from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, REPAIR_KINDS, repair_id)
 
@@ -406,7 +406,16 @@ class AlertsMixin:
         """Diagnostics: which whole-house grid reading is right (core/sanity.judge_grid_sources) over the last hour."""
         key = str(getattr(self, "grid_source_key", "") or "")
         prefer = "glow" if key == "glow" else key if key.startswith(("bat.", "cloud.", "meter.")) else "inuse" if key == "sensor" else None
-        return judge_grid_sources([s for _t, s in self.__dict__.get("_grid_samples", [])], self._grid_names, prefer)
+        return judge_grid_sources([s for _t, s in self.__dict__.get("_grid_samples", [])], self._grid_names, prefer, self._grid_flipped())
+
+    def _grid_flipped(self) -> set[str]:
+        """The whole-house grid readings set to read reversed now (core/sanity.reverse_fix): a smart meter whose grid part has
+        Reverse ticked, and "inuse" while the grid sensor is set positive when exporting."""
+        out = {f"meter.{m['meter_id']}" for m, _src in getattr(self, "meters", [])
+               if any(c.get("role") == "grid" and c.get("invert") for c in (m.get("channels") or []))}
+        if getattr(self.settings, "grid_invert", False):
+            out.add("inuse")
+        return out
 
     async def _check_grid_sources(self, now_s: float) -> None:
         """Readings that should all be the house's grid power and clearly disagree, for 10 minutes running: at least one of
@@ -453,15 +462,23 @@ class AlertsMixin:
         if odd:
             k = odd[0]
             others = ", ".join(f"{found[o][0]} ({found[o][1]:+.0f} W)" for o in keys if o != k)
-            want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has disagreed for 10 minutes with the other readings of "
-                                         f"your house's grid, which agree: {others}. It probably does not measure the whole house. {use_txt} {fix}")
+            if all(mirror_images(found[k][1], found[o][1]) for o in keys if o != k):
+                # the others' power, turned round: this one reads the wrong way round, it does not measure somewhere else
+                mirror.add(f"griddisagree:{k}")
+                want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has read the opposite way to the other readings of your "
+                                             f"house's grid for 10 minutes ({others}): it reads the wrong way round. To fix it, "
+                                             f"{reverse_fix(k, self._grid_flipped())}. {use_txt}")
+            else:
+                want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has disagreed for 10 minutes with the other readings of "
+                                             f"your house's grid, which agree: {others}. It probably does not measure the whole house. {use_txt} {fix}")
         else:
             for k1, k2 in sorted(apart):
                 (n1, w1), (n2, w2) = found[k1], found[k2]
                 if mirror_images(w1, w2):          # the same power, one turned round: a reversed reading, not another place
                     mirror.add(f"griddisagree:{k1}|{k2}")
-                    why = ("they are mirror images of each other, so one of them reads the wrong way round (tick Reverse on a smart "
-                           "meter's grid part, or 'positive when exporting' for your grid sensor in Settings > Grid meter).")
+                    why = ("they are mirror images of each other, so one of them reads the wrong way round (change Reverse on a smart "
+                           "meter's grid part, or 'positive when exporting' for your grid sensor in Settings > Grid meter: tick it, "
+                           "or untick it if it is ticked).")
                 else:
                     why = "at least one of them does not measure the whole house."
                 want[f"griddisagree:{k1}|{k2}"] = (f"{n1} ({w1:+.0f} W) and {n2} ({w2:+.0f} W) should both be your house's grid reading but "

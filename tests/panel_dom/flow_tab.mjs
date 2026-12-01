@@ -64,6 +64,20 @@ must("an idle battery's line stops and loses its label", el._flowSpeed["bat:a"] 
 el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, power_w: 0, pv_w: 100, ac_w: 0 } } };
 el._flowPatch();
 must("clipped solar is not drawn going into the house", el._flowSpeed["bat:a"] === 0 && /solar 100 W/.test(txt("fn-bat-a")), JSON.stringify(el._flowSpeed) + " " + txt("fn-bat-a"));
+el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, pv_used_w: 0 } } }; el._flowPatch();
+must("both: what its panels give and how much of it is used", /solar 100 W \(0 W used\)/.test(txt("fn-bat-a")), txt("fn-bat-a"));
+el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, pv_used_w: 95 } } }; el._flowPatch();
+must("nearly all of it used: one figure", /solar 100 W/.test(txt("fn-bat-a")) && !/used/.test(txt("fn-bat-a")), txt("fn-bat-a"));
+// a battery putting out 185 W while the socket on its backup port draws 260 W (the user's Ultra X and Desk): the 75 W from
+// the house passes through it to that socket, it is not charging
+const live0 = el.live;
+el.live = { ...el.live, socket_flow: { branches: [{ key: "s:desk", parent: "a", w: 260 }], other_w: 0, measured_w: 260 },
+  devices: { ...el.live.devices, a: { online: true, soc: 60, power_w: -185, pv_w: 0 }, "b:2": { online: true, soc: 40, power_w: -400, pv_w: 0 } } };
+el._flowPatch();
+must("passing through to backup sockets is not called charging", !/charging batteries/.test(txt("fsum")) && /backup sockets 75 W/.test(txt("fsum")), txt("fsum"));
+el.live = { ...el.live, devices: { ...el.live.devices, a: { online: true, soc: 60, power_w: 500, pv_w: 0 } } }; el._flowPatch();
+must("charging and feeding its backup sockets: each named", /charging batteries 500 W/.test(txt("fsum")) && /backup sockets 260 W/.test(txt("fsum")), txt("fsum"));
+el.live = live0; el._flowPatch();
 
 globalThis.matchMedia = (q) => ({ matches: /reduce/.test(q) });
 el.live = { ...el.live, grid_w: 3000 }; el._tick(true); await wait(10);

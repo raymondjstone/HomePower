@@ -45,6 +45,12 @@ async def main():
     await dr.async_load(hass)
     await er.async_load(hass)
     mgr = HomePowerManager(hass); await mgr.async_load()
+    # upgrading from a version without solar energy used: the solar counted before is not compared with it
+    mgr.energy = {"pv_in": 850.0}
+    old = HomePowerCoordinator(hass, entry, mgr, *mgr.build())
+    assert old.meter.get("pv_used_from") == 850.0 and old.view()["energy"]["pv_since_used"] == 0.0, old.meter.totals
+    old.stop_listening()                   # (only built to check the upgrade: it must not answer phone notification taps)
+    mgr.energy = {}
     coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
     coord.set_meters(mgr.build_meters())
     _harness.attach(hass, entry, mgr)
@@ -207,7 +213,7 @@ async def main():
             ereg.async_get_or_create("sensor", "homepower", uid, suggested_object_id=uid.replace(":", "_"))
     en = mgr.entity_ids()["energy"]
     did = next(iter(mgr.devices))
-    assert en["grid_in"] and en["grid_out"] and en["solar"] and en["house"], en
+    assert en["grid_in"] and en["grid_out"] and en["solar"] and en["solar_used"] and en["house"], en
     assert en["batteries"][did]["in"] and en["batteries"][did]["out"], en["batteries"]
     assert en["meters"]["house"]["grid_in"] and en["meters"]["house"]["solar_in"] and en["meters"]["shed"]["grid_in"] is None, en["meters"]
     from custom_components.homepower.entity import meter_identifier
@@ -231,10 +237,14 @@ async def main():
 
     # solar energy and the house's use include the other solar
     before = coord.meter.totals.get("pv_in", 0.0)
+    used_before = coord.meter.totals.get("pv_used_in", 0.0)
     for _ in range(3):
         await asyncio.sleep(0.3)
         await coord.async_refresh()
     assert coord.meter.totals.get("pv_in", 0.0) > before, coord.meter.totals
+    assert coord.meter.totals.get("pv_used_in", 0.0) > used_before, "solar used is counted too (another inverter's: all of it)"
+    ev = coord.view()["energy"]
+    assert ev["pv_used_in"] <= ev["pv_since_used"] <= ev["pv_in"], ev      # compared over the same time
     house = coord.view()["house_w"]
     assert house == -700 - 1500 + 3100, house       # grid (exporting 700) less the battery charging 1500, plus all the solar
 
