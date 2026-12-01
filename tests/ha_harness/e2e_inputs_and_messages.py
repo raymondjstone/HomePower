@@ -202,6 +202,17 @@ async def messages(h):
     day = coord._daily_summary(monday, {"soc": 50, "stored_kwh": 5, "runtime_h": 4})
     for words in ("Yesterday: charged 5.0", "70% of your solar", "60% of grid energy", "lasts about 4 h"):
         assert words in day, (words, day)
+    # ...and the alerts happening now (not a suppressed one) and anything unusual about each battery's day
+    did, bname = coord.adapters[0].config.device_id, coord.adapters[0].config.name
+    coord.alerts.observe(f"stuck:{did}", True, 0, 0); coord.alerts.observe(f"protect:{did}", True, 0, 0)
+    h.mgr.suppressed[f"protect:{did}"] = {"label": "x", "at": "", "until": ""}
+    coord.availability.days[did] = {y: {"ok_s": 3000.0, "off_s": 600.0, "drops": 1.0, "longest_s": 600.0, "in_kwh": 3.0, "out_kwh": 0.0}}
+    day = coord._daily_summary(monday, {"soc": 50, "stored_kwh": 5, "runtime_h": 4})
+    assert f"Alerts now: {bname} - battery not charging." in day and "protection" not in day, day
+    assert f"{bname} could be read only 83.3% of the day (1 dropout, the longest 10 min)." in day, day
+    for k in (f"stuck:{did}", f"protect:{did}"):
+        coord.alerts.forget(k)
+    h.mgr.suppressed.clear(); coord.availability.days.pop(did)
 
     coord.apply_settings({"weekly_digest": True, "daily_summary_time": "09:00", "notify_cheap_soon": True, "cheap_soon_below_pct": 90,
                           "price_peak": 0.3, "price_offpeak": 0.1, "offpeak_start": "09:20", "offpeak_end": "10:00"})

@@ -8,14 +8,14 @@ from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, Sen
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL, PERCENTAGE, EntityCategory, UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .const import DOMAIN
 from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
 from .core.models import Actual
-from .core.meters import KINDS as METER_KINDS
+from .core.meters import KINDS as METER_KINDS, meter_energy_keys
 from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator does the fetching
@@ -26,7 +26,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
     coord: HomePowerCoordinator = entry.runtime_data.coordinator
     add([BatteryFlow(coord, entry), StoredEnergy(coord, entry), GridPower(coord, entry),
          EnergyTotal(coord, entry, "grid_in", "grid_energy_imported"), EnergyTotal(coord, entry, "grid_out", "grid_energy_exported"),
-         EnergyTotal(coord, entry, "pv_in", "solar_energy"), Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
+         EnergyTotal(coord, entry, "pv_in", "solar_energy"), EnergyTotal(coord, entry, "pv_used_in", "solar_energy_used"),
+         EnergyTotal(coord, entry, "load_in", "house_energy"),
+         Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
          HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
          ExtSolarPower(coord, entry)])
@@ -56,6 +58,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             want = frozenset(c["role"] for c in m["channels"] if c["role"] != "none")
             if METER_KINDS[m["kind"]]["driver"] == "anker_meter":
                 want |= {"ct1", "ct2"}
+            want |= {"grid_in", "grid_out"} if "grid" in want else set()        # its energy, for the Energy dashboard
+            want |= {"solar_in"} if "solar" in want else set()
             was = known_meters.get(mid)
             if was is not None and was[0] != m["name"]:
                 _rename_meter(mid, m["name"])
@@ -63,7 +67,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             if gone := have - want:
                 _drop_meter_sensors(mid, gone)
             for suffix in sorted(want - have):
-                ents.append(MeterChannelPower(coord, entry, m, suffix) if suffix in ("ct1", "ct2") else MeterPower(coord, entry, m, suffix))
+                ents.append(MeterChannelPower(coord, entry, m, suffix) if suffix in ("ct1", "ct2")
+                            else MeterEnergy(coord, entry, m, suffix) if suffix in ("grid_in", "grid_out", "solar_in")
+                            else MeterPower(coord, entry, m, suffix))
             known_meters[mid] = (m["name"], want)
             _describe_meter(mid)
         if ents:
@@ -106,7 +112,33 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         except Exception:  # noqa: BLE001 - only a name
             _LOGGER.debug("could not rename the device of meter %s", mid, exc_info=True)
 
+    known_sockets: dict[str, SocketEnergy] = {}
+
+    def _sync_sockets() -> None:
+        """Each socket's energy (HomePower's own total of what it drew), on HomePower's device, for the Energy dashboard's
+        individual devices. A renamed socket's sensor is renamed; a removed one's goes (manager_sockets)."""
+        now = {s["socket_id"]: s for s in coord.sockets}
+        for sid in [k for k in known_sockets if k not in now]:
+            known_sockets.pop(sid)
+        ents: list[SensorEntity] = []
+        reg = er.async_get(hass)
+        for sid, sk in now.items():
+            had = known_sockets.get(sid)
+            if had is not None and had.entity_id and reg.async_get(had.entity_id) is None:
+                had = None          # removed and added again before this ran (manager_sockets dropped its sensor): a new one
+            if had is None:
+                known_sockets[sid] = SocketEnergy(coord, entry, sk)
+                ents.append(known_sockets[sid])
+            elif had.translation_placeholders.get("name") != sk["name"] or (had.icon or "") != (sk.get("icon") or ""):
+                had.follow(sk)
+        if ents:
+            add(ents)
+
     def _sync() -> None:
+        try:
+            _sync_sockets()
+        except Exception:  # noqa: BLE001 - the sockets' sensors must never stop the batteries' being added
+            _LOGGER.debug("could not add the sockets' sensors", exc_info=True)
         try:
             _sync_meters()
         except Exception:  # noqa: BLE001 - the meters' sensors must never stop the batteries' being added
@@ -378,9 +410,9 @@ class ExtSolarPower(_Base):
 class _MeterBase(_Base):
     """A reading of one of HomePower's smart meters, on the meter's own device."""
 
-    _attr_device_class = SensorDeviceClass.POWER
-    _attr_state_class = SensorStateClass.MEASUREMENT
-    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_device_class: SensorDeviceClass | None = SensorDeviceClass.POWER
+    _attr_state_class: SensorStateClass | str | None = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement: str | None = UnitOfPower.WATT
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], suffix: str) -> None:
         super().__init__(coord, entry)
@@ -427,6 +459,89 @@ class MeterChannelPower(_MeterBase):
         r = self._reading()
         v = None if r is None else r.channels.get(self._key)
         return None if v is None else round(v)
+
+
+class MeterEnergy(_MeterBase):
+    """A meter's energy for the Energy dashboard: grid energy imported / exported (an Anker meter's own counters, which
+    survive restarts; other meters' grid power added up by HomePower) and the solar energy it measures (added up)."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], kind: str) -> None:
+        super().__init__(coord, entry, meter, kind)
+        self._kind = kind
+        if kind == "grid_in":
+            self._attr_translation_key = "meter_grid_energy_imported"
+        elif kind == "grid_out":
+            self._attr_translation_key = "meter_grid_energy_exported"
+        else:
+            self._attr_translation_key = "meter_solar_energy"
+
+    def _meter_cfg(self) -> dict[str, Any] | None:
+        return next((m for m, _s in self.coordinator.meters if m["meter_id"] == self._mid), None)
+
+    @property
+    def available(self) -> bool:
+        return super(_MeterBase, self).available and self._meter_cfg() is not None    # HomePower's own total: kept while offline
+
+    @property
+    def native_value(self) -> float | None:
+        # HomePower's own totals (an Anker meter's: its counters' rises, coord_meters._count_meter_grid), which only go up
+        if self._meter_cfg() is None:
+            return None
+        gkey, skey = meter_energy_keys(self._mid)
+        if self._kind == "solar_in":
+            return round(self.coordinator.meter.get(f"{skey}_in"), 3)
+        return round(self.coordinator.meter.get(f"{gkey}_{'in' if self._kind == 'grid_in' else 'out'}"), 3)
+
+
+class SocketEnergy(_Base):
+    """A socket's energy: what it has drawn, added up by HomePower from its sensor (core/sockets.py). Kept while the socket's
+    sensor has no reading: it is a lifetime total."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_suggested_display_precision = 2
+    _attr_translation_key = "socket_energy"
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, sock: dict[str, Any]) -> None:
+        super().__init__(coord, entry)
+        self._sid = sock["socket_id"]
+        self._attr_translation_placeholders = {"name": sock["name"]}
+        self._attr_unique_id = f"{entry.entry_id}_socket_{self._sid}_energy"
+        if sock.get("icon"):
+            self._attr_icon = sock["icon"]
+
+    def follow(self, sock: dict[str, Any]) -> None:
+        """The socket's new name or icon (changed on the Sockets tab)."""
+        self._attr_translation_placeholders = {"name": sock["name"]}
+        self.__dict__.pop("name", None)          # Home Assistant keeps the name it worked out: it is worked out again
+        self._attr_icon = sock.get("icon") or None    # none: the usual socket icon (icons.json)
+        if self.hass is not None and self.entity_id:
+            self.async_write_ha_state()
+
+    @property
+    def available(self) -> bool:
+        return super().available and any(s["socket_id"] == self._sid for s in self.coordinator.sockets)
+
+    @property
+    def native_value(self) -> float:
+        from .coord_sockets import socket_energy_key
+
+        return round(self.coordinator.meter.get(socket_energy_key(self._sid) + "_in"), 3)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        from homeassistant.util import dt as dt_util
+
+        d = self.coordinator.socket_log.day(dt_util.now().strftime("%Y-%m-%d"), self._sid)
+        r = self.coordinator.socket_readings.get(self._sid) or {}
+        return {"power_w": r.get("w"), "today_kwh": round(sum(d["kwh"]), 3) if d else 0.0,
+                "today_cost": round(d["cost"], 2) if d and d["priced"] > 0 else None}
 
 
 class EnergyTotal(_Base):
@@ -518,7 +633,9 @@ class PriceNow(_Base):
 
 
 class Efficiency(_BatteryBase):
-    """Round-trip efficiency: energy discharged / energy charged over the battery's recorded life."""
+    """Round-trip efficiency: energy discharged / energy charged over the battery's recorded life. From the battery's own
+    lifetime counters where it reports them (as the Health card and the energy check do): HomePower's counting can miss
+    what it does, such as an X1 whose battery-power register reads 0 W while its charge falls."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = PERCENTAGE
@@ -529,9 +646,13 @@ class Efficiency(_BatteryBase):
 
     @property
     def native_value(self) -> float | None:
-        m = self.coordinator.meter
-        cin = m.get(f"bat:{self._did}_in")
-        return round(100 * m.get(f"bat:{self._did}_out") / cin, 1) if cin >= 1.0 else None   # needs >= 1 kWh of history
+        own = (self.coordinator.__dict__.get("_own_last") or {}).get(self._did)     # ((charged, discharged), when)
+        if own is not None:
+            cin, cout = float(own[0][0]), float(own[0][1])
+        else:
+            m = self.coordinator.meter
+            cin, cout = m.get(f"bat:{self._did}_in"), m.get(f"bat:{self._did}_out")
+        return round(100 * cout / cin, 1) if cin >= 1.0 else None   # needs >= 1 kWh of history
 
 
 class Cycles(_BatteryBase):
@@ -548,7 +669,11 @@ class Cycles(_BatteryBase):
     def native_value(self) -> float:
         a = next((x for x in self.coordinator.adapters if x.config.device_id == self._did), None)
         cap_kwh = max(a.config.caps.capacity_wh if a else 1, 1) / 1000   # follows edits to the capacity
-        return round(self.coordinator.meter.get(f"bat:{self._did}_out") / cap_kwh, 1)
+        # what it has discharged: by its own lifetime counter where it reports one (HomePower's counting can miss some, as for
+        # the efficiency), else HomePower's
+        own = (self.coordinator.__dict__.get("_own_last") or {}).get(self._did)
+        out = float(own[0][1]) if own is not None else self.coordinator.meter.get(f"bat:{self._did}_out")
+        return round(out / cap_kwh, 1)
 
 
 class HomeBattery(_Base):

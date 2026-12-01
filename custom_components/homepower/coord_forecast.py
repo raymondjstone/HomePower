@@ -42,6 +42,8 @@ class ForecastMixin:
         _weather_busy: Any
         _weather_at: Any
         _has_solar: Any
+        _takes_other_solar: Any
+        profile: Any
         adapters: list[DeviceAdapter]
         cold_model: ColdModel
         daily: DailyStats
@@ -95,10 +97,14 @@ class ForecastMixin:
             from homeassistant.loader import async_get_integration
 
             tz = dt_util.now().tzinfo
+            starting = False         # a forecast integration being set up or reloaded: what there was stands for now
             for domain in FORECAST_PLATFORMS:
                 wanted = [e for e in self.hass.config_entries.async_entries(domain) if not e.disabled_by and e.source != "ignore"]
                 entries = [e for e in wanted if e.state is ConfigEntryState.LOADED]
                 if not entries:
+                    starting = starting or any(e.state in (ConfigEntryState.NOT_LOADED, ConfigEntryState.SETUP_IN_PROGRESS,
+                                                           ConfigEntryState.SETUP_RETRY, ConfigEntryState.UNLOAD_IN_PROGRESS)
+                                               for e in wanted)
                     continue
                 try:
                     platform = await (await async_get_integration(self.hass, domain)).async_get_platform("energy")
@@ -112,24 +118,28 @@ class ForecastMixin:
                     sys.modules.get("homeassistant.components.forecast_solar.coordinator"), "energy_by_period_start")
                 total: dict[str, list[float]] = {}
                 whole = len(entries) == len(wanted)
+                failed = False
                 for e in entries:
                     try:
                         data = await fetch(self.hass, e.entry_id)
                     except Exception:  # noqa: BLE001 - one plane failing must not stop the refresh
                         _LOGGER.debug("solar forecast from %s failed", domain, exc_info=True)
-                        data = None
+                        data, failed = None, True
                     found = hours_by_day(data.get("wh_hours") if isinstance(data, dict) else None, tz, by_end)
                     whole = whole and bool(found)
                     for day, hours in found.items():
                         acc = total.setdefault(day, [0.0] * 24)
                         for i, v in enumerate(hours):
                             acc[i] += v
-                if total and not whole:
-                    self._solar_at -= 840                 # try again in a minute
+                if (total or failed) and not whole:
+                    self._solar_at -= 840                 # try again in a minute (a fetch that failed keeps what there was too)
                     return
                 if total:
                     self.solar_hours = total
                     return
+            if starting:
+                self._solar_at -= 840                     # try again in a minute, keeping what there was
+                return
             self.solar_hours = {}
         except Exception:  # noqa: BLE001 - a background task: an error must not escape as "Task exception was never retrieved"
             _LOGGER.debug("hourly solar forecast refresh failed", exc_info=True)
@@ -253,16 +263,35 @@ class ForecastMixin:
             return None
         return dt_util.as_local(rise), dt_util.as_local(sset)
 
+    def _learnt_base_load(self, sunrise: datetime, sunset: datetime) -> int | None:
+        """The house's average use between sunrise and sunset on that kind of day (weekday / weekend), from what HomePower has
+        recorded (core/insights.LoadProfile); None until every half-hour of it has been seen on enough days."""
+        hours = (sunset - sunrise).total_seconds() / 3600
+        if hours <= 0:
+            return None
+        wh = self.profile.expected_wh(sunrise, hours)
+        return None if wh is None else int(round(wh / hours))
+
     def _solar_ceilings(self, now: datetime, actuals: dict[str, Actual], rates: RateTable | None) -> dict[str, int]:
-        """For batteries with panels: the highest charge to reach before the cheap rate ends so that the coming day's solar,
-        less the base load, never takes them over 100% (see core/solar_room.py). Without a forecast solar counts as zero
-        and nothing is capped."""
+        """For batteries with panels, and those that soak up solar from another inverter (_takes_other_solar): the highest
+        charge to reach before the cheap rate ends so that the coming day's solar, less the base load, never takes them over
+        100% (see core/solar_room.py). Without a forecast solar counts as zero and nothing is capped."""
         s = self.settings
-        info: dict[str, Any] = {"enabled": s.solar_room, "base_load_w": s.base_load_w, "batteries": {}}
+        info: dict[str, Any] = {"enabled": s.solar_room, "base_load_w": s.base_load_w, "base_load_typed_w": s.base_load_w, "batteries": {},
+                                "base_load_used": "typed"}
         self.solar_room = info
+        try:      # the learnt base load is shown (Settings) whether or not anything below gets as far as using it
+            nxt = self._sun(now.date())
+            if nxt is not None and now >= nxt[1]:
+                nxt = self._sun(now.date() + timedelta(days=1))
+            info["base_load_learnt_w"] = self._learnt_base_load(nxt[0], nxt[1]) if nxt is not None else None
+        except Exception:  # noqa: BLE001 - only a figure to show
+            info["base_load_learnt_w"] = None
         cfgs = {a.config.device_id: a.config for a in self.adapters}
-        solar = {did: cfgs[did] for did in cfgs if self._has_solar(cfgs[did])}
+        other = self._takes_other_solar(actuals)
+        solar = {did: cfgs[did] for did in cfgs if self._has_solar(cfgs[did]) or did in other}
         info["solar_batteries"] = [cfgs[d].name for d in solar]
+        info["other_solar_batteries"] = [cfgs[d].name for d in solar if d in other and not self._has_solar(cfgs[d])]
         if not s.solar_room or not solar:
             return {}
         windows = bool(rates and rates.windows)
@@ -283,7 +312,12 @@ class ForecastMixin:
             return {}
         online = {did: act for did, act in actuals.items() if act.online and did in cfgs}
         solar_share = split_by_capacity(forecast, {d: cfgs[d].caps.capacity_wh for d in solar})
-        base_share = split_by_capacity(s.base_load_w / 1000, {d: cfgs[d].caps.capacity_wh for d in online})
+        learnt = self._learnt_base_load(sun[0], sun[1])
+        info["base_load_learnt_w"] = learnt
+        use_learnt = s.base_load_auto and learnt is not None
+        base_w = learnt if use_learnt and learnt is not None else s.base_load_w
+        info["base_load_w"], info["base_load_used"] = base_w, "learnt" if use_learnt else "typed"
+        base_share = split_by_capacity(base_w / 1000, {d: cfgs[d].caps.capacity_wh for d in online})
 
         def battery_pays(t: datetime) -> bool:
             return not (windows and cast(RateTable, rates).in_cheap_window(t.time()))

@@ -19,7 +19,7 @@ export default (U) => {
         { k: "grid_export_entity", t: "entity", dom: ["sensor"], label: "Smart meter export sensor - optional", hint: "Subtracted from import. Power or energy counter." },
         { k: "grid_invert", t: "bool", label: "Sensor is positive when exporting" },
         { k: "grid_order", t: "order", label: "Where the grid reading comes from, most trusted first", hint: (this.live.grid_source ? `Using now: ${this.live.grid_source}. ` : "No grid reading right now. ") + "The first one with a reading is used. Untick one to never use it.",
-          items: [["sensor", "The sensor chosen above"], ["meter", "A smart meter added on the Meters tab"], ["battery", "A battery that measures the whole house (set per battery)"], ["glow", "Hildebrand Glow smart-meter sensor, found automatically"], ["cloud", "EcoFlow's cloud figure"]], added: [["meter", "sensor"]] }]],
+          items: [["sensor", "The sensor chosen above"], ["meter", "A smart meter added on the Meters tab"], ["battery", "A battery that measures the whole house (set per battery)"], ["glow", "Hildebrand Glow: the display's live local MQTT feed when it sends one, else the cloud sensor (found automatically)"], ["cloud", "EcoFlow's cloud figure"]], added: [["meter", "sensor"]] }]],
       ["Limits", "mdi:shield-check", [
         num("import_limit_w", "House import limit (W)", "Caps total charging; with peak shaving on, batteries also discharge to stay under it."),
         { k: "peak_shaving", t: "bool", label: "Peak shaving: discharge to keep import under the limit" },
@@ -52,6 +52,8 @@ export default (U) => {
       ["Solar forecast", "mdi:weather-sunny", [
         { k: "solar_room", t: "bool", label: "Leave room for the solar forecast: charge batteries with panels overnight only as far as the next day's solar allows" },
         num("base_load_w", "House base load (W)", "Your steady use (fridge, standby...). Outside cheap hours it is assumed to come from the batteries, which frees room for solar before the sun is strong. 0 = none."),
+        { k: "base_load_auto", t: "bool", label: "Use the base load HomePower has learnt from your house's use instead (daylight hours, weekdays and weekends apart), once it knows it" },
+        { k: "base_load_learnt_note", t: "learnt" },
         { k: "solar_room_note", t: "note", label: this._solarRoomText() },
         num("forecast_use_pct", "Use this much of the solar forecast (%)", "100 takes the forecast as it is; 75 plans with three quarters of it. It applies to room for solar, goals, the dull-day reserve and the Overview. Insights compares the forecast as given with what came, which shows what to put here."),
         { k: "forecast_entity", t: "entity", dom: ["sensor"], label: "Tomorrow's solar forecast (kWh) - optional", hint: "Leave empty to use Forecast.Solar or Solcast automatically. If you pick one, use its 'tomorrow' sensor." },
@@ -71,7 +73,7 @@ export default (U) => {
         { k: "storm_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "switch"], label: "Turn backup mode on automatically while this is on (e.g. a weather alert)" },
         { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker"], label: "Away entity (on / away / not_home turns away mode on)" }]],
       ["Protect loads", "mdi:ev-station", [{ k: "load_rules", t: "rules", label: "Don't charge/discharge the battery while these are busy (EV charger, heat pump...)" }]],
-      ["Alerts & heads-ups", "mdi:bell", [{ k: "notify_service", t: "text", label: "Also send alerts to (e.g. notify.mobile_app_phone)", hint: "Alerts always appear as Home Assistant notifications." },
+      ["Alerts & heads-ups", "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: "Also send alerts to (e.g. notify.mobile_app_phone)", hint: "Alerts always appear as Home Assistant notifications." },
         { k: "notify_full", t: "bool", label: "Tell me when the home battery is full" },
         num("notify_low_pct", "Tell me when the charge falls to (%, 0 = never)"),
         { k: "notify_cheap_soon", t: "bool", label: "Warn me 30 minutes before the cheap rate starts if the battery is below..." },
@@ -92,7 +94,7 @@ export default (U) => {
       ["EcoFlow", "mdi:flash", [{ k: "ecoflow_live", t: "bool", label: "Use EcoFlow's live feed for faster readings (seconds instead of 30 s)" },
         { k: "ecoflow_live_note", t: "note", label: "Off by default: it opens a second connection to EcoFlow with your keys, which could disturb another EcoFlow integration using the same account (such as EcoFlow Cloud). If readings stop updating after turning it on, turn it off again." + this._liveText() }]],
       ["Finding batteries", "mdi:lan-pending", [{ k: "auto_discover", t: "bool", label: "Find batteries automatically" },
-        { k: "auto_discover_note", t: "note", label: "On: HomePower looks for Anker batteries on your network a couple of minutes after Home Assistant starts and then twice a day, and EcoFlow STREAM batteries with Modbus TCP switched on announce themselves. A new one is offered in Settings > Devices & services as discovered (it is only added when you confirm, and starts monitor-only); a battery HomePower already has that moved to another IP address has its address updated. Batteries HomePower already talks to are never contacted by the scan. Off: nothing is scanned; add batteries yourself with Batteries > Add." }]],
+        { k: "auto_discover_note", t: "note", label: "On: Anker batteries and smart meters and EcoFlow STREAM batteries (with Modbus TCP switched on) announce themselves on your network, and HomePower also looks for Anker batteries a couple of minutes after Home Assistant starts and then twice a day. A new one is offered in Settings > Devices & services as discovered (it is only added when you confirm, and starts monitor-only); a battery HomePower already has that moved to another IP address has its address updated. Batteries HomePower already talks to are never contacted by the scan. Off: nothing is scanned; add batteries yourself with Batteries > Add." }]],
       ["Backup & restore", "mdi:backup-restore", [{ k: "backup_restore", t: "backup", label: "" }]],
       ["Test run", "mdi:test-tube", [{ k: "dry_run", t: "bool", label: "Test run (dry run): work everything out and show it, but send no commands to any battery" },
         { k: "dry_run_note", t: "note", label: "Unlike Pause, the plan is still worked out and each command it would send is listed under Events as 'DRY RUN: would send ...'. Use it to try new schedules, goals or a new battery safely. Batteries keep whatever they were last told to do." }]],
@@ -112,6 +114,15 @@ export default (U) => {
         return `<div class="f"><label>${esc(f.label)}</label><div id="st-${f.k}" class="ordlist">${all.map((k) => `<div class="ord" data-key="${k}"><input type="checkbox" class="o-on" ${cur.includes(k) ? "checked" : ""} aria-label="Use ${esc(label[k])}"><span>${esc(label[k])}</span><button class="btn sm" data-act="ord-up" title="Move up" aria-label="Move up">▲</button><button class="btn sm" data-act="ord-down" title="Move down" aria-label="Move down">▼</button></div>`).join("")}</div>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
       }
       if (f.t === "area") return `<div class="f"><label>${esc(f.label)}</label><textarea id="st-${f.k}" rows="5" style="width:100%;box-sizing:border-box;font-family:inherit" autocomplete="off">${esc(v ?? "")}</textarea></div>`;
+      if (f.t === "learnt") {      // the learnt base load beside the typed one
+        const r = this.live.solar_room || {}, l = r.base_load_learnt_w;
+        return `<p class="hint" style="margin:0 0 8px">${l == null ? "Learnt base load: not known yet (HomePower needs a few days of your house's use for every daylight half-hour)." : `Learnt base load for ${esc(r.day || "the next day")}: <b>${fmtW(l)}</b> (you typed ${fmtW(r.base_load_typed_w || 0)}). In use: ${r.base_load_used === "learnt" ? "the learnt one" : "the one you typed"}.`}</p>`;
+      }
+      if (f.t === "suppressed") {     // alerts silenced from their banner: one battery's (or meter's) only, brought back here
+        const list = this.live.suppressed || [];
+        return `<div class="f"><label>Suppressed alerts</label>${list.length ? `<div class="tblw"><table class="tbl">${list.map((x) => `<tr><td>${esc(x.label)}${x.active ? ' <span class="chip">active now</span>' : ""}</td><td class="sub" style="color:var(--secondary-text-color);font-size:12px">${x.until ? `snoozed until ${esc(new Date(x.until).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })))}` : `suppressed ${esc((x.at || "").replace("T", " "))}`}</td><td style="text-align:right"><button class="btn sm" data-act="alert-unsuppress" data-key="${esc(x.key)}">Unsuppress</button></td></tr>`).join("")}</table></div>`
+          : `<p class="hint" style="margin:0">None. An alert's <b>Snooze</b> (a day or 7 days) and <b>Suppress</b> buttons silence it for that battery or meter only (no banner, notification, Repairs entry or phone message); it is listed here to bring back.</p>`}</div>`;
+      }
       if (f.t === "note") return `<p class="hint" style="margin:0 0 8px">${esc(f.label)}</p>`;
       if (f.t === "presets") return `<div class="presets">${[["Octopus Go", "00:30", "05:30", ""], ["Intelligent Octopus Go", "23:30", "05:30", ""], ["Economy 7 (check your bill)", "00:30", "07:30", ""], ["23:30 - 07:30", "23:30", "07:30", ""], ["Cosy Octopus (3 periods)", "04:00", "07:00", "13:00-16:00, 22:00-00:00"]]
         .map(([n, a, b, x]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${esc(n)}${x ? "" : ` ${a}-${b}`}</button>`).join("")}</div><span class="hint">Fills the two time boxes below. Prices differ by tariff, so also enter the standard and cheap rate (or a rates sensor).</span>`;

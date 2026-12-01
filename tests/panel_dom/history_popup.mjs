@@ -51,6 +51,13 @@ const keys = [...sr.querySelectorAll('[data-act="hist"]')].map((x) => x.dataset.
 for (const k of ["flow", "stored", "grid", "savings", "price", "soc", "solar"]) must(`the ${k} figure opens a history popup`, keys.includes(k), JSON.stringify(keys));
 must("every such figure can be reached by keyboard", [...sr.querySelectorAll('[data-act="hist"]')].every((x) => x.getAttribute("tabindex") === "0" && x.getAttribute("role") === "button"));
 must("figures with no recorded sensor are not clickable (batteries online)", ![...sr.querySelectorAll('[data-act="hist"]')].some((x) => /Batteries online/.test(x.textContent)));
+// how long the batteries last is worked out at the house's load while they charge, at their discharge while they discharge
+const combined0 = el.live.combined;
+el.live = { ...el.live, combined: { ...combined0, flow_w: 800, load_w: 400, runtime_h: 10 } }; el._render();
+must("charging: 'lasts at' names the house load, not the charging rate", /lasts at 400 W/.test(sr.textContent) && !/lasts at 800 W/.test(sr.textContent));
+el.live = { ...el.live, combined: { ...combined0, flow_w: -900, load_w: 400, runtime_h: 4.4 } }; el._render();
+must("discharging: 'lasts at' names the discharge", /lasts at 900 W/.test(sr.textContent));
+el.live = { ...el.live, combined: combined0 }; el._render();
 
 const click = (sel) => sr.querySelector(sel).dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true }));
 click('.tile[data-k="flow"]'); await wait(50);

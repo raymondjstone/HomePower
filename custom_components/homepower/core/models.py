@@ -53,6 +53,10 @@ class Actual:
     pv_w: float | None = None
     grid_metered: bool | None = None  # X1: its external grid meter answers (status 10631 = 0); False = its grid figure is no meter reading
     pv_ext_w: float | None = None   # solar from another inverter that the battery's paired meter measures (Anker 10004); never in pv_w
+    # what the battery puts out on its AC side now (+ into the house, - taken from it: its own solar and battery together),
+    # when the battery says (Solarbank 10006, an X1's inverter PV less its charging, a STREAM's onGridPwr). None: worked out
+    # as its solar - its charging. Weak solar its inverter cannot start on (clipped) reads in pv_w but is not in this.
+    ac_w: float | None = None
     load_w: float | None = None
     limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank
     firmware: str | None = None     # software version the device reports (X1)
@@ -63,6 +67,7 @@ class Actual:
     pv_total_w: float | None = None  # X1: the inverter's own total PV power (register 10183)
     pack_v: tuple[Any, ...] = ()              # X1: raw voltage reading of each battery pack (for the health trend)
     gone: bool = False              # not read, and known to be off the network (not just a refused or unanswered request)
+    own_kwh: tuple[float, float] | None = None   # the battery's own lifetime (charged, discharged) kWh, where it reports them
 
 
 @dataclass(slots=True)
@@ -73,3 +78,22 @@ class DeviceConfig:
     caps: Capabilities
     priority: int = 0               # lower = preferred discharge first
     extra: dict[str, Any] = field(default_factory=dict)
+
+
+def battery_ac_w(a: Actual) -> float:
+    """What a battery puts out on its AC side now (+ into the house): what it reports, else its solar less its charging (its
+    power is + charging). Weak solar its inverter cannot start on is then not counted as reaching the house."""
+    if a.ac_w is not None:
+        return a.ac_w
+    return (a.pv_w or 0.0) - (a.power_w or 0.0)
+
+
+def battery_pv_used(a: Actual) -> float | None:
+    """How much of a battery's own solar (pv_w, what its panels give) it actually uses now: its AC side plus its charging,
+    never more than its panels give. What its inverter loses, and weak solar it cannot start on (clipped), read in pv_w but not here. With no
+    AC figure from the battery, all of it."""
+    if a.pv_w is None:
+        return None
+    if a.ac_w is None or a.power_w is None:
+        return a.pv_w
+    return max(0.0, min(a.pv_w, a.ac_w + a.power_w))

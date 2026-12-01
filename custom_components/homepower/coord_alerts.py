@@ -15,7 +15,7 @@ from .const import DOMAIN
 from .core.models import Actual
 from .core.anker_x1_map import X1_ALARMS
 from .core.rates import RateTable
-from .core.sanity import grid_sign_mismatch, offline_hint, readings_disagree
+from .core.sanity import grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree, reverse_fix
 from .core.reconcile import Decision
 from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, REPAIR_KINDS, repair_id)
 
@@ -39,6 +39,12 @@ if TYPE_CHECKING:
 
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        own_counters: Any
+        glow_local: Any
+        _alert_msgs: dict[str, str]
+        _grid_names: dict[str, str]
+        _check_meter_alerts: Any
+        _check_meters_reversed: Any
         _combined: Any
         _cover_text: Any
         _event_state: dict[str, Any]
@@ -142,6 +148,11 @@ class AlertsMixin:
         """Tell the user: a notification in Home Assistant and, if chosen, one on the phone. Each is tried on its own, so a
         failure of one never stops the other (and alerts never break the control loop)."""
         nid = f"homepower_alert_{key}"
+        if raised:
+            self._alert_msgs[key] = message
+        silenced = key in getattr(self.manager, "suppressed", {})
+        if raised and silenced:
+            raised, message = False, ""            # silenced by the user: nothing on screen or phone (taken down if it was)
         repair = self._repair(key, message, raised)
         try:
             if raised and not repair:
@@ -153,7 +164,7 @@ class AlertsMixin:
             _LOGGER.debug("in-app alert delivery failed", exc_info=True)
         try:
             svc = self.settings.notify_service
-            if svc and "." in svc:
+            if svc and "." in svc and message and not silenced:      # (a bare take-down has nothing to say on the phone)
                 domain, name = svc.split(".", 1)
                 note: dict[str, Any] = {"title": "HomePower", "message": message if raised else f"Resolved: {message}"}
                 if raised and name.startswith("mobile_app_"):     # the phone app shows these as buttons on the notification
@@ -162,6 +173,30 @@ class AlertsMixin:
                 await self.hass.services.async_call(domain, name, note)
         except Exception:  # noqa: BLE001
             _LOGGER.debug("phone alert delivery failed", exc_info=True)
+
+    def alert_label(self, key: str) -> str:
+        """An alert in words, for the list of silenced ones: what it is and which battery or meter."""
+        kind, _, rest = key.partition(":")
+        bats = {a.config.device_id: a.config.name for a in self.adapters}
+        meters = {m["meter_id"]: m["name"] for m, _s in getattr(self, "meters", [])}
+        what = REPAIR_KINDS.get(kind, kind)
+        if kind == "griddisagree":
+            def one(k: str) -> str:
+                return (bats.get(k[4:], k[4:]) if k.startswith("bat.") else meters.get(k[6:], k[6:]) if k.startswith("meter.")
+                        else "your Glow display" if k == "glow" else "the grid reading in use")
+            return f"{what}: " + " and ".join(one(k) for k in rest.split("|"))
+        target, _, detail = rest.partition(":")
+        who = bats.get(target) or (f"smart meter {meters[target]}" if target in meters else target)
+        if kind == "pv" and detail:
+            detail = f"PV{detail}"
+        return " - ".join(x for x in (who, what, detail) if x)
+
+    async def alert_suppressed(self, key: str, on: bool) -> None:
+        """Silenced now: its notification and repair are taken down. Brought back while still active: shown again."""
+        if on:
+            await self._notify(key, "", False)
+        elif key in self.alerts.active():
+            await self._notify(key, self._alert_msgs.get(key) or self.alert_label(key), True)
 
     async def _check_events(self, now: datetime, now_s: float, actuals: dict[str, Actual], rates: RateTable | None) -> None:
         """Optional heads-up messages: battery full, battery low, cheap rate starting soon with a low battery."""
@@ -231,9 +266,52 @@ class AlertsMixin:
             parts.append(f"{ch:g}% of grid energy was bought at the cheap rate.")
         if fig.get("runtime_h") is not None:
             parts.append(f"At the current draw the battery lasts about {fig['runtime_h']:g} h.")
+        try:
+            parts += self._summary_extras(y)
+        except Exception:  # noqa: BLE001 - the summary itself must still go out
+            self._log_failure("summary extras", "could not add the alerts to the daily summary")
         return " ".join(parts)
 
+    def _summary_extras(self, day: str) -> list[str]:
+        """For the daily summary: the alerts happening now (not the silenced ones) and anything unusual about each
+        battery's day (core/tracking.day_notes)."""
+        from .core.tracking import day_notes
+
+        out = []
+        silenced = set(getattr(self.manager, "suppressed", {}))
+        now_alerts = [self.alert_label(k) for k in sorted(self.alerts.active() - silenced)]
+        if now_alerts:
+            out.append("Alerts now: " + "; ".join(now_alerts) + ".")
+        av, oc = getattr(self, "availability", None), getattr(self, "own_counters", None)
+        for a in self.adapters:
+            did = a.config.device_id
+            avail = next((r for r in (av.view(did, 0.0, 3) if av else []) if r["day"] == day), None)
+            counted = next((r for r in (oc.rows(did, 3) if oc else []) if r["day"] == day), None)
+            out += day_notes(a.config.name, avail, counted)
+        return out
+
+    async def _end_snoozes(self) -> None:
+        """A snoozed alert whose time is up comes back (shown at once if it is still happening)."""
+        now = dt_util.now()
+        for key, v in list(getattr(self.manager, "suppressed", {}).items()):
+            until = v.get("until")
+            if not until:
+                continue
+            try:
+                end = datetime.fromisoformat(until)
+                if end.tzinfo is None:
+                    end = end.replace(tzinfo=now.tzinfo)    # saved without its time zone (an edited backup): local time
+                done = end <= now
+            except ValueError:
+                done = True                     # a damaged time: the snooze ends rather than lasting for ever
+            if done:
+                await self.manager.suppress_alert(key, False)
+
     async def _check_alerts(self, now_s: float, adapters: list[DeviceAdapter]) -> None:
+        try:
+            await self._end_snoozes()
+        except Exception:  # noqa: BLE001
+            self._log_failure("alerts snooze", "could not end the snoozed alerts")
         for a in adapters:
             try:
                 did, name = a.config.device_id, a.config.name
@@ -275,6 +353,9 @@ class AlertsMixin:
                         await self._notify(f"fwchg:{did}:{fw}", f"{name}'s software changed from {before} to {fw}. If something stops working, "
                                            "run Diagnostics > Registers: compare: register addresses can differ between versions.", True)
                     self._event_state[fw_key] = fw
+                oc = getattr(self, "own_counters", None)
+                gap = oc.gap(did, dt_util.now().strftime("%Y-%m-%d")) if oc is not None else None
+                checks[f"countgap:{did}"] = (gap is not None, f"{name}: {gap}", 0)
                 weak = self.health.degraded(did)
                 checks[f"health:{did}"] = (weak is not None, f"{name}: {weak}", 0)
                 if act and act.online:
@@ -298,6 +379,10 @@ class AlertsMixin:
             await self._check_grid_sources(now_s)
         except Exception:  # noqa: BLE001 - a comparison of readings must never stop the alerts
             self._log_failure("alerts grid sources", "could not compare the grid readings")
+        try:
+            await self._check_meters_reversed(now_s)
+        except Exception:  # noqa: BLE001
+            self._log_failure("alerts meter direction", "could not check which way the meters read")
 
     def _grid_is_counter(self) -> bool:
         """Is the grid reading in use worked out from a kWh counter (your sensor, or Glow's usage)? Then it is an average over
@@ -307,34 +392,30 @@ class AlertsMixin:
         unit = str((st.attributes.get("unit_of_measurement") if st is not None else "") or "").strip().lower()
         return unit in ("wh", "kwh", "mwh")
 
-    async def _check_meter_alerts(self, now_s: float) -> None:
-        """A smart meter that has had no reading for as long as a battery would be called offline (Settings, "offline after"):
-        filed under Repairs, cleared when it answers again. Its grid reading has gone to the next source meanwhile."""
-        after = max(OFFLINE_ALERT_AFTER_S, 60.0 * float(getattr(self.settings, "offline_after_min", 1) or 1))
-        for m, _src in list(getattr(self, "meters", [])):
-            try:
-                mid, name = m["meter_id"], m["name"]
-                r = getattr(self, "meter_readings", {}).get(mid)
-                part = bool(r is not None and r.online and r.missing)     # it reads, but not a part HomePower needs
-                # a kWh counter that has not moved yet (a solar counter at night after a restart) is waiting, not broken
-                down = r is not None and (not r.online or part) and not r.waiting
-                what = " and ".join(x for x, role in (("the grid reading", "grid"), ("the solar from another inverter", "solar"))
-                                    if any(c["role"] == role for c in m["channels"]))
-                why = (f"its {' and '.join(r.missing)} part has no reading (check that part's sensors)" if part and r
-                       else r.error if r and r.error else "it does not answer")
-                if part and r:
-                    what = " and ".join(x for x, role in (("the grid reading", "grid"), ("the solar from another inverter", "solar")) if role in r.missing)
-                msg = (f"Smart meter {name} has no reading: {why}. "
-                       f"HomePower goes without {what or 'its readings'} from it until it answers again"
-                       + (" (the grid reading comes from the next source in Settings > Grid meter meanwhile)." if "grid" in what else ".")
-                       if down else f"Smart meter {name} is reading again.")
-                key = f"meteroffline:{mid}"
-                ev = self.alerts.observe(key, down, now_s, after)
-                if ev:
-                    self._log("meters", ("ALERT: " if ev == "raised" else "resolved: ") + msg)
-                    await self._notify(key, msg, ev == "raised")
-            except Exception:  # noqa: BLE001 - a meter whose alert cannot be worked out must not stop the others
-                self._log_failure(f"alerts meter {m.get('meter_id')}", "could not check the alerts of meter %s", m.get("meter_id"))
+    def _sample_grid_sources(self, now_s: float, found: dict[str, tuple[str, float]]) -> None:
+        """An hour of the whole-house grid readings side by side, one sample every 30 s (Diagnostics: which one is right)."""
+        samples: list[tuple[float, dict[str, float]]] = self.__dict__.setdefault("_grid_samples", [])
+        if len(found) < 2 or (samples and now_s - samples[-1][0] < 30):
+            return
+        samples.append((now_s, {k: w for k, (_n, w) in found.items()}))
+        self._grid_names.update({k: n for k, (n, _w) in found.items()})
+        while samples and samples[0][0] < now_s - 3600:
+            samples.pop(0)
+
+    def grid_compare(self) -> dict[str, Any]:
+        """Diagnostics: which whole-house grid reading is right (core/sanity.judge_grid_sources) over the last hour."""
+        key = str(getattr(self, "grid_source_key", "") or "")
+        prefer = "glow" if key == "glow" else key if key.startswith(("bat.", "cloud.", "meter.")) else "inuse" if key == "sensor" else None
+        return judge_grid_sources([s for _t, s in self.__dict__.get("_grid_samples", [])], self._grid_names, prefer, self._grid_flipped())
+
+    def _grid_flipped(self) -> set[str]:
+        """The whole-house grid readings set to read reversed now (core/sanity.reverse_fix): a smart meter whose grid part has
+        Reverse ticked, and "inuse" while the grid sensor is set positive when exporting."""
+        out = {f"meter.{m['meter_id']}" for m, _src in getattr(self, "meters", [])
+               if any(c.get("role") == "grid" and c.get("invert") for c in (m.get("channels") or []))}
+        if getattr(self.settings, "grid_invert", False):
+            out.add("inuse")
+        return out
 
     async def _check_grid_sources(self, now_s: float) -> None:
         """Readings that should all be the house's grid power and clearly disagree, for 10 minutes running: at least one of
@@ -355,10 +436,16 @@ class AlertsMixin:
                     and not r.info.get("averaged")):      # worked out from a kWh counter: an average, not comparable with a moment
                 found[f"meter.{m['meter_id']}"] = (f"smart meter {m['name']}", r.grid_w)
         using, key_used = str(getattr(self, "grid_source", "") or ""), str(getattr(self, "grid_source_key", "") or "")
+        live = self.glow_local.reading() if getattr(self, "glow_local", None) is not None else None
+        if live is not None:
+            found["glow"] = ("Glow display", live[0])     # the supplier's own meter, live: compared (and the reference) in use or not
         age = getattr(self, "grid_age_s", None)
         if (self.last_grid is not None and key_used in ("sensor", "glow") and (age is None or age <= 120)
+                and not (key_used == "glow" and "glow" in found)
                 and not self._grid_is_counter()):
             found["inuse"] = (using, self.last_grid)            # your own sensor (Glow only while it is up to date)
+        self._sample_grid_sources(now_s, found)
+        self.grid_found = found                            # (the meter direction check, next, looks at these too)
         keys = sorted(found)
         apart = {(k1, k2) for i, k1 in enumerate(keys) for k2 in keys[i + 1:] if readings_disagree(found[k1][1], found[k2][1])}
 
@@ -368,19 +455,35 @@ class AlertsMixin:
         odd = [k for k in keys if len(keys) >= 3 and all(pair(k, o) in apart for o in keys if o != k)
                and all(k in p for p in apart)]
         want: dict[str, str] = {}                          # alert key -> message while it lasts
+        mirror: set[str] = set()                           # the pairs that are each other turned round (one reversed)
         use_txt = f"HomePower is using {using or 'neither'}."
         fix = ('For a battery that only measures itself or another building, set Batteries > Edit > Limits > "Does this battery\'s '
                'meter measure the whole house?" to No; or put the right source first in Settings > Grid meter.')
         if odd:
             k = odd[0]
             others = ", ".join(f"{found[o][0]} ({found[o][1]:+.0f} W)" for o in keys if o != k)
-            want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has disagreed for 10 minutes with the other readings of "
-                                         f"your house's grid, which agree: {others}. It probably does not measure the whole house. {use_txt} {fix}")
+            if all(mirror_images(found[k][1], found[o][1]) for o in keys if o != k):
+                # the others' power, turned round: this one reads the wrong way round, it does not measure somewhere else
+                mirror.add(f"griddisagree:{k}")
+                want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has read the opposite way to the other readings of your "
+                                             f"house's grid for 10 minutes ({others}): it reads the wrong way round. To fix it, "
+                                             f"{reverse_fix(k, self._grid_flipped())}. {use_txt}")
+            else:
+                want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has disagreed for 10 minutes with the other readings of "
+                                             f"your house's grid, which agree: {others}. It probably does not measure the whole house. {use_txt} {fix}")
         else:
             for k1, k2 in sorted(apart):
                 (n1, w1), (n2, w2) = found[k1], found[k2]
+                if mirror_images(w1, w2):          # the same power, one turned round: a reversed reading, not another place
+                    mirror.add(f"griddisagree:{k1}|{k2}")
+                    why = ("they are mirror images of each other, so one of them reads the wrong way round (change Reverse on a smart "
+                           "meter's grid part, or 'positive when exporting' for your grid sensor in Settings > Grid meter: tick it, "
+                           "or untick it if it is ticked).")
+                else:
+                    why = "at least one of them does not measure the whole house."
                 want[f"griddisagree:{k1}|{k2}"] = (f"{n1} ({w1:+.0f} W) and {n2} ({w2:+.0f} W) should both be your house's grid reading but "
-                                                   f"have disagreed for 10 minutes: at least one of them does not measure the whole house. {use_txt} {fix}")
+                                                   f"have disagreed for 10 minutes: {why} {use_txt}" + ("" if "mirror" in why else f" {fix}"))
+        self.grid_mirror = mirror
         for key in sorted(set(want) | {k for k in self.alerts.keys() if k.startswith("griddisagree:")}):
             try:
                 active = key in want

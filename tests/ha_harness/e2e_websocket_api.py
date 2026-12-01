@@ -244,7 +244,32 @@ async def main():
     assert "Last 7 days" in dig and "1 grid outage" in dig, dig
     rd = coord.readiness()
     assert rd is None or (rd["usable_kwh"] > 0 and rd["basis"]), rd
+    # with no usual use learnt yet: the house's use now (the same figure as the Flow's House), never one battery's own load
+    real_exp, real_hl = coord.profile.expected_wh, coord._house_load
+    coord.profile.expected_wh = lambda *_a, **_k: None
+    coord._house_load = lambda *_a, **_k: 1000.0
+    rd = coord.readiness()
+    assert rd is not None and rd["basis"] == "the load right now" and abs(rd["hours"] - min(rd["usable_kwh"], 72.0)) <= 0.1, rd
+    coord.profile.expected_wh, coord._house_load = real_exp, real_hl
     print("new      : registers, labels, what-if, readiness, decisions, backups OK |", dig[:60])
+    # suppress and snooze one alert for one battery, and bring it back; a snooze of a silly length is refused by the schema
+    await must("homepower/alert/suppress", key="offline:a", suppressed=True, hours=24)
+    assert mgr.suppressed["offline:a"]["until"], mgr.suppressed
+    await must("homepower/alert/suppress", key="offline:a", suppressed=False)
+    await must("homepower/alert/suppress", key="offline:a", suppressed=False)         # not suppressed: nothing to do, no error
+    assert "offline:a" not in mgr.suppressed
+    try:
+        r = await call("homepower/alert/suppress", key="offline:a", hours=-5)
+        assert r is None or r[0] == "err", r
+    except Exception:  # noqa: BLE001 - the schema refuses it before the handler runs
+        pass
+    r = await call("homepower/alert/suppress", key="nonsense"); assert r[0] == "err" and "unknown alert" in str(r), r
+    # the hardware-report prompt answered
+    await must("homepower/hardware_report/answer", kinds=["anker_e5000_pro"], never=False)
+    assert mgr.hw_asked == {"anker_e5000_pro"} and not mgr.hw_never
+    await must("homepower/hardware_report/answer", kinds=[], never=True)
+    assert mgr.hw_never
+    print("alerts   : suppress / snooze / unsuppress and the hardware-report answer, over the websocket")
     await must("homepower/device/delete", device_id="a")
     assert not mgr.devices
     await coord.async_close(); srv.close(); await srv.wait_closed()

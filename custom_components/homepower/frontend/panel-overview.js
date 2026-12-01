@@ -24,7 +24,7 @@ export default (U) => {
           <div><b>${fmtKwh(c.usable_kwh * 1000)}</b> <span>usable above the minimum</span></div></div>
         <div class="nums">
         ${n(flowIcon, flowCol, fmtW(Math.abs(flow)), `${kind} right now`, "flow")}
-        ${c.runtime_h != null ? n("mdi:clock-outline", U.INK.auto, this._hours(c.runtime_h), `lasts at ${fmtW(Math.abs(flow) > 20 ? Math.abs(flow) : c.load_w)}`) : ""}
+        ${c.runtime_h != null ? n("mdi:clock-outline", U.INK.auto, this._hours(c.runtime_h), `lasts at ${fmtW(flow < -20 ? -flow : c.load_w)}`) : ""}
         ${c.full_in_h != null ? n("mdi:timer-sand", U.INK.auto, this._hours(c.full_in_h), "until full at this rate") : ""}
         ${c.load_w != null ? n("mdi:home", U.INK.auto, fmtW(c.load_w), "house load") : ""}</div></div></div>`;
   },
@@ -39,6 +39,17 @@ export default (U) => {
       : "HomePower does not know your cheap-rate hours yet, so goals cannot pick the cheapest time to charge.";
     return `<div class="banner"><ha-icon icon="mdi:cash-clock"></ha-icon><div class="t">${msg} Enter them once for exact planning.</div>
       <button class="btn pri sm" data-act="goto-tariff">Set my tariff</button></div>`;
+  },
+
+  // A battery type that has been under HomePower's control for a few days after passing Test control: sharing its hardware
+  // report lets that model be listed as proven. Asked once per type; "Don't ask again" stops it for good.
+  _hwReportBanner() {
+    const kinds = this.live.hw_report_ask || [];
+    if (!kinds.length) return "";
+    const profiles = (this.data.catalogue || {}).profiles || [];
+    const names = kinds.map((k) => (profiles.find((p) => p.id === k) || {}).label || k).join(", ");
+    return `<div class="banner"><ha-icon icon="mdi:clipboard-check-outline"></ha-icon><div class="t">HomePower has been controlling your <b>${esc(names)}</b> for a few days. Would you share its hardware report? It shows how the battery responded (model, firmware, test and command results; no names, keys, serial numbers or addresses) and lets that model be listed as proven for everyone.</div>
+      <button class="btn pri sm" data-act="hw-share">Share report</button> <button class="btn sm" data-act="hw-later" title="Not for this type of battery">No thanks</button> <button class="btn sm" data-act="hw-never">Don't ask again</button></div>`;
   },
 
   _scenesCard() {
@@ -104,11 +115,12 @@ export default (U) => {
       ${this.live.price_now != null ? tile("Price now", `${esc(this.live.currency || "£")}${this.live.price_now.toFixed(3)}<small>/kWh</small>`, "From your rates", "", "mdi:tag-outline", "", "price") : ""}
     </div>`;
     const cards = ds.map((d, i) => this._batCard(d, rd[i], i)).join("");
-    return `${this._alertsBanner()}${this._setupCard(false)}${this._tariffBanner()}${this._homeBattery()}${this._readinessCard()}${tiles}
+    return `${this._alertsBanner()}${this._setupCard(false)}${this._tariffBanner()}${this._hwReportBanner()}${this._homeBattery()}${this._readinessCard()}${tiles}
       <h2 style="margin:22px 0 10px;font-size:18px">Batteries</h2>
       <div class="grid g-cards">${cards}</div>
       ${this._scenesCard()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:chart-areaspline"></ha-icon>Power, last ${this._durLabel(this._flowMin())}<span class="durs">${this._durButtons()}</span></h2>${this._flowChart()}</div>
+      <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-charging-60"></ha-icon>Charge level, last ${this._durLabel(this._socMin())}<span class="durs">${this._socDurButtons()}</span></h2>${this._socChart(ds, "soc")}</div>
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>Today's plan</h2>${this._timeline()}</div>
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:text-box-outline"></ha-icon>Activity</h2>${this._log()}</div>`;
   },

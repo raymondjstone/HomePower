@@ -92,3 +92,24 @@ def test_port_scan_a_name_that_does_not_resolve(monkeypatch):
         with pytest.raises(ValueError, match="could not find"):
             await portscan.check_host("nas.local")
     asyncio.run(go())
+
+
+def test_closing_a_connection_that_will_not_finish_closing_does_not_hang(monkeypatch):
+    import time
+    from hp.drivers import modbus as M
+
+    class Stuck:
+        def close(self):
+            self.closed = True
+
+        async def wait_closed(self):
+            await asyncio.sleep(3600)                 # never finishes (the hang seen on Windows)
+
+    async def go():
+        monkeypatch.setattr(M, "CLOSE_WAIT_S", 0.2)
+        c = ModbusTcpClient("127.0.0.1", 1)
+        c._w, c._r = Stuck(), object()
+        t = time.monotonic()
+        await c.close()
+        assert time.monotonic() - t < 2 and c._w is None and c._r is None
+    asyncio.run(go())

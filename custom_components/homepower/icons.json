@@ -19,6 +19,9 @@
       "external_solar_power": {
         "default": "mdi:solar-power-variant"
       },
+      "house_energy": {
+        "default": "mdi:home-lightning-bolt"
+      },
       "meter_grid_power": {
         "default": "mdi:transmission-tower"
       },
@@ -42,6 +45,9 @@
       },
       "target": {
         "default": "mdi:home-battery"
+      },
+      "socket_energy": {
+        "default": "mdi:power-socket-uk"
       }
     },
     "switch": {

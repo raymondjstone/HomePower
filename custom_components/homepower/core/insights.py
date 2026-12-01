@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from statistics import median
 
 # ---------------------------------------------------------------- usual load by time of day
@@ -118,11 +118,20 @@ class DailyStats:
         self.days: dict[str, dict[str, float]] = {k: {**blank, **{kk: finite(vv) for kk, vv in v.items()}}
                                                   for k, v in (data.items() if isinstance(data, dict) else ()) if isinstance(v, dict)}
 
-    def add(self, day: str, pv_kwh: float = 0.0, export_kwh: float = 0.0, import_kwh: float = 0.0, cheap: bool | None = None) -> None:
-        if pv_kwh <= 0 and export_kwh <= 0 and import_kwh <= 0:
+    def add(self, day: str, pv_kwh: float = 0.0, export_kwh: float = 0.0, import_kwh: float = 0.0, cheap: bool | None = None,
+            pv_used_kwh: float | None = None) -> None:
+        """pv_used_kwh: the part of the solar the inverters passed on (no clipped solar), when it is counted. A day only
+        keeps it when it was counted from the day's start, so a day half counted is not judged on a part of it."""
+        if pv_kwh <= 0 and export_kwh <= 0 and import_kwh <= 0 and not pv_used_kwh:
             return
-        d = self.days.setdefault(day, {"pv": 0.0, "export": 0.0, "import": 0.0, "import_cheap": 0.0, "import_known": 0.0})
+        if day not in self.days:
+            self.days[day] = {"pv": 0.0, "export": 0.0, "import": 0.0, "import_cheap": 0.0, "import_known": 0.0}
+            if pv_used_kwh is not None:
+                self.days[day]["pv_used"] = 0.0
+        d = self.days[day]
         d["pv"] += pv_kwh
+        if "pv_used" in d and pv_used_kwh is not None:
+            d["pv_used"] += pv_used_kwh
         d["export"] += export_kwh
         d["import"] += import_kwh
         if cheap is not None:
@@ -133,11 +142,14 @@ class DailyStats:
             del self.days[old]
 
     def self_consumption(self, day: str) -> float | None:
-        """Share (0-100) of the solar generated that was used in the house or stored rather than exported."""
+        """Share (0-100) of the solar generated that was used in the house or stored rather than exported. Over the solar
+        the inverters passed on, where the day has it: weak solar they cannot start on (clipped) is neither exported nor
+        used, and counting it would lift the share."""
         d = self.days.get(day)
-        if not d or d["pv"] < 0.2:
+        pv = d.get("pv_used", d["pv"]) if d else 0.0
+        if not d or pv < 0.2:
             return None
-        return round(100 * (1 - min(d["export"], d["pv"]) / d["pv"]), 1)
+        return round(100 * (1 - min(d["export"], pv) / pv), 1)
 
     def cheap_share(self, day: str) -> float | None:
         d = self.days.get(day)
@@ -216,16 +228,32 @@ class UsageHistory:
 
 
 class Health:
-    """Weekly charged/discharged energy per battery (from the lifetime counters) -> round-trip efficiency trend."""
+    """Weekly charged/discharged energy per battery (from the lifetime counters) -> round-trip efficiency trend.
+
+    A week's efficiency is what came out plus what it holds more at the end of the week than at the start, over what went
+    in: a week spent mostly charging (winter, a battery held full) keeps its energy, it does not lose it. Only weeks in which
+    the battery really cycled (MIN_KWH in and out) are judged."""
 
     KEEP_WEEKS = 26
+    MIN_KWH = 1.0
+    MAX_EFF = 1.05     # a week a little over 100 % is rounding (what it holds is read from its charge level): 100 %
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         from .energy import finite
         d = data if isinstance(data, dict) else {}
 
-        def pair(v: Any) -> dict[str, float] | None:          # {"in": kWh, "out": kWh}, or None when damaged (then dropped)
-            return {"in": finite(v.get("in")), "out": finite(v.get("out"))} if isinstance(v, dict) else None
+        def pair(v: Any) -> dict[str, float] | None:
+            """{"in": kWh, "out": kWh[, "stored": kWh]}, or None when damaged (then dropped). "stored": in a week, how much more
+            it held at the end than at the start; in the base, what it held then (absent: not known)."""
+            if not isinstance(v, dict):
+                return None
+            out = {"in": finite(v.get("in")), "out": finite(v.get("out"))}
+            if v.get("own") in (0, 1, 0.0, 1.0, True, False):
+                out["own"] = float(bool(v.get("own")))         # (in a base) the battery's own counters, not HomePower's
+            st = v.get("stored")
+            if isinstance(st, (int, float)) and not isinstance(st, bool) and st == st and abs(st) != float("inf"):
+                out["stored"] = float(st)
+            return out
 
         weeks: Any = d.get("weeks") if isinstance(d.get("weeks"), dict) else {}
         self.weeks: dict[str, dict[str, dict[str, float]]] = {
@@ -235,22 +263,42 @@ class Health:
         week: Any = d.get("base_week")
         self.base_week: str = week if isinstance(week, str) else ""
 
-    def update(self, week: str, lifetime: dict[str, tuple[float, float]]) -> None:
-        """`lifetime` = {device_id: (charged_kwh_total, discharged_kwh_total)} as of now."""
+    def update(self, week: str, lifetime: dict[str, tuple[Any, ...]]) -> None:
+        """`lifetime` = {device_id: (charged_kwh_total, discharged_kwh_total[, stored_kwh_now or None[, own]])} as of now;
+        own = True when the totals are the battery's own lifetime counters rather than HomePower's. A week that began on
+        one and ends on the other, or whose counters jumped (a firmware counting in other steps), is not judged."""
+        def start(v: tuple[Any, ...]) -> dict[str, float]:
+            rec = {"in": float(v[0]), "out": float(v[1]), "own": float(bool(len(v) > 3 and v[3]))}
+            if len(v) > 2 and v[2] is not None:
+                rec["stored"] = float(v[2])
+            return rec
+
         if week != self.base_week:           # a new week: close the previous one against its starting totals
             if self.base_week:
                 done = self.weeks.setdefault(self.base_week, {})
-                for did, (c, d_) in lifetime.items():
+                for did, v in lifetime.items():
                     b = self.base.get(did)
-                    if b is not None:
-                        done[did] = {"in": max(0.0, c - b["in"]), "out": max(0.0, d_ - b["out"])}
-            self.base = {did: {"in": c, "out": d_} for did, (c, d_) in lifetime.items()}
+                    if b is None or b.get("own", 0.0) != float(bool(len(v) > 3 and v[3])):
+                        continue
+                    d_in, d_out = float(v[0]) - b["in"], float(v[1]) - b["out"]
+                    if d_in < 0 or d_out < 0 or any(d > 50 and d > 0.5 * base for d, base in ((d_in, b["in"]), (d_out, b["out"]))):
+                        continue                 # a counter reset or a change of steps: no week to judge
+                    rec = {"in": d_in, "out": d_out, "own": b.get("own", 0.0)}
+                    if len(v) > 2 and v[2] is not None and "stored" in b:
+                        rec["stored"] = float(v[2]) - b["stored"]
+                    done[did] = rec
+            self.base = {did: start(v) for did, v in lifetime.items()}
             self.base_week = week
             for old in sorted(self.weeks)[:-self.KEEP_WEEKS]:
                 del self.weeks[old]
         else:
-            for did, (c, d_) in lifetime.items():
-                self.base.setdefault(did, {"in": c, "out": d_})
+            for did, v in lifetime.items():
+                b = self.base.setdefault(did, start(v))
+                if b.get("own", 0.0) != float(bool(len(v) > 3 and v[3])):
+                    self.base[did] = b = start(v)        # it began reporting its own counters (or stopped): this week starts here
+                if ("stored" not in b and len(v) > 2 and v[2] is not None and abs(b["in"] - float(v[0])) < 1e-9
+                        and abs(b["out"] - float(v[1])) < 1e-9):
+                    b["stored"] = float(v[2])        # nothing charged or discharged since the week began: still its start
 
     def forget(self, did: str) -> None:
         """A battery was removed: a new one with the same name must not inherit its efficiency history."""
@@ -258,17 +306,30 @@ class Health:
         for w in self.weeks.values():
             w.pop(did, None)
 
-    def efficiency(self, did: str) -> list[tuple[str, float]]:
+    def _weeks(self, did: str) -> list[tuple[str, float, float]]:
         out = []
         for w in sorted(self.weeks):
             r = self.weeks[w].get(did)
-            if r and r["in"] >= 1.0:
-                out.append((w, round(100 * r["out"] / r["in"], 1)))
+            if r and r["in"] >= self.MIN_KWH and r["out"] >= self.MIN_KWH:      # it really cycled that week
+                kept = r.get("stored", 0.0)                                       # (older weeks did not record it)
+                eff = max(0.0, (r["out"] + kept) / r["in"])
+                if eff > self.MAX_EFF:
+                    # more out than went in: impossible, so something was not counted (what it held at the start, a dropout
+                    # in the counting). No figure for that week: shown as 100 %, it would also lift the weeks a later one
+                    # is judged against, and warn of a fall that never happened.
+                    continue
+                out.append((w, round(100 * min(1.0, eff), 1), r.get("own", 0.0)))
         return out
+
+    def efficiency(self, did: str) -> list[tuple[str, float]]:
+        return [(w, v) for w, v, _own in self._weeks(did)]
 
     def degraded(self, did: str, drop: float = 10.0) -> str | None:
         """A message if the latest full week's efficiency fell well below the weeks before it."""
-        eff = self.efficiency(did)
+        # only weeks measured the same way as the latest: HomePower's counting and the battery's own counters can differ
+        # (an X1 under-reporting charging), and a switch from one to the other is no change in the battery
+        weeks = self._weeks(did)
+        eff = [(w, v) for w, v, own in weeks if weeks and own == weeks[-1][2]]
         if len(eff) < 3:
             return None
         *before, (week, latest) = eff[-5:]
@@ -340,6 +401,7 @@ class HealthTrend:
 
     KEEP_DAYS = 60
     MIN_DAYS = 5          # days of history needed before the drift check speaks
+    SETTLED_DAYS = 7      # the last week is not part of "usual": a slow drift is judged against where it began
     ABS_SPREAD = 1.5      # percentage points: a spread under this is never worth a warning
     HOT_C = 65.0          # an inverter's internal temperature runs well above the air around it
 
@@ -374,6 +436,15 @@ class HealthTrend:
         if last["tmax"] is not None and last["tmax"] >= self.HOT_C:
             return f"it reached {last['tmax']:g} °C today"
         before = [d[k]["spread"] for k in keys[:-1] if d[k]["spread"] is not None]
+        # "usual" is judged on the days at least SETTLED_DAYS back where there are enough: a pack drifting a little more each
+        # day would otherwise lift its own baseline and never be found (an X1 went from about 2.5 % to 5 % over two weeks)
+        try:
+            cut = (date.fromisoformat(keys[-1]) - timedelta(days=self.SETTLED_DAYS)).isoformat()
+        except ValueError:
+            cut = ""
+        settled = [d[k]["spread"] for k in keys[:-1] if k <= cut and d[k]["spread"] is not None]
+        if len(settled) >= self.MIN_DAYS:
+            before = settled
         if last["spread"] is not None and len(before) >= self.MIN_DAYS:
             base = median(before)
             if last["spread"] >= max(self.ABS_SPREAD, 2 * base):

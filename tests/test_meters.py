@@ -250,3 +250,140 @@ def test_one_meter_two_ways_in_is_offered_once():
     mine = [{"meter_id": "m", "kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.7"}, "channels": []}]
     assert [f["name"] for f in merge_found([net, shelly], [integ], mine)] == ["Shelly"]     # read over Modbus already: neither
     assert [f["name"] for f in merge_found([net], [], [])] == ["A17X8"]                    # no integration: the network one
+
+
+def test_a_meters_grid_energy_from_its_own_counters():
+    """An Anker meter's grid energy: its counters' rises, added to totals that only go up (coord_meters._count_meter_grid)."""
+    from types import SimpleNamespace
+    from core.energy import EnergyMeter
+    from core.meters import meter_energy_keys
+    from hp.coord_meters import CoordMetersMixin
+
+    c = SimpleNamespace(meter=EnergyMeter())
+    count = lambda m, info: CoordMetersMixin._count_meter_grid(c, m, info, "mgrid:m")
+    both = meter_from_dict({**anker(), "channels": [{"key": "ct1", "role": "grid"}, {"key": "ct2", "role": "grid", "invert": True}]})
+    info = {"ct1_import_kwh": 100.0, "ct1_export_kwh": 10.0, "ct2_import_kwh": 50.0, "ct2_export_kwh": 5.0}
+    count(both, info)
+    assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (0.0, 0.0)          # the first counts: a starting point
+    count(both, {**info, "ct1_import_kwh": 101.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (1.5, 2.0)          # ct2 reversed: its import is export
+    count(both, None)                                                                      # no reading: nothing, and nothing lost
+    count(both, {**info, "ct1_import_kwh": 1010.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})   # x10: a scale change, no jump
+    count(both, {**info, "ct1_import_kwh": 1011.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (2.5, 2.0)
+    # Home Assistant down for four days: 120 kWh used meanwhile is real use (small beside the counter's 1011), not a jump
+    count(both, {**info, "ct1_import_kwh": 1131.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert c.meter.get("mgrid:m_in") == 122.5
+    count(meter_from_dict(anker(ct1="solar", ct2="solar")), info)                          # no grid clamp: nothing counted
+    assert meter_energy_keys("house") == ("mgrid:house", "msolar:house")
+
+
+def test_a_reading_the_wrong_way_round():
+    from core.sanity import cannot_export, mirror_images, readings_disagree
+
+    assert mirror_images(1200, -1150) and mirror_images(-800, 820)            # the same power, turned round
+    assert not mirror_images(1200, 1150) and not mirror_images(1200, -300)     # agreeing; or another place altogether
+    assert not mirror_images(100, -100)                                        # too small to tell
+    assert readings_disagree(1200, -1150)                                       # (and they do disagree)
+    assert cannot_export(True, 0, 0) and not cannot_export(False, 0, 0)        # night, nothing making power
+    assert not cannot_export(True, 600, 0) and not cannot_export(True, 0, 300)  # a battery discharging, or solar: it can
+
+
+def test_when_to_ask_for_a_hardware_report():
+    from datetime import datetime, timedelta, timezone
+    from core.report import hw_report_due
+
+    now = datetime(2026, 11, 29, 12, tzinfo=timezone.utc)
+    old, new = (now - timedelta(days=4)).isoformat(), (now - timedelta(days=1)).isoformat()
+    b = lambda kind, at=old, pct=95, ok=True: {"kind": kind, "test_ok": ok, "test_at": at, "plan_pct": pct}
+    assert hw_report_due([b("anker_e5000_pro"), b("anker_e5000_pro")], set(), False, now) == ["anker_e5000_pro"]   # once per type
+    assert hw_report_due([b("x", new)], set(), False, now) == []          # passed only yesterday: not yet
+    assert hw_report_due([b("x", pct=60)], set(), False, now) == []       # does not follow the plan
+    assert hw_report_due([b("x", pct=None)], set(), False, now) == []     # not known yet
+    assert hw_report_due([b("x", ok=False)], set(), False, now) == []
+    assert hw_report_due([b("x", at="nonsense")], set(), False, now) == []
+    assert hw_report_due([b("x")], {"x"}, False, now) == [] and hw_report_due([b("x")], set(), True, now) == []
+
+
+# ---- the X1's own meter, read through the X1
+def x1m(**kw):
+    return {"meter_id": "x1m", "name": "X1 meter", "kind": "anker_x1_meter", "connection": {"battery": "x1"}, **kw}
+
+
+def test_an_x1_meter_is_checked_and_its_one_part_is_the_grid():
+    m = meter_from_dict(x1m())
+    assert m["connection"] == {"battery": "x1"} and [(c["key"], c["role"]) for c in m["channels"]] == [("ct1", "grid")]
+    assert meter_from_dict(x1m(channels=[{"key": "ct1", "role": "grid", "invert": True}]))["channels"][0]["invert"] is True
+    with pytest.raises(ValidationError, match="pick the X1"):
+        meter_from_dict(x1m(connection={}))
+    with pytest.raises(ValidationError, match="not a channel"):
+        meter_from_dict(x1m(channels=[{"key": "ct2", "role": "solar"}]))
+
+
+def test_the_x1s_copy_of_its_meter_counts_in_hundredths_and_says_volts_either_way():
+    from core.meters import decode_x1_meter
+    regs = {a: v for a, v in _meter_regs(ct1=-640).items() if a < 10665}     # the X1 has no second clamp set, firmware or serial
+    regs[10656], regs[10657] = from_i32(123456, "big")                         # 1234.56 kWh bought (0.01 kWh steps)
+    regs[10664], regs[10665] = from_i32(789, "big")
+    raw, info = decode_x1_meter(regs)
+    assert raw == {"ct1": -640.0} and info["ct1_import_kwh"] == 1234.56 and info["ct1_export_kwh"] == 7.89
+    assert info["voltage"][0] == 239.8 and "ct2_import_kwh" not in info and "serial" not in info
+    regs[10632] = 241                                                           # whole volts (firmware 1.0.19.16)
+    assert decode_x1_meter(regs)[1]["voltage"][0] == 241.0
+
+
+def test_an_x1_meter_is_read_over_the_x1s_own_connection():
+    from hp.meter_sources import X1MeterSource
+
+    async def go():
+        async with fake_anker() as dev:
+            regs = {a: v for a, v in _meter_regs(ct1=1250).items() if a < 10665}
+            for a, v in regs.items():
+                dev.inp[a] = v
+            drv = AnkerModbusDriver(battery_cfg(dev.port, house_meter=True))
+            m = meter_from_dict(x1m())
+            src = X1MeterSource(m, lambda did: drv if did == "x1" else None)
+
+            async def cycle():                                                   # the X1's own read, then the meter's
+                await drv.read()
+                return await src.read()
+            r = await src.read()                                                 # asks the X1 to read its meter's registers too
+            assert not r.online and "waiting" in r.error and drv.meter_wanted
+            r = await cycle()
+            assert (r.online, r.grid_w) == (True, 1250.0) and r.info["phases"] == "single phase", r
+            dev.inp[10631] = 1                                                   # the X1 says its meter is offline
+            r = await cycle()
+            assert not r.online and "meter is offline" in r.error
+            dev.inp[10631] = 3
+            assert "at fault" in (await cycle()).error
+            dev.inp[10631] = 2                                                   # not in Anker's list: not a reading either
+            r2 = await cycle()
+            assert not r2.online and "in state 2" in r2.error
+            dev.inp[10631] = 0                                                   # normal again: read again
+            assert (await cycle()).online
+            assert (await src.read(force=True)).online, "the Test button reads now"
+            assert "not in HomePower" in (await X1MeterSource(m, lambda did: None).read()).error
+            drv.meter_at -= 120                                                  # the X1's reads failing for two minutes
+            assert "has not been read for" in (await src.read()).error
+            del dev.inp[10650]                                                   # the X1 refuses the meter's block
+            act = await drv.read()
+            assert act.online and act.soc is not None, "the meter's registers failing never takes the battery offline"
+            assert "did not give the meter's readings" in (await src.read()).error
+            # the meter read while the X1's read is under way waits for it: this cycle's registers, not the last cycle's
+            dev.inp[10650] = 0
+            dev.inp[10644], dev.inp[10645] = 0, 777
+            both = await asyncio.gather(drv.read(), src.read())
+            assert both[1].online and both[1].grid_w == 777.0, both[1]
+            await drv.close()
+        r = await cycle()                                                        # the X1 gone from the network
+        assert not r.online and "did not answer" in r.error
+        assert "did not answer" in (await src.read(force=True)).error
+        await src.close()
+    asyncio.run(go())
+
+
+def test_an_x1_meter_already_read_is_not_offered_again():
+    from core.meters import not_added
+    found = [{"kind": "anker_x1_meter", "name": "X1 meter", "connection": {"battery": "x1"}, "channels": []},
+             {"kind": "anker_x1_meter", "name": "Shed X1 meter", "connection": {"battery": "shed"}, "channels": []}]
+    assert [f["name"] for f in not_added(found, [meter_from_dict(x1m())])] == ["Shed X1 meter"]

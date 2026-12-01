@@ -16,6 +16,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+import asyncio
 import logging
 
 from ..core.models import Actual, Desired, DeviceConfig, Mode
@@ -60,6 +61,7 @@ class AnkerModbusDriver:
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
         self._firmware: str | None = None
         self._temp: float | None = None
+        self._own_kwh: tuple[float, float] | None = None     # its own lifetime charged / discharged kWh (10262 / 10264)
         self._meter_status: int | None = None       # X1: its external grid meter's status (10631: 0 normal, 1 offline, 3 fault)
         self._limits: tuple[Any, ...] | None = None
         self._pack_v: tuple[Any, ...] = ()
@@ -68,6 +70,13 @@ class AnkerModbusDriver:
         self._pv_total: float | None = None    # X1: total PV power, 10183
         self._pv_at = 0.0
         self.last_error: str | None = None     # why the last read failed, in plain words (None while it answers)
+        # X1: its copy of its external meter's registers (core/meters.X1_METER_BLOCKS), read right after its own each cycle
+        # once an X1 meter asks (meter_sources.X1MeterSource), so the meter adds no requests of its own on the connection
+        self.meter_wanted = False
+        self.meter_regs: dict[int, int] | None = None
+        self.meter_at = 0.0                    # monotonic time they were read
+        self.meter_error: str | None = None
+        self.read_pending: asyncio.Future[None] | None = None    # the read under way: the X1 meter waits for it (same cycle)
         self.outages: list[dict[str, Any]] = []          # the last few times it stopped answering: {"at": when it went quiet, "seconds": for how long}
         self._down_since: float | None = None
         self._down_wall = 0.0
@@ -145,13 +154,15 @@ class AnkerModbusDriver:
         plant = inp[0] if x1 else None
         off_grid = (plant == 2) if plant in (1, 2) else None
         return Actual(
-            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v,
+            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v, own_kwh=self._own_kwh,
             grid_metered=None if not x1 or self._meter_status is None else self._meter_status == 0,
             pv_strings=self._pv, pv_total_w=self._pv_total_now(),
             soc=float(inp[14]),
             power_w=float(-self._i32(inp, 10008)),  # register: negative = charging; we use + charging
             mode=mode, set_power_w=set_w,
             grid_w=float(self._i32(inp, 10012)), pv_w=self._solar_w(inp), load_w=float(self._i32(inp, 10010)),
+            # (an X1's 10006 does not add up with its battery and solar, so its AC side is its inverter's PV less its charging)
+            ac_w=(float(self._i32(inp, 10002)) + self._i32(inp, 10008)) if x1 else float(self._i32(inp, 10006)),
             pv_ext_w=self._ext_solar_w(inp),
         )
 
@@ -162,6 +173,8 @@ class AnkerModbusDriver:
         if now < self._slow_at:
             return
         self._slow_at = now + 60
+        if not await self._read_own_kwh():
+            return              # it is not answering at all: the other extras would only wait as long again
         if not self.config.extra.get("house_meter"):
             try:   # Solarbank: its own charge / discharge limits and backup reserve (holding 60000-60003, Anker's register file)
                 lim = await self.client.read_holding(60000, 4)
@@ -196,6 +209,26 @@ class AnkerModbusDriver:
                 self._fw_at = now
             except ModbusError:
                 pass
+
+    async def _read_own_kwh(self) -> bool:
+        """Its own lifetime charged / discharged energy (10262 / 10264): a Solarbank's in 0.1 kWh, an X1's in 0.01 kWh except
+        on firmware 1.0.18.x (0.1 kWh); an X1 on firmware whose steps are not known gives none (no guessing). False when
+        the battery did not answer at all."""
+        from ..core.device_details import _x1_energy_gain
+
+        gain = _x1_energy_gain(self._firmware) if self.config.extra.get("house_meter") else 10
+        if not gain:
+            self._own_kwh = None
+            return True
+        try:
+            r = await self.client.read_input(10262, 4)
+        except ModbusError as err:
+            return err.code is not None     # refused (an answer): kept as it was; no answer at all: False
+        order = self._order or "big"
+        chg, dsg = to_u32(r[0], r[1], order) / gain, to_u32(r[2], r[3], order) / gain
+        # both at zero: a firmware that does not keep them (a battery in use has charged something): not reported
+        self._own_kwh = (chg, dsg) if chg > 0 or dsg > 0 else None
+        return True
 
     def _pv_total_now(self) -> float | None:
         """The X1's total PV power while it is recent. A kept value must not go on being counted as solar for hours."""
@@ -255,6 +288,15 @@ class AnkerModbusDriver:
         self.last_error = None
 
     async def read(self) -> Actual:
+        done: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        self.read_pending = done
+        try:
+            return await self._read()
+        finally:
+            if not done.done():
+                done.set_result(None)
+
+    async def _read(self) -> Actual:
         try:
             blocks = await self._blocks()
             self._learn_order(*blocks)          # first: the PV total below cannot be read without the word order
@@ -264,9 +306,27 @@ class AnkerModbusDriver:
         except ModbusError as err:
             _LOGGER.debug("%s read failed: %s", self.config.device_id, err)
             self._note_down(err)
+            self.meter_regs, self.meter_error = None, "its X1 did not answer"
             return Actual(online=False, gone=known_down(err))
         self._note_up()
+        await self._read_meter()
         return actual
+
+    async def _read_meter(self) -> None:
+        """X1 with an X1 meter: its copy of the meter's registers, after its own (in turn, never alongside them). A failure here
+        is the meter's, never the battery's."""
+        if not (self.meter_wanted and self.config.extra.get("house_meter")):
+            return
+        from ..core.meters import X1_METER_BLOCKS
+
+        regs: dict[int, int] = {}
+        try:
+            for addr, n in X1_METER_BLOCKS:
+                regs.update(zip(range(addr, addr + n), await self.client.read_input(addr, n)))
+        except ModbusError as err:
+            self.meter_regs, self.meter_error = None, f"its X1 did not give the meter's readings ({err})"
+            return
+        self.meter_regs, self.meter_at, self.meter_error = regs, time.monotonic(), None
 
     async def probe(self) -> dict[str, Any]:
         """Everything useful for setup, read from the battery itself: live values, model, capacity,

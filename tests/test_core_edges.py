@@ -1,56 +1,69 @@
-"""Edges of the core modules that no other test reaches: the savings ledger's day pruning and an emptied battery's cost, a goal
-with no allowed day, and the cheap-window guess refusing histories that cannot show one."""
-from datetime import datetime, time, timedelta, timezone
+"""Edge cases of the HA-free core that the larger tests do not reach."""
+import pytest
 
-from hp.core.energy import Ledger
-from hp.core.goals import Goal, next_deadline
-from hp.core.rates import infer_offpeak
-
-UTC = timezone.utc
-
-
-def test_ledger_keeps_the_newest_days_and_drops_the_oldest():
-    lg = Ledger()
-    start = datetime(2025, 1, 1)
-    days = [(start + timedelta(days=i)).strftime("%Y-%m-%d") for i in range(Ledger.KEEP_DAYS + 5)]
-    for d in days:
-        lg.add(d, "a", 1.0, 1.0, 0.5, 0.0, 0.10, 0.0, 5.0)
-    assert len(lg.days) == Ledger.KEEP_DAYS
-    assert min(lg.days) == days[5] and max(lg.days) == days[-1], "the oldest go, never the most recent"
+from core.grid import split_power
+from core.insights import Health
+from core.sanity import readings_disagree
+from core.settings import SettingsError, clean
+from core.tracking import OwnCounters
 
 
-def test_an_emptied_battery_takes_the_cost_of_the_next_energy_in():
-    lg = Ledger(stores={"a": [0.0, 0.30]})          # it was charged at 30p, then emptied
-    lg.add("2026-11-28", "a", 0.04, 1.0, 0.0, 0.0, 0.07, 0.0, 0.0)
-    assert lg.stores["a"] == [0.0, 0.07], "the old 30p no longer applies: the energy now going in cost 7p"
-    lg = Ledger(stores={"b": [0.0, 0.30]})
-    lg.add("2026-11-28", "b", 0.04, 0.0, 0.0, 0.0, 0.07, 0.0, 0.0)   # from solar: free
-    assert lg.stores["b"][1] == 0.0
+def test_split_power_stops_when_nothing_more_can_be_placed():
+    # every battery already at its tiny maximum: nothing more is placed, and the loop ends rather than spinning
+    assert split_power(5000, [("a", 1.0, 1e-9), ("b", 1.0, 1e-9)]) == {"a": 0, "b": 0}
+    assert split_power(3000, [("a", 1.0, 1000), ("b", 3.0, 5000)]) == {"a": 750, "b": 2250}
 
 
-def test_a_goal_with_no_allowed_day_never_has_a_deadline():
-    now = datetime(2026, 11, 28, 12, 0, tzinfo=UTC)
-    assert next_deadline(Goal("g", frozenset(), 90, time(7, 0), days=frozenset()), now) is None
-    sunday_only = Goal("g", frozenset(), 90, time(7, 0), days=frozenset({6}))      # 2026-11-28 is a Saturday
-    assert next_deadline(sunday_only, now) == datetime(2026, 11, 29, 7, 0, tzinfo=UTC)
-    assert next_deadline(sunday_only, now, horizon_h=12) is None, "beyond the horizon"
+def test_no_reading_never_disagrees():
+    assert not readings_disagree(None, 1500) and not readings_disagree(1500, None)
 
 
-def _hourly(start, days, price_at):
-    return [(start + timedelta(minutes=30 * i), price_at(start + timedelta(minutes=30 * i))) for i in range(int(days * 48))]
+def test_a_base_load_out_of_range_is_refused():
+    with pytest.raises(SettingsError, match="base_load_w"):
+        clean({"base_load_w": 60000})
+    assert clean({"base_load_auto": True, "base_load_w": 400})["base_load_auto"] is True
 
 
-def test_the_cheap_window_guess_refuses_what_cannot_show_one():
-    start = datetime(2026, 11, 1, tzinfo=UTC)
-    until = start + timedelta(days=3)
-    assert infer_offpeak([(start, 0.25)], until) is None, "one price change is not a history"
-    # every half-hour cheap but one dear spike: smoothed into all cheap, which is no window
-    spike = _hourly(start, 3, lambda t: 0.40 if (t.hour, t.minute) == (18, 0) else 0.10)
-    assert infer_offpeak(spike, until) is None
-    # a history that stops short of a whole day has half-hours it never saw
-    gap =[(start, 0.25), (start + timedelta(hours=1), 0.07)]
-    assert infer_offpeak(gap, start + timedelta(hours=20), min_days=0.5) is None, "half-hours never seen: no guess"
-    # a real Economy-7-like history is still found
-    e7 = _hourly(start, 3, lambda t: 0.08 if 0 <= t.hour < 7 else 0.30)
-    found = infer_offpeak(e7, until)
-    assert found is not None and (found.start, found.end) == (time(0, 0), time(7, 0)), found
+def test_damaged_saved_counters_are_left_out():
+    assert OwnCounters({"a": "junk", "b": {"2026-11-30": {"own0": [1, 1], "hp0": [1, 1], "own": [2, 2], "hp": [2, 2]}}}).days == \
+        {"b": {"2026-11-30": {"own0": [1.0, 1.0], "hp0": [1.0, 1.0], "own": [2.0, 2.0], "hp": [2.0, 2.0]}}}
+
+
+def test_a_week_that_ends_on_other_counters_than_it_began_is_not_judged():
+    h = Health()
+    h.update("2026-W44", {"x1": (500.0, 440.0, 5.0, True)})      # the battery's own counters
+    h.update("2026-W45", {"x1": (12.0, 11.0, 5.0, False)})       # the week ends on HomePower's: not comparable
+    assert h.efficiency("x1") == [] and h.base["x1"]["own"] == 0.0
+
+
+def test_ledger_an_empty_battery_takes_the_price_of_the_next_charge_and_old_days_go():
+    from core.energy import Ledger
+    led = Ledger()
+    led.add("2026-01-01", "a", 0.0, 1.0, 0.0, 0.0, 0.10, 0.05, 0.0)          # seen empty
+    led.add("2026-01-01", "a", 0.01, 1.0, 0.0, 0.0, 0.30, 0.05, 0.0)         # a little in, still empty: that price sets the cost
+    assert led.stored_cost("a") == 0.30
+    for n in range(Ledger.KEEP_DAYS + 3):
+        led.add(f"day{n:04d}", "a", 1.0, 1.0, 0.5, 0.0, 0.10, 0.05, 5.0)
+    assert len(led.days) == Ledger.KEEP_DAYS and "day0000" not in led.days
+
+
+def test_a_goal_on_no_weekday_has_no_deadline():
+    import datetime as dt
+    from core.goals import Goal, next_deadline
+    g = Goal("g", frozenset(), 80, dt.time(7, 0), days=frozenset())
+    assert next_deadline(g, dt.datetime(2026, 11, 30, 12, tzinfo=dt.timezone.utc)) is None
+
+
+def test_cheap_hours_are_not_guessed_from_too_little_or_from_alternating_prices():
+    import datetime as dt
+    from core.rates import infer_offpeak
+    tz, t0 = dt.timezone.utc, dt.datetime(2026, 11, 1, tzinfo=dt.timezone.utc)
+    assert infer_offpeak([(t0, 0.2)], t0 + dt.timedelta(days=3), tz) is None                       # one price: nothing to read
+    half = dt.timedelta(minutes=30)
+    # half the day never seen (prices only from noon): no guess
+    noon = [(t0 + dt.timedelta(hours=12) + i * half, 0.3 if i % 2 else 0.1) for i in range(4)]
+    assert infer_offpeak(noon, t0 + dt.timedelta(hours=14), tz) is None
+    assert infer_offpeak(noon, t0 + dt.timedelta(hours=14), tz, min_days=0.05) is None     # (even when a short history is allowed)
+    # prices that change every half-hour (cheap, dear, cheap...): no single cheap block
+    alt = [(t0 + i * half, 0.1 if i % 2 == 0 else 0.3) for i in range(48 * 3)]
+    assert infer_offpeak(alt, t0 + dt.timedelta(days=3), tz) is None

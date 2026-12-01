@@ -6,6 +6,7 @@ socket. They are not part of the normal `pytest` run because they need Home Assi
 
     pip install homeassistant pytest      # Linux / macOS / WSL; on Windows the classes import and run too
     python tests/ha_harness/run_all.py    # every script below, one line each (also run by GitHub Actions on each push)
+    python tools/test_ha.py               # all of it on the oldest and the newest Home Assistant, as CI does (needs uv)
 
 Each script imports `_harness.py`, which stops Python 3.12+'s `Server.wait_closed()` waiting for the connection HomePower keeps
 open to the simulated battery (without it most scripts hang at the end). The scripts one by one:
@@ -37,6 +38,11 @@ open to the simulated battery (without it most scripts hang at the end). The scr
     python tests/ha_harness/e2e_flows_diag_details.py   # set-up flow, diagnostics download, actions, switches, Repairs and one battery's registers and settings
     python tests/ha_harness/e2e_offline_and_keys.py   # offline sensors and logging, EcoFlow keys refused
     python tests/ha_harness/e2e_refusals.py   # refused forms, restore and removal
+    python tests/ha_harness/e2e_safety_nets.py   # each add-on part made to fail on purpose: alerts, summary, live view, Glow feed carry on
+    python tests/ha_harness/e2e_less_common.py   # prices run out, older records loaded, one command failing, unloaded mid-dialog
+    python tests/ha_harness/e2e_own_counters.py  # a battery's own lifetime counters: used for its efficiency, given up when they stop
+    python tests/ha_harness/e2e_replay.py        # tools/replay.py: a recorded day played through the control loop, the same twice
+    python tests/ha_harness/e2e_suppress.py      # suppress and snooze one alert for one battery; kept over a restart and in backups
     python tests/ha_harness/e2e_inputs_and_messages.py   # missing or odd prices, forecast, meter; digests and alerts
     python tests/ha_harness/e2e_loop_safety.py   # failing parts of the control loop, Test control, hand-back
     python tests/ha_harness/e2e_setup_failures.py   # setup, unload and the panel API failing

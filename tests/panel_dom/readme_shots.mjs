@@ -25,7 +25,7 @@ for (const [i, id] of ids.entries()) Object.assign(lv.devices[id], { load_w: 0, 
 lv.savings = { today: 1.42, month: 31.8 };
 lv.alerts = []; lv.notes = []; lv.setup = [];
 lv.readiness = { usable_kwh: 10.2, hours: 14, capped: false, basis: "your usual use" };
-lv.combined.load_w = 1620; lv.combined.runtime_h = 6.8;
+lv.combined.load_w = 2070; lv.combined.runtime_h = 6.8;
 lv.startup = "";
 lv.events = [["events", "Schedule Cheap night charge finished"], ["garage", "Handed back to the battery's own control"], ["utility", "Handed back to the battery's own control"]]
   .map(([a, b], i) => [new Date(NOW - (3 - i) * 0.9 * H).toISOString(), a, b]);
@@ -56,6 +56,7 @@ const icons = Object.fromEntries(Object.entries(mdi));
 const camel = (n) => "mdi" + n.replace(/^mdi:/, "").split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join("");
 const used = new Set(["mdi:menu"]);
 for (const f of fs.readdirSync(FRONT)) for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/mdi:[a-z0-9-]+/g)) used.add(m[0]);
+for (const m of JSON.stringify(demo).matchAll(/mdi:[a-z0-9-]+/g)) used.add(m[0]);       // the icons the made-up home picked (its sockets')
 const paths = Object.fromEntries([...used].map((n) => [n, icons[camel(n)] || ""]));
 
 const THEME = `--primary-color:#03a9f4;--primary-background-color:#fafafa;--secondary-background-color:#e5e5e5;--card-background-color:#fff;
@@ -113,6 +114,9 @@ await shot("plan", "plan.png", 1000);
 await shot("schedules", "schedules.png", 800);
 await shot("batteries", "batteries.png", 700);
 await shot("insights", "insights.png", 1100);
+await shot("flow", "flow.png", 1100);
+await shot("meters", "meters.png", 800);
+await shot("sockets", "sockets.png", 900);
 
 await browser.close(); server.close();
 if (errors.length) { console.log(errors.join("\n")); process.exit(1); }

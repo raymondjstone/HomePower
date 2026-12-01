@@ -96,6 +96,81 @@ async def main():
     print("schedule :", st.desired, "|", st.reason)
     assert "room left for solar" in st.reason and (st.desired.target_soc == ceiling or st.desired.mode.value == "hold")
 
+    # --- solar from another inverter: a battery that measures the house soaks it up too, and gets room; a plug-in one does not
+    devs = [FakeAnker(), FakeAnker()]
+    srvs = [await asyncio.start_server(d.handle, "127.0.0.1", 0) for d in devs]
+    await mgr.save_device({"device_id": "house", "name": "House", "kind": "anker_e5000_pro", "grid_meter": "yes", "solar": "no",
+                           "connection": {"host": "127.0.0.1", "port": srvs[0].sockets[0].getsockname()[1]}, "control_enabled": True})
+    await mgr.save_device({"device_id": "plug", "name": "Plug", "kind": "anker_e5000_pro", "grid_meter": "no", "solar": "no",
+                           "connection": {"host": "127.0.0.1", "port": srvs[1].sockets[0].getsockname()[1]}, "control_enabled": True})
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert set(room["batteries"]) == {"a"}, room["batteries"]                     # no other solar measured yet: panels only
+    mgr.pv_seen.add("~other_solar")                                              # solar from another inverter has been measured
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    print("other    :", room["other_solar_batteries"], {k: v["solar_kwh"] for k, v in room["batteries"].items()})
+    assert set(room["batteries"]) == {"a", "house"} and room["other_solar_batteries"] == ["House"], room
+    assert abs(sum(b["solar_kwh"] for b in room["batteries"].values()) - 40.0) < 0.02     # the forecast shared, not doubled
+    # a plug-in battery whose paired meter saw that solar by day: counted at night too (when the ceilings are worked out)
+    devs[1].put(10004, 800)                                     # 3rd party PV through its paired meter, by day
+    await coord._async_update_data()
+    assert "~ext:plug" in mgr.pv_seen
+    devs[1].put(10004, 0)                                       # night
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert set(room["batteries"]) == {"a", "house", "plug"}, room["batteries"]
+    await mgr.delete_device("plug")
+    assert "~ext:plug" not in mgr.pv_seen
+    mgr.pv_seen.discard("~other_solar")
+    await mgr.delete_device("house")
+    for x in srvs:
+        x.close()
+
+    # --- the learnt base load: shown beside the typed one; used only when chosen, and only once it is known
+    room = coord.view()["solar_room"]
+    assert room["base_load_learnt_w"] is None and room["base_load_used"] == "typed" and room["base_load_w"] == 300, room
+    coord.profile.avg = {"wd": [700.0] * 48, "we": [700.0] * 48}; coord.profile.n = {"wd": [5] * 48, "we": [5] * 48}
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert room["base_load_learnt_w"] == 700 and room["base_load_used"] == "typed" and room["base_load_w"] == 300, room
+    typed_ceiling = room["batteries"]["a"]["ceiling"]
+    opts = {"price_peak": 30.0, "price_offpeak": 14.0, "base_load_w": 300, "base_load_auto": True, "forecast_entity": "sensor.fc_tomorrow",
+            "offpeak_start": hhmm(now - dtm.timedelta(hours=1)), "offpeak_end": hhmm(now + dtm.timedelta(hours=1))}
+    coord.apply_settings(opts)
+    await coord._async_update_data()
+    room = coord.view()["solar_room"]
+    assert room["base_load_used"] == "learnt" and room["base_load_w"] == 700 and room["batteries"]["a"]["ceiling"] >= typed_ceiling, room
+    print("base load: learnt", room["base_load_learnt_w"], "W; ceiling", typed_ceiling, "->", room["batteries"]["a"]["ceiling"])
+    coord.apply_settings({**opts, "solar_room": False})               # room for solar off: the learnt figure is still shown
+    await coord._async_update_data()
+    assert coord.view()["solar_room"]["base_load_learnt_w"] == 700, coord.view()["solar_room"]
+    coord.apply_settings({**opts, "base_load_auto": False})
+    await coord._async_update_data()
+
+    # --- the hardware-report prompt: a battery that passed Test control days ago and follows the plan is asked about once
+    assert coord.view()["hw_report_ask"] == []
+    mgr.tests["a"] = {"ok": True, "at": (dt_util.now() - dtm.timedelta(days=4)).isoformat(), "steps": []}
+    real_view = coord.plan_log.view
+    coord.plan_log.view = lambda did, now, hours=24: {"rows": [], "match_pct": 92}
+    assert coord.view()["hw_report_ask"] == ["anker_e5000_pro"], coord.view()["hw_report_ask"]
+    await mgr.hw_report_answered(["anker_e5000_pro"], False)
+    assert coord.view()["hw_report_ask"] == []
+    again = HomePowerManager(hass); await again.async_load()
+    assert again.hw_asked == {"anker_e5000_pro"} and again.hw_never is False, "the answer is kept over a restart"
+    await mgr.hw_report_answered([], True)
+    again = HomePowerManager(hass); await again.async_load()
+    assert again.hw_never is True
+    coord.plan_log.view = real_view
+    print("hw ask   : asked once per type after Test control and a few days of control; never is kept")
+
+    # --- late evening with no cheap-rate window: charging "ends" now, after today's sunset, so the room is left for tomorrow's sun
+    late = dt_util.now().replace(hour=23, minute=30)
+    coord._solar_ceilings(late, {a.config.device_id: coord._snap.devices[a.config.device_id].actual for a in coord.adapters}, None)
+    tomorrow = (late.date() + dtm.timedelta(days=1)).isoformat()
+    assert coord.solar_room["day"] == tomorrow and coord.solar_room["charge_ends"] == "23:30", coord.solar_room
+    print("evening  : after sunset with no cheap window the room is for tomorrow's sun")
+
     # --- switched off: nothing capped
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": 14.0, "solar_room": False, "forecast_entity": "sensor.fc_tomorrow",
                           "offpeak_start": hhmm(now - dtm.timedelta(hours=1)), "offpeak_end": hhmm(now + dtm.timedelta(hours=1))})

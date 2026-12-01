@@ -85,8 +85,8 @@ jobs:
           python -m coverage report | tee coverage.txt
           { echo '### Test coverage'; echo '```'; cat coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-  # The sidebar panel and the card in a real DOM (jsdom), fed what the current backend really sends (tests/panel_dom/README.md).
-  # The browser test (Playwright) is left out: it needs a browser download and is run by hand.
+  # The sidebar panel and the card in a real DOM (jsdom), fed what the current backend really sends (tests/panel_dom/README.md),
+  # then in real headless Chromium (Playwright), desktop and phone width, with a screenshot of every tab kept as an artifact.
   panel:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -110,6 +110,17 @@ jobs:
                    tests/panel_dom/audit_ui.mjs tests/panel_dom/link_states.mjs tests/panel_dom/solar_forecast.mjs \
                    tests/panel_dom/field_labels.mjs tests/panel_dom/override_monitor.mjs tests/panel_dom/settings_error.mjs \
                    tests/panel_dom/report_issue.mjs tests/panel_dom/history_units.mjs tests/panel_dom/history_popup.mjs tests/panel_dom/flow_tab.mjs \
-                   tests/panel_dom/meter_form.mjs tests/panel_dom/reload_on_update.mjs; do
+                   tests/panel_dom/meter_form.mjs tests/panel_dom/reload_on_update.mjs tests/panel_dom/hw_report_prompt.mjs tests/panel_dom/alert_banners.mjs tests/panel_dom/soc_chart.mjs tests/panel_dom/energy_check.mjs tests/panel_dom/plan_words.mjs tests/panel_dom/sockets_tab.mjs; do
             echo "::group::$t"; node "$t"; echo "::endgroup::"
           done
+      - name: Install Chromium for the browser test
+        working-directory: tests/panel_dom
+        run: npm install --no-save playwright@1.65.1 && npx playwright install --with-deps chromium
+      - name: Panel in a real browser
+        run: node tests/panel_dom/panel_browser.mjs
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: panel-screenshots
+          path: tests/panel_dom/shots/
+          if-no-files-found: ignore

@@ -44,6 +44,8 @@ from .coord_alerts import AlertsMixin
 from .coord_forecast import ForecastMixin
 from .coord_reports import ReportsMixin
 from .coord_inputs import InputsMixin
+from .coord_meters import CoordMetersMixin
+from .coord_sockets import CoordSocketsMixin
 from .coord_accounting import AccountingMixin
 
 if TYPE_CHECKING:
@@ -58,7 +60,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -70,13 +72,23 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
         self.overrides: dict[str, tuple[Desired, datetime]] = self._load_overrides(getattr(manager, "overrides_data", None))   # manual "charge now" etc.: kept over a restart
         self.testing: set[str] = set()                              # batteries under a control test
         self.meter = EnergyMeter(manager.energy)
+        # Solar energy used was added later than solar energy: what the panels gave before it was counted is remembered, so
+        # the two are compared over the same time (else the whole history before it reads as solar that was not used).
+        t = self.meter.totals
+        t.setdefault("pv_used_from", max(0.0, t.get("pv_in", 0.0) - t.get("pv_used_in", 0.0)))
         self._meter = MeterReader()   # smart-meter sensors -> watts
+        self._init_sockets(getattr(manager, "socket_log_data", None))   # sockets: in-house power sensors (coord_sockets)
         self.meters: list[tuple[dict[str, Any], Any]] = []        # the smart meters (stored settings, reader): see set_meters
         self.meter_readings: dict[str, Any] = {}                    # each meter's last reading (core/meters.MeterReading)
         self._meter_good: dict[str, Any] = {}                       # each meter's last good reading and when (see _read_meters)
         self.solar_ext_w: float | None = None                       # solar measured outside the batteries (meters, Anker 10004)
         self.solar_ext_source = ""
         self.grid_source_key = ""                                   # which source the grid reading came from (see _grid_w)
+        from .glow_local import GlowLocal
+        self.glow_local = GlowLocal()                               # a Glow display's live readings over local MQTT
+        self._grid_names: dict[str, str] = {}                      # names of the whole-house grid readings compared (coord_alerts)
+        self._alert_msgs: dict[str, str] = {}                      # each alert's last message (shown again when unsilenced)
+        self.grid_mirror: set[str] = set()                          # grid-disagreement pairs that are mirror images (coord_alerts)
         self._tariff = None           # cheap window learnt from the rates sensor's history
         self._tariff_key: tuple[str, Any] | None = None
         self._tariff_checked, self._tariff_busy = 0.0, False
@@ -124,6 +136,11 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
         self.grid_events = GridEvents(manager.grid_events)  # each time a battery reported the grid down
         self.trend = HealthTrend(manager.trend_data)        # daily temperature and pack-voltage spread per battery
         self.pv_health = PvHealth(getattr(manager, "pv_health_data", None))   # X1: each solar string against the others
+        from .core.tracking import Availability, OwnCounters
+        self.own_counters = OwnCounters(getattr(manager, "own_check_data", None))       # its own kWh counters against HomePower's
+        self.availability = Availability(getattr(manager, "availability_data", None))   # how much of each day it could be read
+        from .core.tracking import ReadingLog
+        self.reading_log = ReadingLog()                             # the last day of readings, for the debug file (tools/replay.py)
         self._exp_table: RateTable | None = None            # export prices (Settings > export rates sensor), read each cycle
         self.grid_event = False                             # a saving session (or similar) is running
         self.day_plan = None                                # where stored energy is worth most (core/dayplan.py), for the Plan tab
@@ -197,6 +214,10 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
             self.traces.forget(gone)
             self._forget_plan(gone)
             self.health.forget(gone)
+            self.own_counters.forget(gone)
+            self.availability.forget(gone)
+            for k in self.alerts.forget(f"countgap:{gone}"):
+                self.hass.async_create_task(self._notify(k, "", False))
             for key in (f"bat:{gone}_in", f"bat:{gone}_out"):      # exactly its own: a prefix would also catch "garage_2" for "garage"
                 self.meter.totals.pop(key, None)                      # its lifetime energy: a new battery with the same name starts from zero
             self._event_state.pop(f"fw:{gone}", None)
@@ -380,14 +401,19 @@ class HomePowerCoordinator(InputsMixin, AccountingMixin, PricesMixin, AlertsMixi
     @staticmethod
     def _finite(act: Actual) -> Actual:
         """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved totals."""
-        bad: dict[str, Any] = {f: None for f in ("soc", "power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "temp_c", "pv_total_w")
+        bad: dict[str, Any] = {f: None for f in ("soc", "power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "temp_c", "pv_total_w", "ac_w")
                if isinstance(getattr(act, f), float) and (getattr(act, f) != getattr(act, f) or abs(getattr(act, f)) == float("inf"))}
         return _replace(act, **bad) if bad else act
 
     async def _async_update_data(self) -> Snapshot:
         now, mono, wall = dt_util.now(), _time.monotonic(), _time.time()
         adapters = list(self.adapters)   # a snapshot: the panel can add/remove batteries while we await I/O
+        await self.glow_local.async_ensure(self.hass)     # a Glow display's MQTT feed, once there is a broker
         reads, _ = await asyncio.gather(asyncio.gather(*(self._read(a) for a in adapters)), self._read_meters())
+        try:
+            self._read_sockets()
+        except Exception:  # noqa: BLE001 - a socket is only shown: it must never stop control
+            _LOGGER.debug("could not read the sockets", exc_info=True)
         actuals = {a.config.device_id: act for a, act in zip(adapters, reads)}
         # A battery removed while we were reading is dropped; one added meanwhile waits for the next cycle.
         adapters = [a for a in adapters if a.config.device_id in self._snap.devices]

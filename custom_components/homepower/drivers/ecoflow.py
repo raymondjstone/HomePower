@@ -36,7 +36,7 @@ HOSTS = {"eu": "api-e.ecoflow.com", "america": "api-a.ecoflow.com", "global": "a
 SIGN_ERRORS = ("8521", "7000")
 AUTH_ERRORS = ("8513", "8521")    # access key not valid / signature wrong (also after the POST form): the keys need entering again
 QUOTAS = ("backupReverseSoc", "f32ShowSoc", "soc", "cmsBattSoc", "powGetBpCms", "powGetSysGrid", "gridConnectionPower",
-          "powGetPvSum", "powGetSysLoad", "cmsBattFullEnergy", "productName")
+          "powGetPvSum", "powGetSysLoad", "cmsBattFullEnergy", "productName", "accuChgEnergy", "accuDsgEnergy")
 RAISED_RESERVE = 85   # a reserve at or above this, with no saved original, is taken to be one HomePower raised (lower ones are the user's own)
 HANDBACK_QUIET_S = 600  # after a hand-back the cloud may still show the raised reserve for a while: no second hand-back in that time
 HOLD_RESERVE = 95  # STREAM accepts a backup reserve of 3-95 %; Hold raises the reserve to the current charge level
@@ -356,8 +356,18 @@ class EcoFlowStreamDriver:
             mode=EcoFlowStreamDriver._mode(reserve, soc, min_soc),
             grid_w=_first(q, "powGetSysGrid", "gridPwr", "gridConnectionPower"),
             pv_w=_first(q, "powGetPvSum", "pvPwr"), load_w=_first(q, "powGetSysLoad", "loadPwr"),
+            ac_w=_first(q, "onGridPwr"),          # (+ out to the house side; e.g. the AC 5000)
             pv_strings=EcoFlowStreamDriver._strings(q),
+            own_kwh=EcoFlowStreamDriver._own_kwh(q),
         )
+
+    @staticmethod
+    def _own_kwh(q: dict[str, Any]) -> tuple[float, float] | None:
+        """Its own lifetime charged / discharged energy (accuChgEnergy / accuDsgEnergy, Wh), when it sends them (some do not)."""
+        c, d = q.get("accuChgEnergy"), q.get("accuDsgEnergy")
+        if all(isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and 0 < v < 1e10 for v in (c, d)):
+            return (float(c) / 1000, float(d) / 1000)        # type: ignore[arg-type]
+        return None
 
     @staticmethod
     def _strings(q: dict[str, Any]) -> tuple[Any, ...]:

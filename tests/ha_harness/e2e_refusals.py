@@ -170,9 +170,16 @@ async def manager():
 
     real_apply, mgr._apply = mgr._apply, explode
     before = dict(mgr.schedules)
+    # an entry whose options really change when updated (the harness's own stub only applies them), so the settings the
+    # restore wrote before failing can be seen to be put back too
+    real_cfg, entry = h.hass.config_entries, SimpleNamespace(options={"import_limit_w": 1000})
+    h.hass.config_entries = SimpleNamespace(**vars(real_cfg))
+    h.hass.config_entries.async_update_entry = lambda e, options=None, **kw: setattr(e, "options", dict(options)) or True
     await refused(mgr.import_all({"homepower_export": 1, "schedules": [
-        {"id": "T", "start": "03:00", "end": "04:00", "mode": "hold"}]}, h.entry), "nothing was changed")
+        {"id": "T", "start": "03:00", "end": "04:00", "mode": "hold"}], "settings": {"import_limit_w": 4321}}, entry), "nothing was changed")
     assert mgr.schedules == before
+    assert entry.options == {"import_limit_w": 1000}, ("the restored settings were left in place", entry.options)
+    h.hass.config_entries = real_cfg
     mgr._apply = real_apply
     out = await mgr.import_all({"homepower_export": 1, "devices": [{**mgr.devices["a"], "control_enabled": False}, 5],
                                 "settings": {"import_limit_w": "lots"}}, h.entry)

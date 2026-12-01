@@ -56,11 +56,33 @@ async def main():
     assert len(raised) == 1 and "Garden X1 (+2000 W)" in raised[0][2] and "House Solarbank (+20 W)" in raised[0][2] \
         and "HomePower is using House Solarbank" in raised[0][2], notes
     print("alert    :", raised[0][2][:120], "...")
+    # Diagnostics: an hour of the house's grid readings side by side, one sample every 30 s, judged against each other
+    tc = time.monotonic() + 90000
+    for i in range(6):
+        await coord._check_grid_sources(tc + 30 * i)
+    gc = coord.view()["grid_compare"]
+    names = {x["name"] for x in gc["sources"]}
+    assert {"Garden X1", "House Solarbank"} <= names and gc["reference"], gc
+    assert any(not x["ok"] for x in gc["sources"]), gc
+    print("compare  :", gc["reference_name"], [(x["name"], x["agree_pct"]) for x in gc["sources"]])
+
     # readings a little apart (taken seconds apart) are not a disagreement; the alert clears when they agree
     x1.put(10012, 150)
     await coord.async_refresh()
     await coord._check_grid_sources(t + 700)
     assert notes[-1][0] == raised[0][0] and notes[-1][1] is False, notes[-1]
+
+    # the same power, one turned round (+1200 W against -1200 W): one of them reads the wrong way round, said so
+    sb.put(10012, 1200); x1.put(10012, -1200)
+    await coord.async_refresh()
+    await coord._check_grid_sources(t + 800); await coord._check_grid_sources(t + 1401)
+    mir = [n for n in notes if n[0].startswith("griddisagree:") and n[1]][-1]
+    assert "mirror images" in mir[2] and "Reverse" in mir[2] and coord.view()["grid_mirror"] == [mir[0]], (mir, coord.grid_mirror)
+    sb.put(10012, 20); x1.put(10012, 150)
+    await coord.async_refresh()
+    await coord._check_grid_sources(t + 1500)
+    assert coord.grid_mirror == set() and notes[-1][1] is False, notes[-1]
+    print("mirror   : two readings that are each other turned round are called reversed, not elsewhere")
 
     # three readings of the house's grid, one of them off: that one is named on its own (not one alert per pair)
     third = FakeAnker(); third.put(10012, 40)
@@ -76,6 +98,17 @@ async def main():
     new = [n for n in notes[seen:] if n[1]]
     assert [n[0] for n in new] == ["griddisagree:bat.x1"], notes[seen:]
     assert "Garden X1 (+2000 W) has disagreed" in new[0][2] and "House Solarbank (+20 W)" in new[0][2] and "Hall Solarbank (+40 W)" in new[0][2], new[0][2]
+    assert "griddisagree:bat.x1" not in coord.grid_mirror
+    # the odd one out reading the others' power turned round: it is named as reading the wrong way round
+    x1.put(10012, -2000); third.put(10012, 2000); sb.put(10012, 2010)
+    await coord.async_refresh()
+    await coord._check_grid_sources(t2 + 1)
+    await coord._check_grid_sources(t2 + 602)
+    assert "griddisagree:bat.x1" in coord.grid_mirror, coord.grid_mirror
+    x1.put(10012, 2000); third.put(10012, 40); sb.put(10012, 20)
+    await coord.async_refresh()
+    await coord._check_grid_sources(t2 + 603)
+    assert "griddisagree:bat.x1" not in coord.grid_mirror
     # a battery whose reads are failing (shown with its last reading for a while) is no reading to compare
     tsrv.close()
     for a in coord.adapters:
@@ -144,22 +177,204 @@ async def main():
     await coord.async_refresh()
     assert coord.shown_actual("x1").grid_metered is True and coord.grid_source.startswith("Garden X1"), coord.grid_source
 
-    # the house's use: from a battery that measures the house, never the largest load of any battery (the X1 here reports
-    # the other building's 5 kW)
+    # the house's use: with a grid reading, what flows into the house (the grid, every battery, solar) - never one battery's
+    # own "load" figure (the X1 here reports the other building's 5 kW; the Solarbank what it gives its own output, 600 W)
     await mgr.save_device({**mgr.devices["x1"], "grid_meter": "no"})              # as you would set it: the X1 is elsewhere
     await mgr.save_device({**mgr.devices["sb"], "grid_meter": "yes"})
     x1.put(10010, 5000)
     sb.put(10010, 600)
     await coord.async_refresh()
-    assert coord.view()["house_w"] == 600, coord.view()["house_w"]
-    assert coord._combined(coord.shown_actuals())["load_w"] == 600                 # the "batteries could run the house" figure too
-    # ...and with no load from it, worked out from the grid reading and the batteries (not the X1's 5 kW)
-    sb.put(10010, -1)
-    await coord.async_refresh()
     acts = coord.shown_actuals()
     expect = max(0.0, coord.last_grid - sum(a.power_w or 0.0 for a in acts.values() if a.online) + (coord._solar_total(acts) or 0.0))
-    assert coord.view()["house_w"] == round(expect) and coord.view()["house_w"] != 5000, (coord.view()["house_w"], expect)
+    assert coord.view()["house_w"] == round(expect) and coord.view()["house_w"] not in (600, 5000), (coord.view()["house_w"], expect)
+    assert coord._combined(acts)["load_w"] == round(expect)                         # the "batteries could run the house" figure too
+    # with no grid reading at all: what the battery that measures the house reports (not the X1's 5 kW)
+    assert coord._house_load(acts, None, 0.0) == 600.0
+    sb.put(10010, -1)                                                                # no load from it either: the largest any reports
+    await coord.async_refresh()
+    acts = coord.shown_actuals()
+    assert coord._house_load(acts, None, 0.0) == 5000.0
     print("house    :", coord.view()["house_w"], "W (the X1's other building at 5 kW is not the house)")
+
+    # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed
+    from homeassistant.helpers import entity_registry as er
+    from homeassistant.helpers import device_registry as dr
+    from custom_components.homepower.coord_base import GLOW_DOMAIN
+    if not hasattr(hass.config_entries, "async_wait_initialized"):      # (the newest releases wait on it before loading)
+        hass.config_entries.async_wait_initialized = lambda: asyncio.sleep(0)
+    for reg in (dr, er):                      # as e2e_devices.py: newer releases set a registry up before it loads
+        if hasattr(reg, "async_setup"):
+            reg.async_setup(hass)
+        if hasattr(reg, "DATA_REGISTRY") and reg.DATA_REGISTRY in hass.data:
+            await reg.async_get(hass).async_load()
+        else:
+            await reg.async_load(hass)
+    ent = er.async_get(hass).async_get_or_create("sensor", GLOW_DOMAIN, "abc123-power", suggested_object_id="glow_power")
+    hass.states.async_set(ent.entity_id, "750", {"unit_of_measurement": "W", "device_class": "power"})
+    kept = {k: coord.config_entry.options.get(k) for k in ("grid_entity", "grid_export_entity")}
+    coord.apply_settings({**coord.config_entry.options, "grid_entity": "", "grid_export_entity": "", "grid_order": "glow,battery,sensor,meter,cloud"})
+    coord._glow_at = -1e9
+    await coord.async_refresh()
+    assert coord.grid_source_key == "glow" and coord.last_grid == 750 and coord.grid_source == ent.entity_id, (coord.grid_source, coord.last_grid)
+    er.async_get(hass).async_remove(ent.entity_id); hass.states.async_remove(ent.entity_id); coord._glow_at = -1e9
+    coord.apply_settings({**coord.config_entry.options, **{k: v or "" for k, v in kept.items()}})
+    print("glow     : the cloud sensor, found by itself, used while there is no live feed")
+
+    # a Glow display's live MQTT feed: the grid reading while it is up to date, the next source once it goes quiet
+    import json as _json
+    await coord.glow_local.async_start(hass)                     # no MQTT integration here: nothing, and no error
+    coord.apply_settings({"grid_order": "glow,battery,sensor,meter,cloud"})
+    coord.glow_local.on_message("glow/AABB/SENSOR/electricitymeter",
+                                _json.dumps({"electricitymeter": {"power": {"value": -0.42, "units": "kW"}}}))
+    await coord.async_refresh()
+    assert coord.last_grid == -420 and coord.grid_source == "Glow display (local MQTT)" and coord.grid_source_key == "glow", (coord.last_grid, coord.grid_source)
+    assert coord.grid_age_s is not None and coord.grid_age_s < 5 and not coord._grid_is_counter()   # live, and compared with the others
+    # the Glow in use is compared as the Glow (the reference), not as "the reading in use", and not twice
+    tg0 = time.monotonic() + 200000                              # (after the samples taken further down this script)
+    for i in range(4):
+        await coord._check_grid_sources(tg0 + 30 * i)
+    gc = coord.grid_compare()
+    assert gc["reference"] == "glow" and "inuse" not in {x["key"] for x in gc["sources"]}, gc
+    coord.glow_local.at -= 120                                   # two minutes without a message
+    await coord.async_refresh()
+    assert "Glow display" not in coord.grid_source, coord.grid_source
+    coord.apply_settings({"grid_order": "sensor,meter,battery,glow,cloud"})
+    await coord.async_refresh()
+    # the live Glow reading is compared even when another source is in use: here a battery's, which disagrees with it
+    coord.apply_settings({"grid_order": "battery,sensor,meter,glow,cloud"})
+    coord.glow_local.on_message("glow/AABB/SENSOR/electricitymeter",
+                                _json.dumps({"electricitymeter": {"power": {"value": 1.5, "units": "kW"}}}))
+    await coord.async_refresh()
+    assert coord.grid_source_key.startswith("bat."), coord.grid_source_key
+    tg = time.monotonic() + 30000
+    seen = len(notes)
+    await coord._check_grid_sources(tg); await coord._check_grid_sources(tg + 601)
+    hit = [n for n in notes[seen:] if n[0].startswith("griddisagree:") and n[1] and "glow" in n[0]]
+    assert hit and "Glow display (+1500 W)" in hit[0][2], notes[seen:]
+    coord.glow_local.at -= 120                                   # the Glow goes quiet: nothing left to disagree with
+    await coord._check_grid_sources(tg + 700)
+    assert (hit[0][0], False) in [n[:2] for n in notes[seen:]], notes[seen:]
+    coord.apply_settings({"grid_order": "sensor,meter,battery,glow,cloud"})
+    await coord.async_refresh()
+
+    # ...and with Home Assistant's MQTT integration: HomePower subscribes to the display's topic, and a message reaches it
+    from homeassistant.components import mqtt as _mqtt
+    from types import SimpleNamespace as _NS
+    got = {}
+    async def fake_subscribe(h, topic, cb, qos=0):
+        got["topic"], got["cb"] = topic, cb
+        return lambda: got.__setitem__("unsubscribed", True)
+    real_sub = _mqtt.async_subscribe
+    _mqtt.async_subscribe = fake_subscribe
+    hass.config.components.add("mqtt")
+    try:
+        from custom_components.homepower.glow_local import GlowLocal
+        gl = GlowLocal()
+        await gl.async_start(hass)
+        assert got["topic"] == "+/+/SENSOR/electricitymeter", got
+        got["cb"](_NS(topic="glow/CCDD/SENSOR/electricitymeter", payload=_json.dumps({"electricitymeter": {"power": {"value": 1.25, "units": "kW"}}})))
+        assert gl.reading()[0] == 1250 and gl.device == "CCDD"
+        gl.stop()
+        assert got.get("unsubscribed")
+        # a broker set up after HomePower: the next cycle starts listening (at most one try a minute); never after stop
+        got.clear()
+        late = GlowLocal()
+        hass.config.components.remove("mqtt")
+        await late.async_ensure(hass)
+        assert "topic" not in got
+        hass.config.components.add("mqtt")
+        await late.async_ensure(hass)
+        assert got["topic"] == "+/+/SENSOR/electricitymeter"
+        got.clear(); await late.async_ensure(hass)
+        assert "topic" not in got, "already listening"
+        late.stop(); got.clear(); late._tried_at = None
+        await late.async_ensure(hass)
+        assert "topic" not in got, "stopped (unloaded): not again"
+    finally:
+        _mqtt.async_subscribe = real_sub
+        hass.config.components.remove("mqtt")
+    print("glow     : live MQTT feed used while up to date, the next source after; subscribes through Home Assistant's MQTT")
+
+    # a smart meter whose grid clamp faces the other way: at night, nothing discharging and no solar, it says the house exports
+    from custom_components.homepower.core.meters import meter_from_dict
+    from custom_components.homepower.meter_sources import EntityMeterSource
+    hass.states.async_set("sensor.backwards_grid", "-650", {"unit_of_measurement": "W"})
+    bm = meter_from_dict({"meter_id": "back", "name": "Back meter", "kind": "entities", "channels": [{"entity": "sensor.backwards_grid", "role": "grid"}]})
+    coord.set_meters([(bm, EntityMeterSource(hass, bm))])
+    await coord._read_meters()
+    sb.put(10008, 0); x1.put(10008, 0)                            # no battery discharging
+    await coord.async_refresh()
+    seen = len(notes)
+    hass.states.async_set("sun.sun", "above_horizon")
+    t5 = time.monotonic() + 9000
+    await coord._check_meters_reversed(t5); await coord._check_meters_reversed(t5 + 1801)
+    assert not any(n[0] == "meterreversed:back" for n in notes[seen:]), "by day it could be solar the meter does not know of"
+    hass.states.async_set("sun.sun", "below_horizon")
+    await coord._check_meters_reversed(t5 + 1802); await coord._check_meters_reversed(t5 + 1802 + 1801)
+    hit = [n for n in notes[seen:] if n[0] == "meterreversed:back" and n[1]]
+    assert hit and "tick Reverse" in hit[0][2] and "650 W" in hit[0][2], notes[seen:]
+    # the meter removed while its alert is up: the alert goes with it
+    coord.set_meters([])
+    await coord._check_meters_reversed(t5 + 1802 + 1900)
+    assert ("meterreversed:back", False) in [n[:2] for n in notes[seen:]], notes[seen:]
+    coord.set_meters([(bm, EntityMeterSource(hass, bm))])
+    await coord._read_meters()
+    await coord._check_meters_reversed(t5 + 1802 + 2000); await coord._check_meters_reversed(t5 + 1802 + 3900)
+    hass.states.async_set("sensor.backwards_grid", "650", {"unit_of_measurement": "W"})     # Reverse ticked (or the clamp turned)
+    await coord._read_meters()
+    await coord._check_meters_reversed(t5 + 6000)
+    assert notes[-1][:2] == ("meterreversed:back", False), notes[-1]
+    # exporting for real, from something HomePower does not know of: another reading of the house's grid says so too
+    hass.states.async_set("sensor.backwards_grid", "-650", {"unit_of_measurement": "W"})
+    await coord._read_meters()
+    seen = len(notes)
+    coord.grid_found = {"meter.back": ("smart meter Back meter", -650.0), "glow": ("Glow display", -640.0)}
+    await coord._check_meters_reversed(t5 + 7000); await coord._check_meters_reversed(t5 + 9000)
+    assert not any(n[0] == "meterreversed:back" for n in notes[seen:]), "another reading agrees: the house is exporting"
+    # an X1's meter: the X1's own grid figure is that same meter, so it agreeing is no second opinion: still flagged
+    on_x1 = {**bm, "connection": {"battery": "x1"}}
+    coord.set_meters([(on_x1, EntityMeterSource(hass, on_x1))])
+    await coord._read_meters()
+    coord.grid_found = {"meter.back": ("smart meter Back meter", -650.0), "bat.x1": ("X1", -650.0)}
+    await coord._check_meters_reversed(t5 + 9010); await coord._check_meters_reversed(t5 + 9010 + 1801)
+    assert "meterreversed:back" in coord.alerts.active(), "the X1 it is read through does not count as agreeing"
+    coord.alerts.forget("meterreversed:back")
+    coord.set_meters([(bm, EntityMeterSource(hass, bm))])
+    await coord._read_meters()
+    seen = len(notes)
+    # a battery HomePower cannot read could be the one discharging: nothing is called reversed meanwhile
+    import dataclasses
+    coord.grid_found = {}
+    st0 = next(iter(coord._snap.devices.values()))
+    real = st0.actual
+    for gone in (dataclasses.replace(real, online=False), dataclasses.replace(real, power_w=None), None):
+        st0.actual = gone
+        await coord._check_meters_reversed(t5 + 9100); await coord._check_meters_reversed(t5 + 11000)
+        assert not any(n[0] == "meterreversed:back" for n in notes[seen:]), ("a battery unread", gone)
+    st0.actual = real
+    await coord._check_meters_reversed(t5 + 11100); await coord._check_meters_reversed(t5 + 13000)
+    assert any(n[0] == "meterreversed:back" and n[1] for n in notes[seen:]), "every battery read again, nothing agrees: flagged"
+    # once raised it stands while no verdict can be made: sunrise, a battery unread for a moment (no "resolved", no new
+    # notification each night); a change to the meter's settings (Reverse ticked) clears it at once, by day too
+    seen = len(notes)
+    hass.states.async_set("sun.sun", "above_horizon")
+    await coord._check_meters_reversed(t5 + 13100)
+    st0.actual = None
+    hass.states.async_set("sun.sun", "below_horizon")
+    await coord._check_meters_reversed(t5 + 13200)
+    st0.actual = real
+    await coord._check_meters_reversed(t5 + 13300)
+    assert "meterreversed:back" in coord.alerts.active() and not [n for n in notes[seen:] if n[0] == "meterreversed:back"], notes[seen:]
+    hass.states.async_set("sun.sun", "above_horizon")
+    fixed = meter_from_dict({**bm, "channels": [{"entity": "sensor.backwards_grid", "role": "grid", "invert": True}]})
+    coord.set_meters([(fixed, EntityMeterSource(hass, fixed))])
+    await coord._read_meters()
+    await coord._check_meters_reversed(t5 + 13400)
+    assert "meterreversed:back" not in coord.alerts.active() and ("meterreversed:back", False) in [n[:2] for n in notes[seen:]], notes[seen:]
+    hass.states.async_set("sun.sun", "below_horizon")
+    coord.set_meters([])
+    await coord._check_meters_reversed(t5 + 6100)
+    print("reversed : a meter that says the house exports at night with nothing making power is flagged")
 
     # the X1 limit mirror (an option): the house's import/export limits go into an X1 that measures the house, and come back
     # off one you say does not (on another building's supply its limits are that building's, not the house's)

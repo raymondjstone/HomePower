@@ -123,6 +123,14 @@ async def keys():
     saved.clear()
     r = await flow().async_step_reauth_confirm({"access_key": "k", "secret_key": "s"})
     assert r["reason"] == "reauth_successful" and [d["device_id"] for d in saved] == ["far"], (r, saved)
+    # the keys match but the battery cannot be saved with them: said, and the form stays open
+    async def save_refused(raw, new=False):
+        raise ValidationError("the battery would not take them")
+
+    mgr.save_device = save_refused
+    r = await flow().async_step_reauth_confirm({"access_key": "k", "secret_key": "s"})
+    assert r["type"] == "form" and r["errors"] == {"base": "cannot_connect"} and "would not take" in r["description_placeholders"]["error"], r
+    mgr.save_device = save
     del mgr.devices["eco"], mgr.devices["far"]
     coord.config_entry = h.entry
     mgr.save_device, mgr.coordinator = real_save, None

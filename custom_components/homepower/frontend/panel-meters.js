@@ -24,9 +24,11 @@ export default (U) => {
       if (r.solar_w != null) chips.push(`<span class="chip"><ha-icon icon="mdi:solar-power" style="--mdc-icon-size:14px"></ha-icon>Solar ${fmtW(r.solar_w)}</span>`);
       const chans = (m.channels || []).map((c) => `${esc(c.label || c.key)}: ${ROLE_LABEL[c.role] ? esc(ROLE_LABEL[c.role].split(" (")[0]) : esc(c.role)}${r.channels && r.channels[c.key] != null ? " · " + fmtW(r.channels[c.key]) : ""}`).join("<br>");
       const info = r.info || {};
+      const via = m.kind === "anker_x1_meter" && (this.data.devices || []).find((d) => d.device_id === (m.connection || {}).battery);
+      const details = this._meterDetails(info);
       return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><ha-icon icon="mdi:meter-electric"></ha-icon><b>${esc(m.name)}</b> ${state}</div>
-        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${esc(info.model || k.label)}${info.serial ? " · " + esc(info.serial) : ""}${info.firmware ? " · firmware " + esc(info.firmware) : ""}<br>${chans}</div>
-        <div class="chips">${chips.join("")}</div>
+        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${esc(info.model || k.label)}${info.serial ? " · " + esc(info.serial) : ""}${info.firmware ? " · firmware " + esc(info.firmware) : ""}${via ? " · read through " + esc(via.name) : ""}<br>${chans}</div>
+        <div class="chips">${chips.join("")}</div>${details}
         <div style="margin-top:12px"><button class="btn sm" data-act="edit-meter" data-id="${esc(m.meter_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>Edit</button></div></div>`;
     }).join("");
     return head + ext + `<div class="grid g-cards">${cards}</div>`;
@@ -46,6 +48,19 @@ export default (U) => {
       this._meterFound = (r && r.found) || [];
       if (scan) this._meterScanned = true;
     } catch (e) { if (scan) this._meterFound = []; }
+  },
+
+  // An Anker meter's own figures (the Gen 2's, or the X1's copy of its meter): each phase, voltage, power factor and its kWh
+  // counters. Nothing for a meter read from Home Assistant sensors (its sensors are in Home Assistant already).
+  _meterDetails(info) {
+    const n = (v) => typeof v === "number" && isFinite(v);
+    const rows = [];
+    if (info.phases === "three phase" && (info.ct1_phase_w || []).some(n)) rows.push(`Phases ${(info.ct1_phase_w || []).map((w) => n(w) ? fmtW(w) : "–").join(" / ")}`);
+    const v = (info.voltage || []).filter((x) => n(x) && x > 0);
+    if (v.length) rows.push(`Voltage ${v.map((x) => `${Math.round(x)} V`).join(" / ")}`);
+    if (n(info.ct1_pf)) rows.push(`Power factor ${info.ct1_pf.toFixed(2)}`);
+    if (n(info.ct1_import_kwh) || n(info.ct1_export_kwh)) rows.push(`Meter's own count: ${n(info.ct1_import_kwh) ? info.ct1_import_kwh.toFixed(1) + " kWh imported" : ""}${n(info.ct1_import_kwh) && n(info.ct1_export_kwh) ? ", " : ""}${n(info.ct1_export_kwh) ? info.ct1_export_kwh.toFixed(1) + " kWh exported" : ""}`);
+    return rows.length ? `<div class="sub mt-details" style="font-size:12px;color:var(--secondary-text-color);margin-top:6px">${rows.map(esc).join(" · ")}</div>` : "";
   },
 
   _meterModal(m, isNew) {
@@ -92,6 +107,17 @@ export default (U) => {
       box.innerHTML = `<div class="three">${k.connection.map((f) => `<div class="f"><label>${esc(f.label)}</label><input type="${f.type === "number" ? "number" : "text"}" id="mc-${f.k}" value="${esc(conn[f.k] ?? f.default ?? "")}"></div>`).join("")}</div>
         ${this._meterChannels.map((c, i) => this._channelRow(i, c, esc(c.label))).join("")}
         ${hint("CT1 is normally the grid connection and CT2 the other solar inverter; a clamp set with nothing on it can be \"Not used\".")}`;
+      return;
+    }
+    if (k.driver === "x1_meter") {        // the X1's own meter: pick the X1; read through it, so no address
+      const x1s = (this.data.devices || []).filter((x) => x.kind === "anker_x1");
+      const given = Object.fromEntries((d.kind === kind ? d.channels || [] : []).map((c) => [c.key, c]));
+      this._meterChannels = k.channels.map((c) => ({ key: c.key, label: c.label, role: (given[c.key] || c).role, invert: !!(given[c.key] || {}).invert }));
+      if (!x1s.length) { box.innerHTML = `<div class="err">There is no Anker X1 in HomePower yet. Add the X1 on the Batteries tab first.</div>`; return; }
+      const pick = ((d.kind === kind ? d.connection : null) || {}).battery;
+      box.innerHTML = `<div class="f"><label for="mc-battery">The X1 it is wired to</label><select id="mc-battery">${x1s.map((x) => `<option value="${esc(x.device_id)}" ${x.device_id === pick ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
+        ${this._meterChannels.map((c, i) => this._channelRow(i, c, esc(c.label))).join("")}`;
+      if (!r.getElementById("mt-name").value) r.getElementById("mt-name").value = `${(x1s.find((x) => x.device_id === pick) || x1s[0]).name} meter`;
       return;
     }
     if (kind === "shelly") {
@@ -143,6 +169,7 @@ export default (U) => {
       const old = (this._meterDraft || {}).connection || {};
       if (old.serial && old.host === out.connection.host) out.connection.serial = old.serial;
     }
+    if (k.driver === "x1_meter") out.connection = { battery: v("mc-battery") };
     if (this._meterChannels) {
       out.channels = this._meterChannels.map((c, i) => ({ ...(c.entity ? { entity: c.entity } : { key: c.key }), label: c.label, role: v("mt-role-" + i) || c.role, invert: !!(r.getElementById("mt-inv-" + i) || {}).checked }));
       if (kind === "shelly") out.ha_device = v("mt-shelly");

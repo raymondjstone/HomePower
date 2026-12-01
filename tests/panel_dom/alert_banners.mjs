@@ -1,0 +1,86 @@
+// The alert banners for grid readings that disagree (apart, or mirror images) and a meter reading the wrong way round.
+import fs from "fs";
+import { JSDOM } from "jsdom";
+import path from "path";
+import { fileURLToPath, pathToFileURL } from "url";
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const PANEL = pathToFileURL(path.join(HERE, "..", "..", "custom_components", "homepower", "frontend", "homepower-panel.js")).href;
+const payload = JSON.parse(fs.readFileSync(path.join(HERE, "payload.json"), "utf8"));
+const w = new JSDOM("<body></body>", { url: "http://localhost/" }).window;
+for (const k of ["HTMLElement", "customElements", "document", "MouseEvent", "Event"]) globalThis[k] = w[k];
+Object.defineProperty(globalThis, "localStorage", { value: w.localStorage, configurable: true });
+Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true });
+await import(`${PANEL}?v=r`); await customElements.get("homepower-panel").ready;
+const el = document.createElement("homepower-panel"); document.body.appendChild(el);
+const clone = (x) => JSON.parse(JSON.stringify(x));
+el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Promise.resolve(() => {}) },
+  callWS: async (m) => (m.type === "homepower/get" ? clone(payload.get) : m.type === "homepower/diagnostics" ? clone(payload.diag) : {}) };
+await new Promise((r) => setTimeout(r, 200));
+
+let failures = 0;
+const check = (ok, what) => { console.log(ok ? "ok  " : "FAIL", what); if (!ok) failures++; };
+// two whole-house grid readings that disagree: "does not measure the whole house", unless they are mirror images (one reversed)
+const meters = [{ ...(payload.get.meters || [])[0], meter_id: "m1", name: "Main meter" }];
+const show = (alerts, mirror) => {
+  el.data = { ...clone(payload.get), meters };
+  el.live = { ...clone(el.live || {}), alerts, grid_mirror: mirror }; el.tab = "overview"; el._render();
+  return el.shadowRoot.textContent;
+};
+const key = "griddisagree:meter.m1|sensor";
+let t = show([key], []);
+check(t.includes("Main meter") && t.includes("does not measure the whole house") && !t.includes("mirror"), "apart: the one that does not measure the house");
+t = show([key], [key]);
+check(t.includes("mirror images") && t.includes("Reverse") && !t.includes("does not measure the whole house"), "mirror images: one reads the wrong way round");
+// three readings, one of them the others turned round (the user's Anker smart meter): it is named as reversed on its own
+t = show(["griddisagree:meter.m1"], ["griddisagree:meter.m1"]);
+check(t.includes("Main meter reads the opposite way") && t.includes("Tick Reverse on its grid part") && !t.includes("does not measure the whole house"), "the odd one out, turned round: named as reversed");
+t = show(["griddisagree:meter.m1"], []);
+check(t.includes("Main meter disagrees") && t.includes("does not measure the whole house"), "the odd one out, not turned round: does not measure the house");
+t = show(["meterreversed:m1"], []);
+check(t.includes("Smart meter Main meter") && /tick Reverse/i.test(t) && !/untick/i.test(t), "a meter reading the wrong way round is named");
+// Reverse already ticked on its grid part (the user's Anker meter): the fix is to untick it
+const ticked = [{ ...meters[0], channels: [{ key: "sensor.g", role: "grid", invert: true }] }];
+const showT = (alerts, mirror) => { el.data = { ...clone(payload.get), meters: ticked }; el.live = { ...clone(el.live || {}), alerts, grid_mirror: mirror }; el._render(); return el.shadowRoot.textContent; };
+check(/Untick Reverse on its grid part/.test(showT(["meterreversed:m1"], [])), "night alert, Reverse already ticked: untick it");
+check(/Untick Reverse on its grid part/.test(showT(["griddisagree:meter.m1"], ["griddisagree:meter.m1"])), "odd one out turned round, Reverse already ticked: untick it");
+check(/Main meter: Untick Reverse/.test(showT([key], [key])), "mirror pair: the meter's own fix named");
+// Suppress: a button on each banner, for that alert only; the Settings list brings it back
+const sent = [];
+el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Promise.resolve(() => {}) },
+  callWS: async (m) => { sent.push(m); return m.type === "homepower/get" ? clone(payload.get) : {}; } };
+globalThis.confirm = w.confirm = () => true;
+const x1 = payload.get.devices[0].device_id, k = `alarm:${x1}:Meter communication failure`;
+show([k, "meteroffline:m1"], []);
+const btn = [...el.shadowRoot.querySelectorAll('[data-act="alert-suppress"]:not([data-h])')];
+check(btn.length === 2 && btn[0].dataset.key === k && btn[1].dataset.key === "meteroffline:m1", "each banner has its own Suppress button");
+btn[0].click(); await new Promise((r) => setTimeout(r, 50));
+const call = sent.find((m) => m.type === "homepower/alert/suppress");
+check(call && call.key === k && call.suppressed === true, "Suppress sends that alert's key");
+check(![...el.shadowRoot.querySelectorAll('[data-act="alert-suppress"]')].some((b) => b.dataset.key === k) && /1 suppressed alert is active/.test(el.shadowRoot.textContent), "its banner goes, and a note says one is suppressed");
+// Snooze: a day or 7 days, sent with its hours and no question asked
+show(["meteroffline:m1"], []);
+el.shadowRoot.querySelector('[data-act="alert-suppress"][data-h="168"]').click(); await new Promise((r) => setTimeout(r, 50));
+const sn = sent.filter((m) => m.type === "homepower/alert/suppress").pop();
+check(sn.key === "meteroffline:m1" && sn.hours === 168 && sn.suppressed === true, "Snooze 7 days sends the alert with 168 hours");
+el.live = { ...el.live, suppressed: [{ key: k, label: "X1 - battery alarm - Meter communication failure", at: "2026-11-30T10:00", active: true },
+                                     { key: "meteroffline:m1", label: "Smart meter Main meter - smart meter offline", at: "2026-11-30T10:00", until: "2026-12-07T10:00:00Z", active: true }] };
+el.tab = "settings"; el._render();
+const un = el.shadowRoot.querySelector('[data-act="alert-unsuppress"]');
+check(!!un && /X1 - battery alarm - Meter communication failure/.test(el.shadowRoot.textContent) && /active now/.test(el.shadowRoot.textContent), "Settings lists it, with Unsuppress");
+check(/snoozed until/.test(el.shadowRoot.textContent), "a snoozed one says until when");
+un.click(); await new Promise((r) => setTimeout(r, 50));
+const back = sent.filter((m) => m.type === "homepower/alert/suppress").pop();
+check(back.key === k && back.suppressed === false && el.shadowRoot.querySelectorAll('[data-act="alert-unsuppress"]').length === 1, "Unsuppress sends it back, and it leaves the list");
+// Copy: the alert in full (as in the notification) when there is one, else the words on its banner (not the buttons)
+let copied = null;
+Object.defineProperty(globalThis, "navigator", { value: { clipboard: { writeText: async (s) => { copied = s; } } }, configurable: true });
+const full = "Smart meter Main meter has said the house is exporting (now 650 W, over 200 W throughout the last 30 minutes) at night.";
+el.tab = "overview"; show(["meterreversed:m1", "meteroffline:m1"], []);
+el.live = { ...el.live, alert_text: { "meterreversed:m1": full } }; el._render();
+const cps = [...el.shadowRoot.querySelectorAll('[data-act="alert-copy"]')];
+check(cps.length === 2 && cps[0].dataset.key === "meterreversed:m1", "each banner has a Copy button");
+cps[0].click(); await new Promise((r) => setTimeout(r, 50));
+check(copied === full, "Copy puts the alert's full text on the clipboard");
+el.shadowRoot.querySelector('[data-act="alert-copy"][data-key="meteroffline:m1"]').click(); await new Promise((r) => setTimeout(r, 50));
+check(/^Smart meter Main meter has no reading/.test(copied) && !/Snooze|Suppress|Copy/.test(copied), `without one, the banner's words: ${copied}`);
+process.exit(failures ? 1 : 0);

@@ -45,6 +45,12 @@ async def main():
     await dr.async_load(hass)
     await er.async_load(hass)
     mgr = HomePowerManager(hass); await mgr.async_load()
+    # upgrading from a version without solar energy used: the solar counted before is not compared with it
+    mgr.energy = {"pv_in": 850.0}
+    old = HomePowerCoordinator(hass, entry, mgr, *mgr.build())
+    assert old.meter.get("pv_used_from") == 850.0 and old.view()["energy"]["pv_since_used"] == 0.0, old.meter.totals
+    old.stop_listening()                   # (only built to check the upgrade: it must not answer phone notification taps)
+    mgr.energy = {}
     coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
     coord.set_meters(mgr.build_meters())
     _harness.attach(hass, entry, mgr)
@@ -165,7 +171,51 @@ async def main():
     entry.async_on_unload = lambda f: None
     await S.async_setup_entry(hass, entry, lambda ents: added.extend(ents))
     ids = sorted(e.unique_id for e in added if e.unique_id.startswith("e1_meter:"))
-    assert ids == ["e1_meter:house_ct1", "e1_meter:house_ct2", "e1_meter:house_grid", "e1_meter:house_solar", "e1_meter:shed_solar"], ids
+    assert ids == ["e1_meter:house_ct1", "e1_meter:house_ct2", "e1_meter:house_grid", "e1_meter:house_grid_in", "e1_meter:house_grid_out",
+                   "e1_meter:house_solar", "e1_meter:house_solar_in", "e1_meter:shed_solar", "e1_meter:shed_solar_in"], ids
+    # energy for the Energy dashboard: an Anker meter's grid from its own counters, solar added up by HomePower; the house's use
+    by_uid = {e.unique_id: e for e in added}
+    # an Anker meter's grid energy: what its own counters add from now on (12345.6 kWh bought before is no use to a dashboard)
+    from test_meters import from_i32
+    def count(a, v):
+        meter.inp[a], meter.inp[a + 1] = from_i32(v, "big")
+    gin, gout = by_uid["e1_meter:house_grid_in"], by_uid["e1_meter:house_grid_out"]
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (0.0, 0.0), (gin.native_value, gout.native_value)
+    count(10656, 123471); count(10664, 791)                  # +1.5 kWh bought, +0.2 sold
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 0.2), (gin.native_value, gout.native_value)
+    # Reverse ticked: what comes next is counted the other way round, and nothing already counted moves
+    await mgr.save_meter({**mgr.meters["house"], "channels": [{**c, "invert": c["role"] == "grid"} for c in mgr.meters["house"]["channels"]]})
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 0.2), "no jump when Reverse changes"
+    count(10656, 123481)                                     # the meter "bought" 1 kWh: really sold, the clamp faces the other way
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 1.2), (gin.native_value, gout.native_value)
+    count(10656, 12)                                         # reset (or a firmware that counts in other steps): a new start
+    await coord.async_refresh()
+    count(10656, 22)
+    await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 2.2), (gin.native_value, gout.native_value)
+    await mgr.save_meter({**mgr.meters["house"], "channels": [{**c, "invert": False} for c in mgr.meters["house"]["channels"]]})
+    assert "mcount:house:ct1_import" in coord.meter.totals and "mcount:house:ct1_import" not in str(coord.view()["energy"])
+    assert by_uid["e1_meter:house_grid_in"].state_class == "total_increasing" and by_uid["e1_meter:house_grid_in"].native_unit_of_measurement == "kWh"
+    for _ in range(3):
+        await asyncio.sleep(0.2); await coord.async_refresh()
+    assert coord.meter.get("msolar:house_in") > 0 and coord.meter.get("msolar:shed_in") > 0           # added up each cycle
+    assert by_uid["e1_meter:house_solar_in"].native_value == round(coord.meter.get("msolar:house_in"), 3)
+    assert "e1_energy_load_in" in by_uid and by_uid["e1_energy_load_in"].native_value >= 0
+    # the Energy dashboard guide finds every energy sensor by its unique id (as the sensor platform makes them)
+    from homeassistant.helpers import entity_registry as er
+    ereg = er.async_get(hass)
+    for uid in by_uid:
+        if "energy" in uid or uid.endswith(("_grid_in", "_grid_out", "_solar_in")):
+            ereg.async_get_or_create("sensor", "homepower", uid, suggested_object_id=uid.replace(":", "_"))
+    en = mgr.entity_ids()["energy"]
+    did = next(iter(mgr.devices))
+    assert en["grid_in"] and en["grid_out"] and en["solar"] and en["solar_used"] and en["house"], en
+    assert en["batteries"][did]["in"] and en["batteries"][did]["out"], en["batteries"]
+    assert en["meters"]["house"]["grid_in"] and en["meters"]["house"]["solar_in"] and en["meters"]["shed"]["grid_in"] is None, en["meters"]
     from custom_components.homepower.entity import meter_identifier
     house_dev = dreg.async_get_or_create(config_entry_id="e1", identifiers={meter_identifier("e1", "house")}, name="HomePower House meter")
     ereg.async_get_or_create("sensor", "homepower", "e1_meter:house_solar", config_entry=None, device_id=house_dev.id)
@@ -182,15 +232,19 @@ async def main():
     before = len(added)
     await must("homepower/meter/save", meter={**mgr.meters["house"], "channels": [{"key": "ct1", "role": "grid"}, {"key": "ct2", "role": "solar"}]})
     coord.async_update_listeners()
-    assert [e.unique_id for e in added[before:]] == ["e1_meter:house_solar"], [e.unique_id for e in added[before:]]   # back again
+    assert [e.unique_id for e in added[before:]] == ["e1_meter:house_solar", "e1_meter:house_solar_in"], [e.unique_id for e in added[before:]]   # back again (power and energy)
     await coord.async_refresh()
 
     # solar energy and the house's use include the other solar
     before = coord.meter.totals.get("pv_in", 0.0)
+    used_before = coord.meter.totals.get("pv_used_in", 0.0)
     for _ in range(3):
         await asyncio.sleep(0.3)
         await coord.async_refresh()
     assert coord.meter.totals.get("pv_in", 0.0) > before, coord.meter.totals
+    assert coord.meter.totals.get("pv_used_in", 0.0) > used_before, "solar used is counted too (another inverter's: all of it)"
+    ev = coord.view()["energy"]
+    assert ev["pv_used_in"] <= ev["pv_since_used"] <= ev["pv_in"], ev      # compared over the same time
     house = coord.view()["house_w"]
     assert house == -700 - 1500 + 3100, house       # grid (exporting 700) less the battery charging 1500, plus all the solar
 
@@ -424,12 +478,53 @@ async def main():
     ereg.async_get_or_create("sensor", "homepower", "e1_meter:house_grid", config_entry=entry)        # its sensor goes with it
     await must("homepower/meter/delete", meter_id="house")
     assert ereg.async_get_entity_id("sensor", "homepower", "e1_meter:house_grid") is None
+    assert not any(k.startswith(("mgrid:house_", "msolar:house_")) for k in coord.meter.totals), "its own energy totals go with it"
     await must("homepower/meter/delete", meter_id="shed")
     await coord.async_refresh()
     assert coord.meters == [] and coord.solar_ext_w == 1500, coord.solar_ext_w          # back to the battery's own copy
     res = await must("homepower/import", data=exported)
     assert res["added"]["meters"] == 2 and set(mgr.meters) == {"house", "shed"}, res
     assert (await call("homepower/meter/delete", meter_id="nope"))[0] == "err"
+
+    # an Anker X1's own meter: offered once the X1 is added, read through the X1's own connection (its copy of the meter's
+    # registers, counters in 0.01 kWh), counted from its own kWh counters; one per X1, and only an X1's
+    x1 = FakeAnker(); x1.inp.update({a: v for a, v in _meter_regs(ct1=900).items() if a < 10665})
+    x1.inp[10656], x1.inp[10657] = 0, 50000                                   # 500.00 kWh bought so far
+    x1_srv = await asyncio.start_server(x1.handle, "127.0.0.1", 0)
+    await mgr.save_device({"device_id": "x1", "name": "Garage X1", "kind": "anker_x1", "connection": {"host": "127.0.0.1", "port": x1_srv.sockets[0].getsockname()[1]},
+                           "control_enabled": False})
+    offered = [f for f in (await must("homepower/meter/found"))["found"] if f["kind"] == "anker_x1_meter"]
+    assert len(offered) == 1 and offered[0]["connection"] == {"battery": "x1"} and offered[0]["name"] == "Garage X1 meter", offered
+    not_x1 = await call("homepower/meter/save", meter={**offered[0], "meter_id": "bad", "connection": {"battery": "sb"}}, new=True)
+    assert not_x1[0] == "err" and "Anker X1" in not_x1[2], not_x1
+    await must("homepower/meter/save", meter={**offered[0], "meter_id": "x1meter"}, new=True)
+    twice = await call("homepower/meter/save", meter={**offered[0], "meter_id": "x1meter2"}, new=True)
+    assert twice[0] == "err" and "already here" in twice[2], twice
+    assert not [f for f in (await must("homepower/meter/found"))["found"] if f["kind"] == "anker_x1_meter"], "not offered again once read"
+    res = await must("homepower/import", data={"homepower_export": 1, "meters": [{**mgr.meters["x1meter"], "meter_id": "x1copy"},
+                                                                                 {**mgr.meters["x1meter"], "meter_id": "nox1", "connection": {"battery": "sb"}}]})
+    assert res["added"]["meters"] == 0 and len([x for x in res["skipped"] if "already here" in x or "Anker X1" in x]) == 2, res
+    assert "x1copy" not in mgr.meters and "nox1" not in mgr.meters
+    await coord.async_refresh()
+    v = coord.view()["meters"]["x1meter"]
+    assert v["online"] and v["grid_w"] == 900 and v["info"]["ct1_import_kwh"] == 500.0 and v["info"]["voltage"][0] == 239.8, v
+    probe = await must("homepower/meter/probe", meter=mgr.meters["x1meter"])
+    assert probe["online"] and probe["grid_w"] == 900, probe
+    x1.inp[10656], x1.inp[10657] = 0, 50125                                   # its own counter rises 1.25 kWh
+    await coord.async_refresh()
+    from custom_components.homepower.core.meters import meter_energy_keys
+    assert abs(coord.meter.get(meter_energy_keys("x1meter")[0] + "_in") - 1.25) < 1e-6, "counted from its own counter"
+    x1.inp[10631] = 1                                                          # the X1 has lost its meter
+    await coord.async_refresh()
+    lost = coord.view()["meters"]["x1meter"]                                   # (its last reading is shown a minute, marked so)
+    assert "meter is offline" in lost["error"] and (not lost["online"] or lost["error"].startswith("last reading kept")), lost
+    x1.inp[10631] = 0
+    await mgr.delete_device("x1")                                              # the X1 removed: its meter says why it has no reading
+    await coord.async_refresh()
+    assert "not in HomePower" in coord.view()["meters"]["x1meter"]["error"]
+    await must("homepower/meter/delete", meter_id="x1meter")
+    x1_srv.close()
+    print("x1 meter : offered, read through the X1, its own kWh counted, one per X1, says why when it cannot be read")
 
     await coord.async_close()
     await mgr.async_close()

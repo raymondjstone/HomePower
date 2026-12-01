@@ -22,7 +22,7 @@ export default (U) => {
       }
       const c = ps.counts || {};
       const tally = wide ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:4px">Checked ports 1 to ${(ps.total || 0).toLocaleString([], this._tzOpt())}: ${c.open || 0} open, ${(c.closed || 0).toLocaleString([], this._tzOpt())} closed, ${(c["no answer"] || 0).toLocaleString([], this._tzOpt())} no answer${ps.complete === false ? `. <b class="bad">Incomplete: the device answered too slowly, so ${(c.skipped || 0).toLocaleString([], this._tzOpt())} ports were not checked.</b>` : "."}</div>` : "";
-      const table = rows.length ? `<table class="tbl"><tr><th>Port</th><th>Service</th><th>State</th><th>It says</th></tr>${rows.map((r) => `<tr><td>${r.port}</td><td>${esc(r.service)}</td><td class="${r.state === "open" ? "ok" : ""}">${r.state === "open" ? "OPEN" : esc(r.state)}</td><td>${esc(r.banner)}</td></tr>`).join("")}</table>` : "";
+      const table = rows.length ? `<div class="tblw"><table class="tbl"><tr><th>Port</th><th>Service</th><th>State</th><th>It says</th></tr>${rows.map((r) => `<tr><td>${r.port}</td><td>${esc(r.service)}</td><td class="${r.state === "open" ? "ok" : ""}">${r.state === "open" ? "OPEN" : esc(r.state)}</td><td>${esc(r.banner)}</td></tr>`).join("")}</table></div>` : "";
       out = `<p style="margin:8px 0 4px">${sum} <span class="sub" style="font-size:12px;color:var(--secondary-text-color)">(${esc(ps.address || ps.host)}${wide ? ", wide scan" : ""})</span></p>${diff}${tally}${table}`;
     }
     return `<div class="card" style="margin-bottom:12px"><h2>Find local control ports</h2>
@@ -46,6 +46,17 @@ export default (U) => {
 
   // GitHub's "new issue" page with the versions and battery types filled in, for the user to finish and send. Only model names
   // from HomePower's own list go in: never a battery's name, address, serial number or key.
+  // GitHub's "new issue" page for sharing a hardware report: the model names only; the user attaches the downloaded file.
+  _hwIssueUrl(kinds) {
+    const v = this.data.versions || {}, profiles = (this.data.catalogue || {}).profiles || [];
+    const names = (kinds || []).map((k) => (profiles.find((p) => p.id === k) || {}).label || k);
+    const title = `Hardware report: ${names.join(", ") || "battery"}`;
+    const body = `Attach the hardware report file that was just downloaded (homepower-hardware-report-....json) by dragging it here.\n\n`
+      + `**Batteries**\n${names.map((n) => `- ${n}`).join("\n")}\n\n- HomePower: ${v.homepower || "unknown"}\n- Home Assistant: ${v.home_assistant || "unknown"}\n\n`
+      + `Anything else worth knowing (the battery's app settings, anything odd you saw):\n`;
+    return `https://github.com/raymondjstone/HomePower/issues/new?title=${encodeURIComponent(title)}&labels=hardware-report&body=${encodeURIComponent(body)}`;
+  },
+
   _issueUrl() {
     const v = this.data.versions || {}, profiles = (this.data.catalogue || {}).profiles || [], count = new Map();
     for (const d of this.data.devices || []) {
@@ -60,6 +71,17 @@ export default (U) => {
       + `- HomePower: ${v.homepower || "unknown"}\n- Home Assistant: ${v.home_assistant || (this._hass.config || {}).version || "unknown"}\n\n**Batteries**\n${batteries}\n`
       + (meters ? `\n**Smart meters**\n${meters}\n` : "");
     return `https://github.com/raymondjstone/HomePower/issues/new?body=${encodeURIComponent(body)}`;
+  },
+
+  // Which whole-house grid reading is right: each one against the reference (the Glow display, the supplier's own meter, when
+  // there is one) over the last hour, with what to change for one that is off.
+  _gridCompareCard() {
+    const g = this.live.grid_compare || {};
+    if (!(g.sources || []).length) return "";
+    const rows = g.sources.map((x) => `<tr><td>${esc(x.name)}${x.key === g.reference ? ' <span class="chip">reference</span>' : ""}</td><td>${fmtW(x.now_w)}</td><td>${fmtW(x.avg_w)}</td><td class="${x.key === g.reference ? "" : x.ok ? "ok" : x.agree_pct == null ? "" : "bad"}">${x.key === g.reference ? "–" : x.agree_pct == null ? "–" : x.agree_pct + "%"}</td><td>${esc(x.verdict)}</td></tr>`).join("");
+    return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:transmission-tower"></ha-icon>Which grid reading is right?</h2>
+      <div class="tblw"><table class="tbl"><tr><th>Reading</th><th>Now</th><th>Average, last hour</th><th>Agrees with the reference</th><th>What it means</th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">Every reading that should be your house's grid power (+ importing), compared every 30 seconds over the last hour. The reference is ${g.reference === "glow" ? "your Glow display: the supplier's own meter" : "the reading that agrees with the most others (add a Glow display for the supplier's own figure)"}. Positive = importing, negative = exporting.</p></div>`;
   },
 
   _diagView() {
@@ -86,7 +108,7 @@ export default (U) => {
     }).join("");
     return `<div class="bar-actions"><h2>Diagnostics</h2><span><a class="btn" href="${esc(this._issueUrl())}" target="_blank" rel="noopener noreferrer" title="Opens GitHub with your HomePower and Home Assistant versions and battery types filled in (no names, addresses or serial numbers). You add the details and send it; it is public."><ha-icon icon="mdi:bug-outline" style="--mdc-icon-size:16px"></ha-icon>Report an issue</a> <button class="btn" data-act="download-debug" title="One file with the readings, command results, plan against actual and recent events (no keys or serial numbers): attach it to a bug report"><ha-icon icon="mdi:download" style="--mdc-icon-size:16px"></ha-icon>Download debug file</button> <button class="btn" data-act="copy-debug"><ha-icon icon="mdi:content-copy" style="--mdc-icon-size:16px"></ha-icon>Copy debug info</button> <button class="btn" data-act="download-hw-report" title="How each battery really responded to HomePower's commands (model, firmware, Test control and command results; no names, keys, serial numbers or addresses). Sharing it lets that model be marked as proven on real hardware."><ha-icon icon="mdi:clipboard-check-outline" style="--mdc-icon-size:16px"></ha-icon>Hardware report</button></span></div>
       ${this.live.startup ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin:0 0 8px">${esc(this.live.startup)}</p>` : ""}
-      ${(dg.alerts || []).length ? `<div class="banner warn">Active alerts: ${esc(dg.alerts.join(", "))}</div>` : ""}${this._setupCard(true)}${rows || '<div class="card empty">No batteries yet.</div>'}${this._portScanCard()}
+      ${(dg.alerts || []).length ? `<div class="banner warn">Active alerts: ${esc(dg.alerts.join(", "))}</div>` : ""}${this._setupCard(true)}${this._gridCompareCard()}${rows || '<div class="card empty">No batteries yet.</div>'}${this._portScanCard()}
       <div class="card" style="margin-bottom:12px"><h2>Why it did that</h2><p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">Each time a battery's instruction changed: what it was told, the reason, and the readings behind it. Click one to open it.</p>${dec || '<span class="sub">Nothing yet.</span>'}</div>
       <div class="card"><h2>Recent activity</h2><div class="log">${ev || "Nothing yet."}</div></div>`;
   },
@@ -118,7 +140,7 @@ export default (U) => {
         (k === "live" ? live : rows).push(`<tr><td>${a}</td><td>${esc(nm)}${acc ? ` <span class="chip">${acc}</span>` : ""}</td><td>${x} → ${y}</td></tr>`);
       }
     }
-    const tbl = (r) => `<table class="tbl"><tr><th>Register</th><th>What it is</th><th>Change</th></tr>${r.join("")}</table>`;
+    const tbl = (r) => `<div class="tblw"><table class="tbl"><tr><th>Register</th><th>What it is</th><th>Change</th></tr>${r.join("")}</table></div>`;
     set((rows.length ? `<div><b>Changed</b> (settings, status and unknown registers)</div>${tbl(rows)}` : `<div class="sub">No setting or unknown register changed.</div>`)
       + (live.length ? `<details style="margin-top:8px"><summary class="sub">${live.length} live reading${live.length === 1 ? "" : "s"} also moved (power, energy, temperature: ignore)</summary>${tbl(live)}</details>` : ""));
   },
@@ -266,12 +288,12 @@ export default (U) => {
   _solarRoomText() {
     const r = this.live.solar_room || {};
     if (r.enabled === false) return "Off: overnight charging is not limited by the forecast.";
-    if (!(r.solar_batteries || []).length) return "No battery is marked as having solar panels (Batteries tab > edit > Solar panels), so nothing is limited.";
+    if (!(r.solar_batteries || []).length) return "No battery has solar panels (Batteries tab > edit > Solar panels) or soaks up solar from another inverter, so nothing is limited.";
     if (r.missing === "forecast" || r.forecast_kwh == null) return "No solar forecast found, so solar is counted as zero and batteries charge fully. Add the Forecast.Solar or Solcast integration (Settings > Devices & services > Add integration).";
     if (r.missing === "sun") return "Sunrise and sunset could not be worked out: check your home location in Home Assistant's settings.";
     const b = Object.values(r.batteries || {}).map((x) => `${x.name}: up to ${x.ceiling}% (${x.solar_kwh} kWh of solar)`).join("; ");
     const pct = (this.live.solar_forecast || {}).use_pct;
-    return `Forecast for ${r.day}: ${r.forecast_kwh} kWh${pct != null && pct !== 100 ? ` (${+pct}% of the forecast)` : ""}, sunrise ${r.sunrise}, sunset ${r.sunset}. Charging ends ${r.charge_ends}. ${b}. Solar is shared between the batteries with panels by capacity; the base load by all batteries' capacity.`;
+    return `Forecast for ${r.day}: ${r.forecast_kwh} kWh${pct != null && pct !== 100 ? ` (${+pct}% of the forecast)` : ""}, sunrise ${r.sunrise}, sunset ${r.sunset}. Charging ends ${r.charge_ends}. ${b}. Solar is shared between the batteries with panels by capacity; the base load by all batteries' capacity.${(r.other_solar_batteries || []).length ? ` Also counted, as they soak up solar from another inverter: ${r.other_solar_batteries.join(", ")}.` : ""}`;
   },
 
   _forecastReserveText() {

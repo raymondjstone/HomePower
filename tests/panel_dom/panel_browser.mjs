@@ -82,12 +82,12 @@ const early = await page.evaluate(() => { const r = window.__panel.shadowRoot; r
 must("while the parts are still arriving the panel shows 'Loading' and the sidebar button, not a blank page", /Loading HomePower/.test(early.text) && early.menu, JSON.stringify(early));
 await page.waitForFunction(() => window.__panel._loaded === true, null, { timeout: 15000 });
 
-const parts = ["homepower-panel.js", "panel-util.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"].map((f) => `panel-${f}.js`)];
+const parts = ["homepower-panel.js", "panel-util.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"].map((f) => `panel-${f}.js`)];
 const fetched = new Set(requests.map((r) => r.path.slice(1)));
 must("every part of the panel was fetched by the browser", parts.every((p) => fetched.has(p)), parts.filter((p) => !fetched.has(p)).join(", "));
 must("every part was fetched with the version tag", requests.filter((r) => /^\/(panel-.*|homepower-panel)\.js$/.test(r.path)).every((r) => r.query === "?v=1.2.3-browser"), JSON.stringify(requests.filter((r) => r.query !== "?v=1.2.3-browser")));
 
-const tabs = ["overview", "flow", "plan", "schedules", "batteries", "meters", "insights", "diagnostics", "settings"];
+const tabs = ["overview", "flow", "plan", "schedules", "batteries", "meters", "sockets", "insights", "diagnostics", "settings"];
 for (const tab of tabs) {
   await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._render(); }, tab);
   await page.waitForTimeout(150);
@@ -124,6 +124,21 @@ const chartInfo = await page.evaluate(() => {
 must("power chart: a battery line and a dashed grid line broken at its gap, both in the legend",
   chartInfo.paths.length === 2 && chartInfo.paths.some((x) => x.dash && x.moves === 2) && chartInfo.paths.some((x) => !x.dash && x.moves === 1)
   && chartInfo.legend.includes("Grid"), JSON.stringify(chartInfo));
+// the charge-level chart: a day of readings, charging overnight and running down in the evening
+await page.evaluate(() => {
+  const p = window.__panel, now = Date.now(), id = p.data.devices[0].device_id;
+  p._hist[id] = Array.from({ length: 1440 }, (_, i) => ({ t: now - 86400e3 + i * 60e3, p: 0, s: Math.round(55 + 40 * Math.sin(i / 230)) }));
+  p._socMinV = 1440; p._socBack = { key: "x", at: Date.now(), data: {} }; p.tab = "overview"; p._lastHtml = null; p._render();
+});
+const soc = page.locator(".card", { has: page.locator("h2", { hasText: "Charge level" }) }).first();
+await soc.screenshot({ path: path.join(SHOTS, "overview-charge-level.png") });
+must("charge-level chart: a line on a 0-100 % scale", await soc.evaluate((c) => c.querySelectorAll("svg path").length === 1 && /100%/.test(c.textContent)));
+await page.evaluate(async () => { const p = window.__panel; await p._batteryDetails(p.data.devices[0].device_id); });
+await page.waitForTimeout(300);
+const sheetSoc = await page.evaluate(() => { const m = window.__panel.shadowRoot.getElementById("modal"); return { text: m.textContent, paths: m.querySelectorAll("svg path").length }; });
+must("details sheet: a charge-level chart for the battery", /Charge level, last 24 hours/.test(sheetSoc.text) && sheetSoc.paths >= 1, JSON.stringify(sheetSoc).slice(0, 200));
+await page.locator(".modal").first().screenshot({ path: path.join(SHOTS, "details-charge-level.png") });
+await page.evaluate(() => window.__panel._closeModal());
 await page.evaluate(() => { window.__panel.tab = "overview"; window.__panel._render(); });
 await page.locator('[data-act="safe"]').first().click();
 await page.waitForTimeout(100);
@@ -151,6 +166,44 @@ await page.waitForFunction(() => window.__panel.shadowRoot.textContent.includes(
 const wideText = await page.evaluate(() => window.__panel.shadowRoot.textContent);
 must("wide scan: real click, shows the open ports and the counts", wideText.includes("2 open: 502 (Modbus TCP), 4321") && wideText.includes("9,998 closed") && wideText.includes("wide scan"));
 await page.locator(".card", { has: page.locator("h2", { hasText: "Find local control ports" }) }).first().screenshot({ path: path.join(SHOTS, "diagnostics-ports-wide.png") });
+
+// a phone: every tab at 390 px wide renders and does not scroll sideways (the page itself; wide tables scroll inside their card)
+await page.setViewportSize({ width: 390, height: 844 });
+await page.evaluate(() => {        // a banner with its buttons, and every newer card with data in it
+  const p = window.__panel, id = p.data.devices[0].device_id, day = (n) => new Date(Date.now() - n * 864e5).toISOString().slice(0, 10);
+  p.live = { ...p.live, alerts: [`offline:${id}`, `griddisagree:bat.${id}|glow`],
+    own_check: { [id]: { round_trip: 88.5, days: [0, 1, 2].map((n) => ({ day: day(n), own_in: 6.25, own_out: 5.5, hp_in: 4.5, hp_out: 5.4, counted_pct: 84, in_pct: 72, out_pct: 98 })) } },
+    availability: { [id]: [0, 1].map((n) => ({ day: day(n), online_pct: 93.4, dropouts: 4, longest_min: 95, in_kwh: 6, out_kwh: 5 })) },
+    grid_compare: { reference: "glow", reference_name: "Glow display", sources: [
+      { key: "glow", name: "Glow display", now_w: 1234, avg_w: 987, agree_pct: null, ok: true, verdict: "reference" },
+      { key: `bat.${id}`, name: "Garden X1 on the other building", now_w: -2345, avg_w: -2100, agree_pct: 3, ok: false,
+        verdict: "does not measure the whole house: set Batteries > Edit > Limits > \"Does this battery's meter measure the whole house?\" to No" }] },
+    suppressed: [{ key: `alarm:${id}:Meter communication failure`, label: "Garden X1 - battery alarm - Meter communication failure", at: "2026-11-30T10:00", until: "", active: true },
+                 { key: "meteroffline:house", label: "smart meter House - smart meter offline", at: "2026-11-30T10:00", until: new Date(Date.now() + 864e5).toISOString(), active: false }],
+    solar_room: { ...(p.live.solar_room || {}), base_load_learnt_w: 432, base_load_typed_w: 300, base_load_used: "typed" },
+    // power coming in from all three (grid, a battery, solar): the Flow summary's longest line
+    solar_ext_w: 450, grid_w: 1234, devices: Object.fromEntries(Object.entries(p.live.devices).map(([k, d]) => [k, { ...d, online: true, power_w: -1500 }])) };
+  p.data = { ...p.data, entity_ids: { ...(p.data.entity_ids || {}), energy: { grid_in: "sensor.homepower_grid_energy_imported", grid_out: "sensor.homepower_grid_energy_exported",
+    solar: "sensor.homepower_solar_energy", house: "sensor.homepower_house_energy_used",
+    batteries: { [id]: { in: "sensor.homepower_garden_x1_energy_charged", out: "sensor.homepower_garden_x1_energy_discharged" } }, meters: {} } } };
+  p._energyPrefs = { energy_sources: [{ type: "grid", flow_from: [{ stat_energy_from: "sensor.homepower_grid_energy_imported" }, { stat_energy_from: "sensor.glow_electricity_import_today_long_name" }], flow_to: [] }] };
+});
+for (const tab of tabs) {
+  await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._lastHtml = null; p._render(); }, tab);
+  await page.waitForTimeout(150);
+  const info = await page.evaluate(() => {
+    const root = window.__panel.shadowRoot, app = root.getElementById("app");
+    const wide = [...root.querySelectorAll(".card")].filter((c) => c.getBoundingClientRect().right > window.innerWidth + 2)
+      .map((c) => (c.querySelector("h2, h3") || {}).textContent || c.className).slice(0, 3);
+    return { text: app.innerText, cards: root.querySelectorAll(".card").length, wide,
+             overflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth + 2 };
+  });
+  if (info.overflowX) console.log("  too wide:", await page.evaluate(() => [...window.__panel.shadowRoot.querySelectorAll("*")]
+    .filter((e) => e.getBoundingClientRect().right > window.innerWidth + 2 && !e.closest("nav"))
+    .map((e) => `${e.tagName} [${(e.textContent || "").trim().slice(0, 30)}]`).slice(0, 6).join(" | ")));
+  must(`phone, tab ${tab}: renders and fits the width`, info.cards > 0 && !info.overflowX && !info.wide.length, JSON.stringify({ overflowX: info.overflowX, wide: info.wide }));
+  await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
+}
 
 must("no console errors, warnings or failed requests", errors.length === 0, errors.slice(0, 5).join(" | "));
 await browser.close(); server.close();

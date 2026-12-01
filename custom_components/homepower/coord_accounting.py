@@ -6,12 +6,15 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import time
 from datetime import datetime
 
 from .core.models import Actual, Mode
 from .core.insights import Diverter
 from .core.rates import RateTable, to_main_units
 from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT, OTHER_SOLAR
+
+OWN_COUNTERS_WAIT_S = 3600.0    # a battery's own lifetime counters not reported for this long: HomePower's own counting is used
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -35,6 +38,10 @@ if TYPE_CHECKING:
 
 class AccountingMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        own_counters: Any
+        availability: Any
+        _account_meters: Any
+        _account_sockets: Any
         _divert_entity: Any
         diverter: Diverter
         _cheapest_price: Any
@@ -42,7 +49,10 @@ class AccountingMixin:
         _export_price_now: Any
         _grid_charging: Any
         _house_load: Any
+        meters: list[tuple[dict[str, Any], Any]]
+        meter_readings: dict[str, Any]
         _solar_total: Any
+        _solar_used_total: Any
         _is_cheap: Any
         _log: Any
         _price_now: Any
@@ -91,28 +101,95 @@ class AccountingMixin:
         except Exception:  # noqa: BLE001 - a missing entity must not affect battery control
             _LOGGER.debug("could not switch %s", entity_id, exc_info=True)
 
+    def _grid_from_glow(self, g_in: float, g_out: float) -> tuple[float, float]:
+        """While a Glow display's live feed sends the meter's own cumulative kWh, the grid energy is what those counters add
+        (the supplier's own figures) instead of the grid power added up. Only the counters' rises count, from the last
+        counts kept with the totals (so energy used while Home Assistant was stopped is counted once the feed is back); while
+        the power is added up instead (the feed quiet), the counters start afresh, so nothing is counted twice."""
+        gl = getattr(self, "glow_local", None)
+        counts = gl.live_counters() if gl is not None else None
+        totals = self.meter.totals
+        if counts is None:
+            if g_in > 0 or g_out > 0:
+                # the power is being counted meanwhile (the feed quiet, or not started yet after a restart): the counters'
+                # next rise would cover this time again, so they start afresh when the feed is back
+                totals.pop("mcount:glow:import", None)
+                totals.pop("mcount:glow:export", None)
+            return g_in, g_out
+        totals["grid_in"] = totals.get("grid_in", 0.0) - g_in          # this step's power-based figure: replaced
+        totals["grid_out"] = totals.get("grid_out", 0.0) - g_out
+        rises = []
+        for end, now_kwh in (("import", counts[0]), ("export", counts[1])):
+            last = totals.get(f"mcount:glow:{end}")
+            totals[f"mcount:glow:{end}"] = now_kwh
+            rise = now_kwh - last if last is not None else 0.0
+            rises.append(0.0 if last is None or rise <= 0 or (rise > 50 and rise > 0.5 * last) else rise)
+        totals["grid_in"] += rises[0]
+        totals["grid_out"] += rises[1]
+        return rises[0], rises[1]
+
     def _account(self, now: datetime, wall: float, actuals: dict[str, Actual], grid: float | None, rates: RateTable | None) -> None:
         """Energy counters and the savings ledger (an estimate: see core/energy.py)."""
         steps: dict[str, tuple[float, float]] = {}
         for did, act in actuals.items():
             steps[did] = self.meter.add(f"bat:{did}", wall, act.power_w if act.online else None)
         g_in, g_out = self.meter.add("grid", wall, grid)
+        g_in, g_out = self._grid_from_glow(g_in, g_out)
         for did, act in actuals.items():
             if act.online and (act.pv_w or 0) > 50 and did not in self.manager.pv_seen:
                 self.manager.pv_seen.add(did)      # this battery has panels: remembered for 'solar: auto'
+            if act.online and (act.pv_ext_w or 0) > 50 and f"~ext:{did}" not in self.manager.pv_seen:
+                self.manager.pv_seen.add(f"~ext:{did}")   # its paired meter sees another inverter's solar (room for solar, at night too)
         if (getattr(self, "solar_ext_w", None) or 0) > 50 and OTHER_SOLAR not in self.manager.pv_seen:
             self.manager.pv_seen.add(OTHER_SOLAR)  # solar from another inverter is measured: the forecast can be compared with it
+        self._account_meters(wall)
         pv = self._solar_total(actuals)       # the batteries' own panels and solar measured by a smart meter
         pv_in, _ = self.meter.add("pv", wall, pv)
+        pv_used_in, _ = self.meter.add("pv_used", wall, self._solar_used_total(actuals))     # (what the inverters passed on: no clipped solar)
         price = self._price_now(rates, now)
         self._cheap_now = self._is_cheap(rates, now, price)
-        self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price))
+        self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price),
+                       pv_used_kwh=pv_used_in)
         load_w = self._house_load(actuals, grid, pv or 0.0)
         l_in, _ = self.meter.add("load", wall, load_w)
         self.usage.add(now, g_in, g_out, l_in, pv_in)
+        try:
+            self._account_sockets(now, wall, price)
+        except Exception:  # noqa: BLE001 - a socket's figures must never stop the house's
+            _LOGGER.debug("could not count the sockets' energy", exc_info=True)
         self.profile.record(now, load_w)
-        self.health.update(now.strftime("%G-W%V"), {did: (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out"))
-                                                     for did in actuals})
+        caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
+
+        def stored(did: str, act: Actual) -> float | None:   # kWh it holds now (the week's efficiency counts what it kept)
+            return act.soc / 100 * caps[did] / 1000 if act.online and act.soc is not None and caps.get(did) else None
+        own = self.__dict__.setdefault("_own_last", {})        # each battery's own lifetime counters, last reported (and when)
+        waiting = self.__dict__.setdefault("_own_wait", {})     # since when a battery's own counters have been awaited
+        mono_now = time.monotonic()
+        for did, act in actuals.items():
+            if act.online and act.own_kwh is not None:
+                own[did] = (act.own_kwh, mono_now)
+                waiting.pop(did, None)
+            elif did in own and mono_now - own[did][1] > OWN_COUNTERS_WAIT_S:
+                own.pop(did)         # it has stopped reporting them (a firmware update): back to HomePower's counting
+
+        def lifetime(did: str, act: Actual) -> tuple[Any, ...] | None:
+            # its own counters where it reports them (HomePower's counting can be off: an X1 that under-reports charging)
+            if did in own:
+                return (own[did][0][0], own[did][0][1], stored(did, act), True)
+            if (self.health.base.get(did) or {}).get("own") and mono_now - waiting.setdefault(did, mono_now) <= OWN_COUNTERS_WAIT_S:
+                return None          # its week runs on its own counters, not reported yet since a restart: wait for them a while
+            return (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out"), stored(did, act), False)
+        totals = {did: lifetime(did, act) for did, act in actuals.items()}
+        self.health.update(now.strftime("%G-W%V"), {did: v for did, v in totals.items() if v is not None})
+        today, mono = now.strftime("%Y-%m-%d"), time.monotonic()
+        log = getattr(self, "reading_log", None)
+        if log is not None:
+            log.add(now.isoformat(timespec="seconds"), wall, grid,
+                    {did: (a.online, a.soc, a.power_w, a.pv_w, a.grid_w) for did, a in actuals.items()})
+        for did, act in actuals.items():
+            self.availability.update(today, did, act.online, mono, *steps.get(did, (0.0, 0.0)))
+            if act.online:
+                self.own_counters.update(today, did, act.own_kwh, (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out")))
         self._account_savings(now, actuals, grid, rates, steps, g_out)
 
     def _account_savings(self, now: datetime, actuals: dict[str, Actual], grid: float | None, rates: RateTable | None,

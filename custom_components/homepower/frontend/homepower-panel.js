@@ -7,7 +7,7 @@ const V = new URL(import.meta.url).search;
 // page its tag, and a page whose tag differs reloads itself (see _checkVersion).
 const MY_TAG = new URLSearchParams(V).get("v") || "";
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
-const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters"];
+const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS;
@@ -218,7 +218,8 @@ class HomePowerPanel extends HTMLElement {
     for (const d of this.data.devices) {
       const r = this._reading(d);
       const h = (this._hist[d.device_id] ||= []);
-      h.push({ t: now, p: r.stale || !fresh ? null : r.power });     // a held (stale) reading is not a new sample
+      const ok = !r.stale && fresh;                                   // a held (stale) reading is not a new sample
+      h.push({ t: now, p: ok ? r.power : null, s: ok && r.online && r.soc != null ? r.soc : null });   // an offline battery's last level is no reading of now
       while (h.length && h[0].t < now - 24 * 3600e3) h.shift();
     }
     const g = fresh ? this._gridW() : null;
@@ -247,7 +248,7 @@ class HomePowerPanel extends HTMLElement {
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
-    if (["overview", "flow", "batteries", "meters"].includes(this.tab)) this._render();
+    if (["overview", "flow", "batteries", "meters", "sockets"].includes(this.tab)) this._render();
     else if (["plan", "insights", "diagnostics"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
 
@@ -261,6 +262,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
       else if (this.tab === "diagnostics") this._diag = await this._hass.callWS({ type: "homepower/diagnostics" });
       else if (this.tab === "insights") {
+        this._energyPrefs = await this._hass.callWS({ type: "energy/get_prefs" }).catch(() => null);   // the Energy dashboard's set-up
         await this._loadHistory();
         this._tariffs = await this._hass.callWS({ type: "homepower/tariffs/compare", days: 30 }).catch((e) => ({ error: e.message || String(e) }));
         this._solarCmp = await this._hass.callWS({ type: "homepower/solar_forecast", days: 30, ...(this._solarDay ? { day: this._solarDay } : {}) }).catch(() => null);
@@ -274,7 +276,7 @@ class HomePowerPanel extends HTMLElement {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
-    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["meters", "mdi:meter-electric", "Meters"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
+    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["meters", "mdi:meter-electric", "Meters"], ["sockets", "mdi:power-socket-uk", "Sockets"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>Loading HomePower…</h3></div>`;
@@ -284,6 +286,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "schedules") body = this._schedules();
       else if (this.tab === "batteries") body = this._batteries();
       else if (this.tab === "meters") body = this._meters();
+      else if (this.tab === "sockets") body = this._sockets();
       else if (this.tab === "plan") body = this._planView();
       else if (this.tab === "insights") body = this._insightsView();
       else if (this.tab === "diagnostics") body = this._diagView();
@@ -315,7 +318,10 @@ ${esc(where)}</pre></div>`;
     // Keyboard focus survives a redraw (readings arrive every few seconds): the same control, found by what it does, is focused again.
     const had = this.shadowRoot.activeElement, focusKey = had && app.contains(had) ? ["id", "data-act", "data-id", "data-tab", "data-k", "data-dir", "data-flag", "data-i"]
       .map((k) => [k, had.getAttribute(k)]).filter(([, v]) => v != null) : null;
+    // Open sections (<details>) stay open: readings redraw the page every few seconds, which would otherwise shut them again.
+    const opened = new Map([...app.querySelectorAll("details")].map((e) => [(e.querySelector("summary") || {}).textContent, e.open]));
     app.innerHTML = html;
+    for (const e of app.querySelectorAll("details")) { const k = (e.querySelector("summary") || {}).textContent; if (opened.has(k)) e.open = opened.get(k); }
     if (focusKey && focusKey.length) {
       const again = [...app.querySelectorAll("button,a,input,select,textarea,[tabindex]")].find((e) => focusKey.every(([k, v]) => e.getAttribute(k) === v));
       if (again) again.focus({ preventScroll: true });
@@ -388,6 +394,7 @@ ${esc(where)}</pre></div>`;
     const { act, id } = t.dataset;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
+    if (/-socket$/.test(act || "") && await this._socketAct(act, t)) return;
     switch (act) {
       case "close": return this._closeModal();
       case "reload-page": return this._reloadPage();
@@ -409,6 +416,41 @@ ${esc(where)}</pre></div>`;
         const next = !this.data.safe;
         if (next && !confirm("Safe mode hands every battery back to its own control and stops HomePower sending any commands until you switch it off. Continue?")) return;
         if (await this._call({ type: "homepower/safe", enabled: next }, (m) => alert(m))) { this._keepForm = true; await this._reload(); this._keepForm = false; }
+        return;
+      }
+      case "alert-suppress": case "alert-unsuppress": {      // one alert for one battery or meter (Settings lists the silenced ones)
+        const key = t.dataset.key, on = act === "alert-suppress", hours = t.dataset.h ? Number(t.dataset.h) : null;
+        if (on && !hours && !confirm(`Stop this alert${key.startsWith("meter") ? " for this meter only" : key.startsWith("griddisagree") || key === "tariffdrift" ? "" : " for this battery only"}? It will not show here, in notifications, under Repairs or on your phone. Settings > Alerts & heads-ups lists it, to bring it back.`)) return;
+        if (await this._call({ type: "homepower/alert/suppress", key, suppressed: on, ...(on && hours ? { hours } : {}) }, (m) => alert(m))) {
+          const sup = (this.live.suppressed || []).filter((x) => x.key !== key);
+          this.live = { ...this.live, alerts: on ? (this.live.alerts || []).filter((x) => x !== key) : this.live.alerts, suppressed: on ? [...sup, { key, label: key, at: "", until: hours ? new Date(Date.now() + hours * 3600e3).toISOString() : "", active: true }] : sup };
+          this._keepForm = true; this._render(); this._keepForm = false;
+        }
+        return;
+      }
+      case "alert-copy": {      // the alert in full (as in the notification), else the words on its banner
+        const banner = t.closest(".banner"), shown = banner ? [...banner.childNodes].filter((n) => !(n.nodeType === 1 && n.tagName === "SPAN" && n.querySelector("button"))).map((n) => n.textContent).join("").trim() : "";
+        const txt = ((this.live && this.live.alert_text) || {})[t.dataset.key] || shown;
+        if (!txt) return;
+        try { await navigator.clipboard.writeText(txt); const was = t.textContent; t.textContent = "Copied"; setTimeout(() => { t.textContent = was; }, 1500); }
+        catch (e) { prompt("Copy this alert:", txt); }      // no clipboard (Home Assistant opened over plain http)
+        return;
+      }
+      case "hw-share": case "hw-later": case "hw-never": {
+        const kinds = (this.live && this.live.hw_report_ask) || [];
+        if (act === "hw-share") {
+          window.open(this._hwIssueUrl(kinds), "_blank", "noopener");     // first, while the click still counts (popup blockers)
+          const r = await this._call({ type: "homepower/hardware_report" }, (m) => alert(m), true);
+          if (!r) return;
+          const a = document.createElement("a");
+          a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
+          a.download = `homepower-hardware-report-${this._today()}.json`;
+          a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+        }
+        if (await this._call({ type: "homepower/hardware_report/answer", kinds, never: act === "hw-never" }, (m) => alert(m))) {
+          this.live = { ...this.live, hw_report_ask: [] };
+          this._render();
+        }
         return;
       }
       case "download-debug":
@@ -503,7 +545,7 @@ ${esc(where)}</pre></div>`;
         if (!res) return;
         await this._reload();
         const a = res.added || {};
-        alert(`Restored ${a.devices || 0} batteries, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
+        alert(`Restored ${a.devices || 0} batteries, ${a.meters || 0} smart meters, ${a.sockets || 0} sockets, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
         return;
       }
       case "scan-ports": return this._scanPorts(false);
@@ -630,13 +672,18 @@ ${esc(where)}</pre></div>`;
         if (!res) return;
         await this._reload();
         const a = res.added || {};
-        alert(`Restored ${a.devices || 0} batteries, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
+        alert(`Restored ${a.devices || 0} batteries, ${a.meters || 0} smart meters, ${a.sockets || 0} sockets, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
         return;
       }
       case "legend": return this._toggleSeries(t.dataset.chart, t.dataset.key);
       case "hist": return this._histModal(t.dataset.k);
       case "hist-range": return this._histRange(parseInt(t.dataset.h, 10));
       case "hist-legend": return this._histToggle(t.dataset.key);
+      case "socdur":
+        this._socMinV = parseInt(t.dataset.m, 10);
+        try { localStorage.setItem("homepower.socMin", String(this._socMinV)); } catch (e) { /* optional */ }
+        if (this._modal && this._detail) return this._paintDetails();
+        return this._render();
       case "flowdur":
         this._flowMinV = parseInt(t.dataset.m, 10);
         try { localStorage.setItem("homepower.flowMin", String(this._flowMinV)); } catch (e) { /* optional */ }
@@ -667,6 +714,7 @@ ${esc(where)}</pre></div>`;
     }
     if (t.name === "s-mode" || t.id === "s-allday" || t.id === "s-source") this._syncSchedForm();     // the source changes the help and which batteries can do it
     if (this._meterChange(t)) return;
+    if (this._socketChange(t)) return;
     if (t.id === "b-kind") this._renderProfile(t.value, {}, false);
     if (t.id === "b-devsel" && t.value) this._autofill(t.value);
     if (t.id === "b-control" && t.checked && !confirm("Allow HomePower to send charge/discharge commands to this battery?")) t.checked = false;
@@ -675,6 +723,7 @@ ${esc(where)}</pre></div>`;
   }
 
   _input(e) {
+    if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();
     if (e.target.id === "ps-host") this._ports = { ...(this._ports || {}), host: e.target.value };   // kept across the tab's refresh
     const m = /^wi-(br|bc|ar|ac)$/.exec(e.target.id || "");

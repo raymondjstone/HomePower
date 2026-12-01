@@ -137,6 +137,12 @@ async def main():
     panel_pv = coord.view()["devices"]["a"]["pv_w"]   # the side panel's "Solar" chip
     assert vals["solar"] == (None if panel_pv is None else round(panel_pv)), (vals["solar"], panel_pv)
     assert vals["soc"] == 62 and vals["bat_in_kwh"] > 0 and vals["stored_kwh"] > 0 and vals["target"] in ("unmanaged", "auto", "charge", "discharge", "hold")
+    # a battery that reports its own lifetime counters: its efficiency is from them, not from HomePower's counting
+    coord.__dict__.setdefault("_own_last", {})["a"] = ((500.0, 440.0), 0.0)
+    assert S.Efficiency(coord, entry, "a", "A").native_value == 88.0
+    assert S.Cycles(coord, entry, "a", "A", 10000).native_value == round(440.0 / (next(x for x in coord.adapters if x.config.device_id == "a").config.caps.capacity_wh / 1000), 1)
+    coord._own_last.pop("a")
+    assert S.Efficiency(coord, entry, "a", "A").native_value == vals["eff"]
     ad = next(x for x in coord.adapters if x.config.device_id == "a")    # control off: the target says so, not what the plan would want
     was = ad.config.extra.get("control_enabled", True); ad.config.extra["control_enabled"] = False
     assert S.BatteryTarget(coord, entry, "a", "A").native_value == "monitor_only"

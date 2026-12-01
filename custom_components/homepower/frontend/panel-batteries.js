@@ -54,6 +54,8 @@ export default (U) => {
           <div class="f"><label>Priority (lower = discharges first)</label><input type="number" id="b-prio" value="${d.priority ?? 0}"></div></div>
         <div class="f"><label>Does this battery's meter measure the whole house?</label><select id="b-gridmeter">${[["auto", "Usual for this model"], ["yes", "Yes: it sits at the house's grid connection, so its grid reading is the house's"], ["no", "No: it measures only itself, or another building's supply"]].map(([v, l]) => `<option value="${v}" ${(d.grid_meter || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
           <span class="hint">Only a battery that measures the whole house can supply HomePower's grid reading. Plug-in batteries usually measure only themselves. An Anker X1 usually measures the house (while its own grid meter answers): choose No if yours is on another building's supply or a circuit of its own.</span></div>
+        <label style="display:flex;gap:6px;align-items:center;margin:4px 0 10px"><input type="checkbox" id="b-backuphouse" ${d.backup_powers_house ? "checked" : ""}>Its backup (EPS) sockets power the house</label>
+        <span class="hint" style="display:block;margin:-6px 0 10px">Tick this if the house is wired to run from this battery's backup sockets. Sockets set as on its backup sockets are then the house's own use (counted in the house), not kept apart from it.</span>
         <div class="f"><label>Solar panels attached to this battery</label><select id="b-solar">${[["auto", "Detect automatically"], ["yes", "Yes"], ["no", "No"]].map(([v, l]) => `<option value="${v}" ${(d.solar || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
         <div class="f"><label>Role</label><select id="b-role"><option value="normal" ${d.role !== "reserve" ? "selected" : ""}>Everyday: used whenever the house needs it</option><option value="reserve" ${d.role === "reserve" ? "selected" : ""}>Reserve: held back until the other batteries have run down</option></select>
           <span class="hint">A reserve battery needs control allowed and a battery that supports Hold. Solar still charges it.</span></div></details>
@@ -160,7 +162,7 @@ export default (U) => {
     const out = {
       device_id: origId || slug(name) || "battery_" + Date.now().toString(36),
       name, kind: pid,
-      capacity_wh: v("b-cap"), max_charge_w: v("b-mc"), max_discharge_w: v("b-md"), min_soc: v("b-min"), priority: v("b-prio"), role: (r.getElementById("b-role") || {}).value || "normal", solar: (r.getElementById("b-solar") || {}).value || "auto", grid_meter: (r.getElementById("b-gridmeter") || {}).value || "auto",
+      capacity_wh: v("b-cap"), max_charge_w: v("b-mc"), max_discharge_w: v("b-md"), min_soc: v("b-min"), priority: v("b-prio"), role: (r.getElementById("b-role") || {}).value || "normal", solar: (r.getElementById("b-solar") || {}).value || "auto", grid_meter: (r.getElementById("b-gridmeter") || {}).value || "auto", backup_powers_house: !!(r.getElementById("b-backuphouse") || {}).checked,
       control_enabled: !!(r.getElementById("b-control") || {}).checked,
     };
     if (prof.driver === "entities") {

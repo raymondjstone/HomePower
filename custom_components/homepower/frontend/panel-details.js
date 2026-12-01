@@ -253,6 +253,7 @@ This is sent to the battery now.`)) return;
       <h2>${esc(d.name)} ${this._linkChip(r)}</h2>
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:8px">${this._ring(r.soc, 80)}<div class="sub" style="font-size:13px;color:var(--secondary-text-color)">${esc(prof.label)}${info.length ? `<br>${info.map(esc).join(" · ")}` : ""}</div></div>
       <h3>Readings now</h3>${live}
+      <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">Charge level, last ${this._durLabel(this._socMin())}<span class="durs" style="margin-left:auto">${this._socDurButtons()}</span></h3>${this._socChart([d], "soc-" + id)}
       ${this._pvHtml((det && det.pv) || lv.pv) ? `<h3>Solar strings</h3>${this._pvHtml((det && det.pv) || lv.pv)}` : ""}
       <h3>HomePower's settings for it</h3>${settings}
       ${settingsHtml ? `<h3>Settings you can change</h3>${settingsHtml}` : ""}${det && det.settings_error ? `<div class="err">${esc(det.settings_error)}</div>` : ""}

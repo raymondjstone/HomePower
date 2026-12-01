@@ -126,7 +126,7 @@ must("an offline meter says why", /No reading: no reply/.test(root.textContent))
 // an offline meter's alert names the meter, not "meteroffline"
 el.live = { ...el.live, alerts: ["meteroffline:house"] };
 const ban = el._alertsBanner();
-must("the meter alert banner names the meter", /Smart meter House meter has no reading/.test(ban) && !/meteroffline/.test(ban), ban);
+must("the meter alert banner names the meter", /Smart meter House meter has no reading/.test(ban) && !/meteroffline/.test(ban.replace(/<[^>]*>/g, "")), ban);    // (the Suppress button carries the key, unseen)
 el.live = { ...el.live, alerts: [] };
 
 // the solar history includes the other inverter's line (the Flow tab's solar figure includes it too)
@@ -139,7 +139,7 @@ must("solar history has the other inverter", !!hs && hs.series.some((x) => x.eid
 el.data.devices = [...(el.data.devices || []), { device_id: "x1", name: "Garden X1", kind: "anker_x1" }];
 el.live = { ...el.live, alerts: ["griddisagree:bat.x1|meter.house"] };
 const gb = el._alertsBanner();
-must("the disagreement banner names both", /Garden X1 and House meter give different readings/.test(gb) && !/griddisagree/.test(gb), gb);
+must("the disagreement banner names both", /Garden X1 and House meter give different readings/.test(gb) && !/griddisagree/.test(gb.replace(/<[^>]*>/g, "")), gb);
 el.live = { ...el.live, alerts: [] };
 
 // the Meters tab follows the live readings (a push redraws it), as the Overview does
@@ -159,6 +159,36 @@ must("focus survives the redraw", /Grid 250 W import/.test(root.textContent) && 
 el.live = { ...el.live, solar_ext_w: 1200 };
 el._flowSolar = false;
 must("Flow: solar shown and counted", el._flowHasSolar() && el._flowNow().pv >= 1200, JSON.stringify(el._flowNow().pv));
+
+// an Anker X1's own meter: pick the X1 (no address), the grid part with Reverse; its own figures on its card
+const x1dev = { ...payload.get.devices[0], device_id: "gx1", name: "Garage X1", kind: "anker_x1" };
+el.data = { ...el.data, devices: [x1dev, ...el.data.devices.filter((d) => d.kind !== "anker_x1")], meter_catalogue: payload.get.meter_catalogue, meters: [] };
+el.tab = "meters"; el._render();
+
+el._meterModal({ kind: "anker_x1_meter", name: "", channels: [], connection: {} }, true); await wait(30);
+must("X1 meter: the X1s to pick from, and no address", [...root.querySelectorAll("#mc-battery option")].map((o) => o.value).join() === "gx1" && !root.getElementById("mc-host"),
+  root.getElementById("mt-form").innerHTML.slice(0, 200));
+must("X1 meter: named after its X1", root.getElementById("mt-name").value === "Garage X1 meter");
+root.getElementById("mt-inv-0").checked = true;
+const xm = el._collectMeter();
+must("X1 meter: sends the X1 and its grid part", xm.kind === "anker_x1_meter" && xm.connection.battery === "gx1" && xm.channels.length === 1
+  && xm.channels[0].key === "ct1" && xm.channels[0].role === "grid" && xm.channels[0].invert === true, JSON.stringify(xm));
+el._closeModal();
+el.data = { ...el.data, devices: el.data.devices.filter((d) => d.kind !== "anker_x1") };
+el._meterModal({ kind: "anker_x1_meter", name: "", channels: [], connection: {} }, true); await wait(30);
+must("X1 meter with no X1: says to add one first", /no Anker X1 in HomePower yet/.test(root.getElementById("mt-form").textContent));
+el._closeModal();
+el.data = { ...el.data, devices: [x1dev, ...el.data.devices], meters: [{ meter_id: "xm", name: "Garage X1 meter", kind: "anker_x1_meter", connection: { battery: "gx1" }, channels: [{ key: "ct1", label: "The X1's meter", role: "grid" }] }] };
+el.live = { ...el.live, meters: { xm: { online: true, grid_w: 900, channels: { ct1: 900 }, info: { phases: "three phase", ct1_phase_w: [300, 350, 250], voltage: [239.8, 241, 0], ct1_pf: 0.973, ct1_import_kwh: 500.25, ct1_export_kwh: 7.89 } } } };
+el._render();
+const det = (root.querySelector(".mt-details") || {}).textContent || "";
+must("X1 meter card: read through its X1, with its own figures", /read through Garage X1/.test(root.textContent)
+  && /Phases 300 W \/ 350 W \/ 250 W/.test(det) && /Voltage 240 V \/ 241 V/.test(det) && /Power factor 0\.97/.test(det) && /500\.3 kWh imported, 7\.9 kWh exported/.test(det), det);
+
+el.live = { ...el.live, meters: { xm: { online: true, grid_w: 900, channels: { ct1: 900 }, info: { phases: "single phase", ct1_phase_w: [900, 0, 0], voltage: [239.8, 0, 0] } } } };
+el._render();
+const det1 = (root.querySelector(".mt-details") || {}).textContent || "";
+must("a single-phase meter: no row of phases (its other two read 0)", !/Phases/.test(det1) && /Voltage 240 V$/.test(det1), det1);
 
 console.log(failures ? `${failures} FAILED` : "all meter form checks passed");
 process.exit(failures ? 1 : 0);

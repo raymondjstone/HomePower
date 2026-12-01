@@ -633,3 +633,22 @@ def test_export_limit_keeps_a_held_battery_charging_from_its_whole_charge_not_ju
     # the command sets the whole charge, so it must be about what it charges now, or its panels spill to the grid
     _, charges = export_guard(-400, 500, {}, [("a", 900.0, 3000.0, 1.0)], held={"a"})
     assert charges == {"a": 825}
+
+
+def test_goal_with_no_deadline_in_the_next_36_hours_waits_quietly():
+    # Tuesday 22:00: a goal for Friday mornings only is too far off to plan for yet (nothing done, nothing to say)
+    g = Goal("fri", frozenset(), 100, time(7), days=frozenset({4}))
+    r = compute(world([dev()], goals=[g], rates=cheap_night_rates(), now=datetime(2026, 11, 11, 0, 30, tzinfo=UTC)))
+    assert "a" not in r.wants and not any("fri" in n for n in r.notes)
+
+
+def test_goal_with_prices_only_after_its_deadline_says_so():
+    # agile-style prices published only from the afternoon: none before the 07:00 deadline
+    later = [Slot(datetime(2026, 11, 11, 12, 0, tzinfo=UTC) + timedelta(minutes=30 * i), datetime(2026, 11, 11, 12, 30, tzinfo=UTC) + timedelta(minutes=30 * i), 10.0)
+             for i in range(4)]
+    now = datetime(2026, 11, 11, 0, 30, tzinfo=UTC)
+    r = compute(world([dev()], goals=[Goal("g", frozenset(), 100, time(7))], rates=RateTable(later), now=now))
+    assert "a" not in r.wants and any("goal 'g': no price data before 07:00" in n for n in r.notes), r.notes
+    # solar first, grid topping up: no prices for the grid part is said, and the solar part carries on (no grid charging)
+    r = compute(world([dev()], goals=[Goal("s", frozenset(), 100, time(7), source="both")], rates=RateTable(later), now=now))
+    assert any("goal 's': no price data" in n for n in r.notes) and not (r.wants.get("a") and r.wants["a"].mode is Mode.CHARGE and r.wants["a"].power_w)

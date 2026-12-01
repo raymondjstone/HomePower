@@ -193,6 +193,8 @@ def device_from_dict(d: dict[str, Any]) -> DeviceConfig:
     if grid_meter not in ("auto", "yes", "no"):
         raise ValidationError("grid meter must be auto, yes or no")
     extra["grid_meter"] = grid_meter
+    # its backup (EPS) sockets are what powers the house (a house wired to run from them): sockets on them are the house's
+    extra["backup_powers_house"] = _flag(d.get("backup_powers_house"), "backup sockets power the house", False)
     extra["house_meter"] = bool(profile.get("house_meter", False))   # what 'auto' means for this model
     solar = str(d.get("solar") or "auto")
     if solar not in ("auto", "yes", "no"):
@@ -219,6 +221,7 @@ def device_to_dict(c: DeviceConfig) -> dict[str, Any]:
         "control_enabled": _flag(e.get("control_enabled"), "control enabled", True),
         "entities": e.get("entities", {}), "mode_map": e.get("mode_map", {}),
         "invert_power": _flag(e.get("invert_power"), "invert power", False), "role": e.get("role", "normal"), "solar": e.get("solar", "auto"), "grid_meter": e.get("grid_meter", "auto"),
+        "backup_powers_house": bool(e.get("backup_powers_house", False)),
     }
 
 
@@ -326,7 +329,8 @@ def goal_from_dict(d: dict[str, Any]) -> Goal:
         target_soc=_int(d.get("target_soc"), "target SOC", 1, 100),
         by=_time(d.get("by"), "deadline"), days=days,
         use_forecast=_flag(d.get("use_forecast"), "use forecast", False),
-        max_power_w=_opt_int(d.get("max_power_w"), "max power", 0, 200000),
+        # 0 is "no cap", as for HomePower's other limits (a cap of 0 W would quietly stop the goal ever charging)
+        max_power_w=_opt_int(d.get("max_power_w"), "max power", 0, 200000) or None,
         enabled=_flag(d.get("enabled"), "enabled", True), auto_target=_flag(d.get("auto_target"), "auto target", False), source=_goal_source(d.get("source")),
     )
 

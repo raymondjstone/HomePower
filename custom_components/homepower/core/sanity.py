@@ -46,6 +46,23 @@ def readings_disagree(a: float | None, b: float | None, min_w: float = DISAGREE_
     return gap > min_w and gap > share * max(abs(a), abs(b))
 
 
+def mirror_images(a: float | None, b: float | None, min_w: float = DISAGREE_MIN_W) -> bool:
+    """Two readings of the same thing that are each other turned round (+1.2 kW against -1.2 kW, give or take): one of them
+    reads the wrong way round, rather than measuring something else."""
+    if a is None or b is None or min(abs(a), abs(b)) < min_w or (a > 0) == (b > 0):
+        return False
+    return abs(a + b) <= 0.25 * max(abs(a), abs(b))
+
+
+REVERSED_MIN_W = 200.0
+
+
+def cannot_export(night: bool, battery_out_w: float, solar_w: float) -> bool:
+    """With nothing that makes power (night, no battery discharging, no solar measured) a house cannot export: a grid
+    reading that says it does reads the wrong way round."""
+    return night and battery_out_w < 50 and solar_w < 20
+
+
 def grid_sign_mismatch(meter_w: float | None, device_w: float | None, min_w: float = SIGN_MIN_W) -> bool:
     """The house meter and a battery's own grid reading point opposite ways by a clear margin (import is positive for both)."""
     if meter_w is None or device_w is None or abs(meter_w) < min_w or abs(device_w) < min_w:
@@ -168,3 +185,68 @@ def explain_idle(*, control_enabled: bool, paused: bool, dry_run: bool, online: 
     if unconfirmed:
         return "The last command is not confirmed by the battery yet."
     return None
+
+
+def reverse_fix(key: str, flipped: set[str] | frozenset[str] = frozenset()) -> str:
+    """What turns a whole-house grid reading the other way round, for a reading HomePower takes as reversed: `flipped` holds
+    the readings set to read reversed now (a smart meter's grid part with Reverse ticked; "inuse" with the grid sensor's
+    'positive when exporting' ticked), whose fix is to untick it, not tick it."""
+    if key.startswith("meter."):
+        return "untick Reverse on its grid part (it is ticked)" if key in flipped else "tick Reverse on its grid part"
+    if key == "inuse":
+        return ("untick 'positive when exporting' in Settings > Grid meter (it is ticked)" if key in flipped
+                else "tick 'positive when exporting' in Settings > Grid meter")
+    return "check which way round it is set up"
+
+
+def judge_grid_sources(samples: list[dict[str, float]], names: dict[str, str], prefer: str | None = None,
+                       flipped: set[str] | frozenset[str] = frozenset()) -> dict[str, Any]:
+    """Which whole-house grid reading is right, from samples taken together (each: source key -> watts). The reference is
+    the Glow display (the supplier's own meter) when it is among them, else the reading that agrees with the most others.
+    Each source: its latest and average reading, how often it agreed with the reference, whether it is the reference turned
+    round, and what to do about one that is off."""
+    keys = sorted({k for s in samples for k in s})
+    if len(keys) < 2 or len(samples) < 3:
+        return {"reference": None, "sources": []}
+
+    def agree(a: str, b: str) -> float | None:
+        both = [(s[a], s[b]) for s in samples if a in s and b in s]
+        return None if len(both) < 3 else sum(1 for x, y in both if not readings_disagree(x, y)) / len(both)
+
+    if "glow" in keys:
+        ref = "glow"
+    else:
+        score = {k: sum(v for o in keys if o != k and (v := agree(k, o)) is not None) for k in keys}
+        ref = max(keys, key=lambda k: (score[k], k == prefer, k == "inuse"))     # a tie: the reading in use
+    undecided = "glow" not in keys and len(keys) == 2          # two readings and no supplier's meter: either could be wrong
+    out = []
+    for k in keys:
+        vals = [s[k] for s in samples if k in s]
+        a = None if k == ref else agree(k, ref)
+        both = [(s[k], s[ref]) for s in samples if k in s and ref in s]
+        # judged on the samples clear of zero only: near 0 W (batteries holding the grid there) two readings agree whichever
+        # way round one of them is, so counting those would hide a meter that is turned round behind its "agreeing" ones
+        telling = [(x, y) for x, y in both if min(abs(x), abs(y)) >= DISAGREE_MIN_W]
+        mirrored = k != ref and len(telling) >= 3 and sum(1 for x, y in telling if mirror_images(x, y)) >= 0.6 * len(telling)
+        if k == ref:
+            verdict = "reference"
+        elif a is None:
+            verdict = "not enough readings yet"
+        elif mirrored:
+            verdict = ("reads the wrong way round: " + reverse_fix(k, flipped)) if k.startswith("meter.") or k == "inuse" else "reads the wrong way round"
+        elif a >= 0.9:
+            verdict = "agrees"
+        elif undecided:
+            verdict = ("disagrees with the reading in use: one of the two does not measure the whole house (with a third reading, "
+                       "such as a Glow display, HomePower can tell which)")
+        elif k.startswith(("bat.", "cloud.")):
+            verdict = "does not measure the whole house: set Batteries > Edit > Limits > \"Does this battery's meter measure the whole house?\" to No"
+        elif k.startswith("meter."):
+            verdict = "does not measure the whole house: check which part its grid clamp is on (or set that part to something else)"
+        else:
+            verdict = "does not match: check the sensor picked in Settings > Grid meter"
+        out.append({"key": k, "name": names.get(k, k), "now_w": round(vals[-1]), "avg_w": round(sum(vals) / len(vals)),
+                    "agree_pct": None if a is None else round(100 * a), "ok": k == ref or (a is not None and a >= 0.9 and not mirrored),
+                    "verdict": verdict})
+    out.sort(key=lambda x: (x["key"] != ref, x["ok"], x["name"]))
+    return {"reference": ref, "reference_name": names.get(ref, ref), "sources": out}

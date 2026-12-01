@@ -17,7 +17,7 @@ class FakeAnker:
 
     def __init__(self, order="big"):
         self.order = order                                    # real units send the HIGH word first
-        self.inp = {a: 0 for a in range(10000, 10260)}
+        self.inp = {a: 0 for a in range(10000, 10266)}
         self.hold = {a: 0 for a in range(10060, 10085)}
         self.hold[60001] = 10                                 # the battery's own discharge floor
         self.writes = []
@@ -31,6 +31,12 @@ class FakeAnker:
 
     def put(self, addr, value):
         self.inp[addr], self.inp[addr + 1] = from_i32(value, self.order)
+        if addr == 10006:
+            self.ac_set = True                                # a test gave the AC side itself
+        elif addr in (10002, 10008) and not getattr(self, "ac_set", False):
+            # as a real Solarbank: its AC side (10006, + out) is its battery (10008, + discharging) and its solar (10002)
+            v = lambda a: to_i32(self.inp[a], self.inp[a + 1], self.order)
+            self.inp[10006], self.inp[10007] = from_i32(v(10008) + v(10002), self.order)
 
     async def handle(self, r, w):
         self.conns = getattr(self, "conns", set()) | {w}
@@ -1715,3 +1721,206 @@ def test_ecoflow_refuses_rather_than_guessing_and_sends_nothing():
             await d.apply(Desired(Mode.HOLD))
         assert d.api.sent == [] and d._orig is None          # nothing written, nothing remembered as ours
     asyncio.run(go())
+
+
+def test_a_battery_reports_its_own_lifetime_energy():
+    """10262 / 10264: a Solarbank in 0.1 kWh; an X1 in 0.01 kWh (0.1 on firmware 1.0.18.x); an X1 on firmware not known: none."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10262, 12345); dev.put(10264, 9876)
+            d = AnkerModbusDriver(cfg(dev.port))
+            try:
+                assert (await d.read()).own_kwh == (1234.5, 987.6)
+            finally:
+                await d.close()
+            dev.put(10262, 0); dev.put(10264, 0)                      # never filled in: not reported (not "nothing charged")
+            d = AnkerModbusDriver(cfg(dev.port))
+            try:
+                assert (await d.read()).own_kwh is None
+            finally:
+                await d.close()
+            dev.put(10262, 12345); dev.put(10264, 9876)
+            for fw, want in (("1.0.19.16", (123.45, 98.76)), ("1.0.18.3", (1234.5, 987.6)), ("2.0.1.1", None)):
+                d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+                try:
+                    d._firmware = fw
+                    assert (await d.read()).own_kwh == want, fw
+                finally:
+                    await d.close()
+    asyncio.run(go())
+
+
+def test_ecoflow_reports_its_own_lifetime_energy_when_it_sends_it():
+    from hp.drivers.ecoflow import EcoFlowStreamDriver
+    assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": 1234500, "accuDsgEnergy": 987600}) == (1234.5, 987.6)
+    assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": 1234500}) is None          # one missing: none
+    assert EcoFlowStreamDriver._own_kwh({"accuChgEnergy": "x", "accuDsgEnergy": 0}) is None
+
+
+def _failing_reads(client, fails):
+    """Make some input-register reads fail: {address: ModbusError to raise}."""
+    real = client.read_input
+
+    async def read_input(addr, n):
+        if addr in fails:
+            raise fails[addr]
+        return await real(addr, n)
+    client.read_input = read_input
+
+
+def test_extras_stop_at_the_first_read_that_gets_no_answer_and_carry_on_past_a_refused_one():
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10262, 50); dev.put(10264, 40)
+            dev.inp[10156] = 250
+            # its own counters get no answer at all: nothing else is tried this time (it would only wait as long again)
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                d._firmware = "1.0.19.16"
+                _failing_reads(d.client, {10262: ModbusError("no reply")})
+                a = await d.read()
+                assert a.own_kwh is None and a.temp_c is None
+            finally:
+                await d.close()
+            # refused (the battery answered with an error): the other extras are still read; a failed firmware read is harmless
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                d._firmware = "1.0.19.16"
+                _failing_reads(d.client, {10262: ModbusError("illegal address", code=2), 10112: ModbusError("illegal address", code=2)})
+                a = await d.read()
+                assert a.own_kwh is None and a.temp_c == 25.0 and a.firmware == "1.0.19.16"
+            finally:
+                await d.close()
+            # the temperature gets no answer: the rest of the extras are skipped too
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                d._firmware = "1.0.19.16"
+                _failing_reads(d.client, {10156: ModbusError("no reply")})
+                a = await d.read()
+                assert a.temp_c is None and a.own_kwh == (0.5, 0.4) and a.grid_metered is None
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
+def test_the_scan_tries_something_that_answers_without_battery_registers_as_a_meter(monkeypatch):
+    from hp.drivers import modbus
+
+    async def go():
+        async with fake_anker() as dev:
+            calls = []
+
+            async def no_battery(self, addr, n):
+                calls.append(addr)
+                raise ModbusError("illegal address", code=2)
+            monkeypatch.setattr(modbus.ModbusTcpClient, "read_input", no_battery)
+            assert await discovery.probe_host("127.0.0.1", dev.port, timeout=0.5) is None    # tried as a meter: not one either
+            assert calls[0] == 10000 and len(calls) > 1, calls
+
+            async def silent(self, addr, n):
+                calls.append(addr)
+                raise ModbusError("no reply")
+            calls.clear()
+            monkeypatch.setattr(modbus.ModbusTcpClient, "read_input", silent)
+            assert await discovery.probe_host("127.0.0.1", dev.port, timeout=0.5) is None
+            assert calls == [10000], "nothing answering Modbus: not tried as a meter"
+    asyncio.run(go())
+
+
+def test_ecoflow_quota_falls_back_to_the_signed_post_when_the_get_signature_is_refused():
+    from hp.drivers.ecoflow import EcoFlowApi, EcoFlowError
+
+    calls = []
+
+    async def call(method, path, params=None, body=None):
+        calls.append(method)
+        if method == "GET":
+            err = EcoFlowError("signature wrong"); err.code = "8521"
+            raise err
+        return {"soc": 55}
+    api = EcoFlowApi(None, "eu", "AK", "SK")
+    api._call = call
+    assert asyncio.run(api.quota("BK61X")) == {"soc": 55} and calls == ["GET", "POST"]
+
+    async def other(method, path, params=None, body=None):
+        err = EcoFlowError("device offline"); err.code = "1000"
+        raise err
+    api._call = other
+    with pytest.raises(EcoFlowError):                    # any other refusal is not retried
+        asyncio.run(api.quota("BK61X"))
+
+
+def test_ecoflow_backs_off_after_a_rate_limit():
+    from hp.drivers.ecoflow import EcoFlowError
+
+    class Limited(FakeApi):
+        async def quota(self, sn):
+            err = EcoFlowError("too many requests"); err.code = "429"
+            raise err
+    d = eco({})
+    d.api = Limited({})
+    a = asyncio.run(d.read())
+    assert a.online is False and d._blocked_until > 0 and d.last_error
+
+
+def test_a_refused_port_is_closed(monkeypatch):
+    from hp.drivers import portscan
+
+    async def refuse(*_a, **_k):           # (as Linux answers a port nothing listens on; Windows lets it time out instead)
+        raise ConnectionRefusedError
+    monkeypatch.setattr(portscan.asyncio, "open_connection", refuse)
+    assert asyncio.run(portscan._probe("127.0.0.1", 9, 1.0)) == {"port": 9, "service": "", "state": "closed", "banner": ""}
+
+
+def test_x1_limit_is_not_written_before_the_word_order_is_known():
+    from core.device_settings import anker_write_plan
+
+    regs = {10064: 20, 10074: 2, 10077: 0, 10080: 1800, 10075: 0, 10076: 3600}
+    # before the order is known the limit is not even offered (its value cannot be read), so nothing can be written to it
+    with pytest.raises(ValueError, match="does not have that setting"):
+        anker_write_plan(True, "export_limit", 2500, regs, None, False)
+    assert anker_write_plan(True, "watchdog", 600, regs, None, False) == [(10080, [600])]     # one register: no order needed
+
+
+def test_each_battery_says_what_it_puts_out_on_its_ac_side():
+    """The house's figure adds up what each battery puts out on its AC side (its own solar and its battery together), so weak
+    solar its inverter cannot start on is never counted as reaching the house."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10008, 300); dev.put(10002, 0)                    # a Solarbank discharging 300 W: its AC side follows (10006)
+            sb = AnkerModbusDriver(cfg(dev.port))
+            assert (await sb.read()).ac_w == 300.0
+            dev.put(10006, 240)                                       # what it says itself wins (its own losses, say)
+            assert (await sb.read()).ac_w == 240.0
+            await sb.close()
+        async with fake_anker() as dev:
+            dev.put(10008, -300); dev.put(10002, 500); dev.put(10006, 455)   # X1: 500 W through its inverter, 300 W into its battery
+            x1 = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            assert (await x1.read()).ac_w == 200.0, "an X1's AC side: its inverter's PV less its charging (not its 10006)"
+            dev.put(10002, 0); dev.put(10008, 0)                      # its strings read some solar, but the inverter gives nothing
+            a = await x1.read()
+            assert a.ac_w == 0.0, "clipped solar is not counted as going anywhere"
+            await x1.close()
+    asyncio.run(go())
+    d = eco(dict(ES5000))
+    assert asyncio.run(d.read()).ac_w == 790.0                        # a STREAM's onGridPwr
+    d = eco({k: v for k, v in ES5000.items() if k != "onGridPwr"})
+    assert asyncio.run(d.read()).ac_w is None                         # not said: worked out from its solar and battery
+
+
+def test_the_house_adds_each_batterys_ac_side_and_only_other_inverters_solar():
+    from core.models import Actual, battery_ac_w
+    assert battery_ac_w(Actual(online=True, power_w=-400.0, pv_w=0.0)) == 400.0                 # discharging 400 W
+    assert battery_ac_w(Actual(online=True, power_w=200.0, pv_w=500.0)) == 300.0                # 500 W solar, 200 W into its battery
+    assert battery_ac_w(Actual(online=True, power_w=0.0, pv_w=147.0, ac_w=0.0)) == 0.0          # clipped: the battery says 0
+
+
+def test_how_much_of_a_batterys_own_solar_is_used():
+    from core.models import Actual, battery_pv_used
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=147.0, ac_w=0.0)) == 0.0          # clipped: none of it used
+    assert battery_pv_used(Actual(online=True, power_w=300.0, pv_w=500.0, ac_w=200.0)) == 500.0     # 300 W into its battery, 200 W out
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=500.0, ac_w=420.0)) == 420.0       # 80 W lost on the way
+    assert battery_pv_used(Actual(online=True, power_w=-400.0, pv_w=0.0, ac_w=400.0)) == 0.0        # discharging, no panels
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=300.0, ac_w=900.0)) == 300.0       # never more than its panels give
+    assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=300.0)) == 300.0                   # no AC figure: all of it
+    assert battery_pv_used(Actual(online=True, power_w=0.0)) is None

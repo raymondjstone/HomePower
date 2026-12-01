@@ -12,8 +12,9 @@ from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
+from .core.models import battery_pv_used
 from .core.preview import find_conflicts, preview as build_preview
-from .core.report import ecoflow_report
+from .core.report import ecoflow_report, hw_report_due
 from .core.sanity import explain_idle, offline_hint
 from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY
 
@@ -47,6 +48,17 @@ _T = TypeVar("_T")
 
 class ReportsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        own_counters: Any
+        availability: Any
+        grid_compare: Any
+        reading_log: Any
+        alert_label: Any
+        _meters_for_report: Any
+        meters_view: Any
+        sockets_view: Any
+        sockets: list[dict[str, Any]]
+        socket_readings: dict[str, dict[str, Any]]
+        socket_flow: Any
         _combined: Any
         _condition_ok: Any
         _cycling: Any
@@ -70,6 +82,7 @@ class ReportsMixin:
         _tariff: Any
         adapters: list[DeviceAdapter]
         alerts: AlertTracker
+        _alert_msgs: dict[str, str]
         away: Any
         backup_active: Any
         daily: DailyStats
@@ -133,9 +146,11 @@ class ReportsMixin:
             t += timedelta(minutes=30)
             hours += 0.5
         if hours is None:
-            loads = [x.load_w for x in self.shown_actuals().values() if x.online and x.load_w]
+            # what the house uses now (the same figure as everywhere: _house_load), not one battery's own load figure
+            acts = self.shown_actuals()
+            now_w = self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0)
             basis = "the load right now"
-            hours = wh / max(loads) if loads else None
+            hours = wh / now_w if now_w and now_w > 0 else None
         return {"usable_kwh": round(wh / 1000, 1), "hours": None if hours is None else round(min(hours, 72.0), 1),
                 "capped": bool(hours is not None and hours >= 72), "basis": basis}
 
@@ -327,23 +342,49 @@ class ReportsMixin:
                 "batteries": diag, "command_traces": self.traces.dump(), "charge_rates": dict(self.rate_learner.rates),
                 "plan_against_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
                 "events": [list(e) for e in list(self._snap.events)[-150:]], "alerts": sorted(self.alerts.active()),
-                "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w}, strict=True)
+                "smart_meters": self._meters_for_report(), "other_solar_w": self.solar_ext_w,
+                "sockets": [{"socket": f"socket {n}", "reverse": bool(sk.get("invert")), "grouped": bool(sk.get("group")),
+                             "feeds_battery": bool(sk.get("feeds_battery")), "on_battery": bool(sk.get("parent")), **{k: v for k, v in (self.socket_readings.get(sk["socket_id"]) or {}).items()
+                                                                                 if k in ("w", "online", "stale", "age_s", "error")}}
+                            for n, sk in enumerate(getattr(self, "sockets", []), 1)],
+                # what a replay needs (tools/replay.py): the saved options (the settings above are only part of them), each
+                # battery's limits, and the last day of readings. Nothing naming an entity or a notify target goes in.
+                "options": {k: v for k, v in dict(getattr(getattr(self, "config_entry", None), "options", None) or {}).items()
+                            if not re.search(r"notify|entity|rules|service", k)
+                            and not (isinstance(v, str) and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", v))},
+                "battery_setup": {a.config.device_id: {"kind": a.config.kind, "capacity_wh": a.config.caps.capacity_wh,
+                                                       "max_charge_w": a.config.caps.max_charge_w, "max_discharge_w": a.config.caps.max_discharge_w,
+                                                       "min_soc": a.config.caps.min_soc, "grid_meter": a.config.extra.get("grid_meter", "auto"),
+                                                       "solar": a.config.extra.get("solar", "auto"),
+                                                       "control_enabled": bool(a.config.extra.get("control_enabled", True))} for a in self.adapters},
+                "readings_log": self.reading_log.dump() if getattr(self, "reading_log", None) is not None else None,
+                # (their entity conditions left out, as entity ids are in the settings: a replay treats them as met)
+                "schedules": [{k: v for k, v in x.items() if "entity" not in k} for x in getattr(self.manager, "schedules", {}).values()],
+                "goals": [{k: v for k, v in x.items() if "entity" not in k} for x in getattr(self.manager, "goals", {}).values()]},
+                strict=True)
 
-    def _meters_for_report(self) -> list[dict[str, Any]]:
-        """The smart meters for a bug report: kind, what each channel measures and reads, and how it is going; no names,
-        addresses, serials or entity ids."""
-        out = []
-        for n, (m, _src) in enumerate(self.meters, 1):
-            r = self.meter_readings.get(m["meter_id"])
-            info = dict(r.info) if r is not None else {}
-            for k in ("serial",):
-                info.pop(k, None)
-            out.append({"meter": f"meter {n}", "kind": m["kind"], "online": bool(r and r.online), "error": r.error if r else None,
-                        "grid_w": r.grid_w if r else None, "solar_w": r.solar_w if r else None,
-                        "channels": [{"channel": f"channel {i}", "role": c["role"], "reverse": bool(c.get("invert")),
-                                      "w": (r.channels.get(c["key"]) if r else None)} for i, c in enumerate(m["channels"], 1)],
-                        "info": info})
-        return out
+    def _suppressed_view(self) -> list[dict[str, Any]]:
+        """The alerts the user silenced, named as they are now (a battery renamed since shows its new name)."""
+        active, out = self.alerts.active(), []
+        for k, v in getattr(self.manager, "suppressed", {}).items():
+            try:
+                label = self.alert_label(k)
+            except Exception:  # noqa: BLE001 - the name it was saved with will do
+                label = v["label"]
+            out.append({"key": k, "label": label, "at": v["at"], "until": v.get("until") or "", "active": k in active})
+        return sorted(out, key=lambda x: x["label"].lower())
+
+    def _hw_report_ask(self, now: datetime) -> list[str]:
+        """Battery types to ask the user to share a hardware report for (core/report.hw_report_due)."""
+        bats = []
+        for a in self.adapters:
+            did = a.config.device_id
+            test = self.manager.tests.get(did) or {}
+            if not test.get("ok"):
+                continue
+            bats.append({"kind": a.config.kind, "test_ok": True, "test_at": test.get("at"),
+                         "plan_pct": self.plan_log.view(did, now).get("match_pct")})
+        return hw_report_due(bats, getattr(self.manager, "hw_asked", set()), bool(getattr(self.manager, "hw_never", False)), now)
 
     def hardware_report(self) -> dict[str, Any]:
         """What each battery really did under HomePower's control, to share so a model can be marked as proven on real hardware.
@@ -441,6 +482,8 @@ class ReportsMixin:
                     "soc": act.soc if act else None,
                     "power_w": act.power_w if act else None,
                     "pv_w": act.pv_w if act and act.online else None, "has_solar": self._has_solar(a.config),
+                    "ac_w": act.ac_w if act and act.online else None,
+                    "pv_used_w": battery_pv_used(act) if act and act.online else None,
                     "mode": act.mode.value if act and act.mode else None,
                     "protected": bool(act and act.protected), "off_grid": bool(act and act.off_grid),
                     "limits": list(act.limits) if act and act.limits else None,
@@ -480,19 +523,6 @@ class ReportsMixin:
                             "view_error": True, "alarms": [], "active_schedules": [], "traces": [], "setting_changes": []}
         return out
 
-    def meters_view(self) -> dict[str, Any]:
-        """Each smart meter's last reading, for the panel."""
-        from .meter_sources import reading_view
-
-        out: dict[str, Any] = {}
-        for m, _src in self.meters:
-            try:
-                out[m["meter_id"]] = reading_view(m, self.meter_readings.get(m["meter_id"]))
-            except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
-                _LOGGER.debug("meter view failed", exc_info=True)
-                out[m["meter_id"]] = {"online": False, "channels": {}}
-        return out
-
     def _house_now(self, actuals: dict[str, Any]) -> int | None:
         """What the house is using now (the Flow tab's house figure): the same figure the energy accounting records."""
         try:
@@ -510,18 +540,23 @@ class ReportsMixin:
         actuals = self.shown_actuals()
         day, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
         rates = self._rates()
+        house_w = self._house_now(actuals)
         return {
             "devices": out,
             "meters": self.meters_view(),
+            "sockets": self.sockets_view(now), "socket_flow": self.socket_flow(house_w),
             "solar_ext_w": None if self.solar_ext_w is None else round(self.solar_ext_w), "solar_ext_source": self.solar_ext_source,
             "events": [list(e) for e in list(self._snap.events)[-60:]],
-            "house_w": self._house_now(actuals),
+            "house_w": house_w,
             "grid_w": self.last_grid, "grid_source": self.grid_source, "grid_age_s": None if self.grid_age_s is None else round(self.grid_age_s),
             "now": now.isoformat(),
             "paused": self.paused, "backup": self.backup_active, "away": self.away,
-            "alerts": sorted(self.alerts.active()), "notes": self.last_result.notes,
+            "alerts": sorted(self.alerts.active() - set(getattr(self.manager, "suppressed", {}))), "notes": self.last_result.notes,
+            "suppressed": self._suppressed_view(),
+            "alert_text": {k: v for k in self.alerts.active() if (v := self._alert_msgs.get(k))},   # each alert in full (the Copy button)
             "price_now": self._price_now(rates, now),
             "meter_entity": self.grid_source, "rates_entity": self._rates_entity(),
+            "hw_report_ask": self._hw_report_ask(now), "grid_mirror": sorted(getattr(self, "grid_mirror", ())),
             "combined": self._combined(actuals), "solar_forecast": self.solar_view(now), "ecoflow_live": self.manager.live_status(), "setup": self.setup_check(), "solar_room": self.solar_room, "export_better": self._export_better(rates, now),
             "export": self._export_view(rates, now), "grid_event": self.grid_event,
             "divert": {"entity": self.settings.divert_entity, "on": self.diverter.on} if self.settings.divert_entity else None,
@@ -530,7 +565,11 @@ class ReportsMixin:
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "warning": self.health.degraded(a.config.device_id),
                                              "cycling": self._cycling(a.config.device_id, rates, now)} for a in self.adapters},
-            "grid_events": self.grid_events.view(),
+            "grid_events": self.grid_events.view(), "grid_compare": self.grid_compare(),
+            "own_check": {a.config.device_id: {"days": self.own_counters.rows(a.config.device_id),
+                                                "round_trip": self.own_counters.round_trip(a.config.device_id)}
+                          for a in self.adapters if self.own_counters.rows(a.config.device_id)},
+            "availability": {a.config.device_id: self.availability.view(a.config.device_id, _time.monotonic()) for a in self.adapters},
             "trend": {a.config.device_id: {"days": self.trend.series(a.config.device_id, 60), "warning": self.trend.warning(a.config.device_id)} for a in self.adapters},
             "forecast_reserve": self.forecast_floor, "readiness": self.readiness(), "startup": self.startup_note, "weather": self.weather,
             "learning": {"known_slots": sum(1 for n in self.profile.n["wd"] if n >= self.profile.MIN_VISITS)},
@@ -538,6 +577,13 @@ class ReportsMixin:
                                  "offpeak": self._tariff.offpeak, "peak": self._tariff.peak, "days": round(self._tariff.days, 1)}
                                 if self._tariff else None), "currency": self.settings.currency,
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
-            "energy": {k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
-                       for k, v in self.meter.totals.items()},
+            "energy": {**{k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
+                          for k, v in self.meter.totals.items() if not k.startswith("mcount:")},     # (a meter's last raw counts)
+                       "pv_since_used": self._pv_since_used()},
         }
+
+    def _pv_since_used(self) -> float:
+        """What the panels gave since solar energy used started being counted, the figure that is compared with it."""
+        t = self.meter.totals
+        since = t.get("pv_in", 0.0) - t.get("pv_used_from", 0.0)
+        return round(max(since, t.get("pv_used_in", 0.0)), 3)

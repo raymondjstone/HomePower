@@ -10,29 +10,69 @@ export default (U) => {
       protect: "manufacturer protection is active", grid: "reports the grid is down and is running the house itself",
       stuck: "was told to charge but is not charging (check its own app for a mode or schedule overriding HomePower)",
       gridsign: "its grid reading points the opposite way to your grid meter (one of them is reversed)",
-      health: "its round-trip efficiency has dropped (see Insights)", trend: "its temperature or voltage is drifting (see Insights)" };
+      health: "its round-trip efficiency has dropped (see Insights)", countgap: "HomePower is missing some of its readings (Insights > Energy check)", trend: "its temperature or voltage is drifting (see Insights)" };
     for (const a of this.live.alerts || []) {
-      const [kind, id, ...rest] = a.split(":");                      // alerts are "kind:device_id[:detail]", or a bare kind
-      if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
-        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : "the grid reading in use";
-        const [k1, k2] = a.slice("griddisagree:".length).split("|");
-        out.push(k2 ? `<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} give different readings for your house's grid: one of them does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for the one that does not (Batteries > Edit > Limits).</div>`
-          : `<div class="banner warn">${esc(label(k1))} disagrees with your other readings of the house's grid: it probably does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for it (Batteries > Edit > Limits).</div>`);
-        continue;
-      }
-      if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile
-        const m = (this.data.meters || []).find((x) => x.meter_id === id);
-        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has no reading: HomePower goes without its readings until it answers again (see its card on the Meters tab).</div>`);
-        continue;
-      }
-      if (kind === "tariffdrift") { out.push(`<div class="banner warn">Your cheap-rate hours no longer match the price history: check them in Settings.</div>`); continue; }
-      const what = kind === "alarm" ? `reports: ${rest.join(":")}` : TEXT[kind] || kind;   // an alarm key carries the battery's own alarm text
-      out.push(`<div class="banner warn">${id ? esc(nameOf(id)) + ": " : ""}${esc(what)}</div>`);
+      const before = out.length;
+      this._alertBanner(a, out, nameOf, TEXT);
+      const scope = a.startsWith("meter") ? " for this meter only" : a.startsWith("griddisagree") || a === "tariffdrift" ? "" : " for this battery only";
+      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <span style="white-space:nowrap"><button class="btn sm" data-act="alert-copy" data-key="${esc(a)}" title="Copy this alert's full text, to paste into a message or an issue">Copy</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="24" title="Silence it${scope} for a day: it comes back by itself">Snooze 1 day</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="168" title="Silence it${scope} for 7 days: it comes back by itself">Snooze 7 days</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="Stop this alert${scope} until you bring it back (Settings > Alerts lists it)">Suppress</button></span></div>`);
     }
+    const sup = (this.live.suppressed || []).filter((x) => x.active).length;
+    if (sup) out.push(`<div class="banner info">${sup} suppressed alert${sup > 1 ? "s are" : " is"} active (Settings > Alerts &amp; heads-ups).</div>`);
     for (const n of this.live.notes || []) out.push(`<div class="banner info">${esc(n)}</div>`);
     if (this.live.backup) out.push(`<div class="banner info">Backup mode is on: batteries are topped up to the backup reserve and not discharged below it.</div>`);
     if (this.live.away) out.push(`<div class="banner info">Away mode is on: only schedules for "away" (or "always") apply.</div>`);
     return out.join("");
+  },
+
+  // What turns a whole-house grid reading the other way round: untick the setting that reverses it when it is ticked already
+  // (core/sanity.reverse_fix). key: "meter.<id>", "inuse" (the grid sensor in Settings), or a battery's / the Glow's.
+  _reverseFix(key) {
+    if (key.startsWith("meter.")) {
+      const m = (this.data.meters || []).find((x) => x.meter_id === key.slice(6));
+      const on = !!(m && (m.channels || []).some((c) => c.role === "grid" && c.invert));
+      return on ? "Untick Reverse on its grid part (Meters tab): it is ticked." : "Tick Reverse on its grid part (Meters tab).";
+    }
+    if (key === "inuse") {
+      return (this.data.settings || {}).grid_invert ? 'Untick "positive when exporting" for your grid sensor (Settings > Grid meter): it is ticked.'
+        : 'Tick "positive when exporting" for your grid sensor (Settings > Grid meter).';
+    }
+    return "Check which way round it is set up.";
+  },
+
+  // One alert's banner (pushed onto out).
+  _alertBanner(a, out, nameOf, TEXT) {
+    {
+      const [kind, id, ...rest] = a.split(":");                      // alerts are "kind:device_id[:detail]", or a bare kind
+      if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
+        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? "Your Glow display" : "the grid reading in use";
+        const [k1, k2] = a.slice("griddisagree:".length).split("|");
+        if (!k2 && (this.live.grid_mirror || []).includes(a)) {   // the other readings' power turned round: this one is reversed
+          out.push(`<div class="banner warn">${esc(label(k1))} reads the opposite way to your other readings of the house's grid: it reads the wrong way round. ${this._reverseFix(k1)}</div>`);
+          return;
+        }
+        if (k2 && (this.live.grid_mirror || []).includes(a)) {    // the same power, one turned round: a reversed reading
+          out.push(`<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} are mirror images of each other for your house's grid: one of them reads the wrong way round. ${[k1, k2].filter((k) => k.startsWith("meter.") || k === "inuse").map((k) => `${esc(label(k))}: ${this._reverseFix(k)}`).join(" Or ") || "Check which way round each is set up."}</div>`);
+          return;
+        }
+        out.push(k2 ? `<div class="banner warn">${esc(label(k1))} and ${esc(label(k2))} give different readings for your house's grid: one of them does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for the one that does not (Batteries > Edit > Limits).</div>`
+          : `<div class="banner warn">${esc(label(k1))} disagrees with your other readings of the house's grid: it probably does not measure the whole house. Set "Does this battery's meter measure the whole house?" to No for it (Batteries > Edit > Limits).</div>`);
+        return;
+      }
+      if (kind === "meterreversed") {      // a meter's grid clamp the wrong way round
+        const m = (this.data.meters || []).find((x) => x.meter_id === id);
+        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has said the house is exporting at night for half an hour, with no battery HomePower reads discharging and no solar. Either its grid clamp faces the other way (${this._reverseFix("meter." + id).replace(/\.$/, "")}), or something HomePower does not know of is making power: then snooze or suppress this alert.</div>`);
+        return;
+      }
+      if (kind === "meteroffline") {       // a smart meter, not a battery: its own name and what is missing meanwhile
+        const m = (this.data.meters || []).find((x) => x.meter_id === id);
+        out.push(`<div class="banner warn">Smart meter ${esc(m ? m.name : id)} has no reading: HomePower goes without its readings until it answers again (see its card on the Meters tab).</div>`);
+        return;
+      }
+      if (kind === "tariffdrift") { out.push(`<div class="banner warn">Your cheap-rate hours no longer match the price history: check them in Settings.</div>`); return; }
+      const what = kind === "alarm" ? `reports: ${rest.join(":")}` : TEXT[kind] || kind;   // an alarm key carries the battery's own alarm text
+      out.push(`<div class="banner warn">${id ? esc(nameOf(id)) + ": " : ""}${esc(what)}</div>`);
+    }
   },
 
   // ---- plan tab: goals, 24h preview, conflicts ----------------------------------
@@ -106,14 +146,35 @@ export default (U) => {
       }).join("");
       const hrs = [0, 6, 12, 18, 24].map((h) => `<span>${new Date(t0 + h * 3600e3).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</span>`).join("");
       const conflicts = pv.conflicts.map((c) => `<div class="banner warn">Schedules ${c.schedules.map((x) => `"${esc(x)}"`).join(" and ")} clash on ${esc((this.data.devices.find((d) => d.device_id === c.device_id) || {}).name || c.device_id)} from ${new Date(c.start).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" }))} to ${new Date(c.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}. Give one a higher priority.</div>`).join("");
-      const plan = pv.plan.length ? `<details><summary>Planned cheap-rate charging (${pv.plan.length} slots)</summary><table class="tbl"><tr><th>Battery</th><th>From</th><th>To</th><th>Power</th><th>Price</th></tr>${pv.plan.map((x) => `<tr><td>${esc((this.data.devices.find((d) => d.device_id === x.device_id) || {}).name || x.device_id)}</td><td>${new Date(x.start).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${new Date(x.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${fmtW(x.power_w)}</td><td>${x.price}</td></tr>`).join("")}</table></details>` : "";
-      timeline = `${conflicts}<div class="tl">${rows}<div class="axis"><div></div><div>${hrs}</div></div></div>${plan}
+      const plan = pv.plan.length ? `<details><summary>Planned cheap-rate charging (${pv.plan.length} slots)</summary><div class="tblw"><table class="tbl"><tr><th>Battery</th><th>From</th><th>To</th><th>Power</th><th>Price</th></tr>${pv.plan.map((x) => `<tr><td>${esc((this.data.devices.find((d) => d.device_id === x.device_id) || {}).name || x.device_id)}</td><td>${new Date(x.start).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${new Date(x.end).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${fmtW(x.power_w)}</td><td>${x.price}</td></tr>`).join("")}</table></div></details>` : "";
+      timeline = `${conflicts}<div class="tl">${rows}<div class="axis"><div></div><div>${hrs}</div></div></div>${this._planWords(pv)}${plan}
         <div class="legend">${Object.entries(MODES).map(([k, m]) => `<span><i class="sw" style="background:${m.color}"></i>${m.label}</span>`).join("")}<span>Gaps = no instruction (the battery runs itself)</span></div>`;
     }
     return `<div class="bar-actions"><h2>Goals</h2><button class="btn pri" data-act="add-goal"><ha-icon icon="mdi:plus"></ha-icon>Add goal</button></div>
       ${goals.length ? `<div class="grid g-cards">${gcards}</div>` : `<div class="card empty"><ha-icon icon="mdi:target"></ha-icon><h3>No goals yet</h3>"Be at 90% by 07:00": HomePower charges in the cheapest half-hours to get there. It needs prices: set a rates entity or a cheap-rate tariff in Settings.<br><br><button class="btn pri" data-act="add-goal">Add a goal</button></div>`}
       ${this._priceChart()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>What will happen next (24 hours)</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}${timeline}</div>`;
+  },
+
+  // The same 24 hours in words, per battery: each instruction with its time and why, the room left for solar, and what the
+  // battery does the rest of the time.
+  _planWords(pv) {
+    const hm = (iso) => new Date(iso).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }));
+    const room = (this.live.solar_room || {}), rb = room.batteries || {};
+    const why = (src) => src === "goal plan" ? "to reach a goal in the cheapest half-hours" : src.startsWith("schedule ") ? `schedule "${src.slice(9)}"` : src;
+    const items = this.data.devices.map((d) => {
+      const segs = (pv.segments[d.device_id] || []).filter((sg) => Date.parse(sg.end) > Date.now());
+      const lines = segs.map((sg) => {
+        const m = MODES[sg.mode] || MODES.hold;
+        const pw = sg.power_w ? ` at ${fmtW(sg.power_w)}` : sg.shared_w ? ` (${fmtW(sg.shared_w)} shared with its other batteries)` : "";
+        return `<li>${hm(sg.start)}–${hm(sg.end)}: <b>${esc(m.label)}</b>${pw}, ${esc(why(sg.source))}</li>`;
+      });
+      const r = rb[d.device_id];
+      if (r && r.ceiling < 100) lines.push(`<li>Overnight charging stops at <b>${r.ceiling}%</b>, leaving room for about ${r.solar_kwh} kWh of ${esc(room.day || "the next day")}'s solar.</li>`);
+      lines.push(`<li>${segs.length ? "The rest of the time" : "All day"}: ${d.control_enabled === false ? "monitor only, nothing is sent to it" : "it runs itself, within HomePower's limits (reserve, export and protection rules still apply)"}.</li>`);
+      return `<div style="margin-top:8px"><b>${esc(d.name)}</b><ul style="margin:4px 0 0 18px;padding:0">${lines.join("")}</ul></div>`;
+    }).join("");
+    return items ? `<details style="margin-top:10px"><summary>In words</summary>${items}<p class="sub" style="font-size:12px;color:var(--secondary-text-color)">From the schedules, goals and prices as they are now; it changes if they, the forecast or the batteries' charge do.</p></details>` : "";
   },
 
   _goalModal(g, isNew) {

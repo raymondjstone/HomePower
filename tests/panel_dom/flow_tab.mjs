@@ -22,7 +22,8 @@ const get = clone(payload.get);
 const dev = get.devices[0];
 get.devices = [{ ...dev, device_id: "a", name: "Garage", driver: "anker" }, { ...clone(dev), device_id: "b:2", name: "Utility <b>", driver: "anker" }];
 get.live.devices = { a: { online: true, soc: 64, power_w: -820, pv_w: 1350, has_solar: true }, "b:2": { online: true, soc: 38, power_w: 450, pv_w: 0 } };
-get.live.grid_w = 240; get.live.house_w = 1960;
+get.live.grid_w = 240; get.live.house_w = 1960; get.live.solar_ext_w = 600;     // (and 600 W from another inverter)
+get.sockets = []; get.live.socket_flow = null; get.live.sockets = {};       // the batteries, grid and solar alone (sockets: sockets_tab.mjs)
 get.entity_ids = { grid_power: "sensor.gp", battery_power: "sensor.bp", devices: { a: { power: "sensor.a_p" } } };
 const el = document.createElement("homepower-panel"); document.body.appendChild(el);
 el.hass = { language: "en", states: {}, connection: { subscribeMessage: () => Promise.resolve(() => {}) },
@@ -35,23 +36,48 @@ await wait(20);
 const txt = (id) => (sr.getElementById(id) || { textContent: "" }).textContent.replace(/\s+/g, " ").trim();
 must("the house shows what it is using", /1\.96 kW/.test(txt("fn-house")), txt("fn-house"));
 must("the grid shows importing", /240 W/.test(txt("fn-grid")) && /Importing/.test(txt("fn-grid")), txt("fn-grid"));
-must("solar is shown with its power", /1\.35 kW/.test(txt("fn-solar")), txt("fn-solar"));
+must("the Solar circle is solar from other inverters", /600 W/.test(txt("fn-solar")), txt("fn-solar"));
+must("a battery's own panels are part of that battery: shown in its circle", /solar 1\.35 kW/.test(txt("fn-bat-a")), txt("fn-bat-a"));
 must("each battery has its own circle with its charge level and state", /64%/.test(txt("fn-bat-a")) && /discharging/.test(txt("fn-bat-a")) && /38%/.test(txt("fn-bat-b_3a2")) && /charging/.test(txt("fn-bat-b_3a2")), txt("fn-bat-a") + " | " + txt("fn-bat-b_3a2"));
 must("a battery name is escaped", !sr.querySelector(".flow b:not(.fv)") && /Utility <b>/.test(txt("fn-bat-b_3a2")));
 const sp = el._flowSpeed;
-must("dots move towards the house for import, solar and a discharging battery", sp.grid > 0 && sp.solar > 0 && sp["bat:a"] > 0, JSON.stringify(sp));
+must("dots move towards the house for import, other solar and a discharging battery", sp.grid > 0 && sp.solar > 0 && sp["bat:a"] > 0, JSON.stringify(sp));
 must("and away from it for a charging battery", sp["bat:b:2"] < 0, JSON.stringify(sp));
-must("more power moves faster", sp.solar > sp.grid);
+must("more power moves faster", sp["bat:a"] > sp.solar && sp.solar > sp.grid, JSON.stringify(sp));
 const lbl = (k) => [...sr.querySelectorAll(".flbl")].find((x) => x.dataset.k === k);
 must("each line carries its live value", lbl("grid").textContent === "240 W" && lbl("bat:b:2").textContent === "450 W", lbl("grid").textContent);
-must("the summary says where the power comes from", /Grid 240 W/.test(txt("fsum")) && /Batteries 820 W/.test(txt("fsum")) && /charging batteries 450 W/.test(txt("fsum")), txt("fsum"));
+must("a battery's line into the house carries its own solar too (820 W from the battery + 1.35 kW from its panels)", lbl("bat:a").textContent === "2.17 kW", lbl("bat:a").textContent);
+must("the summary says where the power comes from", /Grid 240 W/.test(txt("fsum")) && /Batteries 2\.17 kW/.test(txt("fsum")) && /Solar 600 W/.test(txt("fsum")) && /charging batteries 450 W/.test(txt("fsum")), txt("fsum"));
 
+el._liveAt = Date.now(); el._flowPatch();
+must("fresh figures: 'live'", txt("fage") === "live", txt("fage"));
+el._liveAt = Date.now() - 95000; el._flowPatch();
+must("no update for a while: says how long, so old figures are not taken for live ones", txt("fage") === "last update 95 s ago", txt("fage"));
+el._liveAt = Date.now();
 const svgBefore = sr.querySelector(".flow > svg");
-el.live = { ...el.live, grid_w: -900, devices: { ...el.live.devices, a: { ...el.live.devices.a, power_w: 5 } } };
+el.live = { ...el.live, grid_w: -900, devices: { ...el.live.devices, a: { ...el.live.devices.a, power_w: 5, pv_w: 0 } } };
 el._tick(true); await wait(10);
 must("an update changes the figures in place, without redrawing the lines", sr.querySelector(".flow > svg") === svgBefore);
 must("exporting reverses the grid line", el._flowSpeed.grid < 0 && /Exporting/.test(txt("fn-grid")), JSON.stringify(el._flowSpeed));
 must("an idle battery's line stops and loses its label", el._flowSpeed["bat:a"] === 0 && lbl("bat:a").textContent === "" && /idle/.test(txt("fn-bat-a")));
+// weak solar its inverter cannot start on: the panels read 100 W but nothing comes out on the AC side (the battery says 0)
+el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, power_w: 0, pv_w: 100, ac_w: 0 } } };
+el._flowPatch();
+must("clipped solar is not drawn going into the house", el._flowSpeed["bat:a"] === 0 && /solar 100 W/.test(txt("fn-bat-a")), JSON.stringify(el._flowSpeed) + " " + txt("fn-bat-a"));
+el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, pv_used_w: 0 } } }; el._flowPatch();
+must("both: what its panels give and how much of it is used", /solar 100 W \(0 W used\)/.test(txt("fn-bat-a")), txt("fn-bat-a"));
+el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, pv_used_w: 95 } } }; el._flowPatch();
+must("nearly all of it used: one figure", /solar 100 W/.test(txt("fn-bat-a")) && !/used/.test(txt("fn-bat-a")), txt("fn-bat-a"));
+// a battery putting out 185 W while the socket on its backup port draws 260 W (the user's Ultra X and Desk): the 75 W from
+// the house passes through it to that socket, it is not charging
+const live0 = el.live;
+el.live = { ...el.live, socket_flow: { branches: [{ key: "s:desk", parent: "a", w: 260 }], other_w: 0, measured_w: 260 },
+  devices: { ...el.live.devices, a: { online: true, soc: 60, power_w: -185, pv_w: 0 }, "b:2": { online: true, soc: 40, power_w: -400, pv_w: 0 } } };
+el._flowPatch();
+must("passing through to backup sockets is not called charging", !/charging batteries/.test(txt("fsum")) && /backup sockets 75 W/.test(txt("fsum")), txt("fsum"));
+el.live = { ...el.live, devices: { ...el.live.devices, a: { online: true, soc: 60, power_w: 500, pv_w: 0 } } }; el._flowPatch();
+must("charging and feeding its backup sockets: each named", /charging batteries 500 W/.test(txt("fsum")) && /backup sockets 260 W/.test(txt("fsum")), txt("fsum"));
+el.live = live0; el._flowPatch();
 
 globalThis.matchMedia = (q) => ({ matches: /reduce/.test(q) });
 el.live = { ...el.live, grid_w: 3000 }; el._tick(true); await wait(10);
