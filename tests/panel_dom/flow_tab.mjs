@@ -23,6 +23,7 @@ const dev = get.devices[0];
 get.devices = [{ ...dev, device_id: "a", name: "Garage", driver: "anker" }, { ...clone(dev), device_id: "b:2", name: "Utility <b>", driver: "anker" }];
 get.live.devices = { a: { online: true, soc: 64, power_w: -820, pv_w: 1350, has_solar: true }, "b:2": { online: true, soc: 38, power_w: 450, pv_w: 0 } };
 get.live.grid_w = 240; get.live.house_w = 1960;
+get.sockets = []; get.live.socket_flow = null; get.live.sockets = {};       // the batteries, grid and solar alone (sockets: sockets_tab.mjs)
 get.entity_ids = { grid_power: "sensor.gp", battery_power: "sensor.bp", devices: { a: { power: "sensor.a_p" } } };
 const el = document.createElement("homepower-panel"); document.body.appendChild(el);
 el.hass = { language: "en", states: {}, connection: { subscribeMessage: () => Promise.resolve(() => {}) },
@@ -46,6 +47,11 @@ const lbl = (k) => [...sr.querySelectorAll(".flbl")].find((x) => x.dataset.k ===
 must("each line carries its live value", lbl("grid").textContent === "240 W" && lbl("bat:b:2").textContent === "450 W", lbl("grid").textContent);
 must("the summary says where the power comes from", /Grid 240 W/.test(txt("fsum")) && /Batteries 820 W/.test(txt("fsum")) && /charging batteries 450 W/.test(txt("fsum")), txt("fsum"));
 
+el._liveAt = Date.now(); el._flowPatch();
+must("fresh figures: 'live'", txt("fage") === "live", txt("fage"));
+el._liveAt = Date.now() - 95000; el._flowPatch();
+must("no update for a while: says how long, so old figures are not taken for live ones", txt("fage") === "last update 95 s ago", txt("fage"));
+el._liveAt = Date.now();
 const svgBefore = sr.querySelector(".flow > svg");
 el.live = { ...el.live, grid_w: -900, devices: { ...el.live.devices, a: { ...el.live.devices.a, power_w: 5 } } };
 el._tick(true); await wait(10);

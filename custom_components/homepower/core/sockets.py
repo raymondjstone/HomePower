@@ -2,10 +2,10 @@
 Always added by hand; read, never controlled (HA-free).
 
 Each socket is one sensor (power in W / kW, or an energy counter in Wh / kWh, worked out into power as a meter's is), with
-"Reverse" for one that reads negative while drawing power. Sockets with the same group (a room: "Kitchen") are summed on the
-Flow chart. A socket is powered from the house, or from a battery's own backup sockets (a circuit run from the battery, not
-plugged in to the house): the Flow chart then draws it from that battery. Its power still counts in the house's use (the
-house's figure is what the grid, solar and the batteries give out, and a battery's power includes its backup sockets). A socket that feeds a battery HomePower already counts (a plug-in battery's charger) is shown on its own but kept
+"Reverse" for one that reads negative while drawing power. Each socket is its own branch on the Flow chart, by
+its name; its location (a room: "Kitchen") is shown under the name, and sockets in the same location sit side by side. A socket is powered from the house, or from a battery's own backup sockets (a circuit run from the battery, not
+plugged in to the house): the Flow chart then draws it from that battery, and it is not part of the house's use (the house
+socket total, Unallocated, its share of the house). A socket that feeds a battery HomePower already counts (a plug-in battery's charger) is shown on its own but kept
 out of the house's use, or that power would be counted twice.
 
 HomePower keeps each socket's energy per half hour of each day, with what it cost, for the Sockets tab and Insights."""
@@ -63,9 +63,9 @@ def socket_from_dict(raw: Any) -> dict[str, Any]:
 
 
 def branch_key(s: dict[str, Any]) -> str:
-    """The Flow chart branch a socket belongs to: its group (or itself), under the house or under the battery it is powered
-    from ("b:<battery>:..."). The panel works out the same keys (panel-flow.js)."""
-    own = "g:" + s["group"].lower() if s.get("group") else "s:" + s["socket_id"]
+    """The Flow chart branch of a socket: the socket itself, under the house or under the battery it is powered from
+    ("b:<battery>:..."). The panel works out the same keys (panel-flow.js)."""
+    own = "s:" + s["socket_id"]
     return f"b:{s['parent']}:{own}" if s.get("parent") else own
 
 
@@ -88,8 +88,8 @@ def socket_watts(w: float | None, invert: bool) -> tuple[float | None, str | Non
 
 
 def branches(sockets: list[dict[str, Any]], readings: dict[str, dict[str, Any]], house_w: float | None) -> dict[str, Any]:
-    """The Flow chart's branches out of the house (or out of a battery, for sockets on its backup sockets): each group (or a
-    socket with no group) with what it draws now, then "Unallocated" (`other_w`: the house's use the sockets do not
+    """The Flow chart's branches out of the house (or out of a battery, for sockets on its backup sockets): each socket, by
+    its name and with its location, with what it draws now, then "Unallocated" (`other_w`: the house's use the sockets do not
     measure, never below 0). A socket with no reading, or an old one, adds
     nothing to its branch (a branch with none of its sockets read has no figure). A socket feeding a battery is kept out:
     that power is the battery's charging, not the house's use."""
@@ -98,15 +98,15 @@ def branches(sockets: list[dict[str, Any]], readings: dict[str, dict[str, Any]],
         if s.get("feeds_battery"):
             continue
         key = branch_key(s)
-        b = out.setdefault(key, {"key": key, "name": s["group"] or s["name"], "icon": s.get("icon") or "", "ids": [], "w": None,
-                                 "parent": s.get("parent") or ""})
+        b = out.setdefault(key, {"key": key, "name": s["name"], "group": s.get("group") or "", "icon": s.get("icon") or "", "ids": [],
+                                 "w": None, "parent": s.get("parent") or ""})
         b["ids"].append(s["socket_id"])
-        if s.get("group"):
-            b["icon"] = ""
         r = readings.get(s["socket_id"]) or {}
         if r.get("w") is not None and not r.get("stale"):
             b["w"] = (b["w"] or 0.0) + r["w"]
-    measured = sum(b["w"] or 0.0 for b in out.values())
+    # what the house's sockets draw: not those on a battery's backup sockets (that power never reaches the house's own
+    # figure, which is the house side of the batteries)
+    measured = sum(b["w"] or 0.0 for b in out.values() if not b["parent"])
     other = None if house_w is None else max(0.0, house_w - measured)
     over = house_w is not None and measured > house_w + max(50.0, 0.1 * house_w)
     return {"branches": list(out.values()), "measured_w": round(measured, 1), "other_w": None if other is None else round(other, 1),

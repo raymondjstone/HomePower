@@ -61,12 +61,12 @@ export default (U) => {
       <div class="f"><label for="sk-ent">Sensor (W, kW or a kWh counter)</label><input type="text" id="sk-ent" list="sk-ents" value="${esc(s.entity || "")}" placeholder="sensor.…" autocomplete="off"><datalist id="sk-ents">${(this._socketCands || []).map((c) => `<option value="${esc(c.entity)}">${esc(c.name)}${c.unit ? " (" + esc(c.unit) + ")" : ""}</option>`).join("")}</datalist></div>
       <div id="sk-now"></div>
       <label style="display:flex;gap:6px;align-items:center;margin:4px 0 10px"><input type="checkbox" id="sk-inv" ${s.invert ? "checked" : ""}>Reverse (it reads negative while drawing power)</label>
-      <div class="two"><div class="f"><label for="sk-group">Group or room (optional)</label><input type="text" id="sk-group" list="sk-groups" maxlength="40" value="${esc(s.group || "")}" placeholder="e.g. Kitchen"><datalist id="sk-groups">${groups.map((g) => `<option value="${esc(g)}"></option>`).join("")}</datalist></div>
+      <div class="two"><div class="f"><label for="sk-group">Location (optional)</label><input type="text" id="sk-group" list="sk-groups" maxlength="40" value="${esc(s.group || "")}" placeholder="e.g. Kitchen"><datalist id="sk-groups">${groups.map((g) => `<option value="${esc(g)}"></option>`).join("")}</datalist></div>
         <div class="f"><label for="sk-icon">Icon (optional)</label><input type="text" id="sk-icon" maxlength="64" value="${esc(s.icon || "")}" placeholder="mdi:dishwasher"></div></div>
-      ${hint("Sockets in the same group are added together on the Flow chart.")}
+      ${hint("Shown under the socket's name on the Flow chart, where sockets in the same location sit side by side.")}
       <div class="f" style="margin-top:10px"><label for="sk-par">Powered from</label><select id="sk-par">
         <option value="">The house</option>${(this.data.devices || []).map((d) => `<option value="${esc(d.device_id)}" ${s.parent === d.device_id ? "selected" : ""}>${esc(d.name)}'s backup sockets</option>`).join("")}</select></div>
-      ${hint("Pick a battery for a circuit run from that battery's own backup (EPS) sockets rather than plugged in to the house: the Flow chart then draws it from the battery. It still counts in the house's use.")}
+      ${hint("Pick a battery for a circuit run from that battery's own backup (EPS) sockets rather than plugged in to the house: the Flow chart then draws it from the battery, and it is not part of the house's use.")}
       <label style="display:flex;gap:6px;align-items:center;margin:10px 0 4px"><input type="checkbox" id="sk-bat" ${s.feeds_battery ? "checked" : ""}>It feeds a battery HomePower already counts (a plug-in battery's charger)</label>
       ${hint("Its power is then that battery's charging, so it is kept out of the house's use (it would count twice).")}
       <div class="err" id="m-err"></div>

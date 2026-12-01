@@ -248,7 +248,7 @@ class HomePowerPanel extends HTMLElement {
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
-    if (["overview", "flow", "batteries", "meters"].includes(this.tab)) this._render();
+    if (["overview", "flow", "batteries", "meters", "sockets"].includes(this.tab)) this._render();
     else if (["plan", "insights", "diagnostics"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
 

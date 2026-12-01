@@ -76,7 +76,7 @@ export default (U) => {
   },
 
   // The Flow chart's branches, from the sockets' settings (so the page is drawn again only when they change): `top`, out of
-  // the house (each group, or a socket with no group, then "Unallocated": the house's use the sockets do not measure, there
+  // the house (each socket by its name, its location under it, then "Unallocated": the house's use the sockets do not measure, there
   // whenever any socket is), and `under`, by battery, the ones powered from that battery's backup sockets. A socket feeding
   // a battery is not one: that is the battery's charging, not the house's use. The keys are the backend's (core/sockets.py
   // branch_key); one powered from a battery no longer in HomePower is drawn from the house, as the backend counts it.
@@ -85,13 +85,18 @@ export default (U) => {
   _flowSocketKeys(most = 8, mostUnder = 3) {
     const bats = new Set((this.data.devices || []).map((d) => d.device_id)), all = this.data.sockets || [];
     const seen = new Set(), lists = { "": [] };
-    for (const s of all) {
+    // each socket by its name, in the order they were added, those in the same location pulled together (at the place
+    // the first of them has)
+    const first = new Map(), spot = (s) => s.group ? "g:" + s.group.toLowerCase() : "s:" + s.socket_id;
+    all.forEach((s, i) => { if (!first.has(spot(s))) first.set(spot(s), i); });
+    const ordered = all.map((s, i) => ({ s, i })).sort((a, b) => (first.get(spot(a.s)) - first.get(spot(b.s))) || (a.i - b.i)).map((x) => x.s);
+    for (const s of ordered) {
       if (s.feeds_battery) continue;
       const parent = s.parent && bats.has(s.parent) ? s.parent : "";
-      const own = s.group ? "g:" + s.group.toLowerCase() : "s:" + s.socket_id, key = parent ? `b:${parent}:${own}` : own;
+      const own = "s:" + s.socket_id, key = parent ? `b:${parent}:${own}` : own;
       if (seen.has(key)) continue;
       seen.add(key);
-      (lists[parent] = lists[parent] || []).push({ key, parent, name: s.group || s.name, icon: s.group ? "mdi:folder-home-outline" : s.icon || "mdi:power-socket-uk", members: [key] });
+      (lists[parent] = lists[parent] || []).push({ key, parent, name: s.name, where: s.group || "", icon: s.icon || "mdi:power-socket-uk", members: [key] });
     }
     const fold = (list, n, key, parent) => list.length <= n ? list : [...list.slice(0, n - 1),
       { key, parent, name: `${list.length - n + 1} more`, icon: "mdi:power-socket-uk", members: list.slice(n - 1).flatMap((k) => k.members) }];
@@ -128,13 +133,13 @@ export default (U) => {
     const labels = L.lines.filter((l) => !l.nolabel).map((l) => `<div class="flbl" data-k="${esc(l.key)}" style="${pos(l.mid[0], l.mid[1])}"></div>`).join("");
     const bats = L.bats.map((b) => node(`bat-${slugId(b.d.device_id)}`, b.x, b.y, b.r, "mdi:home-battery", esc(b.d.name),
       `<span class="fp">–</span><div class="fsoc"><i style="background:${this._color(b.i)}"></i></div>`, this._histAttr("flow"), `;--bc:${this._color(b.i)}`)).join("");
-    return `<div class="card flowcard"><h2><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon>Power flow <span class="sub" style="font-weight:400;font-size:13px">live</span></h2>
+    return `<div class="card flowcard"><h2><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon>Power flow <span class="sub" id="fage" style="font-weight:400;font-size:13px">live</span></h2>
       <div class="flow" style="aspect-ratio:${W}/${H}" role="img" aria-label="Live power flow between the grid, ${L.solar ? "solar, " : ""}the batteries and the house${L.sock.length ? ", and out to the sockets" : ""}">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${paths}</svg>
         ${node("grid", GRID[0], GRID[1], R, "mdi:transmission-tower", "Grid", "", this._histAttr("grid"))}
         ${node("house", HOUSE[0], HOUSE[1], R + 8, "mdi:home", "House")}
         ${L.solar ? node("solar", SOLAR[0], SOLAR[1], R, "mdi:solar-power", "Solar", "", this._histAttr("solar")) : ""}
-        ${bats}${L.sock.map((k) => node(sockId(k.key), k.x, k.y, k.r, esc(k.icon), esc(k.name), "", "", ";--bc:var(--secondary-text-color, #6b7280)")).join("")}${labels}
+        ${bats}${L.sock.map((k) => node(sockId(k.key), k.x, k.y, k.r, esc(k.icon), esc(k.name), k.where ? `<span class="fp">${esc(k.where)}</span>` : "", "", ";--bc:var(--secondary-text-color, #6b7280)")).join("")}${labels}
       </div>
       <div class="fsum" id="fsum" aria-live="polite"></div></div>`;
   },
@@ -147,9 +152,13 @@ export default (U) => {
     let pv = null;
     for (const lv of Object.values(this.live.devices || {})) if (lv && lv.online && lv.pv_w != null) pv = (pv || 0) + lv.pv_w;
     if (this.live.solar_ext_w != null) pv = (pv || 0) + this.live.solar_ext_w;        // solar from another inverter, measured by a meter
+    // what each battery's backup port gives the sockets on it: part of the battery's power that never reaches the house
+    const sf = this.live.socket_flow, socks = {}, port = {};
+    for (const b of (sf && sf.branches) || []) if (b.parent && b.w != null) port[b.parent] = (port[b.parent] || 0) + b.w;
+    for (const b of bats) b.toHouse = b.w == null ? null : -b.w - (port[b.d.device_id] || 0);     // + towards the house
+    const ported = Object.values(port).reduce((a, w) => a + w, 0);
     let house = this.live.house_w;
-    if (house == null && grid != null) house = Math.max(0, grid - bats.reduce((a, b) => a + (b.w || 0), 0) + (pv || 0));
-    const sf = this.live.socket_flow, socks = {};
+    if (house == null && grid != null) house = Math.max(0, grid - bats.reduce((a, b) => a + (b.w || 0), 0) + (pv || 0) - ported);
     if (sf) {
       const by = Object.fromEntries((sf.branches || []).map((b) => [b.key, b.w]));
       by.other = sf.other_w;
@@ -183,12 +192,13 @@ export default (U) => {
         n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? "no power reading" : "offline") : Math.abs(b.w) < IDLE ? "idle" : (b.w > 0 ? "charging " : "discharging ") + fmtW(Math.abs(b.w))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
       }
       // a battery discharging (-) sends power towards the house
-      lines["bat:" + b.d.device_id] = { w: b.w == null ? null : -b.w, col: b.w > 0 ? U.INK.charge : U.INK.discharge };
+      // (less what its backup port gives the sockets on it: that is drawn on their own lines, not counted into the house too)
+      lines["bat:" + b.d.device_id] = { w: b.toHouse, col: b.toHouse != null && b.toHouse < 0 ? U.INK.charge : U.INK.discharge };
     }
     // sockets: power going out of the house to each (+ from the house towards the socket)
     for (const [key, w] of Object.entries(f.socks || {})) {
       const n = set(sockId(key), w == null ? "–" : fmtW(w));
-      if (n) { n.classList.toggle("off", w == null); n.title = `${n.querySelector(".fs").textContent}: ${w == null ? "no reading" : fmtW(w)}${key === "other" ? " (the house's use the sockets do not measure: the house's figure less every socket's)" : ""}`; }
+      if (n) { n.classList.toggle("off", w == null); const wh = n.querySelector(".fp"); n.title = `${n.querySelector(".fs").textContent}${wh ? " (" + wh.textContent + ")" : ""}: ${w == null ? "no reading" : fmtW(w)}${key === "other" ? " (the house's use the sockets do not measure: the house's figure less every socket's)" : ""}`; }
       lines["sock:" + key] = { w, col: "var(--secondary-text-color, #6b7280)" };
     }
     const reduce = this._flowReduced();
@@ -212,6 +222,14 @@ export default (U) => {
       el.classList.toggle("on", on);
     }
     this._flowSummary(f);
+    // how fresh the figures are: each control cycle sends new ones (about every 10 s). None for a while (Home Assistant busy,
+    // the connection lost, a control cycle that cannot finish): said, so old figures are never taken for live ones
+    const age = root.getElementById("fage");
+    if (age) {
+      const s = Math.round((Date.now() - (this._liveAt || 0)) / 1000), late = !this._liveAt || s > 30;
+      age.textContent = !this._liveAt ? "waiting for the first update" : late ? `last update ${s < 120 ? s + " s" : Math.round(s / 60) + " min"} ago` : "live";
+      age.style.color = late ? "#b45309" : "";
+    }
     this._flowStart();
   },
 
@@ -219,7 +237,7 @@ export default (U) => {
   _flowSummary(f) {
     const el = this.shadowRoot.getElementById("fsum");
     if (!el) return;
-    const dis = f.bats.reduce((a, b) => a + (b.w != null && b.w < 0 ? -b.w : 0), 0), chg = f.bats.reduce((a, b) => a + (b.w > 0 ? b.w : 0), 0);
+    const dis = f.bats.reduce((a, b) => a + (b.toHouse != null && b.toHouse > 0 ? b.toHouse : 0), 0), chg = f.bats.reduce((a, b) => a + (b.w > 0 ? b.w : 0), 0);
     const imp = f.grid > 0 ? f.grid : 0, exp = f.grid < 0 ? -f.grid : 0, pv = f.pv > 0 ? f.pv : 0;
     const parts = [[imp, "Grid", U.INK.err], [dis, "Batteries", U.INK.discharge], [pv, "Solar", "var(--hp-solar)"]].filter((x) => x[0] >= IDLE);
     const tot = parts.reduce((a, x) => a + x[0], 0);

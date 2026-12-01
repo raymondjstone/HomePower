@@ -56,28 +56,30 @@ def test_a_sockets_reading(w, invert, want, bad):
     assert (why is None) if bad is None else (bad in why)
 
 
-def test_flow_branches_group_sockets_and_the_rest_is_other():
+def test_flow_branches_are_each_socket_by_name_with_its_location_and_the_rest_is_unallocated():
     socks = [sock("kettle", group="Kitchen"), sock("toaster", group="kitchen"), sock("tv"), sock("ebike", feeds_battery=True),
              sock("lamp")]
     readings = {"kettle": {"w": 2000.0}, "toaster": {"w": 800.0}, "tv": {"w": 120.0}, "ebike": {"w": 300.0},
                 "lamp": {"w": 40.0, "stale": True}}
     f = branches(socks, readings, 3500.0)
     by = {b["key"]: b for b in f["branches"]}
-    assert set(by) == {"g:kitchen", "s:tv", "s:lamp"}                      # the battery's charger is not the house's use
-    assert by["g:kitchen"]["w"] == 2800.0 and by["g:kitchen"]["ids"] == ["kettle", "toaster"] and by["g:kitchen"]["name"] == "Kitchen"
+    assert set(by) == {"s:kettle", "s:toaster", "s:tv", "s:lamp"}          # the battery's charger is not the house's use
+    assert by["s:kettle"]["w"] == 2000.0 and by["s:kettle"]["name"] == "Kettle" and by["s:kettle"]["group"] == "Kitchen"
+    assert by["s:toaster"]["w"] == 800.0 and by["s:toaster"]["group"] == "kitchen" and by["s:tv"]["group"] == ""
     assert by["s:lamp"]["w"] is None                                        # an old reading is not "now"
     assert f["measured_w"] == 2920.0 and f["other_w"] == 580.0 and not f["over"]
 
 
-def test_sockets_on_a_batterys_backup_sockets_hang_off_that_battery_and_still_count_in_the_house():
+def test_sockets_on_a_batterys_backup_sockets_hang_off_that_battery_and_are_not_the_houses_use():
     socks = [sock("fridge", parent="garage"), sock("freezer", parent="garage", group="Cold"), sock("chest", parent="garage", group="cold"),
              sock("lamp", parent="shed"), sock("tv")]
     f = branches(socks, {"fridge": {"w": 100.0}, "freezer": {"w": 60.0}, "chest": {"w": 40.0}, "lamp": {"w": 10.0}, "tv": {"w": 90.0}}, 1000.0)
     by = {b["key"]: b for b in f["branches"]}
-    assert set(by) == {"b:garage:s:fridge", "b:garage:g:cold", "b:shed:s:lamp", "s:tv"}
-    assert by["b:garage:g:cold"]["w"] == 100.0 and by["b:garage:g:cold"]["parent"] == "garage" and by["s:tv"]["parent"] == ""
-    assert f["measured_w"] == 300.0 and f["other_w"] == 700.0, "the house's figure includes what a battery gives its own sockets"
-    assert branch_key(sock("tv", group="Lounge")) == "g:lounge" and branch_key(sock("tv", parent="g", group="Lounge")) == "b:g:g:lounge"
+    assert set(by) == {"b:garage:s:fridge", "b:garage:s:freezer", "b:garage:s:chest", "b:shed:s:lamp", "s:tv"}
+    assert by["b:garage:s:freezer"]["w"] == 60.0 and by["b:garage:s:freezer"]["parent"] == "garage" and by["s:tv"]["parent"] == ""
+    assert f["measured_w"] == 90.0 and f["other_w"] == 910.0, "the house's sockets only: not those on a battery's backup port"
+    assert not branches(socks[:4], {"fridge": {"w": 3000.0}}, 500.0)["over"], "a big load on a backup port is no 'too much'"
+    assert branch_key(sock("tv", group="Lounge")) == "s:tv" and branch_key(sock("tv", parent="g", group="Lounge")) == "b:g:s:tv"
 
 
 def test_unallocated_is_the_whole_house_when_no_socket_measures_the_house():

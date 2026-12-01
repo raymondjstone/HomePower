@@ -99,6 +99,18 @@ class CoordSocketsMixin:
             kwh, _ = self.meter.add(socket_energy_key(sid), wall, w)
             self.socket_log.add(day, slot, sid, kwh, price)
 
+    def _backup_port_w(self, actuals: dict[str, Any]) -> float:
+        """What the sockets on the batteries' backup ports draw now (each battery read this cycle): a battery's power includes
+        it, so it is taken off the house's figure worked out from the flows. An old reading, or one feeding a battery, adds
+        nothing."""
+        total = 0.0
+        for s in list(getattr(self, "sockets", [])):
+            a = actuals.get(s.get("parent") or "")
+            r = self.socket_readings.get(s["socket_id"]) or {}
+            if a is not None and a.online and not s.get("feeds_battery") and r.get("w") is not None and not r.get("stale"):
+                total += float(r["w"])
+        return total
+
     def _house_today_kwh(self, day: str) -> float | None:
         d = self.usage.days.get(day) or {}
         return sum(d["load"]) if "load" in d else None
@@ -122,7 +134,7 @@ class CoordSocketsMixin:
             sid = s["socket_id"]
             try:
                 out[sid] = {**(self.socket_readings.get(sid) or {"w": None, "online": False, "pending": True}),
-                            **self.socket_log.view(sid, day, None if s.get("feeds_battery") else house),
+                            **self.socket_log.view(sid, day, None if s.get("feeds_battery") or s.get("parent") else house),   # not the house's
                             "lifetime_kwh": round(self.meter.get(socket_energy_key(sid) + "_in"), 3)}
             except Exception:  # noqa: BLE001 - part of the live view
                 _LOGGER.debug("socket view failed", exc_info=True)

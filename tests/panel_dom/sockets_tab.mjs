@@ -48,7 +48,8 @@ el.live = { ...el.live, currency: "£", house_w: 3200, sockets: {
   toaster: { w: null, online: false, stale: false, error: "the sensor has no reading (unavailable)", today_kwh: 0, slots: Array(48).fill(0), days: [] },
   tv: { w: 120, online: true, stale: true, age_s: 1800, today_kwh: 0.3, slots: Array(48).fill(0), days: [] },
   ebike: { w: 300, online: true, today_kwh: 1, slots: Array(48).fill(0), days: [] } },
-  socket_flow: { branches: [{ key: "g:kitchen", name: "Kitchen", w: 1500, ids: ["kettle", "toaster"] }, { key: "s:tv", name: "TV <b>", w: null, ids: ["tv"] }],
+  socket_flow: { branches: [{ key: "s:kettle", name: "Kettle", w: 1500, ids: ["kettle"] }, { key: "s:toaster", name: "Toaster", w: null, ids: ["toaster"] },
+    { key: "s:tv", name: "TV <b>", w: null, ids: ["tv"] }],
     measured_w: 1500, other_w: 1700, over: false } };
 el.tab = "sockets"; el._render();
 const t = text();
@@ -58,17 +59,28 @@ check(/No update for 30 min/.test(t), "an old reading says how old, and that it 
 check(/Feeds a battery/.test(t) && /Reversed/.test(t) && /Kitchen/.test(t), "group, Reversed and Feeds a battery shown");
 check(/Unallocated/.test(t) && /1\.70 kW/.test(t), "the sockets' total and the unallocated rest");
 check(!el.shadowRoot.innerHTML.includes("TV <b>") && el.shadowRoot.innerHTML.includes("TV &lt;b&gt;"), "names are escaped");
+// a live update redraws the Sockets tab (its figures follow the readings, as the Overview's do)
+el.live = { ...el.live, sockets: { ...el.live.sockets, kettle: { ...el.live.sockets.kettle, w: 1234 } } };
+el._lastRender = 0; el._tick(true);
+check(/1\.23 kW/.test(text()), "a live update shows the new figure on the Sockets tab");
 check(el.shadowRoot.querySelectorAll('svg[aria-label="Today by half hour"]').length === 1, "a bar chart for a socket that has used energy");
 
-// the Flow chart: Kitchen (two sockets), TV, Other; the e-bike's charger is not a branch
+// the Flow chart: each socket by its name (its location under it), then Unallocated; the e-bike's charger is not a branch
 el.tab = "flow"; el._lastHtml = null; el._render(); el._flowPatch();
 const nodes = [...el.shadowRoot.querySelectorAll('[id^="fn-sock-"]')].map((n) => n.querySelector(".fs").textContent);
-check(JSON.stringify(nodes) === JSON.stringify(["Kitchen", "TV <b>", "Unallocated"]), `branches out of the house: ${JSON.stringify(nodes)}`);
-const kit = el.shadowRoot.querySelector('[id^="fn-sock-g_3a_kitchen"]');
-check(kit && kit.querySelector(".fv").textContent === "1.50 kW", "a group's figure is its sockets' sum");
+check(JSON.stringify(nodes) === JSON.stringify(["Kettle", "Toaster", "TV <b>", "Unallocated"]), `branches out of the house, by name: ${JSON.stringify(nodes)}`);
+const kit = el.shadowRoot.querySelector('[id^="fn-sock-s_3a_kettle"]');
+check(kit && kit.querySelector(".fv").textContent === "1.50 kW" && kit.querySelector(".fp").textContent === "Kitchen" && /Kettle \(Kitchen\)/.test(kit.title),
+  "a socket's own figure, its location under its name");
+check(!el.shadowRoot.querySelector('[id^="fn-sock-s_3a_tv"] .fp'), "no location: nothing under the name");
+// sockets in the same location sit side by side, wherever they were added
+el.data = { ...el.data, sockets: [socks[0], socks[2], { ...socks[1], group: "kitchen" }, socks[3]] }; el._lastHtml = null; el._render();
+check(JSON.stringify([...el.shadowRoot.querySelectorAll('[id^="fn-sock-"]')].map((n) => n.querySelector(".fs").textContent)) === JSON.stringify(["Kettle", "Toaster", "TV <b>", "Unallocated"]),
+  "the same location (any case) side by side");
+el.data = { ...el.data, sockets: socks }; el._lastHtml = null; el._render(); el._flowPatch();
 check(el.shadowRoot.querySelector('[id^="fn-sock-s_3a_tv"]').classList.contains("off"), "a branch with no reading now is shown as off");
 check(el.shadowRoot.querySelector("#fn-sock-other .fv").textContent === "1.70 kW", "Unallocated: the house's use the sockets do not measure");
-check(!!el.shadowRoot.querySelector('.fdots[data-k="sock:g:kitchen"].on'), "dots move out of the house to the kitchen");
+check(!!el.shadowRoot.querySelector('.fdots[data-k="sock:s:kettle"].on'), "dots move out of the house to the kettle");
 check(/Sockets\s*1\.50 kW/.test(el.shadowRoot.getElementById("fsum").textContent), "the summary gives the sockets' total");
 el.live = { ...el.live, socket_flow: { ...el.live.socket_flow, over: true } }; el._flowPatch();
 check(/add up to more than the house is using/.test(el.shadowRoot.getElementById("fsum").textContent), "sockets adding up to more than the house: a note");
@@ -94,18 +106,24 @@ const onBat = [
   { socket_id: "chest", name: "Chest", entity: "sensor.chest", invert: false, group: "cold", icon: "", feeds_battery: false, parent: bid },
   { socket_id: "lamp", name: "Lamp", entity: "sensor.lamp", invert: false, group: "", icon: "", feeds_battery: false, parent: "gone" }];
 el.data = { ...el.data, sockets: onBat };
-el.live = { ...el.live, socket_flow: { branches: [{ key: `b:${bid}:s:fridge`, w: 110, parent: bid }, { key: `b:${bid}:g:cold`, w: 70, parent: bid }, { key: "s:lamp", w: 15, parent: "" }],
+el.live = { ...el.live, socket_flow: { branches: [{ key: `b:${bid}:s:fridge`, w: 110, parent: bid }, { key: `b:${bid}:s:freezer`, w: 40, parent: bid }, { key: `b:${bid}:s:chest`, w: 30, parent: bid }, { key: "s:lamp", w: 15, parent: "" }],
   measured_w: 195, other_w: 3010, over: false } };
 el.tab = "flow"; el._lastHtml = null; el._render(); el._flowPatch();
 const top = (n) => parseFloat(/top:\s*([\d.]+)%/.exec(n.getAttribute("style"))[1]);
 const batNode = el.shadowRoot.querySelector('[id^="fn-bat-"]');
 const kidNodes = [...el.shadowRoot.querySelectorAll('[id^="fn-sock-b_"]')];
-check(JSON.stringify(kidNodes.map((n) => n.querySelector(".fs").textContent)) === JSON.stringify(["Fridge", "Cold"]), `on the battery's sockets: ${JSON.stringify(kidNodes.map((n) => n.querySelector(".fs").textContent))}`);
+check(JSON.stringify(kidNodes.map((n) => n.querySelector(".fs").textContent)) === JSON.stringify(["Fridge", "Freezer", "Chest"]), `on the battery's sockets: ${JSON.stringify(kidNodes.map((n) => n.querySelector(".fs").textContent))}`);
 check(kidNodes.every((n) => top(n) > top(batNode)), "drawn below the battery");
-check(kidNodes[1].querySelector(".fv").textContent === "70 W" && kidNodes[0].querySelector(".fv").textContent === "110 W", "their figures");
+check(kidNodes[1].querySelector(".fv").textContent === "40 W" && kidNodes[0].querySelector(".fv").textContent === "110 W" && kidNodes[1].querySelector(".fp").textContent === "Cold", "their figures and locations");
 // the line starts at the battery (below the house) and runs down to the socket, so + moves the dots from the battery
 const fd = el.shadowRoot.querySelector(`.fdots[data-k="sock:b:${bid}:s:fridge"]`), ys = (fd.getAttribute("d").match(/-?[\d.]+/g) || []).map(Number);
 check(fd.classList.contains("on") && ys[1] < ys[ys.length - 1] && el._flowSpeed[`sock:b:${bid}:s:fridge`] > 0, "dots move from the battery down to the fridge");
+// the battery's line into the house: its power less what its backup port gives the sockets on it (not counted twice)
+el.live = { ...el.live, devices: { ...el.live.devices, [bid]: { ...(el.live.devices || {})[bid], online: true, waiting: false, power_w: -1000 } } };
+el._flowPatch();
+const batLbl = el.shadowRoot.querySelector(`.flbl[data-k="bat:${bid}"]`);
+check(batLbl && batLbl.textContent === "820 W", `battery into the house: 1000 W less 180 W on its backup port (${batLbl && batLbl.textContent})`);
+check(/Batteries\s*820 W/.test(el.shadowRoot.getElementById("fsum").textContent), "and in the power-in summary");
 const topNames = [...el.shadowRoot.querySelectorAll('[id^="fn-sock-"]')].filter((n) => !n.id.startsWith("fn-sock-b_")).map((n) => n.querySelector(".fs").textContent);
 check(JSON.stringify(topNames) === JSON.stringify(["Lamp", "Unallocated"]), `a removed battery's socket hangs off the house: ${JSON.stringify(topNames)}`);
 check(el.shadowRoot.querySelector("#fn-sock-other .fv").textContent === "3.01 kW", "Unallocated: the house less every socket");

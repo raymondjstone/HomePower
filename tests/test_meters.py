@@ -343,25 +343,41 @@ def test_an_x1_meter_is_read_over_the_x1s_own_connection():
             drv = AnkerModbusDriver(battery_cfg(dev.port, house_meter=True))
             m = meter_from_dict(x1m())
             src = X1MeterSource(m, lambda did: drv if did == "x1" else None)
-            r = await src.read()
+
+            async def cycle():                                                   # the X1's own read, then the meter's
+                await drv.read()
+                return await src.read()
+            r = await src.read()                                                 # asks the X1 to read its meter's registers too
+            assert not r.online and "waiting" in r.error and drv.meter_wanted
+            r = await cycle()
             assert (r.online, r.grid_w) == (True, 1250.0) and r.info["phases"] == "single phase", r
             dev.inp[10631] = 1                                                   # the X1 says its meter is offline
-            r = await src.read()
+            r = await cycle()
             assert not r.online and "meter is offline" in r.error
             dev.inp[10631] = 3
-            assert "at fault" in (await src.read()).error
+            assert "at fault" in (await cycle()).error
             dev.inp[10631] = 2                                                   # not in Anker's list: not a reading either
-            r2 = await src.read()
+            r2 = await cycle()
             assert not r2.online and "in state 2" in r2.error
             dev.inp[10631] = 0                                                   # normal again: read again
-            assert (await src.read()).online
+            assert (await cycle()).online
+            assert (await src.read(force=True)).online, "the Test button reads now"
             assert "not in HomePower" in (await X1MeterSource(m, lambda did: None).read()).error
+            drv.meter_at -= 120                                                  # the X1's reads failing for two minutes
+            assert "has not been read for" in (await src.read()).error
+            del dev.inp[10650]                                                   # the X1 refuses the meter's block
+            act = await drv.read()
+            assert act.online and act.soc is not None, "the meter's registers failing never takes the battery offline"
+            assert "did not give the meter's readings" in (await src.read()).error
+            # the meter read while the X1's read is under way waits for it: this cycle's registers, not the last cycle's
+            dev.inp[10650] = 0
+            dev.inp[10644], dev.inp[10645] = 0, 777
+            both = await asyncio.gather(drv.read(), src.read())
+            assert both[1].online and both[1].grid_w == 777.0, both[1]
             await drv.close()
-        r = await src.read()                                                     # the X1 gone from the network
+        r = await cycle()                                                        # the X1 gone from the network
         assert not r.online and "did not answer" in r.error
-        again = await src.read()                                                 # not asked again at once: no timeouts every cycle
-        assert not again.online and "trying again in" in again.error
-        assert "trying again" not in (await src.read(force=True)).error          # the Test button asks now
+        assert "did not answer" in (await src.read(force=True)).error
         await src.close()
     asyncio.run(go())
 

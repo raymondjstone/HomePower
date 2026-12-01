@@ -218,7 +218,9 @@ class InputsMixin:
                     return a.load_w
         if grid is not None:
             bat = sum(a.power_w or 0.0 for a in actuals.values() if a.online)   # + charging
-            return max(0.0, grid - bat + pv_w)
+            # a battery's power includes what its backup port supplies: the sockets on it are not the house's use
+            port = self._backup_port_w(actuals) if hasattr(self, "_backup_port_w") else 0.0
+            return max(0.0, grid - bat + pv_w - port)
         reported = [a.load_w for a in actuals.values() if a.online and a.load_w is not None and a.load_w >= 0]
         return max(reported) if reported else None
 

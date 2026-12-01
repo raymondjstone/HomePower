@@ -491,17 +491,20 @@ sensors not used for anything else, smart plugs first, but never adds one by its
   Tick **Reverse** for one that reads negative while drawing power; the form shows what the sensor reads as you pick it.
   A sensor already used for the grid reading, a smart meter or a battery cannot be a socket too, and a socket's sensor
   cannot then be picked for any of those (it would be counted twice).
-- **Group or room** (optional): sockets in the same group are added together on the Flow chart.
+- **Location** (optional): a room, say "Kitchen". The Flow chart shows each socket by its name with its location under
+  it, and sockets in the same location side by side.
 - **Feeds a battery**: for a plug that charges a battery HomePower already counts (a plug-in battery's charger). Its power
   is that battery's charging, so it is kept out of the house's use.
 - **Powered from**: the house (the usual), or a battery, for a circuit run from that battery's own backup (EPS) sockets rather
   than plugged in to the house. The Flow chart then draws it below that battery, the power going from the battery to it. It
-  still counts in the house's use: HomePower's house figure is what the grid, solar and the batteries give out, and a battery's
-  power includes what its backup sockets supply. If that battery is removed, the socket is drawn from the house again.
+  is not part of the house's use: it is left out of the sockets' total, Unallocated and its share of the house. The line
+  from that battery into the house carries the battery's power less what its backup port gives the sockets on it (that
+  power is drawn on their own lines, not counted into the house as well), and so does the house's figure when HomePower
+  works it out from the grid, battery and solar flows. If that battery is removed, the socket is drawn from the house again.
 
-Once there is a socket, the **Flow** chart shows a row of them above the house, each taking power from it (and those on a
+Once there is a socket, the **Flow** chart shows a row of them above the house, each by its name, taking power from it (and those on a
 battery's backup sockets below that battery), and **Unallocated**: the house's use the sockets do not measure, the house's
-figure less every socket's (never below 0). Unallocated is there whenever any socket is. A socket with no reading, or drawing power with no update for an hour, is shown but
+figure less every socket the house powers (never below 0). Unallocated is there whenever any socket is. A socket with no reading, or drawing power with no update for an hour, is shown but
 not counted (one at 0 W may send nothing for hours: that stands); if the sockets add up to more than the house is using, the chart says so (two may measure the same thing).
 
 The Sockets tab shows each one's power now, its energy, share of the house's use and cost today (at the price of each

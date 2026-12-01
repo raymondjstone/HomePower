@@ -133,8 +133,9 @@ async def main():
     assert abs((v["sockets"]["tv"]["w"] or 0) - 200) < 2, (v["sockets"]["tv"], coord._socket_reader._c)
     f = v["socket_flow"]
     by = {b["key"]: b for b in f["branches"]}
-    assert set(by) == {"g:kitchen", "s:tv"}, by                                   # the e-bike's charger is the battery's charging
-    assert by["g:kitchen"]["w"] == 2000 and by["g:kitchen"]["name"] == "Kitchen"
+    assert set(by) == {"s:kettle", "s:toaster", "s:tv"}, by                      # the e-bike's charger is the battery's charging
+    assert by["s:kettle"]["w"] == 1500 and by["s:kettle"]["name"] == "Kettle" and by["s:kettle"]["group"] == "Kitchen"
+    assert by["s:toaster"]["w"] == 500 and by["s:toaster"]["group"] == "kitchen"
     assert v["house_w"] is not None and f["other_w"] == max(0, round(v["house_w"] - f["measured_w"], 1)), (v["house_w"], f)
     print("flow     :", {k: b["w"] for k, b in by.items()}, "other", f["other_w"], "house", v["house_w"])
 
@@ -150,7 +151,7 @@ async def main():
         await coord.async_refresh()
         v = coord.view()
         assert v["sockets"]["kettle"]["stale"] and v["sockets"]["kettle"]["w"] == 1500
-        assert {b["key"]: b for b in v["socket_flow"]["branches"]}["g:kitchen"]["w"] is None      # every socket in it old
+        assert {b["key"]: b for b in v["socket_flow"]["branches"]}["s:kettle"]["w"] is None       # an old reading: no figure now
         hass.states.async_set("sensor.ebike_charger_power", "0", {"unit_of_measurement": "W"})     # at rest, not reported for long
         await coord.async_refresh()
         assert not coord.view()["sockets"]["ebike"]["stale"], "a socket at 0 W is not out of date however long it says nothing"
@@ -264,13 +265,20 @@ async def main():
     f = coord.view()["socket_flow"]
     by = {b["key"]: b for b in f["branches"]}
     assert by["b:sb:s:fridge"]["w"] == 120 and by["b:sb:s:fridge"]["parent"] == "sb", f
-    assert f["measured_w"] == round(sum(b["w"] or 0 for b in f["branches"]), 1), "counted in the house's use like any other socket"
+    assert f["measured_w"] == round(sum(b["w"] or 0 for b in f["branches"] if not b["parent"]), 1), "not the house's use: left out"
+    assert coord.view()["sockets"]["fridge"]["share"] is None, "no share of the house for a socket the house does not power"
+    # the house's figure worked out from the flows: a battery's power includes its backup port, which is not the house's use
+    acts = coord.shown_actuals()
+    with_port = coord._house_load(acts, 5000.0, coord._solar_total(acts) or 0.0)        # (worked out from a grid reading)
+    coord.socket_readings["fridge"] = {**coord.socket_readings["fridge"], "stale": True}
+    without = coord._house_load(acts, 5000.0, coord._solar_total(acts) or 0.0)
+    assert round(without - with_port) == 120, (with_port, without)
     assert '"on_battery": true' in json.dumps(coord.debug_bundle()), "the debug file says one is on a battery (not which)"
     saved = mgr.devices.pop("sb")
     assert next(s for s in mgr.build_sockets() if s["socket_id"] == "fridge")["parent"] == "", "battery gone: from the house"
     mgr.devices["sb"] = saved
     assert mgr.sockets["fridge"]["parent"] == "sb", "the setting is kept"
-    print("battery  : a socket on a battery's backup sockets hangs off it, and still counts in the house")
+    print("battery  : a socket on a battery's backup sockets hangs off it, and is not the house's use")
 
     # what goes wrong is said, never stops anything: a sensor not in Home Assistant, a damaged stored row, a reading, the
     # Flow branches or the tab's figures failing, the read failing as a whole, a sensor that cannot be removed
