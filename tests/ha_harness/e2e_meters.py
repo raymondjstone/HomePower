@@ -448,12 +448,20 @@ async def main():
     def broken(*a, **k):
         raise RuntimeError("registry not available")
     coord.set_meters(mgr.build_meters())
+    await coord._read_meters()                                        # (the house meter read again: its reading went with it above)
     S_mod.dr.async_get = broken
     er.async_get = broken
     try:
         await must("homepower/meter/save", meter={**mgr.meters["house"], "name": "Renamed while broken",
                                                   "channels": [{"key": "ct1", "role": "grid"}, {"key": "ct2", "role": "none"}]})
+        r_house = coord.meter_readings["house"]
+        assert r_house.online, r_house
+        r_house.info = {**r_house.info, "firmware": "9.9.9"}           # a new firmware to describe: the registry fails as it is
+        bat = coord.adapters[0]
+        bat_name = bat.config.name
+        bat.config.name = bat_name + " (renamed)"                      # a battery renamed: its device's name fails to follow
         coord.async_update_listeners()                                # rename, describe and drop all fail quietly
+        bat.config.name = bat_name
         coord.set_meters(list(coord.meters) + [({"meter_id": "weird", "name": "W", "kind": "nope", "channels": []}, None)])
         coord.async_update_listeners()                                # a meter the sensors cannot be made for: the rest carry on
     finally:

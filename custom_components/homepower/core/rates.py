@@ -6,6 +6,8 @@ from datetime import datetime, time, timedelta, timezone, tzinfo
 from statistics import median
 from typing import Any
 
+from .clock import local_at
+
 SLOT = timedelta(minutes=30)
 _START = ("start", "valid_from", "from", "start_time")
 _END = ("end", "valid_to", "to", "end_time")
@@ -99,8 +101,8 @@ class RateTable:
             for a, b in self.windows:
                 inside = (a <= t.time() < b) if a < b else (t.time() >= a or t.time() < b)
                 if inside:
-                    end = datetime.combine(t.date(), b, tzinfo=t.tzinfo)
-                    ends.append(end if end > t else end + timedelta(days=1))
+                    end = local_at(t.date(), b, t.tzinfo)
+                    ends.append(end if end > t else local_at(t.date() + timedelta(days=1), b, t.tzinfo))
             if not ends:
                 return t
             t = max(ends)

@@ -6,7 +6,7 @@ import logging
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import MATCH_ALL, PERCENTAGE, EntityCategory, UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower
+from homeassistant.const import MATCH_ALL, PERCENTAGE, EntityCategory, UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -14,7 +14,8 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
-from .core.models import Actual
+from .core.models import Actual, heating_w
+from .drivers.anker import EPS_MODELS, TOTALS_MODELS
 from .core.meters import KINDS as METER_KINDS, meter_energy_keys
 from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
 
@@ -31,7 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
          Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
          HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
-         ExtSolarPower(coord, entry)])
+         ExtSolarPower(coord, entry), HousePower(coord, entry)])
     known: set[str] = set()
     known_meters: dict[str, tuple[str, frozenset[str]]] = {}     # meter id -> (name, what it has sensors for)
     names: dict[str, str] = {}              # each battery's name when its sensors were made, to follow a rename
@@ -158,7 +159,17 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
                      BatteryTarget(coord, entry, c.device_id, c.name),
                      EnergyTotal(coord, entry, f"bat:{c.device_id}_in", "energy_charged", c.device_id),
                      EnergyTotal(coord, entry, f"bat:{c.device_id}_out", "energy_discharged", c.device_id),
-                     Efficiency(coord, entry, c.device_id, c.name), Cycles(coord, entry, c.device_id, c.name, c.caps.capacity_wh)]
+                     Efficiency(coord, entry, c.device_id, c.name), Cycles(coord, entry, c.device_id, c.name, c.caps.capacity_wh),
+                     StateOfHealth(coord, entry, c.device_id, c.name), MeasuredCapacity(coord, entry, c.device_id, c.name)]
+            if c.extra.get("driver") == "anker_modbus":      # Anker's published registers (as the Anker SOLIX Extras integration shows them)
+                ents += [BatteryTemperature(coord, entry, c.device_id, c.name), OperatingStatus(coord, entry, c.device_id, c.name),
+                         AvailablePower(coord, entry, c.device_id, c.name, "charge"), AvailablePower(coord, entry, c.device_id, c.name, "discharge")]
+                if not c.extra.get("house_meter"):           # a Solarbank: its battery heating
+                    ents.append(HeatingPower(coord, entry, c.device_id, c.name))
+                if c.kind in EPS_MODELS:                     # the E5000 Pro: its backup port
+                    ents.append(BackupPortPower(coord, entry, c.device_id, c.name))
+                if c.kind in TOTALS_MODELS:                  # the models Anker publishes them for: its own lifetime totals
+                    ents += [AnkerTotal(coord, entry, c.device_id, c.name, k) for k in ANKER_TOTALS]
             if c.extra.get("house_meter"):     # Anker X1: the inverter's own PV inputs
                 ents.append(PvTotal(coord, entry, c.device_id, c.name))
                 for i in range(8):
@@ -305,6 +316,147 @@ class BatterySoc(_LiveReading):
     def native_value(self) -> float | None:
         a = self._actual()
         return None if a is None or a.soc is None else round(a.soc, 1)
+
+
+class StateOfHealth(_LiveReading):
+    """The state of health the battery reports (X1, EcoFlow); unknown for a battery that does not report one."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "soh", "state_of_health")
+
+    @property
+    def native_value(self) -> float | None:
+        a = self._actual()
+        return None if a is None else a.soh
+
+
+class MeasuredCapacity(_BatteryBase):
+    """What the battery really holds, measured by HomePower from long charges and discharges (core/capacity.py); unknown
+    until it has seen a few. HomePower's own record, so it stays available while the battery is offline."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "measured_capacity", "measured_capacity")
+
+    @property
+    def native_value(self) -> float | None:
+        m = self.coordinator.capacity.measured(self._did)
+        return None if m is None else round(m / 1000, 2)
+
+
+class BatteryTemperature(_LiveReading):
+    """The battery temperature the battery reports (Anker 10156)."""
+
+    _attr_device_class = SensorDeviceClass.TEMPERATURE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfTemperature.CELSIUS
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "temperature", "battery_temperature")
+
+    @property
+    def native_value(self) -> float | None:
+        a = self._actual()
+        return None if a is None else a.temp_c
+
+
+class OperatingStatus(_LiveReading):
+    """The battery system's own status (Anker 10000): on-grid, off-grid, standby or fault."""
+
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = ["on_grid", "off_grid", "standby", "fault"]
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "status", "operating_status")
+
+    @property
+    def native_value(self) -> str | None:
+        a = self._actual()
+        return None if a is None else a.status
+
+
+class AvailablePower(_LiveReading):
+    """The charging or discharging power the battery says it can take now (Anker 10036 / 10038); it falls when it is cold."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str, way: str) -> None:
+        super().__init__(coord, entry, device_id, name, f"available_{way}", f"available_{way}_power")
+        self._way = way
+
+    @property
+    def native_value(self) -> float | None:
+        a = self._actual()
+        return None if a is None else (a.avail_charge_w if self._way == "charge" else a.avail_discharge_w)
+
+
+class BackupPortPower(_LiveReading):
+    """What a Solarbank's off-grid (backup) port gives now (Anker 10233-10234; the E5000 Pro has it)."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "backup_port", "backup_port_power")
+
+    @property
+    def native_value(self) -> float | None:
+        a = self._actual()
+        return None if a is None else a.eps_w
+
+
+class HeatingPower(_LiveReading):
+    """A Solarbank heating its battery (core/models.heating_w): what goes in that neither charges the battery nor leaves by its
+    backup port, while it takes power in on its AC side. 0 otherwise."""
+
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "heating", "heating_power")
+
+    @property
+    def native_value(self) -> float | None:
+        a = self._actual()
+        return None if a is None else heating_w(a)
+
+
+ANKER_TOTALS = ("charge", "discharge", "load", "grid_in", "grid_out")
+
+
+class AnkerTotal(_LiveReading):
+    """A Solarbank's own lifetime energy total (Anker 10022-10034): what it has charged and discharged, and what the house
+    used, bought and sent to the grid as it measures them."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY
+    _attr_state_class = SensorStateClass.TOTAL_INCREASING
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str, key: str) -> None:
+        super().__init__(coord, entry, device_id, name, f"own_total_{key}", f"own_total_{key}")
+        self._key = key
+
+    @property
+    def native_value(self) -> float | None:
+        a = self._actual()
+        return None if a is None or a.totals is None else a.totals.get(self._key)
 
 
 class BatteryDevicePower(_LiveReading):
@@ -674,6 +826,23 @@ class Cycles(_BatteryBase):
         own = (self.coordinator.__dict__.get("_own_last") or {}).get(self._did)
         out = float(own[0][1]) if own is not None else self.coordinator.meter.get(f"bat:{self._did}_out")
         return round(out / cap_kwh, 1)
+
+
+class HousePower(_Base):
+    """What the house is using now (W): the Flow tab's house figure, from the grid, the batteries and solar."""
+
+    _attr_translation_key = "house_power"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coord, entry)
+        self._attr_unique_id = f"{entry.entry_id}_house_power"
+
+    @property
+    def native_value(self) -> int | None:
+        return self.coordinator._house_now(self.coordinator.shown_actuals())
 
 
 class HomeBattery(_Base):

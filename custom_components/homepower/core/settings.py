@@ -21,16 +21,17 @@ DEFAULTS: dict[str, Any] = {
     "ecoflow_live": False, "dry_run": False, "erase_on_remove": False, "solar_room": True, "base_load_w": 0, "base_load_auto": False, "notify_full": False, "offpeak_extra": "", "save_for_peak": False, "hold_for_dearer": False,
     "weather_boost": False, "weather_entity": "", "temp_sensor_entity": "", "forecast_temp_entity": "", "weather_online": False,
     "compare_tariffs": "", "weekly_digest": False, "export_rates_entity": "", "export_discharge": False, "export_keep_pct": 0, "wear_cost": None, "event_entity": "", "event_charge_pct": 0, "forecast_reserve_kwh": 0, "forecast_reserve_pct": 50, "divert_cheap": False, "x1_grid_limits": False, "daily_summary_time": "", "divert_entity": "", "divert_export_w": 500, "divert_min_soc": 95, "notify_low_pct": 0, "notify_cheap_soon": False, "cheap_soon_below_pct": 60,
-    "offline_after_min": 5, "auto_discover": True,
+    "offline_after_min": 5, "auto_discover": True, "paid_import": False, "dispatch_entity": "",
+    "carbon_entity": "", "carbon_online": False, "carbon_weight": 0,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
-            "offline_after_min", "forecast_use_pct")
+            "offline_after_min", "forecast_use_pct", "carbon_weight")
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost")
-BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto")
+BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
-            "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity")
+            "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity")
 
 
 class SettingsError(ValueError):
@@ -147,7 +148,7 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("forecast_use_pct must be 0-200 %")
     if "base_load_w" in out and not 0 <= out["base_load_w"] <= 50000:
         raise SettingsError("base_load_w must be 0-50000 W")
-    for k in ("divert_min_soc", "notify_low_pct", "cheap_soon_below_pct", "event_charge_pct", "export_keep_pct"):
+    for k in ("divert_min_soc", "notify_low_pct", "cheap_soon_below_pct", "event_charge_pct", "export_keep_pct", "carbon_weight"):
         if out.get(k) is not None and out[k] > 100:
             raise SettingsError(f"{k} must be 0-100 %")
     if out.get("wear_cost") is not None and out["wear_cost"] < 0:
@@ -255,6 +256,9 @@ class AppSettings:
     event_entity: str = ""            # on while a demand-flexibility event runs (saving-session calendar / binary sensor)
     event_charge_pct: int = 0         # charge to this before the next event starts (0 = off; needs an entity that gives the times)
     offline_after_min: int = 5        # a battery whose reads keep failing is shown offline after this long (stale readings before)
+    dispatch_entity: str = ""         # Intelligent Octopus: the Octopus Energy integration's intelligent dispatching sensor
+    carbon_entity: str = ""           # a carbon intensity forecast (gCO2/kWh slots in its attributes)
+    carbon_online: bool = False       # ask National Grid ESO's free carbon intensity API (Great Britain, national forecast)
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -268,7 +272,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         charge_cap_w=c["total_charge_limit_w"] or None, discharge_cap_w=c["total_discharge_limit_w"] or None,
         import_limit_w=c["import_limit_w"] or None, export_limit_w=c["export_limit_w"] or None,
         zero_import_device=c["zero_import_device"] or None, peak_shaving=bool(c["peak_shaving"]),
-        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
+        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), paid_import=bool(c["paid_import"]), carbon_weight=int(c["carbon_weight"] or 0) / 100, forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
     )
     return AppSettings(
         engine=eng, cooldown_s=c["cooldown_s"], grid_entity=c["grid_import_entity"], grid_export_entity=c["grid_export_entity"], grid_invert=bool(c["grid_invert"]), grid_order=parse_grid_order(c["grid_order"] or ",".join(GRID_SOURCES)),
@@ -282,5 +286,6 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         notify_cheap_soon=bool(c["notify_cheap_soon"]), cheap_soon_below_pct=_int_or(c["cheap_soon_below_pct"], 60),
         export_rates_entity=c["export_rates_entity"] or "", export_keep_pct=int(c["export_keep_pct"] or 0),
         wear_cost=c["wear_cost"], event_entity=c["event_entity"] or "", event_charge_pct=int(c["event_charge_pct"] or 0),
-        offline_after_min=max(1, _int_or(c["offline_after_min"], 5)),
+        offline_after_min=max(1, _int_or(c["offline_after_min"], 5)), dispatch_entity=c["dispatch_entity"] or "",
+        carbon_entity=c["carbon_entity"] or "", carbon_online=bool(c["carbon_online"]),
     )

@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
-from .core.models import battery_pv_used
+from .core.models import Actual, battery_pv_used
 from .core.preview import find_conflicts, preview as build_preview
 from .core.report import ecoflow_report, hw_report_due
 from .core.sanity import explain_idle, offline_hint
@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from .adapters.base import DeviceAdapter
     from .coord_base import Snapshot
     from .core.alerts import AlertTracker
+    from .core.capacity import CapacityLog
     from .core.energy import EnergyMeter
     from .core.energy import Ledger
     from .core.insights import DailyStats
@@ -64,6 +65,9 @@ class ReportsMixin:
         _cycling: Any
         _event_windows: Any
         _export_better: Any
+        _dispatch_found: Any
+        _dispatching: Any
+        _carbon_view: Any
         _export_view: Any
         _forecast_by_day: Any
         _has_solar: Any
@@ -116,6 +120,7 @@ class ReportsMixin:
         startup_note: Any
         traces: CommandTrace
         trend: HealthTrend
+        capacity: CapacityLog
         usage: UsageHistory
         weather: Any
 
@@ -557,14 +562,18 @@ class ReportsMixin:
             "price_now": self._price_now(rates, now),
             "meter_entity": self.grid_source, "rates_entity": self._rates_entity(),
             "hw_report_ask": self._hw_report_ask(now), "grid_mirror": sorted(getattr(self, "grid_mirror", ())),
-            "combined": self._combined(actuals), "solar_forecast": self.solar_view(now), "ecoflow_live": self.manager.live_status(), "setup": self.setup_check(), "solar_room": self.solar_room, "export_better": self._export_better(rates, now),
+            "combined": self._combined(actuals), "solar_forecast": self.solar_view(now), "ecoflow_live": self.manager.live_status(), "setup": self.setup_check(), "solar_room": self.solar_room, "export_better": self._export_better(rates, now), "paid_now": bool(getattr(self, "_paid_now", False)), "dispatch_found": self._dispatch_found(), "dispatching": self._dispatching(), "carbon": self._carbon_view(now),
             "export": self._export_view(rates, now), "grid_event": self.grid_event,
             "divert": {"entity": self.settings.divert_entity, "on": self.diverter.on} if self.settings.divert_entity else None,
             "daily": {"self_consumption": self.daily.self_consumption(day_key), "cheap_share": self.daily.cheap_share(day_key)},
             "plan_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "warning": self.health.degraded(a.config.device_id),
-                                             "cycling": self._cycling(a.config.device_id, rates, now)} for a in self.adapters},
+                                             "cycling": self._cycling(a.config.device_id, rates, now),
+                                             "capacity_wh": self.capacity.measured(a.config.device_id),
+                                             "capacity_runs": len(self.capacity.est.get(a.config.device_id, [])),
+                                             "set_wh": a.config.caps.capacity_wh,
+                                             "soh": (self.shown_actual(a.config.device_id) or Actual(online=False)).soh} for a in self.adapters},
             "grid_events": self.grid_events.view(), "grid_compare": self.grid_compare(),
             "own_check": {a.config.device_id: {"days": self.own_counters.rows(a.config.device_id),
                                                 "round_trip": self.own_counters.round_trip(a.config.device_id)}

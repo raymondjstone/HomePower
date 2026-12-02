@@ -1,8 +1,20 @@
 {
   "entity": {
     "sensor": {
+      "available_charge_power": {
+        "default": "mdi:battery-arrow-up"
+      },
+      "available_discharge_power": {
+        "default": "mdi:battery-arrow-down"
+      },
+      "backup_port_power": {
+        "default": "mdi:power-socket"
+      },
       "battery_savings": {
         "default": "mdi:piggy-bank-outline"
+      },
+      "battery_temperature": {
+        "default": "mdi:thermometer"
       },
       "cheap_share": {
         "default": "mdi:percent"
@@ -19,14 +31,41 @@
       "external_solar_power": {
         "default": "mdi:solar-power-variant"
       },
+      "heating_power": {
+        "default": "mdi:heat-wave"
+      },
       "house_energy": {
         "default": "mdi:home-lightning-bolt"
+      },
+      "house_power": {
+        "default": "mdi:home-lightning-bolt"
+      },
+      "measured_capacity": {
+        "default": "mdi:battery-check"
       },
       "meter_grid_power": {
         "default": "mdi:transmission-tower"
       },
       "meter_solar_power": {
         "default": "mdi:solar-power-variant"
+      },
+      "operating_status": {
+        "default": "mdi:state-machine"
+      },
+      "own_total_charge": {
+        "default": "mdi:battery-plus-variant"
+      },
+      "own_total_discharge": {
+        "default": "mdi:battery-minus-variant"
+      },
+      "own_total_grid_in": {
+        "default": "mdi:transmission-tower-import"
+      },
+      "own_total_grid_out": {
+        "default": "mdi:transmission-tower-export"
+      },
+      "own_total_load": {
+        "default": "mdi:home-lightning-bolt"
       },
       "price_now": {
         "default": "mdi:cash-clock"
@@ -40,14 +79,17 @@
       "self_consumption": {
         "default": "mdi:percent"
       },
+      "socket_energy": {
+        "default": "mdi:power-socket-uk"
+      },
       "solar_power": {
         "default": "mdi:solar-power"
       },
+      "state_of_health": {
+        "default": "mdi:battery-heart-variant"
+      },
       "target": {
         "default": "mdi:home-battery"
-      },
-      "socket_energy": {
-        "default": "mdi:power-socket-uk"
       }
     },
     "switch": {

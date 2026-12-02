@@ -88,12 +88,12 @@ class AccountingMixin:
             return
         # While paused HomePower switches nothing on, and lets go of the load if it is running.
         soc = None if self.paused else self._combined(self.shown_actuals())["soc"]   # a short read failure does not flip the load
-        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=bool(s.divert_cheap and self._cheap_now and not self.paused))
+        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=bool((s.divert_cheap and self._cheap_now or self._paid_now) and not self.paused))
         if act:
             await self._switch(s.divert_entity, act == "on")
             self.manager.divert_on = s.divert_entity if act == "on" else ""
             self.hass.async_create_task(self.manager.save_runtime())
-            self._log("divert", f"{s.divert_entity} switched {act} ({('cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
+            self._log("divert", f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
 
     async def _switch(self, entity_id: str, on: bool) -> None:
         try:
@@ -148,6 +148,7 @@ class AccountingMixin:
         pv_used_in, _ = self.meter.add("pv_used", wall, self._solar_used_total(actuals))     # (what the inverters passed on: no clipped solar)
         price = self._price_now(rates, now)
         self._cheap_now = self._is_cheap(rates, now, price)
+        self._paid_now = bool(self.settings.engine.paid_import and price is not None and price < 0)   # paid to import
         self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price),
                        pv_used_kwh=pv_used_in)
         load_w = self._house_load(actuals, grid, pv or 0.0)

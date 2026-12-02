@@ -130,6 +130,23 @@ async def main():
     await autodiscover.learn_serials(mgr)
     assert mgr.devices["a"]["connection"]["serial"] == "OWNSERIAL"
     assert "serial" not in mgr.devices["blank"]["connection"], "offline: tried again at the next scan"
+    # a driver that cannot read a serial at all, and one whose read fails with an error (a reset connection, a timeout):
+    # skipped without a crash, and the battery learns it once its driver can read it again
+    ad = next(x for x in mgr.coordinator.adapters if x.config.device_id == "a")
+    real_driver = ad.driver
+    mgr.devices["a"]["connection"].pop("serial", None)
+    ad.driver = SimpleNamespace()                  # no read_serial
+    await autodiscover.learn_serials(mgr)
+    assert "serial" not in mgr.devices["a"]["connection"], "a driver with no way to read it: nothing learnt"
+
+    async def reset() -> str:
+        raise ConnectionResetError("the battery closed the connection")
+    ad.driver = SimpleNamespace(read_serial=reset)
+    await autodiscover.learn_serials(mgr)
+    assert "serial" not in mgr.devices["a"]["connection"], "a failed read: tried again at the next scan"
+    ad.driver = real_driver
+    await autodiscover.learn_serials(mgr)
+    assert mgr.devices["a"]["connection"]["serial"] == "OWNSERIAL"
     print("learn    : offline and refused batteries are left for the next scan")
 
     # ---- the background scan: off does nothing; a moved battery that will not save is logged; a failed scan is contained

@@ -272,6 +272,12 @@ before the deadline, re-planning every cycle as prices and the charge level chan
 - **Export price:** when you are paid more to export than it costs to buy the energy back at your cheapest rate, solar
   goals leave the surplus to export.
 
+- **Lowest carbon** (Settings > Lowest carbon, optional): choose the half-hours goals charge in by price and the grid's
+  carbon intensity together. 0% is cheapest only (the default), 100% greenest only, anything between a blend. The carbon
+  forecast comes from a sensor that lists `{from, to, intensity}` slots (a carbon intensity integration), or, if you switch
+  it on, from National Grid ESO's free carbon intensity API for Great Britain: the national forecast, with no account or key,
+  and nothing about your home is sent.
+
 The Plan tab shows the goals, a **price chart for the next 24 hours** with the half-hours HomePower will charge in, and a
 timeline of what each battery will do.
 
@@ -293,6 +299,17 @@ Rates in pence/cents or pounds/euros are detected automatically from the whole p
 **Save the battery for peak hours** (optional) holds the batteries during cheap-rate periods so their charge is kept for
 the expensive hours. It never holds while solar is producing.
 
+**Intelligent Octopus extra cheap slots** (optional): pick the Octopus Energy integration's *intelligent dispatching* sensor
+(Settings > Tariff; HomePower names it there when it finds one). The extra cheap slots it lists outside your fixed cheap
+window are priced at the cheap rate, so goals and the day plan can use them and everything that asks "is it cheap now?"
+counts them. While a dispatch runs, the batteries are held (the zero-import battery too), so they are not emptied into the
+car while the house is on the cheap rate anyway.
+
+**Below-zero prices** (optional, off by default; Agile "plunge" slots): while you are paid to import, every battery that can
+charge fills up whatever the goals say, and the Solar surplus switch is turned on. While exporting would cost money (an export
+price below zero), batteries nobody has told what to do soak up the spare solar instead of letting it go out; they never
+charge from the grid for it. Schedules, manual overrides, backup mode and grid events still come first.
+
 **Battery wear** (optional, *Battery wear per kWh*): what cycling one kWh through the battery costs in wear, in the same
 unit as the prices. A rough figure is the battery's price divided by (its capacity in kWh × its rated cycles): 4000 / (10 ×
 6000) = 0.067, about 6.7p. Paid export and the *is storing worth it* figure in Insights must beat it, and spare solar is
@@ -308,7 +325,10 @@ energy back later**, and in the **best-paid half-hours** for what is stored:
   at full power in the best-paid ones. Uses are taken best-paid first while the energy lasts, so on Agile Outgoing the
   battery is not sold at 15p in the afternoon when the 18:00 peak pays 30p. Exporting in a half-hour also runs the house
   there first, as a battery always does. The house's usual use is learned (400 W is assumed until it is). The plan is
-  worked out again every cycle as prices, charge and use change, and the Plan tab's price chart shows it.
+  worked out again every cycle as prices, charge and use change, and the Plan tab's price chart shows it. It looks 24 hours
+  ahead, and up to 48 when tomorrow's prices are known (Agile publishes them at about 16:00), but never past the deadline of
+  a goal that charges from the grid, and not past 24 hours while a charge schedule exists: those refill the batteries at
+  their own time, so the plan must not value the energy against a cheaper price after them.
 
 - The export price comes from an **export price sensor** (Octopus Agile Outgoing, Flux, Nord Pool...: price slots in its
   attributes, or a plain sensor whose state is the price now), or the fixed export price under Tariff.
@@ -709,7 +729,9 @@ notifications. Both optionally go to a `notify.*` service as well.
 
 - **Alerts:** a battery is offline (a minute after it is shown Offline: see
   *Readings stale* under [Modes, scenes and overrides](#modes-scenes-and-overrides)), a command failed, a battery is not following commands, manufacturer protection is
-  active, a battery's round-trip efficiency has dropped well below its usual, HomePower missing a battery's readings (it
+  active, a battery's round-trip efficiency has dropped well below its usual, a battery holds clearly less than it
+  should (its usable capacity, measured from long charges and discharges, is below 80% of the capacity set for it, or it
+  reports a state of health below 70%: both are also sensors, and on the Insights tab's Battery health card), HomePower missing a battery's readings (it
   counted clearly less than the battery's own lifetime totals two days running), a battery alarm, a solar string that has
   stopped or weakened, a [smart meter](#smart-meters) with no reading or that reads the wrong way round, two whole-house grid readings that disagree (see
   [Grid reading](#grid-reading)), or the cheap-rate hours no longer match the price
@@ -829,7 +851,7 @@ sensors there.
 
 **Sensors:**
 
-- Whole system: battery power, stored energy, grid power, electricity price now, savings today, savings this month, home
+- Whole system: battery power, stored energy, grid power, house power (what the house uses now), electricity price now, savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today (the share of the solar the
   inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy
@@ -857,6 +879,13 @@ sensors there.
   is true; once it is shown Offline its charge, power, solar and PV sensors
   become unavailable (its energy totals and cycles stay).
 - Anker X1: total PV input power, and each PV string's voltage, current and power (strings 5-8 are off until you enable them).
+- Every battery: its state of health where it reports one (X1, Solarbank, EcoFlow) and the usable capacity HomePower measures.
+- Anker batteries, from Anker's published registers (the readings the Anker SOLIX Extras integration adds): battery
+  temperature, operating status (on grid, off grid, standby, fault), and the charging and discharging power it can take
+  now (lower when it is cold). Solarbanks also: on the E5000 Pro what the off-grid (backup) port gives now, battery
+  heating power (while it takes power in: what goes in, its own solar included, beyond what charges the battery or leaves
+  by its backup port), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
+  lifetime totals: charged, discharged, house use, grid import and export.
 
 **Switches:** Pause control, Backup mode, Away mode.
 
@@ -881,6 +910,15 @@ takes one ID or a list. A mistyped ID is refused with a message rather than igno
 **Diagnostics download** on the integration page, with keys, addresses and serial numbers removed.
 
 ### Automation examples
+
+**Blueprints** (import one, then make automations from it in *Settings > Automations*):
+
+- *Battery low as a dear period starts*: a notification when the price rises above a level you choose while the home
+  battery is low. [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fraymondjstone%2FHomePower%2Fblob%2Fmaster%2Fblueprints%2Fautomation%2Fhomepower%2Flow_before_dear.yaml)
+- *Paid to import*: a notification when the price goes below zero, and switch loads on until it is back above.
+  [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fraymondjstone%2FHomePower%2Fblob%2Fmaster%2Fblueprints%2Fautomation%2Fhomepower%2Fpaid_to_import.yaml)
+- *Pause control while something is on*: pause HomePower while a helper or sensor is on, resume when it is off.
+  [![Import](https://my.home-assistant.io/badges/blueprint_import.svg)](https://my.home-assistant.io/redirect/blueprint_import/?blueprint_url=https%3A%2F%2Fgithub.com%2Fraymondjstone%2FHomePower%2Fblob%2Fmaster%2Fblueprints%2Fautomation%2Fhomepower%2Fpause_while_on.yaml)
 
 Change the entity names to yours (*Developer tools > States*, search for `homepower`).
 
@@ -1111,6 +1149,14 @@ HomePower) before deleting; that also deletes its daily backup copies in `homepo
   next starts and hands it back (X1 also has its own watchdog).
 - Goals plan with the prices known at the time; they re-plan every cycle as prices and charge level change.
 - Solar-only charging is only as good as the grid reading: a slow or late reading makes it track the surplus poorly.
+
+## Languages
+
+The panel and the card show their text in the language set in your Home Assistant profile when HomePower ships a
+translation for it, and in English otherwise (or for any text a translation does not have yet). Only English ships so
+far: translations are welcome, see [the translators' guide](custom_components/homepower/frontend/i18n/README.md). The
+setup and Configure forms, entity names and Repairs follow Home Assistant's own translation files. The messages HomePower
+itself writes (each battery's reason, plan notes, alert texts) are still in English.
 
 ## License
 

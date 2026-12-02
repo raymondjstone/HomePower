@@ -5,6 +5,20 @@ const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": 
 const fmtW = (w) => (w == null ? "–" : Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`);
 const hours = (h) => (h == null ? "–" : h < 1 ? `${Math.round(h * 60)} min` : h >= 48 ? `${Math.round(h / 24)} days` : `${h.toFixed(1)} h`);
 
+// Its texts come from the panel's translation files (i18n/en.js, and i18n/<language>.js for Home Assistant's language), loaded
+// with this file's own ?v= tag. A text a translation lacks is shown in English.
+const V = new URL(import.meta.url).search;
+let EN = null, LOCAL = {}, LANGS = [], LANG = null;
+const _t = (key, vars) => {
+  let s = LOCAL[key] ?? (EN || {})[key];
+  if (s == null) return key;
+  if (vars) s = s.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
+  return s;
+};
+const TEXTS = import(`./i18n/en.js${V}`).then((m) => { EN = m.default; LANGS = m.LANGS || []; }, () => { EN = {}; });
+// Text shown before the translations can have loaded: English.
+const pre = (s) => s;
+
 class HomePowerCard extends HTMLElement {
   setConfig(config) {
     this._config = { show_batteries: true, ...config };
@@ -14,6 +28,22 @@ class HomePowerCard extends HTMLElement {
 
   set hass(hass) {
     this._hass = hass;
+    this._useLang(hass);
+    this._render();
+  }
+
+  // Home Assistant's language: its translation, when HomePower ships one ("de-CH" falls back to "de"), laid over English.
+  async _useLang(hass) {
+    const lang = String((hass && ((hass.locale && hass.locale.language) || hass.language)) || "en");
+    if (lang === LANG) return;
+    LANG = lang;
+    await TEXTS;
+    const code = LANGS.find((x) => x.toLowerCase() === lang.toLowerCase()) || LANGS.find((x) => x.toLowerCase() === lang.split("-")[0].toLowerCase());
+    let local = {};
+    try { if (code) local = (await import(`./i18n/${code}.js${V}`)).default; } catch (e) { local = {}; }
+    if (LANG !== lang) return;
+    LOCAL = local;
+    this._drawn = null;
     this._render();
   }
 
@@ -39,7 +69,7 @@ class HomePowerCard extends HTMLElement {
   _ring(soc) {
     const r = 42, c = 2 * Math.PI * r, v = soc == null ? 0 : Math.max(0, Math.min(100, soc));
     const color = soc == null ? "var(--disabled-text-color)" : soc < 20 ? "#dc2626" : soc < 40 ? "#d97706" : "#16a34a";
-    return `<svg width="104" height="104" viewBox="0 0 100 100" role="img" aria-label="Charge ${soc == null ? "unknown" : Math.round(soc) + " percent"}">
+    return `<svg width="104" height="104" viewBox="0 0 100 100" role="img" aria-label="${_t("card.charge", { p0: soc == null ? _t("card.unknown") : `${Math.round(soc)} percent` })}">
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--divider-color)" stroke-width="9"/>
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * v) / 100} ${c}" transform="rotate(-90 50 50)"/>
       <text x="50" y="57" text-anchor="middle" font-size="24" font-weight="700" fill="var(--primary-text-color)">${soc == null ? "–" : Math.round(soc) + "%"}</text></svg>`;
@@ -47,24 +77,25 @@ class HomePowerCard extends HTMLElement {
 
   _render() {
     if (!this.shadowRoot || !this._config) return;
-    const st = this._entity(), title = this._config.title || "Home battery";
+    if (EN === null) { TEXTS.then(() => this._render()); return; }      // drawn once its texts have arrived
+    const st = this._entity(), title = this._config.title || _t("card.home_battery");
     const stamp = st ? `${st.last_updated}|${st.state}` : "";
     if (this._drawn && this._drawn.st === st && this._drawn.stamp === stamp && this._drawn.cfg === this._config) return;   // Home Assistant calls hass for every state change anywhere: only redraw when ours changed
     this._drawn = { st, stamp, cfg: this._config };
     let body;
     if (!st) {
-      body = `<div class="empty">No HomePower battery sensor found. Set <code>entity:</code> to the “Home battery” sensor.</div>`;
+      body = `<div class="empty">${_t("card.no_homepower_battery_sensor_found_set")}</div>`;
     } else {
-      const a = st.attributes, flow = a.flow_w || 0, kind = Math.abs(flow) < 20 ? "Idle" : flow > 0 ? "Charging" : "Discharging";
+      const a = st.attributes, flow = a.flow_w || 0, kind = Math.abs(flow) < 20 ? _t("card.idle") : flow > 0 ? _t("card.charging") : _t("card.discharging");
       const n = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
-      const bats = this._config.show_batteries === false ? "" : `<div class="bats">${(a.batteries || []).map((b) => `<div class="bat${b.online ? "" : " off"}"${b.stale ? ' title="Readings stale: showing the last good read"' : ""}>
+      const bats = this._config.show_batteries === false ? "" : `<div class="bats">${(a.batteries || []).map((b) => `<div class="bat${b.online ? "" : " off"}"${b.stale ? ` title="${_t("card.readings_stale_showing_the_last_good")}"` : ""}>
           <span>${esc(b.name)}</span><div class="bar"><i style="width:${b.soc == null ? 0 : Math.max(0, Math.min(100, b.soc))}%"></i></div>
           <span>${b.soc == null ? "–" : Math.round(b.soc) + "%"}${b.power_w == null ? "" : " · " + fmtW(b.power_w)}${b.stale ? " (stale)" : ""}</span></div>`).join("")}</div>`;
       body = `<div class="top">${this._ring(a.soc)}<div class="nums">
-          ${a.stored_kwh == null ? n("–", "stored (no battery online)") : n(`${a.stored_kwh.toFixed(1)} kWh`, `stored of ${(a.capacity_kwh == null ? 0 : a.capacity_kwh).toFixed(1)}`)}
+          ${a.stored_kwh == null ? n("–", _t("card.stored_no_battery_online")) : n(`${a.stored_kwh.toFixed(1)} kWh`, _t("card.stored_of", { p0: (a.capacity_kwh == null ? 0 : a.capacity_kwh).toFixed(1) }))}
           ${n(`${kind} ${fmtW(Math.abs(flow))}`, "now")}
-          ${a.runtime_h != null ? n(hours(a.runtime_h), "will last") : ""}
-          ${a.full_in_h != null ? n(hours(a.full_in_h), "until full") : ""}</div></div>${bats}`;
+          ${a.runtime_h != null ? n(hours(a.runtime_h), _t("card.will_last")) : ""}
+          ${a.full_in_h != null ? n(hours(a.full_in_h), _t("card.until_full")) : ""}</div></div>${bats}`;
     }
     this.shadowRoot.innerHTML = `<style>
       ha-card{padding:16px}h2{margin:0 0 12px;font-size:16px;font-weight:500;color:var(--primary-text-color)}
@@ -77,8 +108,9 @@ class HomePowerCard extends HTMLElement {
   }
 }
 
+HomePowerCard.ready = TEXTS;          // its texts have arrived (it draws itself then; tests wait for it)
 if (!customElements.get("homepower-card")) customElements.define("homepower-card", HomePowerCard);
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === "homepower-card")) {
-  window.customCards.push({ type: "homepower-card", name: "HomePower battery", description: "All your batteries as one: charge, flow, and how long it will last." });
+  window.customCards.push({ type: "homepower-card", name: pre("HomePower battery"), description: pre("All your batteries as one: charge, flow, and how long it will last.") });
 }

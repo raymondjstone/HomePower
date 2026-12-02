@@ -1,0 +1,98 @@
+"""Battery health (#123): usable capacity measured from long runs, state of health from the batteries."""
+from core.capacity import GAP_S, KEEP, PAUSE_S, CapacityLog
+
+DAY = "2026-03-01"
+CAP = 10000
+
+
+def run(log, did, start_soc, end_soc, watts, t0=0.0, step=10.0, cap=CAP):
+    """Feed a steady run from start_soc to end_soc at `watts` (an 8 kWh battery's worth of energy for the swing)."""
+    swing = abs(end_soc - start_soc)
+    energy_wh = 8000 * swing / 100                     # the battery really holds 8 kWh
+    secs = energy_wh / abs(watts) * 3600
+    n = int(secs / step)
+    t, out = t0, None
+    for i in range(n + 1):
+        soc = start_soc + (end_soc - start_soc) * i / n
+        out = log.observe(did, DAY, t, soc, watts, cap) or out
+        t += step
+    return t, out
+
+
+def test_a_long_charge_then_a_long_discharge_measure_the_capacity():
+    log = CapacityLog()
+    t, _ = run(log, "a", 20, 80, 2000)
+    # turning round ends the charging run: about 8 kWh
+    est = log.observe("a", DAY, t, 80, -2000, CAP)
+    assert est is not None and abs(est - 8000) < 100
+    t, _ = run(log, "a", 80, 30, -2000, t0=t)
+    est = log.observe("a", DAY, t + 10, 30, 0, CAP)          # idle: the run stays open through a short pause
+    assert est is None
+    k = t + 10
+    while est is None and k < t + 2 * PAUSE_S:              # idle readings every minute: paused too long, the run ends
+        k += 60
+        est = log.observe("a", DAY, k, 30, 0, CAP)
+    assert est is not None and abs(est - 8000) < 100 and k - t > PAUSE_S
+    assert log.measured("a") is None                        # two estimates: not enough yet
+    t, _ = run(log, "a", 30, 90, 1500, t0=t + 2000)
+    log.observe("a", DAY, t, None, None, CAP)                # a missing reading ends the run
+    assert abs(log.measured("a") - 8000) < 100
+    assert log.warning("a", CAP) is None                     # exactly 80 %: not below it
+    w = log.warning("a", 11000)
+    assert w is not None and "about 8.0 kWh, 73% of the 11.0 kWh set" in w
+    assert log.warning("a", 9000) is None                    # 8 of 9 kWh: fine
+
+
+def test_short_runs_gaps_and_impossible_figures_give_no_estimate():
+    log = CapacityLog()
+    t, _ = run(log, "a", 40, 60, 2000)                       # 20 points: too short
+    assert log.observe("a", DAY, t, 60, -2000, CAP) is None
+    log.observe("a", DAY, t + GAP_S + 1, 60, -2000, CAP)     # a gap ends the discharge run before it has moved
+    t, _ = run(log, "a", 20, 80, 2000, t0=t + 500)
+    est = log.observe("a", DAY, t + GAP_S + 1, 80, 0, CAP)    # a gap after a long run: the run still counts
+    assert est is not None and abs(est - 8000) < 100
+    log.est.clear()
+    t, _ = run(log, "a", 20, 80, 2000, t0=t + 1000, cap=2000)   # 8 kWh measured on a battery set to 2 kWh: not believed
+    assert log.observe("a", DAY, t, 80, -2000, 2000) is None
+    assert log.est == {}
+    assert log.observe("b", DAY, 0, None, None, CAP) is None   # no run, no reading: nothing
+    # the charge level falls while the power reads 0 W (an X1's register can): the run's energy is not known, so it is dropped
+    t, _ = run(log, "c", 90, 60, -2000)
+    assert log.observe("c", DAY, t, 55, 0, CAP) is None and "c" not in log._run
+    t, _ = run(log, "c", 55, 20, -2000, t0=t + 10)
+    assert log.est.get("c") is None                          # (the new run started afresh: 35 points, not 70)
+
+
+def test_low_state_of_health_is_warned_about_and_the_log_is_saved_and_loaded():
+    log = CapacityLog()
+    assert log.warning("a", CAP, 65.0) == "it reports a state of health of 65%: it holds clearly less than when it was new"
+    assert log.warning("a", CAP, 95.0) is None and log.warning("a", 0, None) is None
+    rows = [[f"2026-03-{d:02d}", 9000] for d in range(1, 20)]
+    back = CapacityLog({"a": rows + [["junk", 9000], ["2026-03-20", "x"], ["2026-03-21", -5], "bad"], "b": "x", "c": [["junk", 1]]})
+    assert len(back.est["a"]) == KEEP and set(back.est) == {"a"}
+    assert back.measured("a") == 9000.0
+    assert CapacityLog(back.dump()).est == back.est
+    back.forget("a")
+    assert back.measured("a") is None
+    assert CapacityLog(None).est == {} and CapacityLog("x").est == {}   # type: ignore[arg-type]
+
+
+def test_x1_reads_its_state_of_health_and_ecoflow_sends_it():
+    from hp.drivers.ecoflow import EcoFlowStreamDriver
+
+    assert EcoFlowStreamDriver._soh({"soh": 97}) == 97.0
+    assert EcoFlowStreamDriver._soh({"soh": 0, "cmsBattSoh": 98.5}) == 98.5
+    assert EcoFlowStreamDriver._soh({"soh": True, "cmsBattSoh": 140}) is None
+    assert EcoFlowStreamDriver._decode({"soc": 50, "soh": 99}).soh == 99.0
+
+
+def test_heating_power_from_the_energy_balance():
+    from core.models import Actual, heating_w
+
+    a = lambda **k: Actual(online=True, **k)
+    assert heating_w(a(ac_w=-500.0, power_w=400.0)) == 100.0                       # 500 W in, 400 W into the battery
+    assert heating_w(a(ac_w=-200.0, power_w=400.0, pv_w=300.0)) == 100.0          # its own solar feeds the battery too
+    assert heating_w(a(ac_w=-500.0, power_w=300.0, eps_w=150.0)) == 50.0          # and its backup port takes some
+    assert heating_w(a(ac_w=-100.0, power_w=400.0, pv_w=300.0)) == 0.0           # all of it into the battery: none
+    assert heating_w(a(ac_w=300.0, power_w=-300.0)) == 0.0                        # giving power out: not counted
+    assert heating_w(a(ac_w=None, power_w=1.0)) is None and heating_w(a(ac_w=-5.0, power_w=None)) is None

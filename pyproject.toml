@@ -11,7 +11,7 @@ source = ["custom_components/homepower"]
 parallel = true
 
 [tool.coverage.report]
-show_missing = false
+show_missing = true
 
 # Strict typing (Home Assistant quality scale, Platinum): `python -m mypy` from the repo root, with Home Assistant installed.
 [tool.mypy]

@@ -30,8 +30,8 @@ def test_saved_nulls_and_nans_load_as_zero_not_as_a_crash():
     assert lg.days == {"2026-11-01": {"saved": 0.0, "bought": 1.5}} and lg.stores == {"a": [0.0, 0.3], "c": [1.0, 2.0]}
     assert DailyStats({"2026-11-01": {"pv": None, "export": 1.0}, "x": 5}).days == {
         "2026-11-01": {"pv": 0.0, "export": 1.0, "import": 0.0, "import_cheap": 0.0, "import_known": 0.0}}     # missing figures filled in as 0
-    u = UsageHistory({"d1": {"imp": [None] * 48, "exp": [0.0] * 48}, "d2": {"imp": [0.0] * 48, "exp": [0.0] * 48}, "d3": "junk", "d4": {"imp": "x", "exp": 5}})
-    assert list(u.days) == ["d2"]
+    u = UsageHistory({"2026-11-01": {"imp": [None] * 48, "exp": [0.0] * 48}, "2026-11-02": {"imp": [0.0] * 48, "exp": [0.0] * 48}, "2026-11-03": "junk", "2026-11-04": {"imp": "x", "exp": 5}})
+    assert list(u.days) == ["2026-11-02"]
 
 
 def test_saving_does_not_change_what_was_learned():

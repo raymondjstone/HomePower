@@ -22,6 +22,20 @@ from .rates import Slot
 ROUND_TRIP = 0.85
 DEFAULT_LOAD_W = 400.0        # the house's draw where its usual use has not been learned yet
 MIN_CHUNK_WH = 10.0
+BASE_HORIZON_H = 24.0         # how far ahead the plan looks at least (where prices are known)
+MAX_HORIZON_H = 48.0          # and at most, when tomorrow's prices are out and nothing refills the batteries from the grid sooner
+
+
+def plan_horizon_h(now: datetime, refills: list[datetime], grid_schedules: bool) -> float:
+    """How far ahead the day plan may look. The plan values stored energy against the cheapest price before its end, as if the
+    batteries were refilled there; a goal or a charge schedule refills them at its own time, so the plan must not look past the
+    first one to a cheaper price later (it would sell energy that the goal then buys back dearer). So: 24 hours while a charge
+    schedule exists, else up to the first grid-charging goal's deadline (never less than 24 hours, never more than 48)."""
+    if grid_schedules:
+        return BASE_HORIZON_H
+    ahead = [(r - now).total_seconds() / 3600 for r in refills if r > now]
+    first = min(ahead, default=MAX_HORIZON_H)
+    return max(BASE_HORIZON_H, min(MAX_HORIZON_H, first))
 
 
 @dataclass(slots=True)
@@ -47,6 +61,7 @@ class DayPlan:
     threshold: float = 0.0             # a kWh must be worth more than this to be used (buying it back, losses, wear)
     export_now_w: int = 0
     hold_now: bool = False
+    horizon_h: float = BASE_HORIZON_H   # how far ahead it looked (more than 24 h when tomorrow's prices are known)
 
     @property
     def used_wh(self) -> float:
@@ -54,7 +69,7 @@ class DayPlan:
 
     def as_dict(self) -> dict[str, Any]:
         return {"until": self.until.isoformat() if self.until else None, "budget_wh": round(self.budget_wh), "used_wh": round(self.used_wh),
-                "threshold": round(self.threshold, 4), "export_now_w": self.export_now_w, "hold_now": self.hold_now,
+                "threshold": round(self.threshold, 4), "export_now_w": self.export_now_w, "hold_now": self.hold_now, "horizon_h": self.horizon_h,
                 "slots": [s.as_dict() for s in self.slots]}
 
 
@@ -71,7 +86,7 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
         return None
     cheapest = min(ahead, key=lambda s: (s.price, s.start))
     plan = DayPlan(until=cheapest.start if cheapest.start > now_u else now_u, budget_wh=max(0.0, budget_wh),
-                   threshold=max(0.0, cheapest.price) / ROUND_TRIP + max(0.0, wear))
+                   threshold=max(0.0, cheapest.price) / ROUND_TRIP + max(0.0, wear), horizon_h=horizon_h)
     for s in ahead:
         if s is cheapest:
             break                                  # from here refilling is cheapest: the plan covers the time before it
@@ -105,14 +120,15 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
             p.house_wh += take
             left -= take
         else:
-            take = min(left, house_room)             # the house is covered first: exporting here means running it too
-            p.house_wh += take
-            left -= take
-            room = max(0.0, export_max_w * hours - p.house_wh - p.export_wh)
-            take = min(left, room)
-            if take > 1e-6:
-                p.export_wh += take
-                left -= take
+            house = min(left, house_room)            # the house is covered first: exporting here means running it too
+            out = min(left - house, max(0.0, export_max_w * hours - p.house_wh - house - p.export_wh))
+            # only when something goes out, and the two together beat refilling: otherwise this would only run the house in a
+            # half-hour where buying is cheaper than refilling (the batteries' power all taken by the house, or nothing left)
+            if out <= 1e-6 or house * p.import_price + out * value <= plan.threshold * (house + out):
+                continue
+            p.house_wh += house
+            p.export_wh += out
+            left -= house + out
     # What to do now is read as shares of the current half-hour, not amounts, so the last seconds of a half-hour (tiny amounts)
     # decide the same as the rest of it and nothing is switched off and on again at every half-hour.
     first = plan.slots[0]

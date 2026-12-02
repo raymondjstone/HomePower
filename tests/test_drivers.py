@@ -247,12 +247,85 @@ def test_solarbank_reports_its_own_limits_and_x1_extras_are_not_used_on_it():
     async def go():
         async with fake_anker() as dev:
             dev.hold.update({60000: 90, 60001: 10, 60002: 20, 60003: 1})
+            dev.inp[10156] = 0x10000 - 25                                    # -2.5 °C: its battery temperature, as an X1's
             d = AnkerModbusDriver(cfg(dev.port))                              # not an X1
             try:
                 a = await d.read()
-                assert a.limits == (90, 10, 20, True) and a.temp_c is None and a.alarms == () and a.off_grid is None
+                assert a.limits == (90, 10, 20, True) and a.temp_c == -2.5 and a.alarms == () and a.off_grid is None
             finally:
                 await d.close()
+    asyncio.run(go())
+
+
+def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime_totals():
+    """The readings of Anker's published register list (as the Anker SOLIX Extras integration shows them)."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.inp[10000] = 3                                                # standby
+            dev.inp[10015] = 97                                               # state of health
+            dev.put(10036, 1800); dev.put(10038, 2400)                        # what it can charge / discharge at now
+            dev.put(10233, 250)                                               # its off-grid (backup) port gives 250 W
+            for a, v in ((10022, 12345), (10024, 11000), (10026, 30000), (10030, 5000), (10034, 7000)):
+                dev.put(a, v)                                                 # lifetime totals, 0.1 kWh
+            d = AnkerModbusDriver(cfg(dev.port))                              # an E5000 Pro
+            try:
+                a = await d.read()
+                assert a.status == "standby" and a.soh == 97.0 and a.off_grid is None      # (only an X1's status stops control)
+                assert a.avail_charge_w == 1800.0 and a.avail_discharge_w == 2400.0 and a.eps_w == 250.0
+                assert a.totals is None                                       # not a model Anker publishes the totals for
+                _failing_reads(d.client, {10156: ModbusError("illegal address", code=2)})
+                d._slow_at = 0.0
+                assert (await d.read()).temp_c is None                        # refused: no temperature
+                dev.inp[10000] = 9; dev.inp[10015] = 0; dev.put(10036, 0); dev.put(10038, -5); dev.put(10233, 999_999)
+                a = await d.read()                                            # nothing sensible: no readings
+                assert a.status is None and a.soh is None and a.avail_discharge_w is None and a.eps_w is None
+                assert a.avail_charge_w == 0.0                                # 0 is a reading: it cannot charge now (full or too cold)
+                _failing_reads(d.client, {10233: ModbusError("illegal address", code=2)})
+                assert (await d.read()).eps_w is None and d._eps_ok is False  # refused: not asked again
+                asked = []
+                real = d.client.read_input
+                async def spy(addr, n):
+                    asked.append(addr)
+                    return await real(addr, n)
+                d.client.read_input = spy
+                await d.read()
+                assert 10233 not in asked
+            finally:
+                await d.close()
+            d = AnkerModbusDriver(cfg(dev.port))
+            try:
+                _failing_reads(d.client, {10233: ModbusError("no reply")})
+                assert (await d.read()).eps_w is None and d._eps_ok is True   # no answer: asked again next time
+            finally:
+                await d.close()
+            m = AnkerModbusDriver(cfg(dev.port))
+            m.config.kind = "anker_solarbank_max_ac"                          # a model Anker publishes the totals for
+            try:
+                a = await m.read()
+                assert a.totals == {"charge": 1234.5, "discharge": 1100.0, "load": 3000.0, "grid_in": 500.0, "grid_out": 700.0}
+                assert a.eps_w is None                                        # (no backup port read: not an E5000 Pro)
+                dev.put(10022, 0); dev.put(10024, 10990); dev.put(10026, 30010)   # a 0 and a drop: bad reads
+                dev.put(10030, 0x7FFFFFFF)                                       # far beyond any battery's life: a bad read
+                a = await m.read()
+                assert a.totals["charge"] == 1234.5 and a.totals["discharge"] == 1100.0 and a.totals["load"] == 3001.0
+                assert a.totals["grid_in"] == 500.0
+                for x in (10022, 10024, 10026, 10030, 10034):
+                    dev.put(x, 0)
+                fresh = AnkerModbusDriver(cfg(dev.port))
+                fresh.config.kind = "anker_xe"
+                try:
+                    assert (await fresh.read()).totals is None                # never read a good one: none
+                finally:
+                    await fresh.close()
+            finally:
+                await m.close()
+            x = AnkerModbusDriver(cfg(dev.port, house_meter=True))            # an X1: no backup port read, no totals
+            x.config.kind = "anker_x1"
+            try:
+                a = await x.read()
+                assert a.eps_w is None and a.totals is None
+            finally:
+                await x.close()
     asyncio.run(go())
 
 
@@ -1798,6 +1871,66 @@ def test_extras_stop_at_the_first_read_that_gets_no_answer_and_carry_on_past_a_r
                 _failing_reads(d.client, {10156: ModbusError("no reply")})
                 a = await d.read()
                 assert a.temp_c is None and a.own_kwh == (0.5, 0.4) and a.grid_metered is None
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
+def test_x1_reads_its_state_of_health_with_the_pack_voltages():
+    async def go():
+        async with fake_anker() as dev:
+            dev.inp[10257] = 97
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                assert (await d.read()).soh == 97.0
+                for raw in (0, 140):                              # 0 or above 100: no reading
+                    dev.inp[10257] = raw
+                    d._slow_at = d._packs_at = 0.0
+                    assert (await d.read()).soh is None
+                dev.inp[10257] = 95
+                d._slow_at = d._packs_at = 0.0
+                _failing_reads(d.client, {10257: ModbusError("illegal address", code=2)})
+                assert (await d.read()).soh is None               # refused: no reading
+            finally:
+                await d.close()
+            s = AnkerModbusDriver(cfg(dev.port))                  # a Solarbank: not read
+            try:
+                assert (await s.read()).soh is None
+            finally:
+                await s.close()
+    asyncio.run(go())
+
+
+def test_x1_firmware_is_read_again_every_six_hours_whatever_the_host_uptime(monkeypatch):
+    """The re-read is timed from the last read, not from when the host started (a host up for minutes must not wait hours)."""
+    import types
+    from hp.drivers import anker
+
+    clock = [100.0]                                           # a host that has just started
+    monkeypatch.setattr(anker, "time", types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: 1.8e9))
+
+    async def go():
+        async with fake_anker() as dev:
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            asked = []
+            real = d.client.read_input
+
+            async def read_input(addr, n):
+                if addr == 10112:
+                    asked.append(clock[0])
+                    raise ModbusError("illegal address", code=2)    # refused: harmless, the known firmware is kept
+                return await real(addr, n)
+            d.client.read_input = read_input
+            try:
+                d._firmware = "1.0.19.16"                         # known (from the device details) but never timed here: due
+                assert (await d.read()).firmware == "1.0.19.16" and asked == [100.0]
+                d._fw_at = 100.0
+                clock[0] += 3600                                  # an hour on: not again
+                await d.read()
+                assert asked == [100.0]
+                clock[0] += 6 * 3600                              # past six hours: read again
+                await d.read()
+                assert asked == [100.0, clock[0]]
             finally:
                 await d.close()
     asyncio.run(go())

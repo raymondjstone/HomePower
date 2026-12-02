@@ -10,15 +10,18 @@ const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none 
 const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
-let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS;
+let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en;
 const READY = (async () => {
-  const [u, ...parts] = await Promise.all([import(`./panel-util.js${V}`), ...FILES.map((f) => import(`./panel-${f}.js${V}`))]);
+  const [u, enTexts, ...parts] = await Promise.all([import(`./panel-util.js${V}`), import(`./i18n/en.js${V}`), ...FILES.map((f) => import(`./panel-${f}.js${V}`))]);
   U = u;
-  ({ MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS } = U);
+  U.setTexts(enTexts.default, null, enTexts.LANGS);   // English; the user's language is laid over it once known (_useLang)
+  ({ MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en } = U);
   // Add each part's methods (and getters) to the class.
   for (const part of parts) Object.defineProperties(HomePowerPanel.prototype, Object.getOwnPropertyDescriptors(part.default(U)));
 })();
 READY.catch(() => {});      // shown on the page by _init
+// Text shown before the panel's files (its translations among them) can have loaded, or when they could not: English.
+const pre = (s) => s;
 
 // What shows while the parts and the first data load (no dependency on the parts' styles).
 const SHELL_CSS = `:host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
@@ -48,7 +51,27 @@ class HomePowerPanel extends HTMLElement {
     this._hass = h;
     this.toggleAttribute("dark", !!(h && h.themes && h.themes.darkMode));     // theme-aware text colours (panel-util CSS)
     if (first) this._init();
+    this._useLang(h);
     this._sample();
+  }
+
+  // The panel's texts in Home Assistant's language (a translation shipped in i18n/), English where there is none or a text
+  // is missing from it. Followed when the user changes their language while the panel is open.
+  async _useLang(h) {
+    const lang = (h && ((h.locale && h.locale.language) || h.language)) || "en";
+    if (lang === this._lang) return;
+    this._lang = lang;
+    let local = null;
+    try {
+      await READY;
+      const code = U.langFor(lang);
+      if (code) local = (await import(`./i18n/${code}.js${V}`)).default;
+    } catch (e) {
+      if (!U) return;                               // the panel itself could not load: _init says so
+    }
+    if (this._lang !== lang) return;                // changed again while this one loaded
+    U.setTexts(null, local);
+    if (this._loaded) this._render();
   }
 
   set panel(v) {}
@@ -75,8 +98,8 @@ class HomePowerPanel extends HTMLElement {
 
   // A page with the sidebar button and a spinner (or what went wrong), drawn before the parts have loaded.
   _shell(msg, failed) {
-    this.shadowRoot.innerHTML = `<style>${SHELL_CSS}</style><header><ha-menu-button></ha-menu-button><h1>Home Power</h1></header>
-      <div class="wait">${failed ? "" : `<div class="spin"></div>`}<div id="msg"></div>${failed ? `<button id="again">Try again</button>` : ""}</div>`;
+    this.shadowRoot.innerHTML = pre(`<style>${SHELL_CSS}</style><header><ha-menu-button></ha-menu-button><h1>Home Power</h1></header>
+      <div class="wait">${failed ? "" : `<div class="spin"></div>`}<div id="msg"></div>${failed ? `<button id="again">Try again</button>` : ""}</div>`);
     this.shadowRoot.getElementById("msg").textContent = msg;
     const mb = this.shadowRoot.querySelector("ha-menu-button");
     if (mb) { mb.hass = this._hass; mb.narrow = this._narrow; }
@@ -85,13 +108,13 @@ class HomePowerPanel extends HTMLElement {
   }
 
   async _init() {
-    this._shell("Loading HomePower…");
+    this._shell(pre("Loading HomePower…"));
     const first = this._hass.callWS({ type: "homepower/get" });     // the data is fetched while the parts load, not after
     first.catch(() => {});
     try {
       await READY;
     } catch (e) {
-      this._shell(`HomePower's panel could not load (${e.message || e}). This usually clears after a refresh; if not, restart Home Assistant.`, true);
+      this._shell(pre(`HomePower's panel could not load (${e.message || e}). This usually clears after a refresh; if not, restart Home Assistant.`), true);
       return;
     }
     this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="app"></div><div id="modal"></div>`;
@@ -164,12 +187,12 @@ class HomePowerPanel extends HTMLElement {
   // "offline after" time (Settings > Limits), or the network says the battery is not there.
   _linkChip(r) {
     const mins = (this.data.settings || {}).offline_after_min || 5;
-    const why = `HomePower could not read it just now. This is often another app or integration holding its connection for a moment, so it is only shown offline after ${mins} min of failed reads.`;
-    const last = r.lv && r.lv.last_read_ok ? ` Last good read ${new Date(r.lv.last_read_ok).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit", second: "2-digit" }))}.` : "";
-    if (r.online && r.stale) return `<span class="chip warn" title="${esc(why + last)}">Readings stale</span>`;
-    if (r.online) return `<span class="chip">Online</span>`;
-    if (r.waiting) return `<span class="chip warn" title="${esc(why)}">Waiting for readings</span>`;
-    return `<span class="chip bad">Offline</span>`;
+    const why = _t("panel.homepower_could_not_read_it_just", { mins });
+    const last = r.lv && r.lv.last_read_ok ? ` ${_t("panel.last_good_read", { p0: new Date(r.lv.last_read_ok).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit", second: "2-digit" })) })}` : "";
+    if (r.online && r.stale) return `<span class="chip warn" title="${esc(why + last)}">${_t("panel.readings_stale")}</span>`;
+    if (r.online) return `<span class="chip">${_t("panel.online")}</span>`;
+    if (r.waiting) return `<span class="chip warn" title="${esc(why)}">${_t("panel.waiting_for_readings")}</span>`;
+    return `<span class="chip bad">${_t("panel.offline")}</span>`;
   }
 
   // A power entity in W: a kW sensor read as it stands would show 1000 times too small (the server scales it the same way).
@@ -276,11 +299,11 @@ class HomePowerPanel extends HTMLElement {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
-    const tabs = [["overview", "mdi:view-dashboard", "Overview"], ["flow", "mdi:home-lightning-bolt-outline", "Flow"], ["plan", "mdi:target", "Plan"], ["schedules", "mdi:calendar-clock", "Schedules"], ["batteries", "mdi:home-battery", "Batteries"], ["meters", "mdi:meter-electric", "Meters"], ["sockets", "mdi:power-socket-uk", "Sockets"], ["insights", "mdi:chart-line", "Insights"], ["settings", "mdi:cog", "Settings"], ["diagnostics", "mdi:stethoscope", "Diagnostics"]];
+    const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["batteries", "mdi:home-battery", _t("panel.batteries")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")]];
     let body = "";
     try {
-      if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>Loading HomePower…</h3></div>`;
-      else if (this._loadError) body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>Couldn't load HomePower</h3>${esc(this._loadError)}</div>`;
+      if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>${_t("panel.loading_homepower")}</h3></div>`;
+      else if (this._loadError) body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>${_t("panel.couldn_t_load_homepower")}</h3>${esc(this._loadError)}</div>`;
       else if (this.tab === "overview") body = this._overview();
       else if (this.tab === "flow") body = this._flowView();
       else if (this.tab === "schedules") body = this._schedules();
@@ -295,20 +318,19 @@ class HomePowerPanel extends HTMLElement {
       // A drawing error must never leave a blank page (it would repeat on every refresh): say what failed, keep the tabs usable.
       if (String(e) !== this._lastDrawError) { this._lastDrawError = String(e); console.error("HomePower: could not draw the", this.tab, "tab", e); }
       const where = ((e && e.stack) || "").split("\n").slice(0, 3).join("\n");
-      body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>This tab could not be shown</h3>
-        <p>Something in the current readings tripped up the ${esc(this.tab)} tab. The other tabs still work, and it is tried again with each update.
-        Please report this message:</p><pre style="white-space:pre-wrap;text-align:left;font-size:12px">${esc(String((e && e.message) || e))}
+      body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>${_t("panel.this_tab_could_not_be_shown")}</h3>
+        <p>${_t("panel.something_in_the_current_readings_tripped", { p0: esc(this.tab) })}</p><pre style="white-space:pre-wrap;text-align:left;font-size:12px">${esc(String((e && e.message) || e))}
 ${esc(where)}</pre></div>`;
     }
     const paused = !!this.data.paused;
-    const html = `<header><ha-menu-button></ha-menu-button><h1><ha-icon icon="mdi:home-battery"></ha-icon>Home Power</h1>
-      <button class="btn sm" data-act="flag" data-flag="backup" data-on="${this.live.backup ? 0 : 1}" title="Keep a reserve for power cuts">${this.live.backup ? "Backup: ON" : "Backup mode"}</button>
-      <button class="btn sm" data-act="flag" data-flag="away" data-on="${this.live.away ? 0 : 1}" title="Use the away schedules">${this.live.away ? "Away: ON" : "Away mode"}</button>
-      <button class="btn sm" data-act="pause" title="Stop HomePower sending any commands">${paused ? "Resume control" : "Pause control"}</button>
-      <button class="btn sm ${this.data.safe ? "pri" : ""}" data-act="safe" title="Hand every battery back to its own control and send nothing until you switch this off (stronger than Pause, which leaves them as they are)">${this.data.safe ? "Leave safe mode" : "Safe mode"}</button></header>
-      ${!paused && (this.data.settings || {}).dry_run ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500">Test run: HomePower works out its plan but sends no commands. Turn it off in Settings.</div>` : ""}
-      ${this._staleTag ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">HomePower has been updated: this page is still running the previous version. <button class="btn sm" data-act="reload-page">Reload now</button></div>` : ""}
-      ${paused ? `<div style="background:#b45309;color:#fff;padding:10px 20px;font-weight:500">HomePower is paused: it is only reading your batteries and will not send any commands. Batteries keep whatever they were last told to do.</div>` : ""}
+    const html = `<header><ha-menu-button></ha-menu-button><h1><ha-icon icon="mdi:home-battery"></ha-icon>${_t("panel.home_power")}</h1>
+      <button class="btn sm" data-act="flag" data-flag="backup" data-on="${this.live.backup ? 0 : 1}" title="${_t("panel.keep_a_reserve_for_power_cuts")}">${this.live.backup ? _t("panel.backup_on") : _t("panel.backup_mode")}</button>
+      <button class="btn sm" data-act="flag" data-flag="away" data-on="${this.live.away ? 0 : 1}" title="${_t("panel.use_the_away_schedules")}">${this.live.away ? _t("panel.away_on") : _t("panel.away_mode")}</button>
+      <button class="btn sm" data-act="pause" title="${_t("panel.stop_homepower_sending_any_commands")}">${paused ? _t("panel.resume_control") : _t("panel.pause_control")}</button>
+      <button class="btn sm ${this.data.safe ? "pri" : ""}" data-act="safe" title="${_t("panel.hand_every_battery_back_to_its")}">${this.data.safe ? _t("panel.leave_safe_mode") : _t("panel.safe_mode")}</button></header>
+      ${!paused && (this.data.settings || {}).dry_run ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500">${_t("panel.test_run_homepower_works_out_its")}</div>` : ""}
+      ${this._staleTag ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">${_t("panel.homepower_has_been_updated_this_page")} <button class="btn sm" data-act="reload-page">${_t("panel.reload_now")}</button></div>` : ""}
+      ${paused ? `<div style="background:#b45309;color:#fff;padding:10px 20px;font-weight:500">${_t("panel.homepower_is_paused_it_is_only")}</div>` : ""}
       <nav>${tabs.map(([k, i, l]) => `<button class="${this.tab === k ? "on" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon>${l}</button>`).join("")}</nav>
       <main>${body}</main>`;
     if (html === this._lastHtml) { if (this.tab === "flow") this._flowPatch(); return; }   // Flow: the figures change in place
@@ -405,7 +427,7 @@ ${esc(where)}</pre></div>`;
       case "save-override": {
         const r = this.shadowRoot, mode = r.querySelector('input[name="o-mode"]:checked').value;
         const ids = [...r.querySelectorAll('input[name="o-dev"]:checked')].map((x) => x.value);
-        if (!ids.length) return this._err("Pick at least one battery.");
+        if (!ids.length) return this._err(_t("panel.pick_at_least_one_battery"));
         const charging = mode === "charge", moving = charging || mode === "discharge";
         const num = (id) => { const v = r.getElementById(id).value.trim(); return v === "" ? null : +v; };     // a cleared box means "not set", not 0
         if (!(await this._call({ type: "homepower/override", device_ids: ids, mode, power_w: moving ? num("o-pw") : null,
@@ -414,13 +436,13 @@ ${esc(where)}</pre></div>`;
       }
       case "safe": {
         const next = !this.data.safe;
-        if (next && !confirm("Safe mode hands every battery back to its own control and stops HomePower sending any commands until you switch it off. Continue?")) return;
+        if (next && !confirm(_t("panel.safe_mode_hands_every_battery_back"))) return;
         if (await this._call({ type: "homepower/safe", enabled: next }, (m) => alert(m))) { this._keepForm = true; await this._reload(); this._keepForm = false; }
         return;
       }
       case "alert-suppress": case "alert-unsuppress": {      // one alert for one battery or meter (Settings lists the silenced ones)
         const key = t.dataset.key, on = act === "alert-suppress", hours = t.dataset.h ? Number(t.dataset.h) : null;
-        if (on && !hours && !confirm(`Stop this alert${key.startsWith("meter") ? " for this meter only" : key.startsWith("griddisagree") || key === "tariffdrift" ? "" : " for this battery only"}? It will not show here, in notifications, under Repairs or on your phone. Settings > Alerts & heads-ups lists it, to bring it back.`)) return;
+        if (on && !hours && !confirm(_t("panel.stop_this_alert_it_will_not", { p0: key.startsWith("meter") ? _t("panel.for_this_meter_only") : key.startsWith("griddisagree") || key === "tariffdrift" ? "" : _t("panel.for_this_battery_only") }))) return;
         if (await this._call({ type: "homepower/alert/suppress", key, suppressed: on, ...(on && hours ? { hours } : {}) }, (m) => alert(m))) {
           const sup = (this.live.suppressed || []).filter((x) => x.key !== key);
           this.live = { ...this.live, alerts: on ? (this.live.alerts || []).filter((x) => x !== key) : this.live.alerts, suppressed: on ? [...sup, { key, label: key, at: "", until: hours ? new Date(Date.now() + hours * 3600e3).toISOString() : "", active: true }] : sup };
@@ -432,8 +454,8 @@ ${esc(where)}</pre></div>`;
         const banner = t.closest(".banner"), shown = banner ? [...banner.childNodes].filter((n) => !(n.nodeType === 1 && n.tagName === "SPAN" && n.querySelector("button"))).map((n) => n.textContent).join("").trim() : "";
         const txt = ((this.live && this.live.alert_text) || {})[t.dataset.key] || shown;
         if (!txt) return;
-        try { await navigator.clipboard.writeText(txt); const was = t.textContent; t.textContent = "Copied"; setTimeout(() => { t.textContent = was; }, 1500); }
-        catch (e) { prompt("Copy this alert:", txt); }      // no clipboard (Home Assistant opened over plain http)
+        try { await navigator.clipboard.writeText(txt); const was = t.textContent; t.textContent = _t("panel.copied"); setTimeout(() => { t.textContent = was; }, 1500); }
+        catch (e) { prompt(_t("panel.copy_this_alert"), txt); }      // no clipboard (Home Assistant opened over plain http)
         return;
       }
       case "hw-share": case "hw-later": case "hw-never": {
@@ -460,13 +482,13 @@ ${esc(where)}</pre></div>`;
         if (!r) return;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
-        a.download = `homepower-${hw ? "hardware-report" : "debug"}-${this._today()}.json`;
+        a.download = `homepower-${hw ? "hardware-report" : _t("panel.debug")}-${this._today()}.json`;     // a file name: the same in every language
         a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
         return;
       }
       case "pause": {
         const next = !this.data.paused;
-        if (next && !confirm("Pause HomePower? It will stop sending commands. Batteries stay in whatever mode they were last put in.")) return;
+        if (next && !confirm(_t("panel.pause_homepower_it_will_stop_sending"))) return;
         if (await this._call({ type: "homepower/pause", paused: next }, (m) => alert(m))) { this.data.paused = next; this._keepForm = true; this._render(); this._keepForm = false; }
         return;
       }
@@ -474,18 +496,18 @@ ${esc(where)}</pre></div>`;
       case "edit-schedule": return this._scheduleModal(this.data.schedules.find((s) => s.id === id), false);
       case "save-schedule": {
         const s = this._collectSchedule(), orig = t.dataset.orig;
-        if (!s.id) return this._err("Give the schedule a name.");
-        if (orig !== s.id && this.data.schedules.some((x) => x.id === s.id)) return this._err("A schedule with that name already exists.");
+        if (!s.id) return this._err(_t("panel.give_the_schedule_a_name"));
+        if (orig !== s.id && this.data.schedules.some((x) => x.id === s.id)) return this._err(_t("panel.a_schedule_with_that_name_already"));
         if (orig) s.enabled = (this.data.schedules.find((x) => x.id === orig) || {}).enabled !== false;
         const saved = await this._call({ type: "homepower/schedule/save", schedule: s, new: orig !== s.id }, undefined, true);
         if (!saved) return;
         if (orig && orig !== s.id) await this._call({ type: "homepower/schedule/delete", schedule_id: orig });
         await this._reload(); this._closeModal();
-        if ((saved.warnings || []).length) alert("Saved, but note:\n\n" + saved.warnings.join("\n\n"));
+        if ((saved.warnings || []).length) alert(_t("panel.saved_but_note") + saved.warnings.join("\n\n"));
         return;
       }
       case "del-schedule":
-        if (!confirm(`Delete schedule "${id}"?`)) return;
+        if (!confirm(_t("panel.delete_schedule", { id }))) return;
         if (!(await this._call({ type: "homepower/schedule/delete", schedule_id: id }))) return;      // an error stays on screen (the dialog stays open)
         await this._reload(); return this._closeModal();
       case "add-battery": {
@@ -516,7 +538,7 @@ ${esc(where)}</pre></div>`;
       case "watch-stop": return this._watchStop();
       case "reg-label": {
         const a = +t.dataset.a, cur = (((this._regNotes || {})[id]) || {})[a] || "";
-        const label = prompt(`Your name for register ${a} (leave empty to remove it):`, cur);
+        const label = prompt(_t("panel.your_name_for_register_leave_empty", { a }), cur);
         if (label === null) return;
         const res = await this._call({ type: "homepower/device/register_notes", device_id: id, address: a, label }, (m) => alert(m), true);
         if (!res) return;
@@ -540,25 +562,25 @@ ${esc(where)}</pre></div>`;
       }
       case "restore-backup": {
         const msg = this.shadowRoot.getElementById("bk-msg");
-        if (!confirm(`Restore from ${id}? Items with the same name are replaced.`)) return;
+        if (!confirm(_t("panel.restore_from_items_with_the_same", { id }))) return;
         const res = await this._call({ type: "homepower/backups/restore", name: id }, (m) => { if (msg) msg.textContent = m; }, true);
         if (!res) return;
         await this._reload();
         const a = res.added || {};
-        alert(`Restored ${a.devices || 0} batteries, ${a.meters || 0} smart meters, ${a.sockets || 0} sockets, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
+        alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + ((res.skipped || []).length ? _t("panel.skipped", { p0: res.skipped.join("\n- ") }) : ""));
         return;
       }
       case "scan-ports": return this._scanPorts(false);
       case "scan-ports-wide": return this._scanPorts(true);
       case "scan-save": case "scan-compare": return this._scanRegisters(id, act === "scan-compare");
       case "confirm-first": {
-        if (!confirm("Allow HomePower to send its first real command to this battery? It will raise the battery's backup reserve; Auto puts it back.")) return;
+        if (!confirm(_t("panel.allow_homepower_to_send_its_first"))) return;
         if (await this._call({ type: "homepower/device/confirm", device_id: id }, (m) => alert(m))) await this._reload();
         return;
       }
       case "toggle-control": {
         const on = t.dataset.on === "1";
-        if (on && !confirm("Allow HomePower to send charge/discharge commands to this battery?")) return;
+        if (on && !confirm(_t("panel.allow_homepower_to_send_charge_discharge"))) return;
         if (await this._call({ type: "homepower/device/control", device_id: id, enabled: on }, (m) => alert(m))) await this._reload();
         return;
       }
@@ -575,14 +597,14 @@ ${esc(where)}</pre></div>`;
       case "edit-battery": this._editingId = id; return this._batteryModal(dev(), false);
       case "save-battery": {
         const d = this._collectBattery(t.dataset.id);
-        if (!d.name) return this._err("Give the battery a name.");
-        if (!t.dataset.id && this.data.devices.some((x) => x.device_id === d.device_id)) return this._err("A battery with that name already exists.");
+        if (!d.name) return this._err(_t("panel.give_the_battery_a_name"));
+        if (!t.dataset.id && this.data.devices.some((x) => x.device_id === d.device_id)) return this._err(_t("panel.a_battery_with_that_name_already"));
         if (!(await this._call({ type: "homepower/device/save", device: d, new: !t.dataset.id }))) return;     // the dialog stays open: Test still tests this battery
         this._editingId = null;
         await this._reload(); return this._closeModal();
       }
       case "del-battery":
-        if (!confirm("Remove this battery from HomePower? (The device itself is untouched.)")) return;
+        if (!confirm(_t("panel.remove_this_battery_from_homepower_the"))) return;
         if (!(await this._call({ type: "homepower/device/delete", device_id: id }))) return;          // e.g. "could not be handed back": say so, do not close
         await this._reload(); return this._closeModal();
       case "save-settings": {
@@ -610,18 +632,18 @@ ${esc(where)}</pre></div>`;
       case "edit-goal": return this._goalModal((this.data.goals || []).find((x) => x.id === id), false);
       case "save-goal": {
         const g = this._collectGoal(), orig = t.dataset.orig;
-        if (!g.id) return this._err("Give the goal a name.");
-        if (orig !== g.id && (this.data.goals || []).some((x) => x.id === g.id)) return this._err("A goal with that name already exists.");
+        if (!g.id) return this._err(_t("panel.give_the_goal_a_name"));
+        if (orig !== g.id && (this.data.goals || []).some((x) => x.id === g.id)) return this._err(_t("panel.a_goal_with_that_name_already"));
         if (orig) g.enabled = ((this.data.goals || []).find((x) => x.id === orig) || {}).enabled !== false;
         const saved = await this._call({ type: "homepower/goal/save", goal: g, new: orig !== g.id }, undefined, true);
         if (!saved) return;
         if (orig && orig !== g.id) await this._call({ type: "homepower/goal/delete", goal_id: orig });
         await this._reload(); this._closeModal(); this._tabLoad();
-        if ((saved.warnings || []).length) alert("Saved, but note:\n\n" + saved.warnings.join("\n\n"));
+        if ((saved.warnings || []).length) alert(_t("panel.saved_but_note") + saved.warnings.join("\n\n"));
         return;
       }
       case "del-goal":
-        if (!confirm(`Delete goal "${id}"?`)) return;
+        if (!confirm(_t("panel.delete_goal", { id }))) return;
         if (!(await this._call({ type: "homepower/goal/delete", goal_id: id }))) return;
         await this._reload(); this._closeModal(); return this._tabLoad();
       case "range": this._range = t.dataset.r; return this._tabLoad();
@@ -642,14 +664,14 @@ ${esc(where)}</pre></div>`;
       case "edit-scene": return this._sceneModal((this.data.scenes || []).find((x) => x.name === id), false);
       case "save-scene": {
         const sc = this._collectScene(), orig = t.dataset.orig;
-        if (!sc.name) return this._err("Give the scene a name.");
-        if (orig !== sc.name && (this.data.scenes || []).some((x) => x.name === sc.name)) return this._err("A scene with that name already exists.");
+        if (!sc.name) return this._err(_t("panel.give_the_scene_a_name"));
+        if (orig !== sc.name && (this.data.scenes || []).some((x) => x.name === sc.name)) return this._err(_t("panel.a_scene_with_that_name_already"));
         if (!(await this._call({ type: "homepower/scene/save", scene: sc, new: orig !== sc.name }, (m) => this._err(m)))) return;
         if (orig && orig !== sc.name) await this._call({ type: "homepower/scene/delete", name: orig });
         await this._reload(); return this._closeModal();
       }
       case "del-scene":
-        if (!confirm(`Delete scene "${id}"?`)) return;
+        if (!confirm(_t("panel.delete_scene", { id }))) return;
         if (!(await this._call({ type: "homepower/scene/delete", name: id }))) return;
         await this._reload(); return this._closeModal();
       case "do-export": {
@@ -664,15 +686,15 @@ ${esc(where)}</pre></div>`;
       }
       case "do-import": {
         const f = this.shadowRoot.getElementById("imp-file").files[0], msg = this.shadowRoot.getElementById("bk-msg");
-        if (!f) { msg.textContent = "Choose a backup file first."; return; }
+        if (!f) { msg.textContent = _t("panel.choose_a_backup_file_first"); return; }
         let data;
-        try { data = JSON.parse(await f.text()); } catch (e) { msg.textContent = "That file is not valid JSON."; return; }
-        if (!confirm("Restore from this file? Items with the same name are replaced.")) return;
+        try { data = JSON.parse(await f.text()); } catch (e) { msg.textContent = _t("panel.that_file_is_not_valid_json"); return; }
+        if (!confirm(_t("panel.restore_from_this_file_items_with"))) return;
         const res = await this._call({ type: "homepower/import", data }, (m) => { msg.textContent = m; }, true);
         if (!res) return;
         await this._reload();
         const a = res.added || {};
-        alert(`Restored ${a.devices || 0} batteries, ${a.meters || 0} smart meters, ${a.sockets || 0} sockets, ${a.schedules || 0} schedules, ${a.goals || 0} goals and ${a.scenes || 0} scenes.` + ((res.skipped || []).length ? `\n\nSkipped:\n- ${res.skipped.join("\n- ")}` : ""));
+        alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + ((res.skipped || []).length ? _t("panel.skipped", { p0: res.skipped.join("\n- ") }) : ""));
         return;
       }
       case "legend": return this._toggleSeries(t.dataset.chart, t.dataset.key);
@@ -693,8 +715,8 @@ ${esc(where)}</pre></div>`;
         const dbg = await this._call({ type: "homepower/debug" }, (m) => alert(m), true);   // the same scrubbed text as the downloadable file
         if (!dbg) return;
         const txt = JSON.stringify(dbg, null, 2);
-        try { await navigator.clipboard.writeText(txt); alert("Debug info copied (secrets are hidden)."); }
-        catch (e) { prompt("Copy this debug info:", txt); }
+        try { await navigator.clipboard.writeText(txt); alert(_t("panel.debug_info_copied_secrets_are_hidden")); }
+        catch (e) { prompt(_t("panel.copy_this_debug_info"), txt); }
         return;
       }
     }
@@ -717,7 +739,7 @@ ${esc(where)}</pre></div>`;
     if (this._socketChange(t)) return;
     if (t.id === "b-kind") this._renderProfile(t.value, {}, false);
     if (t.id === "b-devsel" && t.value) this._autofill(t.value);
-    if (t.id === "b-control" && t.checked && !confirm("Allow HomePower to send charge/discharge commands to this battery?")) t.checked = false;
+    if (t.id === "b-control" && t.checked && !confirm(_t("panel.allow_homepower_to_send_charge_discharge"))) t.checked = false;
     if (t.id && t.id.startsWith("e-")) this._fillModeSelects();
     if (t.name === "s-dev") this._syncSchedForm();
   }

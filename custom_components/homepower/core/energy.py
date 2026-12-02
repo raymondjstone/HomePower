@@ -1,5 +1,6 @@
 """Energy counters (for the HA Energy dashboard) and the savings ledger."""
 from __future__ import annotations
+from datetime import date
 from typing import Any
 
 MAX_GAP_S = 300  # don't integrate across gaps longer than this (restart, outage)
@@ -12,6 +13,17 @@ def finite(v: Any, default: float = 0.0) -> float:
     except (TypeError, ValueError):
         return default
     return f if f == f and f not in (float("inf"), float("-inf")) else default
+
+
+def is_day(d: Any) -> bool:
+    """A saved record's day key as HomePower writes it (YYYY-MM-DD). Anything else (a damaged or hand-edited save) is dropped
+    when loading: it would sort after every real day, so be taken as today, never be pruned, and count as a day of history."""
+    if not isinstance(d, str) or len(d) != 10:
+        return False
+    try:
+        return date.fromisoformat(d).isoformat() == d
+    except ValueError:
+        return False
 
 
 class EnergyMeter:
@@ -56,7 +68,8 @@ class Ledger:
     KEEP_DAYS = 400
 
     def __init__(self, data: dict[str, Any] | None = None, stores: dict[str, Any] | None = None) -> None:
-        self.days: dict[str, dict[str, float]] = {k: {kk: finite(vv) for kk, vv in v.items()} for k, v in (data or {}).items() if isinstance(v, dict)}
+        self.days: dict[str, dict[str, float]] = {k: {kk: finite(vv) for kk, vv in v.items()} for k, v in (data or {}).items()
+                                                  if isinstance(v, dict) and is_day(k)}
         # battery -> [kWh stored, cost per stored kWh]
         self.stores: dict[str, list[float]] = {k: [finite(v[0]), finite(v[1])] for k, v in (stores or {}).items() if isinstance(v, (list, tuple)) and len(v) == 2}
 

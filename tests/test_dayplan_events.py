@@ -155,3 +155,17 @@ def test_all_day_calendar_entries_are_not_sessions_and_the_octopus_binary_sensor
     octo = {"current_joined_event_start": None, "next_joined_event_start": "2026-11-18T17:30:00+00:00",
             "next_joined_event_end": "2026-11-18T18:30:00+00:00"}
     assert event_windows(octo) == [(datetime(2026, 11, 18, 17, 30, tzinfo=UTC), datetime(2026, 11, 18, 18, 30, tzinfo=UTC))]
+
+
+def test_paid_export_never_only_runs_the_house_where_buying_is_cheaper_than_refilling():
+    # 14:00 0.05 (below refilling: cheapest 0.04 plus wear 0.05), 14:30 0.10, 15:00 0.04 (cheapest)
+    prices, at = slots([0.05, 0.10, 0.04]), (lambda t: 0.20)
+    # the house (1 kW) takes all the exporting batteries' 800 W: nothing would go out, so 14:00 stays on the grid
+    p = plan_day(T0, prices, at, flat_use(1000.0), budget_wh=10000, export_max_w=800, wear=0.05)
+    assert (p.slots[0].house_wh, p.slots[0].export_wh) == (0, 0) and p.slots[1].house_wh == 500
+    # with room to export, the export pays for running the house too
+    p = plan_day(T0, prices, at, flat_use(1000.0), budget_wh=10000, export_max_w=3000, wear=0.05)
+    assert (p.slots[0].house_wh, p.slots[0].export_wh) == (500, 1000)
+    # a trickle out at a low price does not: the two together are worth less than refilling
+    p = plan_day(T0, prices, lambda t: 0.10, flat_use(1000.0), budget_wh=10000, export_max_w=1200, wear=0.05)
+    assert (p.slots[0].house_wh, p.slots[0].export_wh) == (0, 0)

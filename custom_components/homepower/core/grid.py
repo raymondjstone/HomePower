@@ -73,13 +73,15 @@ def export_guard(
         off = min(w, cut)
         trims[did] = int(round(w - off))
         cut -= off
-    left = excess - sum(discharging.values())            # what stopping every discharge would not take care of
-    if left > 0:
+    # over (+) or under (-) the limit with the discharge as it is about to be: the room left under the limit is spent once, by
+    # the discharge above or by letting charging go, never by both (more discharge and less charging in one go overshoots)
+    left = excess + sum(trims.get(k, w) for k, w in want.items()) - sum(discharging.values())
+    if left > 1:                                         # (a trim is whole watts: a fraction over is the trim's rounding)
         pool, extra = chargers, left + sum(c[1] for c in chargers)
     else:                                                # under the limit: only what we are already charging may carry on
         pool = [c for c in chargers if c[0] in (held or set())]
         # from its whole charge now, own panels included: that is what the command sets
-        extra = sum(c[1] for c in pool) + min(0.0, excess)
+        extra = sum(c[1] for c in pool) + left
     charges: dict[str, int] = {}
     if extra > 0 and pool:
         res = split_power(extra, [(i, w, m) for i, _, m, w in pool])

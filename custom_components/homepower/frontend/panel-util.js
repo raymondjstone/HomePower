@@ -1,12 +1,37 @@
 /* HomePower sidebar panel - dependency-free web component for Home Assistant. */
-const MODES = {
-  auto: { label: "Auto", color: "#3b82f6", icon: "mdi:auto-fix", help: "Device's own self-consumption logic" },
-  charge: { label: "Charge", color: "#16a34a", icon: "mdi:battery-charging", help: "Force charge" },
-  discharge: { label: "Discharge", color: "#f59e0b", icon: "mdi:battery-arrow-down", help: "Force discharge" },
-  hold: { label: "Hold", color: "#6b7280", icon: "mdi:pause-circle", help: "Neither charge nor discharge" },
+// ---- translations: every text the panel shows is looked up by key (i18n/en.js holds the English, i18n/<language>.js a
+// translation). A key a translation lacks is shown in English. {name} in a text is filled from the values given.
+let LANGS = [];              // the translations shipped in i18n/ besides English (their language codes, e.g. "de", "pt-BR": i18n/en.js lists them)
+let EN = {}, LOCAL = {};
+const t = (key, vars) => {
+  let s = LOCAL[key] ?? EN[key];
+  if (s == null) return key;
+  if (vars) s = s.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
+  return s;
 };
+// The translation to use for a Home Assistant language ("de-CH" falls back to "de"), or null for English.
+const langFor = (lang) => {
+  const l = String(lang || "en");
+  return LANGS.find((x) => x.toLowerCase() === l.toLowerCase()) || LANGS.find((x) => x.toLowerCase() === l.split("-")[0].toLowerCase()) || null;
+};
+const MODES = {
+  auto: { label: "", color: "#3b82f6", icon: "mdi:auto-fix", help: "" },
+  charge: { label: "", color: "#16a34a", icon: "mdi:battery-charging", help: "" },
+  discharge: { label: "", color: "#f59e0b", icon: "mdi:battery-arrow-down", help: "" },
+  hold: { label: "", color: "#6b7280", icon: "mdi:pause-circle", help: "" },
+};
+const DAYS = ["", "", "", "", "", "", ""];
+// The texts in use: English, and a translation on top (null for none). Shared constants are filled in again in place.
+const setTexts = (en, local, langs) => {
+  EN = en || EN;
+  if (langs) LANGS = langs;
+  LOCAL = local || {};
+  for (const m of Object.keys(MODES)) Object.assign(MODES[m], { label: t(`util.mode_${m}`), help: t(`util.mode_${m}_help`) });
+  ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].forEach((d, i) => { DAYS[i] = t(`util.day_${d}`); });
+};
+// Text kept in English on purpose: written for HomePower's maintainer (an issue report sent to GitHub).
+const en = (s) => s;
 const SERIES = ["#4c8bf5", "#e8710a", "#9334e6", "#12a4af", "#d93f6b", "#7a8b1f"];
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtW = (w) => (w == null ? "–" : Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`);
 const fmtKwh = (wh) => `${(wh / 1000).toFixed(1)} kWh`;
@@ -23,7 +48,7 @@ header ha-menu-button,header ha-icon-button{color:inherit}
 nav{display:flex;gap:4px;padding:0 16px;background:var(--card-background-color);border-bottom:1px solid var(--divider-color);overflow-x:auto}
 nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--secondary-text-color);padding:14px 16px;font:inherit;font-weight:500;cursor:pointer;display:flex;gap:6px;align-items:center;white-space:nowrap}
 nav button.on{color:var(--primary-color);border-color:var(--primary-color)}
-main{padding:16px;max-width:1200px;margin:0 auto}
+main{padding:16px 24px;margin:0 auto}
 .grid{display:grid;gap:16px}
 .g-tiles{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .g-cards{grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
@@ -68,7 +93,8 @@ main{padding:16px;max-width:1200px;margin:0 auto}
 [data-act=hist]:hover{background:var(--secondary-background-color)}
 [data-act=hist]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
 .modal.hist{max-width:860px}
-.flow{position:relative;width:100%;max-width:980px;margin:0 auto;container-type:inline-size}
+.setcols{columns:520px 3;column-gap:16px}.setcols>.card{break-inside:avoid;display:inline-block;width:100%;box-sizing:border-box}
+.flow{position:relative;width:100%;max-width:1400px;margin:0 auto;container-type:inline-size}
 .flow>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .ftrack{fill:none;stroke:var(--divider-color);stroke-width:3}
 .fglow{fill:none;stroke:transparent;stroke-linecap:round;opacity:0}
@@ -80,7 +106,7 @@ main{padding:16px;max-width:1200px;margin:0 auto}
   display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.18);overflow:hidden;padding:4%}
 .fcirc ha-icon{--mdc-icon-size:28cqi;color:var(--bc,var(--secondary-text-color))}
 .fcirc .fv{font-size:17cqi;font-weight:600;line-height:1.15;white-space:nowrap}
-.fcirc .fp{font-size:9.5cqi;color:var(--secondary-text-color);line-height:1.2;white-space:nowrap}
+.fcirc .fp{font-size:9.5cqi;color:var(--secondary-text-color);line-height:1.2;max-width:84%;text-align:center;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .fcirc .fs{font-size:10.5cqi;color:var(--secondary-text-color);line-height:1.2;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fsoc{width:58%;height:5%;min-height:3px;border-radius:3px;background:var(--divider-color);margin-top:4%;overflow:hidden}.fsoc i{display:block;height:100%;width:0;transition:width .6s}
 #fn-house .fcirc{--bc:var(--primary-color);border-width:4px}
@@ -202,4 +228,4 @@ const onFill = (hex) => {
   return (L + 0.05) / (0.0056 + 0.05) > 1.05 / (L + 0.05) ? "#111" : "#fff";      // #111 has a luminance of 0.0056
 };
 
-export { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, INK, onFill };
+export { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS };

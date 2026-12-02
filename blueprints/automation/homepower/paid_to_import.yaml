@@ -1,0 +1,70 @@
+blueprint:
+  name: HomePower - paid to import (below-zero price)
+  description: >-
+    When the electricity price goes below zero (an Agile "plunge" slot), sends a notification and, if you choose, switches
+    something on (a dishwasher, an immersion heater, a car charger), switching it off again when the price is back above zero.
+    HomePower itself charges the batteries to full at such times when "Below-zero prices" is on in its settings.
+  domain: automation
+  source_url: https://github.com/raymondjstone/HomePower/blob/master/blueprints/automation/homepower/paid_to_import.yaml
+  input:
+    price:
+      name: Price now
+      description: HomePower's "Electricity price now" sensor, or your tariff's current-rate sensor.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    loads:
+      name: Switch these on while you are paid (optional)
+      default: []
+      selector:
+        entity:
+          multiple: true
+          filter:
+            - domain:
+                - switch
+                - input_boolean
+    notify:
+      name: Notify
+      description: The notification action to send it with, for example notify.mobile_app_my_phone.
+      default: notify.notify
+      selector:
+        text:
+mode: queued
+variables:
+  loads: !input loads
+triggers:
+  - trigger: numeric_state
+    entity_id: !input price
+    below: 0
+    id: paid
+  - trigger: numeric_state
+    entity_id: !input price
+    above: 0
+    id: over
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: paid
+        sequence:
+          - action: !input notify
+            data:
+              title: HomePower
+              message: "You are being paid to use electricity now ({{ states(trigger.entity_id) }} a kWh)."
+          - if:
+              - condition: template
+                value_template: "{{ loads | count > 0 }}"
+            then:
+              - action: homeassistant.turn_on
+                target:
+                  entity_id: "{{ loads }}"
+      - conditions:
+          - condition: trigger
+            id: over
+          - condition: template
+            value_template: "{{ loads | count > 0 }}"
+        sequence:
+          - action: homeassistant.turn_off
+            target:
+              entity_id: "{{ loads }}"

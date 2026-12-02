@@ -1,0 +1,39 @@
+blueprint:
+  name: HomePower - pause control while something is on
+  description: >-
+    Pauses HomePower while an entity is on (for example a "maintenance" helper, or while an installer is working on the
+    system) and resumes it when the entity turns off. Pausing stops new commands and leaves the batteries as they are.
+  domain: automation
+  source_url: https://github.com/raymondjstone/HomePower/blob/master/blueprints/automation/homepower/pause_while_on.yaml
+  input:
+    trigger_entity:
+      name: Pause while this is on
+      selector:
+        entity:
+          filter:
+            - domain:
+                - input_boolean
+                - binary_sensor
+                - switch
+mode: queued
+triggers:
+  - trigger: state
+    entity_id: !input trigger_entity
+    to: "on"
+    id: "on"
+  - trigger: state
+    entity_id: !input trigger_entity
+    to: "off"
+    id: "off"
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: "on"
+        sequence:
+          - action: homepower.pause
+      - conditions:
+          - condition: trigger
+            id: "off"
+        sequence:
+          - action: homepower.resume

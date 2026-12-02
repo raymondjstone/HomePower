@@ -15,7 +15,7 @@ from typing import Any
 import re
 from datetime import date, timedelta
 
-from .energy import finite
+from .energy import finite, is_day
 from .serde import ValidationError, _flag
 
 SOCKET_MAX_W = 25_000.0     # more than one circuit can carry: a misread, not a socket
@@ -119,7 +119,7 @@ class SocketLog:
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, Any]]] = {}
         for day, socks in (data or {}).items():
-            if not isinstance(day, str) or not isinstance(socks, dict):
+            if not is_day(day) or not isinstance(socks, dict):
                 continue
             for sid, v in socks.items():
                 if isinstance(v, dict) and isinstance(v.get("kwh"), list) and len(v["kwh"]) == 48:

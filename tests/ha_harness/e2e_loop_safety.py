@@ -206,8 +206,11 @@ async def x1_limits_and_removal():
     await coord.release_x1_limits("a")                                # being deleted while the X1 does not answer: the user is told
     assert not [k for k in coord._event_state if k.startswith("x1lim:a:")]
     await coord.release_x1_limits("a")                                # nothing of HomePower's left in it
+    coord.__dict__.setdefault("_own_last", {})["a"] = ((10.0, 9.0), 0.0)   # its own lifetime counters, last reported
+    coord.__dict__.setdefault("_own_wait", {})["a"] = 0.0
     coord.set_config([], coord.schedules, coord.goals)                # the battery removed: what was kept about it goes
     assert "a" not in coord._snap.devices
+    assert "a" not in coord._own_last and "a" not in coord._own_wait   # (a new battery with the same name never gets them)
     print("x1       : limits written, and taken off on removal")
     await h.stop()
 

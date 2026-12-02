@@ -13,6 +13,8 @@ from typing import Any, cast
 
 from statistics import median
 
+from .energy import is_day
+
 KEEP_DAYS = 21          # daily energy per string kept for the usual share
 MIN_TOTAL_W = 300       # only judge while the inverter as a whole sees real light
 USED_V = 30.0           # a string seen above this voltage has panels on it
@@ -50,7 +52,7 @@ class PvHealth:
                 good: dict[str, list[float]] = {}
                 for day, vals in days.items():
                     try:
-                        if isinstance(day, str) and isinstance(vals, list) and len(vals) == 8:
+                        if is_day(day) and isinstance(vals, list) and len(vals) == 8:
                             good[day] = [max(0.0, _num(v)) for v in vals]
                     except (TypeError, ValueError):
                         continue

@@ -1,6 +1,6 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class). */
 export default (U) => {
-  const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS } = U;
+  const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en } = U;
   const GRID_INK = "var(--primary-text-color, #3c4043)";   // the grid's line: the theme's text colour (a fallback if a theme has none)
   const FLOW_GAP_MS = 15 * 60e3;      // the power chart: no reading for this long is a break in the line, not a straight line across
   return {
@@ -74,7 +74,7 @@ export default (U) => {
     const ylab = ticks.map((v) => `<span style="top:${((1 - (v - lo) / Math.max(1e-9, hi - lo)) * 100).toFixed(2)}%">${o.fmtY(v)}</span>`).join("");
     const xlab = xt.map((t, i) => `<span style="left:${i * 25}%">${this._fmtT(t, tmax - tmin)}</span>`).join("");
     return `<div class="plot"><div class="plot-y" style="height:${height}px">${ylab}</div>
-      <div class="plot-main"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${height}px" role="img" aria-label="${esc(o.ariaLabel || "Chart")}">${grid}${lines}</svg>
+      <div class="plot-main"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${height}px" role="img" aria-label="${esc(o.ariaLabel || _t("charts.chart"))}">${grid}${lines}</svg>
       <div class="plot-x">${xlab}</div></div></div>`;
   },
 
@@ -103,7 +103,7 @@ export default (U) => {
   _legend(chart, items) {
     return items.map((s) => {
       const off = this._isHidden(chart, s.key);
-      return `<button type="button" class="lg${off ? " off" : ""}" data-act="legend" data-chart="${esc(chart)}" data-key="${esc(s.key)}" aria-pressed="${!off}" title="${off ? "Show" : "Hide"}">${s.mark || `<i class="sw" style="background:${s.color}"></i>`}${esc(s.name)}</button>`;
+      return `<button type="button" class="lg${off ? " off" : ""}" data-act="legend" data-chart="${esc(chart)}" data-key="${esc(s.key)}" aria-pressed="${!off}" title="${off ? _t("charts.show") : _t("charts.hide")}">${s.mark || `<i class="sw" style="background:${s.color}"></i>`}${esc(s.name)}</button>`;
     }).join("");
   },
 
@@ -150,18 +150,18 @@ export default (U) => {
     };
     const series = ds.map((d, i) => ({ key: d.device_id, name: d.name, pts: line(this._hist[d.device_id], (ids[d.device_id] || {}).power), color: this._color(i), width: 2.4 }));
     // the house's grid power (+ importing): dashed, in the text colour, so it is never taken for a battery
-    series.push({ key: "__grid", name: "Grid", pts: line(this._hist.__grid, (this.data.entity_ids || {}).grid_power), color: GRID_INK, width: 1.8, dash: true,
+    series.push({ key: "__grid", name: _t("charts.grid"), pts: line(this._hist.__grid, (this.data.entity_ids || {}).grid_power), color: GRID_INK, width: 1.8, dash: true,
       mark: `<i class="sw" style="background:repeating-linear-gradient(90deg,${GRID_INK} 0 5px,transparent 5px 8px)"></i>` });
     for (let i = series.length - 1; i >= 0; i--) if (series[i].pts.length < 2) series.splice(i, 1);
-    if (!series.length) return `<div class="sub" style="color:var(--secondary-text-color)">Collecting live data… the chart fills in as readings arrive.</div>`;
+    if (!series.length) return `<div class="sub" style="color:var(--secondary-text-color)">${_t("charts.collecting_live_data_the_chart_fills")}</div>`;
     const all = series.flatMap((s) => s.pts), shown = series.filter((s) => !this._isHidden("flow", s.key));
     const m = Math.max(500, ...shown.flatMap((s) => s.pts).map((x) => Math.abs(x.v)));      // the scale fits what is shown
     const nt = this._niceTicks(-m, m, 4);
     const t0 = Math.min(tmin, ...all.map((x) => x.t));
     const covered = Math.round((now - Math.min(...all.map((x) => x.t))) / 60e3);
-    return `${this._plot(shown, { lo: nt.lo, hi: nt.hi, ticks: nt.ticks, tmin: t0, tmax: now, fmtY: (v) => (v === 0 ? "0" : fmtW(v)), ariaLabel: "Battery and grid power over time", gapMs: FLOW_GAP_MS })}
+    return `${this._plot(shown, { lo: nt.lo, hi: nt.hi, ticks: nt.ticks, tmin: t0, tmax: now, fmtY: (v) => (v === 0 ? "0" : fmtW(v)), ariaLabel: _t("charts.battery_and_grid_power_over_time"), gapMs: FLOW_GAP_MS })}
       <div class="legend">${this._legend("flow", series)}
-      <span>Batteries: above 0 = charging, below = discharging. Grid: above 0 = importing, below = exporting${covered < mins - 2 ? ` · showing the last ${covered} min so far (the page records while open${mins > 30 ? "; older data comes from Home Assistant history" : ""})` : ""}</span></div>`;
+      <span>${_t("charts.batteries_above_0_charging_below_discharging", { p0: covered < mins - 2 ? ` · ${_t("charts.showing_the_last_min_so_far", { covered, p0: mins > 30 ? _t("charts.older_data_comes_from_home_assistant") : "" })}` : "" })}</span></div>`;
   },
 
   // ---- charge level (%) over time: every battery on the Overview, one in its details sheet ----------------------------------
@@ -208,10 +208,10 @@ export default (U) => {
         .filter((x) => x.t >= tmin && x.t < first) : [];
       return { key: d.device_id, name: d.name, pts: this._downsample([...old, ...live], 300, FLOW_GAP_MS), color: this._color(Math.max(0, all.indexOf(d))), width: 2.4 };
     }).filter((s) => s.pts.length >= 2);
-    if (!series.length) return `<div class="sub" style="color:var(--secondary-text-color)">Collecting readings… the chart fills in as they arrive${(ids[(devs[0] || {}).device_id] || {}).soc ? "" : " (Home Assistant's history of the charge level is not available)"}.</div>`;
+    if (!series.length) return `<div class="sub" style="color:var(--secondary-text-color)">${_t("charts.collecting_readings_the_chart_fills_in", { p0: (ids[(devs[0] || {}).device_id] || {}).soc ? "" : _t("charts.home_assistant_s_history_of_the") })}</div>`;
     const shown = devs.length > 1 ? series.filter((s) => !this._isHidden(chart, s.key)) : series;
     const t0 = Math.min(tmin, ...series.flatMap((s) => s.pts.map((x) => x.t)));
-    return `${this._plot(shown, { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100], tmin: t0, tmax: now, fmtY: (v) => `${v}%`, ariaLabel: "Battery charge level over time", gapMs: FLOW_GAP_MS, height: devs.length > 1 ? 210 : 160 })}
+    return `${this._plot(shown, { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100], tmin: t0, tmax: now, fmtY: (v) => `${v}%`, ariaLabel: _t("charts.battery_charge_level_over_time"), gapMs: FLOW_GAP_MS, height: devs.length > 1 ? 210 : 160 })}
       ${devs.length > 1 ? `<div class="legend">${this._legend(chart, series)}</div>` : ""}`;
   },
 
@@ -261,7 +261,7 @@ export default (U) => {
       return `<div class="row"><div class="nm" title="${esc(d.name)}">${esc(d.name)}</div><div class="bar ${zi ? "zi" : ""}">${segs.join("")}<div class="now" style="left:${(nowH / 24) * 100}%"></div></div></div>`;
     }).join("");
     const ticks = `<div class="axis"><div></div><div><span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span></div></div>`;
-    const legend = `<div class="legend">${Object.entries(MODES).map(([k, m]) => `<span><i class="sw" style="background:${m.color}"></i>${m.label}</span>`).join("")}${this.data.settings.zero_import_device ? `<span><i class="sw" style="background:repeating-linear-gradient(45deg,#cbd5e1,#cbd5e1 3px,#93b4f5 3px,#93b4f5 6px)"></i>Zero-import when no schedule applies</span>` : ""}<span><i class="sw" style="background:var(--primary-text-color);width:3px"></i>Now</span></div>`;
+    const legend = `<div class="legend">${Object.entries(MODES).map(([k, m]) => `<span><i class="sw" style="background:${m.color}"></i>${m.label}</span>`).join("")}${this.data.settings.zero_import_device ? `<span><i class="sw" style="background:repeating-linear-gradient(45deg,#cbd5e1,#cbd5e1 3px,#93b4f5 3px,#93b4f5 6px)"></i>${_t("charts.zero_import_when_no_schedule_applies")}</span>` : ""}<span><i class="sw" style="background:var(--primary-text-color);width:3px"></i>${_t("charts.now")}</span></div>`;
     return `<div class="tl">${rows}${ticks}</div>${legend}`;
   },
 

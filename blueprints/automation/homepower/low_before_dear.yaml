@@ -1,0 +1,66 @@
+blueprint:
+  name: HomePower - battery low as a dear period starts
+  description: >-
+    Sends a notification when the electricity price rises above a level you choose (a dear or peak period starts) while the
+    home battery is below a charge level you choose, so you can put off big loads until the price falls again.
+  domain: automation
+  source_url: https://github.com/raymondjstone/HomePower/blob/master/blueprints/automation/homepower/low_before_dear.yaml
+  input:
+    battery:
+      name: Home battery
+      description: HomePower's "Home battery" sensor (the charge level of all batteries together).
+      selector:
+        entity:
+          filter:
+            - integration: homepower
+              domain: sensor
+    price:
+      name: Price now
+      description: HomePower's "Electricity price now" sensor, or your tariff's current-rate sensor.
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    dear_price:
+      name: Dear when the price is above
+      description: In the same unit as the price sensor (for example 0.30 for 30p in pounds).
+      default: 0.3
+      selector:
+        number:
+          min: -1
+          max: 100
+          step: 0.001
+          mode: box
+    low_pct:
+      name: Battery counts as low below (%)
+      default: 40
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    notify:
+      name: Notify
+      description: The notification action to send it with, for example notify.mobile_app_my_phone.
+      default: notify.notify
+      selector:
+        text:
+mode: single
+max_exceeded: silent
+triggers:
+  - trigger: numeric_state
+    entity_id: !input price
+    above: !input dear_price
+conditions:
+  - condition: numeric_state
+    entity_id: !input battery
+    below: !input low_pct
+actions:
+  - action: !input notify
+    data:
+      title: HomePower
+      message: >-
+        A dear period has started ({{ states(trigger.entity_id) }} a kWh) and the home battery is only at
+        {{ states(battery_entity) }}%. Big loads would come from the grid at this price.
+variables:
+  battery_entity: !input battery

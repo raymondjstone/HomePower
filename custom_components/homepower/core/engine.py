@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Callable, cast
 
+from .carbon import rank
 from .dayplan import DayPlan
 from .events import GOAL_ID as EVENT_GOAL_ID
 from .goals import Goal, next_deadline
@@ -57,6 +58,8 @@ class Settings:
     forecast_share: float = 0.5
     export_discharge: bool = False   # discharge to the grid while exporting pays more than buying the energy back later
     wear_cost: float = 0.0           # what a kWh through the battery costs in wear (main units): trading must beat it
+    paid_import: bool = False        # below-zero prices: charge while paid to import, soak up solar while exporting costs money
+    carbon_weight: float = 0.0       # goals: 0 = cheapest half-hours, 1 = lowest-carbon ones, a blend between
 
 
 @dataclass
@@ -92,6 +95,8 @@ class World:
     export_keep_pct: int = 0                       # paid export never takes a battery below this (what the house needs until it is cheap again)
     grid_event: bool = False                       # a demand-flexibility event (e.g. a saving session) is running: discharge, buy nothing
     day_plan: DayPlan | None = None                # where stored energy is worth most until refilling is cheapest (core/dayplan.py)
+    dispatching: bool = False                      # an Intelligent Octopus dispatch is running: the house is on the cheap rate (the car charges)
+    carbon_at: Callable[[datetime], float | None] | None = None   # the grid's carbon intensity forecast (gCO2/kWh), when there is one
 
 
 @dataclass
@@ -107,6 +112,9 @@ GOAL_TOLERANCE_PTS = 1.5   # an idle battery this close to a goal's target is le
 ROUND_TRIP = 0.85          # energy back out of a battery for each unit put in (charge and discharge losses together)
 EXPORT_REASON = "paid export"
 EVENT_REASON = "grid event"
+PAID_REASON = "paid to import"
+SOAK_REASON = "export price below zero"
+DISPATCH_REASON = "Intelligent Octopus dispatch (the house is on the cheap rate)"
 
 
 def export_pays(export_now: float | None, buyback: float | None, wear: float = 0.0) -> bool:
@@ -126,6 +134,12 @@ def _can_discharge(d: DevIn, above: int) -> bool:
     caps, act = d.config.caps, d.actual
     return (d.controllable and act.online and act.soc is not None and Mode.DISCHARGE in caps.supported_modes
             and caps.max_discharge_w > 0 and caps.power_control and act.soc > above + SOC_MARGIN)
+
+
+def _can_charge(d: DevIn) -> bool:
+    caps, act = d.config.caps, d.actual
+    return (act.online and act.soc is not None and act.soc < 100 and Mode.CHARGE in caps.supported_modes
+            and caps.max_charge_w > 0)
 
 
 def _floor(caps: Capabilities, w: World) -> int:
@@ -185,6 +199,8 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
         return out
     if w.rates is None and any(g.enabled and g.source != "solar" for g in w.goals):
         res.notes.append("goals need price data: set a rates entity or a fixed tariff")
+    if w.settings.carbon_weight > 0 and w.carbon_at is None:
+        res.notes.append("lowest-carbon charging is on but there is no carbon forecast yet: goals use the cheapest half-hours")
     for g in w.goals:
         if not g.enabled or (w.rates is None and g.source == "grid"):
             continue
@@ -238,7 +254,10 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
                 if g.source == "grid":
                     continue
             else:
-                allocs, unmet = plan_charge(w.now, deadline, needs, slots, g.max_power_w)
+                weight = w.settings.carbon_weight if w.carbon_at is not None else 0.0
+                allocs, unmet = plan_charge(w.now, deadline, needs, slots, g.max_power_w, key=rank(slots, w.carbon_at, weight))
+                if weight > 0:
+                    res.notes.append(f"goal '{g.id}': half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)")
                 res.allocs += allocs
                 for did in unmet:
                     res.notes.append(f"goal '{g.id}': cannot fully reach {target}% by {deadline:%H:%M} on {did}")
@@ -284,6 +303,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     goal_plan = _plan_goals(w, res, show_watched)
     entries: dict[str, ScheduleEntry] = {}
     goal_src: dict[str, str] = {}      # batteries whose instruction comes from a goal -> its charge source
+    soak: set[str] = set()              # batteries soaking up solar while exporting would cost money (charged from surplus only)
+    # Below-zero prices (Settings > Tariff, off by default): while importing pays, every battery that can charge fills up whatever
+    # the goals say; while exporting costs money, batteries nobody has instructed take the surplus instead of letting it go out.
+    paid = S.paid_import and w.price_now is not None and w.price_now < 0
+    costly_export = S.paid_import and not paid and w.export_price_now is not None and w.export_price_now < 0
 
     # ---- 1. who wants what
     # Paid export: with a day plan, only in the half-hours it picked (a better-paid one later gets the energy) and at its power,
@@ -298,6 +322,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         export_ok = bool(export_w)
     else:
         export_ok = S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost)
+    # While importing pays, the batteries fill up and stay full: exporting from a full one would be charged straight back (a
+    # flip between full-power export and charge every cycle, wearing the battery for nothing)
+    export_ok = export_ok and not paid
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         want, reason = None, ""
@@ -321,10 +348,22 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 continue
         elif (e := resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away)) is not None:
             want, reason, entries[did] = e.desired, f"schedule '{e.id}'", e
+        elif paid and _can_charge(d):
+            want, reason = (Desired(Mode.CHARGE, caps.max_charge_w, target_soc=100),
+                            f"{PAID_REASON}: the price is {cast(float, w.price_now):.3f} a kWh")
         elif did in goal_plan:
             want, reason, goal_src[did] = goal_plan[did]
         elif did == S.zero_import_device:
-            want, reason = _zero_import(w, d), "zero-import"
+            # during a dispatch the whole house is on the cheap rate: following the meter would empty the battery into the car
+            # during a dispatch the house is on the cheap rate, and while importing pays it is paid for: following the meter would
+            # empty the battery into the car, or turn down paid import (a full battery that cannot charge it)
+            if w.dispatching or paid:
+                want, reason = Desired(Mode.HOLD), f"zero-import, held: {DISPATCH_REASON if w.dispatching else PAID_REASON}"
+            else:
+                want, reason = _zero_import(w, d), "zero-import"
+        elif costly_export and _can_charge(d) and caps.power_control:
+            want, reason = Desired(Mode.CHARGE, caps.max_charge_w, target_soc=100), f"{SOAK_REASON}: soaking up spare solar"
+            soak.add(did)
         elif (export_ok and "discharge" not in w.load_blocks and _can_discharge(d, max(_floor(caps, w), w.export_keep_pct))
               and (w.day_plan is None or export_w.get(did, 0) > 0)):
             keep = max(_floor(caps, w), w.export_keep_pct)
@@ -373,6 +412,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # ---- 2b. where the charging energy may come from: the grid (fixed power), solar surplus only, or both
     src = {did: e.source for did, e in entries.items()}
     src.update({did: s for did, s in goal_src.items() if did not in entries})
+    src.update({did: "solar" for did in soak})
     trackers = [did for did, s in src.items() if did in res.wants and res.wants[did].mode is Mode.CHARGE and s in ("solar", "both")
                 and by_id[did].config.caps.power_control]
     if trackers:
@@ -498,6 +538,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # It is charging itself from the cheap rate (its own time-of-use setting): stop at the room-for-solar level.
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), f"stopped at {ceiling}% to leave room for solar"
             continue
+        if w.dispatching and d.actual.soc is not None and (d.actual.power_w or 0) <= 50:
+            # the car charges at the cheap rate, and so does the house: keep the stored energy for when it is dear again (a battery
+            # charging itself, from its own cheap-rate setting or its panels, is left to it: Hold would stop that)
+            res.wants[did], res.reasons[did] = Desired(Mode.HOLD), f"held: {DISPATCH_REASON}"
+            continue
         # A reserve battery already being held is released a little later than it is taken (no flapping at the edge).
         if d.config.extra.get("role") == "reserve" and others_have_charge(1 if d.release_pending else 3):
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), "kept in reserve while other batteries have charge"
@@ -522,4 +567,19 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w, online_net),
         S.discharge_cap_w,
     ))
+
+    # ---- 7. never an instruction the battery cannot carry out. The limits above stop charging and discharging with Hold, and a
+    # battery set up from Home Assistant entities may have no Hold: it is left to its own control instead (or to nothing).
+    for did in list(res.wants):
+        caps = by_id[did].config.caps
+        mode = res.wants[did].mode
+        if mode in caps.supported_modes:
+            continue
+        if Mode.AUTO in caps.supported_modes:
+            res.wants[did] = Desired(Mode.AUTO)
+            res.reasons[did] = f"{res.reasons.get(did, '')} (it cannot {mode.value}: left to its own control)".strip()
+        else:
+            del res.wants[did]
+            res.reasons.pop(did, None)
+            res.guard_held.pop(did, None)
     return res
