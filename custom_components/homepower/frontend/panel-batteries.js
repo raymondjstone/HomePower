@@ -1,25 +1,25 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class). */
 export default (U) => {
-  const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS } = U;
+  const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en } = U;
   return {
   // ---- batteries tab -----------------------------------------------------
   _batteries() {
-    const head = `<div class="bar-actions"><h2>Batteries</h2><button class="btn pri" data-act="add-battery"><ha-icon icon="mdi:plus"></ha-icon>Add battery</button></div>`;
-    if (!this.data.devices.length) return head + `<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>No batteries yet</h3>HomePower controls your batteries through the integrations you already have in Home Assistant (Anker SOLIX, EcoFlow…).<br><br><button class="btn pri" data-act="add-battery">Add your first battery</button></div>`;
+    const head = `<div class="bar-actions"><h2>${_t("batteries.batteries")}</h2><button class="btn pri" data-act="add-battery"><ha-icon icon="mdi:plus"></ha-icon>${_t("batteries.add_battery")}</button></div>`;
+    if (!this.data.devices.length) return head + `<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>${_t("batteries.no_batteries_yet")}</h3>${_t("batteries.homepower_controls_your_batteries_through_the")}<button class="btn pri" data-act="add-battery">${_t("batteries.add_your_first_battery")}</button></div>`;
     const cards = this.data.devices.map((d, i) => {
       const r = this._reading(d);
       return `<div class="card"><div class="bat">${this._ring(r.soc, 80)}<div class="info">
         <div class="nm"><span class="dot" style="background:${this._color(i)}"></span>${esc(d.name)} ${this._linkChip(r)}</div>
-        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${esc(this._profile(d.kind).label)}<br>Modes: ${(d.supported_modes || []).map((m) => (MODES[m] || {}).label).join(", ")}<br>${fmtKwh(d.capacity_wh)} · ${fmtW(d.max_charge_w)} in / ${fmtW(d.max_discharge_w)} out · min SOC ${d.min_soc}%</div></div></div>
-        <div style="margin-top:12px;display:flex;gap:8px;align-items:center"><button class="btn sm" title="Move earlier" data-act="move-battery" data-dir="-1" data-id="${esc(d.device_id)}" ${i === 0 ? "disabled" : ""}><ha-icon icon="mdi:arrow-left" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="Move later" data-act="move-battery" data-dir="1" data-id="${esc(d.device_id)}" ${i === this.data.devices.length - 1 ? "disabled" : ""}><ha-icon icon="mdi:arrow-right" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="All settings and readings" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon>Details</button><button class="btn sm" data-act="edit-battery" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>Edit</button>
-          <button class="btn sm" data-act="toggle-control" data-id="${esc(d.device_id)}" data-on="${d.control_enabled === false ? 1 : 0}">${d.control_enabled === false ? "Allow control" : "Stop control (monitor only)"}</button></div></div>`;
+        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${_t("batteries.modes_in_out_min_soc", { p0: esc(this._profile(d.kind).label), p1: (d.supported_modes || []).map((m) => (MODES[m] || {}).label).join(", "), p2: fmtKwh(d.capacity_wh), p3: fmtW(d.max_charge_w), p4: fmtW(d.max_discharge_w), min_soc: d.min_soc })}</div></div></div>
+        <div style="margin-top:12px;display:flex;gap:8px;align-items:center"><button class="btn sm" title="${_t("batteries.move_earlier")}" data-act="move-battery" data-dir="-1" data-id="${esc(d.device_id)}" ${i === 0 ? "disabled" : ""}><ha-icon icon="mdi:arrow-left" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="${_t("batteries.move_later")}" data-act="move-battery" data-dir="1" data-id="${esc(d.device_id)}" ${i === this.data.devices.length - 1 ? "disabled" : ""}><ha-icon icon="mdi:arrow-right" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="${_t("batteries.all_settings_and_readings")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.details")}</button><button class="btn sm" data-act="edit-battery" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.edit")}</button>
+          <button class="btn sm" data-act="toggle-control" data-id="${esc(d.device_id)}" data-on="${d.control_enabled === false ? 1 : 0}">${d.control_enabled === false ? _t("batteries.allow_control") : _t("batteries.stop_control_monitor_only")}</button></div></div>`;
     }).join("");
     return head + `<div class="grid g-cards">${cards}</div>`;
   },
 
   get _cat() { return this.data.catalogue || { profiles: [], drivers: {}, vendors: {} }; },
 
-  _profile(id) { return this._cat.profiles.find((p) => p.id === id) || this._cat.profiles.find((p) => p.id === "custom") || { driver: "entities", label: id, vendor: "Other", notes: "" }; },
+  _profile(id) { return this._cat.profiles.find((p) => p.id === id) || this._cat.profiles.find((p) => p.id === "custom") || { driver: "entities", label: id, vendor: _t("batteries.other"), notes: "" }; },
 
   _spec(pid) { return this._cat.drivers[this._profile(pid).driver] || { entities: [], mode_map: [], modes: [], connection: [] }; },
 
@@ -35,35 +35,35 @@ export default (U) => {
     const cat = this._cat;
     const vendors = [...new Set(cat.profiles.map((p) => p.vendor))];
     const profOpts = vendors.map((v) => `<optgroup label="${esc(v)}">${cat.profiles.filter((p) => p.vendor === v).map((p) => `<option value="${esc(p.id)}" ${p.id === d.kind ? "selected" : ""}>${esc(p.label)}</option>`).join("")}</optgroup>`).join("");
-    const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="Battery">
-      <h2>${isNew ? "Add battery" : "Edit battery"}</h2><p class="lead">HomePower connects to your battery directly. It does not need any other integration.</p>
-      <h3>1 · Which battery?</h3>
-      <div class="f"><select id="b-kind" aria-label="Which battery">${profOpts}</select></div>
+    const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="${_t("batteries.battery")}">
+      <h2>${isNew ? _t("batteries.add_battery") : _t("batteries.edit_battery")}</h2><p class="lead">${_t("batteries.homepower_connects_to_your_battery_directly")}</p>
+      <h3>${_t("batteries.1_which_battery")}</h3>
+      <div class="f"><select id="b-kind" aria-label="${_t("batteries.which_battery")}">${profOpts}</select></div>
       <div id="b-notes"></div>
-      <h3>2 · Connect</h3>
+      <h3>${_t("batteries.2_connect")}</h3>
       <div id="b-conn"></div>
       <div id="b-test"></div>
-      <h3>3 · Name</h3>
-      <div class="f"><label>Name</label><input type="text" id="b-name" maxlength="80" value="${esc(d.name)}" placeholder="e.g. Garage battery"></div>
-      <p class="hint" style="font-size:13px;color:var(--secondary-text-color);margin:6px 0">Capacity, power limits and minimum charge are read from the battery itself. Open "Limits" only to override them.</p>
-      <details ${isNew ? "" : "open"}><summary>Limits (read from the battery; override only if needed)</summary>
-        <div class="three"><div class="f"><label>Capacity (Wh)</label><input type="number" id="b-cap" value="${d.capacity_wh ?? ""}" placeholder="from the battery"></div>
-          <div class="f"><label>Max charge (W)</label><input type="number" id="b-mc" value="${d.max_charge_w ?? ""}" placeholder="from the battery"></div>
-          <div class="f"><label>Max discharge (W)</label><input type="number" id="b-md" value="${d.max_discharge_w ?? ""}" placeholder="from the battery"></div></div>
-        <div class="two"><div class="f"><label>Minimum SOC (%)</label><input type="number" id="b-min" min="0" max="100" value="${d.min_soc ?? ""}" placeholder="from the battery"></div>
-          <div class="f"><label>Priority (lower = discharges first)</label><input type="number" id="b-prio" value="${d.priority ?? 0}"></div></div>
-        <div class="f"><label>Does this battery's meter measure the whole house?</label><select id="b-gridmeter">${[["auto", "Usual for this model"], ["yes", "Yes: it sits at the house's grid connection, so its grid reading is the house's"], ["no", "No: it measures only itself, or another building's supply"]].map(([v, l]) => `<option value="${v}" ${(d.grid_meter || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
-          <span class="hint">Only a battery that measures the whole house can supply HomePower's grid reading. Plug-in batteries usually measure only themselves. An Anker X1 usually measures the house (while its own grid meter answers): choose No if yours is on another building's supply or a circuit of its own.</span></div>
-        <label style="display:flex;gap:6px;align-items:center;margin:4px 0 10px"><input type="checkbox" id="b-backuphouse" ${d.backup_powers_house ? "checked" : ""}>Its backup (EPS) sockets power the house</label>
-        <span class="hint" style="display:block;margin:-6px 0 10px">Tick this if the house is wired to run from this battery's backup sockets. Sockets set as on its backup sockets are then the house's own use (counted in the house), not kept apart from it.</span>
-        <div class="f"><label>Solar panels attached to this battery</label><select id="b-solar">${[["auto", "Detect automatically"], ["yes", "Yes"], ["no", "No"]].map(([v, l]) => `<option value="${v}" ${(d.solar || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-        <div class="f"><label>Role</label><select id="b-role"><option value="normal" ${d.role !== "reserve" ? "selected" : ""}>Everyday: used whenever the house needs it</option><option value="reserve" ${d.role === "reserve" ? "selected" : ""}>Reserve: held back until the other batteries have run down</option></select>
-          <span class="hint">A reserve battery needs control allowed and a battery that supports Hold. Solar still charges it.</span></div></details>
-      <h3>4 · Control</h3>
-      <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="b-control" ${d.control_enabled ? "checked" : ""} style="margin-top:3px"><span>Let HomePower send commands to this battery.<br><span class="hint" style="font-size:12px;color:var(--secondary-text-color)">Leave off at first: HomePower only reads and shows it. Turn on once the test readings above look right.</span></span></label>
+      <h3>${_t("batteries.3_name")}</h3>
+      <div class="f"><label>${_t("batteries.name")}</label><input type="text" id="b-name" maxlength="80" value="${esc(d.name)}" placeholder="${_t("batteries.e_g_garage_battery")}"></div>
+      <p class="hint" style="font-size:13px;color:var(--secondary-text-color);margin:6px 0">${_t("batteries.capacity_power_limits_and_minimum_charge")}</p>
+      <details ${isNew ? "" : "open"}><summary>${_t("batteries.limits_read_from_the_battery_override")}</summary>
+        <div class="three"><div class="f"><label>${_t("batteries.capacity_wh")}</label><input type="number" id="b-cap" value="${d.capacity_wh ?? ""}" placeholder="${_t("batteries.from_the_battery")}"></div>
+          <div class="f"><label>${_t("batteries.max_charge_w")}</label><input type="number" id="b-mc" value="${d.max_charge_w ?? ""}" placeholder="${_t("batteries.from_the_battery")}"></div>
+          <div class="f"><label>${_t("batteries.max_discharge_w")}</label><input type="number" id="b-md" value="${d.max_discharge_w ?? ""}" placeholder="${_t("batteries.from_the_battery")}"></div></div>
+        <div class="two"><div class="f"><label>${_t("batteries.minimum_soc")}</label><input type="number" id="b-min" min="0" max="100" value="${d.min_soc ?? ""}" placeholder="${_t("batteries.from_the_battery")}"></div>
+          <div class="f"><label>${_t("batteries.priority_lower_discharges_first")}</label><input type="number" id="b-prio" value="${d.priority ?? 0}"></div></div>
+        <div class="f"><label>${_t("batteries.does_this_battery_s_meter_measure")}</label><select id="b-gridmeter">${[["auto", _t("batteries.usual_for_this_model")], ["yes", _t("batteries.yes_it_sits_at_the_house")], ["no", _t("batteries.no_it_measures_only_itself_or")]].map(([v, l]) => `<option value="${v}" ${(d.grid_meter || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+          <span class="hint">${_t("batteries.only_a_battery_that_measures_the")}</span></div>
+        <label style="display:flex;gap:6px;align-items:center;margin:4px 0 10px"><input type="checkbox" id="b-backuphouse" ${d.backup_powers_house ? "checked" : ""}>${_t("batteries.its_backup_eps_sockets_power_the")}</label>
+        <span class="hint" style="display:block;margin:-6px 0 10px">${_t("batteries.tick_this_if_the_house_is")}</span>
+        <div class="f"><label>${_t("batteries.solar_panels_attached_to_this_battery")}</label><select id="b-solar">${[["auto", _t("batteries.detect_automatically")], ["yes", _t("batteries.yes")], ["no", _t("batteries.no")]].map(([v, l]) => `<option value="${v}" ${(d.solar || "auto") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+        <div class="f"><label>${_t("batteries.role")}</label><select id="b-role"><option value="normal" ${d.role !== "reserve" ? "selected" : ""}>${_t("batteries.everyday_used_whenever_the_house_needs")}</option><option value="reserve" ${d.role === "reserve" ? "selected" : ""}>${_t("batteries.reserve_held_back_until_the_other")}</option></select>
+          <span class="hint">${_t("batteries.a_reserve_battery_needs_control_allowed")}</span></div></details>
+      <h3>${_t("batteries.4_control")}</h3>
+      <label style="display:flex;gap:8px;align-items:flex-start"><input type="checkbox" id="b-control" ${d.control_enabled ? "checked" : ""} style="margin-top:3px"><span>${_t("batteries.let_homepower_send_commands_to_this")}</span></label>
       <div class="err" id="m-err"></div>
-      <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-battery" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>Remove</button>`}
-        <div class="r"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="save-battery" data-id="${isNew ? "" : esc(d.device_id)}">Save</button></div></div>
+      <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-battery" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.remove")}</button>`}
+        <div class="r"><button class="btn" data-act="close">${_t("batteries.cancel")}</button><button class="btn pri" data-act="save-battery" data-id="${isNew ? "" : esc(d.device_id)}">${_t("batteries.save")}</button></div></div>
     </div></div>`;
     this._openModal(html);
     this._draft = d;
@@ -77,52 +77,52 @@ export default (U) => {
     const vend = (cat.vendors[prof.vendor] || {}).regions;
     r.getElementById("b-notes").innerHTML = `<div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:6px">
       ${esc(prof.notes || "")}
-      <div class="chips"><span class="chip">Modes: ${(spec.modes || []).map((m) => (MODES[m] || {}).label).join(", ")}</span></div>
-      ${vend ? `<details><summary>Regions & setup notes</summary><p>${esc(vend)}</p></details>` : ""}</div>`;
+      <div class="chips"><span class="chip">${_t("batteries.modes", { p0: (spec.modes || []).map((m) => (MODES[m] || {}).label).join(", ") })}</span></div>
+      ${vend ? `<details><summary>${_t("batteries.regions_setup_notes")}</summary><p>${esc(vend)}</p></details>` : ""}</div>`;
     r.getElementById("b-test").innerHTML = "";
     const box = r.getElementById("b-conn");
     const help = spec.setup_help ? `<p class="hint" style="font-size:13px;color:var(--secondary-text-color);margin:0 0 6px">${esc(spec.setup_help)}</p>` : "";
     if (prof.driver === "anker_modbus") {
       box.innerHTML = `${help}
-        <div class="f"><button class="btn" data-act="scan-anker"><ha-icon icon="mdi:radar" style="--mdc-icon-size:16px"></ha-icon>Scan my network</button><div id="b-scan"></div></div>
-        <div class="three"><div class="f" style="grid-column:span 2"><label>Battery IP address *</label><input type="text" id="c-host" value="${esc(conn.host || "")}" placeholder="192.168.1.50"></div>
-          <div class="f"><label>Port</label><input type="number" id="c-port" value="${conn.port || 502}"></div></div>
+        <div class="f"><button class="btn" data-act="scan-anker"><ha-icon icon="mdi:radar" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.scan_my_network")}</button><div id="b-scan"></div></div>
+        <div class="three"><div class="f" style="grid-column:span 2"><label>${_t("batteries.battery_ip_address")}</label><input type="text" id="c-host" value="${esc(conn.host || "")}" placeholder="192.168.1.50"></div>
+          <div class="f"><label>${_t("batteries.port")}</label><input type="number" id="c-port" value="${conn.port || 502}"></div></div>
         <input type="hidden" id="c-unit_id" value="${conn.unit_id || 1}">
-        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>Test connection</button>`;
+        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.test_connection")}</button>`;
     } else if (prof.driver === "ecoflow_modbus") {
       box.innerHTML = `${help}
-        <div class="three"><div class="f" style="grid-column:span 2"><label>Battery IP address *</label><input type="text" id="c-host" value="${esc(conn.host || "")}" placeholder="192.168.1.50"></div>
-          <div class="f"><label>Port</label><input type="number" id="c-port" value="${conn.port || 502}"></div></div>
+        <div class="three"><div class="f" style="grid-column:span 2"><label>${_t("batteries.battery_ip_address")}</label><input type="text" id="c-host" value="${esc(conn.host || "")}" placeholder="192.168.1.50"></div>
+          <div class="f"><label>${_t("batteries.port")}</label><input type="number" id="c-port" value="${conn.port || 502}"></div></div>
         <input type="hidden" id="c-unit_id" value="${conn.unit_id || 1}">
-        <div class="f"><label><input type="checkbox" id="c-reverse_sign" ${conn.reverse_sign ? "checked" : ""}> Reverse the charge/discharge sign</label><span class="hint">Only if Test control charges when it should discharge.</span></div>
-        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>Test connection</button>`;
+        <div class="f"><label><input type="checkbox" id="c-reverse_sign" ${conn.reverse_sign ? "checked" : ""}> ${_t("batteries.reverse_the_charge_discharge_sign")}</label><span class="hint">${_t("batteries.only_if_test_control_charges_when")}</span></div>
+        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.test_connection")}</button>`;
     } else if (prof.driver === "ecoflow_stream") {
       const regions = spec.connection[0].options;
       box.innerHTML = `${help}
-        <div class="f"><label>Region *</label><select id="c-region">${regions.map((o) => `<option value="${o.value}" ${(conn.region || "eu") === o.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></div>
-        <div class="two"><div class="f"><label>Access Key *</label><input type="text" id="c-access_key" value="${esc(conn.access_key || "")}" autocomplete="off"></div>
-          <div class="f"><label>Secret Key *</label><input type="password" id="c-secret_key" value="" placeholder="${conn.secret_saved ? "(saved - leave blank to keep)" : ""}" autocomplete="new-password"></div></div>
-        <div class="f"><button class="btn" data-act="find-eco"><ha-icon icon="mdi:magnify" style="--mdc-icon-size:16px"></ha-icon>Find my batteries</button></div>
-        <div class="f"><label>Battery *</label><select id="c-sn">${conn.sn ? `<option value="${esc(conn.sn)}" selected>${esc(conn.sn)}</option>` : `<option value="">Press "Find my batteries" first</option>`}</select></div>
-        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>Test connection</button>`;
+        <div class="f"><label>${_t("batteries.region")}</label><select id="c-region">${regions.map((o) => `<option value="${o.value}" ${(conn.region || "eu") === o.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select></div>
+        <div class="two"><div class="f"><label>${_t("batteries.access_key")}</label><input type="text" id="c-access_key" value="${esc(conn.access_key || "")}" autocomplete="off"></div>
+          <div class="f"><label>${_t("batteries.secret_key")}</label><input type="password" id="c-secret_key" value="" placeholder="${conn.secret_saved ? _t("batteries.saved_leave_blank_to_keep") : ""}" autocomplete="new-password"></div></div>
+        <div class="f"><button class="btn" data-act="find-eco"><ha-icon icon="mdi:magnify" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.find_my_batteries")}</button></div>
+        <div class="f"><label>${_t("batteries.battery_2")}</label><select id="c-sn">${conn.sn ? `<option value="${esc(conn.sn)}" selected>${esc(conn.sn)}</option>` : `<option value="">${_t("batteries.press_find_my_batteries_first")}</option>`}</select></div>
+        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.test_connection")}</button>`;
     } else if (prof.driver === "modbus_generic") {
       const mp = conn.map || prof.preset_map || {};
       box.innerHTML = `${help}
-        <div class="three"><div class="f" style="grid-column:span 2"><label>Device IP address *</label><input type="text" id="c-host" value="${esc(conn.host || "")}" placeholder="192.168.1.60"></div>
-          <div class="f"><label>Port</label><input type="number" id="c-port" value="${conn.port || 502}"></div></div>
-        <div class="f"><label>Modbus unit ID</label><input type="number" id="c-unit_id" value="${conn.unit_id ?? prof.default_unit ?? 1}"></div>
-        <div class="f"><label>Register map (JSON)</label><textarea id="c-map" rows="9" style="font-family:monospace;font-size:12px;width:100%;padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color)">${esc(JSON.stringify(mp, null, 2))}</textarea>
-          <span class="hint">Needs at least "soc" and "power". Add "setpoint" and "mode" only if you want HomePower to control it.</span></div>
-        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>Test connection</button>`;
+        <div class="three"><div class="f" style="grid-column:span 2"><label>${_t("batteries.device_ip_address")}</label><input type="text" id="c-host" value="${esc(conn.host || "")}" placeholder="192.168.1.60"></div>
+          <div class="f"><label>${_t("batteries.port")}</label><input type="number" id="c-port" value="${conn.port || 502}"></div></div>
+        <div class="f"><label>${_t("batteries.modbus_unit_id")}</label><input type="number" id="c-unit_id" value="${conn.unit_id ?? prof.default_unit ?? 1}"></div>
+        <div class="f"><label>${_t("batteries.register_map_json")}</label><textarea id="c-map" rows="9" style="font-family:monospace;font-size:12px;width:100%;padding:8px;border-radius:8px;border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color)">${esc(JSON.stringify(mp, null, 2))}</textarea>
+          <span class="hint">${_t("batteries.needs_at_least_soc_and_power")}</span></div>
+        <button class="btn" data-act="test-battery"><ha-icon icon="mdi:lan-check" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.test_connection")}</button>`;
     } else {
       const ent = (keepValues && d.entities) || {};
       const en = this._hass.entities || {}, dv = this._hass.devices || {};
       const devs = Object.values(dv).filter((x) => Object.values(en).some((e) => e.device_id === x.id));
       box.innerHTML = `${help}
-        ${devs.length ? `<div class="f"><label>Auto-fill from a device</label><select id="b-devsel"><option value="">Choose a device…</option>${devs.map((x) => `<option value="${esc(x.id)}">${esc(x.name_by_user || x.name || x.id)}</option>`).join("")}</select></div>` : ""}
+        ${devs.length ? `<div class="f"><label>${_t("batteries.auto_fill_from_a_device")}</label><select id="b-devsel"><option value="">${_t("batteries.choose_a_device")}</option>${devs.map((x) => `<option value="${esc(x.id)}">${esc(x.name_by_user || x.name || x.id)}</option>`).join("")}</select></div>` : ""}
         ${spec.entities.map((f) => `<div class="f"><label>${esc(f.label)}${f.req ? " *" : ""}</label><input type="text" id="e-${f.k}" list="dl-${f.k}" value="${esc(ent[f.k] || "")}" placeholder="${f.domains[0]}.…" autocomplete="off"><datalist id="dl-${f.k}">${this._entityOptions(f.domains)}</datalist></div>`).join("")}
-        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="b-invchk" ${keepValues && d.invert_power ? "checked" : ""}>Power sensor reports discharging as positive (flip the sign)</label>
-        <h3>Mode names</h3><div class="two">${spec.mode_map.map((m) => `<div class="f"><label>${esc(m.label)}${m.optional ? " (optional)" : ""}</label><select id="mm-${m.k}"></select></div>`).join("")}</div>`;
+        <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="b-invchk" ${keepValues && d.invert_power ? "checked" : ""}>${_t("batteries.power_sensor_reports_discharging_as_positive")}</label>
+        <h3>${_t("batteries.mode_names")}</h3><div class="two">${spec.mode_map.map((m) => `<div class="f"><label>${esc(m.label)}${m.optional ? " (optional)" : ""}</label><select id="mm-${m.k}"></select></div>`).join("")}</div>`;
       this._pendingModes = (keepValues && d.mode_map) || {};
       this._fillModeSelects(pid);
     }
@@ -139,7 +139,7 @@ export default (U) => {
       const cur = sel.value || (this._pendingModes || {})[m.k] || "";
       const all = [...new Set([...opts, ...(cur && !opts.includes(cur) ? [cur] : [])])];
       const guess = cur || (m.rx ? all.find((o) => new RegExp(m.rx, "i").test(o)) : "") || "";
-      sel.innerHTML = `<option value="">${m.optional ? "(not used)" : all.length ? "Choose…" : "Pick the select entity first"}</option>` + all.map((o) => `<option ${o === guess ? "selected" : ""}>${esc(o)}</option>`).join("");
+      sel.innerHTML = `<option value="">${m.optional ? _t("batteries.not_used") : all.length ? _t("batteries.choose") : _t("batteries.pick_the_select_entity_first")}</option>` + all.map((o) => `<option ${o === guess ? "selected" : ""}>${esc(o)}</option>`).join("");
     }
   },
 
@@ -186,40 +186,40 @@ export default (U) => {
 
   async _scanAnker() {
     const box = this.shadowRoot.getElementById("b-scan");
-    box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:6px">Scanning your network… this can take a few seconds.</div>`;
+    box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:6px">${_t("batteries.scanning_your_network_this_can_take")}</div>`;
     try {
       const { found } = await this._hass.callWS({ type: "homepower/discover/anker" });
       box.innerHTML = found.length
-        ? `<div class="chips" style="margin-top:8px">${found.map((f) => `<button class="btn sm" data-act="pick-host" data-host="${esc(f.host)}" data-port="${f.port}">${esc(f.host)} · ${esc(f.model || "Anker battery")} · ${Math.round(f.soc)}%</button>`).join("")}</div>`
-        : `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:6px">Nothing found. Check Modbus TCP is switched on in the Anker app, or type the battery's IP address below.</div>`;
+        ? `<div class="chips" style="margin-top:8px">${found.map((f) => `<button class="btn sm" data-act="pick-host" data-host="${esc(f.host)}" data-port="${f.port}">${esc(f.host)} · ${esc(f.model || _t("batteries.anker_battery"))} · ${Math.round(f.soc)}%</button>`).join("")}</div>`
+        : `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:6px">${_t("batteries.nothing_found_check_modbus_tcp_is")}</div>`;
     } catch (e) { box.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; }
   },
 
   async _findEco() {
     const r = this.shadowRoot, v = (k) => r.getElementById("c-" + k).value.trim();
-    if (!v("access_key") || !v("secret_key")) return this._err("Enter the Access Key and Secret Key first.");
+    if (!v("access_key") || !v("secret_key")) return this._err(_t("batteries.enter_the_access_key_and_secret"));
     this._err("");
     try {
       const { devices } = await this._hass.callWS({ type: "homepower/discover/ecoflow", region: v("region"), access_key: v("access_key"), secret_key: v("secret_key") });
       r.getElementById("c-sn").innerHTML = devices.length
-        ? devices.map((d) => `<option value="${esc(d.sn)}">${esc(d.name)} (${esc(d.sn)})${d.online ? "" : " - offline"}</option>`).join("")
-        : `<option value="">No batteries on that account</option>`;
+        ? devices.map((d) => `<option value="${esc(d.sn)}">${esc(d.name)} (${esc(d.sn)})${d.online ? "" : _t("batteries.offline")}</option>`).join("")
+        : `<option value="">${_t("batteries.no_batteries_on_that_account")}</option>`;
     } catch (e) { this._err(e.message || String(e)); }
   },
 
   async _testBattery(origId) {
     const r = this.shadowRoot, box = r.getElementById("b-test");
-    box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:8px">Connecting…</div>`;
+    box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:8px">${_t("batteries.connecting")}</div>`;
     const d = this._collectBattery(origId);
     try {
       const info = await this._hass.callWS({ type: "homepower/probe", device: { kind: d.kind, device_id: origId || "", connection: d.connection } });
       const p = info.power_w;
-      box.innerHTML = `<div class="card" style="margin-top:8px;border-color:#16a34a"><b style="color:var(--hp-ok)">Connected</b> · ${esc(info.model || "battery")}${info.serial ? " · " + esc(info.serial) : ""}
-        <div class="chips">${info.capacity_wh ? `<span class="chip">${(info.capacity_wh / 1000).toFixed(1)} kWh</span>` : ""}<span class="chip">Charge ${info.soc != null ? Math.round(info.soc) + "%" : "–"}</span>${info.max_charge_w || info.max_discharge_w ? `<span class="chip">Up to ${info.max_charge_w || "?"} W in / ${info.max_discharge_w || "?"} W out</span>` : ""}<span class="chip">${p == null ? "–" : Math.abs(p) < 20 ? "Idle" : (p > 0 ? "Charging " : "Discharging ") + fmtW(Math.abs(p))}</span>${info.grid_w != null ? `<span class="chip">Grid ${fmtW(Math.abs(info.grid_w))} ${info.grid_w > 0 ? "import" : "export"}</span>` : ""}${info.pv_w != null ? `<span class="chip">Solar ${fmtW(info.pv_w)}</span>` : ""}</div></div>`;
+      box.innerHTML = `<div class="card" style="margin-top:8px;border-color:#16a34a"><b style="color:var(--hp-ok)">${_t("batteries.connected")}</b> · ${esc(info.model || "battery")}${info.serial ? " · " + esc(info.serial) : ""}
+        <div class="chips">${info.capacity_wh ? `<span class="chip">${(info.capacity_wh / 1000).toFixed(1)} kWh</span>` : ""}<span class="chip">${_t("batteries.charge", { p0: info.soc != null ? Math.round(info.soc) + "%" : "–" })}</span>${info.max_charge_w || info.max_discharge_w ? `<span class="chip">${_t("batteries.up_to_w_in_w_out", { p0: info.max_charge_w || "?", p1: info.max_discharge_w || "?" })}</span>` : ""}<span class="chip">${p == null ? "–" : Math.abs(p) < 20 ? _t("batteries.idle") : (p > 0 ? _t("batteries.charging") : _t("batteries.discharging")) + fmtW(Math.abs(p))}</span>${info.grid_w != null ? `<span class="chip">${_t("batteries.grid", { p0: fmtW(Math.abs(info.grid_w)), p1: info.grid_w > 0 ? _t("batteries.import") : _t("batteries.export") })}</span>` : ""}${info.pv_w != null ? `<span class="chip">${_t("batteries.solar", { p0: fmtW(info.pv_w) })}</span>` : ""}</div></div>`;
       const fill = (id, val) => { const el = r.getElementById(id); if (el && !el.value && val) el.value = val; };
       fill("b-cap", info.capacity_wh); fill("b-mc", info.max_charge_w); fill("b-md", info.max_discharge_w); fill("b-min", info.min_soc);
       if (!r.getElementById("b-name").value && info.model) r.getElementById("b-name").value = info.model;
-    } catch (e) { box.innerHTML = `<div class="err">Could not read the battery: ${esc(e.message || e)}</div>`; }
+    } catch (e) { box.innerHTML = `<div class="err">${_t("batteries.could_not_read_the_battery", { p0: esc(e.message || e) })}</div>`; }
   },
 
   };

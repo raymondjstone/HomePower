@@ -4,7 +4,7 @@
    The page itself is drawn once (its layout depends only on which batteries there are); each update then only changes the
    figures, colours and speeds in place, so the moving dots never jump back to the start. */
 export default (U) => {
-  const { esc, fmtW } = U;
+  const { esc, fmtW, _t, en } = U;
   const IDLE = 20, DASH = 20;
   // Wide: grid, house and solar in a row with the batteries below. Narrow (a phone): grid and solar above the house, so the
   // circles stay big enough to read.
@@ -102,9 +102,9 @@ export default (U) => {
     const fold = (list, n, key, parent) => list.length <= n ? list : [...list.slice(0, n - 1),
       { key, parent, name: `${list.length - n + 1} more`, icon: "mdi:power-socket-uk", members: list.slice(n - 1).flatMap((k) => k.members) }];
     const top = fold(lists[""], most, "more", "");
-    if (all.length) top.push({ key: "other", parent: "", name: "Unallocated", icon: "mdi:help-circle-outline", members: ["other"] });
+    if (all.length) top.push({ key: "other", parent: "", name: _t("flow.unallocated"), icon: "mdi:help-circle-outline", members: ["other"] });
     const under = {};
-    for (const [p, list] of Object.entries(lists)) if (p) under[p] = fold(list, mostUnder, `b:${p}:more`, p);
+    for (const [p, list] of Object.entries(lists)) if (p) under[p] = fold(list, mostUnder, _t("flow.b_more", { p }), p);
     return { top, under };
   },
 
@@ -120,25 +120,25 @@ export default (U) => {
   _flowView() {
     const ds = this.data.devices || [];
     if (!ds.length) {
-      return `<div class="card empty"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon><h3>No batteries yet</h3>
-        Add a battery to see how power flows around your home.<br><br><button class="btn pri" data-act="add-battery"><ha-icon icon="mdi:plus"></ha-icon>Add battery</button></div>`;
+      return `<div class="card empty"><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon><h3>${_t("flow.no_batteries_yet")}</h3>
+        ${_t("flow.add_a_battery_to_see_how")}<button class="btn pri" data-act="add-battery"><ha-icon icon="mdi:plus"></ha-icon>${_t("flow.add_battery")}</button></div>`;
     }
     const L = this._flowLayout(), { W, H, R, HOUSE, GRID, SOLAR } = L.G;
     this._flowLayoutNow = L;                       // which circles the sockets have (the figures are put in by _flowPatch)
     const pos = (x, y) => `left:${(x / W) * 100}%;top:${(y / H) * 100}%`;
-    const size = (r) => `width:${((2 * r) / W) * 100}%`;
+    const size = (r) => _t("flow.width", { p0: ((2 * r) / W) * 100 });
     const node = (id, x, y, r, icon, label, extra = "", attrs = "", css = "") => `<div class="fnode" id="fn-${id}" style="${pos(x, y)};${size(r)}${css}"${attrs}>
       <div class="fcirc"><ha-icon icon="${icon}"></ha-icon><b class="fv">–</b><span class="fs">${label}</span>${extra}</div></div>`;
     const paths = L.lines.map((l) => `<path class="ftrack" d="${l.d}"/><path class="fglow" data-k="${esc(l.key)}" d="${l.d}"/><path class="fdots" data-k="${esc(l.key)}" d="${l.d}" stroke-dasharray="0 ${DASH}"/>`).join("");
     const labels = L.lines.filter((l) => !l.nolabel).map((l) => `<div class="flbl" data-k="${esc(l.key)}" style="${pos(l.mid[0], l.mid[1])}"></div>`).join("");
     const bats = L.bats.map((b) => node(`bat-${slugId(b.d.device_id)}`, b.x, b.y, b.r, "mdi:home-battery", esc(b.d.name),
       `<span class="fp">–</span><div class="fsoc"><i style="background:${this._color(b.i)}"></i></div>`, this._histAttr("flow"), `;--bc:${this._color(b.i)}`)).join("");
-    return `<div class="card flowcard"><h2><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon>Power flow <span class="sub" id="fage" style="font-weight:400;font-size:13px">live</span></h2>
-      <div class="flow" style="aspect-ratio:${W}/${H}" role="img" aria-label="Live power flow between the grid, ${L.solar ? "solar, " : ""}the batteries and the house${L.sock.length ? ", and out to the sockets" : ""}">
+    return `<div class="card flowcard"><h2><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon>${_t("flow.power_flow")} <span class="sub" id="fage" style="font-weight:400;font-size:13px">${_t("flow.live")}</span></h2>
+      <div class="flow" style="aspect-ratio:${W}/${H}" role="img" aria-label="${_t("flow.live_power_flow_between_the_grid", { p0: L.solar ? "solar, " : "", p1: L.sock.length ? _t("flow.and_out_to_the_sockets") : "" })}">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${paths}</svg>
-        ${node("grid", GRID[0], GRID[1], R, "mdi:transmission-tower", "Grid", "", this._histAttr("grid"))}
-        ${node("house", HOUSE[0], HOUSE[1], R + 8, "mdi:home", "House")}
-        ${L.solar ? node("solar", SOLAR[0], SOLAR[1], R, "mdi:solar-power", "Solar", "", this._histAttr("solar")) : ""}
+        ${node("grid", GRID[0], GRID[1], R, "mdi:transmission-tower", _t("flow.grid"), "", this._histAttr("grid"))}
+        ${node("house", HOUSE[0], HOUSE[1], R + 8, "mdi:home", _t("flow.house"))}
+        ${L.solar ? node("solar", SOLAR[0], SOLAR[1], R, "mdi:solar-power", _t("flow.solar"), "", this._histAttr("solar")) : ""}
         ${bats}${L.sock.map((k) => node(sockId(k.key), k.x, k.y, k.r, esc(k.icon), esc(k.name), k.where ? `<span class="fp">${esc(k.where)}</span>` : "", "", ";--bc:var(--secondary-text-color, #6b7280)")).join("")}${labels}
       </div>
       <div class="fsum" id="fsum" aria-live="polite"></div></div>`;
@@ -184,22 +184,22 @@ export default (U) => {
     const f = this._flowNow(), lines = {};
     const set = (id, v, s) => { const n = root.getElementById("fn-" + id); if (!n) return n; n.querySelector(".fv").textContent = v; if (s != null) n.querySelector(".fs").textContent = s; return n; };
     // grid: + importing flows grid -> house
-    const g = set("grid", f.grid == null ? "–" : fmtW(Math.abs(f.grid)), f.grid == null ? "No reading" : Math.abs(f.grid) < IDLE ? "Balanced" : f.grid > 0 ? "Importing" : "Exporting");
+    const g = set("grid", f.grid == null ? "–" : fmtW(Math.abs(f.grid)), f.grid == null ? _t("flow.no_reading") : Math.abs(f.grid) < IDLE ? _t("flow.balanced") : f.grid > 0 ? _t("flow.importing") : _t("flow.exporting"));
     lines.grid = { w: f.grid, col: f.grid > 0 ? U.INK.err : U.INK.charge };
     if (g) g.classList.toggle("off", f.grid == null);
     set("house", f.house == null ? "–" : fmtW(f.house), "House");
     if (root.getElementById("fn-solar")) { set("solar", f.pv == null ? "–" : fmtW(f.pv), "Solar"); lines.solar = { w: f.pv, col: "var(--hp-solar)" }; }
     for (const b of f.bats) {
       const lv = b.r.lv || {}, soc = b.r.soc;
-      const n = set(`bat-${slugId(b.d.device_id)}`, soc != null && b.r.online ? `${Math.round(soc)}%` : b.r.online ? "–" : "Offline", b.d.name);
+      const n = set(`bat-${slugId(b.d.device_id)}`, soc != null && b.r.online ? `${Math.round(soc)}%` : b.r.online ? "–" : _t("flow.offline"), b.d.name);
       if (n) {
-        n.querySelector(".fp").textContent = (b.r.waiting ? "waiting" : !b.r.online ? "" : b.w == null ? "no reading" : Math.abs(b.w) < IDLE ? "idle" : b.w > 0 ? "charging" : "discharging")
+        n.querySelector(".fp").textContent = (b.r.waiting ? "waiting" : !b.r.online ? "" : b.w == null ? _t("flow.no_reading_2") : Math.abs(b.w) < IDLE ? "idle" : b.w > 0 ? "charging" : "discharging")
           + (b.pv != null && b.pv >= IDLE ? ` · solar ${fmtW(b.pv)}` : "")     // its own panels, part of this battery
           // and how much of it its inverter passes on, when that is less (what it loses, and weak solar it cannot start on)
-          + (b.pv != null && b.pv >= IDLE && lv.pv_used_w != null && b.pv - lv.pv_used_w >= IDLE ? ` (${fmtW(lv.pv_used_w)} used)` : "");
+          + (b.pv != null && b.pv >= IDLE && lv.pv_used_w != null && b.pv - lv.pv_used_w >= IDLE ? ` ${_t("flow.used", { p0: fmtW(lv.pv_used_w) })}` : "");
         n.classList.toggle("off", !b.r.online);
         const bar = n.querySelector(".fsoc i"); if (bar) bar.style.width = `${Math.max(0, Math.min(100, soc || 0))}%`;
-        n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? "no power reading" : "offline") : Math.abs(b.w) < IDLE ? "idle" : (b.w > 0 ? "charging " : "discharging ") + fmtW(Math.abs(b.w))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
+        n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? _t("flow.no_power_reading") : _t("flow.offline_2")) : Math.abs(b.w) < IDLE ? _t("flow.idle") : (b.w > 0 ? "charging " : "discharging ") + fmtW(Math.abs(b.w))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
       }
       // a battery discharging (-) sends power towards the house
       // (less what its backup port gives the sockets on it: that is drawn on their own lines, not counted into the house too)
@@ -208,7 +208,7 @@ export default (U) => {
     // sockets: power going out of the house to each (+ from the house towards the socket)
     for (const [key, w] of Object.entries(f.socks || {})) {
       const n = set(sockId(key), w == null ? "–" : fmtW(w));
-      if (n) { n.classList.toggle("off", w == null); const wh = n.querySelector(".fp"); n.title = `${n.querySelector(".fs").textContent}${wh ? " (" + wh.textContent + ")" : ""}: ${w == null ? "no reading" : fmtW(w)}${key === "other" ? " (the house's use the sockets do not measure: the house's figure less every socket's)" : ""}`; }
+      if (n) { n.classList.toggle("off", w == null); const wh = n.querySelector(".fp"); n.title = `${n.querySelector(".fs").textContent}${wh ? " (" + wh.textContent + ")" : ""}: ${w == null ? _t("flow.no_reading_2") : fmtW(w)}${key === "other" ? _t("flow.the_house_s_use_the_sockets") : ""}`; }
       lines["sock:" + key] = { w, col: "var(--secondary-text-color, #6b7280)" };
     }
     const reduce = this._flowReduced();
@@ -237,7 +237,7 @@ export default (U) => {
     const age = root.getElementById("fage");
     if (age) {
       const s = Math.round((Date.now() - (this._liveAt || 0)) / 1000), late = !this._liveAt || s > 30;
-      age.textContent = !this._liveAt ? "waiting for the first update" : late ? `last update ${s < 120 ? s + " s" : Math.round(s / 60) + " min"} ago` : "live";
+      age.textContent = !this._liveAt ? _t("flow.waiting_for_the_first_update") : late ? _t("flow.last_update_ago", { p0: s < 120 ? s + " s" : Math.round(s / 60) + " min" }) : _t("flow.live");
       age.style.color = late ? "#b45309" : "";
     }
     this._flowStart();
@@ -258,20 +258,20 @@ export default (U) => {
       chg += c; thru += -b.toHouse - c;
     }
     const imp = f.grid > 0 ? f.grid : 0, exp = f.grid < 0 ? -f.grid : 0, pv = f.pv > 0 ? f.pv : 0;
-    const parts = [[imp, "Grid", U.INK.err], [dis, "Batteries", U.INK.discharge], [pv, "Solar", "var(--hp-solar)"]].filter((x) => x[0] >= IDLE);
+    const parts = [[imp, _t("flow.grid"), U.INK.err], [dis, _t("flow.batteries"), U.INK.discharge], [pv, _t("flow.solar"), "var(--hp-solar)"]].filter((x) => x[0] >= IDLE);
     const tot = parts.reduce((a, x) => a + x[0], 0);
     const bar = tot ? `<div class="fbar">${parts.map(([v, n, c]) => `<i style="width:${((v / tot) * 100).toFixed(1)}%;background:${c}" title="${n} ${fmtW(v)}"></i>`).join("")}</div>` : "";
     const sw = (c) => `<i class="sw" style="background:${c}"></i>`;
-    const from = parts.length ? `Power in: ${parts.map(([v, n, c]) => `<span class="fsi">${sw(c)}${n} <b>${fmtW(v)}</b> (${Math.round((v / tot) * 100)}%)</span>`).join(" ")}` : "Nothing flowing in right now";
-    const to = [chg >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}charging batteries <b>${fmtW(chg)}</b></span>` : "",
-      thru >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}through a battery to its backup sockets <b>${fmtW(thru)}</b></span>` : "", exp >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}exporting <b>${fmtW(exp)}</b></span>` : ""].filter(Boolean);
-    const sk = f.measured != null ? `<span class="fsi">Sockets <b>${fmtW(f.measured)}</b></span>${f.socks && f.socks.other != null ? `<span class="fsi">Unallocated <b>${fmtW(f.socks.other)}</b></span>` : ""}` : "";
-    el.innerHTML = `${bar}<div class="legend"><span>${from}</span>${f.house != null ? `<span class="fsi">House using <b>${fmtW(f.house)}</b></span>` : ""}${sk}${to.length ? `<span>Going to: ${to.join(" ")}</span>` : ""}</div>`
-      + (f.over ? `<p class="hint" style="font-size:12px;color:#b45309;margin:6px 0 0">The sockets add up to more than the house is using: two may measure the same thing, or one feeds a battery (Sockets tab).</p>` : "");
+    const from = parts.length ? `${_t("flow.power_in", { p0: parts.map(([v, n, c]) => `<span class="fsi">${sw(c)}${n} <b>${fmtW(v)}</b> (${Math.round((v / tot) * 100)}%)</span>`).join(" ") })}` : _t("flow.nothing_flowing_in_right_now");
+    const to = [chg >= IDLE ? `<span class="fsi">${_t("flow.charging_batteries", { p0: sw(U.INK.charge) })} <b>${fmtW(chg)}</b></span>` : "",
+      thru >= IDLE ? `<span class="fsi">${_t("flow.through_a_battery_to_its_backup", { p0: sw(U.INK.charge) })} <b>${fmtW(thru)}</b></span>` : "", exp >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}exporting <b>${fmtW(exp)}</b></span>` : ""].filter(Boolean);
+    const sk = f.measured != null ? `<span class="fsi">${_t("flow.sockets")} <b>${fmtW(f.measured)}</b></span>${f.socks && f.socks.other != null ? `<span class="fsi">${_t("flow.unallocated")} <b>${fmtW(f.socks.other)}</b></span>` : ""}` : "";
+    el.innerHTML = `${bar}<div class="legend"><span>${from}</span>${f.house != null ? `<span class="fsi">${_t("flow.house_using")} <b>${fmtW(f.house)}</b></span>` : ""}${sk}${to.length ? `<span>${_t("flow.going_to", { p0: to.join(" ") })}</span>` : ""}</div>`
+      + (f.over ? `<p class="hint" style="font-size:12px;color:#b45309;margin:6px 0 0">${_t("flow.the_sockets_add_up_to_more")}</p>` : "");
   },
 
   _flowReduced() {
-    try { return !!(globalThis.matchMedia && globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches); } catch (e) { return false; }
+    try { return !!(globalThis.matchMedia && globalThis.matchMedia(_t("flow.prefers_reduced_motion_reduce")).matches); } catch (e) { return false; }
   },
 
   // Moves the dots: each line's dash offset advances by its speed, so a change of speed carries on smoothly from where it is.

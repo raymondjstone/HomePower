@@ -38,7 +38,7 @@ def _asset_tag() -> str:
     import hashlib
 
     h = hashlib.sha1()
-    for path in sorted((Path(__file__).parent / "frontend").glob("*.js")):   # the panel is split over several files
+    for path in sorted((Path(__file__).parent / "frontend").rglob("*.js")):   # the panel's files and its translations (i18n/)
         try:
             h.update(path.read_bytes())
         except OSError:

@@ -1,12 +1,37 @@
 /* HomePower sidebar panel - dependency-free web component for Home Assistant. */
-const MODES = {
-  auto: { label: "Auto", color: "#3b82f6", icon: "mdi:auto-fix", help: "Device's own self-consumption logic" },
-  charge: { label: "Charge", color: "#16a34a", icon: "mdi:battery-charging", help: "Force charge" },
-  discharge: { label: "Discharge", color: "#f59e0b", icon: "mdi:battery-arrow-down", help: "Force discharge" },
-  hold: { label: "Hold", color: "#6b7280", icon: "mdi:pause-circle", help: "Neither charge nor discharge" },
+// ---- translations: every text the panel shows is looked up by key (i18n/en.js holds the English, i18n/<language>.js a
+// translation). A key a translation lacks is shown in English. {name} in a text is filled from the values given.
+let LANGS = [];              // the translations shipped in i18n/ besides English (their language codes, e.g. "de", "pt-BR": i18n/en.js lists them)
+let EN = {}, LOCAL = {};
+const t = (key, vars) => {
+  let s = LOCAL[key] ?? EN[key];
+  if (s == null) return key;
+  if (vars) s = s.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
+  return s;
 };
+// The translation to use for a Home Assistant language ("de-CH" falls back to "de"), or null for English.
+const langFor = (lang) => {
+  const l = String(lang || "en");
+  return LANGS.find((x) => x.toLowerCase() === l.toLowerCase()) || LANGS.find((x) => x.toLowerCase() === l.split("-")[0].toLowerCase()) || null;
+};
+const MODES = {
+  auto: { label: "", color: "#3b82f6", icon: "mdi:auto-fix", help: "" },
+  charge: { label: "", color: "#16a34a", icon: "mdi:battery-charging", help: "" },
+  discharge: { label: "", color: "#f59e0b", icon: "mdi:battery-arrow-down", help: "" },
+  hold: { label: "", color: "#6b7280", icon: "mdi:pause-circle", help: "" },
+};
+const DAYS = ["", "", "", "", "", "", ""];
+// The texts in use: English, and a translation on top (null for none). Shared constants are filled in again in place.
+const setTexts = (en, local, langs) => {
+  EN = en || EN;
+  if (langs) LANGS = langs;
+  LOCAL = local || {};
+  for (const m of Object.keys(MODES)) Object.assign(MODES[m], { label: t(`util.mode_${m}`), help: t(`util.mode_${m}_help`) });
+  ["mon", "tue", "wed", "thu", "fri", "sat", "sun"].forEach((d, i) => { DAYS[i] = t(`util.day_${d}`); });
+};
+// Text kept in English on purpose: written for HomePower's maintainer (an issue report sent to GitHub).
+const en = (s) => s;
 const SERIES = ["#4c8bf5", "#e8710a", "#9334e6", "#12a4af", "#d93f6b", "#7a8b1f"];
-const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtW = (w) => (w == null ? "–" : Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`);
 const fmtKwh = (wh) => `${(wh / 1000).toFixed(1)} kWh`;
@@ -202,4 +227,4 @@ const onFill = (hex) => {
   return (L + 0.05) / (0.0056 + 0.05) > 1.05 / (L + 0.05) ? "#111" : "#fff";      // #111 has a luminance of 0.0056
 };
 
-export { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, INK, onFill };
+export { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS };

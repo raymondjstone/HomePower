@@ -7,6 +7,7 @@ const w = new JSDOM("<body></body>", { url: "http://localhost/" }).window;
 for (const k of ["HTMLElement", "customElements", "document"]) globalThis[k] = w[k];
 globalThis.window = w;
 await import(pathToFileURL(path.join(HERE, "..", "..", "custom_components", "homepower", "frontend", "homepower-card.js")).href);
+await customElements.get("homepower-card").ready;      // its texts (i18n/en.js) have loaded
 let failures = 0;
 const must = (n, ok, x = "") => { console.log(ok ? "ok  " : "FAIL", n, ok ? "" : x); if (!ok) failures++; };
 const el = document.createElement("homepower-card"); document.body.appendChild(el);

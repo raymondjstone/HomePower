@@ -54,8 +54,8 @@ const server = http.createServer((req, res) => {
       window.__panel = el; window.__ready = true;
     </script></body></html>`);
   }
-  const file = path.join(FRONT, path.basename(url.pathname));
-  if (fs.existsSync(file) && fs.statSync(file).isFile()) {
+  const file = path.join(FRONT, path.normalize(decodeURIComponent(url.pathname)).replace(/^[\\/]+/, ""));   // i18n/ too
+  if (file.startsWith(FRONT + path.sep) && fs.existsSync(file) && fs.statSync(file).isFile()) {
     const send = () => { res.writeHead(200, { "content-type": types[path.extname(file)] || "application/octet-stream" }); res.end(fs.readFileSync(file)); };
     if (/^\/panel-/.test(url.pathname)) return void setTimeout(send, 700);     // a slow connection: the parts arrive late
     return send();
@@ -82,10 +82,10 @@ const early = await page.evaluate(() => { const r = window.__panel.shadowRoot; r
 must("while the parts are still arriving the panel shows 'Loading' and the sidebar button, not a blank page", /Loading HomePower/.test(early.text) && early.menu, JSON.stringify(early));
 await page.waitForFunction(() => window.__panel._loaded === true, null, { timeout: 15000 });
 
-const parts = ["homepower-panel.js", "panel-util.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"].map((f) => `panel-${f}.js`)];
+const parts = ["homepower-panel.js", "panel-util.js", "i18n/en.js", ...["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"].map((f) => `panel-${f}.js`)];
 const fetched = new Set(requests.map((r) => r.path.slice(1)));
 must("every part of the panel was fetched by the browser", parts.every((p) => fetched.has(p)), parts.filter((p) => !fetched.has(p)).join(", "));
-must("every part was fetched with the version tag", requests.filter((r) => /^\/(panel-.*|homepower-panel)\.js$/.test(r.path)).every((r) => r.query === "?v=1.2.3-browser"), JSON.stringify(requests.filter((r) => r.query !== "?v=1.2.3-browser")));
+must("every part was fetched with the version tag", requests.filter((r) => /^\/(panel-.*|homepower-panel|i18n\/[A-Za-z-]+)\.js$/.test(r.path)).every((r) => r.query === "?v=1.2.3-browser"), JSON.stringify(requests.filter((r) => r.query !== "?v=1.2.3-browser")));
 
 const tabs = ["overview", "flow", "plan", "schedules", "batteries", "meters", "sockets", "insights", "diagnostics", "settings"];
 for (const tab of tabs) {

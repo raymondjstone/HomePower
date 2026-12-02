@@ -67,7 +67,11 @@ async def panel_api():
     assert "panel" in notes, notes
     real_read, hp.Path.read_bytes = hp.Path.read_bytes, lambda self: boom()
     assert hp._asset_tag().startswith(hp.VERSION)
+    # a changed translation (frontend/i18n/) changes the tag, so browsers fetch it again
+    hp.Path.read_bytes = lambda self: b"x" if self.name == "en.js" and self.parent.name == "i18n" else real_read(self)
+    changed = hp._asset_tag()
     hp.Path.read_bytes = real_read
+    assert changed != hp._asset_tag(), "a changed translation must change the tag"
     print("setup    : panel failures are reported, not fatal:", notes)
     await h.stop()
 

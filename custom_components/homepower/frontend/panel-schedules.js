@@ -1,10 +1,10 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class). */
 export default (U) => {
-  const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS } = U;
+  const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en } = U;
   return {
   _log() {
     const ev = (this.live.events || []).slice().reverse().slice(0, 30);
-    if (!ev.length) return `<div class="sub" style="color:var(--secondary-text-color)">Nothing yet. Commands HomePower sends to your batteries will be listed here.</div>`;
+    if (!ev.length) return `<div class="sub" style="color:var(--secondary-text-color)">${_t("schedules.nothing_yet_commands_homepower_sends_to")}</div>`;
     const name = (id) => (this.data.devices.find((d) => d.device_id === id) || {}).name || id;
     return `<div class="log">${ev.map(([t, id, m]) => `<div><span class="t">${esc(new Date(t).toLocaleTimeString([], this._tzOpt()))}</span> <b>${esc(name(id))}</b> ${esc(m)}</div>`).join("")}</div>`;
   },
@@ -12,74 +12,74 @@ export default (U) => {
   // ---- schedules tab -----------------------------------------------------
   _schedules() {
     const ss = this.data.schedules;
-    const head = `<div class="bar-actions"><h2>Schedules</h2><span><button class="btn" data-act="add-schedule" data-tpl="hold" title="Keep the batteries from charging or discharging for a time, on one day: an expensive evening event, a planned outage"><ha-icon icon="mdi:pause-circle"></ha-icon>Hold window</button> <button class="btn pri" data-act="add-schedule"><ha-icon icon="mdi:plus"></ha-icon>Add schedule</button></span></div>`;
-    if (!this.data.devices.length) return head + `<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>Add a battery first</h3>Schedules tell your batteries what to do and when.<br><br><button class="btn pri" data-act="add-battery">Add battery</button></div>`;
-    const tl = ss.length ? `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>Today</h2>${this._timeline()}</div>` : "";
-    if (!ss.length) return head + `<div class="card empty"><ha-icon icon="mdi:calendar-clock"></ha-icon><h3>No schedules yet</h3>Try a cheap-rate overnight charge or an evening discharge.<br><br>
-      <button class="btn pri" data-act="add-schedule" data-tpl="cheap">Cheap-rate overnight charge</button>
-      <button class="btn" data-act="add-schedule" data-tpl="evening">Evening discharge</button>
-      <button class="btn" data-act="add-schedule" data-tpl="hold">Hold window (one day)</button></div>`;
-    const names = (s) => !s.device_ids.length ? "All batteries" : s.device_ids.map((id) => (this.data.devices.find((d) => d.device_id === id) || {}).name || id).join(", ");
+    const head = `<div class="bar-actions"><h2>${_t("schedules.schedules")}</h2><span><button class="btn" data-act="add-schedule" data-tpl="hold" title="${_t("schedules.keep_the_batteries_from_charging_or")}"><ha-icon icon="mdi:pause-circle"></ha-icon>${_t("schedules.hold_window")}</button> <button class="btn pri" data-act="add-schedule"><ha-icon icon="mdi:plus"></ha-icon>${_t("schedules.add_schedule")}</button></span></div>`;
+    if (!this.data.devices.length) return head + `<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>${_t("schedules.add_a_battery_first")}</h3>${_t("schedules.schedules_tell_your_batteries_what_to")}<button class="btn pri" data-act="add-battery">${_t("schedules.add_battery")}</button></div>`;
+    const tl = ss.length ? `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>${_t("schedules.today")}</h2>${this._timeline()}</div>` : "";
+    if (!ss.length) return head + `<div class="card empty"><ha-icon icon="mdi:calendar-clock"></ha-icon><h3>${_t("schedules.no_schedules_yet")}</h3>${_t("schedules.try_a_cheap_rate_overnight_charge")}
+      <button class="btn pri" data-act="add-schedule" data-tpl="cheap">${_t("schedules.cheap_rate_overnight_charge")}</button>
+      <button class="btn" data-act="add-schedule" data-tpl="evening">${_t("schedules.evening_discharge")}</button>
+      <button class="btn" data-act="add-schedule" data-tpl="hold">${_t("schedules.hold_window_one_day")}</button></div>`;
+    const names = (s) => !s.device_ids.length ? _t("schedules.all_batteries") : s.device_ids.map((id) => (this.data.devices.find((d) => d.device_id === id) || {}).name || id).join(", ");
     const cards = ss.slice().sort((a, b) => a.start.localeCompare(b.start)).map((s) => {
       const m = MODES[s.mode];
       const bits = [];
       if (s.power_w) bits.push(fmtW(s.power_w));
-      if (s.mode === "charge" && s.source === "solar") bits.push("solar only");
-      if (s.mode === "charge" && s.source === "both") bits.push("grid + solar");
+      if (s.mode === "charge" && s.source === "solar") bits.push(_t("schedules.solar_only"));
+      if (s.mode === "charge" && s.source === "both") bits.push(_t("schedules.grid_solar"));
       if (s.mode === "charge" && s.target_soc != null) bits.push(`up to ${s.target_soc}%`);
-      if (s.mode === "discharge" && s.reserve_soc != null) bits.push(`keep ${s.reserve_soc}%`);
-      if (s.condition_entity) bits.push(`while ${s.condition_entity} is on`);
+      if (s.mode === "discharge" && s.reserve_soc != null) bits.push(_t("schedules.keep", { reserve_soc: s.reserve_soc }));
+      if (s.condition_entity) bits.push(_t("schedules.while_is_on", { condition_entity: s.condition_entity }));
       if (s.on_date) bits.push(`only ${s.on_date}`);
       if (s.season_start) bits.push(`${s.season_start} → ${s.season_end}`);
       if (s.priority) bits.push(`priority ${s.priority}`);
       return `<div class="card sch ${s.enabled ? "" : "off"}">
-        <label class="switch" title="Enable / disable"><input type="checkbox" data-toggle="${esc(s.id)}" ${s.enabled ? "checked" : ""}><i></i></label>
-        <div class="meta"><div class="when">${s.all_day ? "All day" : `${s.start} – ${s.end}`} <span class="chip m" style="background:${m.color};color:${U.onFill(m.color)};vertical-align:middle;margin-left:6px"><ha-icon icon="${m.icon}" style="--mdc-icon-size:14px"></ha-icon>${m.label}</span></div>
+        <label class="switch" title="${_t("schedules.enable_disable")}"><input type="checkbox" data-toggle="${esc(s.id)}" ${s.enabled ? "checked" : ""}><i></i></label>
+        <div class="meta"><div class="when">${s.all_day ? _t("schedules.all_day") : `${s.start} – ${s.end}`} <span class="chip m" style="background:${m.color};color:${U.onFill(m.color)};vertical-align:middle;margin-left:6px"><ha-icon icon="${m.icon}" style="--mdc-icon-size:14px"></ha-icon>${m.label}</span></div>
           <div style="font-weight:600;margin-top:2px">${esc(s.id)}</div>
           <div class="sub">${esc(names(s))}${bits.length ? " · " + esc(bits.join(" · ")) : ""}</div>
           <div class="dayrow">${DAYS.map((d, i) => `<span class="${s.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div></div>
-        <div><button class="btn sm" data-act="edit-schedule" data-id="${esc(s.id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>Edit</button></div></div>`;
+        <div><button class="btn sm" data-act="edit-schedule" data-id="${esc(s.id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("schedules.edit")}</button></div></div>`;
     }).join("");
     return head + tl + `<div class="grid g-cards">${cards}</div>
-      <p class="sub" style="color:var(--secondary-text-color);font-size:13px;margin-top:16px">When several schedules overlap, the higher priority wins. With no schedule active, a battery follows its own settings (or zero-import, if enabled in Settings).</p>`;
+      <p class="sub" style="color:var(--secondary-text-color);font-size:13px;margin-top:16px">${_t("schedules.when_several_schedules_overlap_the_higher")}</p>`;
   },
 
   _scheduleModal(s, isNew) {
     const devs = this.data.devices;
     const maxP = Math.max(1000, ...devs.map((d) => Math.max(d.max_charge_w, d.max_discharge_w)));
     const sel = new Set(s.device_ids);
-    const html = `<div class="overlay" data-close-bg><div class="modal" role="dialog" aria-label="Schedule">
-      <h2>${isNew ? "Add schedule" : "Edit schedule"}</h2><p class="lead">What should your batteries do, and when?</p>
-      <div class="f"><label>Name</label><input type="text" id="s-name" value="${esc(s.id)}" placeholder="e.g. Cheap-rate overnight charge"></div>
-      <h3>Which batteries</h3>
+    const html = `<div class="overlay" data-close-bg><div class="modal" role="dialog" aria-label="${_t("schedules.schedule")}">
+      <h2>${isNew ? _t("schedules.add_schedule") : _t("schedules.edit_schedule")}</h2><p class="lead">${_t("schedules.what_should_your_batteries_do_and")}</p>
+      <div class="f"><label>${_t("schedules.name")}</label><input type="text" id="s-name" value="${esc(s.id)}" placeholder="${_t("schedules.e_g_cheap_rate_overnight_charge")}"></div>
+      <h3>${_t("schedules.which_batteries")}</h3>
       <div class="checks">${devs.map((d) => `<label><input type="checkbox" name="s-dev" value="${esc(d.device_id)}" ${sel.has(d.device_id) ? "checked" : ""}>${esc(d.name)}</label>`).join("")}</div>
-      <div class="f"><span class="hint">Leave all unticked to apply to every battery.</span></div>
-      <h3>What to do</h3>
+      <div class="f"><span class="hint">${_t("schedules.leave_all_unticked_to_apply_to")}</span></div>
+      <h3>${_t("schedules.what_to_do")}</h3>
       <div class="seg-pick">${Object.entries(MODES).map(([k, m]) => `<label style="--c:${m.color}"><input type="radio" name="s-mode" value="${k}" ${s.mode === k ? "checked" : ""}><ha-icon icon="${m.icon}" style="color:${U.INK[k] || m.color}"></ha-icon><span>${m.label}</span></label>`).join("")}</div>
       <div class="f"><span class="hint" id="s-modehelp"></span><span class="hint" id="s-unsup" style="color:var(--hp-err)"></span></div>
-      <div id="s-power" class="f"><label>Power</label><div class="rng"><input type="range" id="s-pw" min="0" max="${maxP}" step="100" value="${s.power_w ?? Math.min(3000, maxP)}"><output id="s-pwo"></output></div></div>
-      <div class="f" id="s-srcwrap"><label>Charge from</label><select id="s-source">${[["grid", "Grid: charge at the power above, whatever the sun is doing"], ["solar", "Solar only: use spare solar, never import to charge"], ["both", "Grid + solar: the power above, plus any spare solar on top"]].map(([v, l]) => `<option value="${v}" ${(s.source || "grid") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
+      <div id="s-power" class="f"><label>${_t("schedules.power")}</label><div class="rng"><input type="range" id="s-pw" min="0" max="${maxP}" step="100" value="${s.power_w ?? Math.min(3000, maxP)}"><output id="s-pwo"></output></div></div>
+      <div class="f" id="s-srcwrap"><label>${_t("schedules.charge_from")}</label><select id="s-source">${[["grid", _t("schedules.grid_charge_at_the_power_above")], ["solar", _t("schedules.solar_only_use_spare_solar_never")], ["both", _t("schedules.grid_solar_the_power_above_plus")]].map(([v, l]) => `<option value="${v}" ${(s.source || "grid") === v ? "selected" : ""}>${l}</option>`).join("")}</select>
         <span class="hint" id="s-srchelp"></span></div>
-      <div class="two"><div class="f" id="s-tgt"><label>Stop charging at SOC (%)</label><input type="number" id="s-target" min="0" max="100" value="${s.target_soc ?? ""}" placeholder="100"></div>
-        <div class="f" id="s-res"><label>Don't discharge below SOC (%)</label><input type="number" id="s-reserve" min="0" max="100" value="${s.reserve_soc ?? ""}" placeholder="device minimum"></div></div>
-      <h3>When</h3>
-      <div class="two" id="s-times"><div class="f"><label>Start</label><input type="time" id="s-start" value="${s.start}"></div><div class="f"><label>End</label><input type="time" id="s-end" value="${s.end}"></div></div>
-      <div class="f" id="s-overnight"><span class="hint">An end time earlier than the start runs overnight (e.g. 23:30 → 07:30).</span></div>
-      <h3>Only while… (optional)</h3>
-      <div class="f"><input type="text" id="s-cond" list="dl-cond" aria-label="Only while this entity is on (optional)" value="${esc(s.condition_entity || "")}" placeholder="binary_sensor.cheap_rate" autocomplete="off"><datalist id="dl-cond">${this._entityOptions(["binary_sensor", "input_boolean", "switch"])}</datalist>
-        <span class="hint">Follow a tariff or any on/off entity (e.g. an Octopus or Agile cheap-rate sensor). The schedule only runs while it is on.</span></div>
-      <label style="display:flex;gap:8px;align-items:center;margin:4px 0 12px"><input type="checkbox" id="s-allday" ${s.all_day ? "checked" : ""}>Ignore the times above; follow the entity only</label>
+      <div class="two"><div class="f" id="s-tgt"><label>${_t("schedules.stop_charging_at_soc")}</label><input type="number" id="s-target" min="0" max="100" value="${s.target_soc ?? ""}" placeholder="100"></div>
+        <div class="f" id="s-res"><label>${_t("schedules.don_t_discharge_below_soc")}</label><input type="number" id="s-reserve" min="0" max="100" value="${s.reserve_soc ?? ""}" placeholder="${_t("schedules.device_minimum")}"></div></div>
+      <h3>${_t("schedules.when")}</h3>
+      <div class="two" id="s-times"><div class="f"><label>${_t("schedules.start")}</label><input type="time" id="s-start" value="${s.start}"></div><div class="f"><label>${_t("schedules.end")}</label><input type="time" id="s-end" value="${s.end}"></div></div>
+      <div class="f" id="s-overnight"><span class="hint">${_t("schedules.an_end_time_earlier_than_the")}</span></div>
+      <h3>${_t("schedules.only_while_optional")}</h3>
+      <div class="f"><input type="text" id="s-cond" list="dl-cond" aria-label="${_t("schedules.only_while_this_entity_is_on")}" value="${esc(s.condition_entity || "")}" placeholder="binary_sensor.cheap_rate" autocomplete="off"><datalist id="dl-cond">${this._entityOptions(["binary_sensor", "input_boolean", "switch"])}</datalist>
+        <span class="hint">${_t("schedules.follow_a_tariff_or_any_on")}</span></div>
+      <label style="display:flex;gap:8px;align-items:center;margin:4px 0 12px"><input type="checkbox" id="s-allday" ${s.all_day ? "checked" : ""}>${_t("schedules.ignore_the_times_above_follow_the")}</label>
       <div class="daypick">${DAYS.map((d, i) => `<label><input type="checkbox" name="s-day" value="${i}" ${s.days.includes(i) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div>
-      <details ${s.season_start || s.on_date || s.priority ? "open" : ""}><summary>More options: season, one-off date, priority</summary>
-        <div class="two"><div class="f"><label>Season starts (MM-DD)</label><input type="text" id="s-ss" value="${esc(s.season_start || "")}" placeholder="10-01" pattern="\\d\\d-\\d\\d"></div>
-          <div class="f"><label>Season ends (MM-DD)</label><input type="text" id="s-se" value="${esc(s.season_end || "")}" placeholder="03-31" pattern="\\d\\d-\\d\\d"></div></div>
-        <div class="two"><div class="f"><label>Only on this date</label><input type="date" id="s-date" value="${esc(s.on_date || "")}"></div>
-          <div class="f"><label>Priority (higher wins)</label><input type="number" id="s-prio" value="${s.priority || 0}" min="-100" max="100"></div></div>
-        <div class="two"><div class="f"><label>Applies when</label><select id="s-presence">${[["any", "Always"], ["home", "Home only"], ["away", "Away mode only"]].map(([v, l]) => `<option value="${v}" ${(s.presence || "any") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
-          <div class="f"><label>Share one total across batteries (W)</label><input type="number" id="s-total" min="0" step="100" value="${s.total_power_w ?? ""}" placeholder="off: each battery uses the power above"></div></div></details>
+      <details ${s.season_start || s.on_date || s.priority ? "open" : ""}><summary>${_t("schedules.more_options_season_one_off_date")}</summary>
+        <div class="two"><div class="f"><label>${_t("schedules.season_starts_mm_dd")}</label><input type="text" id="s-ss" value="${esc(s.season_start || "")}" placeholder="10-01" pattern="\\d\\d-\\d\\d"></div>
+          <div class="f"><label>${_t("schedules.season_ends_mm_dd")}</label><input type="text" id="s-se" value="${esc(s.season_end || "")}" placeholder="03-31" pattern="\\d\\d-\\d\\d"></div></div>
+        <div class="two"><div class="f"><label>${_t("schedules.only_on_this_date")}</label><input type="date" id="s-date" value="${esc(s.on_date || "")}"></div>
+          <div class="f"><label>${_t("schedules.priority_higher_wins")}</label><input type="number" id="s-prio" value="${s.priority || 0}" min="-100" max="100"></div></div>
+        <div class="two"><div class="f"><label>${_t("schedules.applies_when")}</label><select id="s-presence">${[["any", _t("schedules.always")], ["home", _t("schedules.home_only")], ["away", _t("schedules.away_mode_only")]].map(([v, l]) => `<option value="${v}" ${(s.presence || "any") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
+          <div class="f"><label>${_t("schedules.share_one_total_across_batteries_w")}</label><input type="number" id="s-total" min="0" step="100" value="${s.total_power_w ?? ""}" placeholder="${_t("schedules.off_each_battery_uses_the_power")}"></div></div></details>
       <div class="err" id="m-err"></div>
-      <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-schedule" data-id="${esc(s.id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>Delete</button>`}
-        <div class="r"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="save-schedule" data-orig="${isNew ? "" : esc(s.id)}">Save</button></div></div>
+      <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-schedule" data-id="${esc(s.id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>${_t("schedules.delete")}</button>`}
+        <div class="r"><button class="btn" data-act="close">${_t("schedules.cancel")}</button><button class="btn pri" data-act="save-schedule" data-orig="${isNew ? "" : esc(s.id)}">${_t("schedules.save")}</button></div></div>
     </div></div>`;
     this._openModal(html);
     this._syncSchedForm();
@@ -96,14 +96,14 @@ export default (U) => {
     q("s-tgt").style.display = mode === "charge" ? "" : "none";
     q("s-srcwrap").style.display = mode === "charge" ? "" : "none";
     const src = mode === "charge" ? (q("s-source").value || "grid") : "grid";
-    q("s-srchelp").textContent = src === "solar" ? "Follows your grid meter: charges with whatever would otherwise be exported (the power above is the most it will take) and waits when there is none. Needs a grid reading. Batteries whose charge power cannot be set (EcoFlow) are held so their own panels charge them."
-      : src === "both" ? "Charges at the power above from the grid, and takes any extra solar that would otherwise be exported." : "";
+    q("s-srchelp").textContent = src === "solar" ? _t("schedules.follows_your_grid_meter_charges_with")
+      : src === "both" ? _t("schedules.charges_at_the_power_above_from") : "";
     q("s-res").style.display = mode === "discharge" ? "" : "none";
     q("s-modehelp").textContent = MODES[mode].help;
     const picked = [...r.querySelectorAll('input[name="s-dev"]:checked')].map((x) => x.value);
     const targets = this.data.devices.filter((d) => !picked.length || picked.includes(d.device_id));
     const bad = targets.filter((d) => d.supported_modes && !d.supported_modes.includes(mode) && !(src === "solar" && d.supported_modes.includes("hold"))).map((d) => d.name);
-    q("s-unsup").textContent = bad.length ? `${MODES[mode].label} isn't available on: ${bad.join(", ")}. Those batteries will be left to their own control.` : "";
+    q("s-unsup").textContent = bad.length ? _t("schedules.isn_t_available_on_those_batteries", { label: MODES[mode].label, p0: bad.join(", ") }) : "";
     q("s-pwo").textContent = fmtW(+q("s-pw").value);
   },
 
@@ -129,18 +129,18 @@ export default (U) => {
 
   _overrideModal(did) {
     const devs = this.data.devices;
-    const html = `<div class="overlay" data-close-bg><div class="modal" role="dialog" aria-label="Manual override">
-      <h2>Manual override</h2><p class="lead">Take control for a while. This beats any schedule, then HomePower goes back to normal.</p>
-      <h3>Batteries</h3><div class="checks">${devs.map((d) => d.control_enabled === false
-        ? `<label title="Control is off for this battery: HomePower only reads it"><input type="checkbox" name="o-dev" value="${esc(d.device_id)}" disabled>${esc(d.name)} (monitor only)</label>`
+    const html = `<div class="overlay" data-close-bg><div class="modal" role="dialog" aria-label="${_t("schedules.manual_override")}">
+      <h2>${_t("schedules.manual_override")}</h2><p class="lead">${_t("schedules.take_control_for_a_while_this")}</p>
+      <h3>${_t("schedules.batteries")}</h3><div class="checks">${devs.map((d) => d.control_enabled === false
+        ? `<label title="${_t("schedules.control_is_off_for_this_battery")}"><input type="checkbox" name="o-dev" value="${esc(d.device_id)}" disabled>${_t("schedules.monitor_only", { p0: esc(d.name) })}</label>`
         : `<label><input type="checkbox" name="o-dev" value="${esc(d.device_id)}" ${d.device_id === did ? "checked" : ""}>${esc(d.name)}</label>`).join("")}</div>
-      <h3>What to do</h3>
+      <h3>${_t("schedules.what_to_do")}</h3>
       <div class="seg-pick">${Object.entries(MODES).map(([k, m]) => `<label style="--c:${m.color}"><input type="radio" name="o-mode" value="${k}" ${k === "charge" ? "checked" : ""}><ha-icon icon="${m.icon}" style="color:${U.INK[k] || m.color}"></ha-icon><span>${m.label}</span></label>`).join("")}</div>
-      <div class="f"><label>Power (W) — for charge / discharge</label><input type="number" id="o-pw" min="0" step="100" value="3000"></div>
-      <div class="two"><div class="f"><label>Stop charging at SOC (%)</label><input type="number" id="o-soc" min="0" max="100" value="100"></div>
-        <div class="f"><label>For how long</label><select id="o-min"><option value="30">30 minutes</option><option value="60" selected>1 hour</option><option value="120">2 hours</option><option value="240">4 hours</option><option value="720">12 hours</option></select></div></div>
+      <div class="f"><label>${_t("schedules.power_w_for_charge_discharge")}</label><input type="number" id="o-pw" min="0" step="100" value="3000"></div>
+      <div class="two"><div class="f"><label>${_t("schedules.stop_charging_at_soc")}</label><input type="number" id="o-soc" min="0" max="100" value="100"></div>
+        <div class="f"><label>${_t("schedules.for_how_long")}</label><select id="o-min"><option value="30">${_t("schedules.30_minutes")}</option><option value="60" selected>${_t("schedules.1_hour")}</option><option value="120">${_t("schedules.2_hours")}</option><option value="240">${_t("schedules.4_hours")}</option><option value="720">${_t("schedules.12_hours")}</option></select></div></div>
       <div class="err" id="m-err"></div>
-      <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">Cancel</button><button class="btn pri" data-act="save-override">Start override</button></div></div>
+      <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("schedules.cancel")}</button><button class="btn pri" data-act="save-override">${_t("schedules.start_override")}</button></div></div>
     </div></div>`;
     this._openModal(html);
   },

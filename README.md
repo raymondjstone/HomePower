@@ -1143,6 +1143,14 @@ HomePower) before deleting; that also deletes its daily backup copies in `homepo
 - Goals plan with the prices known at the time; they re-plan every cycle as prices and charge level change.
 - Solar-only charging is only as good as the grid reading: a slow or late reading makes it track the surplus poorly.
 
+## Languages
+
+The panel and the card show their text in the language set in your Home Assistant profile when HomePower ships a
+translation for it, and in English otherwise (or for any text a translation does not have yet). Only English ships so
+far: translations are welcome, see [the translators' guide](custom_components/homepower/frontend/i18n/README.md). The
+setup and Configure forms, entity names and Repairs follow Home Assistant's own translation files. The messages HomePower
+itself writes (each battery's reason, plan notes, alert texts) are still in English.
+
 ## License
 
 MIT, see [LICENSE](LICENSE).
