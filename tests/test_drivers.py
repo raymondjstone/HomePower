@@ -1803,6 +1803,41 @@ def test_extras_stop_at_the_first_read_that_gets_no_answer_and_carry_on_past_a_r
     asyncio.run(go())
 
 
+def test_x1_firmware_is_read_again_every_six_hours_whatever_the_host_uptime(monkeypatch):
+    """The re-read is timed from the last read, not from when the host started (a host up for minutes must not wait hours)."""
+    import types
+    from hp.drivers import anker
+
+    clock = [100.0]                                           # a host that has just started
+    monkeypatch.setattr(anker, "time", types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: 1.8e9))
+
+    async def go():
+        async with fake_anker() as dev:
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            asked = []
+            real = d.client.read_input
+
+            async def read_input(addr, n):
+                if addr == 10112:
+                    asked.append(clock[0])
+                    raise ModbusError("illegal address", code=2)    # refused: harmless, the known firmware is kept
+                return await real(addr, n)
+            d.client.read_input = read_input
+            try:
+                d._firmware = "1.0.19.16"                         # known (from the device details) but never timed here: due
+                assert (await d.read()).firmware == "1.0.19.16" and asked == [100.0]
+                d._fw_at = 100.0
+                clock[0] += 3600                                  # an hour on: not again
+                await d.read()
+                assert asked == [100.0]
+                clock[0] += 6 * 3600                              # past six hours: read again
+                await d.read()
+                assert asked == [100.0, clock[0]]
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
 def test_the_scan_tries_something_that_answers_without_battery_registers_as_a_meter(monkeypatch):
     from hp.drivers import modbus
 

@@ -60,6 +60,7 @@ class AnkerModbusDriver:
         self._order: str | None = None    # "big" / "little" once detected
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
         self._firmware: str | None = None
+        self._fw_at: float | None = None    # monotonic time the firmware was last read (None: not read here yet, so due)
         self._temp: float | None = None
         self._own_kwh: tuple[float, float] | None = None     # its own lifetime charged / discharged kWh (10262 / 10264)
         self._meter_status: int | None = None       # X1: its external grid meter's status (10631: 0 normal, 1 offline, 3 fault)
@@ -203,7 +204,7 @@ class AnkerModbusDriver:
                 if v:
                     volts.append(v)
             self._pack_v = tuple(volts)
-        if self._firmware is None or now - getattr(self, "_fw_at", 0) > 6 * 3600:
+        if self._firmware is None or self._fw_at is None or now - self._fw_at > 6 * 3600:
             try:
                 self._firmware = to_text_low_first(await self.client.read_input(10112, 6)) or None
                 self._fw_at = now
@@ -350,6 +351,7 @@ class AnkerModbusDriver:
             info["firmware"] = self._firmware = a.firmware or None
             try:
                 info["firmware"] = self._firmware = to_text_low_first(await self.client.read_input(10112, 6)) or None
+                self._fw_at = time.monotonic()
             except ModbusError:
                 pass
         try:
