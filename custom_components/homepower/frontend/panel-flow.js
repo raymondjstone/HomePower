@@ -9,8 +9,8 @@ export default (U) => {
   // Wide: grid, house and solar in a row with the batteries below. Narrow (a phone): grid and solar above the house, so the
   // circles stay big enough to read.
   // (UNDER: the room added below the batteries for sockets powered from a battery's backup sockets)
-  const WIDE = { W: 800, H: 410, R: 54, HOUSE: [400, 100], GRID: [105, 100], SOLAR: [695, 100], BAT_Y: 340, SPAN: 620, STEP: 220, SOCK_ROW: 140, SOCK_Y: 60, SOCK_R: 44, UNDER: 135 };
-  const TALL = { W: 400, H: 560, R: 52, HOUSE: [200, 250], GRID: [78, 80], SOLAR: [322, 80], BAT_Y: 470, SPAN: 300, STEP: 120, SOCK_ROW: 0, SOCK_Y: 52, SOCK_R: 40, UNDER: 120 };
+  const WIDE = { W: 800, H: 410, R: 66, HOUSE: [400, 100], GRID: [105, 100], SOLAR: [695, 100], BAT_Y: 340, SPAN: 620, STEP: 220, SOCK_ROW: 140, SOCK_Y: 60, SOCK_R: 54, UNDER: 150 };
+  const TALL = { W: 400, H: 560, R: 56, HOUSE: [200, 250], GRID: [78, 80], SOLAR: [322, 80], BAT_Y: 470, SPAN: 300, STEP: 120, SOCK_ROW: 0, SOCK_Y: 52, SOCK_R: 44, UNDER: 120 };
   // a phone with sockets: the sockets in a row at the top, grid and solar beside the house below them
   const TALL_SOCK = { H: 575, HOUSE: [200, 265], GRID: [64, 265], SOLAR: [336, 265], BAT_Y: 485 };
   // a straight line between two circles, from edge to edge, with its label just beside the middle
@@ -32,7 +32,7 @@ export default (U) => {
       : { ...G0, H: G0.H + OY, HOUSE: down(G0.HOUSE), GRID: down(G0.GRID), SOLAR: down(G0.SOLAR), BAT_Y: G0.BAT_Y + OY };
     const G = kids.length ? { ...G1, H: G1.H + G0.UNDER } : G1;             // a row below the batteries for their own sockets
     const { R, HOUSE, BAT_Y } = G, HR = R + 8;
-    const span = Math.min(G.SPAN, G.STEP * (n - 1)), r = n > 4 ? Math.max(30, Math.min(R, (G.SPAN / n) * 0.45)) : R;
+    const span = Math.min(G.SPAN, G.STEP * (n - 1)), r = n > 1 ? Math.max(30, Math.min(R, (span / (n - 1)) * 0.46)) : R;    // never wider than the gap between batteries
     const bats = ds.map((d, i) => ({ d, i, x: n === 1 ? HOUSE[0] : HOUSE[0] - span / 2 + (span * i) / (n - 1), y: BAT_Y, r }));
     const lines = [{ key: "grid", ...edge(G.GRID, HOUSE, R, HR) }];
     if (solar) lines.push({ key: "solar", ...edge(G.SOLAR, HOUSE, R, HR) });
@@ -139,7 +139,7 @@ export default (U) => {
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${paths}</svg>
         ${node("grid", GRID[0], GRID[1], R, "mdi:transmission-tower", _t("flow.grid"), "", this._histAttr("grid"))}
         ${node("house", HOUSE[0], HOUSE[1], R + 8, "mdi:home", _t("flow.house"))}
-        ${L.solar ? node("solar", SOLAR[0], SOLAR[1], R, "mdi:solar-power", _t("flow.solar"), "", this._histAttr("solar")) : ""}
+        ${L.solar ? node("solar", SOLAR[0], SOLAR[1], R, "mdi:solar-power", _t("flow.solar"), `<span class="fp"></span>`, this._histAttr("solar")) : ""}
         ${bats}${L.sock.map((k) => node(sockId(k.key), k.x, k.y, k.r, esc(k.icon), esc(k.name), k.where ? `<span class="fp">${esc(k.where)}</span>` : "", "", ";--bc:var(--secondary-text-color, #6b7280)")).join("")}${labels}
       </div>
       <div class="fsum" id="fsum" aria-live="polite"></div></div>`;
@@ -193,7 +193,8 @@ export default (U) => {
     if (g) g.classList.toggle("off", f.grid == null);
     set("house", f.house == null ? "–" : fmtW(f.house), _t("flow.house"));
     if (root.getElementById("fn-solar")) {      // all solar; the line carries only other inverters' (a battery's own goes through its line)
-      set("solar", f.pvAll == null ? "–" : fmtW(f.pvAll), f.own >= IDLE ? _t("flow.solar_in_batteries", { w: fmtW(f.own) }) : _t("flow.solar"));
+      const sn = set("solar", f.pvAll == null ? "–" : fmtW(f.pvAll), _t("flow.solar"));
+      if (sn) sn.querySelector(".fp").textContent = f.own >= IDLE ? _t("flow.in_the_batteries", { w: fmtW(f.own) }) : "";   // the batteries' own panels' part
       lines.solar = { w: f.pv, col: "var(--hp-solar)" };
     }
     for (const b of f.bats) {

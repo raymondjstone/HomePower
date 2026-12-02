@@ -105,7 +105,7 @@ main{padding:16px;max-width:1200px;margin:0 auto}
   display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;box-shadow:0 2px 10px rgba(0,0,0,.18);overflow:hidden;padding:4%}
 .fcirc ha-icon{--mdc-icon-size:28cqi;color:var(--bc,var(--secondary-text-color))}
 .fcirc .fv{font-size:17cqi;font-weight:600;line-height:1.15;white-space:nowrap}
-.fcirc .fp{font-size:9.5cqi;color:var(--secondary-text-color);line-height:1.2;white-space:nowrap}
+.fcirc .fp{font-size:9.5cqi;color:var(--secondary-text-color);line-height:1.2;max-width:84%;text-align:center;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
 .fcirc .fs{font-size:10.5cqi;color:var(--secondary-text-color);line-height:1.2;max-width:92%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .fsoc{width:58%;height:5%;min-height:3px;border-radius:3px;background:var(--divider-color);margin-top:4%;overflow:hidden}.fsoc i{display:block;height:100%;width:0;transition:width .6s}
 #fn-house .fcirc{--bc:var(--primary-color);border-width:4px}
