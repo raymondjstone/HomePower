@@ -543,6 +543,48 @@
       },
       "socket_energy": {
         "name": "{name} energy"
+      },
+      "battery_temperature": {
+        "name": "battery temperature"
+      },
+      "operating_status": {
+        "name": "operating status",
+        "state": {
+          "on_grid": "On grid",
+          "off_grid": "Off grid",
+          "standby": "Standby",
+          "fault": "Fault"
+        }
+      },
+      "available_charge_power": {
+        "name": "available charging power"
+      },
+      "available_discharge_power": {
+        "name": "available discharging power"
+      },
+      "backup_port_power": {
+        "name": "backup port power"
+      },
+      "heating_power": {
+        "name": "battery heating power"
+      },
+      "own_total_charge": {
+        "name": "its total charged"
+      },
+      "own_total_discharge": {
+        "name": "its total discharged"
+      },
+      "own_total_load": {
+        "name": "its total house use"
+      },
+      "own_total_grid_in": {
+        "name": "its total grid import"
+      },
+      "own_total_grid_out": {
+        "name": "its total grid export"
+      },
+      "house_power": {
+        "name": "House power"
       }
     },
     "switch": {

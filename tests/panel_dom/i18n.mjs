@@ -148,7 +148,7 @@ async function sheet() {           // a battery's details sheet, with settings i
   return { s, text };
 }
 for (const tab of TABS) {
-  el.tab = tab; el._modal = null; await el._tabLoad(); el._render(); await wait(10);
+  el.tab = tab; el._modal = null; await el._tabLoad(); el._render(); el._flowPatch(); await wait(10);      // (_flowPatch: the Flow chart's live figures, written after the drawing)
   const m = app().textContent.match(rawKey);
   must(`English: tab ${tab} shows its texts, no keys`, app().innerHTML.length > 300 && !m, m ? m[0] : "");
   shapes[tab] = shape(app());
@@ -206,7 +206,7 @@ try {
   const bad = (text) => /undefined|NaN|\[object Object\]/.test(text);
   const leftover = new Map();        // I18N_REPORT=1: text still in English in the translated panel (beside data: names, ids)
   for (const tab of TABS) {          // the same structure as in English (before any button is pressed)
-    el.tab = tab; el._modal = null; await el._tabLoad(); el._render(); await wait(10);
+    el.tab = tab; el._modal = null; await el._tabLoad(); el._render(); el._flowPatch(); await wait(10);      // (_flowPatch: the Flow chart's live figures, written after the drawing)
     must(`translated: tab ${tab} has the same structure as in English`, shape(app()) === shapes[tab], `${shapes[tab]}\n  vs ${shape(app())}`);
     if (process.env.I18N_REPORT) {
       let outside = app().textContent;
@@ -234,7 +234,7 @@ try {
   let pressed = 0, dialogs = 0;
   const dlgDiff = [];
   for (const tab of TABS) {
-    el.tab = tab; el._modal = null; await el._tabLoad(); el._render(); await wait(10);
+    el.tab = tab; el._modal = null; await el._tabLoad(); el._render(); el._flowPatch(); await wait(10);      // (_flowPatch: the Flow chart's live figures, written after the drawing)
     for (const act of [...new Set([...root.querySelectorAll("[data-act]")].map((b) => b.dataset.act))]) {
       U.setTexts(null, null);
       const a = await press(tab, act);

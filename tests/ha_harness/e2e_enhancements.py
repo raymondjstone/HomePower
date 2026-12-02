@@ -162,7 +162,42 @@ async def blueprints(h):
     print("blueprint: all three valid in Home Assistant")
 
 
+async def anker_sensors():
+    """Anker's published readings as sensors (#129): which batteries get which, with real values through the coordinator."""
+    from custom_components.homepower import sensor
+
+    async def made_for(kind):
+        h = await _home.Home().start(batteries=("a",), kind=kind)
+        fake = h.fakes["a"]
+        fake.inp[10000] = 1; fake.inp[10015] = 96
+        for a, v in ((10022, 12345), (10024, 11000), (10026, 30000), (10030, 5000), (10034, 7000)):
+            fake.put(a, v)
+        fake.put(10233, 120)
+        await h.coord.async_refresh()
+        made = []
+        h.entry.runtime_data.coordinator = h.coord
+        h.entry.async_on_unload = lambda f: None
+        await sensor.async_setup_entry(h.hass, h.entry, made.extend)
+        return h, {type(e).__name__ + (f":{e._key}" if hasattr(e, "_key") else "") + (f":{e._way}" if hasattr(e, "_way") else ""): e for e in made}
+
+    h, ents = await made_for("anker_solarbank_max_ac")
+    try:
+        assert ents["AnkerTotal:charge"].native_value == 1234.5 and ents["AnkerTotal:grid_out"].native_value == 700.0, ents["AnkerTotal:charge"].native_value
+        assert ents["OperatingStatus"].native_value == "on_grid" and "BackupPortPower" not in ents and "HeatingPower" in ents
+        assert ents["HousePower"].native_value is None or isinstance(ents["HousePower"].native_value, int)
+    finally:
+        await h.stop()
+    h, ents = await made_for("anker_e5000_pro")
+    try:
+        assert ents["BackupPortPower"].native_value == 120.0 and not any(k.startswith("AnkerTotal") for k in ents)
+        assert ents["AvailablePower:charge"].native_value == 3600.0
+    finally:
+        await h.stop()
+    print("anker    : totals on the published models only, backup port on the E5000 Pro, status and power limits on all")
+
+
 async def main():
+    await anker_sensors()
     h = await _home.Home().start(batteries=("a",))
     try:
         await dispatches(h)

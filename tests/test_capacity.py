@@ -84,3 +84,15 @@ def test_x1_reads_its_state_of_health_and_ecoflow_sends_it():
     assert EcoFlowStreamDriver._soh({"soh": 0, "cmsBattSoh": 98.5}) == 98.5
     assert EcoFlowStreamDriver._soh({"soh": True, "cmsBattSoh": 140}) is None
     assert EcoFlowStreamDriver._decode({"soc": 50, "soh": 99}).soh == 99.0
+
+
+def test_heating_power_from_the_energy_balance():
+    from core.models import Actual, heating_w
+
+    a = lambda **k: Actual(online=True, **k)
+    assert heating_w(a(ac_w=-500.0, power_w=400.0)) == 100.0                       # 500 W in, 400 W into the battery
+    assert heating_w(a(ac_w=-200.0, power_w=400.0, pv_w=300.0)) == 100.0          # its own solar feeds the battery too
+    assert heating_w(a(ac_w=-500.0, power_w=300.0, eps_w=150.0)) == 50.0          # and its backup port takes some
+    assert heating_w(a(ac_w=-100.0, power_w=400.0, pv_w=300.0)) == 0.0           # all of it into the battery: none
+    assert heating_w(a(ac_w=300.0, power_w=-300.0)) == 0.0                        # giving power out: not counted
+    assert heating_w(a(ac_w=None, power_w=1.0)) is None and heating_w(a(ac_w=-5.0, power_w=None)) is None

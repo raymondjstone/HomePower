@@ -55,7 +55,9 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 
-BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cycles", "pv_total") + tuple(   # sensor.py's per-battery unique ids
+BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cycles", "pv_total", "soh", "measured_capacity",
+                           "temperature", "status", "available_charge", "available_discharge", "heating", "backup_port") + tuple(
+    f"own_total_{k}" for k in ("charge", "discharge", "load", "grid_in", "grid_out")) + tuple(   # sensor.py's per-battery unique ids
     f"pv{i}_{kind}" for i in range(1, 9) for kind in ("voltage", "current", "power"))                  # (the PV ones: Anker X1 only)
 
 

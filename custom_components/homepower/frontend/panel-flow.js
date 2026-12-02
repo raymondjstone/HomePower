@@ -113,7 +113,8 @@ export default (U) => {
   // (A battery's own panels are part of that battery: in its circle and its line into the house. The Solar circle is solar
   // from other inverters, shown once one is measured.)
   _flowHasSolar() {
-    if (!this._flowSolar) this._flowSolar = this.live.solar_ext_w != null;
+    if (!this._flowSolar) this._flowSolar = this.live.solar_ext_w != null
+      || Object.values(this.live.devices || {}).some((d) => d && d.online && (d.pv_w || 0) >= IDLE);   // or a battery's own panels
     return this._flowSolar;
   },
 
@@ -175,7 +176,10 @@ export default (U) => {
         socks[k.key] = vals.length ? vals.reduce((a, b) => a + b, 0) : null;
       }
     }
-    return { grid, pv, house, bats, socks, over: !!(sf && sf.over), measured: sf ? sf.measured_w : null };
+    // the Solar circle's figure: all the solar now, the batteries' own panels included (their part flows through their own lines)
+    const own = bats.reduce((a, b) => a + Math.max(0, b.pv || 0), 0);
+    const pvAll = pv == null && !bats.some((b) => b.pv != null) ? null : Math.max(0, pv || 0) + own;
+    return { grid, pv, pvAll, own, house, bats, socks, over: !!(sf && sf.over), measured: sf ? sf.measured_w : null };
   },
 
   _flowPatch() {
@@ -187,19 +191,22 @@ export default (U) => {
     const g = set("grid", f.grid == null ? "–" : fmtW(Math.abs(f.grid)), f.grid == null ? _t("flow.no_reading") : Math.abs(f.grid) < IDLE ? _t("flow.balanced") : f.grid > 0 ? _t("flow.importing") : _t("flow.exporting"));
     lines.grid = { w: f.grid, col: f.grid > 0 ? U.INK.err : U.INK.charge };
     if (g) g.classList.toggle("off", f.grid == null);
-    set("house", f.house == null ? "–" : fmtW(f.house), "House");
-    if (root.getElementById("fn-solar")) { set("solar", f.pv == null ? "–" : fmtW(f.pv), "Solar"); lines.solar = { w: f.pv, col: "var(--hp-solar)" }; }
+    set("house", f.house == null ? "–" : fmtW(f.house), _t("flow.house"));
+    if (root.getElementById("fn-solar")) {      // all solar; the line carries only other inverters' (a battery's own goes through its line)
+      set("solar", f.pvAll == null ? "–" : fmtW(f.pvAll), f.own >= IDLE ? _t("flow.solar_in_batteries", { w: fmtW(f.own) }) : _t("flow.solar"));
+      lines.solar = { w: f.pv, col: "var(--hp-solar)" };
+    }
     for (const b of f.bats) {
       const lv = b.r.lv || {}, soc = b.r.soc;
       const n = set(`bat-${slugId(b.d.device_id)}`, soc != null && b.r.online ? `${Math.round(soc)}%` : b.r.online ? "–" : _t("flow.offline"), b.d.name);
       if (n) {
-        n.querySelector(".fp").textContent = (b.r.waiting ? "waiting" : !b.r.online ? "" : b.w == null ? _t("flow.no_reading_2") : Math.abs(b.w) < IDLE ? "idle" : b.w > 0 ? "charging" : "discharging")
-          + (b.pv != null && b.pv >= IDLE ? ` · solar ${fmtW(b.pv)}` : "")     // its own panels, part of this battery
+        n.querySelector(".fp").textContent = (b.r.waiting ? _t("flow.waiting") : !b.r.online ? "" : b.w == null ? _t("flow.no_reading_2") : Math.abs(b.w) < IDLE ? _t("flow.idle") : b.w > 0 ? _t("flow.charging") : _t("flow.discharging"))
+          + (b.pv != null && b.pv >= IDLE ? ` · ${_t("flow.solar_w", { w: fmtW(b.pv) })}` : "")     // its own panels, part of this battery
           // and how much of it its inverter passes on, when that is less (what it loses, and weak solar it cannot start on)
           + (b.pv != null && b.pv >= IDLE && lv.pv_used_w != null && b.pv - lv.pv_used_w >= IDLE ? ` ${_t("flow.used", { p0: fmtW(lv.pv_used_w) })}` : "");
         n.classList.toggle("off", !b.r.online);
         const bar = n.querySelector(".fsoc i"); if (bar) bar.style.width = `${Math.max(0, Math.min(100, soc || 0))}%`;
-        n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? _t("flow.no_power_reading") : _t("flow.offline_2")) : Math.abs(b.w) < IDLE ? _t("flow.idle") : (b.w > 0 ? "charging " : "discharging ") + fmtW(Math.abs(b.w))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
+        n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? _t("flow.no_power_reading") : _t("flow.offline_2")) : Math.abs(b.w) < IDLE ? _t("flow.idle") : (b.w > 0 ? _t("flow.charging_w", { w: fmtW(Math.abs(b.w)) }) : _t("flow.discharging_w", { w: fmtW(Math.abs(b.w)) }))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
       }
       // a battery discharging (-) sends power towards the house
       // (less what its backup port gives the sockets on it: that is drawn on their own lines, not counted into the house too)

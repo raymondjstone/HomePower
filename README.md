@@ -851,7 +851,7 @@ sensors there.
 
 **Sensors:**
 
-- Whole system: battery power, stored energy, grid power, electricity price now, savings today, savings this month, home
+- Whole system: battery power, stored energy, grid power, house power (what the house uses now), electricity price now, savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today (the share of the solar the
   inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy
@@ -879,6 +879,13 @@ sensors there.
   is true; once it is shown Offline its charge, power, solar and PV sensors
   become unavailable (its energy totals and cycles stay).
 - Anker X1: total PV input power, and each PV string's voltage, current and power (strings 5-8 are off until you enable them).
+- Every battery: its state of health where it reports one (X1, Solarbank, EcoFlow) and the usable capacity HomePower measures.
+- Anker batteries, from Anker's published registers (the readings the Anker SOLIX Extras integration adds): battery
+  temperature, operating status (on grid, off grid, standby, fault), and the charging and discharging power it can take
+  now (lower when it is cold). Solarbanks also: on the E5000 Pro what the off-grid (backup) port gives now, battery
+  heating power (while it takes power in: what goes in, its own solar included, beyond what charges the battery or leaves
+  by its backup port), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
+  lifetime totals: charged, discharged, house use, grid import and export.
 
 **Switches:** Pause control, Backup mode, Away mode.
 

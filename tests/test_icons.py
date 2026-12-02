@@ -20,6 +20,9 @@ def _sensor_keys(code: str) -> set[str]:
     keys |= set(re.findall(r'super\(\).__init__\(coord, entry, device_id, name, "\w+", "(\w+)"\)', code))
     keys |= set(re.findall(r'EnergyTotal\(coord, entry, f?"[^"]+", "(\w+)"', code))
     keys |= set(re.findall(r'MoneyTotal\(coord, entry, MONEY_\w+, "(\w+)"\)', code))
+    # Anker's own lifetime totals and the available charge / discharge power: keys built from their names
+    keys |= {f"own_total_{k}" for k in re.findall(r'"(\w+)"', re.search(r'ANKER_TOTALS = \(([^)]*)\)', code).group(1))}
+    keys |= {f"available_{w}_power" for w in re.findall(r'AvailablePower\(coord, entry, c.device_id, c.name, "(\w+)"\)', code)}
     keys |= set(re.findall(r'DailyShare\(coord, entry, "(\w+)"\)', code))
     if 'f"pv_string_{kind}"' in code:
         keys |= {f"pv_string_{k}" for k in re.findall(r'"(voltage|current|power)": \(SensorDeviceClass', code)}
@@ -56,3 +59,20 @@ def test_action_errors_are_translated():
         call = re.search(rf'_error\("{key}", [^\n]*', code).group(0)
         passed = set(re.findall(r"(\w+)=", call))
         assert wanted == passed, (key, wanted, passed)
+
+
+def test_a_deleted_battery_loses_every_sensor_it_had():
+    """manager.BATTERY_SENSOR_SUFFIXES (what is removed with a battery) holds every per-battery unique id sensor.py makes:
+    one left out stays behind as an orphaned, unavailable entity."""
+    import ast
+
+    code = (C / "sensor.py").read_text(encoding="utf-8")
+    made = set(re.findall(r'super\(\).__init__\(coord, entry, device_id, name, "(\w+)", ', code))
+    made |= {f"available_{w}" for w in re.findall(r'AvailablePower\(coord, entry, c.device_id, c.name, "(\w+)"\)', code)}
+    made |= {f"own_total_{k}" for k in ast.literal_eval(re.search(r"ANKER_TOTALS = (\([^)]*\))", code).group(1))}
+    made |= {f"pv{i}_{k}" for i in range(1, 9) for k in ("voltage", "current", "power")}       # (PvString: built from the kind)
+    tree = ast.parse((C / "manager.py").read_text(encoding="utf-8"))
+    node = next(n for n in tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "BATTERY_SENSOR_SUFFIXES")
+    listed = set(eval(compile(ast.Expression(node.value), "manager.py", "eval")))      # (literal tuples and two comprehensions)
+    assert made, "no per-battery sensors found in sensor.py"
+    assert made <= listed, sorted(made - listed)

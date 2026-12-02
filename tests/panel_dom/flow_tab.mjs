@@ -36,7 +36,7 @@ await wait(20);
 const txt = (id) => (sr.getElementById(id) || { textContent: "" }).textContent.replace(/\s+/g, " ").trim();
 must("the house shows what it is using", /1\.96 kW/.test(txt("fn-house")), txt("fn-house"));
 must("the grid shows importing", /240 W/.test(txt("fn-grid")) && /Importing/.test(txt("fn-grid")), txt("fn-grid"));
-must("the Solar circle is solar from other inverters", /600 W/.test(txt("fn-solar")), txt("fn-solar"));
+must("the Solar circle is all the solar: other inverters' 600 W and the battery's own 1.35 kW", /1\.95 kW/.test(txt("fn-solar")) && /1\.35 kW in the batteries/.test(txt("fn-solar")), txt("fn-solar"));
 must("a battery's own panels are part of that battery: shown in its circle", /solar 1\.35 kW/.test(txt("fn-bat-a")), txt("fn-bat-a"));
 must("each battery has its own circle with its charge level and state", /64%/.test(txt("fn-bat-a")) && /discharging/.test(txt("fn-bat-a")) && /38%/.test(txt("fn-bat-b_3a2")) && /charging/.test(txt("fn-bat-b_3a2")), txt("fn-bat-a") + " | " + txt("fn-bat-b_3a2"));
 must("a battery name is escaped", !sr.querySelector(".flow b:not(.fv)") && /Utility <b>/.test(txt("fn-bat-b_3a2")));

@@ -40,6 +40,11 @@ PAIRS = (10002, 10008, 10010, 10012, 10036, 10038)  # 32-bit power registers use
 
 
 PV_TOTAL_MAX_W = 200_000
+STATUS = {1: "on_grid", 2: "off_grid", 3: "standby", 4: "fault"}       # the system status (10000)
+TOTALS = {"charge": 10022, "discharge": 10024, "load": 10026, "grid_in": 10030, "grid_out": 10034}
+# the models whose lifetime totals Anker publishes (its Modbus protocol document); on others they are not known to be kept
+TOTALS_MODELS = frozenset({"anker_solarbank_max_ac", "anker_solarbank_max", "anker_xe_ac", "anker_xe"})
+EPS_MODELS = frozenset({"anker_e5000_pro"})     # the off-grid (backup) port power (10233), as the Anker SOLIX Extras integration finds
 PV_TOTAL_FRESH_S = 60       # X1 total PV power is read every 15 s: older than this it is no longer "now"
 
 
@@ -67,6 +72,9 @@ class AnkerModbusDriver:
         self._limits: tuple[Any, ...] | None = None
         self._pack_v: tuple[Any, ...] = ()
         self._soh: float | None = None     # X1: the battery's state of health (10257, %)
+        self._eps: float | None = None     # Solarbank: its off-grid port's power (10233), read each cycle while it answers
+        self._eps_ok = True                # False once the battery refuses that register (a model without it)
+        self._tot_last: dict[str, float] = {}      # the last good lifetime totals (they never go down)
         self._packs_at = 0.0
         self._pv: tuple[Any, ...] = ()                   # X1: ((V, A) x 8) from 10167-10182
         self._pv_total: float | None = None    # X1: total PV power, 10183
@@ -139,6 +147,27 @@ class AnkerModbusDriver:
             pairs.append((hold[SETPOINT_REG - REG_HOLD_BASE], hold[SETPOINT_REG - REG_HOLD_BASE + 1]))
             self._order = detect_word_order(pairs)
 
+    def _avail(self, inp: list[int], addr: int) -> float | None:
+        """The charging / discharging power the battery says it can take now (W). 0 is a reading (full or empty, or too cold
+        to charge: what to wait for before charging); a negative or impossible figure is none."""
+        w = self._i32(inp, addr)
+        return float(w) if 0 <= w <= 100_000 else None
+
+    def _totals(self, inp: list[int]) -> dict[str, float] | None:
+        """A Solarbank's own lifetime energy (Anker's register list: 10022 charge, 10024 discharge, 10026 load, 10030 grid import,
+        10034 grid export; 0.1 kWh), on the models Anker publishes them for. None until a good value has been read."""
+        if self.config.kind not in TOTALS_MODELS:
+            return None
+        order = self._order or "big"
+        last = self._tot_last
+        for k, a in TOTALS.items():
+            v = to_u32(inp[a - REG_BASE], inp[a - REG_BASE + 1], order) / 10
+            # a lifetime total only grows: a 0 or a drop is a bad read, and would read as a meter reset (its whole life counted
+            # again in Home Assistant's statistics), so the last good value stays
+            if 0 < v < 1_000_000 and v >= last.get(k, 0.0) - 0.05:     # (a million kWh: no home battery's life)
+                last[k] = v
+        return dict(last) if last else None
+
     def _decode(self, inp: list[int], hold: list[int]) -> Actual:
         self._learn_order(inp, hold)
         mode_raw = hold[MODE_REG - REG_HOLD_BASE]
@@ -155,8 +184,12 @@ class AnkerModbusDriver:
         alarms = tuple(alarm_texts(inp[42:50])) if x1 else ()      # System Alarm 1-8 (10042-10049), all inside the block read
         plant = inp[0] if x1 else None
         off_grid = (plant == 2) if plant in (1, 2) else None
+        status = STATUS.get(inp[0])                 # shown for every model; only an X1's is trusted to stop control (above)
+        soh = self._soh if x1 else (float(inp[15]) if 0 < inp[15] <= 100 else None)     # a Solarbank's: 10015, in the block
         return Actual(
-            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v, own_kwh=self._own_kwh, soh=self._soh,
+            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v, own_kwh=self._own_kwh, soh=soh,
+            status=status, avail_charge_w=self._avail(inp, 10036), avail_discharge_w=self._avail(inp, 10038),
+            eps_w=None if x1 else self._eps, totals=None if x1 else self._totals(inp),
             grid_metered=None if not x1 or self._meter_status is None else self._meter_status == 0,
             pv_strings=self._pv, pv_total_w=self._pv_total_now(),
             soc=float(inp[14]),
@@ -183,6 +216,11 @@ class AnkerModbusDriver:
                 self._limits = (lim[0], lim[1], lim[2], bool(lim[3]))
             except ModbusError:
                 self._limits = None
+            try:   # its battery temperature (10156, INT16, tenths of a degree), as an X1's
+                t = (await self.client.read_input(10156, 1))[0]
+                self._temp = round((t - 0x10000 if t & 0x8000 else t) / 10, 1)
+            except ModbusError:
+                self._temp = None
             return
         try:
             t = (await self.client.read_input(10156, 1))[0]
@@ -216,6 +254,21 @@ class AnkerModbusDriver:
                 self._fw_at = now
             except ModbusError:
                 pass
+
+    async def _refresh_eps(self) -> None:
+        """A Solarbank's off-grid (backup) port: its power now (10233-10234, signed 32-bit W; the E5000 Pro has it). A model
+        that refuses the register is not asked again; no answer leaves it unknown this cycle."""
+        if self.config.kind not in EPS_MODELS or not self._eps_ok:
+            return
+        try:
+            r = await self.client.read_input(10233, 2)
+        except ModbusError as err:
+            self._eps = None
+            if err.code is not None:
+                self._eps_ok = False
+            return
+        w = to_i32(r[0], r[1], self._order or "big")
+        self._eps = float(w) if abs(w) <= 100_000 else None
 
     async def _read_own_kwh(self) -> bool:
         """Its own lifetime charged / discharged energy (10262 / 10264): a Solarbank's in 0.1 kWh, an X1's in 0.01 kWh except
@@ -309,6 +362,7 @@ class AnkerModbusDriver:
             self._learn_order(*blocks)          # first: the PV total below cannot be read without the word order
             await self._refresh_extras()
             await self._refresh_pv()
+            await self._refresh_eps()
             actual = self._decode(*blocks)
         except ModbusError as err:
             _LOGGER.debug("%s read failed: %s", self.config.device_id, err)

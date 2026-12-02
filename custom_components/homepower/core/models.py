@@ -69,6 +69,11 @@ class Actual:
     gone: bool = False              # not read, and known to be off the network (not just a refused or unanswered request)
     own_kwh: tuple[float, float] | None = None   # the battery's own lifetime (charged, discharged) kWh, where it reports them
     soh: float | None = None        # the state of health (%) the battery reports, where it does (X1, EcoFlow)
+    status: str | None = None       # Anker: the system's own status (on_grid / off_grid / standby / fault, register 10000)
+    avail_charge_w: float | None = None      # Anker: the charging power available now (10036, it falls when the battery is cold)
+    avail_discharge_w: float | None = None   # Anker: the discharging power available now (10038)
+    eps_w: float | None = None      # Solarbank: what its off-grid (backup) port gives now (10233-10234)
+    totals: dict[str, float] | None = None   # Solarbank: the system's own lifetime kWh: charge, discharge, load, grid_in, grid_out
 
 
 @dataclass(slots=True)
@@ -87,6 +92,18 @@ def battery_ac_w(a: Actual) -> float:
     if a.ac_w is not None:
         return a.ac_w
     return (a.pv_w or 0.0) - (a.power_w or 0.0)
+
+
+def heating_w(a: Actual) -> float | None:
+    """A battery heating itself (a Solarbank in the cold): what goes into it that neither charges the battery nor leaves by its
+    backup port. In: its AC side (when it takes power in), its own solar and its battery's discharge; out: its battery's charge
+    and its backup port. Only while it takes power in on its AC side (as the Anker SOLIX Extras integration counts it): at other
+    times the small conversion losses would read as heating. None without the readings it needs."""
+    if a.ac_w is None or a.power_w is None:
+        return None
+    if a.ac_w >= 0:
+        return 0.0
+    return float(round(max(0.0, -a.ac_w + max(0.0, a.pv_w or 0.0) - a.power_w - max(0.0, a.eps_w or 0.0))))
 
 
 def battery_pv_used(a: Actual) -> float | None:
