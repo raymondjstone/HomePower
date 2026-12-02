@@ -322,6 +322,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         export_ok = bool(export_w)
     else:
         export_ok = S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost)
+    # While importing pays, the batteries fill up and stay full: exporting from a full one would be charged straight back (a
+    # flip between full-power export and charge every cycle, wearing the battery for nothing)
+    export_ok = export_ok and not paid
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         want, reason = None, ""
@@ -352,7 +355,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             want, reason, goal_src[did] = goal_plan[did]
         elif did == S.zero_import_device:
             # during a dispatch the whole house is on the cheap rate: following the meter would empty the battery into the car
-            want, reason = (Desired(Mode.HOLD), f"zero-import, held: {DISPATCH_REASON}") if w.dispatching else (_zero_import(w, d), "zero-import")
+            # during a dispatch the house is on the cheap rate, and while importing pays it is paid for: following the meter would
+            # empty the battery into the car, or turn down paid import (a full battery that cannot charge it)
+            if w.dispatching or paid:
+                want, reason = Desired(Mode.HOLD), f"zero-import, held: {DISPATCH_REASON if w.dispatching else PAID_REASON}"
+            else:
+                want, reason = _zero_import(w, d), "zero-import"
         elif costly_export and _can_charge(d) and caps.power_control:
             want, reason = Desired(Mode.CHARGE, caps.max_charge_w, target_soc=100), f"{SOAK_REASON}: soaking up spare solar"
             soak.add(did)
@@ -559,4 +567,19 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w, online_net),
         S.discharge_cap_w,
     ))
+
+    # ---- 7. never an instruction the battery cannot carry out. The limits above stop charging and discharging with Hold, and a
+    # battery set up from Home Assistant entities may have no Hold: it is left to its own control instead (or to nothing).
+    for did in list(res.wants):
+        caps = by_id[did].config.caps
+        mode = res.wants[did].mode
+        if mode in caps.supported_modes:
+            continue
+        if Mode.AUTO in caps.supported_modes:
+            res.wants[did] = Desired(Mode.AUTO)
+            res.reasons[did] = f"{res.reasons.get(did, '')} (it cannot {mode.value}: left to its own control)".strip()
+        else:
+            del res.wants[did]
+            res.reasons.pop(did, None)
+            res.guard_held.pop(did, None)
     return res

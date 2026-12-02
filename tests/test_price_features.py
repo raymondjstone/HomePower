@@ -76,3 +76,30 @@ def test_paid_to_import_is_a_setting_and_runs_the_surplus_load():
     assert d.decide(0, 40.0, 500.0, 500, 95, cheap=True) is None      # waits HOLD_S first
     assert d.decide(d.HOLD_S + 1, 40.0, 500.0, 500, 95, cheap=True) == "on"
     assert timedelta(seconds=d.HOLD_S)
+
+
+def test_while_paid_a_full_zero_import_battery_holds_and_paid_export_waits():
+    # a full battery cannot take the paid import: following the meter it would discharge and turn that import down
+    w = World(now=NOW, devices=[dev("z", soc=100.0)], grid_w=500.0, price_now=-0.05,
+              settings=Settings(import_limit_w=None, paid_import=True, zero_import_device="z"))
+    res = compute(w)
+    assert res.wants["z"] == Desired(Mode.HOLD) and res.reasons["z"] == f"zero-import, held: {PAID_REASON}"
+    # paid export does not empty a full battery that would only be charged straight back (a flip every cycle)
+    w = World(now=NOW, devices=[dev("a", soc=100.0)], price_now=-0.05, export_price_now=0.15, buyback_price=0.07,
+              settings=Settings(import_limit_w=None, paid_import=True, export_discharge=True))
+    assert "a" not in compute(w).wants
+    w.settings = Settings(import_limit_w=None, paid_import=False, export_discharge=True)
+    assert compute(w).wants["a"].mode is Mode.DISCHARGE                     # (off: paid export as before)
+
+
+def test_an_instruction_the_battery_cannot_carry_out_is_never_sent():
+    # set up from Home Assistant entities without a Hold: at its charge limit it is left to its own control, not told Hold
+    w = World(now=NOW, devices=[dev("a", soc=100.0, modes=[Mode.AUTO, Mode.CHARGE, Mode.DISCHARGE])],
+              overrides={"a": Desired(Mode.CHARGE, 1000, target_soc=90)}, settings=Settings(import_limit_w=None))
+    res = compute(w)
+    assert res.wants["a"] == Desired(Mode.AUTO) and res.reasons["a"].endswith("(it cannot hold: left to its own control)")
+    # without Auto either: nothing is sent
+    w.devices = [dev("a", soc=100.0, modes=[Mode.CHARGE])]
+    w.overrides = {"a": Desired(Mode.CHARGE, 1000, target_soc=90)}
+    res = compute(w)
+    assert "a" not in res.wants and "a" not in res.reasons

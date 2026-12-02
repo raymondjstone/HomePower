@@ -148,8 +148,8 @@ export default (U) => {
       return `<div class="f"><label>${esc(f.label)}</label><input type="${type}" id="st-${f.k}" ${dl} value="${esc(v ?? "")}" ${f.t === "num" ? `step="${f.step || 1}"` : ""} autocomplete="off">${opts}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
     };
     this._settingKeys = SEC.flatMap(([, , fs]) => fs);
-    return `<div class="bar-actions"><h2>${_t("settings.settings")}</h2></div><div style="max-width:720px">${SEC.map(([h, icon, fs]) => `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="${icon}"></ha-icon>${h}</h2>${fs.map(field).join("")}</div>`).join("")}
-      <div class="err" id="g-msg" ${this._savedNote ? 'style="color:var(--hp-ok)"' : ""}>${this._savedNote ? _t("settings.saved") : ""}</div><div class="foot"><span></span><div class="r"><button class="btn pri" data-act="save-settings">${_t("settings.save_settings")}</button></div></div></div>`;
+    return `<div class="bar-actions"><h2>${_t("settings.settings")}</h2></div><div class="setcols">${SEC.map(([h, icon, fs]) => `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="${icon}"></ha-icon>${h}</h2>${fs.map(field).join("")}</div>`).join("")}</div>
+      <div style="max-width:720px"><div class="err" id="g-msg" ${this._savedNote ? 'style="color:var(--hp-ok)"' : ""}>${this._savedNote ? _t("settings.saved") : ""}</div><div class="foot"><span></span><div class="r"><button class="btn pri" data-act="save-settings">${_t("settings.save_settings")}</button></div></div></div>`;
   },
 
   _ruleRow(r) {

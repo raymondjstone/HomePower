@@ -48,7 +48,7 @@ header ha-menu-button,header ha-icon-button{color:inherit}
 nav{display:flex;gap:4px;padding:0 16px;background:var(--card-background-color);border-bottom:1px solid var(--divider-color);overflow-x:auto}
 nav button{background:none;border:0;border-bottom:3px solid transparent;color:var(--secondary-text-color);padding:14px 16px;font:inherit;font-weight:500;cursor:pointer;display:flex;gap:6px;align-items:center;white-space:nowrap}
 nav button.on{color:var(--primary-color);border-color:var(--primary-color)}
-main{padding:16px;max-width:1200px;margin:0 auto}
+main{padding:16px 24px;margin:0 auto}
 .grid{display:grid;gap:16px}
 .g-tiles{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .g-cards{grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
@@ -93,7 +93,8 @@ main{padding:16px;max-width:1200px;margin:0 auto}
 [data-act=hist]:hover{background:var(--secondary-background-color)}
 [data-act=hist]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
 .modal.hist{max-width:860px}
-.flow{position:relative;width:100%;max-width:980px;margin:0 auto;container-type:inline-size}
+.setcols{columns:520px 3;column-gap:16px}.setcols>.card{break-inside:avoid;display:inline-block;width:100%;box-sizing:border-box}
+.flow{position:relative;width:100%;max-width:1400px;margin:0 auto;container-type:inline-size}
 .flow>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
 .ftrack{fill:none;stroke:var(--divider-color);stroke-width:3}
 .fglow{fill:none;stroke:transparent;stroke-linecap:round;opacity:0}
