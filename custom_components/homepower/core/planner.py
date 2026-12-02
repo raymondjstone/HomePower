@@ -1,8 +1,10 @@
 """Goal planner: reach a target charge by a deadline using the cheapest price slots."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from math import isfinite
 
 from .grid import split_power
@@ -45,28 +47,30 @@ def adjust_target_for_forecast(target: int, forecast_kwh: float | None, capacity
 
 
 def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot],
-                ceiling_w: int | None = None, efficiency: float = 0.92) -> tuple[list[Alloc], dict[str, float]]:
-    """Fill the cheapest slots first. Returns (allocations, unmet energy in Wh per device).
+                ceiling_w: int | None = None, efficiency: float = 0.92,
+                key: Callable[[Slot], tuple[Any, ...]] | None = None) -> tuple[list[Alloc], dict[str, float]]:
+    """Fill the cheapest slots first (or in the order `key` gives: core/carbon.rank blends in the grid's carbon). Returns
+    (allocations, unmet energy in Wh per device).
 
     When the batteries share a house limit, the most efficient one takes the cheapest slots. If that leaves a battery short of its
     target that a fair split would have reached, the energy is shared out in proportion to what each still needs instead."""
-    plan = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False)
+    plan = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key)
     if plan[1] and ceiling_w is not None and len(needs) > 1:
-        fair = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=True)
+        fair = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=True, key=key)
         if sum(fair[1].values()) < sum(plan[1].values()) - 1:
             return fair
     return plan
 
 
 def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot], ceiling_w: int | None,
-          efficiency: float, share: bool) -> tuple[list[Alloc], dict[str, float]]:
+          efficiency: float, share: bool, key: Callable[[Slot], tuple[Any, ...]] | None = None) -> tuple[list[Alloc], dict[str, float]]:
     eff = {n.device_id: n.efficiency or efficiency for n in needs}
     remaining = {n.device_id: max(0.0, (n.target_soc - n.soc) / 100 * n.capacity_wh) / eff[n.device_id] for n in needs}
     maxw = {n.device_id: n.max_charge_w for n in needs}
     fixed = {n.device_id for n in needs if n.fixed_rate}
     usable = [c for s in slots if (c := s.clipped(now, deadline))]
     allocs: list[Alloc] = []
-    for slot in sorted(usable, key=lambda s: (s.price, s.start)):
+    for slot in sorted(usable, key=key or (lambda s: (s.price, s.start))):
         hours = (slot.end - slot.start).total_seconds() / 3600        # > 0: clipped() drops an empty slot
         budget = ceiling_w if ceiling_w is not None else sum(maxw.values())
         if share:

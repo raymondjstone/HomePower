@@ -26,7 +26,7 @@ FLOW_SETTING_KEYS = ("import_limit_w", "peak_shaving", "export_limit_w", "grid_i
                      "price_offpeak", "offpeak_start", "offpeak_end", "offpeak_auto", "forecast_entity", "forecast_use_pct", "backup_reserve_pct", "storm_entity",
                      "away_entity", "notify_service")
 MONEY_SETTING_KEYS = ("export_price", "export_rates_entity", "export_discharge", "export_keep_pct", "hold_for_dearer", "wear_cost",
-                      "event_entity", "event_charge_pct")
+                      "event_entity", "event_charge_pct", "paid_import", "dispatch_entity", "carbon_weight", "carbon_entity", "carbon_online")
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MODE_OPTIONS = [
     {"value": "auto", "label": "Auto (hand back to the battery)"},
@@ -452,6 +452,11 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             opt("wear_cost"): _num(0, 1000, None, 0.001),
             opt("event_entity"): events,
             opt("event_charge_pct"): _num(0, 100, "%"),
+            opt("paid_import"): bool,
+            opt("dispatch_entity"): sel.EntitySelector(sel.EntitySelectorConfig(domain=["binary_sensor"])),
+            opt("carbon_weight"): _num(0, 100, "%"),
+            opt("carbon_entity"): sel.EntitySelector(sel.EntitySelectorConfig(domain=["sensor"])),
+            opt("carbon_online"): bool,
         }))
 
     # ---------------------------------------------------------------- remove

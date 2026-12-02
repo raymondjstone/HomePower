@@ -359,7 +359,17 @@ class EcoFlowStreamDriver:
             ac_w=_first(q, "onGridPwr"),          # (+ out to the house side; e.g. the AC 5000)
             pv_strings=EcoFlowStreamDriver._strings(q),
             own_kwh=EcoFlowStreamDriver._own_kwh(q),
+            soh=EcoFlowStreamDriver._soh(q),
         )
+
+    @staticmethod
+    def _soh(q: dict[str, Any]) -> float | None:
+        """Its state of health (%), where it sends one (soh, else cmsBattSoh); 0 or above 100 is no reading."""
+        for k in ("soh", "cmsBattSoh"):
+            v = q.get(k)
+            if isinstance(v, (int, float)) and not isinstance(v, bool) and 0 < v <= 100:
+                return float(v)
+        return None
 
     @staticmethod
     def _own_kwh(q: dict[str, Any]) -> tuple[float, float] | None:

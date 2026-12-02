@@ -87,6 +87,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.health_data: dict[str, Any] = {}              # weekly battery efficiency
         self.grid_events: list[Any] = []              # times a battery reported the grid down
         self.trend_data: dict[str, Any] = {}               # daily temperature / pack-voltage spread per battery
+        self.capacity_data: dict[str, Any] = {}            # usable capacity measured from long charge / discharge runs
         self.pv_health_data: dict[str, Any] = {}           # X1: which solar strings are used and their energy per day
         self.own_check_data: dict[str, Any] = {}           # each battery's own kWh counters against HomePower's, per day
         self.availability_data: dict[str, Any] = {}        # how much of each day each battery could be read
@@ -151,6 +152,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.usage_data = dict(plain("usage"))
         self.health_data = dict(plain("health"))
         self.grid_events, self.trend_data = list(seq("grid_events")), dict(plain("trend"))
+        self.capacity_data = dict(plain("capacity"))
         self.register_notes = {k: dict(v) for k, v in plain("register_notes").items() if isinstance(v, dict)}
         self.event_state, self.tests = dict(plain("event_state")), dict(plain("tests"))
         self.divert_on = str(data.get("divert_on") or "")
@@ -184,7 +186,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
             "energy": c.meter.totals if c else self.energy, "ledger": c.ledger.dump() if c else self.ledger_days,
             "ledger_stores": c.ledger.stores if c else (self.ledger_stores or {}),
             "profile": c.profile.dump() if c else self.profile_data, "daily": c.daily.dump() if c else self.daily_data, "usage": c.usage.dump() if c else self.usage_data,
-            "grid_events": c.grid_events.dump() if c else self.grid_events, "trend": c.trend.dump() if c else self.trend_data, "register_notes": self.register_notes,
+            "grid_events": c.grid_events.dump() if c else self.grid_events, "trend": c.trend.dump() if c else self.trend_data, "capacity": c.capacity.dump() if c else self.capacity_data, "register_notes": self.register_notes,
             "health": c.health.dump() if c else self.health_data, "scenes": list(self.scenes.values()),
             "event_state": {k: v for k, v in (c._event_state if c else self.event_state).items() if v}, "tests": self.tests, "divert_on": self.divert_on, "pv_seen": sorted(self.pv_seen), "forecast_days": self.forecast_days,
             "hw_report": {"asked": sorted(self.hw_asked), "never": self.hw_never}, "suppressed": self.suppressed,

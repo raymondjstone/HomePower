@@ -158,7 +158,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
                      BatteryTarget(coord, entry, c.device_id, c.name),
                      EnergyTotal(coord, entry, f"bat:{c.device_id}_in", "energy_charged", c.device_id),
                      EnergyTotal(coord, entry, f"bat:{c.device_id}_out", "energy_discharged", c.device_id),
-                     Efficiency(coord, entry, c.device_id, c.name), Cycles(coord, entry, c.device_id, c.name, c.caps.capacity_wh)]
+                     Efficiency(coord, entry, c.device_id, c.name), Cycles(coord, entry, c.device_id, c.name, c.caps.capacity_wh),
+                     StateOfHealth(coord, entry, c.device_id, c.name), MeasuredCapacity(coord, entry, c.device_id, c.name)]
             if c.extra.get("house_meter"):     # Anker X1: the inverter's own PV inputs
                 ents.append(PvTotal(coord, entry, c.device_id, c.name))
                 for i in range(8):
@@ -305,6 +306,40 @@ class BatterySoc(_LiveReading):
     def native_value(self) -> float | None:
         a = self._actual()
         return None if a is None or a.soc is None else round(a.soc, 1)
+
+
+class StateOfHealth(_LiveReading):
+    """The state of health the battery reports (X1, EcoFlow); unknown for a battery that does not report one."""
+
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = PERCENTAGE
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "soh", "state_of_health")
+
+    @property
+    def native_value(self) -> float | None:
+        a = self._actual()
+        return None if a is None else a.soh
+
+
+class MeasuredCapacity(_BatteryBase):
+    """What the battery really holds, measured by HomePower from long charges and discharges (core/capacity.py); unknown
+    until it has seen a few. HomePower's own record, so it stays available while the battery is offline."""
+
+    _attr_device_class = SensorDeviceClass.ENERGY_STORAGE
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfEnergy.KILO_WATT_HOUR
+    _attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
+        super().__init__(coord, entry, device_id, name, "measured_capacity", "measured_capacity")
+
+    @property
+    def native_value(self) -> float | None:
+        m = self.coordinator.capacity.measured(self._did)
+        return None if m is None else round(m / 1000, 2)
 
 
 class BatteryDevicePower(_LiveReading):

@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from .adapters.base import DeviceAdapter
     from .coord_base import Snapshot
     from .core.alerts import AlertTracker
+    from .core.capacity import CapacityLog
     from .core.energy import Ledger
     from .core.insights import DailyStats
     from .core.insights import GridEvents
@@ -76,6 +77,7 @@ class AlertsMixin:
         tariff_comparison: Any
         testing: set[str]
         trend: HealthTrend
+        capacity: CapacityLog
         usage: UsageHistory
 
     def _weekly_digest(self, now: datetime) -> str:
@@ -361,6 +363,10 @@ class AlertsMixin:
                 if act and act.online:
                     self.grid_events.observe(did, name, act.off_grid, dt_util.now(), act.soc)
                     self.trend.update(dt_util.now().strftime("%Y-%m-%d"), did, act.temp_c, act.pack_v)
+                if act and act.online:
+                    self.capacity.observe(did, dt_util.now().strftime("%Y-%m-%d"), now_s, act.soc, act.power_w, a.config.caps.capacity_wh)
+                low = self.capacity.warning(did, a.config.caps.capacity_wh, act.soh if act else None)
+                checks[f"capacity:{did}"] = (low is not None, f"{name}: {low}" if low else f"{name} holds what it should again.", 0)
                 drift = self.trend.warning(did)
                 checks[f"trend:{did}"] = (drift is not None, f"{name}: {drift}", 0)
                 if a.config.extra.get("house_meter") or did in self.pv_health.used:   # X1 / EcoFlow: a solar string dead or clearly weaker than usual

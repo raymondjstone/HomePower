@@ -66,6 +66,7 @@ class AnkerModbusDriver:
         self._meter_status: int | None = None       # X1: its external grid meter's status (10631: 0 normal, 1 offline, 3 fault)
         self._limits: tuple[Any, ...] | None = None
         self._pack_v: tuple[Any, ...] = ()
+        self._soh: float | None = None     # X1: the battery's state of health (10257, %)
         self._packs_at = 0.0
         self._pv: tuple[Any, ...] = ()                   # X1: ((V, A) x 8) from 10167-10182
         self._pv_total: float | None = None    # X1: total PV power, 10183
@@ -155,7 +156,7 @@ class AnkerModbusDriver:
         plant = inp[0] if x1 else None
         off_grid = (plant == 2) if plant in (1, 2) else None
         return Actual(
-            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v, own_kwh=self._own_kwh,
+            online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v, own_kwh=self._own_kwh, soh=self._soh,
             grid_metered=None if not x1 or self._meter_status is None else self._meter_status == 0,
             pv_strings=self._pv, pv_total_w=self._pv_total_now(),
             soc=float(inp[14]),
@@ -204,6 +205,11 @@ class AnkerModbusDriver:
                 if v:
                     volts.append(v)
             self._pack_v = tuple(volts)
+            try:      # its state of health (%, Anker's X1 register list): 0 or above 100 is no reading
+                h = (await self.client.read_input(10257, 1))[0]
+                self._soh = float(h) if 0 < h <= 100 else None
+            except ModbusError:
+                self._soh = None
         if self._firmware is None or self._fw_at is None or now - self._fw_at > 6 * 3600:
             try:
                 self._firmware = to_text_low_first(await self.client.read_input(10112, 6)) or None

@@ -23,6 +23,7 @@ from .core.goals import Goal
 from .core.models import Actual, Desired, Mode
 from .core.meter import MeterReader
 from .core.pv_health import PvHealth
+from .core.capacity import CapacityLog
 from .core.insights import BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
 from .core.rates import RateTable
 from .core.report import charge_efficiency, startup_summary
@@ -116,6 +117,8 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         self.cold_model = ColdModel((manager.weather_data or {}).get("model"))   # extra use per degree of cold
         self.weather: dict[str, Any] = {}                                                  # tomorrow's temperature and what it means, for the panel
         self._weather_at, self._weather_busy = -1e9, False
+        self._carbon_checked, self._carbon_busy = -1e9, False
+        self._carbon_online: list[Any] = []                 # National Grid ESO's carbon forecast, when switched on
         self._logged_failures: dict[str, tuple[str, float]] = {}   # see _log_failure
         # Sending commands and handing back never overlap: a hand-back waits for the commands already going out, so none of
         # them can land after it. Once closing (unload, reload, shutdown) no cycle sends anything again.
@@ -135,6 +138,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         self.health = Health(manager.health_data)           # weekly round-trip efficiency per battery
         self.grid_events = GridEvents(manager.grid_events)  # each time a battery reported the grid down
         self.trend = HealthTrend(manager.trend_data)        # daily temperature and pack-voltage spread per battery
+        self.capacity = CapacityLog(getattr(manager, "capacity_data", None))   # usable capacity measured from long runs
         self.pv_health = PvHealth(getattr(manager, "pv_health_data", None))   # X1: each solar string against the others
         from .core.tracking import Availability, OwnCounters
         self.own_counters = OwnCounters(getattr(manager, "own_check_data", None))       # its own kWh counters against HomePower's
@@ -157,6 +161,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         self.last_grid: float | None = None
         self._last_limit_sync = -1e9
         self._cheap_now: bool | None = None    # is it a cheap-rate period right now (None = unknown / flat tariff)
+        self._paid_now = False                 # paid to import right now (a below-zero price, with Settings > paid_import on)
         self.grid_source = ""                  # where the grid reading comes from (shown in Settings / setup check)
         self.grid_age_s: float | None = None   # how old that reading is; None = read directly just now
         self._forced_ids = set(manager.forced)                     # persisted: devices we put into forced control
@@ -202,7 +207,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
     def set_config(self, adapters: list[DeviceAdapter], schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         for gone in {a.config.device_id for a in self.adapters} - {a.config.device_id for a in adapters}:
             dismissed: list[str] = []
-            for kind in ("offline", "error", "grid", "unconfirmed", "stuck", "gridsign", "protect", "health", "trend"):
+            for kind in ("offline", "error", "grid", "unconfirmed", "stuck", "gridsign", "protect", "health", "trend", "capacity"):
                 dismissed += self.alerts.forget(f"{kind}:{gone}")
             dismissed += self.alerts.forget(f"alarm:{gone}:")
             dismissed += self.alerts.forget(f"pv:{gone}:")
@@ -227,6 +232,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
                 del self._event_state[k]
             self.grid_events.forget(gone, dt_util.now())
             self.trend.days.pop(gone, None)
+            self.capacity.forget(gone)
         self.adapters, self.schedules, self.goals = adapters, schedules, goals
         old = self._snap.devices
         self._snap.devices = {a.config.device_id: old.get(a.config.device_id) or self._new_status(a.config.device_id) for a in adapters}
@@ -430,7 +436,8 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
 
         self._observe_temp(now)
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
-        for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours)):
+        for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
+                          ("carbon", self._refresh_carbon)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         self.solar_ext_w = self._ext_solar(actuals)
@@ -463,6 +470,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
                            bool(a.config.extra.get("control_enabled", True)), self._has_solar(a.config),
                            self._commanded(a.config.device_id)) for a in adapters],
             export_better=self._export_better(rates, now),
+            dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
             solar_ceiling=self._solar_ceilings(now, actuals, rates),
             efficiency={a.config.device_id: charge_efficiency((self.health.efficiency(a.config.device_id) or _NO_EFFICIENCY)[-1][1]) for a in adapters},
             price_now=self._price_now(rates, now), price_later_max=self._price_later_max(rates, now),

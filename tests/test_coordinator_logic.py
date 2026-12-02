@@ -240,6 +240,7 @@ def test_stuck_and_grid_sign_alerts_clear_when_the_battery_goes_offline():
         c.health = types.SimpleNamespace(degraded=lambda d: None)
         c.grid_events = types.SimpleNamespace(observe=lambda *a: None)
         c.trend = types.SimpleNamespace(update=lambda *a: None, warning=lambda d: None)
+        c.capacity = types.SimpleNamespace(observe=lambda *a: None, warning=lambda *a: None)
         c._cover_text = lambda: ""
         c.last_grid = 900.0
         sent = []
@@ -560,6 +561,8 @@ def test_one_battery_whose_alerts_fail_does_not_silence_the_others(monkeypatch):
     from hp.core.insights import GridEvents, Health, HealthTrend
     from hp.core.sanity import ChargeWatch
     c.charge_watch, c.health, c.grid_events, c.trend, c._event_state = ChargeWatch(), Health({}), GridEvents([]), HealthTrend({}), {}
+    from core.capacity import CapacityLog
+    c.capacity = CapacityLog()
     c._cover_text = lambda: ""
     c.settings = types.SimpleNamespace(dry_run=False)
     c.manager.pv_seen = set()

@@ -1803,6 +1803,31 @@ def test_extras_stop_at_the_first_read_that_gets_no_answer_and_carry_on_past_a_r
     asyncio.run(go())
 
 
+def test_x1_reads_its_state_of_health_with_the_pack_voltages():
+    async def go():
+        async with fake_anker() as dev:
+            dev.inp[10257] = 97
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                assert (await d.read()).soh == 97.0
+                for raw in (0, 140):                              # 0 or above 100: no reading
+                    dev.inp[10257] = raw
+                    d._slow_at = d._packs_at = 0.0
+                    assert (await d.read()).soh is None
+                dev.inp[10257] = 95
+                d._slow_at = d._packs_at = 0.0
+                _failing_reads(d.client, {10257: ModbusError("illegal address", code=2)})
+                assert (await d.read()).soh is None               # refused: no reading
+            finally:
+                await d.close()
+            s = AnkerModbusDriver(cfg(dev.port))                  # a Solarbank: not read
+            try:
+                assert (await s.read()).soh is None
+            finally:
+                await s.close()
+    asyncio.run(go())
+
+
 def test_x1_firmware_is_read_again_every_six_hours_whatever_the_host_uptime(monkeypatch):
     """The re-read is timed from the last read, not from when the host started (a host up for minutes must not wait hours)."""
     import types

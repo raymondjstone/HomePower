@@ -35,6 +35,9 @@ class PricesMixin:
         _tariff_checked: Any
         _tariff_key: tuple[str, Any] | None
         _tariff_busy: bool
+        _carbon_busy: bool
+        _carbon_checked: float
+        _fetch_json: Any
         _exp_table: Any
         _glow: Any
         _log: Any
@@ -63,6 +66,101 @@ class PricesMixin:
         return inf.start, inf.end if end == inf.start else end    # a one-slot window: pulling back would leave it empty (= all day)
 
     def _rates(self) -> RateTable | None:
+        """The rate table, with any Intelligent Octopus dispatches priced at the cheap rate (core/dispatch.py)."""
+        from .core.dispatch import overlay
+
+        table = self._base_rates()
+        wins = self._dispatches()
+        if table is None or not wins:
+            return table
+        cheap = table.offpeak
+        if cheap is None:
+            now = dt_util.utcnow()
+            ahead = [x.price for x in table.slots if now - timedelta(hours=1) < x.end and x.start < now + timedelta(hours=24)]
+            cheap = min(ahead) if len(ahead) >= 2 else None     # a plain price-now sensor is no table to take it from
+        if cheap is None:
+            return table                  # nothing says what the cheap rate is
+        table.slots = overlay(table.slots, wins, cheap)
+        return table
+
+    def _dispatches(self) -> list[Any]:
+        """The coming Intelligent Octopus dispatches from the chosen entity (Settings > Tariff), as (start, end) instants."""
+        from .core.dispatch import dispatch_windows
+
+        ent = getattr(self.settings, "dispatch_entity", "")
+        st = self.hass.states.get(ent) if ent else None
+        return dispatch_windows(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) if st is not None else []
+
+    def _dispatching(self) -> bool:
+        """Is an Intelligent Octopus dispatch running now (the entity is on, or now is inside one it lists)?"""
+        from .core.dispatch import running
+
+        ent = getattr(self.settings, "dispatch_entity", "")
+        st = self.hass.states.get(ent) if ent else None
+        return st is not None and (st.state == "on" or running(self._dispatches(), dt_util.utcnow()))
+
+    def _dispatch_found(self) -> str:
+        """The Octopus Energy integration's dispatching sensor, when there is one and none is chosen yet (shown in Settings)."""
+        from .core.dispatch import find_entity
+
+        if getattr(self.settings, "dispatch_entity", ""):
+            return ""
+        return find_entity(self.hass.states.async_entity_ids("binary_sensor"))
+
+    def _carbon_slots(self) -> list[Slot]:
+        """The grid's carbon intensity forecast (core/carbon.py): from the chosen entity, else National Grid ESO's API (when on)."""
+        from .core.carbon import parse_carbon
+
+        ent = getattr(self.settings, "carbon_entity", "")
+        st = self.hass.states.get(ent) if ent else None
+        if st is not None:
+            slots = parse_carbon(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
+            if slots:
+                return slots
+            try:          # a plain sensor: its state is the intensity now
+                g = _real(st.state)
+                now = dt_util.utcnow()
+                lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+                return [Slot(lo, lo + SLOT, g)] if 0 <= g <= 2000 else []
+            except (TypeError, ValueError):
+                return []
+        return list(getattr(self, "_carbon_online", []) or []) if getattr(self.settings, "carbon_online", False) else []
+
+    def _carbon_lookup(self) -> Any:
+        """A function giving the intensity at a moment, or None when there is no forecast."""
+        from .core.carbon import carbon_at
+
+        slots = self._carbon_slots()
+        return carbon_at(slots) if slots else None
+
+    async def _refresh_carbon(self) -> None:
+        """Every 30 minutes, when switched on: National Grid ESO's 48-hour national carbon forecast (no key, nothing personal sent)."""
+        from .core.carbon import api_url, parse_carbon
+
+        if not getattr(self.settings, "carbon_online", False) or self._carbon_busy or _time.monotonic() - self._carbon_checked < 1800:
+            return
+        self._carbon_busy, self._carbon_checked = True, _time.monotonic()
+        try:
+            data = await self._fetch_json(api_url(dt_util.utcnow()))
+            slots = parse_carbon(data if isinstance(data, dict) else {})
+            if slots:
+                self._carbon_online = slots
+        except Exception as err:  # noqa: BLE001 - an extra: keep what we had
+            _LOGGER.debug("carbon intensity forecast unavailable: %s", err)
+        finally:
+            self._carbon_busy = False
+
+    def _carbon_view(self, now: datetime) -> dict[str, Any] | None:
+        """For the panel: the intensity now and the greenest half-hour in the next 24 hours."""
+        from .core.carbon import carbon_at, greenest_window
+
+        slots = self._carbon_slots()
+        if not slots:
+            return None
+        best = greenest_window(slots, now)
+        return {"now": carbon_at(slots)(now), "greenest": {"start": best.start.isoformat(), "end": best.end.isoformat(), "g": best.price} if best else None}
+
+    def _base_rates(self) -> RateTable | None:
         s = self.settings
         slots = []
         ent = self._rates_entity()
@@ -223,7 +321,8 @@ class PricesMixin:
         if rates is None or not (s.engine.export_discharge or s.engine.hold_for_dearer):
             return None
         unit = self._unit(rates)
-        imp = [Slot(x.start, x.end, to_main_units(x.price, unit)) for x in rates.slots_between(now, now + timedelta(hours=24))]
+        horizon = self._plan_horizon(now)
+        imp = [Slot(x.start, x.end, to_main_units(x.price, unit)) for x in rates.slots_between(now, now + timedelta(hours=horizon))]
         keep = int(getattr(s, "export_keep_pct", 0) or 0) if s.engine.export_discharge else 0   # the export setting's floor, only for export
         budget = export_w = house_w = 0.0
         for a in self.adapters:
@@ -236,7 +335,19 @@ class PricesMixin:
                 export_w += c.max_discharge_w
         export_at = (lambda t: self._export_price_now(rates, t)) if s.engine.export_discharge else None
         return plan_day(now, imp, export_at, self.profile.expected_wh, budget, export_w, self._wear(rates),
-                        discharge_max_w=house_w or None)
+                        horizon_h=horizon, discharge_max_w=house_w or None)
+
+    def _plan_horizon(self, now: datetime) -> float:
+        """How far the day plan may look (core/dayplan.plan_horizon_h): past 24 hours only up to the first time a goal refills
+        the batteries from the grid, and not at all while a charge schedule may."""
+        from .core.dayplan import MAX_HORIZON_H, plan_horizon_h
+        from .core.goals import next_deadline
+        from .core.models import Mode
+
+        goals = list(getattr(self, "goals", []) or []) + [g for g in [self._event_goal(now)] if g is not None]
+        refills = [d for g in goals if g.enabled and g.source != "solar" and (d := next_deadline(g, now, int(MAX_HORIZON_H))) is not None]
+        charging = any(e.enabled and e.desired.mode is Mode.CHARGE and e.source != "solar" for e in getattr(self, "schedules", []) or [])
+        return plan_horizon_h(now, refills, charging)
 
     def _grid_event_on(self) -> bool:
         """Is a demand-flexibility event running (a saving session)? Any of the chosen entities on: a binary sensor, a calendar

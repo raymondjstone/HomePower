@@ -68,6 +68,7 @@ class Actual:
     pack_v: tuple[Any, ...] = ()              # X1: raw voltage reading of each battery pack (for the health trend)
     gone: bool = False              # not read, and known to be off the network (not just a refused or unanswered request)
     own_kwh: tuple[float, float] | None = None   # the battery's own lifetime (charged, discharged) kWh, where it reports them
+    soh: float | None = None        # the state of health (%) the battery reports, where it does (X1, EcoFlow)
 
 
 @dataclass(slots=True)

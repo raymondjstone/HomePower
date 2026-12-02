@@ -156,12 +156,20 @@ export default (U) => {
   _healthCard() {
     const h = (this.live.health || {}), rows = this.data.devices.map((d) => {
       const x = h[d.device_id] || { efficiency: [], warning: null }, e = x.efficiency || [];
-      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : "not enough history yet"}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : e.length >= 3 ? "Steady" : "–"}</td><td>${this._cyclingText(x.cycling)}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : "not enough history yet"}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : e.length >= 3 ? "Steady" : "–"}</td><td>${this._cyclingText(x.cycling)}</td><td>${this._capacityText(x)}</td></tr>`;
     }).join("");
     if (!rows) return "";
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:heart-pulse"></ha-icon>Battery health (weekly round-trip efficiency)</h2>
-      <div class="tblw"><table class="tbl"><tr><th>Battery</th><th>Last weeks (oldest → newest)</th><th>Trend</th><th>Worth cycling in the next 24 h?</th></tr>${rows}</table></div>
-      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">Energy out divided by energy in, per full week. HomePower alerts you if a battery drops 10 points below its usual.</p></div>`;
+      <div class="tblw"><table class="tbl"><tr><th>Battery</th><th>Last weeks (oldest → newest)</th><th>Trend</th><th>Worth cycling in the next 24 h?</th><th>Capacity</th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">Energy out divided by energy in, per full week. HomePower alerts you if a battery drops 10 points below its usual. Capacity: what the battery really holds, measured from long charges and discharges (the energy moved divided by how far the charge level moved), with the state of health the battery reports where it does; you are alerted when it falls below 80% of the capacity set for it.</p></div>`;
+  },
+
+  _capacityText(x) {
+    const parts = [];
+    if (x.capacity_wh != null) parts.push(`${fmtKwh(x.capacity_wh / 1000)} of ${fmtKwh((x.set_wh || 0) / 1000)} (${Math.round(100 * x.capacity_wh / Math.max(1, x.set_wh || 0))}%)`);
+    else parts.push(x.capacity_runs ? `measuring (${x.capacity_runs} of 3 long runs)` : "not measured yet");
+    if (x.soh != null) parts.push(`health ${x.soh}%`);
+    return esc(parts.join(", "));
   },
 
   _csvLink(file, rows) {

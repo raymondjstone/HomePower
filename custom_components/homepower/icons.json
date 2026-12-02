@@ -22,6 +22,9 @@
       "house_energy": {
         "default": "mdi:home-lightning-bolt"
       },
+      "measured_capacity": {
+        "default": "mdi:battery-check"
+      },
       "meter_grid_power": {
         "default": "mdi:transmission-tower"
       },
@@ -40,14 +43,17 @@
       "self_consumption": {
         "default": "mdi:percent"
       },
+      "socket_energy": {
+        "default": "mdi:power-socket-uk"
+      },
       "solar_power": {
         "default": "mdi:solar-power"
       },
+      "state_of_health": {
+        "default": "mdi:battery-heart-variant"
+      },
       "target": {
         "default": "mdi:home-battery"
-      },
-      "socket_energy": {
-        "default": "mdi:power-socket-uk"
       }
     },
     "switch": {
