@@ -120,14 +120,15 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
             p.house_wh += take
             left -= take
         else:
-            take = min(left, house_room)             # the house is covered first: exporting here means running it too
-            p.house_wh += take
-            left -= take
-            room = max(0.0, export_max_w * hours - p.house_wh - p.export_wh)
-            take = min(left, room)
-            if take > 1e-6:
-                p.export_wh += take
-                left -= take
+            house = min(left, house_room)            # the house is covered first: exporting here means running it too
+            out = min(left - house, max(0.0, export_max_w * hours - p.house_wh - house - p.export_wh))
+            # only when something goes out, and the two together beat refilling: otherwise this would only run the house in a
+            # half-hour where buying is cheaper than refilling (the batteries' power all taken by the house, or nothing left)
+            if out <= 1e-6 or house * p.import_price + out * value <= plan.threshold * (house + out):
+                continue
+            p.house_wh += house
+            p.export_wh += out
+            left -= house + out
     # What to do now is read as shares of the current half-hour, not amounts, so the last seconds of a half-hour (tiny amounts)
     # decide the same as the rest of it and nothing is switched off and on again at every half-hour.
     first = plan.slots[0]
