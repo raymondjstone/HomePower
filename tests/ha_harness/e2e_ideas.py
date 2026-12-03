@@ -94,6 +94,20 @@ async def shadow(h):
     v = coord.shadow.view("b", now)
     assert v is not None and v["days"][0][0] == day and coord.shadow.days[day]["b"]["e"] > 0 and "a" not in coord.shadow.days[day], v
     assert coord.view()["shadow"]["b"]["hours"] >= 0
+    # a battery Held through its reserve (EcoFlow over the cloud) still charges from its own panels: no difference counted
+    from dataclasses import replace as _rep
+    bat = next(x for x in coord.adapters if x.config.device_id == "b")
+    real_caps, bat.config.caps = bat.config.caps, _rep(bat.config.caps, power_control=False)
+    coord.shadow = type(coord.shadow)()
+    coord.shadow_wants = {"b": Desired(Mode.HOLD)}
+    for i in range(3):
+        coord._record_shadow(now, 2000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=300.0)}, coord._rates(), -300.0)
+    assert coord.shadow.days[day]["b"]["e"] == 0, coord.shadow.days
+    bat.config.caps = real_caps
+    # once control is allowed, its would-be figures are no longer shown
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": True})
+    assert "b" not in coord.view()["shadow"]
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
     # the shadow run failing costs nothing but the estimate
     real = engine.compute
     engine.compute = lambda w: (_ for _ in ()).throw(RuntimeError("boom"))
@@ -318,8 +332,11 @@ async def planning_extras(h):
     hass.states.async_remove("sensor.zappi_power")
     coord._big_cache = None
     # ---- wear weights: one figure each from the battery's own counter or HomePower's, and safe when it fails
-    w = coord._wear_weights({"a": Actual(online=True, own_kwh=(100.0, 90.0)), "b": Actual(online=True)})
-    assert set(w) >= {"a", "b"}
+    coord.meter.totals["bat:a_out"], coord.meter.totals["bat:b_out"] = 50.0, 50.0
+    w = coord._wear_weights({"a": Actual(online=True, own_kwh=(9000.0, 8000.0)), "b": Actual(online=True)})
+    assert w["a"] == w["b"] == 1.0, w                         # b has no counter of its own: HomePower's for both, the same
+    w = coord._wear_weights({"a": Actual(online=True, own_kwh=(9000.0, 8000.0)), "b": Actual(online=True, own_kwh=(100.0, 90.0))})
+    assert w["a"] < 1 < w["b"], w                             # both have their own: those
     real_health, coord.health = coord.health, None
     assert coord._wear_weights({}) == {}
     coord.health = real_health
@@ -361,6 +378,13 @@ async def appliances(h):
     assert calls == [("on", "switch.dishwasher")] and coord.appliances[v["id"]].state == "running"
     await coord._run_appliances(start + dtm.timedelta(minutes=61))
     assert calls[-1] == ("off", "switch.dishwasher") and coord.appliances[v["id"]].state == "done"
+    # left on at the end: the run is over without touching the switch
+    v6 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"), switch_off=False)
+    s6 = dtm.datetime.fromisoformat(v6["start"])
+    await coord._run_appliances(s6)
+    n_calls = len(calls)
+    await coord._run_appliances(s6 + dtm.timedelta(minutes=31))
+    assert coord.appliances[v6["id"]].state == "done" and len(calls) == n_calls
     # with no prices: now; cancelled while running switches it off; a failing switch marks the run failed
     coord.apply_settings({**coord.config_entry.options, "price_peak": None, "price_offpeak": None, "offpeak_start": "", "offpeak_end": ""})
     real_rates = coord._rates

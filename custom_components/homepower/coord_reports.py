@@ -599,7 +599,8 @@ class ReportsMixin:
             "divert": {"entity": self.settings.divert_entity, "on": self.diverter.on} if self.settings.divert_entity else None,
             "daily": {"self_consumption": self.daily.self_consumption(day_key), "cheap_share": self.daily.cheap_share(day_key)},
             "plan_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
-            "shadow": {a.config.device_id: v for a in self.adapters if (v := self.shadow.view(a.config.device_id, now))},
+            "shadow": {a.config.device_id: v for a in self.adapters       # (monitor-only ones: a controlled battery's is history)
+                       if not a.config.extra.get("control_enabled", True) and (v := self.shadow.view(a.config.device_id, now))},
             "trials": self.trials_view(now), "big_loads": self._big_loads(), "goal_ranges": self._goal_ranges(now, actuals),
             "monthly": self.monthly_reports(now), "appliances": self.appliances_view(),
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],

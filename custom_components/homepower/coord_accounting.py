@@ -4,7 +4,7 @@ Part of HomePowerCoordinator (coordinator.py), kept in its own file so each file
 the coordinator itself and use its state."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import time
 from datetime import datetime
@@ -269,9 +269,12 @@ class AccountingMixin:
         cycles: dict[str, float | None] = {}
         eff: dict[str, float | None] = {}
         try:
+            # one source for all, so they compare: the batteries' own lifetime counters only when every battery has one (a
+            # battery's years of its own counting against weeks of HomePower's would look far more worn)
+            own = all((x := actuals.get(a.config.device_id)) is not None and x.own_kwh for a in self.adapters)
             for a in self.adapters:
                 did, act = a.config.device_id, actuals.get(a.config.device_id)
-                out = act.own_kwh[1] if act is not None and act.own_kwh else self.meter.get(f"bat:{did}_out")
+                out = cast(Any, act).own_kwh[1] if own else self.meter.get(f"bat:{did}_out")
                 cycles[did] = full_cycles(out, a.config.caps.capacity_wh)
                 e = self.health.efficiency(did)
                 eff[did] = e[-1][1] if e else None
@@ -314,6 +317,8 @@ class AccountingMixin:
                     else (want.power_w or caps.max_discharge_w)
                 full = want.mode is Mode.CHARGE and want.target_soc is not None and act.soc is not None and act.soc >= want.target_soc
                 w = 0.0 if want.mode is Mode.HOLD or full else float(rate) * (1 if want.mode is Mode.CHARGE else -1)
+                if want.mode is Mode.HOLD and not caps.power_control:
+                    w = max(0.0, act.power_w or 0.0)      # Hold through the reserve: its own panels still charge it
             self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, caps.min_soc, price, exp, grid)
 
     def _watch_traces(self, wall: float, now: datetime, actuals: dict[str, Actual]) -> None:

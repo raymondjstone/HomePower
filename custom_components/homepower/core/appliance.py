@@ -70,15 +70,15 @@ def load(raw: Any) -> dict[str, Run]:
 
 
 def due(run: Run, now: datetime) -> str | None:
-    """What to do now: "on", "off", "missed" (it can no longer finish by its deadline: Home Assistant was not running when
-    it was due) or None."""
+    """What to do now: "on", "off", "finish" (its time is up and it is left on), "missed" (it can no longer finish by its
+    deadline: Home Assistant was not running when it was due) or None."""
     start = datetime.fromisoformat(run.start)
     if run.state == "waiting" and now + timedelta(minutes=run.minutes) > datetime.fromisoformat(run.by) + timedelta(minutes=10):
         return "missed"
     if run.state == "waiting" and now >= start:
         return "on"
-    if run.state == "running" and run.switch_off and now >= start + timedelta(minutes=run.minutes):
-        return "off"
+    if run.state == "running" and now >= start + timedelta(minutes=run.minutes):
+        return "off" if run.switch_off else "finish"         # left on: the run is over, the switch is not touched
     return None
 
 

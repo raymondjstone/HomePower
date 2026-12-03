@@ -113,3 +113,17 @@ def test_a_step_with_too_few_readings_starts_again():
     tr.observe(t, T0 + timedelta(minutes=10), act, CAPS)
     assert tr.observe(t, T0 + timedelta(hours=2), act, CAPS) is None              # Home Assistant was down: not judged
     assert t.stage == "hold" and t.n == 0 and t.stage_started == (T0 + timedelta(hours=2)).isoformat()
+
+
+def test_judged_against_what_was_sent():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    t.stage = "charge"
+    act = Actual(online=True, soc=50, power_w=240.0)
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), act, CAPS, sent_w=250)          # a cold battery, sent half the power
+    assert t.stage == "watch"
+    t = tr.start("a", 7, T0, CAPS, 95)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=95, power_w=-130.0), CAPS, sent_w=250)
+    assert t.stage == "watch"                                                      # discharging at about what was sent

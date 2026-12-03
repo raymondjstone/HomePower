@@ -95,6 +95,9 @@ class ApplianceMixin:
             if what == "missed":
                 run.state, run.note = "failed", "missed: it could no longer finish in time"
                 continue
+            if what == "finish":
+                run.state = "done"
+                continue
             if await self._switch_appliance(run, what):
                 run.state = "running" if what == "on" else "done"
                 self._log("appliance", f"{run.entity_id} switched {what}")

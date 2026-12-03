@@ -64,3 +64,11 @@ def test_saved_restored_pruned_and_forgotten():
     assert ShadowLog({"days": [], "offset": []}).days == {} and ShadowLog("x").offset == {}
     back.forget("a")
     assert all("a" not in v for v in back.days.values()) and "a" not in back.offset
+
+
+def test_below_its_lowest_charge_nothing_is_made_up():
+    log = ShadowLog()
+    feed(log, 10, None, soc=5.0)                                    # below the 10% set in HomePower: the would-be one is not lifted
+    assert log.offset["a"] == 0.0
+    feed(log, 10, -1000.0, soc=5.0, start=500)                      # and cannot go lower than where it is either
+    assert log.offset["a"] == 0.0

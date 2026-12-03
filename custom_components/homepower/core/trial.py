@@ -87,14 +87,16 @@ def desired(t: Trial) -> Desired | None:
     return None
 
 
-def _follows(t: Trial, act: Actual, caps: Capabilities) -> bool:
+def _follows(t: Trial, act: Actual, caps: Capabilities, sent_w: int | None = None) -> bool:
+    """Is it doing what the step asks? Judged against the power really sent (`sent_w`: a cold battery is sent less)."""
     p = act.power_w or 0.0
+    asked = sent_w if sent_w else t.power_w
     if t.stage == "hold":
         return p >= -max(50.0, 0.05 * caps.max_discharge_w)        # not discharging (its own panels may charge it)
     if t.mode == "charge":
-        need = t.power_w * 0.5 if caps.power_control else 50.0       # a battery that picks its own rate: just that it charges
+        need = asked * 0.5 if caps.power_control else 50.0           # a battery that picks its own rate: just that it charges
         return p >= need
-    return p <= -t.power_w * 0.5
+    return p <= -asked * 0.5
 
 
 def _next(t: Trial, now: datetime, name: str, ok: bool, detail: str) -> None:
@@ -109,9 +111,11 @@ def _next(t: Trial, now: datetime, name: str, ok: bool, detail: str) -> None:
         t.stage = "watch"
 
 
-def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, plan_pct: float | None = None) -> str | None:
+def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, plan_pct: float | None = None,
+            sent_w: int | None = None) -> str | None:
     """One cycle's reading. Returns what changed ("next", "failed", "passed") or None. `plan_pct` = how closely the battery
-    has followed the plan since the watch began (None until there is enough to judge)."""
+    has followed the plan since the watch began (None until there is enough to judge); `sent_w` = the power the step's
+    instruction really went out with (less than asked for a cold battery), when known."""
     if not t.active:
         return None
     since = now - datetime.fromisoformat(t.stage_started)
@@ -122,7 +126,7 @@ def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, pla
                 t.offline += 1
             else:
                 t.n += 1
-                t.ok += _follows(t, act, caps)
+                t.ok += _follows(t, act, caps, sent_w)
         if since < timedelta(minutes=STEP_MIN):
             return None
         if t.n + t.offline < MIN_READINGS:      # HomePower was not running for most of the step (a restart): it starts again

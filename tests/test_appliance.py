@@ -35,7 +35,7 @@ def test_runs_go_on_off_and_are_pruned():
     r.state = "running"
     assert due(r, T0 + timedelta(hours=1, minutes=30)) is None and due(r, T0 + timedelta(hours=2)) == "off"
     r.switch_off = False
-    assert due(r, T0 + timedelta(hours=3)) is None
+    assert due(r, T0 + timedelta(hours=3)) == "finish"                              # left on: just over
     runs = load({"r": r.dump(), "x": {**r.dump(), "id": "y"}, "z": {"id": "z"}, "w": {**r.dump(), "id": "w", "start": "bad"},
                  "v": {**r.dump(), "id": "v", "state": "odd"}})
     assert set(runs) == {"r"} and load(None) == {}

@@ -57,7 +57,9 @@ class ShadowLog:
         if dt <= 0 or dt > MAX_STEP_S:
             return
         delta_w = 0.0 if want_w is None else want_w - actual_w
-        stored, lo, hi = soc / 100 * capacity_wh / 1000, min_soc / 100 * capacity_wh / 1000, capacity_wh / 1000
+        stored = soc / 100 * capacity_wh / 1000
+        # its range: from its lowest charge (or lower, where the real one already is: its own reserve may be set lower) to full
+        lo, hi = min(min_soc / 100 * capacity_wh / 1000, stored), max(capacity_wh / 1000, stored)
         virtual = min(hi, max(lo, stored + self.offset.get(did, 0.0)))     # the real battery moved: keep the would-be one in range
         new = min(hi, max(lo, virtual + delta_w * dt / 3.6e6))
         moved = new - virtual

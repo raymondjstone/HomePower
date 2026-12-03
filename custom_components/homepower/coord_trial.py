@@ -11,10 +11,11 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import trial as tr
-from .core.models import Actual, Desired
+from .core.models import Actual, Desired, Mode
 
 if TYPE_CHECKING:
     from .adapters.base import DeviceAdapter
+    from .coord_base import Snapshot
     from .core.insights import PlanLog
     from .manager import HomePowerManager
 
@@ -33,6 +34,7 @@ class TrialMixin:
         shown_actual: Any
         _log: Any
         _notify: Any
+        _snap: Snapshot
 
     def _trial_steer(self, t: tr.Trial, now: datetime, prev: str = "") -> None:
         """Tell the battery what this step needs (an override that lasts the step and a little more). Leaving a guided step
@@ -115,7 +117,9 @@ class TrialMixin:
                 hours = int((now - datetime.fromisoformat(t.stage_started)).total_seconds() // 3600)
                 pct = self.plan_log.view(did, now, max(1, min(24, hours))).get("match_pct") if hours >= 1 else None
             prev = t.stage
-            ev = tr.observe(t, now, actuals.get(did), a.config.caps, pct)
+            st = self._snap.devices.get(did)
+            sent = st.desired.power_w if st is not None and st.desired is not None and st.desired.mode is not Mode.HOLD else None
+            ev = tr.observe(t, now, actuals.get(did), a.config.caps, pct, sent)
             if ev is None:
                 # a step that started again (or an override lost over a restart) is told again, for its whole hour
                 ov, end = self.overrides.get(did), datetime.fromisoformat(t.stage_started) + timedelta(minutes=tr.STEP_MIN)
