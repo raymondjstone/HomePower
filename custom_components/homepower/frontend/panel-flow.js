@@ -94,7 +94,7 @@ export default (U) => {
   // to read; which ones depends only on the order the sockets were added, so the chart does not jump about.
   _flowSocketKeys(most = 8, mostUnder = 3) {
     // (a battery whose backup sockets power the house: the sockets on them are the house's, drawn from the house)
-    const bats = new Set((this.data.devices || []).filter((d) => !d.backup_powers_house).map((d) => d.device_id)), all = this.data.sockets || [];
+    const bats = new Set((this.data.devices || []).filter((d) => !d.backup_powers_house).map((d) => d.device_id)), all = [...(this.data.sockets || []), ...(this.data.meter_circuits || [])];    // (a meter's circuits are sockets too)
     const seen = new Set(), lists = { "": [] };
     // each socket by its name, in the order they were added, those in the same location pulled together (at the place
     // the first of them has)

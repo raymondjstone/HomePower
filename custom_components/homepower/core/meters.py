@@ -1,4 +1,5 @@
-"""Smart meters: devices that measure the grid connection and/or a solar system, without being a battery (HA-free).
+"""Smart meters: devices that measure the grid connection, a solar system, the house's use or a circuit, without being a
+battery (HA-free).
 
 A house with solar from another inverter (not wired through a battery) has that solar only where a meter measures it. HomePower
 reads such meters as devices of their own, next to the batteries:
@@ -13,8 +14,11 @@ reads such meters as devices of their own, next to the batteries:
                           e.g. the one an EcoFlow STREAM is paired with. Each clamp / phase is a channel.
   entities                Any other meter or solar inverter that Home Assistant already shows as power (or energy) sensors.
 
-Each channel measures the grid (+ importing), solar, or nothing HomePower uses. The meter's grid reading is the sum of its grid
-channels; its solar the sum of its solar channels. Solar is read as a size, whichever way the clamp faces: a solar clamp is often
+Each channel measures the grid (+ importing), solar, the house's whole use (a clamp on the house's own supply, after the
+batteries), one circuit, or nothing HomePower uses. The meter's grid reading is the sum of its grid channels; its solar the
+sum of its solar channels; its house figure the sum of its house channels. A circuit is read as a socket is (core/sockets.py):
+each circuit channel is a socket of its own (circuit_sockets), its own branch on the Flow chart, with its energy and cost.
+Neither a house nor a circuit channel is ever a grid reading. Solar is read as a size, whichever way the clamp faces: a solar clamp is often
 fitted the other way round, and an inverter takes only a few watts at night (under SOLAR_FLOOR_W, counted as none).
 
 A battery's own "3rd party PV power" (Anker Solarbank, register 10004: the solar its paired Anker meter measures) is used when no
@@ -58,7 +62,7 @@ def _word_order(regs: dict[int, int], addrs: tuple[int, ...]) -> str:
         little += abs(vl) <= MAX_METER_W < abs(vb)
     return "little" if little > big else "big"
 
-ROLES = ("grid", "solar", "none")
+ROLES = ("grid", "solar", "house", "circuit", "none")
 SOLAR_FLOOR_W = 10.0          # an inverter's standby draw, or a clamp's noise: not solar
 MAX_METER_W = 200_000.0       # anything bigger is a misread, not a house
 _ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
@@ -200,12 +204,14 @@ def meter_from_dict(raw: Any) -> dict[str, Any]:
         if device := _field_text(raw.get("ha_device"), "Home Assistant device")[:64]:
             out["ha_device"] = device       # the Shelly picked in the form (to list its channels again when editing)
     if not any(c["role"] != "none" for c in out["channels"]):
-        raise ValidationError("say which channel measures the grid or the solar: this meter would measure nothing HomePower uses")
+        raise ValidationError("say what a channel measures (the grid, solar, the house or a circuit): this meter would measure "
+                              "nothing HomePower uses")
     return out
 
 
 def channel_watts(role: str, w: float | None, invert: bool) -> float | None:
-    """One channel's reading as HomePower uses it: grid + importing (reversed if asked), solar as a size."""
+    """One channel's reading as HomePower uses it: grid + importing, house and circuit + drawing (each reversed if asked),
+    solar as a size."""
     if w is None or w != w or abs(w) > MAX_METER_W:
         return None
     if role == "solar":
@@ -222,6 +228,7 @@ class MeterReading:
     channels: dict[str, float | None] = field(default_factory=dict)     # each channel's reading as measured (W)
     grid_w: float | None = None
     solar_w: float | None = None
+    house_w: float | None = None         # the house's whole use, from its house channels (never below 0)
     info: dict[str, Any] = field(default_factory=dict)                  # model, serial, firmware and the meter's other figures
     error: str | None = None
     missing: tuple[str, ...] = ()        # what it measures but has no figure for now ("grid", "solar"), though it reads
@@ -229,12 +236,12 @@ class MeterReading:
 
 
 def combine(meter: dict[str, Any], raw: dict[str, float | None], info: dict[str, Any] | None = None) -> MeterReading:
-    """A meter's grid and solar figures from its channels' readings. A role is None when a channel with it could not be read
-    (half a sum would be a wrong figure, not a smaller one)."""
+    """A meter's grid, solar and house figures from its channels' readings. A role is None when a channel with it could not be
+    read (half a sum would be a wrong figure, not a smaller one). A circuit is not summed: each is a socket of its own."""
     sums: dict[str, float | None] = {}
     for c in meter.get("channels", []):
         role = c["role"]
-        if role == "none":
+        if role in ("none", "circuit"):
             continue
         w = channel_watts(role, raw.get(c["key"]), bool(c.get("invert")))
         if role in sums and sums[role] is None:
@@ -242,13 +249,48 @@ def combine(meter: dict[str, Any], raw: dict[str, float | None], info: dict[str,
         sums[role] = None if w is None else (sums.get(role) or 0.0) + w
     # online: a part HomePower uses has a reading (a channel that is "not used" answering says nothing about the others)
     online = any(raw.get(c["key"]) is not None for c in meter.get("channels", []) if c["role"] != "none")
-    missing = tuple(role for role in ("grid", "solar") if role in sums and sums[role] is None) if online else ()
-    return MeterReading(online=online, channels=dict(raw), grid_w=sums.get("grid"), solar_w=sums.get("solar"), info=dict(info or {}),
+    missing: tuple[str, ...] = tuple(role for role in ("grid", "solar", "house") if role in sums and sums[role] is None) if online else ()
+    if online and any(c["role"] == "circuit" and raw.get(c["key"]) is None for c in meter.get("channels", [])):
+        missing += ("circuit",)
+    house = sums.get("house")
+    return MeterReading(online=online, channels=dict(raw), grid_w=sums.get("grid"), solar_w=sums.get("solar"),
+                        house_w=None if house is None else max(0.0, house), info=dict(info or {}),
                         error=None if online else "no reading", missing=missing)
 
 
 def measures(meter: dict[str, Any], role: str) -> bool:
     return any(c.get("role") == role for c in meter.get("channels", []))
+
+
+def meter_house_key(meter_id: str) -> str:
+    """HomePower's own lifetime total of the house's use a meter measures ("<key>_in")."""
+    return f"mhouse:{meter_id}"
+
+
+def circuit_id(meter_id: str, key: str) -> str:
+    """The socket id of a meter's circuit channel: the meter's and the channel's (a sensor, or a clamp set). A socket added by
+    hand with the same id keeps it (all_sockets)."""
+    return f"{meter_id}__{re.sub(r'[^a-z0-9_]', '_', key.lower())}"
+
+
+def circuit_sockets(meters: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The meters' circuit channels as sockets (core/sockets.py): each by its channel's name, located under the meter's name,
+    powered from the house. "meter" and "channel" say where its reading comes from (the meter's reading, not a sensor of its own).
+    Two whose ids come out the same (meter "a" with "b__c", meter "a__b" with "c") are one socket: the first is kept."""
+    out: list[dict[str, Any]] = []
+    for m in meters:
+        for c in m.get("channels", []):
+            if c.get("role") == "circuit" and circuit_id(m["meter_id"], c["key"]) not in {x["socket_id"] for x in out}:
+                out.append({"socket_id": circuit_id(m["meter_id"], c["key"]), "name": c.get("label") or c["key"],
+                            "entity": c.get("entity") or "", "invert": bool(c.get("invert")), "group": m["name"][:40],
+                            "icon": "", "feeds_battery": False, "parent": "", "meter": m["meter_id"], "channel": c["key"]})
+    return out
+
+
+def all_sockets(sockets: list[dict[str, Any]], circuits: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The sockets added by hand, then the meters' circuits (one whose id a hand-added socket has already is left out)."""
+    ids = {s["socket_id"] for s in sockets}
+    return list(sockets) + [c for c in circuits if c["socket_id"] not in ids]
 
 
 def meter_energy_keys(meter_id: str) -> tuple[str, str]:

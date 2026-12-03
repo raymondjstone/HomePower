@@ -29,6 +29,7 @@ _METER_NAME = re.compile(r"(^|[._])(grid|smart_meter|electricity_meter|electrici
 class SocketsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _apply: Any
+        _circuit_ids: Any
         coordinator: HomePowerCoordinator | None
         devices: dict[str, dict[str, Any]]
         hass: HomeAssistant
@@ -81,7 +82,7 @@ class SocketsMixin:
 
     async def save_socket(self, raw: dict[str, Any], new: bool = False) -> dict[str, Any]:
         s = socket_from_dict(raw)
-        if new and s["socket_id"] in self.sockets:
+        if new and (s["socket_id"] in self.sockets or s["socket_id"] in self._circuit_ids()):     # (or a meter's circuit)
             raise ValidationError("A socket with that name already exists. Give this one a different name.")
         if why := clash(s, self.used_sensors(but=s["socket_id"])):
             raise ValidationError(why)

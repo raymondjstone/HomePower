@@ -121,7 +121,8 @@ class EntityMeterSource:
 
         now = time.monotonic()
         raw: dict[str, float | None] = {}
-        ages: dict[str, list[float]] = {"grid": [], "solar": [], "none": []}
+        ages: dict[str, list[float]] = {}
+        each: dict[str, float] = {}           # each channel's age (a circuit's, read as a socket is: core/meters.circuit_sockets)
         counting = False          # a kWh counter that has not moved yet: its power is not known until it does
         averaged = False          # a grid channel is a kWh counter: its power is an average over minutes, not a moment
         for c in self.cfg.get("channels", []):
@@ -135,11 +136,13 @@ class EntityMeterSource:
             counting |= raw[c["key"]] is None and energy and _number(st.state)
             averaged |= energy and c["role"] == "grid"
             seen = getattr(st, "last_reported", None) or st.last_updated
-            ages[c["role"]].append(max(0.0, (dt_util.utcnow() - seen).total_seconds()))
+            each[c["key"]] = max(0.0, (dt_util.utcnow() - seen).total_seconds())
+            ages.setdefault(c["role"], []).append(each[c["key"]])
         # how old the grid reading is: only its grid sensors count (a phase that is not used, or a solar sensor that sits at
         # 0 W all night, may go a long time without an update; that does not make the grid figure old)
-        used = ages["grid"] or ages["solar"]
-        r = combine(self.cfg, raw, {"age_s": max(used) if used else None, "averaged": averaged or None})
+        used = ages.get("grid") or ages.get("house") or ages.get("solar")
+        r = combine(self.cfg, raw, {"age_s": max(used) if used else None, "averaged": averaged or None,
+                                    "channel_age_s": {k: round(v) for k, v in each.items()} or None})
         r.waiting = counting and (not r.online or bool(r.missing))
         if not r.online:
             r.error = ("its sensors are energy (kWh) counters: the power is worked out once they move (15 minutes still counts as none)"
@@ -175,7 +178,8 @@ def reading_view(cfg: dict[str, Any], r: MeterReading | None) -> dict[str, Any]:
     """A meter for the panel: its readings, and each channel's (as measured, before roles)."""
     if r is None:
         return {"online": False, "pending": True, "channels": {}}
-    return {"online": r.online, "grid_w": _round(r.grid_w), "solar_w": _round(r.solar_w), "error": r.error, "missing": list(r.missing),
+    return {"online": r.online, "grid_w": _round(r.grid_w), "solar_w": _round(r.solar_w), "house_w": _round(r.house_w),
+            "error": r.error, "missing": list(r.missing),
             "channels": {k: _round(v) for k, v in r.channels.items()},
             "info": {k: v for k, v in r.info.items() if v is not None}}
 

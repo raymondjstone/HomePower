@@ -47,6 +47,9 @@ class CoordMetersMixin:
     def set_meters(self, meters: list[tuple[dict[str, Any], Any]]) -> None:
         """The smart meters to read (manager.build_meters): readings of a removed meter are forgotten."""
         self.meters = meters
+        if hasattr(self, "set_circuits"):           # each circuit channel is a socket (coord_sockets)
+            from .core.meters import circuit_sockets
+            self.set_circuits(circuit_sockets([m for m, _src in meters]))
         keep = {m["meter_id"] for m, _src in meters}
         self.meter_readings = {k: v for k, v in self.meter_readings.items() if k in keep}
         alerts = getattr(self, "alerts", None)
@@ -82,7 +85,7 @@ class CoordMetersMixin:
                 # one missed read (a busy meter, a dropped connection) is not a meter gone: its last reading stands a little
                 # while, so the grid reading does not jump to another source and back
                 last, at = good[mid]
-                r = MeterReading(online=True, channels=last.channels, grid_w=last.grid_w, solar_w=last.solar_w, missing=last.missing,
+                r = MeterReading(online=True, channels=last.channels, grid_w=last.grid_w, solar_w=last.solar_w, house_w=last.house_w, missing=last.missing,
                                  info={**last.info, "age_s": (last.info.get("age_s") or 0.0) + now - at}, error=f"last reading kept: {r.error}")
             self.meter_readings[mid] = r
         for mid in set(good) - current:
@@ -168,12 +171,13 @@ class CoordMetersMixin:
                 part = bool(r is not None and r.online and r.missing)     # it reads, but not a part HomePower needs
                 # a kWh counter that has not moved yet (a solar counter at night after a restart) is waiting, not broken
                 down = r is not None and (not r.online or part) and not r.waiting
-                what = " and ".join(x for x, role in (("the grid reading", "grid"), ("the solar from another inverter", "solar"))
-                                    if any(c["role"] == role for c in m["channels"]))
+                parts = (("the grid reading", "grid"), ("the solar from another inverter", "solar"), ("the house's use", "house"),
+                         ("its circuits' readings", "circuit"))
+                what = " and ".join(x for x, role in parts if any(c["role"] == role for c in m["channels"]))
                 why = (f"its {' and '.join(r.missing)} part has no reading (check that part's sensors)" if part and r
                        else r.error if r and r.error else "it does not answer")
                 if part and r:
-                    what = " and ".join(x for x, role in (("the grid reading", "grid"), ("the solar from another inverter", "solar")) if role in r.missing)
+                    what = " and ".join(x for x, role in parts if role in r.missing)
                 msg = (f"Smart meter {name} has no reading: {why}. "
                        f"HomePower goes without {what or 'its readings'} from it until it answers again"
                        + (" (the grid reading comes from the next source in Settings > Grid meter meanwhile)." if "grid" in what else ".")
@@ -193,10 +197,10 @@ class CoordMetersMixin:
         for n, (m, _src) in enumerate(self.meters, 1):
             r = self.meter_readings.get(m["meter_id"])
             info = dict(r.info) if r is not None else {}
-            for k in ("serial",):
+            for k in ("serial", "channel_age_s"):        # (each channel's age is by its sensor's entity id)
                 info.pop(k, None)
             out.append({"meter": f"meter {n}", "kind": m["kind"], "online": bool(r and r.online), "error": r.error if r else None,
-                        "grid_w": r.grid_w if r else None, "solar_w": r.solar_w if r else None,
+                        "grid_w": r.grid_w if r else None, "solar_w": r.solar_w if r else None, "house_w": r.house_w if r else None,
                         "channels": [{"channel": f"channel {i}", "role": c["role"], "reverse": bool(c.get("invert")),
                                       "w": (r.channels.get(c["key"]) if r else None)} for i, c in enumerate(m["channels"], 1)],
                         "info": info})
@@ -216,9 +220,10 @@ class CoordMetersMixin:
         return out
 
     def _account_meters(self, wall: float) -> None:
-        """Each smart meter's own energy totals (its Energy dashboard sensors): its grid power and its solar power added up.
+        """Each smart meter's own energy totals (its Energy dashboard sensors): its grid, solar and house power added up (its
+        circuits' are added up as sockets' are, coord_sockets).
         A meter that has no reading adds nothing (and the next reading starts again, never across the gap)."""
-        from .core.meters import meter_energy_keys
+        from .core.meters import meter_energy_keys, meter_house_key
 
         for m, _src in list(getattr(self, "meters", [])):
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
@@ -229,6 +234,7 @@ class CoordMetersMixin:
             else:
                 self.meter.add(gkey, wall, r.grid_w if ok and r is not None else None)
             self.meter.add(skey, wall, r.solar_w if ok and r is not None else None)
+            self.meter.add(meter_house_key(m["meter_id"]), wall, r.house_w if ok and r is not None else None)    # None: none
 
     def _count_meter_grid(self, m: dict[str, Any], info: dict[str, Any] | None, gkey: str) -> None:
         """An Anker meter's grid energy from its own kWh counters, added as they rise. Only the rise is added (to HomePower's

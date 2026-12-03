@@ -523,6 +523,9 @@
       "meter_solar_power": {
         "name": "solar power"
       },
+      "meter_house_power": {
+        "name": "house power"
+      },
       "meter_ct1_power": {
         "name": "CT1 power"
       },
@@ -540,6 +543,9 @@
       },
       "meter_solar_energy": {
         "name": "solar energy"
+      },
+      "meter_house_energy": {
+        "name": "house energy"
       },
       "socket_energy": {
         "name": "{name} energy"

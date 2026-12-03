@@ -387,3 +387,49 @@ def test_an_x1_meter_already_read_is_not_offered_again():
     found = [{"kind": "anker_x1_meter", "name": "X1 meter", "connection": {"battery": "x1"}, "channels": []},
              {"kind": "anker_x1_meter", "name": "Shed X1 meter", "connection": {"battery": "shed"}, "channels": []}]
     assert [f["name"] for f in not_added(found, [meter_from_dict(x1m())])] == ["Shed X1 meter"]
+
+
+# ---- a meter that measures the house's use or circuits, not the grid (#167)
+def _sub(**chans):
+    return meter_from_dict({"meter_id": "sub", "name": "Sub-meter", "kind": "entities", "channels": [
+        {"entity": e, "role": r, **({"label": "Oven"} if e == "sensor.oven" else {}), **({"invert": True} if e == "sensor.lights" else {})}
+        for e, r in chans.items()]})
+
+
+def test_a_house_channel_is_the_house_figure_and_never_the_grid():
+    m = _sub(**{"sensor.house": "house", "sensor.oven": "circuit", "sensor.lights": "circuit"})
+    r = combine(m, {"sensor.house": 2000.0, "sensor.oven": 800.0, "sensor.lights": -150.0})
+    assert r.online and r.house_w == 2000.0 and r.grid_w is None and r.solar_w is None and r.missing == ()
+    assert combine(m, {"sensor.house": -5.0, "sensor.oven": 1.0, "sensor.lights": 1.0}).house_w == 0.0, "never below 0"
+    r = combine(m, {"sensor.house": None, "sensor.oven": None, "sensor.lights": 3.0})
+    assert r.online and r.house_w is None and r.missing == ("house", "circuit"), r.missing
+    assert not measures(m, "grid") and measures(m, "house")
+    assert channel_watts("circuit", -150.0, True) == 150.0 and channel_watts("house", 300.0, False) == 300.0
+
+
+def test_a_meter_of_circuits_alone_is_a_meter_and_nothing_is_still_refused():
+    assert _sub(**{"sensor.oven": "circuit"})["channels"][0]["role"] == "circuit"
+    with pytest.raises(ValidationError, match="the grid, solar, the house or a circuit"):
+        _sub(**{"sensor.oven": "none"})
+
+
+def test_each_circuit_is_a_socket_of_its_own():
+    from core.meters import all_sockets, circuit_id, circuit_sockets
+
+    m = _sub(**{"sensor.house": "house", "sensor.oven": "circuit", "sensor.lights": "circuit"})
+    got = circuit_sockets([m])
+    assert [c["socket_id"] for c in got] == ["sub__sensor_oven", "sub__sensor_lights"]
+    assert got[0] == {"socket_id": "sub__sensor_oven", "name": "Oven", "entity": "sensor.oven", "invert": False, "group": "Sub-meter",
+                      "icon": "", "feeds_battery": False, "parent": "", "meter": "sub", "channel": "sensor.oven"}
+    assert got[1]["name"] == "sensor.lights" and got[1]["invert"] is True
+    assert circuit_id("x", "CT1") == "x__ct1"
+    a = {"meter_id": "a", "name": "A", "channels": [{"key": "b__c", "role": "circuit"}]}
+    b = {"meter_id": "a__b", "name": "B", "channels": [{"key": "c", "role": "circuit"}]}
+    assert [c["group"] for c in circuit_sockets([a, b])] == ["A"], "one id, one socket"
+    hand = [{"socket_id": "sub__sensor_oven", "name": "Hand"}, {"socket_id": "k", "name": "K"}]
+    assert [s["name"] for s in all_sockets(hand, got)] == ["Hand", "K", "sensor.lights"], "a hand-added socket keeps its id"
+
+
+def test_a_house_figure_is_shown_with_the_meters_reading():
+    m = _sub(**{"sensor.house": "house"})
+    assert reading_view(m, combine(m, {"sensor.house": 1234.4}))["house_w"] == 1234

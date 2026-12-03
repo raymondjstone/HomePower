@@ -10,7 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ._schema import vol
 from .const import DOMAIN, SIGNAL_UPDATE
-from .core.meters import catalogue as meter_catalogue
+from .core.meters import catalogue as meter_catalogue, circuit_sockets
 from .core.profiles import catalogue
 from .core.serde import ValidationError
 from .core.settings import DEFAULTS, SettingsError, clean
@@ -64,6 +64,8 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
         "catalogue": catalogue(),
         "meters": list(mgr.meters.values()), "meter_catalogue": meter_catalogue(),
         "sockets": list(mgr.sockets.values()),
+        # the meters' circuit channels, shown as sockets (read-only: edited on the Meters tab)
+        "meter_circuits": [c for c in circuit_sockets(list(mgr.meters.values())) if c["socket_id"] not in mgr.sockets],
         "paused": mgr.paused, "safe": mgr.safe, "backup": mgr.backup, "away": mgr.away, "scenes": list(mgr.scenes.values()),
         "entity_ids": mgr.entity_ids(),
         "live": mgr.coordinator.view() if mgr.coordinator else {"devices": {}, "events": []},

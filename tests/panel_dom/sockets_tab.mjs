@@ -193,4 +193,16 @@ el.data = { ...el.data, sockets: socks }; el.tab = "sockets"; el._render();
 el.shadowRoot.querySelector('[data-act="edit-socket"][data-id="tv"]').click(); await new Promise((r) => setTimeout(r, 50));
 R.querySelector('[data-act="del-socket"]').click(); await new Promise((r) => setTimeout(r, 80));
 check(sent.some((m) => m.type === "homepower/socket/delete" && m.socket_id === "tv"), "Remove sends the socket's id");
+// a smart meter's circuits: listed with the sockets, from their meter, edited there; on the Flow chart as sockets are
+el._closeModal && el._closeModal();
+const circ = { socket_id: "sub__sensor_oven", name: "Oven", entity: "sensor.oven", invert: false, group: "Sub-meter", icon: "", feeds_battery: false, parent: "", meter: "sub", channel: "sensor.oven" };
+el.data = { ...clone(payload.get), sockets: socks.slice(0, 1), meter_circuits: [circ], meters: [{ meter_id: "sub", name: "Sub-meter", kind: "entities", channels: [] }] };
+el.live = { ...el.live, sockets: { ...el.live.sockets, sub__sensor_oven: { w: 800, online: true, stale: false, age_s: 2, today_kwh: 0.2, slots: Array(48).fill(0), days: [] } } };
+el.tab = "sockets"; el._render();
+check(/Oven/.test(text()) && /A circuit of smart meter Sub-meter/.test(text()) && /800 W/.test(text()), "a meter's circuit is listed, from its meter, with its reading");
+check(!!el.shadowRoot.querySelector('[data-act="edit-meter"][data-id="sub"]') && !el.shadowRoot.querySelector('[data-act="edit-socket"][data-id="sub__sensor_oven"]'), "a circuit is edited on its meter, not as a socket");
+const keys = el._flowSocketKeys().top.map((b) => b.key);
+check(keys.includes("s:sub__sensor_oven") && keys.includes("s:kettle"), "the Flow chart has the circuit as a branch");
+el.data = { ...el.data, sockets: [], meter_circuits: [circ] }; el.tab = "sockets"; el._render();
+check(!/No sockets yet/.test(text()) && /Oven/.test(text()), "a meter's circuits alone fill the tab");
 process.exit(failures ? 1 : 0);

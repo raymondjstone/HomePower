@@ -16,7 +16,7 @@ from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
 from .core.models import Actual, heating_w
 from .drivers.anker import EPS_MODELS, TOTALS_MODELS
-from .core.meters import KINDS as METER_KINDS, meter_energy_keys
+from .core.meters import KINDS as METER_KINDS, meter_energy_keys, meter_house_key
 from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator does the fetching
@@ -48,7 +48,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
             _LOGGER.debug("could not rename the device of %s", did, exc_info=True)
 
     def _sync_meters() -> None:
-        """Each smart meter is a device of its own with its grid and solar power (an Anker meter: each clamp set's too). A
+        """Each smart meter is a device of its own with its grid, solar and house power (an Anker meter: each clamp set's too;
+        its circuits' energy are sockets' sensors). A
         meter that stops measuring something loses that sensor; its device gets the model, serial and firmware once read."""
         now = {m["meter_id"]: m for m, _src in coord.meters}
         for mid in list(known_meters):
@@ -56,11 +57,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
                 known_meters.pop(mid)
         ents: list[SensorEntity] = []
         for mid, m in now.items():
-            want = frozenset(c["role"] for c in m["channels"] if c["role"] != "none")
+            want = frozenset(c["role"] for c in m["channels"] if c["role"] not in ("none", "circuit"))
             if METER_KINDS[m["kind"]]["driver"] == "anker_meter":
                 want |= {"ct1", "ct2"}
             want |= {"grid_in", "grid_out"} if "grid" in want else set()        # its energy, for the Energy dashboard
             want |= {"solar_in"} if "solar" in want else set()
+            want |= {"house_in"} if "house" in want else set()
             was = known_meters.get(mid)
             if was is not None and was[0] != m["name"]:
                 _rename_meter(mid, m["name"])
@@ -69,7 +71,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
                 _drop_meter_sensors(mid, gone)
             for suffix in sorted(want - have):
                 ents.append(MeterChannelPower(coord, entry, m, suffix) if suffix in ("ct1", "ct2")
-                            else MeterEnergy(coord, entry, m, suffix) if suffix in ("grid_in", "grid_out", "solar_in")
+                            else MeterEnergy(coord, entry, m, suffix) if suffix in ("grid_in", "grid_out", "solar_in", "house_in")
                             else MeterPower(coord, entry, m, suffix))
             known_meters[mid] = (m["name"], want)
             _describe_meter(mid)
@@ -582,17 +584,22 @@ class _MeterBase(_Base):
 
 
 class MeterPower(_MeterBase):
-    """The meter's grid power (+ importing) or solar power: the sum of its channels that measure it."""
+    """The meter's grid power (+ importing), solar power or house power: the sum of its channels that measure it."""
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, meter: dict[str, Any], role: str) -> None:
         super().__init__(coord, entry, meter, role)
         self._role = role
-        self._attr_translation_key = "meter_grid_power" if role == "grid" else "meter_solar_power"
+        if role == "grid":
+            self._attr_translation_key = "meter_grid_power"
+        elif role == "house":
+            self._attr_translation_key = "meter_house_power"
+        else:
+            self._attr_translation_key = "meter_solar_power"
 
     @property
     def native_value(self) -> int | None:
         r = self._reading()
-        v = None if r is None else (r.grid_w if self._role == "grid" else r.solar_w)
+        v = None if r is None else getattr(r, f"{self._role}_w")
         return None if v is None else round(v)
 
 
@@ -629,6 +636,8 @@ class MeterEnergy(_MeterBase):
             self._attr_translation_key = "meter_grid_energy_imported"
         elif kind == "grid_out":
             self._attr_translation_key = "meter_grid_energy_exported"
+        elif kind == "house_in":
+            self._attr_translation_key = "meter_house_energy"
         else:
             self._attr_translation_key = "meter_solar_energy"
 
@@ -645,6 +654,8 @@ class MeterEnergy(_MeterBase):
         if self._meter_cfg() is None:
             return None
         gkey, skey = meter_energy_keys(self._mid)
+        if self._kind == "house_in":
+            return round(self.coordinator.meter.get(f"{meter_house_key(self._mid)}_in"), 3)
         if self._kind == "solar_in":
             return round(self.coordinator.meter.get(f"{skey}_in"), 3)
         return round(self.coordinator.meter.get(f"{gkey}_{'in' if self._kind == 'grid_in' else 'out'}"), 3)

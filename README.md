@@ -411,8 +411,9 @@ both and the one in use, so the one that does not measure the whole house can be
 
 A smart meter tells HomePower what the whole house does at the grid connection, and how much **solar from another
 inverter** there is (panels not wired through a battery, such as an older solar system with its own inverter). Without one,
-HomePower only knows about solar a battery reports itself. HomePower reads a meter every cycle and never controls it.
-Meters have a tab of their own in the panel: **Meters**.
+HomePower only knows about solar a battery reports itself. A meter that is not at the grid connection can measure the
+**house's whole use** or **circuits** instead (a clamp on the house's own supply after the batteries, or on a ring main).
+HomePower reads a meter every cycle and never controls it. Meters have a tab of their own in the panel: **Meters**.
 
 Meters HomePower can read:
 
@@ -430,15 +431,23 @@ Meters HomePower can read:
 2. If your meter is listed under **Found**, click it: the form opens filled in. Otherwise click **Look for meters** (this
    also scans your network for Anker meters, which takes a few seconds), or **Add smart meter** to fill in the form yourself.
 3. **Which meter?** Pick the kind. For an Anker meter, type its IP address (the port is 502 and the unit ID 1 unless you
-   changed them). For a Shelly, pick it from the list. For any other meter, pick its grid sensor and/or its solar sensor.
+   changed them). For a Shelly, pick it from the list. For any other meter, pick any of its grid sensor, its solar sensor,
+   its house sensor, and its circuits (**Add a circuit**, then a sensor and a name for each).
 4. **What each part measures.** Every clamp set, clamp or phase is one of:
    - **Grid connection**: it measures what the house takes from or gives to the grid. HomePower expects + while importing;
      tick **Reverse** if yours reads the other way round.
    - **Solar (another inverter)**: it measures the output of a solar inverter that is not part of a battery. Which way the
      clamp faces does not matter: solar is read as a size, and under 10 W counts as none (an inverter's own draw at night).
-   - **Not used**: nothing HomePower needs (a clamp on a heat pump, say, or an empty clamp set).
+   - **House use**: the house's whole use, measured directly (a clamp on the house's supply after the batteries). It is
+     never taken as a grid reading. With no grid reading, it is the house's figure (before any battery's own load figure);
+     the meter gets a house power and a house energy sensor.
+   - **A circuit**: one circuit's use (a ring main, a heat pump, a garage). It is shown just as a [socket](#sockets) is: its own
+     branch on the Flow chart, its energy, share of the house and cost on the Sockets tab (where it is marked as the meter's,
+     and edited on the Meters tab), and an energy sensor for the Energy dashboard. It is named by the part's **Name**.
+   - **Not used**: nothing HomePower needs (an empty clamp set, say).
 
-   Several grid channels (a three-phase meter with no total, say) are added together, and so are several solar ones.
+   Several grid channels (a three-phase meter with no total, say) are added together, and so are several solar or house
+   ones. A meter that measures only the house or circuits needs no grid part at all.
 5. Click **Test**. It reads the meter once and shows each part's reading and the grid and solar figures. Check that the grid
    figure says **import** while the house is using power from the grid (at night with the batteries idle, for example). If
    it says export, tick Reverse and test again.

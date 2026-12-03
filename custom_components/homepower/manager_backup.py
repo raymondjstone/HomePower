@@ -39,6 +39,8 @@ class BackupMixin:
         meters: dict[str, dict[str, Any]]
         sockets: dict[str, dict[str, Any]]
         used_sensors: Any
+        _circuit_ids: Any
+        _drop_circuits: Any
         _apply: Any
         _check_new_device: Any
         _hand_back: Any
@@ -118,6 +120,7 @@ class BackupMixin:
 
     async def _import_rows(self, data: dict[str, Any], entry: ConfigEntry[Any] | None) -> dict[str, Any]:
         added, skipped = {"devices": 0, "meters": 0, "sockets": 0, "schedules": 0, "goals": 0, "scenes": 0}, []
+        circuits = self._circuit_ids()          # a meter restored over one may measure other circuits: the old ones' sensors go
         for raw in data.get("devices") or []:
             try:
                 if not isinstance(raw, dict):
@@ -142,6 +145,7 @@ class BackupMixin:
                 added["meters"] += 1
             except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
                 skipped.append(f"smart meter {self._row_name(raw, 'name', 'meter_id')}: {err}")
+        self._drop_circuits(circuits - self._circuit_ids())
         for raw in data.get("sockets") or []:
             try:
                 sk = socket_from_dict(raw)

@@ -1,7 +1,7 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class).
    Sockets: Home Assistant sensors that measure power used inside the house (smart plugs, sub-meters), added by hand and only
    ever read. Each shows what it draws now and its energy, share of the house's use and cost today; the Flow chart shows them
-   taking power from the house. */
+   taking power from the house. A smart meter's circuits are listed too (read-only here: edited on the Meters tab). */
 export default (U) => {
   const { esc, fmtW, slug, _t, en } = U;
   const hint = (t) => `<span class="hint" style="font-size:12px;color:var(--secondary-text-color)">${t}</span>`;
@@ -10,7 +10,7 @@ export default (U) => {
   return {
   // The Sockets tab.
   _sockets() {
-    const socks = this.data.sockets || [], live = (this.live && this.live.sockets) || {}, cur = esc((this.live && this.live.currency) || "£");
+    const socks = [...(this.data.sockets || []), ...(this.data.meter_circuits || [])], live = (this.live && this.live.sockets) || {}, cur = esc((this.live && this.live.currency) || "£");
     const head = `<div class="bar-actions"><h2>${_t("sockets.sockets")}</h2><button class="btn" data-act="add-socket"><ha-icon icon="mdi:plus"></ha-icon>${_t("sockets.add_socket")}</button></div>`;
     if (!socks.length) return head + `<div class="card empty"><ha-icon icon="mdi:power-socket-uk"></ha-icon><h3>${_t("sockets.no_sockets_yet")}</h3>${_t("sockets.a_socket_is_a_sensor_home")}<button class="btn pri" data-act="add-socket">${_t("sockets.add_a_socket")}</button></div>`;
     const flow = (this.live && this.live.socket_flow) || null;
@@ -29,11 +29,14 @@ export default (U) => {
       if (from) chips.push(`<span class="chip" title="${_t("sockets.run_from_this_battery_s_own")}"><ha-icon icon="mdi:home-battery" style="--mdc-icon-size:14px"></ha-icon>${_t("sockets.from", { p0: esc(from.name) })}</span>`);
       if (s.feeds_battery) chips.push(`<span class="chip" title="${_t("sockets.its_power_is_the_battery_s")}">${_t("sockets.feeds_a_battery")}</span>`);
       if (s.invert) chips.push(`<span class="chip">${_t("sockets.reversed")}</span>`);
-      return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><ha-icon icon="${esc(s.icon || "mdi:power-socket-uk")}"></ha-icon><b>${esc(s.name)}</b> ${state}</div>
-        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${esc(s.entity)}</div>
+      const meter = s.meter && (this.data.meters || []).find((m) => m.meter_id === s.meter);
+      const edit = s.meter ? `<button class="btn sm" data-act="edit-meter" data-id="${esc(s.meter)}"><ha-icon icon="mdi:meter-electric" style="--mdc-icon-size:16px"></ha-icon>${_t("sockets.edit_its_meter")}</button>`
+        : `<button class="btn sm" data-act="edit-socket" data-id="${esc(s.socket_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("sockets.edit")}</button>`;
+      return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><ha-icon icon="${esc(s.icon || (s.meter ? "mdi:meter-electric-outline" : "mdi:power-socket-uk"))}"></ha-icon><b>${esc(s.name)}</b> ${state}</div>
+        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${s.meter ? _t("sockets.a_circuit_of_smart_meter", { p0: esc(meter ? meter.name : s.meter) }) : esc(s.entity)}</div>
         <div class="chips">${chips.join("")}</div>
         ${this._socketBars(r)}
-        <div style="margin-top:12px"><button class="btn sm" data-act="edit-socket" data-id="${esc(s.socket_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("sockets.edit")}</button></div></div>`;
+        <div style="margin-top:12px">${edit}</div></div>`;
     }).join("");
     return head + sum + `<div class="grid g-cards">${cards}</div>`;
   },
