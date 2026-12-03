@@ -1,0 +1,43 @@
+"""Settings switched on that cannot do anything (core/idle.py): each one is named, and nothing is named when all is well."""
+from core.idle import idle_settings
+from core.settings import build
+
+
+def run(cfg=None, *, ids=("a", "b"), ctl=("a",), goals=(), schedules=(), missing=(), services=("notify.phone",), export=False):
+    s = build(cfg or {})
+    found = idle_settings(s, all_ids=set(ids), controllable=set(ctl), goals=list(goals), schedules=list(schedules),
+                          exists=lambda e: e not in missing, service_exists=lambda v: v in services, has_export_price=export)
+    return {x.key: x for x in found}
+
+
+def test_nothing_idle_by_default():
+    assert run() == {}
+
+
+def test_goal_and_schedule_on_monitor_only_batteries():
+    g = {"id": "g1", "name": "Morning", "device_ids": ["b"], "enabled": True}
+    sc = {"id": "s1", "device_ids": [], "enabled": True}
+    out = run(goals=[g], schedules=[sc], ctl=())
+    assert "Morning" in out["idle_goal:g1"].title and "monitor-only" in out["idle_goal:g1"].detail
+    assert "idle_schedule:s1" in out                                     # no batteries named = all, none controllable
+    assert run(goals=[g], ctl=("b",)) == {}                             # controllable: fine
+    assert run(goals=[{**g, "enabled": False}], ctl=()) == {}          # switched off: not flagged
+    gone = run(goals=[{"id": "g2", "device_ids": ["zz"]}])
+    assert "no battery that exists" in gone["idle_goal:g2"].title
+    assert run(goals=[{"id": "g3", "device_ids": ["zz"]}], ids=()) == {}   # no batteries at all: the battery check says so
+
+
+def test_switched_on_features_without_inputs():
+    out = run({"export_discharge": True, "peak_shaving": True, "import_limit_w": 0, "event_charge_pct": 80,
+               "divert_cheap": True, "zero_import_device": "b", "weather_boost": True})
+    assert set(out) == {"idle_export", "idle_peak", "idle_event", "idle_divert", "idle_zero", "idle_weather"}
+    ok = run({"export_discharge": True, "peak_shaving": True, "import_limit_w": 5000, "event_charge_pct": 80, "event_entity": "binary_sensor.e",
+              "divert_cheap": True, "divert_entity": "switch.x", "zero_import_device": "a", "weather_boost": True, "weather_online": True}, export=True)
+    assert ok == {}
+
+
+def test_missing_entities_and_notify_service():
+    out = run({"rates_entity": "sensor.gone", "storm_entity": "binary_sensor.here", "notify_service": "notify.old"}, missing=("sensor.gone",))
+    assert set(out) == {"idle_entity:rates_entity", "idle_notify"}
+    assert "sensor.gone" in out["idle_entity:rates_entity"].detail and "notify.old" in out["idle_notify"].detail
+    assert run({"notify_service": "notify.phone"}) == {}

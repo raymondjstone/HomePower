@@ -107,6 +107,21 @@ class AlertsMixin:
             parts.append(f"{flag['tariff']} has been cheaper than {flag['current']} for {flag['months']} months running.")
         return " ".join(parts)
 
+    def monthly_reports(self, now: datetime, n: int = 12) -> list[dict[str, Any]]:
+        """The last `n` months that have records, newest first (core/monthly.py)."""
+        from .core.monthly import month_report
+
+        cap = sum(a.config.caps.capacity_wh for a in self.adapters)
+        months = sorted({k[:7] for k in list(self.ledger.days) + list(self.daily.days)}, reverse=True)[:n]
+        return [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency))]
+
+    def _monthly_text(self, now: datetime) -> str:
+        from .core.monthly import month_report, previous_month
+
+        cap = sum(a.config.caps.capacity_wh for a in self.adapters)
+        r = month_report(previous_month(now.strftime("%Y-%m-%d")), self.ledger.days, self.daily.days, cap, self.settings.currency)
+        return r["text"] if r else f"Nothing was recorded in {previous_month(now.strftime('%Y-%m-%d'))}."
+
     def _repair(self, key: str, message: str, raised: bool) -> bool:
         """A lasting problem goes to Settings > Repairs instead of a notification: it clears itself when the problem ends.
         Returns False when this key is not such a problem, or Repairs is not available (the caller notifies instead)."""
@@ -209,7 +224,7 @@ class AlertsMixin:
         async def edge(key: str, active: bool, clear: bool, msg: str) -> None:
             # A dated heads-up (daily summary, weekly digest, cheap rate soon) replaces the last one of its kind: with the
             # date in the notification's id, a new one would be added every day and they would pile up.
-            nid = "event_" + (key.split("_")[0] if key.startswith(("summary_", "digest_", "cheap_")) else key)
+            nid = "event_" + (key.split("_")[0] if key.startswith(("summary_", "digest_", "cheap_", "monthly_")) else key)
             was = self._event_state.get(key, False)
             if active and not was:
                 self._event_state[key] = True
@@ -220,12 +235,16 @@ class AlertsMixin:
                 await self._notify(nid, msg, False)
 
         today = f"{now:%Y%m%d}"
-        for k in [k for k in self._event_state if k.startswith(("cheap_", "summary_", "tariff_", "digest_")) and today not in k and not k.startswith("tariff_m")]:
+        for k in [k for k in self._event_state if k.startswith(("cheap_", "summary_", "tariff_", "digest_", "monthly_")) and today not in k and not k.startswith("tariff_m")]:
             del self._event_state[k]            # yesterday's once-a-day markers (the once-a-month tariff marker is cleaned up where it is set)
         if s.weekly_digest and now.weekday() == 0:
             at = s.daily_summary_time or time(8, 0)
             due = now.time() >= at
             await edge(f"digest_{today}", due, False, self._weekly_digest(now) if due and not self._event_state.get(f"digest_{today}") else "")
+        if s.monthly_report and now.day == 1:
+            at = s.daily_summary_time or time(8, 0)
+            due = now.time() >= at
+            await edge(f"monthly_{today}", due, False, self._monthly_text(now) if due and not self._event_state.get(f"monthly_{today}") else "")
         if f"tariff_{today}" not in self._event_state:
             self._event_state[f"tariff_{today}"] = True
             month = f"tariff_m{now:%Y%m}"

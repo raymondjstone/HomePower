@@ -870,10 +870,18 @@ class HomeBattery(_Base):
         fig = self._fig()
         v = self.coordinator.devices_view()
         return {**fig, "homepower": True,
-                "batteries": [{"name": a.config.name, "soc": (v.get(a.config.device_id) or {}).get("soc"),
-                               "power_w": (v.get(a.config.device_id) or {}).get("power_w"),
-                               "online": bool((v.get(a.config.device_id) or {}).get("online")),
-                               "stale": bool((v.get(a.config.device_id) or {}).get("stale"))} for a in self.coordinator.adapters]}
+                "batteries": [self._battery(a.config, v.get(a.config.device_id) or {}) for a in self.coordinator.adapters]}
+
+    @staticmethod
+    def _battery(cfg: Any, x: dict[str, Any]) -> dict[str, Any]:
+        """One battery for the card (homepower-card.js): its charge and power, and for the one-battery card what it is
+        doing and why."""
+        mode = x.get("mode")
+        return {"id": cfg.device_id, "name": cfg.name, "soc": x.get("soc"), "power_w": x.get("power_w"),
+                "online": bool(x.get("online")), "stale": bool(x.get("stale")),
+                "mode": getattr(mode, "value", mode), "reason": x.get("reason") or "",
+                "capacity_kwh": round(cfg.caps.capacity_wh / 1000, 1) if cfg.caps.capacity_wh else None,
+                "monitor_only": not cfg.extra.get("control_enabled", True)}
 
 
 class DailyShare(_Base):

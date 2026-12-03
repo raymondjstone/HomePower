@@ -45,6 +45,7 @@ class InputsMixin:
         hass: HomeAssistant
         manager: HomePowerManager
         settings: AppSettings
+        _big_loads: Any
 
     def _glow(self) -> dict[str, str]:
         """Entities of the Hildebrand Glow (DCC) integration, if it is set up: its live electricity power sensor
@@ -87,8 +88,13 @@ class InputsMixin:
         return None if not pv and ext is None else sum(pv) + (ext or 0.0)
 
     def _load_blocks(self) -> set[str]:
+        """What the load rules block now. With 'keep the batteries out of EV chargers and heat pumps' on, each such power
+        sensor found automatically (and in no rule of its own) acts as a rule: no discharging while it draws over 1 kW."""
         blocks: set[str] = set()
-        for r in self.settings.load_rules:
+        rules = list(self.settings.load_rules)
+        if getattr(self.settings, "ev_protect", False):
+            rules += [{"entity": e, "above_w": 1000, "block": "discharge"} for e in self._big_loads()]
+        for r in rules:
             st = self.hass.states.get(r["entity"])
             if st is None:
                 continue

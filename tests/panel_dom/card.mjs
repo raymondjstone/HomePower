@@ -27,4 +27,20 @@ el.hass = { states: { ...states, "light.x": { entity_id: "light.x", state: "off"
 must("an unrelated state change does not redraw", el.shadowRoot.querySelector("[data-mark]") !== null);
 el.hass = { states: { ...states, "sensor.homepower_home_battery": { ...sensor, last_updated: "t2", attributes: { ...sensor.attributes, soc: 40 } } } };
 must("its own change redraws", el.shadowRoot.innerHTML.includes("40%") && el.shadowRoot.querySelector("[data-mark]") === null);
+// one battery only (battery: name or id)
+const one = { ...sensor, last_updated: "t3", attributes: { ...sensor.attributes, batteries: [
+  { id: "x1", name: "Garden X1", soc: 71, power_w: 1500, online: true, mode: "charge", reason: "goal 'Morning': cheapest slots", capacity_kwh: 10, monitor_only: false },
+  { id: "eco", name: "Shed", soc: 30, power_w: 0, online: false, mode: "auto", reason: "", capacity_kwh: null, monitor_only: true }] } };
+const two = document.createElement("homepower-card"); document.body.appendChild(two);
+two.setConfig({ battery: "x1" }); two.hass = { states: { "sensor.homepower_home_battery": one } };
+let h1 = two.shadowRoot.innerHTML;
+must("one battery: its charge, power, mode and why", /71%/.test(h1) && /Charging 1\.50 kW/.test(h1) && /Charge/.test(h1) && /cheapest slots/.test(h1) && /10\.0 kWh/.test(h1) && /<h2>Garden X1<\/h2>/.test(h1), h1.slice(0, 400));
+two.setConfig({ battery: "Shed", title: "Shed battery" });
+h1 = two.shadowRoot.innerHTML;
+must("found by name; offline and monitor-only say so", /Shed battery/.test(h1) && /Offline/.test(h1) && /monitor-only/.test(h1) && /class="top off"/.test(h1), h1.slice(0, 400));
+two.setConfig({ battery: "Nope" });
+must("an unknown battery is named in the message", /No HomePower battery called “Nope”/.test(two.shadowRoot.innerHTML));
+two.setConfig({ battery: "x1" });
+two.hass = { states: { "sensor.homepower_home_battery": { ...one, last_updated: "t4", attributes: { ...one.attributes, batteries: [{ ...one.attributes.batteries[0], power_w: 5, mode: null, reason: "", capacity_kwh: null }] } } } };
+must("idle, with nothing else known", /Idle/.test(two.shadowRoot.innerHTML) && !/class="why"/.test(two.shadowRoot.innerHTML));
 process.exit(failures ? 1 : 0);

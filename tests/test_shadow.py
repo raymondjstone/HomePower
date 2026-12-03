@@ -1,0 +1,66 @@
+"""What control of a monitor-only battery would have done (core/shadow.py)."""
+from datetime import datetime, timezone
+
+from core.shadow import ShadowLog
+
+NOW = datetime(2026, 12, 3, 12, tzinfo=timezone.utc)
+DAY = "2026-12-03"
+
+
+def feed(log, n, want, actual=0.0, soc=50.0, price=0.30, exp=0.15, grid=500.0, did="a", step=10.0, start=0.0, cap=10000, day=DAY):
+    for i in range(n + 1):
+        log.add(day, did, start + i * step, want, actual, soc, cap, 10, price, exp, grid)
+
+
+def test_charging_more_costs_and_holds_more():
+    log = ShadowLog()
+    feed(log, 360, 1000.0)                                         # an hour charging 1 kW more than it did, at 30p
+    v = log.view("a", NOW)
+    assert v["cost"] == 0.3 and v["kwh"] == 1.0 and v["held_kwh"] == 1.0 and v["hours"] == 1.0
+    assert v["days"] == [[DAY, 0.3, 1.0]]
+
+
+def test_discharging_while_exporting_is_priced_at_export():
+    log = ShadowLog()
+    feed(log, 360, -1000.0, grid=-200.0)                            # already exporting: more discharge goes out at 15p
+    assert log.view("a", NOW)["cost"] == -0.15
+    log = ShadowLog()
+    feed(log, 360, -1000.0, grid=-200.0, exp=None)                  # no export price: the import price stands in
+    assert log.view("a", NOW)["cost"] == -0.3
+
+
+def test_kept_within_the_battery():
+    log = ShadowLog()
+    feed(log, 3600, 5000.0, soc=95.0)                               # room for only 0.5 kWh more
+    v = log.view("a", NOW)
+    assert v["held_kwh"] == 0.5 and v["kwh"] == 0.5
+    feed(log, 10, None, soc=100.0, start=40000.0)                   # the real one filled up: the extra no longer fits
+    assert log.offset["a"] == 0.0
+
+
+def test_what_is_not_counted():
+    log = ShadowLog()
+    feed(log, 10, 1000.0, price=None)                               # no price
+    feed(log, 10, 1000.0, soc=None, start=500)                      # no charge level
+    feed(log, 3, 1000.0, step=120, start=1000)                      # readings too far apart
+    log.add(DAY, "a", 0.0, 1000.0, None, 50, 10000, 10, 0.3, 0.1, 0)   # no power reading
+    log.add(DAY, "b", 5.0, 1000.0, 0.0, 50, 0, 10, 0.3, 0.1, 0)       # capacity unknown
+    log.add(DAY, "b", 10.0, 1000.0, 0.0, 50, 0, 10, 0.3, 0.1, 0)
+    assert log.view("a", NOW) is None and log.view("b", NOW) is None
+    feed(log, 400, None, start=5000)                                 # left to its own control: no difference, but time counted
+    assert log.view("a", NOW)["cost"] == 0 and log.view("a", NOW)["hours"] > 0
+
+
+def test_saved_restored_pruned_and_forgotten():
+    log = ShadowLog()
+    for d in range(16):
+        feed(log, 2, 1000.0, day=f"2026-11-{d + 1:02d}", start=d * 1000.0)
+    assert len(log.days) == ShadowLog.KEEP_DAYS
+    back = ShadowLog(log.dump())
+    assert back.days == log.days and back.offset == log.offset
+    junk = ShadowLog({"days": {"2026-11-20": {"a": {"c": "x"}}, "nonsense": {"a": {"c": 1, "e": 1, "s": 1}}, "2026-11-21": "x"},
+                      "offset": {"a": float("nan"), "b": 1.5, "c": "x"}})
+    assert junk.days == {} and junk.offset == {"b": 1.5}
+    assert ShadowLog({"days": [], "offset": []}).days == {} and ShadowLog("x").offset == {}
+    back.forget("a")
+    assert all("a" not in v for v in back.days.values()) and "a" not in back.offset

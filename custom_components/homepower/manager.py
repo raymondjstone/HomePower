@@ -110,6 +110,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.trace_data: dict[str, Any] = {}                   # what happened after each command to EcoFlow batteries
         self.confirmed: set[str] = set()             # batteries whose first command the user has allowed
         self.plan_log_data: dict[str, Any] = {}                # planned against actual power per half hour
+        self.shadow_data: dict[str, Any] = {}                  # what control of monitor-only batteries would have done
+        self.trials_data: dict[str, Any] = {}                  # guided first control: each battery's trial
+        self.firmware_data: dict[str, Any] = {}                # each battery's firmware version, and its changes
+        self.appliances_data: dict[str, Any] = {}              # appliances to run at the cheapest time
         self.charge_rates: dict[str, int] = {}       # measured charge power of batteries that pick their own rate
         self.ecoflow_orig: dict[str, dict[str, Any]] = {}     # EcoFlow settings as they were before HomePower held/charged (kept across restarts)
         self._live_on = False                       # opt-in setting: EcoFlow live (MQTT) updates
@@ -168,6 +172,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.forecast_days = {k: v for k, v in plain("forecast_days").items() if isinstance(v, (int, float)) and v == v and abs(v) != float("inf")}
         self.plan_log_data, self.trace_data, self.weather_data = dict(plain("plan_log")), dict(plain("traces")), dict(plain("weather"))
         self.pv_health_data = dict(plain("pv_health"))
+        self.shadow_data = dict(plain("shadow"))
+        self.trials_data = dict(plain("trials"))
+        self.firmware_data = dict(plain("firmware"))
+        self.appliances_data = dict(plain("appliances"))
         self.own_check_data, self.availability_data = dict(plain("own_check")), dict(plain("availability"))
         self.solar_forecast_data = dict(plain("solar_forecast"))
         self.overrides_data = {k: v for k, v in plain("overrides").items() if isinstance(v, dict)}
@@ -193,7 +201,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
             "event_state": {k: v for k, v in (c._event_state if c else self.event_state).items() if v}, "tests": self.tests, "divert_on": self.divert_on, "pv_seen": sorted(self.pv_seen), "forecast_days": self.forecast_days,
             "hw_report": {"asked": sorted(self.hw_asked), "never": self.hw_never}, "suppressed": self.suppressed,
             "ecoflow_orig": self.ecoflow_orig, "charge_rates": c.rate_learner.rates if c else self.charge_rates,
-            "plan_log": c.plan_log.dump() if c else self.plan_log_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
+            "plan_log": c.plan_log.dump() if c else self.plan_log_data, "shadow": c.shadow.dump() if c else self.shadow_data,
+            "trials": {k: t.dump() for k, t in c.trials.items()} if c else self.trials_data,
+            "firmware": c.firmware.dump() if c else self.firmware_data,
+            "appliances": {k: r.dump() for k, r in c.appliances.items()} if c else self.appliances_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
             "own_check": c.own_counters.dump() if c else self.own_check_data,
             "availability": c.availability.dump() if c else self.availability_data,
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,

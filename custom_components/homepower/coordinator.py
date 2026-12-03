@@ -47,6 +47,8 @@ from .coord_reports import ReportsMixin
 from .coord_inputs import InputsMixin
 from .coord_meters import CoordMetersMixin
 from .coord_sockets import CoordSocketsMixin
+from .coord_trial import TrialMixin
+from .coord_appliance import ApplianceMixin
 from .coord_accounting import AccountingMixin
 
 if TYPE_CHECKING:
@@ -61,7 +63,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -135,6 +137,15 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         self.charge_watch = ChargeWatch()                    # told to charge but nothing happens
         self.traces = CommandTrace(manager.trace_data)       # what happened after each command to EcoFlow batteries
         self.plan_log = PlanLog(manager.plan_log_data)       # planned against actual power per half hour
+        from .core.shadow import ShadowLog
+        self.shadow = ShadowLog(getattr(manager, "shadow_data", None))   # what control of a monitor-only battery would have done
+        self.shadow_wants: dict[str, Desired] = {}
+        from .core.firmware import FirmwareLog
+        self.firmware = FirmwareLog(getattr(manager, "firmware_data", None))   # each battery's firmware version, and changes
+        from .core.appliance import load as load_runs
+        self.appliances = load_runs(getattr(manager, "appliances_data", None))   # appliances to run at the cheapest time
+        from .core.trial import load as load_trials
+        self.trials = load_trials(getattr(manager, "trials_data", None))   # guided first control, with a trial period
         self.health = Health(manager.health_data)           # weekly round-trip efficiency per battery
         self.grid_events = GridEvents(manager.grid_events)  # each time a battery reported the grid down
         self.trend = HealthTrend(manager.trend_data)        # daily temperature and pack-voltage spread per battery
@@ -477,6 +488,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
             solar_ceiling=self._solar_ceilings(now, actuals, rates),
             efficiency={a.config.device_id: charge_efficiency((self.health.efficiency(a.config.device_id) or _NO_EFFICIENCY)[-1][1]) for a in adapters},
+            wear=self._wear_weights(actuals),
             price_now=self._price_now(rates, now), price_later_max=self._price_later_max(rates, now),
             cold_extra_wh=self.weather.get("extra_wh", 0.0) if self.settings.weather_boost else 0.0,
             cold_note=self.weather.get("note", ""),
@@ -487,6 +499,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
             self._log_failure("engine", "decision engine failed; leaving the batteries alone this cycle")
             res = Result(notes=["internal error in the decision engine: no commands were sent this cycle (see the Home Assistant log)"])
         self.last_result = res
+        self.shadow_wants = self._shadow_compute(world)
 
         to_send: list[Any] = []                 # (adapter, command) to send once every battery has been decided
         for a in adapters:
@@ -561,7 +574,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         if not self.paused:
             await self._keepalive(mono, adapters)
         self.last_grid = grid
-        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._record_plan(now, actuals), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
+        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
                      lambda: self._divert(mono, actuals, grid), lambda: self._sync_x1_limits(mono, adapters),
                      lambda: self._note_solar(now))

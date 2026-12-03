@@ -55,6 +55,34 @@ export default (U) => {
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.charging_is_above_the_line_discharging")}</p></div>`;
   },
 
+  // Month by month (core/monthly.py): money, energy, cycles, grid and solar, newest first, with a CSV of them all.
+  _monthlyCard() {
+    const ms = this.live.monthly || [], cur = esc(this.live.currency || "");
+    if (!ms.length) return "";
+    const pct = (v) => (v == null ? "–" : `${v}%`);
+    const rows = ms.map((m) => `<tr><td>${esc(m.month)}${m.days < 28 ? ` <span class="sub">(${_t("insights.days_n", { p0: m.days })})</span>` : ""}</td><td>${cur}${m.saved.toFixed(2)}</td><td>${m.charged_kwh} / ${m.discharged_kwh}</td><td>${m.cycles == null ? "–" : m.cycles}</td><td>${m.import_kwh} / ${m.export_kwh}</td><td>${pct(m.cheap_pct)}</td><td>${m.pv_kwh}</td><td>${pct(m.self_use_pct)}</td></tr>`).join("");
+    const keys = ["month", "days", "saved", "value", "bought", "charged_kwh", "discharged_kwh", "cycles", "pv_kwh", "import_kwh", "export_kwh", "self_use_pct", "cheap_pct"];
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:calendar-month"></ha-icon>${_t("insights.month_by_month")}</h2>
+      <div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.battery_in_out_kwh")}</th><th>${_t("insights.full_cycles")}</th><th>${_t("insights.grid_in_out_kwh")}</th><th>${_t("insights.at_the_cheap_rate")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.solar_used_at_home")}</th></tr>${rows}</table></div>
+      <div style="margin:6px 0">${this._csvLink("homepower-months.csv", [keys, ...ms.map((m) => keys.map((k) => m[k]))])}</div></div>`;
+  },
+
+  // Monitor-only batteries: what following HomePower's plan would have changed, in money, over the last week (core/shadow.py).
+  _shadowCard() {
+    const sh = this.live.shadow || {}, cur = esc(this.live.currency || "");
+    const rows = this.data.devices.filter((d) => sh[d.device_id]).map((d) => {
+      const x = sh[d.device_id], c = x.cost;
+      const verdict = c < -0.004 ? `<span class="ok">${_t("insights.would_have_saved_about", { cur, p0: (-c).toFixed(2) })}</span>` : c > 0.004 ? `<span class="bad">${_t("insights.would_have_cost_about_more", { cur, p0: c.toFixed(2) })}</span>` : _t("insights.no_difference");
+      const held = Math.abs(x.held_kwh) >= 0.05 ? (x.held_kwh > 0 ? _t("insights.would_hold_more_now", { p0: fmtKwh(Math.abs(x.held_kwh) * 1000) }) : _t("insights.would_hold_less_now", { p0: fmtKwh(Math.abs(x.held_kwh) * 1000) })) : "";
+      const days = x.days.map((r) => `${r[0].slice(5)}: ${r[1] < 0 ? "−" : r[1] > 0 ? "+" : ""}${cur}${Math.abs(r[1]).toFixed(2)}`).join(" · ");
+      return `<tr><td>${esc(d.name)}</td><td>${verdict}</td><td>${_t("insights.kwh_moved_differently_over_hours", { p0: x.kwh.toFixed(1), hours: x.hours })}${held ? `<br><small>${held}</small>` : ""}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${days}</td></tr>`;
+    }).join("");
+    if (!rows) return "";
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:crystal-ball"></ha-icon>${_t("insights.if_homepower_had_controlled_them")}</h2>
+      <div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.last_7_days")}</th><th>${_t("insights.energy")}</th><th>${_t("insights.by_day")}</th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.for_monitor_only_batteries_homepower_works")}</p></div>`;
+  },
+
   // Each battery's own lifetime counters against what HomePower counted for it, day by day: a battery whose readings are
   // being missed (dropping off the network while it works) shows here first.
   _energyCheckCard() {
@@ -379,7 +407,7 @@ export default (U) => {
         ${L.daily && L.daily.self_consumption != null ? tile(_t("insights.solar_used_at_home_today"), `${L.daily.self_consumption}%`, _t("insights.not_exported_to_the_grid")) : ""}
         ${L.daily && L.daily.cheap_share != null ? tile(_t("insights.cheap_rate_share_today"), `${L.daily.cheap_share}%`, _t("insights.of_the_grid_energy_you_imported")) : ""}
         ${L.export && L.export.price_now != null && L.export.buyback != null ? tile(_t("insights.exporting_now_pays"), `${cur}${L.export.price_now.toFixed(3)}`, _t("insights.buying_back_costs", { cur, p0: L.export.buyback.toFixed(3), p1: L.export.pays ? _t("insights.worth_exporting") : "", p2: L.export.on ? "" : _t("insights.paid_export_is_off") })) : ""}
-      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._energyCheckCard()}${this._readingsCard()}${this._energyGuideCard()}${this._ecoflowCard()}${this._planCard()}${this._trendCard()}${this._gridEventsCard()}${this._whatifCard()}
+      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._energyCheckCard()}${this._readingsCard()}${this._energyGuideCard()}${this._ecoflowCard()}${this._planCard()}${this._shadowCard()}${this._monthlyCard()}${this._trendCard()}${this._gridEventsCard()}${this._whatifCard()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-sync"></ha-icon>${_t("insights.batteries_since_homepower_started_recording")}</h2>
         <div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.charged")}</th><th>${_t("insights.discharged")}</th><th>${_t("insights.round_trip")}</th><th>${_t("insights.cycles")}</th></tr>${rows || ""}</table></div>
         <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.these_are_also_home_assistant_sensors")}</p></div>

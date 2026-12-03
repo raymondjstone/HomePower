@@ -1,0 +1,173 @@
+"""Guided first control with a trial period (HA-free).
+
+Taking a battery from monitor-only to control in steps, each watched:
+  1. hold    an hour on Hold: it must stop discharging (its own panels may still charge it)
+  2. charge  an hour charging at a low power (or discharging, if it is too full to charge): it must follow
+  3. watch   normal control for the trial's days, with how closely it follows the plan checked every cycle
+then a verdict. A step it does not follow, or a plan it stops following, ends the trial: the battery is handed back to
+its own control and control is switched off again, and the user is told why. The coordinator does the sending and
+handing back; this only keeps the state and judges the readings."""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timedelta
+from typing import Any
+
+from .models import Actual, Capabilities, Desired, Mode
+
+STEP_MIN = 60                 # each guided step lasts an hour
+SETTLE_MIN = 5                # readings in a step's first minutes are not judged (10 for batteries that pick their own rate)
+SLOW_SETTLE_MIN = 10
+MIN_READINGS = 10             # fewer readings than this in a step: it is not judged, it starts again
+STEP_PASS = 0.7               # share of the judged readings that must follow the step
+TEST_W = 500                  # the guided charge/discharge power (capped at the battery's own limit)
+WATCH_FIRST_H = 6             # the plan is first judged this many hours into the watch
+WATCH_MIN_PCT = 60            # followed the plan less than this: the trial ends
+STAGES = ("hold", "charge", "watch")
+
+
+@dataclass
+class Trial:
+    device_id: str
+    days: int
+    stage: str                          # hold | charge | watch | passed | failed | stopped
+    started: str                        # ISO times (kept across a restart)
+    stage_started: str
+    mode: str = "charge"                # the guided step's direction: charge | discharge | "" (skipped)
+    power_w: int = 0
+    ok: int = 0                         # judged readings in this step that followed it, of `n`
+    n: int = 0
+    offline: int = 0
+    reason: str = ""                    # why it ended (failed / stopped), or a note on a passed trial
+    steps: list[dict[str, Any]] = field(default_factory=list)    # each finished step: name, ok, detail
+
+    @property
+    def active(self) -> bool:
+        return self.stage in STAGES
+
+    def dump(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+def load(raw: Any) -> dict[str, Trial]:
+    """Saved trials; a damaged one is dropped."""
+    out: dict[str, Trial] = {}
+    for did, r in (raw.items() if isinstance(raw, dict) else ()):
+        try:
+            t = Trial(**{k: r[k] for k in r if k in Trial.__dataclass_fields__})
+            datetime.fromisoformat(t.stage_started), datetime.fromisoformat(t.started)
+            if t.device_id == did and t.stage in STAGES + ("passed", "failed", "stopped") and isinstance(t.days, int):
+                out[did] = t
+        except (TypeError, ValueError, KeyError):
+            continue
+    return out
+
+
+def start(did: str, days: int, now: datetime, caps: Capabilities, soc: float | None) -> Trial:
+    """A new trial. The guided step after Hold charges if the battery has room, else discharges if it has charge to spare,
+    else is skipped."""
+    s = 50.0 if soc is None else soc
+    if Mode.CHARGE in caps.supported_modes and caps.max_charge_w > 0 and s < 90:
+        mode, pw = "charge", min(TEST_W, caps.max_charge_w)
+    elif Mode.DISCHARGE in caps.supported_modes and caps.max_discharge_w > 0 and caps.power_control and s > caps.min_soc + 15:
+        mode, pw = "discharge", min(TEST_W, caps.max_discharge_w)
+    else:
+        mode, pw = "", 0
+    first = "hold" if Mode.HOLD in caps.supported_modes else "charge" if mode else "watch"
+    iso = now.isoformat()
+    return Trial(did, days, first, iso, iso, mode, pw)
+
+
+def desired(t: Trial) -> Desired | None:
+    """What the battery is told during a guided step (None in the watch: normal control decides)."""
+    if t.stage == "hold":
+        return Desired(Mode.HOLD)
+    if t.stage == "charge":
+        return Desired(Mode.CHARGE if t.mode == "charge" else Mode.DISCHARGE, t.power_w)
+    return None
+
+
+def _follows(t: Trial, act: Actual, caps: Capabilities) -> bool:
+    p = act.power_w or 0.0
+    if t.stage == "hold":
+        return p >= -max(50.0, 0.05 * caps.max_discharge_w)        # not discharging (its own panels may charge it)
+    if t.mode == "charge":
+        need = t.power_w * 0.5 if caps.power_control else 50.0       # a battery that picks its own rate: just that it charges
+        return p >= need
+    return p <= -t.power_w * 0.5
+
+
+def _next(t: Trial, now: datetime, name: str, ok: bool, detail: str) -> None:
+    t.steps.append({"name": name, "ok": ok, "detail": detail})
+    t.ok = t.n = t.offline = 0
+    t.stage_started = now.isoformat()
+    if not ok:
+        t.stage, t.reason = "failed", detail
+    elif t.stage == "hold":
+        t.stage = "charge" if t.mode else "watch"
+    else:
+        t.stage = "watch"
+
+
+def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, plan_pct: float | None = None) -> str | None:
+    """One cycle's reading. Returns what changed ("next", "failed", "passed") or None. `plan_pct` = how closely the battery
+    has followed the plan since the watch began (None until there is enough to judge)."""
+    if not t.active:
+        return None
+    since = now - datetime.fromisoformat(t.stage_started)
+    if t.stage in ("hold", "charge"):
+        settle = SLOW_SETTLE_MIN if not caps.power_control else SETTLE_MIN
+        if since >= timedelta(minutes=settle):
+            if act is None or not act.online:
+                t.offline += 1
+            else:
+                t.n += 1
+                t.ok += _follows(t, act, caps)
+        if since < timedelta(minutes=STEP_MIN):
+            return None
+        if t.n + t.offline < MIN_READINGS:      # HomePower was not running for most of the step (a restart): it starts again
+            hold_step(t, now)
+            return None
+        name = "Hold for an hour" if t.stage == "hold" else f"{t.mode.capitalize()} at {t.power_w} W for an hour"
+        if t.n == 0 or t.offline > t.n:
+            _next(t, now, name, False, "it could not be read for most of the step")
+        else:
+            share = t.ok / t.n
+            ok = share >= STEP_PASS
+            _next(t, now, name, ok, f"followed in {share:.0%} of the readings" + ("" if ok else
+                  (" (it kept discharging)" if name.startswith("Hold") else f" (it did not {t.mode} as asked: check its app for a mode "
+                                                                             "or schedule that overrides HomePower)")))
+        return "failed" if t.stage == "failed" else "next"
+    # the watch: normal control, judged on how closely the plan is followed
+    if plan_pct is not None and since >= timedelta(hours=WATCH_FIRST_H) and plan_pct < WATCH_MIN_PCT:
+        _next(t, now, "Normal control", False, f"it followed the plan only {plan_pct:.0f}% of the time")
+        return "failed"
+    if since >= timedelta(days=t.days):
+        t.steps.append({"name": "Normal control", "ok": True,
+                        "detail": f"{t.days} day{'s' if t.days != 1 else ''}" + (f", plan followed {plan_pct:.0f}%" if plan_pct is not None else "")})
+        t.stage, t.stage_started = "passed", now.isoformat()
+        return "passed"
+    return None
+
+
+def hold_step(t: Trial, now: datetime) -> bool:
+    """While nothing is sent (paused, a test run) a guided step cannot be followed: it starts again from now, so it gets its
+    whole hour once commands go out again. True when the trial is in a guided step."""
+    if t.stage not in ("hold", "charge"):
+        return False
+    t.stage_started, t.ok, t.n, t.offline = now.isoformat(), 0, 0, 0
+    return True
+
+
+def stop(t: Trial, now: datetime, reason: str) -> None:
+    t.stage, t.reason, t.stage_started = "stopped", reason, now.isoformat()
+
+
+def view(t: Trial, now: datetime) -> dict[str, Any]:
+    """For the panel: the stage, how far through it, the steps so far and why it ended."""
+    since = (now - datetime.fromisoformat(t.stage_started)).total_seconds()
+    total = STEP_MIN * 60 if t.stage in ("hold", "charge") else t.days * 86400 if t.stage == "watch" else 0
+    return {"stage": t.stage, "days": t.days, "mode": t.mode, "power_w": t.power_w, "started": t.started,
+            "progress": round(min(1.0, since / total), 2) if total else 1.0,
+            "ends": (datetime.fromisoformat(t.stage_started) + timedelta(seconds=total)).isoformat() if total else None,
+            "followed_pct": round(100 * t.ok / t.n) if t.n else None, "steps": list(t.steps), "reason": t.reason}

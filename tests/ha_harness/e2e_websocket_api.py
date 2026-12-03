@@ -277,6 +277,23 @@ async def main():
     print("alerts   : suppress / snooze / unsuppress and the hardware-report answer, over the websocket")
     await must("homepower/device/delete", device_id="a")
     assert not mgr.devices
+    # guided first control: started from monitor-only, a second start and a second stop refused
+    await must("homepower/device/save", device={"device_id": "t", "name": "T", "kind": "anker_e5000_pro", "connection": conn_cfg})
+    await coord.async_refresh()
+    tv = await must("homepower/trial/start", device_id="t", days=1)
+    assert tv["stage"] == "hold" and mgr.devices["t"]["control_enabled"], tv
+    assert (await call("homepower/trial/start", device_id="t"))[0] == "err"
+    await must("homepower/trial/stop", device_id="t", keep=False)
+    assert (await call("homepower/trial/stop", device_id="t"))[0] == "err" and not mgr.devices["t"]["control_enabled"]
+    print("trial    : started and stopped over the websocket; a second start or stop is refused")
+    hass.states.async_set("switch.washer", "off")
+    run = await must("homepower/appliance/plan", entity_id="switch.washer", minutes=60, by="07:00")
+    assert run["state"] == "waiting" and run["entity_id"] == "switch.washer", run
+    assert (await call("homepower/appliance/plan", entity_id="light.x", minutes=60, by="07:00"))[0] == "err"
+    await must("homepower/appliance/cancel", id=run["id"])
+    assert (await call("homepower/appliance/cancel", id=run["id"]))[0] == "err"
+    print("appliance: planned and cancelled over the websocket; a non-switch and a second cancel are refused")
+
     await coord.async_close(); srv.close(); await srv.wait_closed()
     print("E2E5 OK")
 

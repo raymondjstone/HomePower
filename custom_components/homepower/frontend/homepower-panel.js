@@ -337,6 +337,8 @@ ${esc(where)}</pre></div>`;
     this._lastHtml = html;
     // A header button (Pause, Backup, Away, Safe) redraws the page: keep what was typed into Settings and not yet saved.
     const typed = this._keepForm && this.tab === "settings" ? [...app.querySelectorAll('[id^="st-"]')].filter((e) => "value" in e || "checked" in e).map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]) : null;
+    // The appliance form on the Plan tab sits on a page that readings redraw every few seconds: what was typed in it stays.
+    const apTyped = [...app.querySelectorAll('[id^="ap-"]')].filter((e) => e.tagName !== "DATALIST").map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]);
     // Keyboard focus survives a redraw (readings arrive every few seconds): the same control, found by what it does, is focused again.
     const had = this.shadowRoot.activeElement, focusKey = had && app.contains(had) ? ["id", "data-act", "data-id", "data-tab", "data-k", "data-dir", "data-flag", "data-i"]
       .map((k) => [k, had.getAttribute(k)]).filter(([, v]) => v != null) : null;
@@ -349,6 +351,7 @@ ${esc(where)}</pre></div>`;
       if (again) again.focus({ preventScroll: true });
     }
     if (typed) { const now = [...app.querySelectorAll('[id^="st-"]')]; for (const [id, v] of typed) { const e = now.find((x) => x.id === id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } } }
+    for (const [id, v] of apTyped) { const e = app.querySelector("#" + id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } }
     const mb = app.querySelector("ha-menu-button");
     if (mb) { mb.hass = this._hass; mb.narrow = this._narrow; }
     if (this.tab === "flow") this._flowPatch();
@@ -585,6 +588,23 @@ ${esc(where)}</pre></div>`;
         if (await this._call({ type: "homepower/device/control", device_id: id, enabled: on }, (m) => alert(m))) await this._reload();
         return;
       }
+      case "trial-start": {
+        if (!confirm(_t("panel.start_a_trial_of_control"))) return;
+        if (await this._call({ type: "homepower/trial/start", device_id: id, days: +t.dataset.days }, (m) => alert(m))) await this._reload();
+        return;
+      }
+      case "appliance-plan": {
+        const r = this.shadowRoot, ent = r.getElementById("ap-entity").value.trim();
+        if (!ent) { alert(_t("panel.pick_a_switch_first")); return; }
+        if (await this._call({ type: "homepower/appliance/plan", entity_id: ent, minutes: +r.getElementById("ap-minutes").value || 60, by: r.getElementById("ap-by").value || "07:00", switch_off: r.getElementById("ap-off").checked }, (m) => alert(m))) await this._reload();
+        return;
+      }
+      case "appliance-cancel":
+        if (await this._call({ type: "homepower/appliance/cancel", id }, (m) => alert(m))) await this._reload();
+        return;
+      case "trial-stop":
+        if (await this._call({ type: "homepower/trial/stop", device_id: id, keep: t.dataset.keep === "1" }, (m) => alert(m))) await this._reload();
+        return;
       case "move-battery": {
         const ids = this.data.devices.map((d) => d.device_id), i = ids.indexOf(id), j = i + (+t.dataset.dir);
         if (i < 0 || j < 0 || j >= ids.length) return;
@@ -656,6 +676,12 @@ ${esc(where)}</pre></div>`;
         r.getElementById("st-offpeak_start").value = t.dataset.a; r.getElementById("st-offpeak_end").value = t.dataset.b;
         r.getElementById("st-offpeak_extra").value = t.dataset.x || "";
         const auto = r.getElementById("st-offpeak_auto"); if (auto) auto.checked = false;
+        return;
+      }
+      case "tariff-lines": {     // the common tariffs (and yours) as comparison lines; lines already there are kept
+        const box = this.shadowRoot.getElementById("st-compare_tariffs"), have = new Set(box.value.split("\n").map((l) => l.split(";")[0].trim().toLowerCase()).filter(Boolean));
+        const add = String(this.live.tariff_lines || "").split("\n").filter((l) => l && !have.has(l.split(";")[0].trim().toLowerCase())).slice(0, Math.max(0, 8 - have.size));   // (8 at most: core/tariffs.py)
+        box.value = [box.value.trim(), ...add].filter(Boolean).join("\n");
         return;
       }
       case "apply-scene":
