@@ -26,7 +26,7 @@ export default (U) => {
       if (r.today_cost != null) chips.push(`<span class="chip" title="${r.cost_part != null && r.cost_part < 0.99 ? _t("sockets.of_today_s_energy_had_a", { p0: Math.round(r.cost_part * 100) }) : _t("sockets.at_the_price_of_each_moment")}">${_t("sockets.cost_today")} <b>${r.today_cost < 0 ? "−" : ""}${cur}${Math.abs(r.today_cost).toFixed(2)}</b></span>`);
       if (s.group) chips.push(`<span class="chip"><ha-icon icon="mdi:folder-outline" style="--mdc-icon-size:14px"></ha-icon>${esc(s.group)}</span>`);
       const from = s.parent && (this.data.devices || []).find((d) => d.device_id === s.parent && !d.backup_powers_house);
-      if (from) chips.push(`<span class="chip" title="Run from this battery's own backup sockets"><ha-icon icon="mdi:home-battery" style="--mdc-icon-size:14px"></ha-icon>${_t("sockets.from", { p0: esc(from.name) })}</span>`);
+      if (from) chips.push(`<span class="chip" title="${_t("sockets.run_from_this_battery_s_own")}"><ha-icon icon="mdi:home-battery" style="--mdc-icon-size:14px"></ha-icon>${_t("sockets.from", { p0: esc(from.name) })}</span>`);
       if (s.feeds_battery) chips.push(`<span class="chip" title="${_t("sockets.its_power_is_the_battery_s")}">${_t("sockets.feeds_a_battery")}</span>`);
       if (s.invert) chips.push(`<span class="chip">${_t("sockets.reversed")}</span>`);
       return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><ha-icon icon="${esc(s.icon || "mdi:power-socket-uk")}"></ha-icon><b>${esc(s.name)}</b> ${state}</div>

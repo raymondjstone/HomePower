@@ -351,8 +351,9 @@ export default (U) => {
     const socSeries = this.data.devices.map((d, i) => ({ key: d.device_id, name: d.name, color: this._color(i), pts: pts(((ids.devices || {})[d.device_id] || {}).soc) }));
     const kwh = (k) => (E[k] || 0).toFixed(1);
     const rows = this.data.devices.map((d) => {
-      const cin = E[`bat:${d.device_id}_in`] || 0, out = E[`bat:${d.device_id}_out`] || 0;
-      return `<tr><td>${esc(d.name)}</td><td>${kwh(_t("insights.bat_in", { device_id: d.device_id }))} kWh</td><td>${kwh(_t("insights.bat_out", { device_id: d.device_id }))} kWh</td><td>${cin >= 1 ? Math.round((out / cin) * 100) + "%" : "–"}</td><td>${(out / Math.max(d.capacity_wh / 1000, 0.1)).toFixed(1)}</td></tr>`;
+      const kin = "bat:" + d.device_id + "_in", kout = "bat:" + d.device_id + "_out";      // the lifetime counters' keys (never text)
+      const cin = E[kin] || 0, out = E[kout] || 0;
+      return `<tr><td>${esc(d.name)}</td><td>${kwh(kin)} kWh</td><td>${kwh(kout)} kWh</td><td>${cin >= 1 ? Math.round((out / cin) * 100) + "%" : "–"}</td><td>${(out / Math.max(d.capacity_wh / 1000, 0.1)).toFixed(1)}</td></tr>`;
     }).join("");
     const rng = ["6h", "12h", "24h", "3d", "7d", "30d"].map((r) => `<button class="btn sm ${((this._range || "24h") === r) ? "pri" : ""}" data-act="range" data-r="${r}">${r}</button>`).join(" ");
     const tile = (l, v, sub) => `<div class="card tile"><div class="lbl">${l}</div><div class="val">${v}</div><div class="sub">${sub}</div></div>`;

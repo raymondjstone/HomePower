@@ -482,7 +482,8 @@ ${esc(where)}</pre></div>`;
         if (!r) return;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
-        a.download = `homepower-${hw ? "hardware-report" : _t("panel.debug")}-${this._today()}.json`;     // a file name: the same in every language
+        const file = hw ? "hardware-report" : "debug";        // a file name: the same in every language (never text to translate)
+        a.download = `homepower-${file}-${this._today()}.json`;
         a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
         return;
       }

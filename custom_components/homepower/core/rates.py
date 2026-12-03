@@ -141,13 +141,18 @@ class RateTable:
         covered = sorted((s.start, s.end) for s in out)
         t = lo_u
         while t < hi_u:
+            inside = max((b for a, b in covered if a <= t < b), default=None)
+            if inside is not None:
+                t = inside                                 # a known price: the fixed tariff fills only around it
+                continue
             local = t.astimezone(tz) if tz else t
             to_edge = timedelta(minutes=30 - local.minute % 30, seconds=-local.second, microseconds=-local.microsecond)   # to the next local half-hour
-            end = min(hi_u, t + to_edge)
-            if not any(a <= t < b for a, b in covered):
-                p = self._fixed(local)
-                if p is not None:
-                    out.append(Slot(t, end, p))
+            # ...or to the next known price, whichever comes first: one that starts off the half-hour (an Intelligent Octopus
+            # dispatch at 13:15, prices on the hour in a zone 45 minutes off it) is never overlapped, nor a gap left after it
+            end = min([hi_u, t + to_edge] + [a for a, _ in covered if a > t])
+            p = self._fixed(local)
+            if p is not None:
+                out.append(Slot(t, end, p))
             t = end
         return sorted(out, key=lambda x: x.start)         # UTC instants: subtracting two datetimes of one zone ignores a clock change
 

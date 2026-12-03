@@ -100,11 +100,11 @@ export default (U) => {
       (lists[parent] = lists[parent] || []).push({ key, parent, name: s.name, where: s.group || "", icon: s.icon || "mdi:power-socket-uk", members: [key] });
     }
     const fold = (list, n, key, parent) => list.length <= n ? list : [...list.slice(0, n - 1),
-      { key, parent, name: `${list.length - n + 1} more`, icon: "mdi:power-socket-uk", members: list.slice(n - 1).flatMap((k) => k.members) }];
+      { key, parent, name: _t("flow.n_more", { n: list.length - n + 1 }), icon: "mdi:power-socket-uk", members: list.slice(n - 1).flatMap((k) => k.members) }];
     const top = fold(lists[""], most, "more", "");
     if (all.length) top.push({ key: "other", parent: "", name: _t("flow.unallocated"), icon: "mdi:help-circle-outline", members: ["other"] });
     const under = {};
-    for (const [p, list] of Object.entries(lists)) if (p) under[p] = fold(list, mostUnder, _t("flow.b_more", { p }), p);
+    for (const [p, list] of Object.entries(lists)) if (p) under[p] = fold(list, mostUnder, "b:" + p + ":more", p);
     return { top, under };
   },
 
@@ -127,7 +127,7 @@ export default (U) => {
     const L = this._flowLayout(), { W, H, R, HOUSE, GRID, SOLAR } = L.G;
     this._flowLayoutNow = L;                       // which circles the sockets have (the figures are put in by _flowPatch)
     const pos = (x, y) => `left:${(x / W) * 100}%;top:${(y / H) * 100}%`;
-    const size = (r) => _t("flow.width", { p0: ((2 * r) / W) * 100 });
+    const size = (r) => "width:" + ((2 * r) / W) * 100 + "%";        // CSS, never text
     const node = (id, x, y, r, icon, label, extra = "", attrs = "", css = "") => `<div class="fnode" id="fn-${id}" style="${pos(x, y)};${size(r)}${css}"${attrs}>
       <div class="fcirc"><ha-icon icon="${icon}"></ha-icon><b class="fv">–</b><span class="fs">${label}</span>${extra}</div></div>`;
     const paths = L.lines.map((l) => `<path class="ftrack" d="${l.d}"/><path class="fglow" data-k="${esc(l.key)}" d="${l.d}"/><path class="fdots" data-k="${esc(l.key)}" d="${l.d}" stroke-dasharray="0 ${DASH}"/>`).join("");

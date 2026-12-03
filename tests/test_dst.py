@@ -83,3 +83,41 @@ def test_preview_walks_real_time_over_both_clock_changes():
     for asked, minutes in ((DT(2026, 10, 24, 12, 0, tzinfo=tz), 180), (DT(2026, 3, 28, 12, 0, tzinfo=tz), 60)):
         segs = preview(night, ["a"], asked, hours=24)["a"]      # 00:30-02:30 on the clock: 3 real hours in autumn, 1 in spring
         assert sum((s.end.astimezone(Z.utc) - s.start.astimezone(Z.utc) for s in segs), D()) == D(minutes=minutes), segs
+
+
+def test_fixed_tariff_fills_around_a_price_that_starts_off_the_half_hour():
+    """An Intelligent Octopus dispatch at 13:15-13:45 over a fixed tariff: the peak rate fills 13:00-13:15 and 13:45-14:00 around
+    it, never on top of it (overlapping slots let a goal book the same minutes twice, over its power limit)."""
+    from datetime import datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from core.dispatch import overlay
+    from core.planner import Need, plan_charge
+    from core.rates import RateTable
+
+    tz = ZoneInfo("Europe/London")
+    now = datetime(2026, 12, 3, 12, 0, tzinfo=tz)
+    rt = RateTable([], 30.0, 7.0, time(23, 30), time(5, 30))
+    rt.slots = overlay(rt.slots, [(datetime(2026, 12, 3, 13, 15, tzinfo=timezone.utc), datetime(2026, 12, 3, 13, 45, tzinfo=timezone.utc))], 7.0)
+    got = rt.slots_between(now, now + timedelta(hours=3))
+    assert [(s.start.strftime("%H:%M"), s.end.strftime("%H:%M"), s.price) for s in got[2:5]] == [
+        ("13:00", "13:15", 30.0), ("13:15", "13:45", 7.0), ("13:45", "14:00", 30.0)]
+    assert all(a.end == b.start for a, b in zip(got, got[1:])) and got[0].start == now and got[-1].end == now + timedelta(hours=3)
+    allocs, _ = plan_charge(now, now + timedelta(hours=3), [Need("a", 50, 10000, 3000, 100)], got, 3000)
+    assert all(sum(a.power_w for a in allocs if a.start < b.end and b.start < a.end) <= 3000 for b in allocs)
+
+
+def test_fixed_tariff_in_a_zone_45_minutes_off_the_hour_never_overlaps_the_known_prices():
+    from datetime import datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+
+    from core.rates import RateTable, Slot
+
+    tz = ZoneInfo("Asia/Kathmandu")                      # UTC+5:45: price slots on UTC half-hours are :15 / :45 there
+    t0 = datetime(2026, 7, 2, 12, 0, tzinfo=timezone.utc)
+    rt = RateTable([Slot(t0 + timedelta(hours=2), t0 + timedelta(hours=2, minutes=30), 10.0)], 30.0, 7.5, time(1, 0), time(5, 0))
+    now = t0.astimezone(tz)
+    got = rt.slots_between(now, now + timedelta(hours=6))
+    assert all(a.end == b.start for a, b in zip(got, got[1:]))
+    assert sum((s.end - s.start).total_seconds() for s in got) == 6 * 3600
+    assert [s.price for s in got if s.start == t0 + timedelta(hours=2)] == [10.0]
