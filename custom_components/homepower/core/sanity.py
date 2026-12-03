@@ -193,6 +193,8 @@ def reverse_fix(key: str, flipped: set[str] | frozenset[str] = frozenset()) -> s
     'positive when exporting' ticked), whose fix is to untick it, not tick it."""
     if key.startswith("meter."):
         return "untick Reverse on its grid part (it is ticked)" if key in flipped else "tick Reverse on its grid part"
+    if key == "inuse" and "inuse.glow" in flipped:       # the Glow cloud sensor, found by itself: it is turned round only once picked
+        return "pick it in Settings > Grid meter as the grid sensor and tick 'positive when exporting'"
     if key == "inuse":
         return ("untick 'positive when exporting' in Settings > Grid meter (it is ticked)" if key in flipped
                 else "tick 'positive when exporting' in Settings > Grid meter")

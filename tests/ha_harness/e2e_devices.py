@@ -39,6 +39,13 @@ async def main():
 
     hp.prepare_devices(hass, entry, mgr.devices)
     assert devices.async_get(gone.id) is None, "a battery deleted while not loaded keeps no device"
+    # a release before 2026.12 has no async_get_or_create_from_info: HomePower's own device is made the older way
+    devices.async_get_or_create_from_info = None
+    try:
+        hp.prepare_devices(hass, entry, mgr.devices)
+    finally:
+        del devices.async_get_or_create_from_info
+    assert find_device(devices, ("homepower", "e1"), "e1"), "HomePower's own device"
     platform = EntityPlatform(hass=hass, logger=logging.getLogger("t"), domain="sensor", platform_name="homepower", platform=None,
                               scan_interval=timedelta(seconds=30), entity_namespace=None)
     platform.config_entry = entry

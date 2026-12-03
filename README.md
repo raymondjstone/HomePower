@@ -38,7 +38,7 @@ download it, restart, then use the button above or *Settings > Devices & service
 **Manual:** copy `custom_components/homepower` into your Home Assistant `custom_components` folder and restart.
 
 HomePower is set up once per Home Assistant (a second copy cannot be added). Tested on Home Assistant Core 2026.2 and
-2026.11.3 (Python 3.13 and 3.14).
+2026.12.0 (Python 3.13 and 3.14).
 
 ## Screenshots
 
@@ -1162,6 +1162,7 @@ itself writes (each battery's reason, plan notes, alert texts) are still in Engl
 
 MIT, see [LICENSE](LICENSE).
 
+<!-- ha-marketplace:exclude-start -->
 ## Releases
 
 - Work goes to the **`develop`** branch. Every push there runs the tests and publishes a **pre-release** named
@@ -1204,3 +1205,4 @@ Other checks: `tests/*.mjs` and `tests/panel_dom/*.mjs` run the panel in jsdom (
 Actions runs them on each push too), `tests/panel_dom/panel_browser.mjs` runs it in real headless Chromium (needs
 `npm install playwright`), and `tests/test_ecoflow_modbus.py` runs the local EcoFlow driver against a
 fake register space that follows EcoFlow's published map.
+<!-- ha-marketplace:exclude-end -->

@@ -419,7 +419,9 @@ class AlertsMixin:
         Reverse ticked, and "inuse" while the grid sensor is set positive when exporting."""
         out = {f"meter.{m['meter_id']}" for m, _src in getattr(self, "meters", [])
                if any(c.get("role") == "grid" and c.get("invert") for c in (m.get("channels") or []))}
-        if getattr(self.settings, "grid_invert", False):
+        if getattr(self, "grid_source_key", "") == "glow":
+            out.add("inuse.glow")        # the Glow cloud sensor in use: never read turned round, whatever the setting says
+        elif getattr(self.settings, "grid_invert", False):
             out.add("inuse")
         return out
 

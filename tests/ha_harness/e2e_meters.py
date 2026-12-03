@@ -21,6 +21,11 @@ from custom_components.homepower import websocket_api as H
 from custom_components.homepower import sensor as S
 
 
+def _di(info, key):
+    """A device info's field: a dict before Home Assistant 2026.11, a dataclass since (read by key: deprecated in 2026.12)."""
+    return info[key] if isinstance(info, dict) else getattr(info, key)
+
+
 async def main():
     dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
     tmp = tempfile.mkdtemp(); hass = HomeAssistant(tmp); hass.config.config_dir = tmp
@@ -163,7 +168,7 @@ async def main():
     grid_s, solar_s, ct2 = S.MeterPower(coord, entry, m, "grid"), S.MeterPower(coord, entry, m, "solar"), S.MeterChannelPower(coord, entry, m, "ct2")
     ext = S.ExtSolarPower(coord, entry)
     assert (grid_s.native_value, solar_s.native_value, ct2.native_value, ext.native_value) == (-700, 2300, -2300, 3100)
-    assert grid_s.unique_id == "e1_meter:house_grid" and grid_s.device_info["identifiers"] == {("homepower", "e1_meter:house")}
+    assert grid_s.unique_id == "e1_meter:house_grid" and _di(grid_s.device_info, "identifiers") == {("homepower", "e1_meter:house")}
     assert ext.extra_state_attributes["source"]
 
     # the sensor platform: each meter's sensors; one for a channel no longer used is removed; the device gets the meter's details
@@ -397,7 +402,7 @@ async def main():
     # a meter device's model, serial and firmware
     from custom_components.homepower.entity import meter_device
     di = meter_device(hass, "e1", mgr.meters["house"], {"model": "A17X8", "serial": "SN1", "firmware": "1.2"})
-    assert di["serial_number"] == "SN1" and di["sw_version"] == "1.2" and di["model"] == "A17X8"
+    assert (_di(di, "serial_number"), _di(di, "sw_version"), _di(di, "model")) == ("SN1", "1.2", "A17X8")
     # sensors of a meter that are missing or unavailable, and a kWh counter that is unavailable
     gone = EntityMeterSource(hass, {"meter_id": "g", "name": "G", "kind": "entities", "channels": [
         {"key": "sensor.not_there", "entity": "sensor.not_there", "role": "grid"}, {"key": "sensor.dead_kwh", "entity": "sensor.dead_kwh", "role": "solar"}]})

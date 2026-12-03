@@ -187,6 +187,8 @@ def test_x1_grid_limits_only_ever_tighten_and_skip_what_is_already_right():
                 dev.hold[10076] = 2000                                                          # installer set a stricter export limit
                 assert await d.set_grid_limits(6000, 3680) == []                                # never loosened
                 assert (dev.hold[10075] << 16 | dev.hold[10076]) == 2000
+                dev.hold[10076] = 0                                                             # no export allowed at all (fixed 0 W)
+                assert await d.set_grid_limits(6000, 3680) == [] and dev.hold[10074] == 2 and dev.hold[10076] == 0   # the strictest: kept
                 assert await d.set_grid_limits(None, None) == []                                # no limit set: never switches one off
             finally:
                 await d.close()
