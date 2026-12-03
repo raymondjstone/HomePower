@@ -625,7 +625,8 @@ backups and the debug file (without their names or sensors).
 - **Cold batteries:** where a battery reports its temperature, a charge HomePower asks for is halved below 5 °C and turned
   into Hold below 0 °C; and wherever a battery says how much charging power it can take now (an Anker lowers it when cold),
   it is never asked for more. The battery's reason says so. A reading of exactly 0 °C is taken as not reported (a battery
-  without the reading answers 0).
+  without the reading answers 0). Charging that keeps export under the export limit is left as it is (less of it would
+  put export over the limit; the battery's own protection still limits a cold battery).
 - **Manufacturer protection:** if a battery reports its own protection is active, HomePower does not override it and
   raises an alert.
 - **Commands are verified** by reading back, and not re-sent more often than the re-apply cooldown.

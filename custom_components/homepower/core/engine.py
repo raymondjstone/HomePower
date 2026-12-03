@@ -584,8 +584,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         S.discharge_cap_w,
     ))
 
-    # ---- 6b. a cold battery is charged gently, or held (core/cold.py); never above the charging it offers now
+    # ---- 6b. a cold battery is charged gently, or held (core/cold.py); never above the charging it offers now. Not charging
+    # that keeps export under the export limit: less of it would put export over the limit (the battery's own protection
+    # still limits a cold battery)
     for did in list(res.wants):
+        if res.reasons.get(did) == "export limit":
+            continue
         want, note = cold_limit(res.wants[did], by_id[did].actual, by_id[did].config.caps)
         if note:
             res.wants[did] = want

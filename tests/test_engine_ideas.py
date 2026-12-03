@@ -45,3 +45,9 @@ def test_wear_shifts_the_shared_discharge():
     w.wear = {"a": 1.5, "b": 0.5}
     tilted = compute(w)
     assert tilted.wants["a"].power_w > tilted.wants["b"].power_w
+
+
+def test_cold_does_not_break_the_export_limit():
+    w = World(now=T, devices=[dev(temp=2, soc=50.0)], settings=Settings(import_limit_w=None, export_limit_w=100), grid_w=-2100.0)
+    res = compute(w)
+    assert res.reasons["a"] == "export limit" and res.wants["a"].mode is Mode.CHARGE and res.wants["a"].power_w >= 1900, (res.wants, res.reasons)
