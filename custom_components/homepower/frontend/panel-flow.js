@@ -264,7 +264,7 @@ export default (U) => {
     const age = root.getElementById("fage");
     if (age) {
       const s = Math.round((Date.now() - (this._liveAt || 0)) / 1000), late = !this._liveAt || s > 30;
-      age.textContent = !this._liveAt ? _t("flow.waiting_for_the_first_update") : late ? _t("flow.last_update_ago", { p0: s < 120 ? s + " s" : Math.round(s / 60) + " min" }) : _t("flow.live");
+      age.textContent = !this._liveAt ? _t("flow.waiting_for_the_first_update") : late ? _t("flow.last_update_ago", { p0: s < 120 ? s + " s" : _t("panel.min", { p0: Math.round(s / 60) }) }) : _t("flow.live");
       age.style.color = late ? "#b45309" : "";
     }
     this._flowStart();

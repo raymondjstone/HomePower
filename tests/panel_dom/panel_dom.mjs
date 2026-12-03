@@ -265,6 +265,53 @@ for (const tab of ["overview", "plan", "schedules", "batteries", "insights", "di
   if (cog) { await press(cog); must("the cog opens that battery's sheet", !!root.getElementById("bd-" + id)); }
   el._closeModal();
 }
+// A battery HomePower cannot tell to discharge (EcoFlow over the cloud: 0 W there) is not shown as "0 W out" beside it
+// discharging by itself: only what can be commanded is shown
+{
+  const dev0 = el.data.devices[0], saved = dev0.max_discharge_w;
+  el.tab = "overview"; el._modal = null; el._lastHtml = ""; el._render();
+  must("a battery that can be told to discharge shows its max in and out", / in \/ .* out/.test(app().textContent), app().textContent.slice(0, 200));
+  dev0.max_discharge_w = 0; el._lastHtml = ""; el._render();
+  const t = app().textContent;
+  must("one that cannot shows only its max in, never '0 W out'", /max [\d.]+ k?W in/.test(t) && !/0 W out/.test(t), t.slice(0, 300));
+  dev0.max_discharge_w = saved; el._lastHtml = ""; el._render();
+}
+// Insights' month savings: "Needs prices set in Settings" only when no price is known (it was shown beside a figure always)
+{
+  const saved = el.live.price_now;
+  el.tab = "insights"; el._modal = null;
+  el.live.price_now = 0.29; el._lastHtml = ""; el._render();
+  must("prices known: the month's savings are called an estimate, not 'needs prices'", !/Needs prices set/.test(app().textContent) && /since the 1st/.test(app().textContent));
+  el.live.price_now = null; el._lastHtml = ""; el._render();
+  must("no price known: it says prices are needed", /Needs prices set/.test(app().textContent));
+  el.live.price_now = saved; el._lastHtml = ""; el._render();
+}
+// The details sheet with nothing from the battery itself: "read through Home Assistant entities" only for a battery that is
+// (a Modbus or cloud battery said that whenever its details came back empty)
+{
+  const dev0 = el.data.devices[0], savedKind = dev0.kind, savedDet = globalThis.__details;
+  globalThis.__details = { actual: {}, settings: [] };
+  dev0.kind = "anker_x1"; await el._batteryDetails(dev0.device_id); await wait(20);
+  const t1 = root.getElementById("modal").textContent; el._closeModal();
+  must("a Modbus battery with nothing sent yet says so, not 'through Home Assistant entities'", /Nothing to show from the battery itself yet/.test(t1) && !/through Home Assistant entities/.test(t1), t1.slice(0, 300));
+  dev0.kind = "custom"; await el._batteryDetails(dev0.device_id); await wait(20);
+  const t2 = root.getElementById("modal").textContent; el._closeModal();
+  must("a battery read through entities points to its Home Assistant device", /through Home Assistant entities/.test(t2));
+  dev0.kind = savedKind; globalThis.__details = savedDet;
+}
+// Diagnostics: the active alerts in words (not "offline:a"); each Anker battery links its own register document
+{
+  const savedDiag = JSON.parse(JSON.stringify(payload.diag)), id = el.data.devices[0].device_id;
+  payload.diag.alerts = ["offline:" + id]; payload.diag.alert_labels = ["Garage - Battery offline"];
+  payload.diag.devices[id] = { ...payload.diag.devices[id], driver: "anker_modbus", kind: "anker_e5000_pro" };
+  el.tab = "diagnostics"; el._modal = null; await el._tabLoad(); el._lastHtml = ""; el._render();
+  const html = app().innerHTML;
+  must("active alerts are shown in words, not by their keys", /Garage - Battery offline/.test(app().textContent) && !app().textContent.includes("offline:" + id));
+  must("a Solarbank-family battery links Anker's SOLIX register document, not the X1's", html.includes("000039871") && !html.includes("000029136"));
+  payload.diag.devices[id].kind = "anker_x1"; await el._tabLoad(); el._lastHtml = ""; el._render();
+  must("an X1 links the X1's", app().innerHTML.includes("000029136") && /X1 register list/.test(app().textContent));
+  Object.assign(payload.diag, savedDiag); await el._tabLoad(); el._lastHtml = ""; el._render();
+}
 // A Solarbank that has gone silent: the card and the sheet say when it was last read and why it may be offline.
 {
   const dev0 = el.data.devices[0], id = dev0.device_id, savedLive = el.live, savedDev = { ...dev0 };

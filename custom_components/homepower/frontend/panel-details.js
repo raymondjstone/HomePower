@@ -211,7 +211,7 @@ export default (U) => {
       tech = rows([
         [_t("details.connection"), conn ? esc(conn) : null], [_t("details.last_good_read"), when(dg.last_read_ok) || _t("details.never")],
         [_t("details.32_bit_word_order"), t(dg.word_order)], [_t("details.driver_error"), t(dg.driver_error)],
-        [_t("details.recent_dropouts"), (dg.recent_outages || []).length ? dg.recent_outages.slice().reverse().map((o) => esc(_t("details.silent_for", { at: o.at, p0: o.seconds >= 120 ? Math.round(o.seconds / 60) + " min" : o.seconds + " s" }))).join("<br>") : null],
+        [_t("details.recent_dropouts"), (dg.recent_outages || []).length ? dg.recent_outages.slice().reverse().map((o) => esc(_t("details.silent_for", { at: o.at, p0: o.seconds >= 120 ? _t("panel.min", { p0: Math.round(o.seconds / 60) }) : o.seconds + " s" }))).join("<br>") : null],
         [_t("details.solar_readings_held_back"), dg.pv_readings_ignored ? _t("details.ecoflow_sometimes_reports_grid_charging_as", { pv_readings_ignored: dg.pv_readings_ignored }) : null],
         [_t("details.last_command"), lc ? _t("details.at", { p0: esc(lc.mode), p1: lc.power_w ? " " + fmtW(lc.power_w) : "", p2: esc(new Date(lc.at).toLocaleTimeString([], this._tzOpt())), p3: esc(lc.result) }) : _t("details.none_yet")],
         [_t("details.unconfirmed_commands"), dg.unconfirmed ? dg.unconfirmed : null], [_t("details.holding_control"), dg.release_pending ? _t("details.yes") : null],
@@ -241,7 +241,8 @@ export default (U) => {
       }
       if (!det.registers && det.raw && Object.keys(det.raw).length) onBattery += `<details style="margin-top:6px"><summary>${_t("details.every_value_the_battery_has_sent", { length: Object.keys(det.raw).length })}</summary><table class="tbl">${Object.entries(det.raw).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(typeof v === "object" && v !== null ? JSON.stringify(v) : String(v))}</td></tr>`).join("")}</table></details>`;
       if ((det.changes || []).length) onBattery += `<details style="margin-top:6px"><summary>${_t("details.settings_changed_lately", { length: det.changes.length })}</summary><table class="tbl">${det.changes.slice().reverse().map((c) => `<tr><th>${esc(c.at)}</th><td>${esc(c.key)}: ${esc(c.from)} → ${esc(c.to)}</td></tr>`).join("")}</table></details>`;
-      if (!onBattery) onBattery = none(_t("details.homepower_reads_this_battery_through_home"));
+      // (read through Home Assistant entities: those are on its Home Assistant device; otherwise the battery sent nothing to show)
+      if (!onBattery) onBattery = none(prof.driver === "entities" ? _t("details.homepower_reads_this_battery_through_home") : _t("details.nothing_from_the_battery_itself_yet"));
     }
     // The Home Assistant device that goes with it.
     let ha = "";
@@ -277,7 +278,7 @@ export default (U) => {
       const share = total > 0 && s.watts != null ? Math.round((100 * s.watts) / total) : null;
       const live = s.watts != null ? `${fmtW(s.watts)} <span class="sub">(${s.volts} V × ${s.amps} A)</span>` : `<span class="sub">${_t("details.no_reading")}</span>`;
       const bar = share != null ? `<div title="${_t("details.of_the_solar_now", { share })}" style="height:6px;border-radius:3px;background:var(--divider-color,#ddd);margin-top:4px"><div style="height:6px;border-radius:3px;width:${share}%;background:var(--primary-color)"></div></div>` : "";
-      const usual = s.usual_share != null ? _t("details.today_of_the_solar_usually", { p0: s.today_share != null ? s.today_share + "%" : "-", usual_share: s.usual_share }) : _t("details.usual_share_not_known_yet_needs");
+      const usual = s.usual_share != null ? (s.today_share != null ? _t("details.today_of_the_solar_usually", { p0: s.today_share + "%", usual_share: s.usual_share }) : _t("details.usually_of_the_solar", { usual_share: s.usual_share })) : _t("details.usual_share_not_known_yet_needs");
       return `<tr><th>${_t("details.pv", { string: s.string })}</th><td>${live}${bar}<div class="sub" style="font-size:12px">${esc(usual)}</div>${s.note ? `<div class="sub" style="font-size:12px">${esc(s.note)}</div>` : ""}</td><td><span class="chip ${cls}">${esc(label)}</span></td></tr>`;
     };
     return `<table class="tbl">${used.map(row).join("")}${pv.total_w != null ? `<tr><th>${_t("details.all_strings")}</th><td>${fmtW(pv.total_w)} <span class="sub">${_t("details.the_inverter_s_own_total")}</span></td><td></td></tr>` : ""}</table>`;

@@ -125,7 +125,7 @@ export default (U) => {
       const pct = (r) => r.online_pct == null ? "–" : `${r.online_pct}%`;
       const worst = week.reduce((m, r) => Math.max(m, r.longest_min), 0), drops = week.reduce((n, r) => n + r.dropouts, 0);
       const cls = today.online_pct >= 99 ? "ok" : today.online_pct < 90 ? "bad" : "";
-      return `<tr><td>${esc(d.name)}</td><td class="${cls}">${pct(today)}</td><td>${today.dropouts}</td><td>${drops}</td><td>${worst >= 60 ? (worst / 60).toFixed(1) + " h" : worst.toFixed(0) + " min"}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td class="${cls}">${pct(today)}</td><td>${today.dropouts}</td><td>${drops}</td><td>${worst >= 60 ? (worst / 60).toFixed(1) + " h" : _t("panel.min", { p0: worst.toFixed(0) })}</td></tr>`;
     }).join("");
     if (!rows) return "";
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:lan-disconnect"></ha-icon>${_t("insights.readings")}</h2>
@@ -373,7 +373,7 @@ export default (U) => {
     return `<div class="bar-actions"><h2>${_t("insights.insights")}</h2></div>
       <div class="grid g-tiles">
         ${tile(_t("insights.saved_today"), `${cur}${(+(L.savings && L.savings.today) || 0).toFixed(2)}`, _t("insights.estimate_avoided_import_minus_grid_charging"))}
-        ${tile(_t("insights.saved_this_month"), `${cur}${(+(L.savings && L.savings.month) || 0).toFixed(2)}`, _t("insights.needs_prices_set_in_settings"))}
+        ${tile(_t("insights.saved_this_month"), `${cur}${(+(L.savings && L.savings.month) || 0).toFixed(2)}`, L.price_now != null ? _t("insights.estimate_since_the_1st") : _t("insights.needs_prices_set_in_settings"))}
         ${tile(_t("insights.grid_imported"), `${kwh("grid_in")} kWh`, _t("insights.exported_kwh", { p0: kwh("grid_out") }))}
         ${tile(_t("insights.solar"), `${kwh("pv_in")} kWh`, E.pv_used_in != null && E.pv_since_used ? _t("insights.what_the_panels_gave_since_homepower", { p0: kwh("pv_used_in"), p1: kwh("pv_since_used") }) : _t("insights.as_reported_by_your_batteries"))}
         ${L.daily && L.daily.self_consumption != null ? tile(_t("insights.solar_used_at_home_today"), `${L.daily.self_consumption}%`, _t("insights.not_exported_to_the_grid")) : ""}

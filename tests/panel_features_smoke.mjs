@@ -31,6 +31,8 @@ for (const k of ["import_limit_w", "export_limit_w", "total_charge_limit_w", "to
 const c = p._collectScene(); must("scene collect", c.name === "X" && c.away && c.settings.import_limit_w === 5000 && Object.keys(c.settings).length === 1);
 const st = p._settingsView();
 must("settings: presets, notifications, backup", st.includes("tariff-preset") && st.includes("notify_cheap_soon") && st.includes("do-export") && st.includes("do-import"));
+// a preset known only by its hours says them once (it read "23:30 - 07:30 23:30-07:30"); a named one gives its name and hours
+must("settings: each cheap-rate preset says its hours once", />23:30-07:30<\/button>/.test(st) && !/23:30 - 07:30/.test(st) && /Octopus Go 00:30-05:30<\/button>/.test(st));
 const ins = p._insightsView();
 must("insights: health + daily", ins.includes("71%") && ins.includes("fell to 71%") && ins.includes("82.5%") && ins.includes("64%"));
 p._goalModal({ id: "", device_ids: [], target_soc: 90, by: "07:30", days: [0,1,2,3,4,5,6], use_forecast: false, auto_target: true, max_power_w: null, enabled: true }, true);
@@ -232,6 +234,9 @@ p.live.alerts = [];
   const pvh = p._pvHtml({ total_w: 3600, strings: [{ string: 1, state: "ok", volts: 360, amps: 5, watts: 1800, today_share: 50, usual_share: 50 },
     { string: 2, state: "dead", volts: 301, amps: 0, watts: 0, note: "PV2 has given almost nothing" }, { string: 3, state: "unused" }] });
   must("solar strings table (details sheet part)", pvh.includes("PV1") && pvh.includes("Not producing") && !pvh.includes("PV3") && pvh.includes("All strings"));
+  // early in the day (too little solar yet for today's share): only the usual share, not "today - of the solar"
+  const pvh2 = p._pvHtml({ total_w: 300, strings: [{ string: 1, state: "ok", volts: 360, amps: 0.4, watts: 150, today_share: null, usual_share: 50.9 }] });
+  must("a string's share before today's is known: just the usual one", pvh2.includes("usually 50.9% of the solar") && !pvh2.includes("today -"), pvh2);
   must("details sheet methods come from panel-details.js", typeof p._detailsHtml === "function" && typeof p._haDeviceHtml === "function");
   const st3 = p._settingsView();
   must("settings: paid export, wear, grid events, charge before an event", ["st-export_rates_entity", "st-export_discharge", "st-wear_cost", "st-event_entity", "st-event_charge_pct"].every((k) => st3.includes(k)));
