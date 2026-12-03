@@ -47,9 +47,14 @@ def _text(words: list[int]) -> str:
     return "".join(c for c in raw.decode("latin-1") if c.isprintable()).strip()
 
 
-def _word_order(regs: dict[int, int], addrs: tuple[int, ...]) -> str:
-    """Anker documents big-endian words (high word first), and its own integration reads the meter so; the X1 has been seen
-    the other way round, so a reading that only makes sense in the other order (millions of watts) is read in that order."""
+ORDER_ADDRS = (10638, 10640, 10642, 10644, 10669, 10671, 10673, 10675)     # the power pairs the word order is told from
+
+
+def word_order(regs: dict[int, int], addrs: tuple[int, ...] = ORDER_ADDRS, default: str | None = "big") -> str | None:
+    """Anker documents big-endian words (high word first), and its own integration reads the meter so; the X1 keeps its copy
+    the other way round. A power that is a house's in one order (under 65536 W) and not in the other is read in the first;
+    readings that cannot tell (0 W, or -1 W, read the same either way; a few watts make 65536 W the other way round, which is
+    still a plausible meter) give `default`: the order last told (meter_sources keeps it), never a guess."""
     big = little = 0
     for a in addrs:
         hi, lo = regs.get(a), regs.get(a + 1)
@@ -58,13 +63,14 @@ def _word_order(regs: dict[int, int], addrs: tuple[int, ...]) -> str:
         vb, vl = _i32(hi, lo, "big"), _i32(hi, lo, "little")
         if vb == vl:
             continue
-        big += abs(vb) <= MAX_METER_W < abs(vl)
-        little += abs(vl) <= MAX_METER_W < abs(vb)
-    return "little" if little > big else "big"
+        big += abs(vb) < HOUSE_MAX_W <= abs(vl)
+        little += abs(vl) < HOUSE_MAX_W <= abs(vb)
+    return "little" if little > big else "big" if big > little else default
 
 ROLES = ("grid", "solar", "house", "circuit", "none")
 SOLAR_FLOOR_W = 10.0          # an inverter's standby draw, or a clamp's noise: not solar
 MAX_METER_W = 200_000.0       # anything bigger is a misread, not a house
+HOUSE_MAX_W = 65_536          # a house's power is under this: a 32-bit pair read in the wrong order is a multiple of it
 _ENTITY_ID = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 
 # Anker SOLIX Smart Meter Gen 2: input registers (FC04), big-endian words; power in W (+ from the grid), energy in 0.1 kWh.
@@ -299,9 +305,10 @@ def meter_energy_keys(meter_id: str) -> tuple[str, str]:
     return f"mgrid:{meter_id}", f"msolar:{meter_id}"
 
 
-def decode_anker_meter(regs: dict[int, int]) -> tuple[dict[str, float | None], dict[str, Any]]:
-    """The Smart Meter Gen 2's registers (address -> value) as channel readings (W) and its details."""
-    order = _word_order(regs, (10638, 10640, 10642, 10644, 10669, 10671, 10673, 10675))
+def decode_anker_meter(regs: dict[int, int], order: str | None = None) -> tuple[dict[str, float | None], dict[str, Any]]:
+    """The Smart Meter Gen 2's registers (address -> value) as channel readings (W) and its details, in the given word order
+    (else the order these registers tell, else big-endian)."""
+    order = order or word_order(regs) or "big"
 
     def u16(a: int) -> int | None:
         return regs.get(a)
@@ -345,10 +352,10 @@ def _x1_volts(v: int | None) -> float | None:
     return float(v) if 80 <= v <= 500 else round(v / 10, 1)
 
 
-def decode_x1_meter(regs: dict[int, int]) -> tuple[dict[str, float | None], dict[str, Any]]:
+def decode_x1_meter(regs: dict[int, int], order: str | None = None) -> tuple[dict[str, float | None], dict[str, Any]]:
     """The X1's copy of its external meter (X1_METER_BLOCKS), as the Gen 2's CT1: its grid power (+ from the grid) and details.
     Its energy counters count in 0.01 kWh (the Gen 2's in 0.1 kWh: every X1 firmware reported so far, anker-x1-ha / cbource)."""
-    raw, info = decode_anker_meter(regs)
+    raw, info = decode_anker_meter(regs, order)
     for k in ("ct1_import_kwh", "ct1_export_kwh"):
         if isinstance(info.get(k), (int, float)):
             info[k] = round(info[k] / 10, 2)

@@ -126,6 +126,8 @@ class CoordSocketsMixin:
         age = float((r.info.get("channel_age_s") or {}).get(s["channel"], r.info.get("age_s")) or 0.0)
         if raw is None and err is None:
             err = "this part of the meter has no reading"
+        elif err and w is None and raw is not None:       # (its Reverse is the meter's: Edit its meter)
+            err = err.replace("tick Reverse", "tick Reverse on this part of the meter (Edit its meter)").replace("a socket can draw", "a circuit can draw")
         return {"w": None if w is None else round(w, 1), "online": w is not None, "stale": w is not None and w > NOISE_W and age > STALE_S,
                 "age_s": round(age), "error": err}
 

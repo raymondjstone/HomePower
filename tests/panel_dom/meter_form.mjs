@@ -252,5 +252,7 @@ el._meterModal({ meter_id: "sub", name: "Sub", kind: "entities", channels: [{ ke
 click('[data-act="test-meter"]'); await wait(50);
 must("Test of a house meter: its house figure, no grid check", /House 900 W/.test(root.getElementById("mt-test").textContent) && !/says import/.test(root.getElementById("mt-test").textContent), root.getElementById("mt-test").textContent);
 el._hass.callWS = callWas; el._closeModal();
+el.live = { ...el.live, meters: { sub: { online: true, missing: ["house", "circuit"], channels: {}, info: {} } } }; el.tab = "meters"; el._render();
+must("a part with no reading is named in words", /No house use or circuit reading/.test(root.textContent), root.textContent.slice(0, 600));
 console.log(failures ? `${failures} FAILED` : "all meter form checks passed");
 process.exit(failures ? 1 : 0);

@@ -56,8 +56,10 @@ export default (U) => {
           out.push(`<div class="banner warn">${_t("plan.and_are_mirror_images_of_each", { p0: esc(label(k1)), p1: esc(label(k2)), p2: [k1, k2].filter((k) => k.startsWith("meter.") || k === "inuse").map((k) => `${esc(label(k))}: ${this._reverseFix(k)}`).join(" Or ") || _t("plan.check_which_way_round_each_is") })}</div>`);
           return;
         }
-        out.push(k2 ? `<div class="banner warn">${_t("plan.and_give_different_readings_for_your", { p0: esc(label(k1)), p1: esc(label(k2)) })}</div>`
-          : `<div class="banner warn">${_t("plan.disagrees_with_your_other_readings_of", { p0: esc(label(k1)) })}</div>`);
+        // a smart meter among them may be on the house's own supply or a circuit, not the grid connection
+        const meterFix = [k1, k2].some((k) => k && k.startsWith("meter.")) ? _t("plan.for_a_smart_meter_that_is") : "";
+        out.push(k2 ? `<div class="banner warn">${_t("plan.and_give_different_readings_for_your", { p0: esc(label(k1)), p1: esc(label(k2)) })}${meterFix}</div>`
+          : `<div class="banner warn">${_t("plan.disagrees_with_your_other_readings_of", { p0: esc(label(k1)) })}${meterFix}</div>`);
         return;
       }
       if (kind === "meterreversed") {      // a meter's grid clamp the wrong way round

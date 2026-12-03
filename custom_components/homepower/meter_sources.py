@@ -8,7 +8,8 @@ import logging
 import time
 
 from .core.meter import MeterReader
-from .core.meters import ANKER_METER_BLOCKS, KINDS, X1_METER_BLOCKS, MeterReading, combine, decode_anker_meter, decode_x1_meter, shelly_channels
+from .core.meters import (ANKER_METER_BLOCKS, KINDS, X1_METER_BLOCKS, MeterReading, combine, decode_anker_meter, decode_x1_meter,
+                          shelly_channels, word_order)
 from .drivers.modbus import ModbusError, ModbusTcpClient, describe_failure
 
 if TYPE_CHECKING:
@@ -30,6 +31,7 @@ class AnkerMeterSource:
         self._retry_at = 0.0                 # monotonic time before which a meter that stopped answering is not asked again
         self._wait = 0.0
         self._last_error = ""
+        self.order: str | None = None        # the word order the meter's readings last told (a reading near 0 W cannot)
 
     async def read(self, force: bool = False) -> MeterReading:
         """One read. A meter that did not answer is not asked again for a while: a meter that is switched off would otherwise
@@ -48,7 +50,8 @@ class AnkerMeterSource:
             self._retry_at = time.monotonic() + self._wait
             return MeterReading(online=False, error=self._last_error)
         self._wait, self._retry_at = 0.0, 0.0
-        raw, info = decode_anker_meter(regs)
+        self.order = word_order(regs, default=self.order)
+        raw, info = decode_anker_meter(regs, self.order)
         info["age_s"] = 0.0
         return combine(self.cfg, raw, info)
 
@@ -67,6 +70,7 @@ class X1MeterSource:
     def __init__(self, cfg: dict[str, Any], driver: Any) -> None:
         self.cfg = cfg
         self._driver = driver
+        self.order: str | None = None        # the word order the meter's readings last told
 
     async def read(self, force: bool = False) -> MeterReading:
         drv = self._driver(self.cfg["connection"]["battery"])
@@ -87,7 +91,7 @@ class X1MeterSource:
             age = time.monotonic() - float(getattr(drv, "meter_at", 0.0))
             if age > self.FRESH_S:
                 return MeterReading(online=False, error=f"the X1 has not been read for {round(age)} s")
-            return self._decode(regs_now, age)
+            return self._decode(regs_now, age, getattr(drv, "_order", None))
         regs: dict[int, int] = {}                          # the Test button: now, over the X1's connection
         try:
             for addr, n in X1_METER_BLOCKS:
@@ -95,13 +99,17 @@ class X1MeterSource:
                 regs.update(zip(range(addr, addr + n), vals))
         except (ModbusError, asyncio.TimeoutError, OSError) as err:
             return MeterReading(online=False, error="its X1 did not answer: " + describe_failure(err))
-        return self._decode(regs, 0.0)
+        return self._decode(regs, 0.0, getattr(drv, "_order", None))
 
-    def _decode(self, regs: dict[int, int], age: float) -> MeterReading:
+    def _decode(self, regs: dict[int, int], age: float, x1_order: str | None) -> MeterReading:
+        """The X1's copy of its meter, in the X1's own word order (learnt from its own registers: low word first on the X1s
+        seen), else the order the copy last told. Read by itself a reading near 0 W cannot tell, and read high word first
+        it is 65536 W or more, and its kWh counters thousands."""
         status = regs.get(10631)
         if status not in (None, 0):          # 1 offline, 3 fault: the X1 has no reading from its meter, only its last numbers
             return MeterReading(online=False, error="the X1 says its meter is " + {1: "offline", 3: "at fault"}.get(status, f"in state {status}"))
-        raw, info = decode_x1_meter(regs)
+        self.order = x1_order or word_order(regs, default=self.order)
+        raw, info = decode_x1_meter(regs, self.order)
         info["age_s"] = round(age, 1)
         return combine(self.cfg, raw, info)
 

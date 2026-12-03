@@ -242,13 +242,13 @@ class ReportsMixin:
                 "batteries out of EV chargers and heat pumps found automatically'.", "tab", "settings")
         add("grid", self.last_grid is not None, "Grid meter reading available", "" if self.last_grid is not None else
             "Needed for peak shaving, the export limit, solar-only charging and savings. Pick a grid sensor in Settings, add a smart "
-            "meter (Meters tab), or say which battery measures the whole house (Batteries > Edit > Limits).", "tab", "settings")
+            "meter on the grid connection (Meters tab), or say which battery measures the whole house (Batteries > Edit > Limits).", "tab", "settings")
         if self.last_grid is not None:
             age = self.grid_age_s
             fresh = age is None or age <= GRID_SLOW_AFTER_S
             add("grid_fresh", fresh, "Grid reading is live", "" if fresh else
                 f"The reading from {self.grid_source} is {age / 60:.0f} min old. Solar-only charging, peak shaving and the export "
-                "limit need a live reading: pick a faster grid sensor in Settings, or add a smart meter (Meters tab) and put it first in "
+                "limit need a live reading: pick a faster grid sensor in Settings, or add a smart meter on the grid connection (Meters tab) and put it first in "
                 "Settings > Grid meter.", "tab", "settings")
         for x in self._idle_settings():
             tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith("idle_schedule") else "settings"

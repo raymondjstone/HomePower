@@ -6,7 +6,7 @@ import os, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
-import asyncio, json, tempfile
+import asyncio, json, tempfile, time
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -103,6 +103,10 @@ async def main():
     m = v["meters"]["sub"]
     assert m["house_w"] == 2000 and m["grid_w"] is None and m["solar_w"] is None and m["online"], m
     assert coord.grid_source == "sensor.grid" and coord.last_grid == 3000, (coord.grid_source, coord.last_grid)
+    coord.apply_settings({"grid_import_entity": "sensor.grid", "grid_order": "meter,sensor"})     # meters first: one of the house only is passed over
+    await coord.async_refresh()
+    assert coord.grid_source == "sensor.grid" and coord.last_grid == 3000, (coord.grid_source, coord.last_grid)
+    coord.apply_settings({"grid_import_entity": "sensor.grid"})
     assert v["sockets"][OVEN]["w"] == 800 and v["sockets"][LIGHTS]["w"] == 150 and v["sockets"]["kettle"]["w"] == 1200, v["sockets"]
     by = {b["key"]: b for b in v["socket_flow"]["branches"]}
     assert set(by) == {"s:kettle", f"s:{OVEN}", f"s:{LIGHTS}"} and by[f"s:{OVEN}"]["group"] == "Sub-meter", by
@@ -118,6 +122,19 @@ async def main():
     assert "sensor." not in rep and "house_w" in rep, rep                   # the bug report names no sensor
     print("readings : house", m["house_w"], "W (grid still from", coord.grid_source + ")", "| circuits", v["sockets"][OVEN]["w"], v["sockets"][LIGHTS]["w"])
 
+    # a meter that reads the grid but disagrees with the grid sensor: the alert says it may be the house's or a circuit
+    hass.states.async_set("sensor.gm_power", "1000", {"unit_of_measurement": "W"})
+    await must("homepower/meter/save", meter={"meter_id": "gm", "name": "Garage meter", "kind": "entities",
+                                               "channels": [{"entity": "sensor.gm_power", "role": "grid"}]}, new=True)
+    await coord.async_refresh()
+    t0 = time.monotonic()
+    await coord._check_grid_sources(t0)
+    await coord._check_grid_sources(t0 + 601)
+    msg = coord._alert_msgs.get("griddisagree:inuse|meter.gm", "")
+    assert "Garage meter" in msg and "set that part to House use or A circuit" in msg, (msg, coord._alert_msgs)
+    await must("homepower/meter/delete", meter_id="gm")
+    await coord._check_grid_sources(t0 + 700)
+
     # energy: the house's and each circuit's added up each cycle
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": 30.0})
     for _ in range(3):
@@ -126,6 +143,19 @@ async def main():
     assert coord.meter.get("mhouse:sub_in") > 0 and coord.meter.get(f"sock:{OVEN}_in") > 0, coord.meter.totals
     today = dt_util.now().strftime("%Y-%m-%d")
     assert coord.socket_log.day(today, OVEN) and coord.view()["sockets"][OVEN]["today_cost"] is not None
+
+    # a restart: the circuits' energy and days come back with the meter (meters are set before the sockets, as at setup)
+    await mgr._save()
+    mgr2 = HomePowerManager(hass); await mgr2.async_load()
+    coord2 = HomePowerCoordinator(hass, entry, mgr2, *mgr2.build()); mgr2.coordinator = coord2
+    coord2.set_meters(mgr2.build_meters())
+    coord2.set_sockets(mgr2.build_sockets())
+    assert {s["socket_id"] for s in coord2.sockets} == {"kettle", OVEN, LIGHTS}, coord2.sockets
+    assert coord2.meter.get(f"sock:{OVEN}_in") == coord.meter.get(f"sock:{OVEN}_in") > 0, "its energy kept"
+    assert coord2.meter.get("mhouse:sub_in") == coord.meter.get("mhouse:sub_in") > 0, "the house's energy kept"
+    assert abs(sum(coord2.socket_log.day(today, OVEN)["kwh"]) - sum(coord.socket_log.day(today, OVEN)["kwh"])) < 1e-4, "its days kept (to 5 places, as saved)"
+    await coord2.async_close(); await mgr2.async_close()
+    print("restart  : the circuits' energy and days and the meter's house energy are kept")
 
     # sensors: the meter's house power and energy (no grid sensors); each circuit's energy, as a socket's
     added = []

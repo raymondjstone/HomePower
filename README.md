@@ -541,6 +541,10 @@ A **socket** is a sensor Home Assistant already has that measures power used *in
 sub-meter on a circuit, an appliance monitor. Add them by hand on the **Sockets** tab (HomePower lists the power and energy
 sensors not used for anything else, smart plugs first, but never adds one by itself). HomePower only reads them.
 
+A smart meter's part set to **A circuit** (see [Smart meters](#smart-meters)) is a socket too: it is listed on the Sockets tab
+with the others, marked as that meter's, located under the meter's name, and changed or removed by editing the meter
+(**Edit its meter**). Everything below applies to it, except that it is always powered from the house.
+
 - **The sensor** can be power (W or kW) or an energy counter (Wh or kWh: its power is worked out as the counter moves).
   Tick **Reverse** for one that reads negative while drawing power; the form shows what the sensor reads as you pick it.
   A sensor already used for the grid reading, a smart meter or a battery cannot be a socket too, and a socket's sensor

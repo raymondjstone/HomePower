@@ -486,6 +486,8 @@ class AlertsMixin:
         use_txt = f"HomePower is using {using or 'neither'}."
         fix = ('For a battery that only measures itself or another building, set Batteries > Edit > Limits > "Does this battery\'s '
                'meter measure the whole house?" to No; or put the right source first in Settings > Grid meter.')
+        meter_fix = (" For a smart meter that is not on the grid connection (it measures the house's own supply or a circuit), edit it "
+                     "on the Meters tab and set that part to House use or A circuit: it is then no grid reading.")
         if odd:
             k = odd[0]
             others = ", ".join(f"{found[o][0]} ({found[o][1]:+.0f} W)" for o in keys if o != k)
@@ -497,7 +499,8 @@ class AlertsMixin:
                                              f"{reverse_fix(k, self._grid_flipped())}. {use_txt}")
             else:
                 want[f"griddisagree:{k}"] = (f"{found[k][0]} ({found[k][1]:+.0f} W) has disagreed for 10 minutes with the other readings of "
-                                             f"your house's grid, which agree: {others}. It probably does not measure the whole house. {use_txt} {fix}")
+                                             f"your house's grid, which agree: {others}. It probably does not measure the whole house. {use_txt} {fix}"
+                                             + (meter_fix if k.startswith("meter.") else ""))
         else:
             for k1, k2 in sorted(apart):
                 (n1, w1), (n2, w2) = found[k1], found[k2]
@@ -509,7 +512,8 @@ class AlertsMixin:
                 else:
                     why = "at least one of them does not measure the whole house."
                 want[f"griddisagree:{k1}|{k2}"] = (f"{n1} ({w1:+.0f} W) and {n2} ({w2:+.0f} W) should both be your house's grid reading but "
-                                                   f"have disagreed for 10 minutes: {why} {use_txt}" + ("" if "mirror" in why else f" {fix}"))
+                                                   f"have disagreed for 10 minutes: {why} {use_txt}" + ("" if "mirror" in why else f" {fix}")
+                                                   + ("" if "mirror" in why or not (k1 + k2).count("meter.") else meter_fix))
         self.grid_mirror = mirror
         for key in sorted(set(want) | {k for k in self.alerts.keys() if k.startswith("griddisagree:")}):
             try:

@@ -21,7 +21,7 @@ export default (U) => {
       const state = r.pending ? `<span class="chip">${_t("meters.waiting_for_the_first_reading")}</span>`
         : r.online && r.error ? `<span class="chip warn" title="${esc(r.error)}">${_t("meters.missed_a_reading_showing_the_last")}</span>`      // held a minute
         : r.online ? `<span class="chip" style="color:var(--hp-ok)">${_t("meters.online")}</span>` : `<span class="chip bad">${_t("meters.no_reading", { p0: r.error ? ": " + esc(r.error) : "" })}</span>`;
-      const chips = (r.online && (r.missing || []).length) ? [`<span class="chip bad">${_t("meters.no_reading_check_that_part_s", { p0: esc(r.missing.join(" or ")) })}</span>`] : [];
+      const chips = (r.online && (r.missing || []).length) ? [`<span class="chip bad">${_t("meters.no_reading_check_that_part_s", { p0: esc(r.missing.map((x) => ({ grid: _t("meters.part_grid"), solar: _t("meters.part_solar"), house: _t("meters.house_use"), circuit: _t("meters.part_circuit") }[x] || x)).join(_t("meters.part_or"))) })}</span>`] : [];
       if (r.grid_w != null) chips.push(`<span class="chip">${_t("meters.grid", { p0: fmtW(Math.abs(r.grid_w)), p1: r.grid_w >= 0 ? _t("meters.import") : _t("meters.export") })}</span>`);
       if (r.solar_w != null) chips.push(`<span class="chip"><ha-icon icon="mdi:solar-power" style="--mdc-icon-size:14px"></ha-icon>${_t("meters.solar", { p0: fmtW(r.solar_w) })}</span>`);
       if (r.house_w != null) chips.push(`<span class="chip"><ha-icon icon="mdi:home-lightning-bolt" style="--mdc-icon-size:14px"></ha-icon>${_t("meters.house", { p0: fmtW(r.house_w) })}</span>`);

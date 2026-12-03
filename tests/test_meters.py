@@ -433,3 +433,70 @@ def test_each_circuit_is_a_socket_of_its_own():
 def test_a_house_figure_is_shown_with_the_meters_reading():
     m = _sub(**{"sensor.house": "house"})
     assert reading_view(m, combine(m, {"sensor.house": 1234.4}))["house_w"] == 1234
+
+
+# ---- the word order of an Anker meter's 32-bit pairs, near 0 W (the owner's X1 keeps its meter's copy low word first)
+def test_the_word_order_is_told_by_a_house_sized_power_else_the_last_one_told():
+    from core.meters import word_order
+
+    assert word_order({10644: 0, 10645: 3}) == "big"             # 3 W high word first; 196608 W the other way round
+    assert word_order({10644: 3, 10645: 0}) == "little"
+    assert word_order({10644: 0, 10645: 0}, default="little") == "little", "0 W cannot tell: the last order told"
+    assert word_order({10644: 0xFFFF, 0xFFFF: 0}, default=None) is None
+    assert word_order({10644: 0xFFFF, 10645: 0xFFFF}, default="little") == "little", "-1 W reads the same either way"
+
+
+def test_an_x1_meter_near_0_w_is_read_in_the_x1s_own_word_order():
+    from hp.meter_sources import X1MeterSource
+
+    m = meter_from_dict(x1m())
+    regs = {a: v for a, v in _meter_regs(ct1=-3, order="little").items() if a < 10665}
+    regs[10644], regs[10645] = from_i32(3, "little")              # the X1's total: +3 W, its phase -3 W (as the owner's reads)
+    regs[10656], regs[10657] = from_i32(63, "little")             # 0.63 kWh bought
+    regs[10631] = 0
+    src = X1MeterSource(m, lambda did: None)
+    r = src._decode(regs, 0.0, "little")
+    assert r.grid_w == 3.0 and r.info["ct1_import_kwh"] == 0.63 and r.info["ct1_phase_w"][0] == -3.0, r
+    assert src._decode(regs, 0.0, None).grid_w == 3.0, "the X1's order not known: the order the copy last told"
+    assert X1MeterSource(m, lambda did: None)._decode(regs, 0.0, None).grid_w == 3.0, "a few watts tell the order by themselves"
+    # 0 W and -1 W read the same either way round: only the kWh counter differs, and it cannot tell
+    quiet = {**regs, 10638: 0xFFFF, 10639: 0xFFFF, 10644: 0, 10645: 0}
+    fresh = X1MeterSource(m, lambda did: None)
+    assert fresh._decode(quiet, 0.0, None).info["ct1_import_kwh"] == 41287.68, "nothing told yet: high word first, as Anker documents"
+    assert fresh._decode(regs, 0.0, None).grid_w == 3.0 and fresh._decode(quiet, 0.0, None).info["ct1_import_kwh"] == 0.63, "told once, kept"
+
+
+def test_an_anker_meter_keeps_the_word_order_its_readings_last_told():
+    from hp.meter_sources import AnkerMeterSource
+
+    m = meter_from_dict({"meter_id": "am", "name": "AM", "kind": "anker_smart_meter_gen2", "connection": {"host": "h"}})
+
+    class Client:
+        regs: dict = {}
+
+        async def read_input(self, addr, n):
+            return [self.regs.get(a, 0) for a in range(addr, addr + n)]
+
+        async def close(self):
+            return None
+    c = Client()
+    src = AnkerMeterSource(m, client=c)
+    c.regs = _meter_regs(ct1=1500, ct2=0, order="little")
+    assert asyncio.run(src.read()).channels["ct1"] == 1500.0 and src.order == "little"
+    c.regs = _meter_regs(ct1=2, ct2=0, order="little")
+    assert asyncio.run(src.read()).channels["ct1"] == 2.0, "a reading near 0 W in the order last told"
+
+
+def test_a_circuit_that_reads_the_wrong_way_or_too_much_is_told_where_its_reverse_is():
+    import types
+    from hp.coord_sockets import CoordSocketsMixin
+    from core.meters import MeterReading
+
+    s = {"socket_id": "m__a", "meter": "m", "channel": "a", "invert": False}
+    host = types.SimpleNamespace(meter_readings={"m": MeterReading(online=True, channels={"a": -900.0})})
+    r = CoordSocketsMixin._read_circuit(host, s)
+    assert r["w"] is None and "tick Reverse on this part of the meter (Edit its meter)" in r["error"], r
+    host.meter_readings["m"] = MeterReading(online=True, channels={"a": 90_000.0})
+    assert "more than a circuit can draw" in CoordSocketsMixin._read_circuit(host, s)["error"]
+    host.meter_readings["m"] = MeterReading(online=True, channels={"a": 900.0})
+    assert CoordSocketsMixin._read_circuit(host, s) == {"w": 900.0, "online": True, "stale": False, "age_s": 0, "error": None}
