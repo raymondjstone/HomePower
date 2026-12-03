@@ -11,7 +11,7 @@ export default (U) => {
     else if (rows.length || ps.wide) {
       const wide = !!ps.wide, prev = ps.prev && !!ps.prev.wide === wide ? ps.prev : null, at = prev ? new Date(prev.at).toLocaleTimeString([], this._tzOpt()) : "";
       const open = rows.filter((r) => r.state === "open");
-      const sum = open.length ? `<b class="ok">${open.length} open: ${open.map((r) => r.port + (r.service ? " (" + esc(r.service) + ")" : "")).join(", ")}</b>`
+      const sum = open.length ? `<b class="ok">${_t("diag.open_2", { length: open.length, p0: open.map((r) => r.port + (r.service ? " (" + esc(r.service) + ")" : "")).join(", ") })}</b>`
         : (wide ? `<b>${_t("diag.no_open_port_found")}</b>` : `<b>${_t("diag.nothing_is_listening_on_these_ports")}</b>`);
       let diff = "";
       if (prev) {
@@ -91,10 +91,10 @@ export default (U) => {
     const rows = Object.entries(dg.devices).map(([id, x]) => `<div class="card" style="margin-bottom:12px"><h2>${esc(x.name)} <span class="chip ${x.online ? "" : x.link === "stale" ? "warn" : "bad"}">${x.online ? _t("diag.online") : x.link === "stale" ? _t("diag.read_failed_not_offline_yet") : _t("diag.offline")}</span> <span class="chip">${esc(x.driver || "")}</span> ${x.control_enabled ? "" : `<span class="chip warn">${_t("diag.monitor_only")}</span>`}</h2>
       <table class="tbl"><tr><th>${_t("diag.connection")}</th><td>${esc(Object.entries(x.connection || {}).filter(([k]) => k !== "map").map(([k, v]) => `${k}=${v}`).join("  "))}</td></tr>
       <tr><th>${_t("diag.last_good_read")}</th><td>${x.last_read_ok ? new Date(x.last_read_ok).toLocaleString([], this._tzOpt()) : _t("diag.never")}</td></tr>
-      <tr><th>${_t("diag.battery_reports")}</th><td>${esc(x.actual_mode || "?")}${x.word_order ? ` · ${_t("diag.32_bit_word_order", { p0: esc(x.word_order) })}` : ""}${(this.live.devices || {})[id] && this.live.devices[id].firmware ? ` · software ${esc(this.live.devices[id].firmware)}` : ""}</td></tr>
+      <tr><th>${_t("diag.battery_reports")}</th><td>${esc(x.actual_mode || "?")}${x.word_order ? ` · ${_t("diag.32_bit_word_order", { p0: esc(x.word_order) })}` : ""}${(this.live.devices || {})[id] && this.live.devices[id].firmware ? ` · ${_t("diag.software", { p0: esc(this.live.devices[id].firmware) })}` : ""}</td></tr>
       <tr><th>${_t("diag.homepower_wants")}</th><td>${x.desired ? esc(x.desired.mode) + (x.desired.power_w ? " " + fmtW(x.desired.power_w) : "") : _t("diag.nothing_battery_runs_itself")} ${x.reason ? "· " + esc(x.reason) : ""}</td></tr>
-      <tr><th>${_t("diag.last_command")}</th><td>${x.last_command ? `${esc(x.last_command.mode)} ${x.last_command.power_w ? fmtW(x.last_command.power_w) : ""} at ${new Date(x.last_command.at).toLocaleTimeString([], this._tzOpt())} - ${esc(x.last_command.result)}${x.last_command.why ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("diag.because", { p0: esc(x.last_command.why), p1: x.last_command.soc != null ? ` · ${_t("diag.charge", { p0: Math.round(x.last_command.soc) })}` : "", p2: x.last_command.target_soc != null ? ` → ${x.last_command.target_soc}%` : "", p3: x.last_command.price != null ? ` · price ${(+x.last_command.price).toFixed(3)}` : "", p4: x.last_command.grid_w != null ? ` · ${_t("diag.grid_w", { p0: Math.round(x.last_command.grid_w) })}` : "" })}</div>` : ""}` : _t("diag.none_yet")}</td></tr>
-      <tr><th>${_t("diag.problems")}</th><td>${x.last_error ? `<span class="bad">${esc(x.last_error)}</span>` : _t("diag.none")}${x.unconfirmed ? ` · ${x.unconfirmed} unconfirmed` : ""}${x.release_pending ? _t("diag.holding_control") : ""}</td></tr></table>
+      <tr><th>${_t("diag.last_command")}</th><td>${x.last_command ? `${_t("diag.command_at", { mode: esc(x.last_command.mode), power: x.last_command.power_w ? fmtW(x.last_command.power_w) : "", time: new Date(x.last_command.at).toLocaleTimeString([], this._tzOpt()), result: esc(x.last_command.result) })}${x.last_command.why ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("diag.because", { p0: esc(x.last_command.why), p1: x.last_command.soc != null ? ` · ${_t("diag.charge", { p0: Math.round(x.last_command.soc) })}` : "", p2: x.last_command.target_soc != null ? ` → ${x.last_command.target_soc}%` : "", p3: x.last_command.price != null ? ` · ${_t("diag.price_now", { p0: (+x.last_command.price).toFixed(3) })}` : "", p4: x.last_command.grid_w != null ? ` · ${_t("diag.grid_w", { p0: Math.round(x.last_command.grid_w) })}` : "" })}</div>` : ""}` : _t("diag.none_yet")}</td></tr>
+      <tr><th>${_t("diag.problems")}</th><td>${x.last_error ? `<span class="bad">${esc(x.last_error)}</span>` : _t("diag.none")}${x.unconfirmed ? ` · ${_t("diag.unconfirmed", { unconfirmed: x.unconfirmed })}` : ""}${x.release_pending ? _t("diag.holding_control") : ""}</td></tr></table>
       <div style="margin-top:10px"><button class="btn sm" data-act="test-control" data-id="${esc(id)}"><ha-icon icon="mdi:flask-outline" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.test_control")}</button>
         ${x.driver === "anker_modbus" ? `<button class="btn sm" data-act="scan-save" data-id="${esc(id)}" title="${_t("diag.read_every_register_read_only_and")}">${_t("diag.registers_save_baseline")}</button> <button class="btn sm" data-act="scan-compare" data-id="${esc(id)}" title="${_t("diag.read_the_registers_again_and_list")}">${_t("diag.registers_compare")}</button> <button class="btn sm" data-act="scan-show" data-id="${esc(id)}" title="${_t("diag.read_every_register_read_only_and_2")}">${_t("diag.registers_show_all")}</button> <button class="btn sm" data-act="scan-watch" data-id="${esc(id)}" title="${_t("diag.watch_chosen_registers_live_read_only")}">${_t("diag.registers_watch")}</button> <a class="sub" style="font-size:12px" href="https://salesforce-knowledge-download.s3.us-west-2.amazonaws.com/000029136/en_US/000029136.pdf" target="_blank" rel="noopener">${_t("diag.anker_s_x1_register_list_pdf")}</a>` : ""}</div>
       <div class="steps" id="scan-${esc(id)}" style="margin-top:8px">${this._scans && this._scans[id] ? this._scans[id].html || "" : ""}</div>
@@ -102,8 +102,8 @@ export default (U) => {
     const ev = (dg.events || []).slice().reverse().slice(0, 40).map(([t, id, m]) => `<div><span class="t">${esc(new Date(t).toLocaleTimeString([], this._tzOpt()))}</span> <b>${esc(id)}</b> ${esc(m)}</div>`).join("");
     const dec = (dg.decisions || []).map((e) => {
       const i = e.inputs || {};
-      const bits = [i.charge_pct != null ? _t("diag.charge", { p0: Math.round(i.charge_pct) }) : "", i.grid_w != null ? `grid ${fmtW(i.grid_w)}` : "", i.price_now != null ? `price ${i.price_now}` : "",
-        i.cheap_rate ? _t("diag.cheap_rate") : "", i.backup_mode ? _t("diag.backup_mode") : "", i.away ? "away" : "", i.paused ? "paused" : "", i.forecast_kwh != null ? _t("diag.solar_forecast_kwh", { forecast_kwh: i.forecast_kwh }) : "",
+      const bits = [i.charge_pct != null ? _t("diag.charge", { p0: Math.round(i.charge_pct) }) : "", i.grid_w != null ? _t("diag.grid_power", { p0: fmtW(i.grid_w) }) : "", i.price_now != null ? _t("diag.price_now", { p0: i.price_now }) : "",
+        i.cheap_rate ? _t("diag.cheap_rate") : "", i.backup_mode ? _t("diag.backup_mode") : "", i.away ? _t("diag.away") : "", i.paused ? _t("diag.paused") : "", i.forecast_kwh != null ? _t("diag.solar_forecast_kwh", { forecast_kwh: i.forecast_kwh }) : "",
         i.reserve_floor_pct ? _t("diag.reserve_floor", { reserve_floor_pct: i.reserve_floor_pct }) : "", i.solar_ceiling_pct != null ? _t("diag.room_for_solar_limit", { solar_ceiling_pct: i.solar_ceiling_pct }) : ""].filter(Boolean);
       return `<details><summary><span class="t">${esc(new Date(e.t).toLocaleTimeString([], this._tzOpt()))}</span> <b>${esc(e.name)}</b> → ${esc(e.mode)}${e.power_w ? " " + fmtW(e.power_w) : ""}: ${esc(e.reason)}</summary><div class="sub" style="margin:4px 0 8px 12px">${esc(bits.join(" · ") || _t("diag.no_readings"))}${(i.notes || []).length ? "<br>" + esc(i.notes.join("; ")) : ""}</div></details>`;
     }).join("");
@@ -118,15 +118,15 @@ export default (U) => {
   async _scanRegisters(id, compare) {
     const set = (html) => { (this._scans ||= {})[id] = { ...(this._scans[id] || {}), html }; const el = this.shadowRoot.getElementById("scan-" + id); if (el) el.innerHTML = html; };
     const base = (this._scans || {})[id] && this._scans[id].base;
-    if (compare && !base) return set(`<div class="bad">Save a baseline first.</div>`);
-    set(`<div class="sub">Reading registers (read-only)… this can take some time.</div>`);
+    if (compare && !base) return set(`<div class="bad">${_t("diag.save_a_baseline_first")}</div>`);
+    set(`<div class="sub">${_t("diag.reading_registers_read_only_this_can")}</div>`);
     let now;
     try { now = await this._hass.callWS({ type: "homepower/device/scan", device_id: id }); }
     catch (e) { return set(`<div class="bad">${esc(e.message || e)}</div>`); }
     if (!compare) {
       this._scans[id].base = now;
       const n = Object.keys(now.holding).length + Object.keys(now.input).length;
-      return set(`<div class="ok">Baseline saved (${n} registers). Change one setting in the vendor app, wait a few seconds, then press Compare. Live readings (power, charge level) change on their own: ignore those.</div>`);
+      return set(`<div class="ok">${_t("diag.baseline_saved_registers_change_one_setting", { n })}</div>`);
     }
     // Names come from Anker's own register document where the device has one (X1): live readings are set aside, since
     // power and energy move by themselves; what is left is what you changed. Reading the holding and input copies of a
@@ -181,7 +181,7 @@ export default (U) => {
     const body = (only, q) => rows.filter((x) => (!only || x.nm) && (!q || `${x.a} ${x.nm} ${x.t} ${x.lb}`.toLowerCase().includes(q))).map((x) =>
       `<tr><td>${x.a}</td><td>${x.lb ? `<b>✎ ${esc(x.lb)}</b> ` : ""}${esc(x.nm) || `<span style="color:var(--secondary-text-color)">${_t("diag.not_in_anker_s_list_2")}</span>`}${x.acc ? ` <span class="chip">${x.acc}</span>` : ""}</td><td>${cell(x.h)}</td><td>${cell(x.i)}</td><td>${esc(x.t)}</td><td>${esc(x.d)}</td></tr>`).join("");
     put(`<div style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin-bottom:6px">
-        <b>${rows.length} registers</b> <a class="btn sm" download="registers-${esc(dev.replace(/[^\w-]+/g, "_"))}.csv" href="${url}">${_t("diag.download_csv")}</a>
+        <b>${_t("diag.registers", { length: rows.length })}</b> <a class="btn sm" download="registers-${esc(dev.replace(/[^\w-]+/g, "_"))}.csv" href="${url}">${_t("diag.download_csv")}</a>
         <input type="text" id="reg-q-${esc(id)}" placeholder="${_t("diag.filter_by_number_or_name")}" style="min-width:200px" autocomplete="off">
         <label style="display:flex;gap:4px;align-items:center"><input type="checkbox" id="reg-named-${esc(id)}"> ${_t("diag.only_registers_in_anker_s_list")}</label></div>
       <div style="max-height:420px;overflow:auto"><table class="tbl" id="reg-t-${esc(id)}"><thead><tr><th>${_t("diag.register")}</th><th>${_t("diag.name")}</th><th>${_t("diag.holding")}</th><th>${_t("diag.input")}</th><th>${_t("diag.text")}</th><th>${_t("diag.32_bit_value")}</th></tr></thead><tbody>${body(false, "")}</tbody></table></div>

@@ -107,8 +107,8 @@ export default (U) => {
     const tile = (l, v, sub, c, icon, ic, hk) => `<div class="card tile"${hk ? this._histAttr(hk) : ""}><ha-icon icon="${icon}" style="color:${ic || c || U.INK.auto}"></ha-icon><div class="lbl">${l}</div><div class="val" ${c ? `style="color:${c}"` : ""}>${v}</div><div class="sub">${sub}</div></div>`;
     const level = cap ? Math.round((stored / cap) * 100) : 0;
     const tiles = `<div class="grid g-tiles g-over">
-      ${tile(_t("overview.battery_flow"), fmtW(Math.abs(net)), netTxt + (s.total_charge_limit_w && net > 0 ? ` · cap ${fmtW(s.total_charge_limit_w)}` : "") + (s.total_discharge_limit_w && net < 0 ? ` · cap ${fmtW(s.total_discharge_limit_w)}` : ""), net > 20 ? U.INK.charge : net < -20 ? U.INK.discharge : "", "mdi:lightning-bolt", "", "flow")}
-      ${tile(_t("overview.stored_energy"), fmtKwh(stored), `${level}% of ${fmtKwh(cap)}`, "", this._levelIcon(level), level < 20 ? U.INK.err : level < 50 ? U.INK.warn : U.INK.ok, "stored")}
+      ${tile(_t("overview.battery_flow"), fmtW(Math.abs(net)), netTxt + (s.total_charge_limit_w && net > 0 ? ` · ${_t("overview.cap", { p0: fmtW(s.total_charge_limit_w) })}` : "") + (s.total_discharge_limit_w && net < 0 ? ` · ${_t("overview.cap", { p0: fmtW(s.total_discharge_limit_w) })}` : ""), net > 20 ? U.INK.charge : net < -20 ? U.INK.discharge : "", "mdi:lightning-bolt", "", "flow")}
+      ${tile(_t("overview.stored_energy"), fmtKwh(stored), _t("overview.of", { level, p0: fmtKwh(cap) }), "", this._levelIcon(level), level < 20 ? U.INK.err : level < 50 ? U.INK.warn : U.INK.ok, "stored")}
       ${tile(_t("overview.grid"), grid == null ? "–" : fmtW(Math.abs(grid)), grid == null ? _t("overview.no_grid_reading_settings_grid_meter") : Math.abs(grid) < 20 ? _t("overview.balanced") : grid > 0 ? _t("overview.importing") : _t("overview.exporting"), grid == null ? "" : grid > 20 ? U.INK.err : grid < -20 ? U.INK.charge : "", "mdi:transmission-tower", "", "grid")}
       ${tile(_t("overview.batteries_online"), `${online} / ${ds.length}`, _t("overview.reading_directly_from_the_batteries"), "", "mdi:server", online < ds.length ? U.INK.warn : U.INK.ok)}
       ${this.live.savings ? tile(_t("overview.saved_today"), `${esc(this.live.currency || "£")}${(+this.live.savings.today || 0).toFixed(2)}`, _t("overview.this_month_estimate", { p0: esc(this.live.currency || "£"), p1: (+this.live.savings.month || 0).toFixed(2) }), this.live.savings.today >= 0 ? U.INK.charge : U.INK.err, "mdi:piggy-bank-outline", "", "savings") : ""}
@@ -132,7 +132,7 @@ export default (U) => {
     if (!sf) return "";
     const k = (v) => `${(+v).toFixed(1)} kWh`;
     const sub = [sf.so_far_kwh != null ? _t("overview.so_far", { p0: k(sf.so_far_kwh) }) : null, sf.remaining_kwh != null ? _t("overview.still_to_come", { p0: k(sf.remaining_kwh) }) : null,
-      sf.tomorrow_kwh != null ? `tomorrow ${k(sf.tomorrow_kwh)}` : null].filter(Boolean).join(" · ");
+      sf.tomorrow_kwh != null ? _t("overview.tomorrow", { p0: k(sf.tomorrow_kwh) }) : null].filter(Boolean).join(" · ");
     const src = { forecast_solar: _t("overview.forecast_solar"), solcast_solar: _t("overview.solcast") }[sf.source] || _t("overview.your_solar_forecast");
     const pct = sf.use_pct != null && sf.use_pct !== 100 ? ` ${_t("overview.of_its_figures_as_set_in", { p0: +sf.use_pct })}` : "";
     return tile(_t("overview.solar_forecast_today"), sf.today_kwh != null ? k(sf.today_kwh) : "–", esc(sub || src), "", "mdi:solar-power", U.INK.warn)
@@ -149,7 +149,7 @@ export default (U) => {
   _ring(soc, size = 96) {
     const r = 40, c = 2 * Math.PI * r, v = soc == null ? 0 : Math.max(0, Math.min(100, soc));
     const col = soc == null ? "var(--divider-color)" : soc < 20 ? U.INK.err : soc < 50 ? U.INK.warn : U.INK.ok;
-    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="${_t("overview.state_of_charge", { p0: soc == null ? _t("overview.unknown") : `${Math.round(soc)} percent` })}">
+    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="${_t("overview.state_of_charge", { p0: soc == null ? _t("overview.unknown") : _t("overview.percent", { p0: Math.round(soc) }) })}">
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--divider-color)" stroke-width="10"/>
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(v / 100) * c} ${c}" transform="rotate(-90 50 50)"/>
       <text x="50" y="${soc == null ? 56 : 54}" text-anchor="middle" font-size="${soc == null ? 20 : 24}" font-weight="700">${soc == null ? "–" : Math.round(soc) + "%"}</text></svg>`;

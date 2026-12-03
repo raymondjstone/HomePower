@@ -1,6 +1,7 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class). */
 export default (U) => {
   const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en } = U;
+  const FC = "#4c8bf5", ACT = "#e26c08";       // solar forecast (blue, dashed with dots) and measured (orange bars): a pair that reads on light and dark
   return {
   // ---- insights tab: savings, energy, long-term history -----------------------------
   async _loadHistory() {
@@ -137,7 +138,7 @@ export default (U) => {
       const r = ((this.live.devices || {})[d.device_id] || {}).report;
       if (!r) return "";
       const cls = r.verdict === "unreliable" ? "bad" : r.sent >= 3 && r.worked / r.sent >= 0.8 ? "ok" : "";
-      return `<tr><td>${esc(d.name)}</td><td>${r.worked} of ${r.sent}</td><td>${r.avg_reaction_s == null ? "–" : r.avg_reaction_s + " s"}</td><td>${r.charge_rate_w ? fmtW(r.charge_rate_w) : "–"}</td><td>${r.follows_plan_pct == null ? "–" : r.follows_plan_pct + "%"}</td><td class="${cls}">${esc(r.advice)}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td>${_t("insights.of", { worked: r.worked, sent: r.sent })}</td><td>${r.avg_reaction_s == null ? "–" : r.avg_reaction_s + " s"}</td><td>${r.charge_rate_w ? fmtW(r.charge_rate_w) : "–"}</td><td>${r.follows_plan_pct == null ? "–" : r.follows_plan_pct + "%"}</td><td class="${cls}">${esc(r.advice)}</td></tr>`;
     }).join("");
     if (!rows) return "";
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:clipboard-pulse"></ha-icon>${_t("insights.ecoflow_control_report")}</h2>
@@ -166,7 +167,7 @@ export default (U) => {
 
   _capacityText(x) {
     const parts = [];
-    if (x.capacity_wh != null) parts.push(`${fmtKwh(x.capacity_wh / 1000)} of ${fmtKwh((x.set_wh || 0) / 1000)} (${Math.round(100 * x.capacity_wh / Math.max(1, x.set_wh || 0))}%)`);
+    if (x.capacity_wh != null) parts.push(_t("insights.of_2", { p0: fmtKwh(x.capacity_wh / 1000), p1: fmtKwh((x.set_wh || 0) / 1000), p2: Math.round(100 * x.capacity_wh / Math.max(1, x.set_wh || 0)) }));
     else parts.push(x.capacity_runs ? _t("insights.measuring_of_3_long_runs", { capacity_runs: x.capacity_runs }) : _t("insights.not_measured_yet"));
     if (x.soh != null) parts.push(_t("insights.health", { soh: x.soh }));
     return esc(parts.join(", "));
@@ -233,7 +234,7 @@ export default (U) => {
   _gridEventsCard() {
     const ev = this.live.grid_events || [];
     if (!ev.length) return "";
-    const dur = (e) => { const m = Math.max(0, Math.round(((e.end ? Date.parse(e.end) : Date.now()) - Date.parse(e.start)) / 60000)); return m < 60 ? `${m} min` : _t("insights.h_min", { p0: Math.floor(m / 60), p1: m % 60 }); };
+    const dur = (e) => { const m = Math.max(0, Math.round(((e.end ? Date.parse(e.end) : Date.now()) - Date.parse(e.start)) / 60000)); return m < 60 ? _t("insights.min", { m }) : _t("insights.h_min", { p0: Math.floor(m / 60), p1: m % 60 }); };
     const pc = (v) => (v == null ? "–" : `${Math.round(v)}%`);
     const rows = ev.map((e) => `<tr><td>${esc(new Date(e.start).toLocaleString([], this._tzOpt()))}</td><td>${esc(e.name)}</td><td>${e.end ? dur(e) : `<b>${_t("insights.still_down", { p0: dur(e) })}</b>`}</td><td>${pc(e.soc_start)} → ${e.end ? pc(e.soc_end) : "…"}</td></tr>`).join("");
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:transmission-tower-off"></ha-icon>${_t("insights.grid_outages")}</h2>
@@ -242,26 +243,39 @@ export default (U) => {
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.each_time_a_battery_reported_the")}</p></div>`;
   },
 
+  // A column chart drawn like _plot: a fixed height in pixels and HTML axis labels at the panel's own text size, the drawing
+  // stretched to the width it is given. (A viewBox shown at width:100% grew with the window: twice the size, labels and all,
+  // on a wide screen.) o: {n columns, lo, hi, ticks, fmtY, height, aria, xlabs: [{i, text}], body(cx, Y, gw) -> SVG}.
+  _colPlot(o) {
+    const W = 1000, H = 200, { n, lo, hi } = o, ticks = o.ticks || [], height = o.height || 180, gw = W / n;
+    const Y = (v) => H - ((v - lo) / Math.max(1e-9, hi - lo)) * H;
+    const cx = (i) => (i + 0.5) * gw;
+    const grid = ticks.map((v) => `<line x1="0" x2="${W}" y1="${Y(v).toFixed(1)}" y2="${Y(v).toFixed(1)}" stroke="var(--divider-color)" stroke-opacity="${v === 0 && lo < 0 ? 1 : 0.5}" ${v === 0 && lo < 0 ? "" : 'stroke-dasharray="3 4"'} vector-effect="non-scaling-stroke"/>`).join("");
+    const ylab = ticks.map((v) => `<span style="top:${((Y(v) / H) * 100).toFixed(2)}%">${o.fmtY(v)}</span>`).join("");
+    const xlab = o.xlabs.map(({ i, text }) => `<span style="left:${((cx(i) / W) * 100).toFixed(2)}%">${esc(text)}</span>`).join("");
+    return `<div class="plot"><div class="plot-y" style="height:${height}px">${ylab}</div>
+      <div class="plot-main"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${height}px" role="img" aria-label="${esc(o.aria)}">${grid}${o.body(cx, Y, gw)}</svg>
+      <div class="plot-x cols">${xlab}</div></div></div>`;
+  },
+
   _monthChart(m, cur) {
     const names = Object.keys((m || {}).totals || {}), months = (m || {}).months || [];
     if (months.length < 2 || !names.length) return "";
     const shown = names.filter((n) => !this._isHidden("month", n));
     const vals = shown.flatMap((n) => m.totals[n]), hi = Math.max(1, ...vals), lo = Math.min(0, ...vals);
-    const W = 640, H = 210, L = 52, B = 26, T = 8, pw = W - L - 8, ph = H - B - T, gw = pw / months.length, bw = Math.min(26, (gw - 8) / shown.length);
     const nt = this._niceTicks(lo, hi, 4);                       // the scale runs to the rounded ticks, so the top line and label stay inside the chart
-    const y = (v) => T + ph * (1 - (v - nt.lo) / Math.max(1e-9, nt.hi - nt.lo));
-    let g = (nt.ticks || []).map((tv) => `<line x1="${L}" x2="${W - 8}" y1="${y(tv).toFixed(1)}" y2="${y(tv).toFixed(1)}" stroke="currentColor" stroke-opacity=".15"/><text x="${L - 6}" y="${(y(tv) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="currentColor">${cur}${Number.isInteger(tv) ? tv : tv.toFixed(2)}</text>`).join("");
-    months.forEach((mo, i) => {
-      shown.forEach((n, k) => {
-        const j = names.indexOf(n), v = m.totals[n][i], x = L + i * gw + (gw - bw * shown.length) / 2 + k * bw;      // a tariff keeps its colour
-        g += `<rect x="${x.toFixed(1)}" y="${Math.min(y(v), y(0)).toFixed(1)}" width="${(bw - 2).toFixed(1)}" height="${Math.max(1, Math.abs(y(v) - y(0))).toFixed(1)}" fill="${SERIES[j % SERIES.length]}"><title>${esc(n)}, ${mo}: ${cur}${v.toFixed(2)}</title></rect>`;
-      });
-      g += `<text x="${(L + i * gw + gw / 2).toFixed(1)}" y="${H - 8}" text-anchor="middle" font-size="11" fill="currentColor">${mo.slice(2)}${i === months.length - 1 ? "*" : ""}</text>`;
-    });
+    const body = (cx, Y, gw) => {
+      const bw = Math.min(gw * 0.8 / Math.max(1, shown.length), gw * 0.16);       // a few months: slim bars, not slabs
+      return months.map((mo, i) => shown.map((n, k) => {
+        const j = names.indexOf(n), v = m.totals[n][i], x = cx(i) - (bw * shown.length) / 2 + k * bw;      // a tariff keeps its colour
+        return `<rect x="${x.toFixed(1)}" y="${Math.min(Y(v), Y(0)).toFixed(1)}" width="${(bw * 0.88).toFixed(1)}" height="${Math.max(1, Math.abs(Y(v) - Y(0))).toFixed(1)}" fill="${SERIES[j % SERIES.length]}"><title>${esc(n)}, ${mo}: ${cur}${v.toFixed(2)}</title></rect>`;
+      }).join("")).join("");
+    };
     const f = m.cheaper_than_current;
     return `<h3 style="margin:14px 0 4px;font-size:14px">${_t("insights.month_by_month")}</h3>
       ${f ? `<div class="banner warn">${_t("insights.has_been_cheaper_than_for_the", { p0: esc(f.tariff), p1: esc(f.current), months: f.months, cur, p2: f.saved.toFixed(2) })}</div>` : ""}
-      <svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;color:var(--primary-text-color)" role="img" aria-label="${_t("insights.cost_of_each_tariff_by_month")}">${g}</svg>
+      ${this._colPlot({ n: months.length, lo: nt.lo, hi: nt.hi, ticks: nt.ticks, height: 180, aria: _t("insights.cost_of_each_tariff_by_month"), body,
+        fmtY: (tv) => `${cur}${Number.isInteger(tv) ? tv : tv.toFixed(2)}`, xlabs: months.map((mo, i) => ({ i, text: mo.slice(2) + (i === months.length - 1 ? "*" : "") })) })}
       <div class="legend">${this._legend("month", names.map((n, j) => ({ key: n, name: n, color: SERIES[j % SERIES.length] })))}</div>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.the_month_is_still_in_progress")}</p>`;
   },
@@ -283,31 +297,27 @@ export default (U) => {
   // Colours: the two series' validated pair (blue forecast, orange measured, passes light and dark backgrounds), and the
   // forecast also differs by shape (dashed line + dots) so colour is never the only cue.
   _fcChart(rows, o) {
-    const FC = "#4c8bf5", ACT = "#e26c08";
     const showF = !this._isHidden("solar", "forecast"), showA = !this._isHidden("solar", "actual");
     if (!rows.some((r) => r.forecast != null || r.actual != null)) return `<div class="sub" style="color:var(--secondary-text-color)">${_t("insights.nothing_recorded_yet")}</div>`;
-    // drawn at about the width it is shown at, so the labels stay readable on a phone instead of shrinking with the chart
-    const W = Math.round(Math.max(340, Math.min(640, (this.offsetWidth || 680) - 72))), H = W < 480 ? 180 : 200;
-    const L = 40, B = 24, T = 8, pw = W - L - 8, ph = H - B - T, n = rows.length, gw = pw / n, bw = Math.max(2, Math.min(18, gw * 0.62));
-    const vals = rows.flatMap((r) => [showF ? r.forecast : null, showA ? r.actual : null]).filter((v) => v != null);
+    const n = rows.length, vals = rows.flatMap((r) => [showF ? r.forecast : null, showA ? r.actual : null]).filter((v) => v != null);
     const nt = this._niceTicks(0, Math.max(0.1, ...vals), 4);
-    const y = (v) => T + ph * (1 - (v - nt.lo) / Math.max(1e-9, nt.hi - nt.lo));
-    const cx = (i) => L + i * gw + gw / 2;
     const fmt = (v) => (v == null ? "–" : `${v < 10 ? v.toFixed(2) : v.toFixed(1)} kWh`);
-    let g = (nt.ticks || []).map((tv) => `<line x1="${L}" x2="${W - 8}" y1="${y(tv).toFixed(1)}" y2="${y(tv).toFixed(1)}" stroke="currentColor" stroke-opacity=".12"/><text x="${L - 6}" y="${(y(tv) + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="currentColor" fill-opacity=".7">${tv}</text>`).join("");
-    const every = Math.ceil(n / Math.max(4, Math.floor(pw / 60)));          // about one label per 60 units of width
-    rows.forEach((r, i) => {
-      if (showA && r.actual != null && r.actual > 0) g += `<rect x="${(cx(i) - bw / 2).toFixed(1)}" y="${y(r.actual).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, y(0) - y(r.actual)).toFixed(1)}" rx="2" fill="${ACT}"/>`;
-      if ((i % every === 0 && n - 1 - i >= every / 2) || i === n - 1) g += `<text x="${cx(i).toFixed(1)}" y="${H - 7}" text-anchor="middle" font-size="11" fill="currentColor" fill-opacity=".7">${esc(o.xlab(r, i))}</text>`;
-    });
-    let d = "", pen = false;                                     // the forecast line breaks where the forecast is not known
-    rows.forEach((r, i) => { if (!showF || r.forecast == null) { pen = false; return; } d += `${pen ? "L" : "M"}${cx(i).toFixed(1)},${y(r.forecast).toFixed(1)}`; pen = true; });
-    if (d) g += `<path d="${d}" fill="none" stroke="${FC}" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round"/>`;
-    rows.forEach((r, i) => { if (showF && r.forecast) g += `<circle cx="${cx(i).toFixed(1)}" cy="${y(r.forecast).toFixed(1)}" r="4" fill="${FC}" stroke="var(--card-background-color, #fff)" stroke-width="2"/>`; });
-    // hover: the whole column is the target (bigger than the marks), and says both values
-    rows.forEach((r, i) => { g += `<rect x="${(L + i * gw).toFixed(1)}" y="${T}" width="${gw.toFixed(1)}" height="${ph}" fill="transparent"><title>${_t("insights.forecast_measured", { p0: esc(o.title(r)), p1: fmt(r.forecast), p2: fmt(r.actual) })}</title></rect>`; });
-    return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;color:var(--primary-text-color)" role="img" aria-label="${esc(o.aria)}">${g}</svg>
-      <div class="legend">${this._legend("solar", [{ key: "actual", name: _t("insights.measured_solar"), color: ACT }, { key: "forecast", name: _t("insights.forecast"), mark: `<svg width="22" height="10" aria-hidden="true" style="vertical-align:middle"><line x1="0" x2="22" y1="5" y2="5" stroke="${FC}" stroke-width="2" stroke-dasharray="5 3"/><circle cx="11" cy="5" r="3.5" fill="${FC}"/></svg>` }])}<span style="color:var(--secondary-text-color)">kWh</span></div>`;
+    const every = Math.max(1, Math.ceil(n / 8));                 // at most about eight labels: they fit half the width on a laptop
+    const xlabs = rows.map((r, i) => ((i % every === 0 && n - 1 - i >= every / 2) || i === n - 1 ? { i, text: o.xlab(r, i) } : null)).filter(Boolean);
+    const body = (cx, Y, gw) => {
+      const bw = gw * 0.62;
+      let g = rows.map((r, i) => (showA && r.actual != null && r.actual > 0
+        ? `<rect class="fc-bar" x="${(cx(i) - bw / 2).toFixed(1)}" y="${Y(r.actual).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, Y(0) - Y(r.actual)).toFixed(1)}" fill="${ACT}"/>` : "")).join("");
+      let d = "", pen = false;                                   // the forecast line breaks where the forecast is not known
+      rows.forEach((r, i) => { if (!showF || r.forecast == null) { pen = false; return; } d += `${pen ? "L" : "M"}${cx(i).toFixed(1)},${Y(r.forecast).toFixed(1)}`; pen = true; });
+      if (d) g += `<path d="${d}" fill="none" stroke="${FC}" stroke-width="2" stroke-dasharray="6 4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`;
+      // dots: round caps on a dash of no length, so they stay round when the drawing is stretched to the width
+      const dots = rows.map((r, i) => (showF && r.forecast ? `M${cx(i).toFixed(1)},${Y(r.forecast).toFixed(1)}h0.01` : "")).join("");
+      if (dots) g += ["var(--card-background-color, #fff)", FC].map((c, k) => `<path class="fc-dots" d="${dots}" fill="none" stroke="${c}" stroke-width="${k ? 7 : 11}" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join("");
+      // hover: the whole column is the target (bigger than the marks), and says both values
+      return g + rows.map((r, i) => `<rect x="${(i * gw).toFixed(1)}" y="0" width="${gw.toFixed(1)}" height="200" fill="transparent"><title>${_t("insights.forecast_measured", { p0: esc(o.title(r)), p1: fmt(r.forecast), p2: fmt(r.actual) })}</title></rect>`).join("");
+    };
+    return this._colPlot({ n, lo: nt.lo, hi: nt.hi, ticks: nt.ticks, fmtY: (v) => String(v), height: 170, aria: o.aria, xlabs, body });
   },
 
   _solarForecastCard() {
@@ -327,10 +337,13 @@ export default (U) => {
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:weather-sunny"></ha-icon>${_t("insights.solar_forecast_against_what_came")}</h2>
       ${c.measured ? "" : `<div class="banner">${_t("insights.none_of_your_batteries_reports_solar")}</div>`}
       ${verdict}
-      <h3 style="margin:10px 0 4px;font-size:14px">${_t("insights.by_day")}</h3>
-      ${this._fcChart(c.days, { xlab: (r) => md(r.day), title: (r) => (r.day === today ? _t("insights.today_so_far", { day: r.day }) : r.day), aria: _t("insights.solar_forecast_and_measured_solar_for") })}
-      <h3 style="margin:14px 0 4px;font-size:14px">${_t("insights.by_hour", { p0: md(c.day) })} <span class="durs">${dayBtn(yday, _t("insights.yesterday"))} ${dayBtn(today, _t("insights.today"))}</span></h3>
-      ${this._fcChart(c.hours, { xlab: (r) => String(r.hour).padStart(2, "0"), title: (r) => `${c.day} ${String(r.hour).padStart(2, "0")}:00`, aria: _t("insights.solar_forecast_and_measured_solar_for_2") })}
+      <div class="fc2">
+        <div><h3>${_t("insights.by_day")}</h3>
+          ${this._fcChart(c.days, { xlab: (r) => md(r.day), title: (r) => (r.day === today ? _t("insights.today_so_far", { day: r.day }) : r.day), aria: _t("insights.solar_forecast_and_measured_solar_for") })}</div>
+        <div><h3>${_t("insights.by_hour", { p0: md(c.day) })} <span class="durs">${dayBtn(yday, _t("insights.yesterday"))} ${dayBtn(today, _t("insights.today"))}</span></h3>
+          ${this._fcChart(c.hours, { xlab: (r) => String(r.hour).padStart(2, "0"), title: (r) => `${c.day} ${String(r.hour).padStart(2, "0")}:00`, aria: _t("insights.solar_forecast_and_measured_solar_for_2") })}</div>
+      </div>
+      <div class="legend">${this._legend("solar", [{ key: "actual", name: _t("insights.measured_solar"), color: ACT }, { key: "forecast", name: _t("insights.forecast"), mark: `<svg width="22" height="10" aria-hidden="true" style="vertical-align:middle"><line x1="0" x2="22" y1="5" y2="5" stroke="${FC}" stroke-width="2" stroke-dasharray="5 3"/><circle cx="11" cy="5" r="3.5" fill="${FC}"/></svg>` }])}<span style="color:var(--secondary-text-color)">kWh</span></div>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.forecast_from_by_day_the_total", { p0: esc(src), p1: c.use_pct != null && c.use_pct !== 100 ? ` ${_t("insights.these_charts_show_the_forecast_as", { p0: +c.use_pct })}` : "", csv })}</p></div>`;
   },
 

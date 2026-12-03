@@ -75,7 +75,7 @@ export default (U) => {
           entity_ids: list, minimal_response: true, no_attributes: true, significant_changes_only: false });
       } else {
         data = await this._hass.callWS({ type: "recorder/statistics_during_period", start_time: start.toISOString(), end_time: end.toISOString(),
-          statistic_ids: list, period: hours <= 24 ? "5minute" : "hour", types: ["mean"], units: { power: "W", energy: _t("history.kwh") } });
+          statistic_ids: list, period: hours <= 24 ? "5minute" : "hour", types: ["mean"], units: { power: "W", energy: "kWh" } });
       }
     } catch (e) {
       if (token === this._histToken && this._histKey === key) this._histBody(`<div class="sub" style="color:var(--secondary-text-color)">${_t("history.history_is_not_available", { p0: esc(e.message || String(e)) })}</div>`);

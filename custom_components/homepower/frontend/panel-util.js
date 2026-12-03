@@ -51,7 +51,7 @@ nav button.on{color:var(--primary-color);border-color:var(--primary-color)}
 main{padding:16px 24px;margin:0 auto}
 .grid{display:grid;gap:16px}
 .g-tiles{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
-.g-cards{grid-template-columns:repeat(auto-fit,minmax(310px,1fr))}
+.g-cards{grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr))}
 .card{background:var(--card-background-color);border-radius:14px;padding:16px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.18));border:1px solid var(--divider-color)}
 .card h2{font-size:15px;margin:0 0 12px;font-weight:600;display:flex;align-items:center;gap:8px}
 .tile .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--secondary-text-color)}
@@ -82,6 +82,9 @@ main{padding:16px 24px;margin:0 auto}
 .plot-x{position:relative;height:18px;margin-top:4px}
 .plot-x span{position:absolute;transform:translateX(-50%);font-size:11px;color:var(--secondary-text-color);white-space:nowrap}
 .plot-x span:first-child{transform:none}.plot-x span:last-child{transform:translateX(-100%)}
+.plot-x.cols span{transform:translateX(-50%)}
+.fc2{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:4px 28px}
+.fc2 h3{display:flex;align-items:center;flex-wrap:wrap;gap:6px;min-height:30px;margin:10px 0 2px;font-size:14px}.fc2 h3 .durs{margin-left:auto}
 .durs{display:inline-flex;gap:4px;flex-wrap:wrap;margin-left:12px;vertical-align:middle}
 .hb{display:grid;grid-template-columns:auto auto 1fr;gap:22px;align-items:center}
 .hb b{font-size:20px;font-weight:600}.hb span{font-size:12px;color:var(--secondary-text-color)}

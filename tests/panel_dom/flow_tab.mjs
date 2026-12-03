@@ -45,6 +45,19 @@ must("dots move towards the house for import, other solar and a discharging batt
 must("and away from it for a charging battery", sp["bat:b:2"] < 0, JSON.stringify(sp));
 must("more power moves faster", sp["bat:a"] > sp.solar && sp.solar > sp.grid, JSON.stringify(sp));
 const lbl = (k) => [...sr.querySelectorAll(".flbl")].find((x) => x.dataset.k === k);
+// a battery's own panels: their own line from the Solar circle into that battery, moving with what they make (solar charging a
+// battery, its AC side at 0, once moved nothing on the chart at all)
+const pvPath = sr.querySelector('.fdots[data-k="pv:a"]');
+must("a battery with its own panels has a line from the Solar circle into it, its dots moving that way", pvPath && sp["pv:a"] > 0 && !sr.querySelector('.fdots[data-k="pv:b:2"]'), JSON.stringify(sp));
+{ // it starts at the bottom of the Solar circle and stays below the house (never through it)
+  const L = el._flowLayoutNow, nums = pvPath.getAttribute("d").match(/-?[\d.]+/g).map(Number), { SOLAR, HOUSE, R } = L.G;
+  must("the solar line runs from the Solar circle's bottom, clear of the house", Math.abs(nums[0] - SOLAR[0]) < 0.1 && Math.abs(nums[1] - SOLAR[1] - R) < 0.1
+    && Array.from({ length: 41 }, (_, k) => k / 40).every((t) => {         // every point of the curve outside the house's circle
+      const b = (i) => (1 - t) ** 3 * nums[i] + 3 * (1 - t) ** 2 * t * nums[i + 2] + 3 * (1 - t) * t * t * nums[i + 4] + t ** 3 * nums[i + 6];
+      return Math.hypot(b(0) - HOUSE[0], b(1) - HOUSE[1]) > R + 8;
+    }), pvPath.getAttribute("d"));
+  must("no label on it (its figure is in the battery's circle)", !lbl("pv:a"));
+}
 must("each line carries its live value", lbl("grid").textContent === "240 W" && lbl("bat:b:2").textContent === "450 W", lbl("grid").textContent);
 must("a battery's line into the house carries its own solar too (820 W from the battery + 1.35 kW from its panels)", lbl("bat:a").textContent === "2.17 kW", lbl("bat:a").textContent);
 must("the summary says where the power comes from", /Grid 240 W/.test(txt("fsum")) && /Batteries 2\.17 kW/.test(txt("fsum")) && /Solar 600 W/.test(txt("fsum")) && /charging batteries 450 W/.test(txt("fsum")), txt("fsum"));
@@ -59,6 +72,7 @@ el.live = { ...el.live, grid_w: -900, devices: { ...el.live.devices, a: { ...el.
 el._tick(true); await wait(10);
 must("an update changes the figures in place, without redrawing the lines", sr.querySelector(".flow > svg") === svgBefore);
 must("exporting reverses the grid line", el._flowSpeed.grid < 0 && /Exporting/.test(txt("fn-grid")), JSON.stringify(el._flowSpeed));
+must("no solar from its panels: its solar line stops, but stays drawn", el._flowSpeed["pv:a"] === 0 && !!sr.querySelector('.fdots[data-k="pv:a"]'), JSON.stringify(el._flowSpeed));
 must("an idle battery's line stops and loses its label", el._flowSpeed["bat:a"] === 0 && lbl("bat:a").textContent === "" && /idle/.test(txt("fn-bat-a")));
 // weak solar its inverter cannot start on: the panels read 100 W but nothing comes out on the AC side (the battery says 0)
 el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, power_w: 0, pv_w: 100, ac_w: 0 } } };

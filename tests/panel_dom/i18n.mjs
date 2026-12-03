@@ -21,6 +21,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const enMod = await import(pathToFileURL(path.join(I18N, "en.js")).href);
 const EN = enMod.default, LANGS = enMod.LANGS;
 must("en.js has the texts and the list of translations", Object.keys(EN).length > 1000 && Array.isArray(LANGS));
+{ // a key written twice: JavaScript keeps the last one without a word, so the first text (and whoever relied on it) is lost
+  const keys = [...fs.readFileSync(path.join(I18N, "en.js"), "utf8").matchAll(/^\s*"([^"]+)":/gm)].map((m) => m[1]);
+  const twice = keys.filter((k, i) => keys.indexOf(k) !== i);
+  must("no key is written twice in en.js", twice.length === 0, twice.join(", "));
+}
 const sources = fs.readdirSync(FRONT).filter((f) => f.endsWith(".js")).map((f) => fs.readFileSync(path.join(FRONT, f), "utf8")).join("\n");
 const used = new Set([...sources.matchAll(/_t\("([^"]+)"/g)].map((m) => m[1]));
 const dynamic = (k) => /^util\.(mode|day)_/.test(k);                   // filled in by panel-util's setTexts

@@ -44,6 +44,7 @@ function looksLikeText(s) {
   const v = s.trim();
   if (!v || /^(mdi:|#|\.(?!\.)|\/|https?:|data:|--|\[)/.test(v)) return false;   // ("...but never below": text, not a class)
   if (/^[a-z0-9_.\-:/]+$/.test(v)) return false;                                  // an id, key, path or class
+  if (/^\((prefers|min|max|orientation|hover|pointer)-?[a-z-]*\s*:[^()]*\)$/.test(v)) return false;   // a CSS media query
   if (!/[A-Z]/.test(v) && !/\s/.test(v)) return false;                            // one lowercase word: a key or value
   if (/^\s*([a-z-]+\s*:\s*[^;:]+;?\s*)+$/.test(v)) return false;                  // CSS: nothing but declarations
   const tokens = v.split(/\s+/);
@@ -100,6 +101,9 @@ function transform(file) {
     if (p.type === "Property" && p.value === node) {
       const kn = p.key.name ?? p.key.value;
       if (NOT_TEXT_PROPS.has(kn)) return true;
+      // units: {power: "W", energy: "kWh"}: units asked of Home Assistant's recorder, never text (a translated one breaks the call)
+      const obj = parents.get(p), holder = obj && parents.get(obj);
+      if (holder && holder.type === "Property" && holder.value === obj && (holder.key.name ?? holder.key.value) === "units") return true;
     }
     if (/Import|Export/.test(p.type) && p.source === node) return true;
     if (p.type === "BinaryExpression" && /^[!=]==?$/.test(p.operator)) return true;
@@ -114,7 +118,9 @@ function transform(file) {
       const c = p.callee;
       const name = c.type === "MemberExpression" ? (c.property.name ?? c.property.value) : c.name;
       if (p.type === "NewExpression" && (NOT_TEXT_NEW.has(name) || (c.type === "MemberExpression" && NOT_TEXT_NEW.has(c.object.name)))) return true;
-      if (NOT_TEXT_CALLS.has(name)) return true;
+      // (a collection's methods only when called on something: the panel's own set(html) helper is given text)
+      if (NOT_TEXT_CALLS.has(name) && !(c.type === "Identifier" && /^(get|has|set|delete|add|remove|toggle|contains|matches|test)$/.test(name))
+          && !(name === "esc" && node.type === "TemplateLiteral")) return true;      // (esc(`silent for ${n} s`): text, escaped)
     }
     // an array that is a list of keys or [key, label] pairs: the key (first) is not text
     if (p.type === "ArrayExpression" && p.elements[0] === node && p.elements.length === 2 && /^[a-z0-9_:.-]+$/.test(node.value ?? "")) return true;
@@ -220,7 +226,9 @@ function transform(file) {
         break;
       }
       const plain = body.replace(/\u0001\d+\u0001/g, " ").replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/g, " ");
-      if (looksLikeTextRun(plain)) {
+      // ("${n} days", "up to ${n}%": a figure next to a word is text, though the word alone would pass for a key)
+      const bare = body.replace(/<[^>]*>/g, " ");
+      if (looksLikeTextRun(plain) || /\u0001\d+\u0001 [a-z]{3,}\b(?!['"=:(-])/.test(bare) || /(^|[\s(·])[a-z]{2,}( [a-z]{2,})*:? \u0001\d+\u0001/.test(bare)) {
         changed = true;
         return m[1] + pre + "${" + message(body, exprCode) + "}" + post + m[3];
       }

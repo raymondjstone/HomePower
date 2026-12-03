@@ -177,7 +177,9 @@ p.live.alerts = [];
 {
   const svg = p._monthChart({ months: ["2026-08", "2026-09", "2026-10"], totals: { A: [47, 40, 12], B: [30, 44, 9] }, cheaper_than_current: null }, "£");
   const ys = [...svg.matchAll(/<line [^>]*y1="([-\d.]+)"/g)].map((m) => +m[1]);
-  must("month chart grid lines all sit inside the plot", ys.length >= 3 && ys.every((v) => v >= 8 - 0.01 && v <= 210 - 26 + 0.01) && svg.includes("£60"));
+  must("month chart grid lines all sit inside the plot", ys.length >= 3 && ys.every((v) => v >= -0.01 && v <= 200.01) && svg.includes("£60"));
+  // drawn like the other charts: a fixed height with the labels as text at the panel's size, not a picture that grows with the window
+  must("month chart has a fixed height and its labels outside the picture", /preserveAspectRatio="none" style="height:\d+px"/.test(svg) && !/<text/.test(svg) && svg.includes(">26-08<") && svg.includes(">26-10*<"));
 }
 
 // ---- override: a cleared box is "not set" (full power / to full), not 0

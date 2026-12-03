@@ -26,12 +26,12 @@ export default (U) => {
       if (s.power_w) bits.push(fmtW(s.power_w));
       if (s.mode === "charge" && s.source === "solar") bits.push(_t("schedules.solar_only"));
       if (s.mode === "charge" && s.source === "both") bits.push(_t("schedules.grid_solar"));
-      if (s.mode === "charge" && s.target_soc != null) bits.push(`up to ${s.target_soc}%`);
+      if (s.mode === "charge" && s.target_soc != null) bits.push(_t("schedules.up_to", { target_soc: s.target_soc }));
       if (s.mode === "discharge" && s.reserve_soc != null) bits.push(_t("schedules.keep", { reserve_soc: s.reserve_soc }));
       if (s.condition_entity) bits.push(_t("schedules.while_is_on", { condition_entity: s.condition_entity }));
-      if (s.on_date) bits.push(`only ${s.on_date}`);
+      if (s.on_date) bits.push(_t("schedules.only", { on_date: s.on_date }));
       if (s.season_start) bits.push(`${s.season_start} → ${s.season_end}`);
-      if (s.priority) bits.push(`priority ${s.priority}`);
+      if (s.priority) bits.push(_t("schedules.priority", { priority: s.priority }));
       return `<div class="card sch ${s.enabled ? "" : "off"}">
         <label class="switch" title="${_t("schedules.enable_disable")}"><input type="checkbox" data-toggle="${esc(s.id)}" ${s.enabled ? "checked" : ""}><i></i></label>
         <div class="meta"><div class="when">${s.all_day ? _t("schedules.all_day") : `${s.start} – ${s.end}`} <span class="chip m" style="background:${m.color};color:${U.onFill(m.color)};vertical-align:middle;margin-left:6px"><ha-icon icon="${m.icon}" style="--mdc-icon-size:14px"></ha-icon>${m.label}</span></div>
