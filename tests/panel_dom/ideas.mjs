@@ -154,5 +154,9 @@ for (const stage of ["hold", "watch", "passed", "stopped"]) {
 el.live = { ...el.live, trials: { [dev.device_id]: { stage: "charge", mode: "discharge", power_w: 500, days: 1, progress: 0.1, ends: null, followed_pct: null, steps: [], reason: "" } } };
 el._render();
 check(el.shadowRoot.querySelector(".trial").textContent.includes("discharging at 500 W"), "the discharge step is named as one");
+el.data = { ...el.data, devices: el.data.devices.map((d, i) => (i === 0 ? { ...d, power_control: false } : d)) };
+el.live = { ...el.live, trials: { [dev.device_id]: { stage: "charge", mode: "charge", power_w: 500, days: 1, progress: 0.1, ends: null, followed_pct: null, steps: [], reason: "" } } };
+el._render();
+check(el.shadowRoot.querySelector(".trial").textContent.includes("at its own rate"), "a battery that picks its own rate is not said to charge at 500 W");
 
 process.exit(failures ? 1 : 0);

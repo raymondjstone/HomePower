@@ -295,7 +295,8 @@ timeline of what each battery will do.
 **Run an appliance at the cheapest time** (Plan tab): pick the switch that starts it (a dishwasher, washing machine or
 dryer on a smart plug, say), how long it runs and when it must be finished. HomePower finds the cheapest run of that length
 before then from the prices, switches it on at the start and, if ticked, off at the end. The runs are listed with their
-start, average price and state, and can be cancelled. With no prices known it starts at once. The appliance must start by
+start, average price and state, and can be cancelled. With no prices for those hours (a plain "price now" sensor) it goes
+in the cheap-rate hours where they are known, and otherwise starts at once. A run left on at the end simply finishes. The appliance must start by
 itself when its power comes on.
 
 ## Tariff and prices
@@ -646,7 +647,8 @@ A new battery is monitor-only. Two things help decide whether to let HomePower c
   would-be battery is kept between its lowest charge and full.
 - **Trial of control** (Batteries tab, on a monitor-only battery: *Trial: 1 day* or *Trial: 7 days*): HomePower switches
   control on and walks the battery through it, watching each step: an hour on Hold (it must stop discharging), then an
-  hour charging gently at 500 W or less (or discharging, if it is too full to charge), then normal control for the trial's
+  hour charging gently at 500 W or less (a battery that picks its own rate, such as an EcoFlow over the cloud, at that rate;
+  or discharging, if it is too full to charge), then normal control for the trial's
   days. If a step is not followed, or the battery follows the plan less than 60% of the time once it has had six hours,
   HomePower hands it back to its own control, switches control off again and tells you why. *End trial, keep control* and
   *End trial and hand back* stop it early. Nothing is judged while HomePower is paused or in a test run.

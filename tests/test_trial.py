@@ -127,3 +127,26 @@ def test_judged_against_what_was_sent():
     for m in range(1, 61):
         tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=95, power_w=-130.0), CAPS, sent_w=250)
     assert t.stage == "watch"                                                      # discharging at about what was sent
+
+
+def test_readings_the_step_cannot_be_judged_on():
+    t = tr.start("a", 7, T0, CAPS, 85)
+    t.stage = "charge"
+    for m in range(1, 31):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=70, power_w=480.0), CAPS)
+    for m in range(31, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=99, power_w=0.0), CAPS)   # full: stopped by itself
+    assert t.stage == "watch"
+    t = tr.start("a", 7, T0, CAPS, 95)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=11, power_w=0.0), CAPS)   # at its lowest: not judged
+    assert t.stage == "charge" and t.n == 0                                         # nothing to judge: it starts again
+    t = tr.start("a", 7, T0, CAPS, 50)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=50, power_w=0.0), CAPS, sent_w=0)   # held: too cold
+    assert t.stage == "charge" and t.n == 0
+    started = datetime.fromisoformat(t.stage_started)
+    tr.observe(t, started + timedelta(minutes=20), Actual(online=True, soc=None, power_w=480.0), CAPS)
+    assert t.n == 1                                                               # no charge level: judged on its power

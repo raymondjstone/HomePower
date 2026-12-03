@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.appliance import Run, cheapest_start, due, load, prune
+from core.appliance import Run, cheap_slots, cheapest_start, due, load, prune
 from core.rates import Slot
 
 T0 = datetime(2026, 12, 3, 20, 10, tzinfo=timezone.utc)
@@ -44,3 +44,11 @@ def test_runs_go_on_off_and_are_pruned():
     assert "r" in runs
     prune(runs, T0 + timedelta(hours=30))
     assert runs == {}
+
+
+def test_no_prices_but_cheap_hours():
+    cheap = lambda t: t.hour < 5 or t.hour >= 23                                    # 23:00-05:00 cheap
+    sl = cheap_slots(T0, T0 + timedelta(hours=10), cheap)
+    assert sl[0].start == T0 and sl[0].end == T0.replace(minute=30) and sl[-1].end == T0 + timedelta(hours=10)
+    start, price = cheapest_start(sl, T0, T0 + timedelta(hours=10), 60)
+    assert start == T0.replace(hour=23, minute=0) and price == 0.0

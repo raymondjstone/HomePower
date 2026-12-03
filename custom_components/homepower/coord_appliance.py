@@ -55,10 +55,17 @@ class ApplianceMixin:
         rates = self._rates()
         slots = rates.slots_between(now, deadline) if rates is not None else []
         start, price = ap.cheapest_start(slots, now, deadline, minutes)
+        note = ""
+        if price is None:
+            # no prices for the run (a plain "price now" sensor): the cheap-rate hours, where they are known, else now
+            if rates is not None and rates.windows:
+                start, _ = ap.cheapest_start(ap.cheap_slots(now, deadline, rates.in_cheap_window), now, deadline, minutes)
+                note = "no prices for those hours: in the cheap-rate hours"
+            else:
+                note = "no prices known: starts now"
         unit = self._unit(rates)
         run = ap.Run(uuid.uuid4().hex[:10], entity_id, minutes, deadline.isoformat(), start.isoformat(),
-                     None if price is None else round(to_main_units(price, unit), 4), switch_off,
-                     note="" if price is not None else "no prices known: starts now")
+                     None if price is None else round(to_main_units(price, unit), 4), switch_off, note=note)
         self.appliances[run.id] = run
         self._log("appliance", f"{entity_id}: {minutes} min run planned from {dt_util.as_local(start):%a %H:%M}")
         await self.manager.save_runtime()

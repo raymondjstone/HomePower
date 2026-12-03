@@ -100,6 +100,7 @@ export default {
  "batteries.trial_of_control": "Trial of control",
  "batteries.trial_passed": "passed: HomePower keeps controlling it",
  "batteries.trial_stage_charge": "step 2, an hour charging at {p0}",
+ "batteries.trial_stage_charge_own_rate": "step 2, an hour charging at its own rate",
  "batteries.trial_stage_discharge": "step 2, an hour discharging at {p0}",
  "batteries.trial_stage_hold": "step 1, an hour on Hold",
  "batteries.trial_stage_watch": "normal control, watched for {days} day(s)",

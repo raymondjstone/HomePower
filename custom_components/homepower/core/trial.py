@@ -18,6 +18,7 @@ from .models import Actual, Capabilities, Desired, Mode
 STEP_MIN = 60                 # each guided step lasts an hour
 SETTLE_MIN = 5                # readings in a step's first minutes are not judged (10 for batteries that pick their own rate)
 SLOW_SETTLE_MIN = 10
+FULL_PCT = 98                 # a battery this full has stopped charging by itself: its readings are not judged
 MIN_READINGS = 10             # fewer readings than this in a step: it is not judged, it starts again
 STEP_PASS = 0.7               # share of the judged readings that must follow the step
 TEST_W = 500                  # the guided charge/discharge power (capped at the battery's own limit)
@@ -99,6 +100,19 @@ def _follows(t: Trial, act: Actual, caps: Capabilities, sent_w: int | None = Non
     return p <= -asked * 0.5
 
 
+def _cannot(t: Trial, act: Actual, caps: Capabilities, sent_w: int | None) -> bool:
+    """A reading the step cannot be judged on: the battery filled up (or ran down to its lowest charge) during the step, or
+    it was held instead (too cold to charge: `sent_w` 0). Such readings are left out; a step with too few left starts again."""
+    if t.stage != "charge":
+        return False
+    if sent_w == 0:
+        return True
+    soc = act.soc
+    if soc is None:
+        return False
+    return soc >= FULL_PCT if t.mode == "charge" else soc <= caps.min_soc + 2
+
+
 def _next(t: Trial, now: datetime, name: str, ok: bool, detail: str) -> None:
     t.steps.append({"name": name, "ok": ok, "detail": detail})
     t.ok = t.n = t.offline = 0
@@ -124,7 +138,7 @@ def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, pla
         if since >= timedelta(minutes=settle):
             if act is None or not act.online:
                 t.offline += 1
-            else:
+            elif not _cannot(t, act, caps, sent_w):
                 t.n += 1
                 t.ok += _follows(t, act, caps, sent_w)
         if since < timedelta(minutes=STEP_MIN):

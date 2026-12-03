@@ -146,6 +146,7 @@ def test_phone_notification_buttons_pause_and_hand_back():
 
 def test_plan_is_recorded_for_the_chart():
     c = bare()
+    c.adapters = []
     from hp.core.reconcile import Decision
     st = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 1500))
     st.decision = Decision.OK                                     # it was told (sent, or already doing it)
@@ -160,6 +161,13 @@ def test_plan_is_recorded_for_the_chart():
     assert rows["12:00"] == [1500, 1400] and rows["12:30"] == [None, -200]
     mrows = {r[0][11:16]: r[1:] for r in c.plan_log.view("m", now.replace(minute=40))["rows"]}
     assert mrows["12:00"] == [None, 0]                            # not scored against a plan it never got
+    st.desired = Desired(Mode.HOLD)
+    c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="e", caps=types.SimpleNamespace(power_control=False)))]
+    c._record_plan(now.replace(hour=13), {"e": Actual(online=True, power_w=300)})     # Held through its reserve: its panels charge it
+    c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="e", caps=types.SimpleNamespace(power_control=True)))]
+    c._record_plan(now.replace(hour=13, minute=30), {"e": Actual(online=True, power_w=300)})   # an Anker's Hold stops that: not following
+    rows = {r[0][11:16]: r[1:] for r in c.plan_log.view("e", now.replace(hour=13, minute=40))["rows"]}
+    assert rows["13:00"] == [300, 300] and rows["13:30"] == [0, 300]
 
 
 def test_tariff_drift_alerts_only_when_the_history_disagrees_for_long_enough():

@@ -118,7 +118,9 @@ class TrialMixin:
                 pct = self.plan_log.view(did, now, max(1, min(24, hours))).get("match_pct") if hours >= 1 else None
             prev = t.stage
             st = self._snap.devices.get(did)
-            sent = st.desired.power_w if st is not None and st.desired is not None and st.desired.mode is not Mode.HOLD else None
+            # what really went out: its power, or 0 when the step's charge was turned into Hold (too cold); None when not known
+            sent = (None if st is None or st.desired is None else 0 if t.stage == "charge" and st.desired.mode is Mode.HOLD
+                    else st.desired.power_w)
             ev = tr.observe(t, now, actuals.get(did), a.config.caps, pct, sent)
             if ev is None:
                 # a step that started again (or an override lost over a restart) is told again, for its whole hour

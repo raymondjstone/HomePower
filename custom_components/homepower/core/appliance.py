@@ -6,7 +6,8 @@ run time is up. The coordinator does the switching; this only picks the time and
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
+from collections.abc import Callable
+from datetime import datetime, time, timedelta
 from typing import Any
 
 from .rates import Slot
@@ -54,6 +55,17 @@ def cheapest_start(slots: list[Slot], now: datetime, by: datetime, minutes: int)
     if best is None:
         return now, None
     return best[1], round(best[0], 4)
+
+
+def cheap_slots(now: datetime, by: datetime, cheap: Callable[[time], bool]) -> list[Slot]:
+    """Half-hours from now to `by` priced 0 in the cheap-rate hours and 1 outside them: with no prices, the cheapest run is
+    then the earliest one that lies in the cheap hours (or as much in them as it can)."""
+    out, t = [], now
+    while t < by:
+        end = min(by, t.replace(minute=(t.minute // 30) * 30, second=0, microsecond=0) + timedelta(minutes=30))
+        out.append(Slot(t, end, 0.0 if cheap(t.timetz().replace(tzinfo=None)) else 1.0))
+        t = end
+    return out
 
 
 def load(raw: Any) -> dict[str, Run]:

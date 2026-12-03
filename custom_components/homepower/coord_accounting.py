@@ -237,6 +237,8 @@ class AccountingMixin:
 
     def _record_plan(self, now: datetime, actuals: dict[str, Actual]) -> None:
         """Remember what each battery was told to do, and what it did, for the plan-versus-actual chart."""
+        # batteries Held by raising their backup reserve (no power setting: EcoFlow over the cloud) still charge from their panels
+        reserve_held = {a.config.device_id for a in self.adapters if not a.config.caps.power_control}
         for did, act in actuals.items():
             st = self._snap.devices.get(did)
             want = st.desired if st else None
@@ -245,6 +247,8 @@ class AccountingMixin:
             # not scored against a plan it never got
             if st is not None and want is not None and want.mode is not Mode.AUTO and st.decision is not None:
                 planned = {Mode.CHARGE: 1, Mode.DISCHARGE: -1}.get(want.mode, 0) * float(want.power_w or 0)
+                if want.mode is Mode.HOLD and act.online and (act.power_w or 0) > 0 and did in reserve_held:
+                    planned = act.power_w        # Held through its reserve, its own panels still charge it: that is what Hold means
             self.plan_log.add(now, did, planned, act.power_w if act.online else None)
 
     async def _watch_firmware(self, now: datetime, actuals: dict[str, Actual]) -> None:

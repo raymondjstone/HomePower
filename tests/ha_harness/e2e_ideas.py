@@ -378,6 +378,17 @@ async def appliances(h):
     assert calls == [("on", "switch.dishwasher")] and coord.appliances[v["id"]].state == "running"
     await coord._run_appliances(start + dtm.timedelta(minutes=61))
     assert calls[-1] == ("off", "switch.dishwasher") and coord.appliances[v["id"]].state == "done"
+    # only a price-now sensor, but the cheap hours are known: the run goes in them
+    hass.states.async_set("sensor.rate_now2", "0.28")
+    cs = (now + dtm.timedelta(hours=4)).replace(minute=0)
+    coord.apply_settings({**coord.config_entry.options, "price_peak": None, "price_offpeak": None, "rates_entity": "sensor.rate_now2",
+                          "offpeak_start": cs.strftime("%H:%M"), "offpeak_end": (cs + dtm.timedelta(hours=3)).strftime("%H:%M")})
+    v7 = await coord.plan_appliance("switch.dishwasher", 60, (now + dtm.timedelta(hours=9)).strftime("%H:%M"))
+    assert v7["price"] is None and "cheap-rate hours" in v7["note"], v7
+    assert dtm.datetime.fromisoformat(v7["start"]).astimezone(cs.tzinfo).strftime("%H:%M") == cs.strftime("%H:%M"), (v7["start"], cs)
+    await coord.cancel_appliance(v7["id"])
+    coord.apply_settings({**coord.config_entry.options, "price_peak": 30.0, "price_offpeak": 8.0, "rates_entity": "",
+                          "offpeak_start": (now + dtm.timedelta(hours=2)).strftime("%H:%M"), "offpeak_end": (now + dtm.timedelta(hours=5)).strftime("%H:%M")})
     # left on at the end: the run is over without touching the switch
     v6 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"), switch_off=False)
     s6 = dtm.datetime.fromisoformat(v6["start"])
