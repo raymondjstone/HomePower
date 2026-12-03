@@ -592,6 +592,8 @@ async def ws_diagnostics(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     c = _coord(hass)
     return c.scrub({"devices": c.diagnostics(), "events": [list(e) for e in list(c._snap.events)[-100:]],
                     "alerts": sorted(c.alerts.active()), "notes": c.last_result.notes,
+                    # each in words (which battery or meter, and what), as the list of silenced ones shows them
+                    "alert_labels": [c.alert_label(k) for k in sorted(c.alerts.active())],
                     "decisions": list(reversed(c.why))[:40]})
 
 

@@ -124,13 +124,13 @@ class InputsMixin:
                     return a.grid_w
             return None
 
-        def from_sensor(ent: str) -> float | None:
+        def from_sensor(ent: str, invert: bool) -> float | None:
             v = self._meter_w(ent)
             if v is None:
                 return None
             self.grid_source, self.grid_age_s = ent or s.grid_export_entity, self._entity_age(ent or s.grid_export_entity)
             self.grid_source_key = "sensor"
-            return -v if s.grid_invert else v
+            return -v if invert else v
 
         def from_meter() -> float | None:
             for m, _src in self.meters:
@@ -150,13 +150,14 @@ class InputsMixin:
                 return live[0]
             g = self._glow()
             ent = g.get("power", "") or g.get("usage", "")
-            v = from_sensor(ent) if ent and not (s.grid_entity or s.grid_export_entity) else None
+            # (never turned round: "positive when exporting" is said of the sensor you picked, and the Glow is used only without one)
+            v = from_sensor(ent, False) if ent and not (s.grid_entity or s.grid_export_entity) else None
             if v is not None:
                 self.grid_source_key = "glow"
             return v
 
         sources: dict[str, Callable[[], float | None]] = {
-            "sensor": lambda: from_sensor(s.grid_entity) if (s.grid_entity or s.grid_export_entity) else None,
+            "sensor": lambda: from_sensor(s.grid_entity, s.grid_invert) if (s.grid_entity or s.grid_export_entity) else None,
             "meter": from_meter, "battery": lambda: from_battery(True), "glow": glow, "cloud": lambda: from_battery(False),
         }
         for name in s.grid_order:

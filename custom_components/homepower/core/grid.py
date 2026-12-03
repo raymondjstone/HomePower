@@ -30,7 +30,17 @@ def split_power(total_w: float, items: Sequence[tuple[str, float, float]]) -> di
         active = [a for a in active if a[0] not in saturated]
         if spent < 1e-6:
             break
-    return {i: int(round(v)) for i, v in alloc.items()}
+    # Whole watts that never add up to more than was shared (rounding each share on its own can go a watt over a limit): each
+    # share's whole part, then the watts left over to the largest fractions.
+    out = {i: int(v + 1e-9) for i, v in alloc.items()}
+    spare = int(sum(alloc.values()) + 1e-6) - sum(out.values())
+    for i in sorted(out, key=lambda k: -(alloc[k] - out[k])):
+        if spare <= 0:
+            break
+        if alloc[i] - out[i] > 1e-9:
+            out[i] += 1
+            spare -= 1
+    return out
 
 
 def peak_shave(grid_w: float, limit_w: float, candidates: Sequence[tuple[str, float, float, float]]) -> dict[str, int]:

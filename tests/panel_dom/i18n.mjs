@@ -21,6 +21,11 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 const enMod = await import(pathToFileURL(path.join(I18N, "en.js")).href);
 const EN = enMod.default, LANGS = enMod.LANGS;
 must("en.js has the texts and the list of translations", Object.keys(EN).length > 1000 && Array.isArray(LANGS));
+{ // a key written twice: JavaScript keeps the last one without a word, so the first text (and whoever relied on it) is lost
+  const keys = [...fs.readFileSync(path.join(I18N, "en.js"), "utf8").matchAll(/^\s*"([^"]+)":/gm)].map((m) => m[1]);
+  const twice = keys.filter((k, i) => keys.indexOf(k) !== i);
+  must("no key is written twice in en.js", twice.length === 0, twice.join(", "));
+}
 const sources = fs.readdirSync(FRONT).filter((f) => f.endsWith(".js")).map((f) => fs.readFileSync(path.join(FRONT, f), "utf8")).join("\n");
 const used = new Set([...sources.matchAll(/_t\("([^"]+)"/g)].map((m) => m[1]));
 const dynamic = (k) => /^util\.(mode|day)_/.test(k);                   // filled in by panel-util's setTexts
@@ -33,6 +38,13 @@ const attrOnly = Object.entries(EN).filter(([, v]) => /[a-zA-Z-]+="/.test(v) && 
 must("no text is a bit of a tag (its attribute markup stays in the code, only the words are translated)", attrOnly.length === 0, attrOnly.join(", "));
 const withId = Object.entries(EN).filter(([, v]) => /\bid="/.test(v)).map(([k]) => k);
 must("no text holds an element the code looks up by id (a translation could break it)", withId.length === 0, withId.join(", "));
+// a key the code builds (a lifetime counter's "bat:<id>_in", a Flow branch's "b:<id>:more", a file name) is never text: a
+// translation of it would break the lookup
+const keyLike = Object.entries(EN).filter(([, v]) => /^[a-z_]+:\{[a-z_0-9]+\}/.test(v) || /^\{?[a-z_0-9]+\}?[:_][a-z_0-9{}:]*$/.test(v)).map(([k]) => k);
+must("no text is a key the code builds (a translation could break the lookup)", keyLike.length === 0, keyLike.join(", "));
+// whole inline tags may be in a text; the end of a tag begun in the code (`title="...">`) may not: a translation would break it
+const torn = Object.entries(EN).filter(([, v]) => /["']\s*\/?>|<[^>]*$/.test(v.replace(/<[a-zA-Z][^<>]*>|<\/[a-zA-Z]+>/g, ""))).map(([k]) => k);
+must("no text holds a piece of a tag (the end of one begun in the code)", torn.length === 0, torn.join(", "));
 
 {
   // every _t("key", {values}) gives exactly the values its English text uses (a missing one shows "{name}" on the page)

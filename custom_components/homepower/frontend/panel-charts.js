@@ -113,7 +113,7 @@ export default (U) => {
     return (this._flowMinV = [15, 30, 60, 180, 360, 720, 1440].includes(v) ? v : 30);
   },
 
-  _durLabel(m) { return m < 60 ? `${m} minutes` : m === 60 ? "hour" : m >= 2880 ? `${m / 1440} days` : `${m / 60} hours`; },
+  _durLabel(m) { return m < 60 ? _t("charts.minutes", { m }) : m === 60 ? _t("charts.hour") : m >= 2880 ? _t("charts.days", { p0: m / 1440 }) : _t("charts.hours", { p0: m / 60 }); },
 
   _durButtons() {
     const cur = this._flowMin();

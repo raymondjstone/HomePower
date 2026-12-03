@@ -698,6 +698,22 @@ def test_an_override_naming_a_monitor_only_battery_is_refused_not_silently_ignor
     c.manager.safe = False
 
 
+def test_an_override_naming_a_battery_that_cannot_take_that_mode_is_refused():
+    c = bare()
+    caps = Capabilities(5000, 3000, 3000, 10)
+    stream = Capabilities(5000, 3000, 3000, 10, supported_modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}))
+    c.adapters = [types.SimpleNamespace(config=DeviceConfig("a", "Garage", "anker_e5000_pro", caps, extra={})),
+                  types.SimpleNamespace(config=DeviceConfig("b", "Stream", "ecoflow_stream_ac", stream, extra={}))]
+    c.overrides, c._log = {}, (lambda *a, **k: None)
+    c.manager.safe = False
+    with pytest.raises(ValueError, match="Stream cannot be told to discharge"):
+        c.set_override(["a", "b"], Desired(Mode.DISCHARGE, 1000), 10)
+    assert c.overrides == {}
+    c.set_override(["b"], Desired(Mode.HOLD), 10)              # one it can take
+    c.set_override(None, Desired(Mode.DISCHARGE, 1000), 10)    # "all batteries": the one that cannot is left to its own control
+    assert set(c.overrides) == {"a", "b"}
+
+
 def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
     day, nxt = "2026-11-11", "2026-11-12"
     values = {"a_today": 4.0, "b_today": 6.0, "a_tom": 5.0, "b_tom": 7.0}

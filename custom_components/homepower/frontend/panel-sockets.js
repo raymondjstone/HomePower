@@ -6,7 +6,7 @@ export default (U) => {
   const { esc, fmtW, slug, _t, en } = U;
   const hint = (t) => `<span class="hint" style="font-size:12px;color:var(--secondary-text-color)">${t}</span>`;
   const kwh = (v) => v == null ? "–" : v >= 10 ? `${v.toFixed(1)} kWh` : `${v.toFixed(2)} kWh`;
-  const ago = (s) => s < 90 ? `${Math.round(s)} s` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} h`;
+  const ago = (s) => s < 90 ? `${Math.round(s)} s` : s < 5400 ? _t("sockets.min", { p0: Math.round(s / 60) }) : `${Math.round(s / 3600)} h`;
   return {
   // The Sockets tab.
   _sockets() {
@@ -26,7 +26,7 @@ export default (U) => {
       if (r.today_cost != null) chips.push(`<span class="chip" title="${r.cost_part != null && r.cost_part < 0.99 ? _t("sockets.of_today_s_energy_had_a", { p0: Math.round(r.cost_part * 100) }) : _t("sockets.at_the_price_of_each_moment")}">${_t("sockets.cost_today")} <b>${r.today_cost < 0 ? "−" : ""}${cur}${Math.abs(r.today_cost).toFixed(2)}</b></span>`);
       if (s.group) chips.push(`<span class="chip"><ha-icon icon="mdi:folder-outline" style="--mdc-icon-size:14px"></ha-icon>${esc(s.group)}</span>`);
       const from = s.parent && (this.data.devices || []).find((d) => d.device_id === s.parent && !d.backup_powers_house);
-      if (from) chips.push(`<span class="chip" title="Run from this battery's own backup sockets"><ha-icon icon="mdi:home-battery" style="--mdc-icon-size:14px"></ha-icon>${_t("sockets.from", { p0: esc(from.name) })}</span>`);
+      if (from) chips.push(`<span class="chip" title="${_t("sockets.run_from_this_battery_s_own")}"><ha-icon icon="mdi:home-battery" style="--mdc-icon-size:14px"></ha-icon>${_t("sockets.from", { p0: esc(from.name) })}</span>`);
       if (s.feeds_battery) chips.push(`<span class="chip" title="${_t("sockets.its_power_is_the_battery_s")}">${_t("sockets.feeds_a_battery")}</span>`);
       if (s.invert) chips.push(`<span class="chip">${_t("sockets.reversed")}</span>`);
       return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><ha-icon icon="${esc(s.icon || "mdi:power-socket-uk")}"></ha-icon><b>${esc(s.name)}</b> ${state}</div>
@@ -48,7 +48,7 @@ export default (U) => {
     const week = days.map((d, i) => `<rect x="${(i * dw + 1).toFixed(1)}" y="${(H - (d.kwh / dm) * H).toFixed(1)}" width="${(dw - 2).toFixed(1)}" height="${((d.kwh / dm) * H).toFixed(1)}" fill="var(--secondary-text-color, #6b7280)" opacity=".7"><title>${esc(d.day)}: ${kwh(d.kwh)}</title></rect>`).join("");
     return `<div style="display:flex;gap:12px;margin-top:10px;align-items:end;font-size:11px;color:var(--secondary-text-color)">
       <div style="flex:3"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:40px" role="img" aria-label="${_t("sockets.today_by_half_hour")}">${today}</svg>${_t("sockets.today")}</div>
-      <div style="flex:1.2"><svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" style="width:100%;height:40px" role="img" aria-label="${_t("sockets.the_last_days", { length: days.length })}">${week}</svg>${days.length} days</div></div>`;
+      <div style="flex:1.2"><svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" style="width:100%;height:40px" role="img" aria-label="${_t("sockets.the_last_days", { length: days.length })}">${week}</svg>${_t("sockets.days", { length: days.length })}</div></div>`;
   },
 
   _socketModal(s, isNew) {

@@ -19,6 +19,7 @@ const states = { "sensor.homepower_home_battery": sensor, "light.x": { entity_id
 el.hass = { states };
 const html = el.shadowRoot.innerHTML;
 must("shows charge, flow and runtime", /62%/.test(html) && /Discharging 400 W/.test(html) && /15\.5 h/.test(html), html.slice(0, 200));
+must("the capacity has its unit", /stored of 10\.0 kWh/.test(html), html.slice(0, 300));
 must("battery names are escaped", html.includes("&lt;b&gt;Garage") && !html.includes("<b>Garage"));
 must("an offline battery with no charge draws a dash", /–/.test(html));
 const marker = el.shadowRoot.querySelector("ha-card, .top"); marker.setAttribute("data-mark", "1");

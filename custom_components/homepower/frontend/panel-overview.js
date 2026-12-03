@@ -107,8 +107,8 @@ export default (U) => {
     const tile = (l, v, sub, c, icon, ic, hk) => `<div class="card tile"${hk ? this._histAttr(hk) : ""}><ha-icon icon="${icon}" style="color:${ic || c || U.INK.auto}"></ha-icon><div class="lbl">${l}</div><div class="val" ${c ? `style="color:${c}"` : ""}>${v}</div><div class="sub">${sub}</div></div>`;
     const level = cap ? Math.round((stored / cap) * 100) : 0;
     const tiles = `<div class="grid g-tiles g-over">
-      ${tile(_t("overview.battery_flow"), fmtW(Math.abs(net)), netTxt + (s.total_charge_limit_w && net > 0 ? ` · cap ${fmtW(s.total_charge_limit_w)}` : "") + (s.total_discharge_limit_w && net < 0 ? ` · cap ${fmtW(s.total_discharge_limit_w)}` : ""), net > 20 ? U.INK.charge : net < -20 ? U.INK.discharge : "", "mdi:lightning-bolt", "", "flow")}
-      ${tile(_t("overview.stored_energy"), fmtKwh(stored), `${level}% of ${fmtKwh(cap)}`, "", this._levelIcon(level), level < 20 ? U.INK.err : level < 50 ? U.INK.warn : U.INK.ok, "stored")}
+      ${tile(_t("overview.battery_flow"), fmtW(Math.abs(net)), netTxt + (s.total_charge_limit_w && net > 0 ? ` · ${_t("overview.cap", { p0: fmtW(s.total_charge_limit_w) })}` : "") + (s.total_discharge_limit_w && net < 0 ? ` · ${_t("overview.cap", { p0: fmtW(s.total_discharge_limit_w) })}` : ""), net > 20 ? U.INK.charge : net < -20 ? U.INK.discharge : "", "mdi:lightning-bolt", "", "flow")}
+      ${tile(_t("overview.stored_energy"), fmtKwh(stored), _t("overview.of", { level, p0: fmtKwh(cap) }), "", this._levelIcon(level), level < 20 ? U.INK.err : level < 50 ? U.INK.warn : U.INK.ok, "stored")}
       ${tile(_t("overview.grid"), grid == null ? "–" : fmtW(Math.abs(grid)), grid == null ? _t("overview.no_grid_reading_settings_grid_meter") : Math.abs(grid) < 20 ? _t("overview.balanced") : grid > 0 ? _t("overview.importing") : _t("overview.exporting"), grid == null ? "" : grid > 20 ? U.INK.err : grid < -20 ? U.INK.charge : "", "mdi:transmission-tower", "", "grid")}
       ${tile(_t("overview.batteries_online"), `${online} / ${ds.length}`, _t("overview.reading_directly_from_the_batteries"), "", "mdi:server", online < ds.length ? U.INK.warn : U.INK.ok)}
       ${this.live.savings ? tile(_t("overview.saved_today"), `${esc(this.live.currency || "£")}${(+this.live.savings.today || 0).toFixed(2)}`, _t("overview.this_month_estimate", { p0: esc(this.live.currency || "£"), p1: (+this.live.savings.month || 0).toFixed(2) }), this.live.savings.today >= 0 ? U.INK.charge : U.INK.err, "mdi:piggy-bank-outline", "", "savings") : ""}
@@ -132,11 +132,11 @@ export default (U) => {
     if (!sf) return "";
     const k = (v) => `${(+v).toFixed(1)} kWh`;
     const sub = [sf.so_far_kwh != null ? _t("overview.so_far", { p0: k(sf.so_far_kwh) }) : null, sf.remaining_kwh != null ? _t("overview.still_to_come", { p0: k(sf.remaining_kwh) }) : null,
-      sf.tomorrow_kwh != null ? `tomorrow ${k(sf.tomorrow_kwh)}` : null].filter(Boolean).join(" · ");
+      sf.tomorrow_kwh != null ? _t("overview.tomorrow", { p0: k(sf.tomorrow_kwh) }) : null].filter(Boolean).join(" · ");
     const src = { forecast_solar: _t("overview.forecast_solar"), solcast_solar: _t("overview.solcast") }[sf.source] || _t("overview.your_solar_forecast");
     const pct = sf.use_pct != null && sf.use_pct !== 100 ? ` ${_t("overview.of_its_figures_as_set_in", { p0: +sf.use_pct })}` : "";
     return tile(_t("overview.solar_forecast_today"), sf.today_kwh != null ? k(sf.today_kwh) : "–", esc(sub || src), "", "mdi:solar-power", U.INK.warn)
-      .replace('<div class="card tile"', `<div class="card tile" title="From ${esc(src)}${pct}. Forecast against what really came: Insights."${this._histSpec("solar") ? ' data-act="hist" data-k="solar" role="button" tabindex="0"' : ""}`);
+      .replace('<div class="card tile"', `<div class="card tile" title="${_t("overview.from_forecast_against_what_really_came", { p0: esc(src), p1: pct })}"${this._histSpec("solar") ? ' data-act="hist" data-k="solar" role="button" tabindex="0"' : ""}`);
   },
 
   // A battery drawn as full as the batteries are (names written out so each is a real icon).
@@ -149,7 +149,7 @@ export default (U) => {
   _ring(soc, size = 96) {
     const r = 40, c = 2 * Math.PI * r, v = soc == null ? 0 : Math.max(0, Math.min(100, soc));
     const col = soc == null ? "var(--divider-color)" : soc < 20 ? U.INK.err : soc < 50 ? U.INK.warn : U.INK.ok;
-    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="${_t("overview.state_of_charge", { p0: soc == null ? _t("overview.unknown") : `${Math.round(soc)} percent` })}">
+    return `<svg class="ring" width="${size}" height="${size}" viewBox="0 0 100 100" role="img" aria-label="${_t("overview.state_of_charge", { p0: soc == null ? _t("overview.unknown") : _t("overview.percent", { p0: Math.round(soc) }) })}">
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--divider-color)" stroke-width="10"/>
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="${col}" stroke-width="10" stroke-linecap="round" stroke-dasharray="${(v / 100) * c} ${c}" transform="rotate(-90 50 50)"/>
       <text x="50" y="${soc == null ? 56 : 54}" text-anchor="middle" font-size="${soc == null ? 20 : 24}" font-weight="700">${soc == null ? "–" : Math.round(soc) + "%"}</text></svg>`;
@@ -170,9 +170,9 @@ export default (U) => {
     if (mode) chips.push(`<span class="chip"><span class="dot" style="background:${mode.color}"></span>${_t("overview.mode", { label: mode.label })}</span>`);
     const room = ((this.live.solar_room || {}).batteries || {})[d.device_id];
     if (room && room.ceiling < 100) chips.push(`<span class="chip" title="${_t("overview.overnight_charging_stops_here_so_the", { solar_kwh: room.solar_kwh })}">${_t("overview.room_for_solar_up_to", { ceiling: room.ceiling })}</span>`);
-    if (lv.has_solar || (lv.pv_w || 0) > 0) chips.push(`<span class="chip" title="Solar panels attached to this battery"><ha-icon icon="mdi:solar-power" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.solar", { p0: lv.pv_w != null ? " " + fmtW(lv.pv_w) : "" })}</span>`);
-    if ((this.live.forecast_reserve || {}).active) chips.push(`<span class="chip" title="A dull day is forecast, so HomePower will not drain the batteries below this reserve (Settings > ${_t("overview.backup_away_reserve_dull_forecast", { pct: this.live.forecast_reserve.pct })}</span>`);
-    if (lv.off_grid) chips.push(`<span class="chip warn" title="The battery reports the grid is down and is running the house itself. HomePower sends it no commands until the grid is back."><ha-icon icon="mdi:transmission-tower-off" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.grid_down")}</span>`);
+    if (lv.has_solar || (lv.pv_w || 0) > 0) chips.push(`<span class="chip" title="${_t("overview.solar_panels_attached_to_this_battery")}"><ha-icon icon="mdi:solar-power" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.solar", { p0: lv.pv_w != null ? " " + fmtW(lv.pv_w) : "" })}</span>`);
+    if ((this.live.forecast_reserve || {}).active) chips.push(`<span class="chip" title="${_t("overview.a_dull_day_is_forecast_so")}">${_t("overview.reserve_dull_forecast", { pct: this.live.forecast_reserve.pct })}</span>`);
+    if (lv.off_grid) chips.push(`<span class="chip warn" title="${_t("overview.the_battery_reports_the_grid_is")}"><ha-icon icon="mdi:transmission-tower-off" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.grid_down")}</span>`);
     else if (lv.protected) chips.push(`<span class="chip warn"><ha-icon icon="mdi:shield-alert" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.protection_active")}</span>`);
     if (lv.limits) chips.push(`<span class="chip" title="${_t("overview.the_battery_s_own_limits_set", { p0: lv.limits[0], p1: lv.limits[1], p2: lv.limits[3] ? _t("overview.backup_reserve", { p0: lv.limits[2] }) : "" })}">${_t("overview.battery_limits", { p0: lv.limits[1], p1: lv.limits[0] })}</span>`);
     if (lv.temp_c != null) chips.push(`<span class="chip" title="${_t("overview.inverter_internal_temperature")}">${lv.temp_c.toFixed(0)}°C</span>`);
@@ -194,7 +194,8 @@ export default (U) => {
       <div class="info"><div class="nm"><span class="dot" style="background:${this._color(i)}"></span>${esc(d.name)}<button class="btn sm" style="margin-left:auto;padding:2px 6px" title="${_t("overview.all_settings_and_readings")}" aria-label="${_t("overview.battery_details")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon></button></div>
       <div class="pw" style="color:${col}">${state}${r.online && p != null && Math.abs(p) >= 20 ? " · " + fmtW(Math.abs(p)) : ""}</div>
       ${!r.online && (lv.last_read_ok || lv.offline_hint || lv.offline_reason) ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:4px">${lv.last_read_ok ? _t("overview.last_read") + esc(new Date(lv.last_read_ok).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))) + ". " : ""}${lv.offline_reason ? esc(lv.offline_reason.charAt(0).toUpperCase() + lv.offline_reason.slice(1)) + ". " : ""}${esc(lv.offline_hint || "")}</div>` : ""}
-      <div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("overview.max_in_out", { p0: r.soc != null ? fmtKwh((r.soc / 100) * d.capacity_wh) + " of " : "", p1: fmtKwh(d.capacity_wh), p2: fmtW(d.max_charge_w), p3: fmtW(d.max_discharge_w) })}</div>
+      <div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${[r.soc != null ? _t("overview.kwh_of", { p0: fmtKwh((r.soc / 100) * d.capacity_wh), p1: fmtKwh(d.capacity_wh) }) : fmtKwh(d.capacity_wh),
+        d.max_discharge_w > 0 ? _t("overview.max_in_out", { p0: fmtW(d.max_charge_w), p1: fmtW(d.max_discharge_w) }) : _t("overview.max_in", { p0: fmtW(d.max_charge_w) })].join(" · ")}</div>
       <div class="chips">${chips.join("")}</div></div></div>${this._spark(this._hist[d.device_id] || [], this._color(i))}
       <div style="display:flex;gap:8px;margin-top:10px"><button class="btn sm" data-act="override" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:hand-back-right" style="--mdc-icon-size:16px"></ha-icon>${_t("overview.override")}</button>${lv.override ? `<button class="btn sm" data-act="clear-override" data-id="${esc(d.device_id)}">${_t("overview.clear_override")}</button>` : ""}</div></div>`;
   },

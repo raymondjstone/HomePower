@@ -3,7 +3,7 @@
               title: Home battery   |   show_batteries: false */
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fmtW = (w) => (w == null ? "–" : Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`);
-const hours = (h) => (h == null ? "–" : h < 1 ? `${Math.round(h * 60)} min` : h >= 48 ? `${Math.round(h / 24)} days` : `${h.toFixed(1)} h`);
+const hours = (h) => (h == null ? "–" : h < 1 ? _t("card.min", { p0: Math.round(h * 60) }) : h >= 48 ? _t("card.days", { p0: Math.round(h / 24) }) : `${h.toFixed(1)} h`);
 
 // Its texts come from the panel's translation files (i18n/en.js, and i18n/<language>.js for Home Assistant's language), loaded
 // with this file's own ?v= tag. A text a translation lacks is shown in English.
@@ -69,7 +69,7 @@ class HomePowerCard extends HTMLElement {
   _ring(soc) {
     const r = 42, c = 2 * Math.PI * r, v = soc == null ? 0 : Math.max(0, Math.min(100, soc));
     const color = soc == null ? "var(--disabled-text-color)" : soc < 20 ? "#dc2626" : soc < 40 ? "#d97706" : "#16a34a";
-    return `<svg width="104" height="104" viewBox="0 0 100 100" role="img" aria-label="${_t("card.charge", { p0: soc == null ? _t("card.unknown") : `${Math.round(soc)} percent` })}">
+    return `<svg width="104" height="104" viewBox="0 0 100 100" role="img" aria-label="${_t("card.charge", { p0: soc == null ? _t("card.unknown") : _t("card.percent", { p0: Math.round(soc) }) })}">
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="var(--divider-color)" stroke-width="9"/>
       <circle cx="50" cy="50" r="${r}" fill="none" stroke="${color}" stroke-width="9" stroke-linecap="round" stroke-dasharray="${(c * v) / 100} ${c}" transform="rotate(-90 50 50)"/>
       <text x="50" y="57" text-anchor="middle" font-size="24" font-weight="700" fill="var(--primary-text-color)">${soc == null ? "–" : Math.round(soc) + "%"}</text></svg>`;
@@ -92,7 +92,7 @@ class HomePowerCard extends HTMLElement {
           <span>${esc(b.name)}</span><div class="bar"><i style="width:${b.soc == null ? 0 : Math.max(0, Math.min(100, b.soc))}%"></i></div>
           <span>${b.soc == null ? "–" : Math.round(b.soc) + "%"}${b.power_w == null ? "" : " · " + fmtW(b.power_w)}${b.stale ? " (stale)" : ""}</span></div>`).join("")}</div>`;
       body = `<div class="top">${this._ring(a.soc)}<div class="nums">
-          ${a.stored_kwh == null ? n("–", _t("card.stored_no_battery_online")) : n(`${a.stored_kwh.toFixed(1)} kWh`, _t("card.stored_of", { p0: (a.capacity_kwh == null ? 0 : a.capacity_kwh).toFixed(1) }))}
+          ${a.stored_kwh == null ? n("–", _t("card.stored_no_battery_online")) : n(`${a.stored_kwh.toFixed(1)} kWh`, _t("card.stored_of", { p0: `${(a.capacity_kwh == null ? 0 : a.capacity_kwh).toFixed(1)} kWh` }))}
           ${n(`${kind} ${fmtW(Math.abs(flow))}`, "now")}
           ${a.runtime_h != null ? n(hours(a.runtime_h), _t("card.will_last")) : ""}
           ${a.full_in_h != null ? n(hours(a.full_in_h), _t("card.until_full")) : ""}</div></div>${bats}`;

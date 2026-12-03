@@ -356,7 +356,7 @@ ${esc(where)}</pre></div>`;
 
   _color(i) { return SERIES[i % SERIES.length]; }
 
-  _hours(h) { return h == null ? "–" : h < 1 ? `${Math.round(h * 60)} min` : h >= 48 ? `${Math.round(h / 24)} days` : `${h.toFixed(1)} h`; }
+  _hours(h) { return h == null ? "–" : h < 1 ? _t("panel.min", { p0: Math.round(h * 60) }) : h >= 48 ? _t("panel.days", { p0: Math.round(h / 24) }) : `${h.toFixed(1)} h`; }
 
   // ---- events --------------------------------------------------------------
   // A field's <label> sits beside its control (<div class="f"><label>..</label><input ..>) without for=: link them, so a
@@ -482,7 +482,8 @@ ${esc(where)}</pre></div>`;
         if (!r) return;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
-        a.download = `homepower-${hw ? "hardware-report" : _t("panel.debug")}-${this._today()}.json`;     // a file name: the same in every language
+        const file = hw ? "hardware-report" : "debug";        // a file name: the same in every language (never text to translate)
+        a.download = `homepower-${file}-${this._today()}.json`;
         a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000);
         return;
       }

@@ -157,8 +157,13 @@ async def main():
     # the online weather forecast's fetch (cold-weather boost): a reply is read, an error page is no forecast
     from aiohttp import web
     app = web.Application()
-    app.router.add_get("/ok", lambda r: web.json_response({"daily": {"temperature_2m_min": [-3.0]}}))
-    app.router.add_get("/gone", lambda r: web.Response(status=404, text="no"))
+    async def ok(r):
+        return web.json_response({"daily": {"temperature_2m_min": [-3.0]}})
+
+    async def gone(r):
+        return web.Response(status=404, text="no")
+    app.router.add_get("/ok", ok)           # (handlers are coroutines: aiohttp deprecates plain functions)
+    app.router.add_get("/gone", gone)
     runner = web.AppRunner(app); await runner.setup()
     site = web.TCPSite(runner, "127.0.0.1", 0); await site.start()
     port = site._server.sockets[0].getsockname()[1]

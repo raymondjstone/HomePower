@@ -251,7 +251,11 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         if watched:      # it would never be sent: say so rather than accept an override that does nothing
             raise ValueError(f"{', '.join(watched)} {'is' if len(watched) == 1 else 'are'} monitor-only (control is off in its "
                              "battery settings), so HomePower sends it no commands")
-        until = dt_util.now() + timedelta(minutes=minutes)
+        unable = sorted(a.config.name for a in self.adapters
+                        if device_ids and a.config.device_id in device_ids and desired.mode not in a.config.caps.supported_modes)
+        if unable:       # it would be left to its own control instead: say so
+            raise ValueError(f"{', '.join(unable)} cannot be told to {desired.mode.value}")
+        until =dt_util.now() + timedelta(minutes=minutes)
         for a in self.adapters:
             if not device_ids or a.config.device_id in device_ids:
                 self.overrides[a.config.device_id] = (desired, until)

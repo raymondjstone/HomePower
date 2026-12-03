@@ -212,13 +212,16 @@ async def main():
     ent = er.async_get(hass).async_get_or_create("sensor", GLOW_DOMAIN, "abc123-power", suggested_object_id="glow_power")
     hass.states.async_set(ent.entity_id, "750", {"unit_of_measurement": "W", "device_class": "power"})
     kept = {k: coord.config_entry.options.get(k) for k in ("grid_entity", "grid_export_entity")}
-    coord.apply_settings({**coord.config_entry.options, "grid_entity": "", "grid_export_entity": "", "grid_order": "glow,battery,sensor,meter,cloud"})
+    # ("positive when exporting" left ticked from a sensor since removed: said of that sensor, not of the Glow's)
+    coord.apply_settings({**coord.config_entry.options, "grid_entity": "", "grid_export_entity": "", "grid_order": "glow,battery,sensor,meter,cloud",
+                          "grid_invert": True})
     coord._glow_at = -1e9
     await coord.async_refresh()
     assert coord.grid_source_key == "glow" and coord.last_grid == 750 and coord.grid_source == ent.entity_id, (coord.grid_source, coord.last_grid)
+    assert "inuse" not in coord._grid_flipped()
     er.async_get(hass).async_remove(ent.entity_id); hass.states.async_remove(ent.entity_id); coord._glow_at = -1e9
-    coord.apply_settings({**coord.config_entry.options, **{k: v or "" for k, v in kept.items()}})
-    print("glow     : the cloud sensor, found by itself, used while there is no live feed")
+    coord.apply_settings({**coord.config_entry.options, **{k: v or "" for k, v in kept.items()}, "grid_invert": False})
+    print("glow     : the cloud sensor, found by itself, used while there is no live feed (never turned round)")
 
     # a Glow display's live MQTT feed: the grid reading while it is up to date, the next source once it goes quiet
     import json as _json

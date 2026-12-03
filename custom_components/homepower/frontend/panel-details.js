@@ -47,7 +47,7 @@ export default (U) => {
       let ctl;
       if (x.kind === "info") ctl = esc(String(x.value));
       else if (x.locked) ctl = `${esc(shown(x))} <span class="chip warn">locked</span><div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${esc(x.locked)}</div>`;
-      else if (x.kind === "number") ctl = `<input type="number" id="bs-${k}" value="${esc(x.value)}" min="${x.min}" max="${x.max}" step="${x.step || 1}" style="width:96px"> ${esc(x.unit)} <button class="btn sm pri" data-act="setting-set" data-id="${id}" data-key="${k}">${_t("details.set")}</button> <span class="sub" style="font-size:12px;color:var(--secondary-text-color)">${x.min} to ${x.max}</span>`;
+      else if (x.kind === "number") ctl = `<input type="number" id="bs-${k}" value="${esc(x.value)}" min="${x.min}" max="${x.max}" step="${x.step || 1}" style="width:96px"> ${esc(x.unit)} <button class="btn sm pri" data-act="setting-set" data-id="${id}" data-key="${k}">${_t("details.set")}</button> <span class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("details.to", { min: x.min, max: x.max })}</span>`;
       else if (x.kind === "select") ctl = `<select id="bs-${k}">${x.options.map((o) => `<option value="${esc(o.value)}" ${o.value === x.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select> <button class="btn sm pri" data-act="setting-set" data-id="${id}" data-key="${k}">${_t("details.set")}</button>`;
       else ctl = `${x.value ? _t("details.on") : _t("details.off")} <button class="btn sm" data-act="setting-set" data-id="${id}" data-key="${k}" data-value="${x.value ? 0 : 1}">${_t("details.turn", { p0: x.value ? _t("details.off_2") : _t("details.on_2") })}</button>`;
       return `<tr><th>${esc(x.label)}</th><td>${ctl}${x.hint && !x.locked && x.kind !== "info" ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${esc(x.hint)}</div>` : ""}${msg}</td></tr>`;
@@ -127,7 +127,7 @@ export default (U) => {
       let v = s ? s.state : _t("details.not_available");
       if (a.unit_of_measurement && !["unavailable", "unknown"].includes(v)) v += " " + a.unit_of_measurement;
       const dom = e.entity_id.split(".")[0];
-      const extra = [dom === "number" && a.min != null ? `${a.min} to ${a.max}${a.step ? _t("details.step") + a.step : ""}` : "", dom === "select" && (a.options || []).length ? `options: ${a.options.join(", ")}` : ""].filter(Boolean).join(" · ");
+      const extra = [dom === "number" && a.min != null ? _t("details.to_2", { min: a.min, max: a.max, p0: a.step ? _t("details.step") + a.step : "" }) : "", dom === "select" && (a.options || []).length ? _t("details.options", { p0: a.options.join(", ") }) : ""].filter(Boolean).join(" · ");
       const unavailable = !s || ["unavailable", "unknown"].includes(s.state), id = esc(e.entity_id), m = (this._haMsg || {})[e.entity_id];
       let edit = "";
       if (!unavailable && ["number", "input_number"].includes(dom)) edit = `<input type="number" id="ha-${id}" value="${esc(s.state)}" ${a.min != null ? `min="${a.min}"` : ""} ${a.max != null ? `max="${a.max}"` : ""} step="${a.step || "any"}" style="width:96px"> <button class="btn sm pri" data-act="ha-set" data-op="number" data-eid="${id}">${_t("details.set")}</button>`;
@@ -194,10 +194,10 @@ export default (U) => {
       [_t("details.grid_down"), lv.off_grid ? _t("details.yes") : null], [_t("details.protection_active"), lv.protected ? _t("details.yes") : null], [_t("details.soc_limit_reached"), lv.guard_held ? _t("details.yes") : null],
       [_t("details.alarms"), (lv.alarms || []).length ? esc(lv.alarms.join(", ")) : null],
       [_t("details.active_schedules"), (lv.active_schedules || []).length ? esc(lv.active_schedules.join(", ")) : null],
-      [_t("details.manual_override"), lv.override ? `${esc((MODES[lv.override.mode] || {}).label || lv.override.mode)} until ${when(lv.override.until)}` : null],
+      [_t("details.manual_override"), lv.override ? _t("details.until", { p0: esc((MODES[lv.override.mode] || {}).label || lv.override.mode), p1: when(lv.override.until) }) : null],
       [_t("details.last_write_failed"), t(lv.last_error)],
       [_t("details.charge_command"), lv.charge_verdict === "unreliable" ? _t("details.not_working_no_effect") : null],
-      [_t("details.command_results"), (lv.traces || []).length ? (lv.traces || []).map((x) => esc(`${(x.at || "").slice(5, 16).replace("T", " ")} ${x.mode}: ${x.ok ? _t("details.reacted_after") + x.reaction_s + " s" : _t("details.no_effect")}, peak ${x.peak_w} W`)).join("<br>") : null],
+      [_t("details.command_results"), (lv.traces || []).length ? (lv.traces || []).map((x) => esc(_t("details.peak_w", { p0: (x.at || "").slice(5, 16).replace("T", " "), mode: x.mode, p1: x.ok ? _t("details.reacted_after") + x.reaction_s + " s" : _t("details.no_effect"), peak_w: x.peak_w }))).join("<br>") : null],
       [_t("details.battery_id_for_actions"), `<code>${esc(id)}</code>`],
       [_t("details.settings_changed"), (lv.setting_changes || []).length ? lv.setting_changes.map((c) => esc(`${c.at} ${c.key}: ${c.from} → ${c.to}`)).join("<br>") : null],
     ]);
@@ -211,9 +211,9 @@ export default (U) => {
       tech = rows([
         [_t("details.connection"), conn ? esc(conn) : null], [_t("details.last_good_read"), when(dg.last_read_ok) || _t("details.never")],
         [_t("details.32_bit_word_order"), t(dg.word_order)], [_t("details.driver_error"), t(dg.driver_error)],
-        [_t("details.recent_dropouts"), (dg.recent_outages || []).length ? dg.recent_outages.slice().reverse().map((o) => esc(`${o.at}: silent for ${o.seconds >= 120 ? Math.round(o.seconds / 60) + " min" : o.seconds + " s"}`)).join("<br>") : null],
+        [_t("details.recent_dropouts"), (dg.recent_outages || []).length ? dg.recent_outages.slice().reverse().map((o) => esc(_t("details.silent_for", { at: o.at, p0: o.seconds >= 120 ? _t("panel.min", { p0: Math.round(o.seconds / 60) }) : o.seconds + " s" }))).join("<br>") : null],
         [_t("details.solar_readings_held_back"), dg.pv_readings_ignored ? _t("details.ecoflow_sometimes_reports_grid_charging_as", { pv_readings_ignored: dg.pv_readings_ignored }) : null],
-        [_t("details.last_command"), lc ? `${esc(lc.mode)}${lc.power_w ? " " + fmtW(lc.power_w) : ""} at ${esc(new Date(lc.at).toLocaleTimeString([], this._tzOpt()))} - ${esc(lc.result)}` : _t("details.none_yet")],
+        [_t("details.last_command"), lc ? _t("details.at", { p0: esc(lc.mode), p1: lc.power_w ? " " + fmtW(lc.power_w) : "", p2: esc(new Date(lc.at).toLocaleTimeString([], this._tzOpt())), p3: esc(lc.result) }) : _t("details.none_yet")],
         [_t("details.unconfirmed_commands"), dg.unconfirmed ? dg.unconfirmed : null], [_t("details.holding_control"), dg.release_pending ? _t("details.yes") : null],
       ]);
     }
@@ -241,7 +241,8 @@ export default (U) => {
       }
       if (!det.registers && det.raw && Object.keys(det.raw).length) onBattery += `<details style="margin-top:6px"><summary>${_t("details.every_value_the_battery_has_sent", { length: Object.keys(det.raw).length })}</summary><table class="tbl">${Object.entries(det.raw).sort(([a], [b]) => a.localeCompare(b)).map(([k, v]) => `<tr><th>${esc(k)}</th><td>${esc(typeof v === "object" && v !== null ? JSON.stringify(v) : String(v))}</td></tr>`).join("")}</table></details>`;
       if ((det.changes || []).length) onBattery += `<details style="margin-top:6px"><summary>${_t("details.settings_changed_lately", { length: det.changes.length })}</summary><table class="tbl">${det.changes.slice().reverse().map((c) => `<tr><th>${esc(c.at)}</th><td>${esc(c.key)}: ${esc(c.from)} → ${esc(c.to)}</td></tr>`).join("")}</table></details>`;
-      if (!onBattery) onBattery = none(_t("details.homepower_reads_this_battery_through_home"));
+      // (read through Home Assistant entities: those are on its Home Assistant device; otherwise the battery sent nothing to show)
+      if (!onBattery) onBattery = none(prof.driver === "entities" ? _t("details.homepower_reads_this_battery_through_home") : _t("details.nothing_from_the_battery_itself_yet"));
     }
     // The Home Assistant device that goes with it.
     let ha = "";
@@ -277,7 +278,7 @@ export default (U) => {
       const share = total > 0 && s.watts != null ? Math.round((100 * s.watts) / total) : null;
       const live = s.watts != null ? `${fmtW(s.watts)} <span class="sub">(${s.volts} V × ${s.amps} A)</span>` : `<span class="sub">${_t("details.no_reading")}</span>`;
       const bar = share != null ? `<div title="${_t("details.of_the_solar_now", { share })}" style="height:6px;border-radius:3px;background:var(--divider-color,#ddd);margin-top:4px"><div style="height:6px;border-radius:3px;width:${share}%;background:var(--primary-color)"></div></div>` : "";
-      const usual = s.usual_share != null ? _t("details.today_of_the_solar_usually", { p0: s.today_share != null ? s.today_share + "%" : "-", usual_share: s.usual_share }) : _t("details.usual_share_not_known_yet_needs");
+      const usual = s.usual_share != null ? (s.today_share != null ? _t("details.today_of_the_solar_usually", { p0: s.today_share + "%", usual_share: s.usual_share }) : _t("details.usually_of_the_solar", { usual_share: s.usual_share })) : _t("details.usual_share_not_known_yet_needs");
       return `<tr><th>${_t("details.pv", { string: s.string })}</th><td>${live}${bar}<div class="sub" style="font-size:12px">${esc(usual)}</div>${s.note ? `<div class="sub" style="font-size:12px">${esc(s.note)}</div>` : ""}</td><td><span class="chip ${cls}">${esc(label)}</span></td></tr>`;
     };
     return `<table class="tbl">${used.map(row).join("")}${pv.total_w != null ? `<tr><th>${_t("details.all_strings")}</th><td>${fmtW(pv.total_w)} <span class="sub">${_t("details.the_inverter_s_own_total")}</span></td><td></td></tr>` : ""}</table>`;

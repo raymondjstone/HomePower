@@ -76,3 +76,7 @@ def test_the_fix_for_a_reversed_reading_follows_its_setting_now():
     s = by(judge_grid_sources(samples, NAMES, flipped={"meter.anker", "inuse"}))
     assert s["meter.anker"]["verdict"] == "reads the wrong way round: untick Reverse on its grid part (it is ticked)"
     assert "untick 'positive when exporting'" in s["inuse"]["verdict"]
+    # the Glow cloud sensor in use (no sensor picked): the setting does not turn it round, so the fix is to pick it first
+    s = by(judge_grid_sources(samples, NAMES, flipped={"inuse.glow"}))
+    assert s["inuse"]["verdict"] == ("reads the wrong way round: pick it in Settings > Grid meter as the grid sensor and tick "
+                                     "'positive when exporting'"), s["inuse"]

@@ -313,9 +313,17 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # Paid export: with a day plan, only in the half-hours it picked (a better-paid one later gets the energy) and at its power,
     # shared by stored energy; without one, whenever exporting beats buying back.
     export_w: dict[str, int] = {}
+
+    def taken(d: DevIn) -> bool:
+        """Told something else first in the loop below (an override, backup, a grid event, a schedule, a goal): it never
+        exports, so it must not take a share of the planned export power from the batteries that do."""
+        did = d.config.device_id
+        return (did in w.overrides or did in goal_plan or bool(w.grid_event and d.actual.online)
+                or (w.backup_active and backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, d.config.caps) is not None)
+                or resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away) is not None)
     if S.export_discharge and w.day_plan is not None:
         exporters = [d for d in w.devices if d.config.device_id != S.zero_import_device and "discharge" not in w.load_blocks
-                     and _can_discharge(d, max(_floor(d.config.caps, w), w.export_keep_pct))]
+                     and _can_discharge(d, max(_floor(d.config.caps, w), w.export_keep_pct)) and not taken(d)]
         if w.day_plan.export_now_w > 0 and exporters:
             export_w = split_power(w.day_plan.export_now_w, [
                 (d.config.device_id, max(1.0, d.config.caps.capacity_wh * _soc(d) / 100), d.config.caps.max_discharge_w) for d in exporters])
@@ -354,7 +362,6 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         elif did in goal_plan:
             want, reason, goal_src[did] = goal_plan[did]
         elif did == S.zero_import_device:
-            # during a dispatch the whole house is on the cheap rate: following the meter would empty the battery into the car
             # during a dispatch the house is on the cheap rate, and while importing pays it is paid for: following the meter would
             # empty the battery into the car, or turn down paid import (a full battery that cannot charge it)
             if w.dispatching or paid:

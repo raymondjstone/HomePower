@@ -67,3 +67,30 @@ def test_cheap_hours_are_not_guessed_from_too_little_or_from_alternating_prices(
     # prices that change every half-hour (cheap, dear, cheap...): no single cheap block
     alt = [(t0 + i * half, 0.1 if i % 2 == 0 else 0.3) for i in range(48 * 3)]
     assert infer_offpeak(alt, t0 + dt.timedelta(days=3), tz) is None
+
+
+def test_split_power_shares_never_add_up_to_more_than_the_total():
+    # each share rounded on its own would give 334 + 334 + 334 = 1002 W against a 1000 W limit
+    got = split_power(1000, [("a", 1.0, 5000), ("b", 1.0, 5000), ("c", 1.0, 5000)])
+    assert sum(got.values()) == 1000 and sorted(got.values()) == [333, 333, 334]
+    # the shares the goal planner found going a watt over a house limit
+    got = split_power(1000, [("a", 728.4, 2000), ("b", 113.3, 2000), ("c", 160.3, 2000)])
+    assert sum(got.values()) <= 1000
+    # a share capped at its maximum is never given a spare watt beyond it
+    got = split_power(1000.9, [("a", 1.0, 500), ("b", 1.0, 2000)])
+    assert got["a"] == 500 and sum(got.values()) == 1000
+
+
+def test_goal_shares_stay_within_the_house_limit():
+    from datetime import datetime, timedelta, timezone
+
+    from core.planner import Need, plan_charge
+    from core.rates import Slot
+
+    now = datetime(2026, 12, 3, 1, 0, tzinfo=timezone.utc)
+    slots = [Slot(now + timedelta(minutes=30 * i), now + timedelta(minutes=30 * (i + 1)), 7.0) for i in range(2)]
+    # three batteries a fair share reaches and the greedy plan does not: shared in proportion to need, under the 1000 W limit
+    needs = [Need(f"d{i}", 20.0 + 7 * i, 5000, 3000, 100) for i in range(3)]
+    allocs, _ = plan_charge(now, now + timedelta(hours=1), needs, slots, 1000)
+    for t in {a.start for a in allocs}:
+        assert sum(a.power_w for a in allocs if a.start == t) <= 1000

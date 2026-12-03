@@ -57,15 +57,21 @@ check(t.includes("Solar forecast against what came") && t.includes("By day") && 
 check(/measured was\s*<b>\d+%<\/b> of what Forecast\.Solar forecast/.test(html), "insights: says how the measured solar compared with the forecast");
 const svgs = [...app().querySelectorAll('svg[role="img"]')].filter((s) => /Solar forecast and measured/.test(s.getAttribute("aria-label")));
 check(svgs.length === 2, "insights: two labelled charts");
-check(svgs.every((s) => s.querySelectorAll("rect[rx]").length > 0 && s.querySelector("path[stroke-dasharray]") && s.querySelectorAll("circle").length > 0),
+check(svgs.every((s) => s.querySelectorAll("rect.fc-bar").length > 0 && s.querySelector("path[stroke-dasharray]") && s.querySelectorAll("path.fc-dots").length === 2),
   "insights: measured bars, the forecast as a dashed line with dots");
+// drawn like the other charts: a fixed height in pixels with HTML labels, side by side in one row, not a picture that grows with the window
+check(svgs.every((s) => /height:\s*\d+px/.test(s.getAttribute("style")) && s.getAttribute("preserveAspectRatio") === "none" && !s.querySelector("text")),
+  "insights: the solar charts have a fixed height and no text drawn inside the picture");
+check(svgs[0].closest(".fc2") && svgs[0].closest(".fc2") === svgs[1].closest(".fc2"), "insights: the by-day and by-hour charts share one row");
+check(app().querySelectorAll('[data-chart="solar"][data-key="forecast"]').length === 1, "insights: one legend for both solar charts");
 // axis labels are plain numbers (a floating-point step once printed 0.6000000000000001)
-const ylabels = svgs.flatMap((s) => [...s.querySelectorAll('text[text-anchor="end"]')].map((x) => x.textContent));
+const ylab = (s) => [...s.closest(".plot").querySelectorAll(".plot-y span")].map((x) => x.textContent);
+const ylabels = svgs.flatMap(ylab);
 check(ylabels.length > 0 && ylabels.every((x) => /^-?\d+(\.\d{1,3})?$/.test(x)), `insights: axis labels are tidy numbers (${ylabels.join(", ")})`);
 el._solarCmp = { ...clone(cmp), hours: cmp.hours.map((r, h) => ({ ...r, forecast: h === 12 ? 0.65 : 0, actual: h === 12 ? 0.6 : 0 })) };
 draw("insights", { solar_forecast: SF });
 const small = [...app().querySelectorAll('svg[role="img"]')].filter((s) => /each hour/.test(s.getAttribute("aria-label")))
-  .flatMap((s) => [...s.querySelectorAll('text[text-anchor="end"]')].map((x) => x.textContent));
+  .flatMap(ylab);
 check(small.join(",") === "0,0.2,0.4,0.6,0.8", `insights: a small hourly range has steps 0, 0.2 ... 0.8, not 0.6000000000000001 (${small.join(", ")})`);
 el._solarCmp = clone(cmp);
 draw("insights", { solar_forecast: SF });

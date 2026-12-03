@@ -16,7 +16,7 @@ export default (U) => {
       const before = out.length;
       this._alertBanner(a, out, nameOf, TEXT);
       const scope = a.startsWith("meter") ? _t("plan.for_this_meter_only") : a.startsWith("griddisagree") || a === "tariffdrift" ? "" : _t("plan.for_this_battery_only");
-      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <span style="white-space:nowrap"><button class="btn sm" data-act="alert-copy" data-key="${esc(a)}" title="Copy this alert's full text, to paste into a message or an issue">Copy</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="24" title="Silence it${scope} for a day: it comes back by itself">Snooze 1 day</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="168" title="Silence it${scope} for 7 days: it comes back by itself">Snooze 7 days</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="Stop this alert${scope} until you bring it back (Settings > Alerts lists it)">Suppress</button></span></div>`);
+      if (out.length > before) out[out.length - 1] = out[out.length - 1].replace(/<\/div>$/, ` <span style="white-space:nowrap"><button class="btn sm" data-act="alert-copy" data-key="${esc(a)}" title="${_t("plan.copy_this_alert_s_full_text")}">${_t("plan.copy")}</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="24" title="${_t("plan.silence_it_for_a_day_it", { scope })}">${_t("plan.snooze_1_day")}</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" data-h="168" title="${_t("plan.silence_it_for_7_days_it", { scope })}">${_t("plan.snooze_7_days")}</button> <button class="btn sm" data-act="alert-suppress" data-key="${esc(a)}" title="${_t("plan.stop_this_alert_until_you_bring", { scope })}">${_t("plan.suppress")}</button></span></div>`);
     }
     const sup = (this.live.suppressed || []).filter((x) => x.active).length;
     if (sup) out.push(`<div class="banner info">${_t("plan.suppressed_alert_active_settings_alerts_amp", { sup, p0: sup > 1 ? _t("plan.s_are") : _t("plan.is") })}</div>`);
@@ -71,7 +71,7 @@ export default (U) => {
         return;
       }
       if (kind === "tariffdrift") { out.push(`<div class="banner warn">${_t("plan.your_cheap_rate_hours_no_longer")}</div>`); return; }
-      const what = kind === "alarm" ? `reports: ${rest.join(":")}` : TEXT[kind] || kind;   // an alarm key carries the battery's own alarm text
+      const what = kind === "alarm" ? _t("plan.reports", { p0: rest.join(":") }) : TEXT[kind] || kind;   // an alarm key carries the battery's own alarm text
       out.push(`<div class="banner warn">${id ? esc(nameOf(id)) + ": " : ""}${esc(what)}</div>`);
     }
   },
@@ -127,7 +127,7 @@ export default (U) => {
     const names = (g) => !g.device_ids.length ? _t("plan.all_batteries") : g.device_ids.map((id) => (this.data.devices.find((d) => d.device_id === id) || {}).name || id).join(", ");
     const gcards = goals.map((g) => `<div class="card sch ${g.enabled ? "" : "off"}">
       <label class="switch"><input type="checkbox" data-gtoggle="${esc(g.id)}" ${g.enabled ? "checked" : ""}><i></i></label>
-      <div class="meta"><div class="when">${g.target_soc}% by ${g.by}</div><div style="font-weight:600">${esc(g.id)}</div>
+      <div class="meta"><div class="when">${_t("plan.by", { target_soc: g.target_soc, by: g.by })}</div><div style="font-weight:600">${esc(g.id)}</div>
         <div class="sub">${esc(names(g))}${g.source === "solar" ? _t("plan.solar_only") : g.source === "both" ? _t("plan.solar_first_then_grid") : ""}${g.use_forecast ? _t("plan.less_when_solar_is_forecast") : ""}${g.max_power_w ? _t("plan.max") + fmtW(g.max_power_w) : ""}</div>
         <div class="dayrow">${DAYS.map((d, i) => `<span class="${g.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div></div>
       <div><button class="btn sm" data-act="edit-goal" data-id="${esc(g.id)}">${_t("plan.edit")}</button></div></div>`).join("");
@@ -167,7 +167,7 @@ export default (U) => {
       const segs = (pv.segments[d.device_id] || []).filter((sg) => Date.parse(sg.end) > Date.now());
       const lines = segs.map((sg) => {
         const m = MODES[sg.mode] || MODES.hold;
-        const pw = sg.power_w ? ` at ${fmtW(sg.power_w)}` : sg.shared_w ? ` ${_t("plan.shared_with_its_other_batteries", { p0: fmtW(sg.shared_w) })}` : "";
+        const pw = sg.power_w ? ` ${_t("plan.at", { p0: fmtW(sg.power_w) })}` : sg.shared_w ? ` ${_t("plan.shared_with_its_other_batteries", { p0: fmtW(sg.shared_w) })}` : "";
         return `<li>${hm(sg.start)}–${hm(sg.end)}: <b>${esc(m.label)}</b>${pw}, ${esc(why(sg.source))}</li>`;
       });
       const r = rb[d.device_id];

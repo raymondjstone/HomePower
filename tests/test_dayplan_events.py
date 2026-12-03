@@ -95,6 +95,20 @@ def test_engine_follows_the_plan_for_export_and_hold():
     assert "a" not in off.wants                                  # neither feature on: the plan changes nothing
 
 
+def test_a_battery_told_something_else_takes_no_share_of_the_planned_export():
+    from core.dayplan import DayPlan
+    from core.models import Desired
+    from core.schedule import ScheduleEntry
+    peak = T0 + timedelta(hours=3)
+    base = dict(now=peak, settings=Settings(export_discharge=True), day_plan=DayPlan(export_now_w=4000), export_price_now=0.30,
+                buyback_price=0.07)
+    r = compute(World(devices=[_dev("a"), _dev("b")], overrides={"a": Desired(Mode.HOLD)}, **base))
+    assert r.wants["a"].mode is Mode.HOLD and (r.wants["b"].mode, r.wants["b"].power_w) == (Mode.DISCHARGE, 3000)   # all it can
+    hold = ScheduleEntry("keep", frozenset({"a"}), time(0, 0), time(0, 0), Desired(Mode.HOLD), all_day=True)
+    r = compute(World(devices=[_dev("a"), _dev("b")], schedules=[hold], **base))
+    assert r.wants["a"].mode is Mode.HOLD and r.wants["b"].power_w == 3000
+
+
 # ------------------------------------------------------------------ saving sessions
 def test_event_windows_from_a_calendar_and_from_octopus_joined_sessions():
     cal = {"message": "Saving session", "start_time": "2026-11-18 17:30:00", "end_time": "2026-11-18 18:30:00"}

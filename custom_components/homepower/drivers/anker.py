@@ -464,8 +464,8 @@ class AnkerModbusDriver:
                 continue
             if mode == 2 and cur == want:
                 continue
-            if mode != 0 and cur and cur < want and not ours:
-                continue          # the inverter already has a stricter limit someone else set: leave it alone
+            if mode != 0 and (cur or mode == 2) and cur < want and not ours:
+                continue          # the inverter already has a stricter limit someone else set (0 W fixed: no export at all): leave it alone
             if not ours and label not in orig:
                 orig[label] = [int(mode), int(cur)]              # what the slot had before HomePower's first write
             await self.client.write_multiple(10074 + base + 1, from_i32(int(want), order))

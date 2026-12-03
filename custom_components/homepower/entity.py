@@ -104,7 +104,11 @@ def prepare_devices(hass: HomeAssistant, entry: ConfigEntry, stored: Iterable[st
     deleted while HomePower was not loaded are gone. Cosmetic: it never stops setup."""
     try:
         registry = dr.async_get(hass)
-        registry.async_get_or_create(config_entry_id=entry.entry_id, **system_device(entry.entry_id))
+        info = system_device(entry.entry_id)
+        if from_info := getattr(registry, "async_get_or_create_from_info", None):
+            from_info(config_entry_id=entry.entry_id, device_info=info)        # 2026.12+: a device info is no dict to unpack
+        else:
+            registry.async_get_or_create(config_entry_id=entry.entry_id, **info)
         keep = battery_ids(entry.entry_id, stored, meters)
         for device in list(dr.async_entries_for_config_entry(registry, entry.entry_id)):
             if not device.identifiers & keep:

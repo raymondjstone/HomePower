@@ -93,8 +93,13 @@ async def main():
     pv = await must("homepower/preview", hours=24)
     print("preview  :", len(pv["segments"]["a"]), "segments,", len(pv["conflicts"]), "conflict(s)")
     assert pv["conflicts"], "S1 and S2 tie at the same priority and clash"
+    coord.alerts.observe("offline:a", True, 0.0)        # an active alert: the panel shows it in words, not as "offline:a"
     dg = await must("homepower/diagnostics")
     assert dg["devices"]["a"]["driver"] == "anker_modbus"
+    assert "offline:a" in dg["alerts"] and len(dg["alert_labels"]) == len(dg["alerts"]), dg
+    lab = dg["alert_labels"][dg["alerts"].index("offline:a")]
+    assert "offline:a" not in lab and lab.startswith(mgr.devices["a"]["name"]), lab
+    coord.alerts.forget("offline:a")
     await must("homepower/override", device_ids=["a"], mode="charge", power_w=1000, target_soc=100, minutes=10)
     await must("homepower/override/clear", device_ids=["a"])
     await must("homepower/flag", flag="backup", enabled=True); assert mgr.backup
