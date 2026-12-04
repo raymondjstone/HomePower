@@ -925,6 +925,9 @@ def test_ecoflow_refusal_and_rate_limit_back_off_and_say_so():
             await d.apply(Desired(Mode.HOLD))
         with pytest.raises(ValueError):                           # backing off: no second attempt reaches EcoFlow
             await d.apply(Desired(Mode.HOLD))
+        d.api._q = {"soc": 41, "backupReverseSoc": 10}              # but the battery is still read: never shown offline for it
+        a = await d.read()
+        assert a.online and a.soc == 41, a
         d.api = FakeApi({})
         await d.apply(Desired(Mode.AUTO))                         # handing back is still attempted while backing off
         assert d.api.sent
@@ -2089,6 +2092,8 @@ def test_ecoflow_backs_off_after_a_rate_limit():
     d.api = Limited({})
     a = asyncio.run(d.read())
     assert a.online is False and d._blocked_until > 0 and d.last_error
+    d.api = FakeApi({"soc": 50})                                  # backing off: EcoFlow is not asked again yet
+    assert asyncio.run(d.read()).online is False
 
 
 def test_a_refused_port_is_closed(monkeypatch):
