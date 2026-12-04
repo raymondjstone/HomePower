@@ -29,6 +29,12 @@ if TYPE_CHECKING:
     from .manager import HomePowerManager
 
 
+def _glow_export(e: Any, uid: str) -> bool:
+    """A Glow meter's export counter (its unique id is the export resource's, as bare as the usage one's): never the
+    grid's import."""
+    return any("export" in str(v or "").lower() for v in (getattr(e, "translation_key", None), getattr(e, "original_name", None), uid))
+
+
 class InputsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _glow_at: Any
@@ -69,7 +75,7 @@ class InputsMixin:
                         found["power"] = e.entity_id
                 elif uid.endswith("-rate") and elec:
                     found["rate"] = e.entity_id
-                elif elec and (e.device_class or e.original_device_class) == "energy" and uid and "-" not in uid[-12:]:
+                elif elec and (e.device_class or e.original_device_class) == "energy" and uid and "-" not in uid[-12:]                         and not _glow_export(e, uid):
                     found["usage"] = e.entity_id   # HandyHat original: only a daily kWh counter, no live power
         except Exception as err:  # noqa: BLE001 - registries unavailable: no auto-detection
             _LOGGER.debug("glow lookup failed: %s", err)

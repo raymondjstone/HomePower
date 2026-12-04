@@ -181,7 +181,9 @@ async def figures(h):
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     ents = [SimpleNamespace(platform=None, domain="sensor", disabled_by=None,
                             unique_id=uid, device_id="d", device_class=cls, original_device_class=None, entity_id="sensor." + name)
-            for uid, cls, name in (("m-power", "power", "glow_power"), ("m-rate", None, "glow_rate"), ("m_import_today", "energy", "glow_usage"))]
+            for uid, cls, name in (("m-power", "power", "glow_power"), ("m-rate", None, "glow_rate"), ("m_import_today", "energy", "glow_usage"),
+                                   ("x9", "energy", "glow_export_today"))]
+    ents[-1].translation_key = "export"                              # its daily export counter: never taken as the import
     from custom_components.homepower import coord_inputs as CI
     for e in ents:
         e.platform = CI.GLOW_DOMAIN
