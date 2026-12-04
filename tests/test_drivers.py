@@ -1711,6 +1711,20 @@ def test_x1_clearing_homepowers_limit_puts_back_an_installers_looser_limit_not_o
                 dev.hold[10074] = 0                                                # was off: HomePower's limit goes off again
                 assert await d.set_grid_limits(None, 3000, mine, orig) == ["export limit 3000 W"] and orig == {"export": [0, 6000]}
                 assert await d.set_grid_limits(None, None, mine, orig) == ["export limit off"] and exp()[0] == 0
+                # the mode write fails after the value went in: the tighter value is in force (the slot was in fixed watts
+                # already), so it is HomePower's, and clearing it still puts the installer's limit back
+                dev.hold[10074], dev.hold[10075], dev.hold[10076] = 2, 0, 6000
+                mine, orig = {}, {}
+                real_write = d.client.write_register
+
+                async def refuse(*a, **kw):
+                    raise ModbusError("refused", code=4)
+                d.client.write_register = refuse
+                with pytest.raises(ModbusError):
+                    await d.set_grid_limits(None, 3000, mine, orig)
+                d.client.write_register = real_write
+                assert exp() == (2, 3000) and mine == {"export": 3000} and orig == {"export": [2, 6000]}
+                assert await d.set_grid_limits(None, None, mine, orig) == ["export limit back to 6000 W"] and exp() == (2, 6000)
             finally:
                 await d.close()
     asyncio.run(go())
