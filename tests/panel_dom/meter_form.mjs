@@ -56,6 +56,7 @@ must("Anker: collected", m.kind === "anker_smart_meter_gen2" && m.meter_id === "
   && m.channels.map((c) => c.key + ":" + c.role).join() === "ct1:grid,ct2:none", JSON.stringify(m));
 click('[data-act="test-meter"]'); await wait(50);
 must("Test shows the readings", /Reading/.test(root.getElementById("mt-test").textContent) && /Solar/.test(root.getElementById("mt-test").textContent), root.getElementById("mt-test").textContent);
+must("...and asks to check the grid figure", /says import/.test(root.getElementById("mt-test").textContent));
 click('[data-act="save-meter"]'); await wait(50);
 const save = sent.find((x) => x.type === "homepower/meter/save");
 must("Save sends a new meter", save && save.new === true && save.meter.connection.host === "192.168.1.40", JSON.stringify(save));
@@ -75,6 +76,14 @@ el._closeModal();
 el._meterModal({ meter_id: "pv", name: "PV", kind: "shelly", ha_device: "dev1", channels: [{ key: "sensor.pro_em_ch1", entity: "sensor.pro_em_ch1", role: "none" }, { key: "sensor.pro_em_ch2", entity: "sensor.pro_em_ch2", role: "solar", invert: false }] }, false);
 await wait(80);
 must("Shelly edit: the saved roles, not the usual ones", root.getElementById("mt-role-0").value === "none" && root.getElementById("mt-role-1").value === "solar");
+el._closeModal();
+el._meterModal({ meter_id: "pv", name: "PV", kind: "shelly", ha_device: "dev1", channels: [{ key: "sensor.pro_em_ch1", entity: "sensor.pro_em_ch1", role: "circuit", label: "Oven" }, { key: "sensor.pro_em_ch2", entity: "sensor.pro_em_ch2", role: "solar", invert: false }] }, false);
+await wait(80);
+must("Shelly edit: a circuit keeps its own name", root.getElementById("mt-lbl-0").value === "Oven" && el._collectMeter().channels[0].label === "Oven" && root.getElementById("mt-lbl-1").value === "Channel 2 power");
+el._closeModal();
+el._meterModal({ meter_id: "am", name: "AM", kind: "anker_smart_meter_gen2", connection: { host: "1.2.3.4" }, channels: [{ key: "ct1", label: "Clamp set 1 (CT1)", role: "grid" }, { key: "ct2", label: "Garage", role: "circuit" }] }, false);
+await wait(50);
+must("Anker edit: a clamp set keeps its own name", root.getElementById("mt-lbl-1").value === "Garage" && el._collectMeter().channels[1].label === "Garage");
 
 // any other meter: a solar sensor alone is enough
 el._closeModal();
@@ -134,6 +143,14 @@ el.data.entity_ids = { ...(el.data.entity_ids || {}), external_solar_power: "sen
 el.live = { ...el.live, solar_ext_w: 900 };
 const hs = el._histSpec("solar");
 must("solar history has the other inverter", !!hs && hs.series.some((x) => x.eid === "sensor.homepower_solar_power_other_inverter"), JSON.stringify(hs && hs.series));
+const metersWas = el.data.meters, extWas = el.live.solar_ext_w;
+el.data.meters = [{ meter_id: "sub", name: "Sub", kind: "entities", channels: [{ key: "sensor.h", entity: "sensor.h", role: "house" }] }]; el.live = { ...el.live, solar_ext_w: null };
+const hs2 = el._histSpec("solar");
+must("a meter of the house alone brings no other inverter's line", !(hs2 && hs2.series.some((x) => x.eid === "sensor.homepower_solar_power_other_inverter")), JSON.stringify(hs2 && hs2.series));
+el.data.meters = [{ ...el.data.meters[0], channels: [{ key: "sensor.s", entity: "sensor.s", role: "solar" }] }];
+const hs3 = el._histSpec("solar");
+must("...a meter of solar does", !!hs3 && hs3.series.some((x) => x.eid === "sensor.homepower_solar_power_other_inverter"));
+el.data.meters = metersWas; el.live = { ...el.live, solar_ext_w: extWas };
 
 // two whole-house readings that disagree: the banner names both (a battery and a meter), not the alert's key
 el.data.devices = [...(el.data.devices || []), { device_id: "x1", name: "Garden X1", kind: "anker_x1" }];
@@ -190,5 +207,52 @@ el._render();
 const det1 = (root.querySelector(".mt-details") || {}).textContent || "";
 must("a single-phase meter: no row of phases (its other two read 0)", !/Phases/.test(det1) && /Voltage 240 V$/.test(det1), det1);
 
+// a meter of the house and its circuits (#167): any other meter's house sensor and circuits; a Shelly clamp named as a circuit
+el._closeModal();
+el.data = { ...el.data, meter_catalogue: payload.get.meter_catalogue };
+el._hass.states["sensor.oven_power"] = { state: "800", attributes: { friendly_name: "Oven power", unit_of_measurement: "W" } };
+el._meterModal({ kind: "entities", name: "", channels: [], connection: {} }, true); await wait(30);
+must("Other: a house sensor and no circuits to start with", !!root.getElementById("mt-house") && !root.getElementById("mt-circ-0"));
+click('[data-act="add-circuit-meter"]'); await wait(20);
+root.getElementById("mt-circ-0").value = "sensor.oven_power";
+root.getElementById("mt-circ-name-0").value = "Oven";
+click('[data-act="add-circuit-meter"]'); await wait(20);
+must("adding a circuit keeps what was typed in the others", root.getElementById("mt-circ-0").value === "sensor.oven_power" && root.getElementById("mt-circ-name-0").value === "Oven" && !!root.getElementById("mt-circ-1"));
+root.getElementById("mt-circ-1").value = "sensor.inverter_power";
+root.getElementById("mt-circ-inv-1").checked = true;
+root.getElementById("mt-house").value = "sensor.oven_power";
+root.getElementById("mt-name").value = "Sub";
+m = el._collectMeter();
+must("Other: the house sensor, then the circuits (a sensor used already left out; an unnamed one named after its sensor)",
+  JSON.stringify(m.channels) === JSON.stringify([{ entity: "sensor.oven_power", label: "House", role: "house", invert: false },
+    { entity: "sensor.inverter_power", label: "Inverter power", role: "circuit", invert: true }]), JSON.stringify(m.channels));
+el._closeModal();
+el._meterModal({ meter_id: "sub", name: "Sub", kind: "entities", channels: [{ key: "sensor.oven_power", entity: "sensor.oven_power", label: "Oven", role: "circuit", invert: false },
+  { key: "sensor.inverter_power", entity: "sensor.inverter_power", label: "House", role: "house", invert: true }] }, false); await wait(30);
+must("Other edit: its house sensor and circuits come back", root.getElementById("mt-house").value === "sensor.inverter_power" && root.getElementById("mt-house-inv").checked
+  && root.getElementById("mt-circ-0").value === "sensor.oven_power" && root.getElementById("mt-circ-name-0").value === "Oven");
+el._closeModal();
+click('[data-act="add-meter"]'); await wait(50);
+change("mt-kind", "shelly"); await wait(80);
+must("a channel can measure the house or a circuit", [...root.querySelectorAll("#mt-role-0 option")].map((o) => o.value).join() === "grid,solar,house,circuit,none");
+root.getElementById("mt-role-1").value = "circuit";
+root.getElementById("mt-lbl-1").value = "Garage";
+m = el._collectMeter();
+must("Shelly: a clamp as a circuit, by the name given", m.channels[1].role === "circuit" && m.channels[1].label === "Garage" && m.channels[0].label === "Channel 1 power", JSON.stringify(m.channels));
+el._closeModal();
+el.data = { ...el.data, meters: [{ meter_id: "sub", name: "Sub", kind: "entities", channels: [{ key: "sensor.oven_power", entity: "sensor.oven_power", label: "House", role: "house" }] }] };
+el.live = { ...el.live, meters: { sub: { online: true, house_w: 2100, channels: { "sensor.oven_power": 2100 }, info: {} } } };
+el.tab = "meters"; el._render();
+must("a meter's card shows the house's use", /House 2\.10 kW/.test(root.textContent), root.textContent.slice(0, 600));
+
+// Test on a meter with no grid part: no word about the grid figure
+const callWas = el._hass.callWS;
+el._hass.callWS = async (m) => m.type === "homepower/meter/probe" ? { online: true, house_w: 900, channels: { "sensor.oven_power": 900 }, info: {} } : callWas(m);
+el._meterModal({ meter_id: "sub", name: "Sub", kind: "entities", channels: [{ key: "sensor.oven_power", entity: "sensor.oven_power", label: "House", role: "house" }] }, false); await wait(30);
+click('[data-act="test-meter"]'); await wait(50);
+must("Test of a house meter: its house figure, no grid check", /House 900 W/.test(root.getElementById("mt-test").textContent) && !/says import/.test(root.getElementById("mt-test").textContent), root.getElementById("mt-test").textContent);
+el._hass.callWS = callWas; el._closeModal();
+el.live = { ...el.live, meters: { sub: { online: true, missing: ["house", "circuit"], channels: {}, info: {} } } }; el.tab = "meters"; el._render();
+must("a part with no reading is named in words", /No house use or circuit reading/.test(root.textContent), root.textContent.slice(0, 600));
 console.log(failures ? `${failures} FAILED` : "all meter form checks passed");
 process.exit(failures ? 1 : 0);

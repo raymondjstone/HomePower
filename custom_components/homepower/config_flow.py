@@ -59,7 +59,8 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             # an address HomePower already talks to, whose serial matches no battery: the same battery, its announced serial
             # written differently from the one it reports over Modbus (the scan, which reads that, catches a real swap)
             mgr = running_manager(self.hass)
-            if mgr is not None and str(discovery_info.host) in known_hosts(mgr.devices)                     and match_known(mgr.devices, "anker", str(discovery_info.host), 502, serial)[0] is None:
+            if mgr is not None and str(discovery_info.host) in known_hosts(mgr.devices) \
+                    and match_known(mgr.devices, "anker", str(discovery_info.host), 502, serial)[0] is None:
                 return self.async_abort(reason="battery_known")
             # its Modbus TCP service is on 502 (the announced port is Anker's own protocol)
             return await self._discovered({"vendor": "anker", "host": str(discovery_info.host), "port": 502, "serial": serial,

@@ -107,6 +107,12 @@ class DetailsMixin:
         st = self.coordinator._snap.devices.get(device_id) if self.coordinator else None
         out: dict[str, Any] = {"actual": actual_fields(st.actual if st else None), "registers": None, "raw": None, "changes": [], "serial": None,
                      "pv": self.coordinator.pv_view(device_id) if self.coordinator else None}
+        if self.coordinator:       # what it was told and why, and what happened; its firmware changes
+            from .core.timeline import timeline
+
+            c = self.coordinator
+            out["timeline"] = timeline(device_id, list(c.why), list(c._snap.events))
+            out["firmware"] = list(c.firmware.history.get(device_id, []))
         if driver is None:
             return out
         x1 = bool(driver.config.extra.get("house_meter"))

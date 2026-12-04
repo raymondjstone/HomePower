@@ -1,0 +1,78 @@
+"""Running an appliance at the cheapest time before a deadline (core/appliance.py)."""
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from core.appliance import Run, cheap_slots, cheapest_start, due, load, prune
+from core.rates import Slot
+
+T0 = datetime(2026, 12, 3, 20, 10, tzinfo=timezone.utc)
+
+
+def slots(prices, start=datetime(2026, 12, 3, 20, 0, tzinfo=timezone.utc)):
+    return [Slot(start + timedelta(minutes=30 * i), start + timedelta(minutes=30 * (i + 1)), p) for i, p in enumerate(prices)]
+
+
+def test_picks_the_cheapest_run_before_the_deadline():
+    sl = slots([0.30, 0.30, 0.30, 0.30, 0.10, 0.08, 0.09, 0.30, 0.30])
+    start, price = cheapest_start(sl, T0, T0 + timedelta(hours=4), 60)
+    assert start == datetime(2026, 12, 3, 22, 30, tzinfo=timezone.utc) and price == 0.085
+    # the deadline cuts it short: the best run that still fits
+    start, _ = cheapest_start(sl, T0, datetime(2026, 12, 3, 22, 45, tzinfo=timezone.utc), 60)
+    assert start <= datetime(2026, 12, 3, 21, 45, tzinfo=timezone.utc)
+
+
+def test_no_prices_and_no_time():
+    assert cheapest_start([], T0, T0 + timedelta(hours=5), 60) == (T0, None)
+    with pytest.raises(ValueError):
+        cheapest_start([], T0, T0 + timedelta(minutes=30), 60)
+
+
+def test_runs_go_on_off_and_are_pruned():
+    r = Run("r", "switch.dw", 60, (T0 + timedelta(hours=5)).isoformat(), (T0 + timedelta(hours=1)).isoformat(), 0.1)
+    assert due(r, T0) is None and due(r, T0 + timedelta(hours=1)) == "on"
+    assert due(r, T0 + timedelta(hours=4, minutes=30)) == "missed"                  # too late to finish by the deadline
+    r.state = "running"
+    assert due(r, T0 + timedelta(hours=1, minutes=30)) is None and due(r, T0 + timedelta(hours=2)) == "off"
+    r.switch_off = False
+    assert due(r, T0 + timedelta(hours=3)) == "finish"                              # left on: just over
+    runs = load({"r": r.dump(), "x": {**r.dump(), "id": "y"}, "z": {"id": "z"}, "w": {**r.dump(), "id": "w", "start": "bad"},
+                 "v": {**r.dump(), "id": "v", "state": "odd"}})
+    assert set(runs) == {"r"} and load(None) == {}
+    runs["r"].state = "done"
+    prune(runs, T0 + timedelta(hours=10))
+    assert "r" in runs
+    prune(runs, T0 + timedelta(hours=30))
+    assert runs == {}
+
+
+def test_no_prices_but_cheap_hours():
+    cheap = lambda t: t.hour < 5 or t.hour >= 23                                    # 23:00-05:00 cheap
+    sl = cheap_slots(T0, T0 + timedelta(hours=10), cheap)
+    assert sl[0].start == T0 and sl[0].end == T0.replace(minute=30) and sl[-1].end == T0 + timedelta(hours=10)
+    start, price = cheapest_start(sl, T0, T0 + timedelta(hours=10), 60)
+    assert start == T0.replace(hour=23, minute=0) and price == 0.0
+
+
+def test_a_run_on_the_nights_the_clocks_change_lasts_as_long_as_it_says():
+    from datetime import datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    from core.appliance import Run, cheap_slots, cheapest_start, due
+
+    L, utc = ZoneInfo("Europe/London"), timezone.utc
+    for month, day, real_h in ((3, 28, 2.8333), (10, 31, 4.8333)):      # 00:10-04:00 local: 1 h shorter, 1 h longer in real time
+        now, by = datetime(2027, month, day, 0, 10, tzinfo=L), datetime(2027, month, day, 4, 0, tzinfo=L)
+        sl = cheap_slots(now, by, lambda t: time(0, 30) <= t < time(3, 30))
+        spans = [(s.end.astimezone(utc) - s.start.astimezone(utc)).total_seconds() for s in sl]
+        assert all(x > 0 for x in spans) and abs(sum(spans) / 3600 - real_h) < 1e-3, (month, spans)
+        assert all(s.start.tzinfo is L for s in sl), "slots in local time"
+        start, price = cheapest_start(sl, now, by, 120)
+        assert start == datetime(2027, month, day, 0, 30, tzinfo=L) and price == 0.0, (start, price)
+        run = Run(id="r", entity_id="switch.dw", minutes=120, by=by.isoformat(), start=start.isoformat(), price=0.0, state="running")
+        off_at = start.astimezone(utc) + timedelta(minutes=120)          # two real hours after it started
+        assert due(run, (off_at - timedelta(minutes=1)).astimezone(L)) is None, "still running an hour of wall clock 'later'"
+        assert due(run, off_at.astimezone(L)) == "off"
+    # spring: a 3-hour run from 00:30 cannot end by 03:00 local (only 1.5 real hours away)
+    import pytest
+    with pytest.raises(ValueError):
+        cheapest_start([], datetime(2027, 3, 28, 0, 30, tzinfo=L), datetime(2027, 3, 28, 3, 0, tzinfo=L), 180)

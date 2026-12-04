@@ -43,6 +43,12 @@ def test_register_map_with_a_junk_function_code_is_a_map_error():
         parse_map(base)
     with pytest.raises(MapError):
         parse_map({"soc": {"addr": 1}, "power": {"addr": 2, "scale": "nan"}})
+    ctl = {"soc": {"addr": 1}, "power": {"addr": 2}, "setpoint": {"addr": 10}}
+    for mode in ({"addr": 11, "control_value": 70000, "auto_value": 0}, {"addr": 11, "control_value": 3, "auto_value": -1},
+                 {"addr": 11, "type": "i16", "control_value": 40000, "auto_value": 0}):
+        with pytest.raises(MapError):                    # it would wrap round into another value: another mode
+            parse_map({**ctl, "mode": mode})
+    assert parse_map({**ctl, "mode": {"addr": 11, "type": "i16", "control_value": -1, "auto_value": 0}})["mode"]["control_value"] == -1
 
 
 def test_network_scan_never_covers_a_public_address():
@@ -145,8 +151,8 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
                 sys.modules.pop(k, None)
 
     class St:
-        def __init__(self, state, unit=None):
-            self.state, self.attributes = state, {"unit_of_measurement": unit} if unit else {}
+        def __init__(self, state, unit=None, **attrs):
+            self.state, self.attributes = state, {**({"unit_of_measurement": unit} if unit else {}), **attrs}
 
     calls = []
 
@@ -162,6 +168,20 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     assert act.power_w == 1500 and act.set_power_w == 1200
     asyncio.run(a.apply(Desired(Mode.CHARGE, 2000)))
     assert calls[0] == ("number", "set_value", {"entity_id": "number.w", "value": 2.0})
+    # a power limit set above what the number entity takes: the most it takes is sent, not a value Home Assistant refuses
+    Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
+                                                       "number.w": St("1.2", "kW", min=0.1, max=1.5)}.get(e))
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.CHARGE, 2000)))
+    assert ("number", "set_value", {"entity_id": "number.w", "value": 1.5}) in calls, calls
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.HOLD)))
+    assert not [c for c in calls if c[1] == "set_value" and c[2]["value"] > 0], "a Hold's 0 W is never raised to the entity's minimum"
+    Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
+                                                       "number.w": St("1.2", "kW", max=True)}.get(e))
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.CHARGE, 2000)))
+    assert ("number", "set_value", {"entity_id": "number.w", "value": 2.0}) in calls, "a max of True is not a max of 1"
 
 
 def test_damaged_saved_insights_never_stop_start_up_or_the_daily_figures():
@@ -176,3 +196,24 @@ def test_damaged_saved_insights_never_stop_start_up_or_the_daily_figures():
     t = HealthTrend({"a": {"2026-11-01": {"tmax": "hot", "spread": 1.0}}})
     t.update("2026-11-01", "a", 40.0, ())
     assert t.days["a"]["2026-11-01"]["tmax"] == 40.0
+
+
+def test_a_cheap_rate_that_starts_where_it_ends_is_refused_and_never_all_day():
+    from datetime import time
+    import pytest
+    from core.rates import RateTable
+    from core.settings import SettingsError, clean
+
+    with pytest.raises(SettingsError):
+        clean({"offpeak_start": "00:30", "offpeak_end": "0:30"})
+    assert clean({"offpeak_start": "00:30", "offpeak_end": "04:30"})["offpeak_end"] == "04:30"
+    t = RateTable(peak=30.0, offpeak=8.0, offpeak_start=time(0, 30), offpeak_end=time(0, 30), extra_windows=[(time(13, 0), time(13, 0))])
+    assert t.windows == [] and not t.in_cheap_window(time(12, 0)), "a saved or guessed window like that is no window"
+
+
+def test_a_price_sensors_unit_says_pence_or_main_units():
+    from core.rates import per_kwh_scale, unit_kind
+
+    assert [unit_kind(u) for u in ("p/kWh", "c/kWh", "ct / kWh", "GBP/kWh", "€/kWh", "EUR/MWh", "kWh", "", None, "GBP")] == \
+        ["pence", "pence", "pence", "main", "main", "main", None, None, None, None]
+    assert per_kwh_scale("EUR/MWh") == 0.001 and per_kwh_scale("GBP/kWh") == 1.0 and per_kwh_scale(None) == 1.0

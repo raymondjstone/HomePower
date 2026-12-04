@@ -303,9 +303,21 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
             m = AnkerModbusDriver(cfg(dev.port))
             m.config.kind = "anker_solarbank_max_ac"                          # a model Anker publishes the totals for
             try:
+                assert (await m.read()).totals is None                        # a first value waits for the next read to agree
                 a = await m.read()
                 assert a.totals == {"charge": 1234.5, "discharge": 1100.0, "load": 3000.0, "grid_in": 500.0, "grid_out": 700.0}
                 assert a.eps_w is None                                        # (no backup port read: not an E5000 Pro)
+                dev.put(10034, 7000 + 65536)                                  # one read 6553.6 kWh too high (a word slipped)
+                assert (await m.read()).totals["grid_out"] == 700.0           # not taken on its own
+                dev.put(10034, 7001)
+                assert (await m.read()).totals["grid_out"] == 700.1, "the true value after it still counts"
+                dev.put(10034, 9000)                                          # a real jump (a long time unread): two reads agree
+                assert (await m.read()).totals["grid_out"] == 700.1
+                assert (await m.read()).totals["grid_out"] == 900.0
+                order, kept = m._order, dict(m._tot_last)
+                m._order = None                                               # word order not known: nothing new is read
+                assert m._totals([0xFFFF] * 400) == kept
+                m._order = order
                 dev.put(10022, 0); dev.put(10024, 10990); dev.put(10026, 30010)   # a 0 and a drop: bad reads
                 dev.put(10030, 0x7FFFFFFF)                                       # far beyond any battery's life: a bad read
                 a = await m.read()
@@ -1822,6 +1834,12 @@ def test_a_battery_reports_its_own_lifetime_energy():
                     assert (await d.read()).own_kwh == want, fw
                 finally:
                     await d.close()
+            d = AnkerModbusDriver(cfg(dev.port))
+            try:
+                d._order = None                                       # the word order not known: not read (no guessing)
+                assert await d._read_own_kwh() is True and d._own_kwh is None
+            finally:
+                await d.close()
     asyncio.run(go())
 
 
@@ -2059,3 +2077,37 @@ def test_how_much_of_a_batterys_own_solar_is_used():
     assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=300.0, ac_w=900.0)) == 300.0       # never more than its panels give
     assert battery_pv_used(Actual(online=True, power_w=0.0, pv_w=300.0)) == 300.0                   # no AC figure: all of it
     assert battery_pv_used(Actual(online=True, power_w=0.0)) is None
+
+
+def test_a_modbus_connection_that_opens_after_a_close_is_let_go():
+    """An unload (close) while a read is still connecting: the connection that then opens is closed, not left holding a
+    meter or battery that accepts one connection at a time."""
+    import pytest
+    from hp.drivers import modbus as mb
+
+    async def run():
+        accepted, received = [], []
+        async def handle(r, w):
+            accepted.append(w)
+            received.append(await r.read(100))                 # b"" once the client closes; a request if one is sent
+        srv = await asyncio.start_server(handle, "127.0.0.1", 0)
+        port = srv.sockets[0].getsockname()[1]
+        c = mb.ModbusTcpClient("127.0.0.1", port, 1, timeout=0.3)
+        real_open = asyncio.open_connection
+        async def slow_open(host, p):
+            conn = await real_open(host, p)
+            await c.close()                                    # the unload, while the connection was being made
+            return conn
+        asyncio.open_connection = slow_open
+        try:
+            with pytest.raises(mb.ModbusError) as err:
+                await c.read_input(10620, 2)
+        finally:
+            asyncio.open_connection = real_open
+        assert err.value.reason == "closed" and c._w is None
+        await asyncio.sleep(0.1)
+        assert received == [b""], f"closed without a request sent over it: {received}"
+        for w in accepted:
+            w.close()
+        srv.close()
+    asyncio.run(run())

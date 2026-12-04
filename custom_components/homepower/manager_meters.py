@@ -25,6 +25,8 @@ _LOGGER = logging.getLogger(__name__.rsplit(".", 1)[0] + ".manager")   # the man
 class MetersMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         check_not_a_socket: Any
+        _remove_socket_entities: Any
+        sockets: dict[str, dict[str, Any]]
         _apply: Any
         _forget_suppressed: Any
         _meter_srcs: dict[str, tuple[dict[str, Any], Any]]
@@ -96,19 +98,34 @@ class MetersMixin:
         self._check_x1_meter(m)
         had = {c.get("entity") for c in (self.meters.get(m["meter_id"]) or {}).get("channels", [])}     # only a newly picked one
         self.check_not_a_socket([c.get("entity") for c in m.get("channels", []) if c.get("entity") not in had], "a smart meter's reading")
+        gone = self._circuit_ids()
         self.meters[m["meter_id"]] = m
+        self._drop_circuits(gone - self._circuit_ids())
         await self._apply()
         return m
+
+    def _circuit_ids(self) -> set[str]:
+        from .core.meters import circuit_sockets
+
+        return {c["socket_id"] for c in circuit_sockets(list(self.meters.values()))}
+
+    def _drop_circuits(self, gone: set[str]) -> None:
+        """The energy sensors of circuits no longer measured (core/meters.circuit_sockets; their figures go in coord_sockets),
+        unless a socket added by hand has that id."""
+        for sid in gone - set(self.sockets):
+            self._remove_socket_entities(sid)
 
     async def delete_meter(self, meter_id: str) -> None:
         if meter_id not in self.meters:
             raise ValidationError("unknown meter")
+        gone = self._circuit_ids()
         self.meters.pop(meter_id)
+        self._drop_circuits(gone - self._circuit_ids())
         self._forget_suppressed(meter_id)
         self._remove_meter_entities(meter_id)
         if self.coordinator is not None:                 # its energy totals: a new meter with the same name starts from zero
-            from .core.meters import meter_energy_keys
-            for key in meter_energy_keys(meter_id):
+            from .core.meters import meter_energy_keys, meter_house_key
+            for key in (*meter_energy_keys(meter_id), meter_house_key(meter_id)):
                 for end in ("_in", "_out"):
                     self.coordinator.meter.totals.pop(key + end, None)
             for key in [k for k in self.coordinator.meter.totals if k.startswith(f"mcount:{meter_id}:")]:

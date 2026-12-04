@@ -42,6 +42,11 @@ async def main():
     t, src = await coord._tomorrow_temp(tomorrow)
     assert (t, src) == (-2.0, "weather entity (daily)"), (t, src)
     assert seen and seen[0] == {"entity_id": "weather.home", "type": "daily"}, seen
+    # a weather entity shown in °F (its own unit, set apart from Home Assistant's): its forecast is read in °F
+    hass.states.async_set("weather.home", "cloudy", {"temperature": 37.4, "temperature_unit": "°F"})
+    t, _src = await coord._tomorrow_temp(tomorrow)
+    assert round(t, 1) == round(((1.0 - 32) / 1.8 + (-5.0 - 32) / 1.8) / 2, 1), t
+    hass.states.async_set("weather.home", "cloudy", {"temperature": 3.0, "temperature_unit": "°C"})
     coord._observe_temp(dt_util.now())
     assert round(coord.temp_log.days[dt_util.now().strftime("%Y-%m-%d")][0], 1) == 3.0      # the sensor (37.4 F = 3 C)
     await coord._refresh_weather()

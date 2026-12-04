@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from .adapters.base import DeviceAdapter
 from .const import DOMAIN, UPDATE_INTERVAL_S
 from .core.alerts import AlertTracker
+from .core.clock import later
 from .core.energy import EnergyMeter, Ledger
 from .core.engine import DevIn, Result, World, compute
 from .core.goals import Goal
@@ -47,6 +48,8 @@ from .coord_reports import ReportsMixin
 from .coord_inputs import InputsMixin
 from .coord_meters import CoordMetersMixin
 from .coord_sockets import CoordSocketsMixin
+from .coord_trial import TrialMixin
+from .coord_appliance import ApplianceMixin
 from .coord_accounting import AccountingMixin
 
 if TYPE_CHECKING:
@@ -61,7 +64,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -135,6 +138,15 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         self.charge_watch = ChargeWatch()                    # told to charge but nothing happens
         self.traces = CommandTrace(manager.trace_data)       # what happened after each command to EcoFlow batteries
         self.plan_log = PlanLog(manager.plan_log_data)       # planned against actual power per half hour
+        from .core.shadow import ShadowLog
+        self.shadow = ShadowLog(getattr(manager, "shadow_data", None))   # what control of a monitor-only battery would have done
+        self.shadow_wants: dict[str, Desired] = {}
+        from .core.firmware import FirmwareLog
+        self.firmware = FirmwareLog(getattr(manager, "firmware_data", None))   # each battery's firmware version, and changes
+        from .core.appliance import load as load_runs
+        self.appliances = load_runs(getattr(manager, "appliances_data", None))   # appliances to run at the cheapest time
+        from .core.trial import load as load_trials
+        self.trials = load_trials(getattr(manager, "trials_data", None))   # guided first control, with a trial period
         self.health = Health(manager.health_data)           # weekly round-trip efficiency per battery
         self.grid_events = GridEvents(manager.grid_events)  # each time a battery reported the grid down
         self.trend = HealthTrend(manager.trend_data)        # daily temperature and pack-voltage spread per battery
@@ -180,7 +192,11 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
 
     @property
     def away(self) -> bool:
-        return self.manager.away or self._entity_on(self.settings.away_entity, ("on", "away", "not_home"))
+        ent = self.settings.away_entity
+        if ent.split(".", 1)[0] in ("person", "device_tracker"):      # at work, at school: a zone's name is not home either
+            st = self.hass.states.get(ent)
+            return self.manager.away or bool(st and st.state not in ("home", "unknown", "unavailable", ""))
+        return self.manager.away or self._entity_on(ent, ("on", "away", "not_home"))
 
     def _entity_on(self, entity_id: str, states: tuple[Any, ...] = ("on",)) -> bool:
         st = self.hass.states.get(entity_id) if entity_id else None
@@ -255,7 +271,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
                         if device_ids and a.config.device_id in device_ids and desired.mode not in a.config.caps.supported_modes)
         if unable:       # it would be left to its own control instead: say so
             raise ValueError(f"{', '.join(unable)} cannot be told to {desired.mode.value}")
-        until =dt_util.now() + timedelta(minutes=minutes)
+        until = later(dt_util.now(), timedelta(minutes=minutes))           # real minutes, whatever the clocks do
         for a in self.adapters:
             if not device_ids or a.config.device_id in device_ids:
                 self.overrides[a.config.device_id] = (desired, until)
@@ -477,6 +493,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
             solar_ceiling=self._solar_ceilings(now, actuals, rates),
             efficiency={a.config.device_id: charge_efficiency((self.health.efficiency(a.config.device_id) or _NO_EFFICIENCY)[-1][1]) for a in adapters},
+            wear=self._wear_weights(actuals),
             price_now=self._price_now(rates, now), price_later_max=self._price_later_max(rates, now),
             cold_extra_wh=self.weather.get("extra_wh", 0.0) if self.settings.weather_boost else 0.0,
             cold_note=self.weather.get("note", ""),
@@ -487,6 +504,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
             self._log_failure("engine", "decision engine failed; leaving the batteries alone this cycle")
             res = Result(notes=["internal error in the decision engine: no commands were sent this cycle (see the Home Assistant log)"])
         self.last_result = res
+        self.shadow_wants = self._shadow_compute(world)
 
         to_send: list[Any] = []                 # (adapter, command) to send once every battery has been decided
         for a in adapters:
@@ -561,7 +579,7 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
         if not self.paused:
             await self._keepalive(mono, adapters)
         self.last_grid = grid
-        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._record_plan(now, actuals), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
+        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
                      lambda: self._divert(mono, actuals, grid), lambda: self._sync_x1_limits(mono, adapters),
                      lambda: self._note_solar(now))
@@ -787,6 +805,10 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
             before = await within(a.read())
             if not step("battery readable", before.online, "" if before.online else "could not read the battery"):
                 return {"ok": False, "steps": steps}
+            free = not before.protected          # its own protection, or the grid down and it running the house: never fought
+            if not step("battery free to be told", free, "" if free else ("the grid is down and it is running the house" if before.off_grid
+                        else "it reports its own protection (calibrating, or a fault)") + ": test again once that has ended"):
+                return {"ok": False, "steps": steps}
             soc = before.soc if before.soc is not None else 50
             if Mode.CHARGE in caps.supported_modes and soc < 95:
                 want = Desired(Mode.CHARGE, min(self._test_watts(a), caps.max_charge_w or 100))
@@ -908,10 +930,26 @@ class HomePowerCoordinator(CoordMetersMixin, CoordSocketsMixin, InputsMixin, Acc
             _LOGGER.warning("a command was still going out after %s s; handing the batteries back anyway",
                             HANDBACK_TIMEOUT_S if closing else APPLY_TIMEOUT_S + READ_TIMEOUT_S)
         try:
+            if closing:
+                await self._release_diverter()
             await self._release_all(force)
         finally:
             if got:
                 self._send_lock().release()
+
+    async def _release_diverter(self) -> None:
+        """Unloaded, disabled or removed: a load switched on for spare solar is switched off, or nothing would ever switch it
+        off again and it would run on the grid (an immersion heater all night). A restart or reload decides it afresh."""
+        ent = getattr(self, "_divert_entity", "") or getattr(self.manager, "divert_on", "")
+        if not (ent and getattr(self, "diverter", None) is not None and self.diverter.on):
+            return
+        try:
+            await asyncio.wait_for(self.hass.services.async_call("homeassistant", "turn_off", {"entity_id": ent}, blocking=True),
+                                   HANDBACK_TIMEOUT_S)
+            self.diverter.on, self.manager.divert_on = False, ""
+            self._log("divert", f"{ent} switched off (HomePower stopping)")
+        except Exception:  # noqa: BLE001 - stopping must still finish; remembered, so the next start switches it off
+            _LOGGER.warning("could not switch %s off while stopping", ent, exc_info=True)
 
     def _send_lock(self) -> asyncio.Lock:
         lock = getattr(self, "_send_lock_obj", None)

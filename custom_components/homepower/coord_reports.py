@@ -81,6 +81,7 @@ class ReportsMixin:
         _price_now: Any
         _price_slots: Any
         _rates: Any
+        _unit: Any
         _rates_entity: Any
         _snap: Snapshot
         _tariff: Any
@@ -108,10 +109,15 @@ class ReportsMixin:
         overrides: Any
         paused: Any
         plan_log: PlanLog
+        shadow: Any
+        trials_view: Any
         profile: LoadProfile
         pv_health: PvHealth
         rate_learner: RateLearner
         schedules: Any
+        goals: Any
+        monthly_reports: Any
+        appliances_view: Any
         settings: AppSettings
         shown_actual: Any
         shown_actuals: Any
@@ -229,21 +235,47 @@ class ReportsMixin:
                 "Add integration), or pick a forecast sensor in HomePower's Settings, so overnight charging leaves room for "
                 "the next day's solar. Until then solar is counted as zero.", "tab", "settings")
         big = self._big_loads()
-        if big:
+        if big and not self.settings.ev_protect:
             add("big_loads", False, "Big loads covered by a load rule",
                 f"{', '.join(big)} looks like an EV charger or heat pump that no load rule covers, so a battery could be emptied into it. "
-                "In Settings > Protect loads, add a rule for it (for example: busy above 1000 W, block discharge).", "tab", "settings")
+                "In Settings > Protect loads, add a rule for it (for example: busy above 1000 W, block discharge), or tick 'Keep the "
+                "batteries out of EV chargers and heat pumps found automatically'.", "tab", "settings")
         add("grid", self.last_grid is not None, "Grid meter reading available", "" if self.last_grid is not None else
             "Needed for peak shaving, the export limit, solar-only charging and savings. Pick a grid sensor in Settings, add a smart "
-            "meter (Meters tab), or say which battery measures the whole house (Batteries > Edit > Limits).", "tab", "settings")
+            "meter on the grid connection (Meters tab), or say which battery measures the whole house (Batteries > Edit > Limits).", "tab", "settings")
         if self.last_grid is not None:
             age = self.grid_age_s
             fresh = age is None or age <= GRID_SLOW_AFTER_S
             add("grid_fresh", fresh, "Grid reading is live", "" if fresh else
                 f"The reading from {self.grid_source} is {age / 60:.0f} min old. Solar-only charging, peak shaving and the export "
-                "limit need a live reading: pick a faster grid sensor in Settings, or add a smart meter (Meters tab) and put it first in "
+                "limit need a live reading: pick a faster grid sensor in Settings, or add a smart meter on the grid connection (Meters tab) and put it first in "
                 "Settings > Grid meter.", "tab", "settings")
+        for x in self._idle_settings():
+            tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith("idle_schedule") else "settings"
+            add(x.key, False, x.title, x.detail, "tab", tab)
         return items
+
+    def _idle_settings(self) -> list[Any]:
+        """Settings switched on that have nothing to work with (core/idle.py). Entities are only judged missing once Home
+        Assistant has finished starting: before then, other integrations' entities are still being added."""
+        from homeassistant.core import CoreState
+
+        from .core.idle import idle_settings
+
+        running = self.hass.state is CoreState.running
+        ids = {a.config.device_id for a in self.adapters}
+        ctl = {a.config.device_id for a in self.adapters
+               if len(a.config.caps.supported_modes) > 1 and a.config.extra.get("control_enabled", True)}
+        s = self.settings
+
+        def service_exists(svc: str) -> bool:
+            dom, _, name = svc.partition(".")
+            return not running or self.hass.services.has_service(dom, name)
+
+        return idle_settings(s, all_ids=ids, controllable=ctl, goals=list(self.manager.goals.values()),
+                             schedules=list(self.manager.schedules.values()),
+                             exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists,
+                             has_export_price=s.export_price is not None or bool(s.export_rates_entity))
 
     def _big_loads(self) -> list[str]:
         """EV-charger / heat-pump power sensors no load rule covers (looked for at most every 5 minutes)."""
@@ -567,6 +599,10 @@ class ReportsMixin:
             "divert": {"entity": self.settings.divert_entity, "on": self.diverter.on} if self.settings.divert_entity else None,
             "daily": {"self_consumption": self.daily.self_consumption(day_key), "cheap_share": self.daily.cheap_share(day_key)},
             "plan_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
+            "shadow": {a.config.device_id: v for a in self.adapters       # (monitor-only ones: a controlled battery's is history)
+                       if not a.config.extra.get("control_enabled", True) and (v := self.shadow.view(a.config.device_id, now))},
+            "trials": self.trials_view(now), "big_loads": self._big_loads(), "goal_ranges": self._goal_ranges(now, actuals),
+            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(),
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "warning": self.health.degraded(a.config.device_id),
                                              "cycling": self._cycling(a.config.device_id, rates, now),
@@ -585,11 +621,61 @@ class ReportsMixin:
             "tariff_inferred": ({"start": self._tariff.start.strftime("%H:%M"), "end": self._tariff.end.strftime("%H:%M"),
                                  "offpeak": self._tariff.offpeak, "peak": self._tariff.peak, "days": round(self._tariff.days, 1)}
                                 if self._tariff else None), "currency": self.settings.currency,
+            "tariff_guess": self._tariff_guess(), "tariff_lines": self._tariff_lines(rates),
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
             "energy": {**{k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
                           for k, v in self.meter.totals.items() if not k.startswith("mcount:")},     # (a meter's last raw counts)
                        "pv_since_used": self._pv_since_used()},
         }
+
+    def _goal_ranges(self, now: datetime, actuals: dict[str, Actual]) -> dict[str, Any]:
+        """Each enabled goal with a deadline ahead: where its batteries are likely to finish (core/confidence.py), or None
+        while too little charging has been recorded to say."""
+        from .core.confidence import charge_ratios, goal_range
+        from .core.goals import next_deadline
+
+        out: dict[str, Any] = {}
+        for g in self.goals:
+            deadline = next_deadline(g, now) if g.enabled else None
+            if deadline is None:
+                continue
+            ids = {a.config.device_id for a in self.adapters if g.covers(a.config.device_id)}
+            caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters if a.config.device_id in ids}
+            online = {d: act for d in ids if (act := actuals.get(d)) is not None and act.online and act.soc is not None}
+            cap = sum(caps[d] for d in online)
+            soc = sum(caps[d] * cast(float, online[d].soc) for d in online) / cap if cap else 0.0
+            planned = sum(x.power_w * (min(x.end, deadline) - max(x.start, now)).total_seconds() / 3600 for x in self.last_result.allocs
+                          if x.device_id in online and x.start < deadline and x.end > now)     # (only what is still to come)
+            out[g.id] = goal_range(soc, cap, planned, g.target_soc, charge_ratios(self.plan_log.days, set(online)))
+        return out
+
+    def _tariff_guess(self) -> dict[str, Any] | None:
+        """The tariff the recorded import points to (core/tariff_guess.py), worked out at most once an hour."""
+        from .core.tariff_guess import guess
+
+        now = _time.monotonic()
+        cache = getattr(self, "_guess_cache", None)
+        if cache is None or now - cache[0] > 3600:
+            cache = self._guess_cache = (now, guess(self.usage.days, dt_util.now().strftime("%Y-%m-%d")))
+        return cast("dict[str, Any] | None", cache[1])
+
+    def _tariff_lines(self, rates: Any) -> str:
+        """Ready-made lines for the tariff comparison: yours (from your prices, in main units) first, then common ones."""
+        from .core.rates import to_main_units
+        from .core.tariff_guess import comparison_lines
+
+        s, unit = self.settings, self._unit(rates)
+        peak = s.price_peak if s.price_peak is not None else (rates.peak if rates is not None else None)
+        if peak is None and rates is not None and len(rates.slots) <= 1:   # a plain "price now" sensor (a Glow's rate): a flat tariff
+            # (with a table of half-hourly prices, Agile say, one half-hour's price is no flat tariff: no line of your own)
+            peak = rates.price_at(dt_util.now())
+        cheap = s.price_offpeak if s.price_offpeak is not None else (rates.offpeak if rates is not None else None)
+        wins = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.windows if rates is not None else [])]
+
+        def main(p: float | None) -> float | None:
+            return None if p is None else round(to_main_units(p, unit), 4)
+
+        return comparison_lines(main(peak), main(cheap), wins)
 
     def _pv_since_used(self) -> float:
         """What the panels gave since solar energy used started being counted, the figure that is compared with it."""

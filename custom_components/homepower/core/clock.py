@@ -1,7 +1,22 @@
 """Local wall-clock times as real moments, across the clock changes."""
 from __future__ import annotations
 
-from datetime import date, datetime, time, timezone, tzinfo
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
+
+
+def later(t: datetime, delta: timedelta) -> datetime:
+    """`delta` of real time after `t`, in t's own time zone. (t + delta adds it on the wall clock: an hour out when the clocks
+    change in between, so an hour's override could last none or two.)"""
+    return (t.astimezone(timezone.utc) + delta).astimezone(t.tzinfo) if t.tzinfo is not None else t + delta
+
+
+def since(now: datetime, t: time) -> float:
+    """Seconds of real time since the local clock read `t` today (negative before then). A time the clocks skip counts from
+    the jump: a daily 01:30 on the spring-forward night is due at 02:00, not missed."""
+    then = local_at(now.date(), t, now.tzinfo)
+    if now.tzinfo is None:
+        return (now - then).total_seconds()
+    return (now.astimezone(timezone.utc) - then.astimezone(timezone.utc)).total_seconds()
 
 
 def local_at(d: date, t: time, tz: tzinfo | None) -> datetime:

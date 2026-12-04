@@ -272,6 +272,12 @@ async def main():
     coord._notify = note
     import time as _t
     base = _t.monotonic()
+    from homeassistant.core import CoreState
+    hass.set_state(CoreState.starting)               # Home Assistant still starting: its other integrations' sensors may not be here yet
+    await coord._check_meter_alerts(base - 3600)
+    await coord._check_meter_alerts(base - 1)
+    assert not notes and "meteroffline:house" not in coord.alerts.keys(), "no alert while Home Assistant starts"
+    hass.set_state(CoreState.running)
     await coord._check_meter_alerts(base)
     await coord._check_meter_alerts(base + 5 * 60.0 + 1)
     assert notes and notes[-1][0] == "meteroffline:house" and notes[-1][1] and "House meter" in notes[-1][2] and "next source" in notes[-1][2], notes
@@ -532,12 +538,19 @@ async def main():
     lost = coord.view()["meters"]["x1meter"]                                   # (its last reading is shown a minute, marked so)
     assert "meter is offline" in lost["error"] and (not lost["online"] or lost["error"].startswith("last reading kept")), lost
     x1.inp[10631] = 0
-    await mgr.delete_device("x1")                                              # the X1 removed: its meter says why it has no reading
+    others = set(mgr.meters) - {"x1meter"}
+    from homeassistant.helpers import entity_registry as er
+    ereg = er.async_get(hass)
+    x1_ents = [ereg.async_get_or_create("sensor", "homepower", f"{entry.entry_id}_meter:x1meter_grid", config_entry=entry).entity_id]
+    await must("homepower/device/delete", device_id="x1")                    # the X1 removed: its meter (read through it) goes with it
     await coord.async_refresh()
-    assert "not in HomePower" in coord.view()["meters"]["x1meter"]["error"]
-    await must("homepower/meter/delete", meter_id="x1meter")
+    assert "x1meter" not in mgr.meters and "x1meter" not in coord.view()["meters"], mgr.meters
+    assert not any(k.startswith(("mgrid:x1meter", "msolar:x1meter", "mcount:x1meter:")) for k in coord.meter.totals), "its energy goes too"
+    assert not any(ereg.async_get(e) for e in x1_ents), "and its sensors"
+    assert set(mgr.meters) == others, "the other meters stay"
+    assert mgr._x1_driver("x1") is None and mgr._x1_driver("sb") is None, "no X1 to read a meter through: gone, or not an X1"
     x1_srv.close()
-    print("x1 meter : offered, read through the X1, its own kWh counted, one per X1, says why when it cannot be read")
+    print("x1 meter : offered, read through the X1, its own kWh counted, one per X1, removed with its X1")
 
     await coord.async_close()
     await mgr.async_close()

@@ -59,7 +59,7 @@ class GlowLocal:
         """Listen on Home Assistant's MQTT broker, if there is one. Never fails setup."""
         self._tried_at = time.monotonic()
         try:
-            if "mqtt" not in hass.config.components:
+            if self._stopped or "mqtt" not in hass.config.components:
                 return
             from homeassistant.components import mqtt
             from homeassistant.core import callback
@@ -68,14 +68,22 @@ class GlowLocal:
             def _msg(msg: Any) -> None:
                 self.on_message(msg.topic, msg.payload)
 
-            self._unsub = await mqtt.async_subscribe(hass, TOPIC, _msg, 0)
+            unsub = await mqtt.async_subscribe(hass, TOPIC, _msg, 0)
+            if self.stopped():           # unloaded while the subscription was being made: let it go, or it outlives HomePower
+                unsub()
+            else:
+                self._unsub = unsub
         except Exception:  # noqa: BLE001 - the Glow feed is a convenience: without it the other grid sources are used
             _LOGGER.debug("could not listen for a Glow display's MQTT readings", exc_info=True)
 
     async def async_ensure(self, hass: HomeAssistant) -> None:
         """Each cycle: start listening once MQTT is there (a broker set up after HomePower), trying at most once a minute."""
-        if self._unsub is None and not self._stopped and "mqtt" in hass.config.components                 and (self._tried_at is None or time.monotonic() - self._tried_at >= 60):
+        if self._unsub is None and not self._stopped and "mqtt" in hass.config.components \
+                and (self._tried_at is None or time.monotonic() - self._tried_at >= 60):
             await self.async_start(hass)
+
+    def stopped(self) -> bool:
+        return self._stopped
 
     def stop(self) -> None:
         self._stopped = True

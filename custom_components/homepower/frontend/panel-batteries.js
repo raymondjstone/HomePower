@@ -12,9 +12,26 @@ export default (U) => {
         <div class="nm"><span class="dot" style="background:${this._color(i)}"></span>${esc(d.name)} ${this._linkChip(r)}</div>
         <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${_t("batteries.modes_in_out_min_soc", { p0: esc(this._profile(d.kind).label), p1: (d.supported_modes || []).map((m) => (MODES[m] || {}).label).join(", "), p2: fmtKwh(d.capacity_wh), p3: fmtW(d.max_charge_w), p4: fmtW(d.max_discharge_w), min_soc: d.min_soc })}</div></div></div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center"><button class="btn sm" title="${_t("batteries.move_earlier")}" data-act="move-battery" data-dir="-1" data-id="${esc(d.device_id)}" ${i === 0 ? "disabled" : ""}><ha-icon icon="mdi:arrow-left" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="${_t("batteries.move_later")}" data-act="move-battery" data-dir="1" data-id="${esc(d.device_id)}" ${i === this.data.devices.length - 1 ? "disabled" : ""}><ha-icon icon="mdi:arrow-right" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="${_t("batteries.all_settings_and_readings")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.details")}</button><button class="btn sm" data-act="edit-battery" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.edit")}</button>
-          <button class="btn sm" data-act="toggle-control" data-id="${esc(d.device_id)}" data-on="${d.control_enabled === false ? 1 : 0}">${d.control_enabled === false ? _t("batteries.allow_control") : _t("batteries.stop_control_monitor_only")}</button></div></div>`;
+          <button class="btn sm" data-act="toggle-control" data-id="${esc(d.device_id)}" data-on="${d.control_enabled === false ? 1 : 0}">${d.control_enabled === false ? _t("batteries.allow_control") : _t("batteries.stop_control_monitor_only")}</button></div>${this._trialBlock(d)}</div>`;
     }).join("");
     return head + `<div class="grid g-cards">${cards}</div>`;
+  },
+
+  // Guided first control (core/trial.py): offered to a monitor-only battery that can be controlled; while one runs, its step,
+  // how far through it is and the steps so far, with buttons to end it.
+  _trialBlock(d) {
+    const t = (this.live.trials || {})[d.device_id], id = esc(d.device_id);
+    const can = (d.supported_modes || []).length > 1;
+    const offer = d.control_enabled === false && can ? `<div style="margin-top:8px;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><span class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("batteries.try_control_in_steps")}</span><button class="btn sm" data-act="trial-start" data-id="${id}" data-days="1">${_t("batteries.trial_1_day")}</button><button class="btn sm" data-act="trial-start" data-id="${id}" data-days="7">${_t("batteries.trial_7_days")}</button></div>` : "";
+    if (!t) return offer;
+    const stage = { hold: _t("batteries.trial_stage_hold"), charge: t.mode === "discharge" ? _t("batteries.trial_stage_discharge", { p0: fmtW(t.power_w) }) : d.power_control === false ? _t("batteries.trial_stage_charge_own_rate") : _t("batteries.trial_stage_charge", { p0: fmtW(t.power_w) }), watch: _t("batteries.trial_stage_watch", { days: t.days }), passed: _t("batteries.trial_passed"), failed: _t("batteries.trial_failed"), stopped: _t("batteries.trial_stopped") }[t.stage] || esc(t.stage);
+    const steps = (t.steps || []).map((x) => `<li>${x.ok ? "✓" : "✗"} ${esc(x.name)}: ${esc(x.detail)}</li>`).join("");
+    const running = ["hold", "charge", "watch"].includes(t.stage);
+    const bar = running ? `<div style="height:6px;border-radius:3px;background:var(--divider-color);margin:6px 0"><div style="height:6px;border-radius:3px;width:${Math.round((t.progress || 0) * 100)}%;background:var(--primary-color)"></div></div>` : "";
+    const until = running && t.ends ? ` ${_t("batteries.trial_until", { p0: new Date(t.ends).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })) })}` : "";
+    const follow = running && t.followed_pct != null ? ` · ${_t("batteries.trial_followed", { p0: t.followed_pct })}` : "";
+    const btns = running ? `<div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sm" data-act="trial-stop" data-id="${id}" data-keep="1">${_t("batteries.trial_end_keep")}</button><button class="btn sm" data-act="trial-stop" data-id="${id}" data-keep="0">${_t("batteries.trial_end_hand_back")}</button></div>` : "";
+    return `<div class="trial" style="margin-top:10px;border-top:1px solid var(--divider-color);padding-top:8px"><b>${_t("batteries.trial_of_control")}</b>: ${stage}${until}${follow}${t.reason ? ` <span class="sub">(${esc(t.reason)})</span>` : ""}${bar}${steps ? `<ul style="margin:4px 0;padding-left:18px;font-size:12px">${steps}</ul>` : ""}${btns}</div>${running ? "" : offer}`;
   },
 
   get _cat() { return this.data.catalogue || { profiles: [], drivers: {}, vendors: {} }; },
@@ -122,7 +139,7 @@ export default (U) => {
         ${devs.length ? `<div class="f"><label>${_t("batteries.auto_fill_from_a_device")}</label><select id="b-devsel"><option value="">${_t("batteries.choose_a_device")}</option>${devs.map((x) => `<option value="${esc(x.id)}">${esc(x.name_by_user || x.name || x.id)}</option>`).join("")}</select></div>` : ""}
         ${spec.entities.map((f) => `<div class="f"><label>${esc(f.label)}${f.req ? " *" : ""}</label><input type="text" id="e-${f.k}" list="dl-${f.k}" value="${esc(ent[f.k] || "")}" placeholder="${f.domains[0]}.…" autocomplete="off"><datalist id="dl-${f.k}">${this._entityOptions(f.domains)}</datalist></div>`).join("")}
         <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="b-invchk" ${keepValues && d.invert_power ? "checked" : ""}>${_t("batteries.power_sensor_reports_discharging_as_positive")}</label>
-        <h3>${_t("batteries.mode_names")}</h3><div class="two">${spec.mode_map.map((m) => `<div class="f"><label>${esc(m.label)}${m.optional ? " (optional)" : ""}</label><select id="mm-${m.k}"></select></div>`).join("")}</div>`;
+        <h3>${_t("batteries.mode_names")}</h3><div class="two">${spec.mode_map.map((m) => `<div class="f"><label>${esc(m.label)}${m.optional ? _t("batteries.optional") : ""}</label><select id="mm-${m.k}"></select></div>`).join("")}</div>`;
       this._pendingModes = (keepValues && d.mode_map) || {};
       this._fillModeSelects(pid);
     }

@@ -14,7 +14,7 @@ export default (U) => {
     const one = (eid, name) => (eid ? [{ eid, name, color: "var(--primary-text-color)", width: 2.6 }] : []);
     const many = ds.length > 1;
     // solar from another inverter (a smart meter, or an Anker battery's paired meter): its own line once there is any
-    const hasExt = this.live.solar_ext_w != null || (this.data.meters || []).length > 0;
+    const hasExt = this.live.solar_ext_w != null || (this.data.meters || []).some((m) => (m.channels || []).some((c) => c.role === "solar"));
     const extSolar = ids.external_solar_power && hasExt ? [{ eid: ids.external_solar_power, name: _t("history.another_inverter"), color: "var(--hp-solar)", width: 1.6 }] : [];
     const specs = {
       flow: { title: _t("history.battery_flow"), icon: "mdi:lightning-bolt", unit: "power", signed: true, fmt: (v) => (v === 0 ? "0" : fmtW(v)),

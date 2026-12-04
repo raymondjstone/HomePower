@@ -10,7 +10,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ._schema import vol
 from .const import DOMAIN, SIGNAL_UPDATE
-from .core.meters import catalogue as meter_catalogue
+from .core.meters import catalogue as meter_catalogue, circuit_sockets
 from .core.profiles import catalogue
 from .core.serde import ValidationError
 from .core.settings import DEFAULTS, SettingsError, clean
@@ -64,6 +64,8 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
         "catalogue": catalogue(),
         "meters": list(mgr.meters.values()), "meter_catalogue": meter_catalogue(),
         "sockets": list(mgr.sockets.values()),
+        # the meters' circuit channels, shown as sockets (read-only: edited on the Meters tab)
+        "meter_circuits": [c for c in circuit_sockets(list(mgr.meters.values())) if c["socket_id"] not in mgr.sockets],
         "paused": mgr.paused, "safe": mgr.safe, "backup": mgr.backup, "away": mgr.away, "scenes": list(mgr.scenes.values()),
         "entity_ids": mgr.entity_ids(),
         "live": mgr.coordinator.view() if mgr.coordinator else {"devices": {}, "events": []},
@@ -76,7 +78,7 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_save_schedule, ws_delete_schedule, ws_save_settings, ws_pause,
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
-                ws_save_goal, ws_delete_goal, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
+                ws_save_goal, ws_delete_goal, ws_trial_start, ws_trial_stop, ws_appliance_plan, ws_appliance_cancel, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
                 ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
                 ws_save_socket, ws_delete_socket, ws_socket_candidates):
@@ -624,6 +626,59 @@ async def ws_compare_tariffs(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 @_guard
 async def ws_test(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     return await _coord(hass).test_control(msg["device_id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/trial/start", vol.Required("device_id"): str,
+                                  vol.Optional("days", default=7): vol.All(int, vol.Range(min=1, max=14))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_trial_start(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Guided first control: switch control on and walk the battery through the steps, then a watched trial (core/trial.py)."""
+    try:
+        return await _coord(hass).start_trial(msg["device_id"], msg["days"])
+    except ValueError as err:
+        raise ValidationError(str(err)) from err
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/trial/stop", vol.Required("device_id"): str,
+                                  vol.Optional("keep", default=False): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_trial_stop(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """End a running trial: keep control, or hand the battery back and switch control off."""
+    try:
+        await _coord(hass).stop_trial(msg["device_id"], msg["keep"])
+    except ValueError as err:
+        raise ValidationError(str(err)) from err
+    return {}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/appliance/plan", vol.Required("entity_id"): vol.All(str, vol.Length(max=255)),
+                                  vol.Required("minutes"): int, vol.Required("by"): vol.All(str, vol.Length(max=8)),
+                                  vol.Optional("switch_off", default=True): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_appliance_plan(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Run an appliance at the cheapest time before a deadline (core/appliance.py)."""
+    try:
+        return await _coord(hass).plan_appliance(msg["entity_id"], msg["minutes"], msg["by"], msg["switch_off"])
+    except ValueError as err:
+        raise ValidationError(str(err)) from err
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/appliance/cancel", vol.Required("id"): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_appliance_cancel(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    try:
+        await _coord(hass).cancel_appliance(msg["id"])
+    except ValueError as err:
+        raise ValidationError(str(err)) from err
+    return {}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/scene/save", vol.Required("scene"): dict,

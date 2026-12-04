@@ -29,6 +29,8 @@ from .rates import RateTable
 from .reconcile import clamp
 from .schedule import ScheduleEntry, resolve_entry
 from .zero_import import desired_for, setpoint
+from .cold import cold_limit
+from .wear import rest_target
 
 SOC_MARGIN = 2  # batteries this close to their floor are not asked to discharge more
 
@@ -60,6 +62,7 @@ class Settings:
     wear_cost: float = 0.0           # what a kWh through the battery costs in wear (main units): trading must beat it
     paid_import: bool = False        # below-zero prices: charge while paid to import, soak up solar while exporting costs money
     carbon_weight: float = 0.0       # goals: 0 = cheapest half-hours, 1 = lowest-carbon ones, a blend between
+    away_rest_pct: int = 0           # while away: goals charge no higher than this (0 = off)
 
 
 @dataclass
@@ -86,6 +89,7 @@ class World:
     usage_wh: Callable[[datetime, float], float | None] | None = None   # learned household use: (from, hours) -> Wh
     solar_ceiling: dict[str, int] = field(default_factory=dict)   # battery -> highest charge that leaves room for the coming solar
     efficiency: dict[str, float] = field(default_factory=dict)    # battery -> charging efficiency (measured, else the default is used)
+    wear: dict[str, float] = field(default_factory=dict)          # battery -> share multiplier for shared discharge (core/wear.py)
     cold_extra_wh: float = 0.0                     # extra energy expected tomorrow because it is colder than lately
     cold_note: str = ""                             # the temperatures behind that, for the plan
     price_now: float | None = None                 # current import price (main units)
@@ -162,6 +166,12 @@ def _zero_import(w: World, dev: DevIn) -> Desired:
     return desired_for(sp, caps, act.soc)
 
 
+def own_charge_limit(act: Actual) -> int | None:
+    """The charge limit the battery itself is set to (Solarbank, in the Anker app), where it reports one."""
+    lim = act.limits[0] if act.limits else None
+    return int(lim) if isinstance(lim, (int, float)) and not isinstance(lim, bool) and 0 < lim <= 100 else None
+
+
 def _auto_target(w: World, g: Goal, devs: list[DevIn], deadline: datetime, res: Result) -> int:
     """The goal's target follows the household's usual use after the deadline (up to the next cheap period),
     never above the target the user set. Falls back to that target until the usage has been learned."""
@@ -226,12 +236,18 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
             if pts and min(top, target + pts) > target:
                 target = min(top, target + pts)
                 res.notes.append(f"goal '{g.id}': target raised to {target}% for the cold ({w.cold_note}: about {w.cold_extra_wh / 1000:.1f} kWh more use)")
+        rested = rest_target(target, w.away, w.settings.away_rest_pct)
+        if rested < target and g.id != EVENT_GOAL_ID:          # (a saving session's charge is sold: not kept at rest)
+            target = rested
+            res.notes.append(f"goal '{g.id}': away, so it charges no higher than the rest level, {rested}%")
 
         def tgt(d: DevIn, target: int = target) -> int:
             # grid charging stops short of the battery's room-for-solar ceiling; solar-only charging may fill it, and so may the
             # charge before a grid event (the energy is to be sold during the event, so there is no point leaving room for solar)
             c = w.solar_ceiling.get(d.config.device_id)
-            return target if c is None or g.source == "solar" or g.id == EVENT_GOAL_ID else min(target, c)
+            t = target if c is None or g.source == "solar" or g.id == EVENT_GOAL_ID else min(target, c)
+            own = own_charge_limit(d.actual)        # never above the battery's own charge limit: it would not take the rest,
+            return t if own is None else min(t, own)    # and planning for it buys dearer half-hours for nothing
 
         for d in devs:
             if tgt(d) < target:
@@ -326,7 +342,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                      and _can_discharge(d, max(_floor(d.config.caps, w), w.export_keep_pct)) and not taken(d)]
         if w.day_plan.export_now_w > 0 and exporters:
             export_w = split_power(w.day_plan.export_now_w, [
-                (d.config.device_id, max(1.0, d.config.caps.capacity_wh * _soc(d) / 100), d.config.caps.max_discharge_w) for d in exporters])
+                (d.config.device_id, max(1.0, d.config.caps.capacity_wh * _soc(d) / 100) * w.wear.get(d.config.device_id, 1.0),
+                 d.config.caps.max_discharge_w) for d in exporters])
         export_ok = bool(export_w)
     else:
         export_ok = S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost)
@@ -492,7 +509,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 c = d.config.caps
                 if Mode.DISCHARGE in c.supported_modes and c.max_discharge_w > 0 and _soc(d) > _floor(c, w) + SOC_MARGIN:
                     cands.append((d.config.device_id, max(0.0, -(d.actual.power_w or 0.0)), c.max_discharge_w,
-                                  max(c.capacity_wh * _soc(d) / 100, 1.0)))
+                                  max(c.capacity_wh * _soc(d) / 100, 1.0) * w.wear.get(d.config.device_id, 1.0)))
             for did, p in peak_shave(w.grid_w, S.import_limit_w, cands).items():
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
                 res.reasons[did] = "peak shaving"
@@ -574,6 +591,17 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w, online_net),
         S.discharge_cap_w,
     ))
+
+    # ---- 6b. a cold battery is charged gently, or held (core/cold.py); never above the charging it offers now. Not charging
+    # that keeps export under the export limit: less of it would put export over the limit (the battery's own protection
+    # still limits a cold battery)
+    for did in list(res.wants):
+        if res.reasons.get(did) == "export limit":
+            continue
+        want, note = cold_limit(res.wants[did], by_id[did].actual, by_id[did].config.caps)
+        if note:
+            res.wants[did] = want
+            res.reasons[did] = f"{res.reasons.get(did, '')} ({note})".strip()
 
     # ---- 7. never an instruction the battery cannot carry out. The limits above stop charging and discharging with Hold, and a
     # battery set up from Home Assistant entities may have no Hold: it is left to its own control instead (or to nothing).

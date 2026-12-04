@@ -4,12 +4,12 @@ Part of HomePowerCoordinator (coordinator.py), kept in its own file so each file
 the coordinator itself and use its state."""
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import time
 from datetime import datetime
 
-from .core.models import Actual, Mode
+from .core.models import Actual, Desired, Mode
 from .core.insights import Diverter
 from .core.rates import RateTable, to_main_units
 from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT, OTHER_SOLAR
@@ -72,6 +72,11 @@ class AccountingMixin:
         rate_learner: RateLearner
         settings: AppSettings
         shown_actuals: Any
+        shadow: Any
+        trials: dict[str, Any]
+        firmware: Any
+        _notify: Any
+        shadow_wants: dict[str, Desired]
         traces: CommandTrace
         usage: UsageHistory
 
@@ -232,6 +237,8 @@ class AccountingMixin:
 
     def _record_plan(self, now: datetime, actuals: dict[str, Actual]) -> None:
         """Remember what each battery was told to do, and what it did, for the plan-versus-actual chart."""
+        # batteries Held by raising their backup reserve (no power setting: EcoFlow over the cloud) still charge from their panels
+        reserve_held = {a.config.device_id for a in self.adapters if not a.config.caps.power_control}
         for did, act in actuals.items():
             st = self._snap.devices.get(did)
             want = st.desired if st else None
@@ -240,7 +247,83 @@ class AccountingMixin:
             # not scored against a plan it never got
             if st is not None and want is not None and want.mode is not Mode.AUTO and st.decision is not None:
                 planned = {Mode.CHARGE: 1, Mode.DISCHARGE: -1}.get(want.mode, 0) * float(want.power_w or 0)
+                if want.mode is Mode.HOLD and act.online and (act.power_w or 0) > 0 and did in reserve_held:
+                    planned = act.power_w        # Held through its reserve, its own panels still charge it: that is what Hold means
             self.plan_log.add(now, did, planned, act.power_w if act.online else None)
+
+    async def _watch_firmware(self, now: datetime, actuals: dict[str, Actual]) -> None:
+        """A battery reporting a new firmware version: say so, with what is worth checking again (core/firmware.py)."""
+        from .core.firmware import advice
+
+        for a in self.adapters:
+            did, act = a.config.device_id, actuals.get(a.config.device_id)
+            if act is None or not act.online:
+                continue
+            change = self.firmware.observe(did, act.firmware, now.strftime("%Y-%m-%d"))
+            if change:
+                msg = f"{a.config.name} has new firmware: {change[0]} → {change[1]}. {advice(str(a.config.extra.get('driver') or ''))}"
+                self._log(did, msg)
+                await self._notify(f"firmware:{did}", msg, True)
+
+    def _wear_weights(self, actuals: dict[str, Actual]) -> dict[str, float]:
+        """How a shared discharge leans between the batteries (core/wear.py): full cycles from the battery's own lifetime
+        counter where it reports one, else HomePower's, and the latest measured round-trip efficiency."""
+        from .core.wear import full_cycles, wear_weights
+
+        cycles: dict[str, float | None] = {}
+        eff: dict[str, float | None] = {}
+        try:
+            # one source for all, so they compare: the batteries' own lifetime counters only when every battery has one (a
+            # battery's years of its own counting against weeks of HomePower's would look far more worn)
+            own = all((x := actuals.get(a.config.device_id)) is not None and x.own_kwh for a in self.adapters)
+            for a in self.adapters:
+                did, act = a.config.device_id, actuals.get(a.config.device_id)
+                out = cast(Any, act).own_kwh[1] if own else self.meter.get(f"bat:{did}_out")
+                cycles[did] = full_cycles(out, a.config.caps.capacity_wh)
+                e = self.health.efficiency(did)
+                eff[did] = e[-1][1] if e else None
+            return wear_weights(cycles, eff)
+        except Exception:  # noqa: BLE001 - only a nudge to the sharing: never in the way of a decision
+            _LOGGER.debug("wear weights failed", exc_info=True)
+            return {}
+
+    def _shadow_compute(self, world: Any) -> dict[str, Desired]:
+        """What HomePower would tell each monitor-only battery if it could control every battery (the guards included,
+        which the normal run leaves out for them). Only worked out while some battery is monitor-only."""
+        from dataclasses import replace
+
+        from .core.engine import compute
+
+        watched = {d.config.device_id for d in world.devices if not d.controllable}
+        if not watched:
+            return {}
+        try:
+            res = compute(replace(world, devices=[replace(d, controllable=True) for d in world.devices]))
+        except Exception:  # noqa: BLE001 - only an estimate: never in the way of control
+            _LOGGER.debug("shadow decision failed", exc_info=True)
+            return {}
+        return {did: w for did, w in res.wants.items() if did in watched}
+
+    def _record_shadow(self, now: datetime, wall: float, actuals: dict[str, Actual], rates: Any, grid: float | None) -> None:
+        """Feed the would-be log (core/shadow.py) for each monitor-only battery."""
+        price, exp = self._price_now(rates, now), self._export_price_now(rates, now)      # (both in main units)
+        day = now.strftime("%Y-%m-%d")
+        for a in self.adapters:
+            did, caps = a.config.device_id, a.config.caps
+            if a.config.extra.get("control_enabled", True) or len(caps.supported_modes) < 2:
+                continue
+            act, want = actuals.get(did), self.shadow_wants.get(did)
+            if act is None or not act.online:
+                continue
+            w: float | None = None
+            if want is not None and want.mode is not Mode.AUTO:
+                rate = (want.power_w or self.rate_learner.rates.get(did) or caps.max_charge_w) if want.mode is Mode.CHARGE \
+                    else (want.power_w or caps.max_discharge_w)
+                full = want.mode is Mode.CHARGE and want.target_soc is not None and act.soc is not None and act.soc >= want.target_soc
+                w = 0.0 if want.mode is Mode.HOLD or full else float(rate) * (1 if want.mode is Mode.CHARGE else -1)
+                if want.mode is Mode.HOLD and not caps.power_control:
+                    w = max(0.0, act.power_w or 0.0)      # Hold through the reserve: its own panels still charge it
+            self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, caps.min_soc, price, exp, grid)
 
     def _watch_traces(self, wall: float, now: datetime, actuals: dict[str, Actual]) -> None:
         for did, act in actuals.items():
@@ -258,6 +341,9 @@ class AccountingMixin:
                 self.pv_health.observe(did, day, act.pv_strings, mono)
 
     def _forget_plan(self, did: str) -> None:
+        self.shadow.forget(did)
+        self.trials.pop(did, None)
+        self.firmware.forget(did)
         for devs in self.plan_log.days.values():
             devs.pop(did, None)
 

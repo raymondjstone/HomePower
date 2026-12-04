@@ -56,8 +56,10 @@ export default (U) => {
           out.push(`<div class="banner warn">${_t("plan.and_are_mirror_images_of_each", { p0: esc(label(k1)), p1: esc(label(k2)), p2: [k1, k2].filter((k) => k.startsWith("meter.") || k === "inuse").map((k) => `${esc(label(k))}: ${this._reverseFix(k)}`).join(" Or ") || _t("plan.check_which_way_round_each_is") })}</div>`);
           return;
         }
-        out.push(k2 ? `<div class="banner warn">${_t("plan.and_give_different_readings_for_your", { p0: esc(label(k1)), p1: esc(label(k2)) })}</div>`
-          : `<div class="banner warn">${_t("plan.disagrees_with_your_other_readings_of", { p0: esc(label(k1)) })}</div>`);
+        // a smart meter among them may be on the house's own supply or a circuit, not the grid connection
+        const meterFix = [k1, k2].some((k) => k && k.startsWith("meter.")) ? _t("plan.for_a_smart_meter_that_is") : "";
+        out.push(k2 ? `<div class="banner warn">${_t("plan.and_give_different_readings_for_your", { p0: esc(label(k1)), p1: esc(label(k2)) })}${meterFix}</div>`
+          : `<div class="banner warn">${_t("plan.disagrees_with_your_other_readings_of", { p0: esc(label(k1)) })}${meterFix}</div>`);
         return;
       }
       if (kind === "meterreversed") {      // a meter's grid clamp the wrong way round
@@ -122,6 +124,32 @@ export default (U) => {
     return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:clipboard-check-outline"></ha-icon>${_t("plan.setup_check_of_done", { p0: items.length - missing.length, length: items.length })}</h2><div class="chk">${list}</div></div>`;
   },
 
+  // Where a goal is likely to finish (core/confidence.py): a range drawn from how closely the batteries have charged as told.
+  _goalRange(g) {
+    const r = (this.live.goal_ranges || {})[g.id];
+    if (r === undefined) return "";
+    if (r === null) return `<div class="sub" style="font-size:12px">${_t("plan.finish_range_learning")}</div>`;
+    const txt = r.low === r.high ? _t("plan.likely_to_finish_at", { p0: r.mid }) : _t("plan.likely_to_finish_between", { p0: r.low, p1: r.high, p2: r.mid });
+    return `<div class="sub ${r.short ? "bad" : ""}" style="font-size:12px" title="${_t("plan.from_half_hours_of_charging", { slots: r.slots })}">${txt}${r.short ? ` · ${_t("plan.short_of_the_target", { p0: r.target })}` : ""}</div>`;
+  },
+
+  // Run an appliance at the cheapest time before a deadline (core/appliance.py): the runs set up, and a form for a new one.
+  _applianceCard() {
+    const runs = this.live.appliances || [], cur = esc(this.live.currency || "");
+    const t = (iso) => new Date(iso).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" }));
+    const st = { waiting: _t("plan.appliance_waiting"), running: _t("plan.appliance_running"), done: _t("plan.appliance_done"), failed: _t("plan.appliance_failed") };
+    const rows = runs.map((r) => `<tr><td>${esc(r.name || r.entity_id)}</td><td>${t(r.start)}</td><td>${_t("plan.minutes", { p0: r.minutes })}</td><td>${r.price == null ? "–" : `${cur}${r.price.toFixed(3)}`}</td><td>${st[r.state] || esc(r.state)}${r.note ? ` <span class="sub">(${esc(r.note)})</span>` : ""}</td><td>${r.state === "waiting" || r.state === "running" ? `<button class="btn sm" data-act="appliance-cancel" data-id="${esc(r.id)}">${_t("plan.cancel")}</button>` : ""}</td></tr>`).join("");
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:washing-machine"></ha-icon>${_t("plan.run_an_appliance_at_the_cheapest")}</h2>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.pick_a_switch_how_long_it")}</p>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
+        <div class="f"><label>${_t("plan.switch")}</label><input id="ap-entity" list="ap-switches" placeholder="switch.dishwasher" autocomplete="off"><datalist id="ap-switches">${Object.keys((this._hass && this._hass.states) || {}).filter((e) => /^(switch|input_boolean)\./.test(e)).map((e) => `<option value="${esc(e)}">`).join("")}</datalist></div>
+        <div class="f"><label>${_t("plan.run_minutes")}</label><input id="ap-minutes" type="number" min="15" max="720" step="15" value="120" style="width:90px"></div>
+        <div class="f"><label>${_t("plan.finished_by")}</label><input id="ap-by" type="time" value="07:00"></div>
+        <label style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="ap-off" checked>${_t("plan.switch_off_after")}</label>
+        <button class="btn pri sm" data-act="appliance-plan" style="margin-bottom:8px">${_t("plan.plan_it")}</button></div>
+      ${rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("plan.switch")}</th><th>${_t("plan.starts")}</th><th>${_t("plan.runs_for")}</th><th>${_t("plan.average_price")}</th><th>${_t("plan.state")}</th><th></th></tr>${rows}</table></div>` : ""}</div>`;
+  },
+
   _planView() {
     const goals = this.data.goals || [];
     const names = (g) => !g.device_ids.length ? _t("plan.all_batteries") : g.device_ids.map((id) => (this.data.devices.find((d) => d.device_id === id) || {}).name || id).join(", ");
@@ -129,7 +157,7 @@ export default (U) => {
       <label class="switch"><input type="checkbox" data-gtoggle="${esc(g.id)}" ${g.enabled ? "checked" : ""}><i></i></label>
       <div class="meta"><div class="when">${_t("plan.by", { target_soc: g.target_soc, by: g.by })}</div><div style="font-weight:600">${esc(g.id)}</div>
         <div class="sub">${esc(names(g))}${g.source === "solar" ? _t("plan.solar_only") : g.source === "both" ? _t("plan.solar_first_then_grid") : ""}${g.use_forecast ? _t("plan.less_when_solar_is_forecast") : ""}${g.max_power_w ? _t("plan.max") + fmtW(g.max_power_w) : ""}</div>
-        <div class="dayrow">${DAYS.map((d, i) => `<span class="${g.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div></div>
+        <div class="dayrow">${DAYS.map((d, i) => `<span class="${g.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div>${g.enabled ? this._goalRange(g) : ""}</div>
       <div><button class="btn sm" data-act="edit-goal" data-id="${esc(g.id)}">${_t("plan.edit")}</button></div></div>`).join("");
     const pv = this._preview;
     let timeline = `<div class="sub" style="color:var(--secondary-text-color)">${_t("plan.loading")}</div>`;
@@ -153,7 +181,7 @@ export default (U) => {
     }
     return `<div class="bar-actions"><h2>${_t("plan.goals")}</h2><button class="btn pri" data-act="add-goal"><ha-icon icon="mdi:plus"></ha-icon>${_t("plan.add_goal")}</button></div>
       ${goals.length ? `<div class="grid g-cards">${gcards}</div>` : `<div class="card empty"><ha-icon icon="mdi:target"></ha-icon><h3>${_t("plan.no_goals_yet")}</h3>${_t("plan.be_at_90_by_07_00")}<button class="btn pri" data-act="add-goal">${_t("plan.add_a_goal")}</button></div>`}
-      ${this._priceChart()}
+      ${this._priceChart()}${this._applianceCard()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>${_t("plan.what_will_happen_next_24_hours")}</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}${timeline}</div>`;
   },
 

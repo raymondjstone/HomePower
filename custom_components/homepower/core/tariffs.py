@@ -10,6 +10,7 @@ from datetime import time
 from math import isfinite
 
 MAX_TARIFFS = 8
+MAX_PRICE = 1000.0      # a price per kWh (or standing charge a day) beyond this is a typo: it would make every cost infinite
 
 
 def _t(v: str) -> time:
@@ -26,6 +27,8 @@ def parse_tariffs(text: str) -> list[dict[str, Any]]:
         name, *parts = [p.strip() for p in line.split(";")]
         if not name or "=" in name:
             raise ValueError(f"'{line}': start the line with the tariff's name")
+        if len(name) > 60:
+            raise ValueError(f"'{name[:60]}...': keep the tariff's name to 60 characters")
         if any(t["name"].lower() == name.lower() for t in out):
             raise ValueError(f"'{name}' is listed twice: give each tariff its own name")     # results are kept by name
         kv: dict[str, str] = {}
@@ -50,8 +53,12 @@ def parse_tariffs(text: str) -> list[dict[str, Any]]:
             export, standing = float(kv.get("export", 0)), float(kv.get("standing", 0))
         except (ValueError, TypeError) as err:
             raise ValueError(f"'{name}': a number or a time (HH:MM-HH:MM) is not valid") from err
+        if any(a == b for a, b in windows):                 # it would read as cheap round the clock
+            raise ValueError(f"'{name}': a cheap window must start and end at different times")
         if not all(isfinite(x) for x in (peak, export, standing) + ((cheap,) if cheap is not None else ())):
             raise ValueError(f"'{name}': a price must be a number")       # 'nan' or 'inf' parse as floats
+        if any(abs(x) > MAX_PRICE for x in (peak, export) + ((cheap,) if cheap is not None else ())) or not 0 <= standing <= MAX_PRICE:
+            raise ValueError(f"'{name}': a price must be within ±{MAX_PRICE:.0f} a kWh, and the standing charge 0-{MAX_PRICE:.0f} a day")   # (a typo, not a tariff)
         if (cheap is None) != (not windows):
             raise ValueError(f"'{name}': give both cheap=... and window=..., or neither")
         out.append({"name": name, "peak": peak, "cheap": cheap, "windows": windows, "export": export, "standing": standing})

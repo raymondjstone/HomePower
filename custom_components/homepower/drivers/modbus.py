@@ -110,8 +110,10 @@ class ModbusTcpClient:
         self._w: Any = None
         self._tid = 0
         self._lock = asyncio.Lock()
+        self._closes = 0                    # how many times it was closed: a connection that opens after a close is let go
 
     async def close(self) -> None:
+        self._closes += 1
         if self._w is not None:
             self._w.close()
             try:
@@ -132,8 +134,12 @@ class ModbusTcpClient:
                 try:
                     fresh = self._w is None
                     if fresh:
-                        self._r, self._w = await asyncio.wait_for(
-                            asyncio.open_connection(self.host, self.port), self.timeout)
+                        closes = self._closes
+                        r, w = await asyncio.wait_for(asyncio.open_connection(self.host, self.port), self.timeout)
+                        if self._closes != closes:     # closed (an unload) while connecting: never left open behind it (a
+                            w.close()                  # meter that takes one connection would refuse the next one)
+                            raise ModbusError(f"{self.host}:{self.port} closed while connecting", reason="closed")
+                        self._r, self._w = r, w
                     # An old connection that has gone quiet may simply be dead, so it gets the short wait and then a fresh one. A fresh
                     # connection, or a battery that has been slow to answer, gets the long wait: its request is not sent again meanwhile.
                     wait = self.patience if (fresh or self._slow) else self.timeout

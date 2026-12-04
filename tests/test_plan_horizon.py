@@ -28,3 +28,14 @@ def test_a_cheaper_price_tomorrow_is_planned_against_only_when_looked_for():
     assert short.until == T + 8 * H and short.horizon_h == 24.0
     assert long.until == T + 42 * H and long.horizon_h == 48 and long.as_dict()["horizon_h"] == 48
     assert long.threshold < short.threshold
+
+
+
+def test_the_plan_looks_ahead_in_real_hours_on_the_night_the_clocks_change():
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from core.dayplan import plan_horizon_h
+
+    L = ZoneInfo("Europe/London")
+    now = datetime(2027, 3, 27, 7, 0, tzinfo=L)                    # 07:00 the day before; a goal at 07:00 the day after the change
+    assert plan_horizon_h(now, [datetime(2027, 3, 29, 7, 0, tzinfo=L)], False) == 47.0, "48 h on the wall clock, 47 real"

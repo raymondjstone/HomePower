@@ -668,3 +668,18 @@ def test_export_guard_spends_the_room_under_the_limit_once():
     trims, charges = export_guard(-1500.0, 2000, {"a": 1640.0, "b": 2877.0}, [("c", 1752.0, 3000, 1.0)],
                                   commanded={"a": 3000.0, "b": 3000.0}, held=set())
     assert "c" not in charges
+
+
+def test_a_goal_aims_no_higher_than_the_batterys_own_charge_limit():
+    """A Solarbank set to stop at 90 % in the Anker app: a 100 % goal plans (and pays for) only what it will take."""
+    from dataclasses import replace as _replace
+    from core.engine import own_charge_limit
+    g = Goal("g", frozenset(), 100, time(7))
+    night = datetime(2026, 11, 11, 0, 30, tzinfo=UTC)
+    d = dev(soc=90.0)
+    d = DevIn(d.config, _replace(d.actual, limits=(90, 10, 10, False)), controllable=True)
+    r = compute(world([d], goals=[g], rates=cheap_night_rates(), now=night))
+    assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, "already at its own limit: nothing to charge"
+    assert compute(world([dev(soc=90.0)], goals=[g], rates=cheap_night_rates(), now=night)).wants["a"].mode is Mode.CHARGE
+    assert own_charge_limit(Actual(True, limits=(95, 5, 5, False))) == 95
+    assert own_charge_limit(Actual(True, limits=(True, 5))) is None and own_charge_limit(Actual(True, limits=(0, 5))) is None and own_charge_limit(Actual(True)) is None

@@ -1,5 +1,6 @@
 """Sockets in the control loop: reading their sensors each cycle, adding up their energy and cost, and what the panel and the
-Flow chart show of them (core/sockets.py). A socket is only ever read.
+Flow chart show of them (core/sockets.py). A socket is only ever read. A smart meter's circuit channel is a socket too
+(core/meters.circuit_sockets), read from that meter's reading this cycle rather than from a sensor of its own.
 
 Part of HomePowerCoordinator (coordinator.py), kept in its own file so each file has one concern: the methods run on
 the coordinator itself and use its state."""
@@ -10,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from datetime import datetime
 
 from .core.meter import MeterReader
+from .core.meters import MeterReading, all_sockets
 from .core.sockets import NOISE_W, STALE_S, SocketLog, branches, socket_watts
 from .coord_base import _LOGGER
 
@@ -33,22 +35,44 @@ class CoordSocketsMixin:
         meter: EnergyMeter
         usage: UsageHistory
 
-    sockets: list[dict[str, Any]]
+    sockets: list[dict[str, Any]]                  # the sockets added by hand, then the meters' circuits (see _use_sockets)
+    _hand_sockets: list[dict[str, Any]]
+    _circuits: list[dict[str, Any]]
+    meter_readings: dict[str, MeterReading]
     socket_readings: dict[str, dict[str, Any]]
     socket_log: SocketLog
     _socket_reader: MeterReader
 
     def _init_sockets(self, data: dict[str, Any] | None) -> None:
         self.sockets = []
+        self._hand_sockets, self._circuits = [], []
         self.socket_readings = {}
         self.socket_log = SocketLog(data)
         self._socket_reader = MeterReader()
 
     def set_sockets(self, sockets: list[dict[str, Any]]) -> None:
-        """The sockets to read (stored settings, checked): a removed one's reading goes."""
-        before = {s["socket_id"]: (s["entity"], bool(s.get("invert"))) for s in getattr(self, "sockets", [])}
-        self.sockets = list(sockets)
+        """The sockets added by hand to read (stored settings, checked): a removed one's reading goes."""
+        self._hand_sockets = list(sockets)
+        self._use_sockets()
+
+    def set_circuits(self, circuits: list[dict[str, Any]]) -> None:
+        """The smart meters' circuit channels (core/meters.circuit_sockets), read as sockets. One that is no longer a circuit
+        (its meter removed, or its channel now measures something else) is forgotten: its energy, its days and its reading."""
+        self._circuits = list(circuits)
+        self._use_sockets()
+
+    def _use_sockets(self) -> None:
+        was = list(getattr(self, "sockets", []))
+        before = {s["socket_id"]: (s["entity"], bool(s.get("invert"))) for s in was}
+        self.sockets = all_sockets(getattr(self, "_hand_sockets", []), getattr(self, "_circuits", []))
         keep = {s["socket_id"] for s in self.sockets}
+        for s in was:
+            if s.get("meter") and s["socket_id"] not in keep:
+                key = socket_energy_key(s["socket_id"])
+                for end in ("_in", "_out"):
+                    self.meter.totals.pop(key + end, None)
+                self.meter.add(key, 0.0, None)
+                self.socket_log.forget(s["socket_id"])
         for s in self.sockets:     # another sensor (or Reverse changed): its counter and power start again, never across the change
             if before.get(s["socket_id"], (s["entity"], bool(s.get("invert")))) != (s["entity"], bool(s.get("invert"))):
                 self._socket_reader._c.pop(f"sock:{s['socket_id']}", None)
@@ -67,6 +91,9 @@ class CoordSocketsMixin:
         for s in list(getattr(self, "sockets", [])):
             sid = s["socket_id"]
             try:
+                if s.get("meter"):
+                    out[sid] = self._read_circuit(s)
+                    continue
                 st = self.hass.states.get(s["entity"])
                 if st is None:
                     out[sid] = {"w": None, "online": False, "stale": False, "age_s": None, "error": "the sensor is not in Home Assistant"}
@@ -87,6 +114,22 @@ class CoordSocketsMixin:
                 _LOGGER.debug("could not read socket %s", sid, exc_info=True)
                 out[sid] = {"w": None, "online": False, "stale": False, "age_s": None, "error": "could not be read"}
         self.socket_readings = out
+
+    def _read_circuit(self, s: dict[str, Any]) -> dict[str, Any]:
+        """A meter's circuit channel as a socket's reading, from the meter's reading this cycle."""
+        r = getattr(self, "meter_readings", {}).get(s["meter"])
+        if r is None or not r.online:
+            return {"w": None, "online": False, "stale": False, "age_s": None,
+                    "error": f"its meter has no reading: {r.error}" if r is not None and r.error else "its meter has no reading"}
+        raw = r.channels.get(s["channel"])
+        w, err = socket_watts(raw, bool(s.get("invert")))
+        age = float((r.info.get("channel_age_s") or {}).get(s["channel"], r.info.get("age_s")) or 0.0)
+        if raw is None and err is None:
+            err = "this part of the meter has no reading"
+        elif err and w is None and raw is not None:       # (its Reverse is the meter's: Edit its meter)
+            err = err.replace("tick Reverse", "tick Reverse on this part of the meter (Edit its meter)").replace("a socket can draw", "a circuit can draw")
+        return {"w": None if w is None else round(w, 1), "online": w is not None, "stale": w is not None and w > NOISE_W and age > STALE_S,
+                "age_s": round(age), "error": err}
 
     def _account_sockets(self, now: datetime, wall: float, price: float | None) -> None:
         """Each socket's energy: its lifetime total (its Home Assistant energy sensor) and its half hours of today, with what

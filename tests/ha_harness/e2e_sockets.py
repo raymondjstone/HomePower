@@ -253,6 +253,15 @@ async def main():
     assert res["added"]["sockets"] == 0 and any("grid reading" in x for x in res["skipped"]), res
     res = await must("homepower/import", data={"homepower_export": 1, "settings": {"grid_import_entity": "sensor.kettle_plug_power"}})
     assert any("already used by socket Kettle" in x for x in res["skipped"]), res
+    # a restored smart meter or battery may not take a socket's sensor either (it would be counted twice), as when saved
+    res = await must("homepower/import", data={"homepower_export": 1, "meters": [{"meter_id": "km", "name": "KM", "kind": "entities",
+                                                "channels": [{"entity": "sensor.kettle_plug_power", "role": "circuit"}]}]})
+    assert res["added"]["meters"] == 0 and "km" not in mgr.meters and any("smart meter KM" in x and "socket Kettle" in x for x in res["skipped"]), res
+    res = await must("homepower/import", data={"homepower_export": 1, "devices": [{
+        "device_id": "kb", "name": "KB", "kind": "custom", "capacity_wh": 5000, "max_charge_w": 2000, "max_discharge_w": 2000,
+        "entities": {"soc": "sensor.kb_soc", "power": "sensor.kettle_plug_power", "mode": "select.kb_mode", "set_power": "number.kb_w"},
+        "mode_map": {"auto": "Auto", "charge": "Charge", "discharge": "Discharge", "hold": "Hold"}}]})
+    assert res["added"]["devices"] == 0 and "kb" not in mgr.devices and any("battery KB" in x and "socket Kettle" in x for x in res["skipped"]), res
     res = await must("homepower/import", data={"homepower_export": 1, "sockets": [{"socket_id": "j", "name": "J", "entity": "switch.x"}]})
     assert res["added"]["sockets"] == 0 and any("socket J" in x for x in res["skipped"]), res
     print("backup   : sockets exported and restored; removing one takes its sensor and figures")

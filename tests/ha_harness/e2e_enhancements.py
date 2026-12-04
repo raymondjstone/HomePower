@@ -174,6 +174,7 @@ async def anker_sensors():
             fake.put(a, v)
         fake.put(10233, 120)
         await h.coord.async_refresh()
+        await h.coord.async_refresh()           # a lifetime total is taken once a second read agrees with the first
         made = []
         h.entry.runtime_data.coordinator = h.coord
         h.entry.async_on_unload = lambda f: None

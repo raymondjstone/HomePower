@@ -11,7 +11,7 @@ from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
-from .core.rates import SLOT, RateTable, Slot, infer_offpeak, parse_rates, to_main_units
+from .core.rates import SLOT, RateTable, Slot, infer_offpeak, parse_rates, per_kwh_scale, scaled, to_main_units, unit_kind
 from .core.report import window_drift
 from .core.sanity import cycling_margin
 from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real
@@ -174,6 +174,7 @@ class PricesMixin:
                     slots = [Slot(lo, lo + SLOT, _real(st.state))]
                 except (TypeError, ValueError):
                     pass
+            slots = scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement")))     # (a price per MWh: per kWh)
         peak, off, a, b = s.price_peak, s.price_offpeak, s.offpeak_start, s.offpeak_end
         inf = self._tariff if s.offpeak_auto and ent else None
         if inf is not None:   # anything the user typed in wins; history only fills the blanks
@@ -208,9 +209,11 @@ class PricesMixin:
                                                       no_attributes=True).get(ent, [])
 
             samples = []
+            now_st = self.hass.states.get(ent)
+            k = per_kwh_scale(now_st.attributes.get("unit_of_measurement") if now_st is not None else None)
             for st in await get_instance(self.hass).async_add_executor_job(load):
                 try:
-                    samples.append((st.last_changed, _real(st.state)))
+                    samples.append((st.last_changed, _real(st.state) * k))
                 except (TypeError, ValueError):
                     continue
             found = infer_offpeak(samples, end, dt_util.DEFAULT_TIME_ZONE)
@@ -250,7 +253,7 @@ class PricesMixin:
                 slots = [Slot(lo, lo + SLOT, _real(st.state))]
             except (TypeError, ValueError):
                 return None
-        return RateTable(slots)
+        return RateTable(scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement"))))
 
     def _export_price_now(self, rates: RateTable | None, now: datetime) -> float | None:
         """What exporting a kWh pays right now (main units): the export sensor's slot, else the fixed export price."""
@@ -367,6 +370,10 @@ class PricesMixin:
         u = self.settings.rates_unit
         if u != "auto":
             return u
+        for ent in (self._rates_entity(), self.settings.export_rates_entity):    # the sensor's own unit, where it says
+            st = self.hass.states.get(ent) if ent else None
+            if st is not None and (kind := unit_kind(st.attributes.get("unit_of_measurement"))):
+                return kind
         vals = [x.price for x in rates.slots] if rates is not None else []
         if rates is not None:
             vals += [v for v in (rates.peak, rates.offpeak) if v is not None]

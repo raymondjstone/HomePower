@@ -10,6 +10,17 @@ export default (U) => {
     return ` ${_t("settings.right_now_not_connected_so_readings", { p0: l.problem ? ` (${l.problem})` : "" })}`;
   },
 
+  // The tariff the recorded import points to, with a button that fills the cheap-rate boxes (never applied by itself).
+  _guessLine() {
+    const g = this.live.tariff_guess;
+    if (!g || !(g.windows || []).length) return "";
+    const [a, b] = g.windows[0], x = g.windows.slice(1).map(([p, q]) => `${p}-${q}`).join(", ");
+    const hours = g.windows.map(([p, q]) => `${p}-${q}`).join(", ");
+    const msg = g.name ? _t("settings.your_import_looks_like", { p0: esc(g.name), p1: hours, share: g.share, days: g.days })
+      : _t("settings.most_of_your_import_falls_in", { p1: hours, share: g.share, days: g.days });
+    return `<p class="hint" style="margin:0 0 6px">${msg} <button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${_t("settings.use_these_hours")}</button></p>`;
+  },
+
   _settingsView() {
     const s = this.data.settings || {};
     const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step });
@@ -77,15 +88,18 @@ export default (U) => {
         num("forecast_reserve_kwh", _t("settings.keep_a_reserve_when_the_day"), _t("settings.before_midday_it_uses_today_s")),
         num("forecast_reserve_pct", _t("settings.the_reserve_on_those_days")),
         { k: "storm_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "switch"], label: _t("settings.turn_backup_mode_on_automatically_while") },
-        { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker"], label: _t("settings.away_entity_on_away_not_home") }]],
-      [_t("settings.protect_loads"), "mdi:ev-station", [{ k: "load_rules", t: "rules", label: _t("settings.don_t_charge_discharge_the_battery") }]],
+        { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker"], label: _t("settings.away_entity_on_away_not_home") },
+        num("away_rest_pct", _t("settings.rest_level_while_away"), _t("settings.rest_level_hint"))]],
+      [_t("settings.protect_loads"), "mdi:ev-station", [{ k: "load_rules", t: "rules", label: _t("settings.don_t_charge_discharge_the_battery") },
+        { k: "ev_protect", t: "bool", label: _t("settings.ev_protect_label") + (this.live.big_loads && this.live.big_loads.length ? ` ${_t("settings.ev_protect_found", { p0: this.live.big_loads.map(esc).join(", ") })}` : "") }]],
       [_t("settings.alerts_heads_ups"), "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: _t("settings.also_send_alerts_to_e_g"), hint: _t("settings.alerts_always_appear_as_home_assistant") },
         { k: "notify_full", t: "bool", label: _t("settings.tell_me_when_the_home_battery") },
         num("notify_low_pct", _t("settings.tell_me_when_the_charge_falls")),
         { k: "notify_cheap_soon", t: "bool", label: _t("settings.warn_me_30_minutes_before_the") },
         num("cheap_soon_below_pct", _t("settings.this_charge")),
         { k: "daily_summary_time", t: "time", label: _t("settings.send_a_daily_summary_at"), hint: _t("settings.battery_level_yesterday_s_charging_savings") },
-        { k: "weekly_digest", t: "bool", label: _t("settings.also_send_a_weekly_digest_every") }]],
+        { k: "weekly_digest", t: "bool", label: _t("settings.also_send_a_weekly_digest_every") },
+        { k: "monthly_report", t: "bool", label: _t("settings.monthly_report_label") }]],
       [_t("settings.solar_surplus"), "mdi:water-boiler", [
         { k: "divert_entity", t: "entity", dom: ["switch", "input_boolean"], label: _t("settings.switch_this_on_when_the_batteries"), hint: (this.live.divert ? `${_t("settings.currently", { p0: this.live.divert.on ? _t("settings.on") : _t("settings.off") })} ` : "") + _t("settings.for_example_an_immersion_heater_switched") },
         num("divert_export_w", _t("settings.export_needed_to_switch_it_on"), _t("settings.roughly_the_power_the_device_uses")),
@@ -96,7 +110,8 @@ export default (U) => {
         { k: "x1_grid_limits_note", t: "note", label: _t("settings.writes_the_limit_into_the_x1") }]],
       [_t("settings.compare_tariffs"), "mdi:scale-balance", [
         { k: "compare_tariffs_note", t: "note", label: _t("settings.homepower_records_your_grid_import_and") },
-        { k: "compare_tariffs", t: "area", label: _t("settings.tariffs_one_per_line") }]],
+        { k: "compare_tariffs", t: "area", label: _t("settings.tariffs_one_per_line") },
+        { k: "compare_tariffs_lines", t: "lines", label: "" }]],
       [_t("settings.ecoflow"), "mdi:flash", [{ k: "ecoflow_live", t: "bool", label: _t("settings.use_ecoflow_s_live_feed_for") },
         { k: "ecoflow_live_note", t: "note", label: _t("settings.off_by_default_it_opens_a") + this._liveText() }]],
       [_t("settings.finding_batteries"), "mdi:lan-pending", [{ k: "auto_discover", t: "bool", label: _t("settings.find_batteries_automatically") },
@@ -130,7 +145,8 @@ export default (U) => {
           : `<p class="hint" style="margin:0">${_t("settings.none_an_alert_s_snooze_a")}</p>`}</div>`;
       }
       if (f.t === "note") return `<p class="hint" style="margin:0 0 8px">${esc(f.label)}</p>`;
-      if (f.t === "presets") return `<div class="presets">${[[_t("settings.octopus_go"), "00:30", "05:30", ""], [_t("settings.intelligent_octopus_go"), "23:30", "05:30", ""], [_t("settings.economy_7_check_your_bill"), "00:30", "07:30", ""], ["", "23:30", "07:30", ""], [_t("settings.cosy_octopus_3_periods"), "04:00", "07:00", "13:00-16:00, 22:00-00:00"]]
+      if (f.t === "lines") return `<div class="presets"><button class="btn sm" data-act="tariff-lines"><ha-icon icon="mdi:playlist-plus"></ha-icon>${_t("settings.add_common_uk_tariffs")}</button></div><span class="hint">${_t("settings.adds_your_own_tariff_from_the")}</span>`;
+      if (f.t === "presets") return `${this._guessLine()}<div class="presets">${[[_t("settings.octopus_go"), "00:30", "05:30", ""], [_t("settings.intelligent_octopus_go"), "23:30", "05:30", ""], [_t("settings.economy_7_check_your_bill"), "00:30", "07:30", ""], ["", "23:30", "07:30", ""], [_t("settings.cosy_octopus_3_periods"), "04:00", "07:00", "13:00-16:00, 22:00-00:00"]]
         .map(([n, a, b, x]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${[esc(n), x ? "" : `${a}-${b}`].filter(Boolean).join(" ")}</button>`).join("")}</div><span class="hint">${_t("settings.fills_the_two_time_boxes_below")}</span>`;
       if (f.t === "backup") return `<p class="hint" style="margin-top:0">${_t("settings.save_everything_batteries_schedules_goals_scenes")}</p>
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="bk-secrets">${_t("settings.include_ecoflow_access_keys_in_the")}</label>

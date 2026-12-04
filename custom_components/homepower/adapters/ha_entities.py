@@ -40,7 +40,18 @@ class HaEntityAdapter(DeviceAdapter):
         for domain, service, data in strategies.plan(self.config.extra, self.config.caps, desired):
             if service == "set_value" and data.get("entity_id") == self.ent.get("set_power") and self._kw("set_power"):
                 data = {**data, "value": round(data["value"] / 1000, 3)}          # the setpoint entity takes kW
+            if service == "set_value":
+                data = {**data, "value": self._in_range(data["entity_id"], data["value"])}
             await self.hass.services.async_call(domain, service, data, blocking=True)
+
+    def _in_range(self, entity_id: str, value: float) -> float:
+        """No more than the number entity's own max: Home Assistant refuses a value above it, so a battery limit set a little
+        above what its integration allows would fail every command instead of running at the most it takes. (Never raised to
+        its min: a Hold's 0 W must not become a charge.)"""
+        st = self.hass.states.get(entity_id)
+        raw = st.attributes.get("max") if st is not None else None
+        hi = None if isinstance(raw, bool) else strategies.num(raw)      # (True is not a max of 1)
+        return hi if hi is not None and value > hi else value
 
 
 POWER_KEYS = ("power", "set_power")

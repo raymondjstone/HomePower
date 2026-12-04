@@ -36,6 +36,11 @@ t = show(["griddisagree:meter.m1"], ["griddisagree:meter.m1"]);
 check(t.includes("Main meter reads the opposite way") && t.includes("Tick Reverse on its grid part") && !t.includes("does not measure the whole house"), "the odd one out, turned round: named as reversed");
 t = show(["griddisagree:meter.m1"], []);
 check(t.includes("Main meter disagrees") && t.includes("does not measure the whole house"), "the odd one out, not turned round: does not measure the house");
+check(t.includes("set that part to House use or A circuit"), "...and a smart meter may be on the house's supply or a circuit (#167)");
+t = show(["griddisagree:bat.x|sensor"], []);
+check(!t.includes("House use or A circuit"), "no meter among them: nothing said of meters");
+t = show([key], []);
+check(t.includes("set that part to House use or A circuit"), "a pair with a meter in it: the meter may be the house's or a circuit");
 t = show(["meterreversed:m1"], []);
 check(t.includes("Smart meter Main meter") && /tick Reverse/i.test(t) && !/untick/i.test(t), "a meter reading the wrong way round is named");
 // Reverse already ticked on its grid part (the user's Anker meter): the fix is to untick it

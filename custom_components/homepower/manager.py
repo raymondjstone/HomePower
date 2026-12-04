@@ -80,6 +80,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.backup = False       # manual "backup mode" (keep a reserve)
         self.away = False         # manual "away / holiday" mode
         self.safe = False         # safe mode: everything handed back, nothing sent until it is switched off
+        self.unusable: dict[str, tuple[str, str]] = {}   # stored batteries whose settings could not be used: id -> (name, why)
         self.energy: dict[str, float] = {}       # lifetime kWh counters
         self.ledger_days: dict[str, dict[str, Any]] = {}   # savings ledger
         self.ledger_stores: dict[str, Any] | None = None   # cost of the energy stored in each battery (None = saved by an older version)
@@ -110,6 +111,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.trace_data: dict[str, Any] = {}                   # what happened after each command to EcoFlow batteries
         self.confirmed: set[str] = set()             # batteries whose first command the user has allowed
         self.plan_log_data: dict[str, Any] = {}                # planned against actual power per half hour
+        self.shadow_data: dict[str, Any] = {}                  # what control of monitor-only batteries would have done
+        self.trials_data: dict[str, Any] = {}                  # guided first control: each battery's trial
+        self.firmware_data: dict[str, Any] = {}                # each battery's firmware version, and its changes
+        self.appliances_data: dict[str, Any] = {}              # appliances to run at the cheapest time
         self.charge_rates: dict[str, int] = {}       # measured charge power of batteries that pick their own rate
         self.ecoflow_orig: dict[str, dict[str, Any]] = {}     # EcoFlow settings as they were before HomePower held/charged (kept across restarts)
         self._live_on = False                       # opt-in setting: EcoFlow live (MQTT) updates
@@ -168,6 +173,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.forecast_days = {k: v for k, v in plain("forecast_days").items() if isinstance(v, (int, float)) and v == v and abs(v) != float("inf")}
         self.plan_log_data, self.trace_data, self.weather_data = dict(plain("plan_log")), dict(plain("traces")), dict(plain("weather"))
         self.pv_health_data = dict(plain("pv_health"))
+        self.shadow_data = dict(plain("shadow"))
+        self.trials_data = dict(plain("trials"))
+        self.firmware_data = dict(plain("firmware"))
+        self.appliances_data = dict(plain("appliances"))
         self.own_check_data, self.availability_data = dict(plain("own_check")), dict(plain("availability"))
         self.solar_forecast_data = dict(plain("solar_forecast"))
         self.overrides_data = {k: v for k, v in plain("overrides").items() if isinstance(v, dict)}
@@ -193,7 +202,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
             "event_state": {k: v for k, v in (c._event_state if c else self.event_state).items() if v}, "tests": self.tests, "divert_on": self.divert_on, "pv_seen": sorted(self.pv_seen), "forecast_days": self.forecast_days,
             "hw_report": {"asked": sorted(self.hw_asked), "never": self.hw_never}, "suppressed": self.suppressed,
             "ecoflow_orig": self.ecoflow_orig, "charge_rates": c.rate_learner.rates if c else self.charge_rates,
-            "plan_log": c.plan_log.dump() if c else self.plan_log_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
+            "plan_log": c.plan_log.dump() if c else self.plan_log_data, "shadow": c.shadow.dump() if c else self.shadow_data,
+            "trials": {k: t.dump() for k, t in c.trials.items()} if c else self.trials_data,
+            "firmware": c.firmware.dump() if c else self.firmware_data,
+            "appliances": {k: r.dump() for k, r in c.appliances.items()} if c else self.appliances_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
             "own_check": c.own_counters.dump() if c else self.own_check_data,
             "availability": c.availability.dump() if c else self.availability_data,
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,
@@ -273,6 +285,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         schedules: list[ScheduleEntry] = []
         goals: list[Goal] = []
         keep: dict[str, tuple[dict[str, Any], DeviceAdapter]] = {}
+        unusable: dict[str, tuple[str, str]] = {}
         for d in self.devices.values():
             try:
                 cached = self._adapters.get(d["device_id"])
@@ -282,8 +295,14 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
                     adapter = self.make_adapter(device_from_dict(d))
                 keep[d["device_id"]] = (d, adapter)
                 adapters.append(adapter)
-            except (ValidationError, KeyError):
+            except (ValidationError, KeyError) as err:
+                # its saved settings no longer pass (damaged, or a check added since): not read or controlled, and said so
+                did = str(d.get("device_id") or "?")
+                unusable[did] = (str(d.get("name") or did), str(err))
+                if did not in self.unusable:
+                    _LOGGER.warning("battery %s could not be set up from its saved settings: %s", did, err)
                 continue
+        self.unusable = unusable
         for did, (_, old) in self._adapters.items():
             if keep.get(did, (None, None))[1] is not old:
                 self.hass.async_create_task(old.close())
@@ -373,7 +392,9 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         if on:
             from homeassistant.util import dt as dt_util
 
-            until = (dt_util.now() + timedelta(hours=hours)).isoformat(timespec="minutes") if hours else ""
+            from .core.clock import later
+
+            until = later(dt_util.now(), timedelta(hours=hours)).isoformat(timespec="minutes") if hours else ""
             self.suppressed[key] = {"label": c.alert_label(key) if c else key, "at": dt_util.now().isoformat(timespec="minutes"), "until": until}
         elif self.suppressed.pop(key, None) is None:
             return
@@ -583,6 +604,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.pv_seen.discard(f"~ext:{device_id}")
         self._forget_suppressed(device_id)
         self._remove_entities(device_id)
+        for mid in [k for k, m in self.meters.items() if m.get("kind") == "anker_x1_meter" and (m.get("connection") or {}).get("battery") == device_id]:
+            await self.delete_meter(mid)          # an X1's meter is read through that X1: it goes with it (its sensors, energy, circuits)
         for coll in (self.schedules, self.goals):  # drop references; an empty list would mean "all batteries"
             for item in coll.values():
                 if device_id in item.get("device_ids", []):

@@ -205,6 +205,9 @@ for (const tab of tabs) {
   await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
 }
 
+// an update while the page is open: Home Assistant loads the panel again under its new ?v= tag; nothing may throw
+const again = await page.evaluate(() => import("/homepower-panel.js?v=9.9.9-update").then(() => "ok", (e) => String(e)));
+must("the panel loaded again under a new version tag throws nothing", again === "ok", again);
 must("no console errors, warnings or failed requests", errors.length === 0, errors.slice(0, 5).join(" | "));
 await browser.close(); server.close();
 console.log("screenshots in", SHOTS);

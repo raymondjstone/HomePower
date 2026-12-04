@@ -1,0 +1,152 @@
+"""Guided first control with a trial period (core/trial.py)."""
+from datetime import datetime, timedelta, timezone
+
+from core import trial as tr
+from core.models import Actual, Capabilities, Mode
+
+T0 = datetime(2026, 12, 3, 10, tzinfo=timezone.utc)
+ALL = frozenset({Mode.AUTO, Mode.CHARGE, Mode.DISCHARGE, Mode.HOLD})
+CAPS = Capabilities(capacity_wh=10000, max_charge_w=3000, max_discharge_w=3000, min_soc=10, supported_modes=ALL)
+
+
+def run(t, caps, minutes, power, online=True, start=None, pct=None):
+    """Feed one reading a minute for `minutes` minutes; returns the events seen."""
+    start = start or datetime.fromisoformat(t.stage_started)
+    evs = []
+    for m in range(1, minutes + 1):
+        act = Actual(online=online, soc=50, power_w=power) if online is not None else None
+        ev = tr.observe(t, start + timedelta(minutes=m), act, caps, pct)
+        if ev:
+            evs.append(ev)
+    return evs
+
+
+def test_start_picks_the_steps():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    assert (t.stage, t.mode, t.power_w) == ("hold", "charge", 500) and tr.desired(t).mode is Mode.HOLD
+    full = tr.start("a", 7, T0, CAPS, 95)
+    assert full.mode == "discharge"
+    empty_full = tr.start("a", 7, T0, Capabilities(capacity_wh=1, max_charge_w=100, max_discharge_w=100, min_soc=90,
+                                                   supported_modes=ALL), 95)
+    assert empty_full.mode == "" and empty_full.power_w == 0
+    no_hold = tr.start("a", 1, T0, Capabilities(capacity_wh=1, max_charge_w=200, max_discharge_w=0,
+                                                supported_modes=frozenset({Mode.AUTO, Mode.CHARGE})), None)
+    assert no_hold.stage == "charge" and no_hold.power_w == 200
+    nothing = tr.start("a", 1, T0, Capabilities(capacity_wh=1, max_charge_w=0, max_discharge_w=0,
+                                                supported_modes=frozenset({Mode.AUTO, Mode.CHARGE})), 50)
+    assert nothing.stage == "watch" and tr.desired(nothing) is None
+
+
+def test_a_trial_that_passes():
+    t = tr.start("a", 1, T0, CAPS, 50)
+    assert run(t, CAPS, 60, 0.0) == ["next"] and t.stage == "charge"
+    assert tr.desired(t).mode is Mode.CHARGE and tr.desired(t).power_w == 500
+    assert run(t, CAPS, 60, 480.0) == ["next"] and t.stage == "watch" and tr.desired(t) is None
+    assert run(t, CAPS, 60 * 24, 0.0, pct=90) == ["passed"] and t.stage == "passed" and not t.active
+    assert [s["ok"] for s in t.steps] == [True, True, True] and "plan followed 90%" in t.steps[-1]["detail"]
+    assert tr.observe(t, T0 + timedelta(days=3), None, CAPS) is None          # over: nothing more happens
+    v = tr.view(t, T0 + timedelta(days=3))
+    assert v["stage"] == "passed" and v["progress"] == 1.0 and v["ends"] is None
+
+
+def test_a_step_not_followed_fails():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    assert run(t, CAPS, 60, -800.0) == ["failed"] and t.stage == "failed" and "kept discharging" in t.reason
+    t = tr.start("a", 7, T0, CAPS, 50)
+    run(t, CAPS, 60, 0.0)
+    assert run(t, CAPS, 60, 10.0) == ["failed"] and "did not charge" in t.reason
+    t = tr.start("a", 7, T0, CAPS, 95)
+    run(t, CAPS, 60, 0.0)
+    assert run(t, CAPS, 60, -490.0) == ["next"]                                # the discharge step, followed
+    t = tr.start("a", 7, T0, CAPS, 50)
+    assert run(t, CAPS, 60, 0.0, online=False) == ["failed"] and "could not be read" in t.reason
+    t = tr.start("a", 7, T0, CAPS, 50)
+    assert run(t, CAPS, 60, 0.0, online=None) == ["failed"]                     # no reading at all
+
+
+def test_a_battery_that_picks_its_own_rate_and_one_with_no_charge_step():
+    cloud = Capabilities(capacity_wh=5000, max_charge_w=1200, max_discharge_w=800, supported_modes=ALL, power_control=False)
+    t = tr.start("a", 7, T0, cloud, 50)
+    run(t, cloud, 60, 0.0)
+    assert run(t, cloud, 60, 60.0) == ["next"]                                  # it charges at its own rate: that is enough
+    t = tr.start("a", 7, T0, CAPS, 95)
+    t.mode = ""                                                                  # nothing safe to try after Hold
+    assert run(t, CAPS, 60, 0.0) == ["next"] and t.stage == "watch"
+
+
+def test_the_watch_ends_a_trial_that_stops_following_the_plan():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    t.stage = "watch"
+    assert run(t, CAPS, 60 * 5, 0.0, pct=10) == []                              # too early to judge
+    assert run(t, CAPS, 60 * 2, 0.0, start=T0 + timedelta(hours=5), pct=40) == ["failed"]
+    assert "only 40%" in t.reason
+    t = tr.start("a", 1, T0, CAPS, 50)
+    t.stage = "watch"
+    assert run(t, CAPS, 60 * 24, 0.0) == ["passed"] and t.steps[-1]["detail"] == "1 day"
+
+
+def test_stop_view_and_load():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    run(t, CAPS, 30, 0.0)
+    v = tr.view(t, T0 + timedelta(minutes=30))
+    assert v["stage"] == "hold" and v["progress"] == 0.5 and v["followed_pct"] == 100
+    tr.stop(t, T0 + timedelta(minutes=31), "ended early, handed back")
+    assert t.stage == "stopped" and not t.active
+    back = tr.load({"a": t.dump(), "b": {**t.dump(), "device_id": "x"}, "c": {"junk": 1}, "d": {**t.dump(), "device_id": "d", "started": "x"},
+                    "e": {**t.dump(), "device_id": "e", "stage": "odd"}})
+    assert set(back) == {"a"} and back["a"] == t
+    assert tr.load(None) == {} and tr.load([1]) == {}
+
+
+def test_a_paused_step_starts_again():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    run(t, CAPS, 30, -900.0)                                                       # half an hour not followed...
+    assert tr.hold_step(t, T0 + timedelta(hours=3)) and t.n == 0 and t.stage_started == (T0 + timedelta(hours=3)).isoformat()
+    assert run(t, CAPS, 60, 0.0) == ["next"]                                       # ...then a whole hour that is
+    t.stage = "watch"
+    assert not tr.hold_step(t, T0)
+
+
+def test_a_step_with_too_few_readings_starts_again():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    act = Actual(online=True, soc=50, power_w=0.0)
+    tr.observe(t, T0 + timedelta(minutes=10), act, CAPS)
+    assert tr.observe(t, T0 + timedelta(hours=2), act, CAPS) is None              # Home Assistant was down: not judged
+    assert t.stage == "hold" and t.n == 0 and t.stage_started == (T0 + timedelta(hours=2)).isoformat()
+
+
+def test_judged_against_what_was_sent():
+    t = tr.start("a", 7, T0, CAPS, 50)
+    t.stage = "charge"
+    act = Actual(online=True, soc=50, power_w=240.0)
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), act, CAPS, sent_w=250)          # a cold battery, sent half the power
+    assert t.stage == "watch"
+    t = tr.start("a", 7, T0, CAPS, 95)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=95, power_w=-130.0), CAPS, sent_w=250)
+    assert t.stage == "watch"                                                      # discharging at about what was sent
+
+
+def test_readings_the_step_cannot_be_judged_on():
+    t = tr.start("a", 7, T0, CAPS, 85)
+    t.stage = "charge"
+    for m in range(1, 31):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=70, power_w=480.0), CAPS)
+    for m in range(31, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=99, power_w=0.0), CAPS)   # full: stopped by itself
+    assert t.stage == "watch"
+    t = tr.start("a", 7, T0, CAPS, 95)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=11, power_w=0.0), CAPS)   # at its lowest: not judged
+    assert t.stage == "charge" and t.n == 0                                         # nothing to judge: it starts again
+    t = tr.start("a", 7, T0, CAPS, 50)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=50, power_w=0.0), CAPS, sent_w=0)   # held: too cold
+    assert t.stage == "charge" and t.n == 0
+    started = datetime.fromisoformat(t.stage_started)
+    tr.observe(t, started + timedelta(minutes=20), Actual(online=True, soc=None, power_w=480.0), CAPS)
+    assert t.n == 1                                                               # no charge level: judged on its power

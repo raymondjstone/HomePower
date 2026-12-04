@@ -45,6 +45,7 @@ class InputsMixin:
         hass: HomeAssistant
         manager: HomePowerManager
         settings: AppSettings
+        _big_loads: Any
 
     def _glow(self) -> dict[str, str]:
         """Entities of the Hildebrand Glow (DCC) integration, if it is set up: its live electricity power sensor
@@ -87,8 +88,13 @@ class InputsMixin:
         return None if not pv and ext is None else sum(pv) + (ext or 0.0)
 
     def _load_blocks(self) -> set[str]:
+        """What the load rules block now. With 'keep the batteries out of EV chargers and heat pumps' on, each such power
+        sensor found automatically (and in no rule of its own) acts as a rule: no discharging while it draws over 1 kW."""
         blocks: set[str] = set()
-        for r in self.settings.load_rules:
+        rules = list(self.settings.load_rules)
+        if getattr(self.settings, "ev_protect", False):
+            rules += [{"entity": e, "above_w": 1000, "block": "discharge"} for e in self._big_loads()]
+        for r in rules:
             st = self.hass.states.get(r["entity"])
             if st is None:
                 continue
@@ -222,8 +228,10 @@ class InputsMixin:
            battery: a battery's own "load" figure is only what that battery sees (an X1 in another building sees that
            building; a Solarbank or a STREAM reports what it gives its own output, often a fixed setting), so it must not
            stand for the house while other batteries power it;
-        2. else, with no grid reading, what a battery that measures the whole house reports (the one you said does first);
-        3. else the largest load any battery reports."""
+        2. else, with no grid reading, what the smart meters that measure the house's use read (added up: one per building or
+           supply);
+        3. else what a battery that measures the whole house reports (the one you said does first);
+        4. else the largest load any battery reports."""
         if grid is not None:
             on = [a for a in actuals.values() if a.online]
             # each battery's AC side (its own solar and its battery together): what it says, else its solar less its charging.
@@ -233,6 +241,11 @@ class InputsMixin:
             # a battery's output includes what its backup port supplies: the sockets on it are not the house's use
             port = self._backup_port_w(actuals) if hasattr(self, "_backup_port_w") else 0.0
             return max(0.0, grid + out + other_solar - port)
+        readings = getattr(self, "meter_readings", {})
+        house: list[float] = [r.house_w for m, _src in getattr(self, "meters", []) if (r := readings.get(m["meter_id"])) is not None
+                 and r.online and r.house_w is not None]
+        if house:
+            return sum(house)
         for local in (True, False):
             for _did, a in self._house_batteries(actuals, local):
                 if a.online and a.load_w is not None and a.load_w >= 0:

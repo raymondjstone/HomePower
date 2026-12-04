@@ -7,6 +7,17 @@ export default (U) => {
   // The sheet for one battery: HomePower's settings, the live readings, the settings the battery lets you change (checked and sent by
   // the backend), what the battery itself reports (Anker's named registers, EcoFlow's values) and the Home Assistant device and its
   // controls. Opened from the cog on a battery card.
+  // What it was told and why, and what happened, newest first (core/timeline.py); and its firmware changes (core/firmware.py).
+  _timelineHtml(det) {
+    if (!det) return "";
+    const tl = det.timeline || [], fw = det.firmware || [];
+    const when = (t) => (t ? new Date(t).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })) : "");
+    const inputs = (x) => Object.entries(x || {}).map(([k, v]) => `${esc(k.replace(/_/g, " "))} ${esc(v === true ? _t("details.yes_word") : String(v))}`).join(" · ");
+    const rows = tl.map((e) => `<tr><th>${when(e.t)}</th><td>${e.kind === "decision" ? `<b>${esc(e.text)}</b>${Object.keys(e.inputs || {}).length ? `<br><small>${inputs(e.inputs)}</small>` : ""}` : esc(e.text)}</td></tr>`).join("");
+    const fwh = fw.length ? `<p class="sub" style="font-size:12px">${_t("details.firmware_changes")}: ${fw.map((r) => esc(`${r[0]}: ${r[1]} → ${r[2]}`)).join(" · ")}</p>` : "";
+    return `<h3>${_t("details.why_it_did_that")}</h3>${rows ? `<details><summary>${_t("details.timeline_entries", { length: tl.length })}</summary><div class="tblw"><table class="tbl">${rows}</table></div></details>` : `<p class="sub">${_t("details.nothing_recorded_yet")}</p>`}${fwh}`;
+  },
+
   async _batteryDetails(id) {
     const d = this.data.devices.find((x) => x.device_id === id);
     if (!d) return;
@@ -258,7 +269,7 @@ export default (U) => {
       ${this._pvHtml((det && det.pv) || lv.pv) ? `<h3>${_t("details.solar_strings")}</h3>${this._pvHtml((det && det.pv) || lv.pv)}` : ""}
       <h3>${_t("details.homepower_s_settings_for_it")}</h3>${settings}
       ${settingsHtml ? `<h3>${_t("details.settings_you_can_change")}</h3>${settingsHtml}` : ""}${det && det.settings_error ? `<div class="err">${esc(det.settings_error)}</div>` : ""}
-      <h3>${_t("details.on_the_battery_itself")}</h3>${onBattery}
+      <h3>${_t("details.on_the_battery_itself")}</h3>${onBattery}${this._timelineHtml(det)}
       <h3>${_t("details.home_assistant_device")}</h3>${ha}
       <h3>${_t("details.connection")}</h3>${tech}
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="battery-details" data-id="${esc(id)}"><ha-icon icon="mdi:refresh" style="--mdc-icon-size:16px"></ha-icon>${_t("details.refresh")}</button><button class="btn" data-act="edit-battery" data-id="${esc(id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("details.edit")}</button><button class="btn pri" data-act="close">${_t("details.close")}</button></div></div>

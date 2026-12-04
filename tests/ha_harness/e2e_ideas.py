@@ -1,0 +1,460 @@
+"""The December 2026 feature set through the real coordinator: the setup check naming settings that do nothing, and the
+features that followed it (each section prints one line)."""
+import os, sys
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests"), os.path.dirname(__file__)]
+
+import asyncio
+import conftest  # noqa: F401
+import _harness  # noqa: F401
+import _home
+from homeassistant.core import CoreState
+
+
+async def idle_check(h):
+    """Settings that cannot do anything are listed in the setup check, with the tab to fix them on."""
+    hass, mgr, coord = h.hass, h.mgr, h.coord
+    await mgr.save_goal({"id": "g", "name": "Morning", "device_ids": ["b"], "target_soc": 90, "by": "07:00"})
+    await mgr.save_schedule({"id": "s", "name": "Night", "device_ids": ["b"], "start": "01:00", "end": "02:00", "mode": "charge", "power_w": 1000})
+    coord.apply_settings({**coord.config_entry.options, "rates_entity": "sensor.gone", "notify_service": "notify.nowhere"})
+    hass.set_state(CoreState.starting)                       # still starting: other integrations' entities may come yet
+    chk = {i["key"]: i for i in coord.setup_check()}
+    assert "idle_entity:rates_entity" not in chk and "idle_notify" not in chk, chk.keys()
+    assert chk["idle_goal:g"]["target"] == "plan" and chk["idle_schedule:s"]["target"] == "schedules", chk
+    hass.set_state(CoreState.running)
+    chk = {i["key"]: i for i in coord.setup_check()}
+    assert not chk["idle_entity:rates_entity"]["ok"] and chk["idle_entity:rates_entity"]["target"] == "settings"
+    assert "notify.nowhere" in chk["idle_notify"]["detail"]
+    hass.services.async_register("notify", "nowhere", lambda call: None)
+    hass.states.async_set("sensor.gone", "0.25")
+    chk = {i["key"]: i for i in coord.setup_check()}
+    assert "idle_notify" not in chk and "idle_entity:rates_entity" not in chk
+    coord.apply_settings({**coord.config_entry.options, "rates_entity": "", "notify_service": ""})
+    await mgr.delete_goal("g")
+    await mgr.delete_schedule("s")
+    print("idle     : a goal and schedule for a monitor-only battery, a missing sensor and notify service are named")
+
+
+async def tariff_guess(h):
+    """A week of importing in Octopus Go's hours is recognised; the comparison lines carry your own prices first."""
+    coord = h.coord
+    for d in range(7):
+        coord.usage.days[f"2026-11-{d + 1:02d}"] = {"imp": [1.0 if 1 <= s < 11 else 0.01 for s in range(48)], "exp": [0.0] * 48}
+    coord._guess_cache = None
+    v = coord.view()
+    assert v["tariff_guess"]["name"] == "Octopus Go", v["tariff_guess"]
+    assert v["tariff_lines"].splitlines()[0].startswith("Octopus Go;")              # no prices of your own: no "My tariff"
+    coord.usage.days.clear()
+    assert coord.view()["tariff_guess"]["name"] == "Octopus Go"                    # worked out at most once an hour
+    coord.apply_settings({**coord.config_entry.options, "price_peak": 28.0, "price_offpeak": 7.0, "offpeak_start": "00:30", "offpeak_end": "05:30"})
+    first = coord.view()["tariff_lines"].splitlines()[0]
+    assert first == "My tariff; peak=0.28; cheap=0.07; window=00:30-05:30", first      # pence typed: main units in the lines
+    coord.apply_settings({**coord.config_entry.options, "price_peak": None, "price_offpeak": None, "offpeak_start": "", "offpeak_end": ""})
+    h.hass.states.async_set("sensor.rate_now", "0.2886")
+    coord.apply_settings({**coord.config_entry.options, "rates_entity": "sensor.rate_now"})
+    first = coord.view()["tariff_lines"].splitlines()[0]
+    assert first == "My tariff; peak=0.2886", first                                 # a plain price-now sensor: a flat tariff
+    import datetime as dtm
+    from homeassistant.util import dt as dt_util
+    t0 = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)
+    h.hass.states.async_set("sensor.rate_now", "0.2", {"rates": [{"start": (t0 + dtm.timedelta(minutes=30 * i)).isoformat(),
+                                                                "end": (t0 + dtm.timedelta(minutes=30 * i + 30)).isoformat(), "value": 0.1 + i / 100}
+                                                               for i in range(6)]})
+    coord.apply_settings({**coord.config_entry.options, "rates_entity": "sensor.rate_now"})
+    assert not coord.view()["tariff_lines"].startswith("My tariff"), coord.view()["tariff_lines"][:60]   # Agile-like: no flat line
+    coord.apply_settings({**coord.config_entry.options, "rates_entity": ""})
+    print("tariff   : a week of importing in Octopus Go's hours is recognised; comparison lines start with your own prices")
+
+
+async def shadow(h):
+    """A monitor-only battery: what control would have done is worked out with the guards included, and costed."""
+    import datetime as dtm
+    from homeassistant.util import dt as dt_util
+    from custom_components.homepower.core import engine
+    from custom_components.homepower.core.models import Actual, Desired, Mode
+
+    hass, mgr, coord = h.hass, h.mgr, h.coord
+    coord.apply_settings({**coord.config_entry.options, "price_peak": 30.0, "export_price": 15.0})
+    t = dt_util.now()
+    hm = lambda d: d.strftime("%H:%M")
+    await mgr.save_schedule({"id": "sb", "name": "B now", "device_ids": ["b"], "start": hm(t - dtm.timedelta(hours=1)),
+                             "end": hm(t + dtm.timedelta(hours=1)), "mode": "charge", "power_w": 1000})
+    await coord.async_refresh()
+    assert coord.shadow_wants["b"].mode is Mode.CHARGE and "a" not in coord.shadow_wants, coord.shadow_wants
+    # each branch of the recording, straight: charge, a full battery, hold, discharge, its own control, offline
+    now = dt_util.now()
+    day = now.strftime("%Y-%m-%d")
+    coord.shadow = type(coord.shadow)()
+    on = Actual(online=True, soc=50.0, power_w=0.0, mode=Mode.AUTO)
+    for i, want in enumerate([Desired(Mode.CHARGE, 1000), Desired(Mode.CHARGE, None, target_soc=40), Desired(Mode.HOLD),
+                              Desired(Mode.DISCHARGE, None), None, Desired(Mode.CHARGE, 1000)]):
+        coord.shadow_wants = {"b": want} if want else {}
+        acts = {"a": on, "b": on if i < 5 else Actual(online=False)}
+        coord._record_shadow(now, 1000.0 + i * 10, acts, coord._rates(), 300.0)
+    v = coord.shadow.view("b", now)
+    assert v is not None and v["days"][0][0] == day and coord.shadow.days[day]["b"]["e"] > 0 and "a" not in coord.shadow.days[day], v
+    assert coord.view()["shadow"]["b"]["hours"] >= 0
+    # a battery Held through its reserve (EcoFlow over the cloud) still charges from its own panels: no difference counted
+    from dataclasses import replace as _rep
+    bat = next(x for x in coord.adapters if x.config.device_id == "b")
+    real_caps, bat.config.caps = bat.config.caps, _rep(bat.config.caps, power_control=False)
+    coord.shadow = type(coord.shadow)()
+    coord.shadow_wants = {"b": Desired(Mode.HOLD)}
+    for i in range(3):
+        coord._record_shadow(now, 2000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=300.0)}, coord._rates(), -300.0)
+    assert coord.shadow.days[day]["b"]["e"] == 0, coord.shadow.days
+    bat.config.caps = real_caps
+    # once control is allowed, its would-be figures are no longer shown
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": True})
+    assert "b" not in coord.view()["shadow"]
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
+    # the shadow run failing costs nothing but the estimate
+    real = engine.compute
+    engine.compute = lambda w: (_ for _ in ()).throw(RuntimeError("boom"))
+    try:
+        assert coord._shadow_compute(coord_world(coord)) == {}
+    finally:
+        engine.compute = real
+    # saved with the rest, and forgotten with the battery
+    assert "shadow" in (await _saved(mgr))
+    await mgr.delete_schedule("sb")
+    coord.apply_settings({**coord.config_entry.options, "price_peak": None, "export_price": None})
+    print("shadow   : a monitor-only battery's would-be instructions are recorded and costed; a failing run is only logged")
+
+
+async def trial(h):
+    """Guided first control on the real coordinator: started from monitor-only, stepped, passed; failed and handed back;
+    stopped either way; refused when it cannot run."""
+    import datetime as dtm
+    from homeassistant.util import dt as dt_util
+    from custom_components.homepower.core.models import Actual, Mode
+
+    mgr, coord = h.mgr, h.coord
+    notes = []
+
+    async def note(key, msg, raised):
+        notes.append(msg)
+    real_notify, coord._notify = coord._notify, note
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
+    await coord.async_refresh()
+    for bad, days, why in (("zz", 7, "unknown"), ("b", 0, "1 to 14"), ("b", 15, "1 to 14")):
+        try:
+            await coord.start_trial(bad, days)
+            raise AssertionError("accepted")
+        except ValueError as err:
+            assert why in str(err), err
+    v = await coord.start_trial("b", 1)
+    assert v["stage"] == "hold" and mgr.devices["b"]["control_enabled"] and "b" in mgr.confirmed
+    assert coord.overrides["b"][0].mode is Mode.HOLD
+    try:
+        await coord.start_trial("b", 1)
+        raise AssertionError("two at once")
+    except ValueError as err:
+        assert "already running" in str(err)
+    t = coord.trials["b"]
+    coord.overrides.pop("b")                                       # lost (a restart after it ran out): told again
+    await coord._watch_trials(dtm.datetime.fromisoformat(t.stage_started) + dtm.timedelta(minutes=1), {"b": Actual(online=True, soc=50.0, power_w=0.0)})
+    assert coord.overrides["b"][0].mode is Mode.HOLD
+    t0 = dtm.datetime.fromisoformat(t.stage_started)
+    on = lambda p: {"b": Actual(online=True, soc=50.0, power_w=p)}
+    for m in range(1, 62):                                       # an hour holding
+        await coord._watch_trials(t0 + dtm.timedelta(minutes=m), on(0.0))
+    assert t.stage == "charge" and coord.overrides["b"][0].mode is Mode.CHARGE
+    t1 = dtm.datetime.fromisoformat(t.stage_started)
+    for m in range(1, 62):                                       # an hour charging as asked
+        await coord._watch_trials(t1 + dtm.timedelta(minutes=m), on(t.power_w))
+    assert t.stage == "watch" and "b" not in coord.overrides
+    assert coord.view()["trials"]["b"]["stage"] == "watch"
+    await coord._watch_trials(dtm.datetime.fromisoformat(t.stage_started) + dtm.timedelta(days=1, minutes=1), on(0.0))
+    assert t.stage == "passed" and mgr.devices["b"]["control_enabled"] and "passed its trial" in notes[-1]
+    # paused: nothing is judged
+    t2 = await coord.start_trial("b", 1)
+    mgr.paused = True
+    await coord._watch_trials(dt_util.now() + dtm.timedelta(hours=2), on(-900.0))
+    assert coord.trials["b"].stage == "hold" and coord.trials["b"].n == 0      # paused: the step starts again
+    mgr.paused = False
+    # a step not followed: handed back, monitor-only again, told why
+    start = dtm.datetime.fromisoformat(coord.trials["b"].stage_started)
+    for m in range(1, 62):
+        await coord._watch_trials(start + dtm.timedelta(minutes=m), on(-900.0))
+    assert coord.trials["b"].stage == "failed" and not mgr.devices["b"]["control_enabled"] and "handed back" in notes[-1]
+    assert t2["stage"] == "hold"
+    # control switched off by hand during a trial: it simply ends
+    await coord.start_trial("b", 1)
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
+    await coord._watch_trials(dt_util.now(), on(0.0))
+    assert coord.trials["b"].stage == "stopped" and coord.trials["b"].reason == "control was switched off" and "b" not in coord.overrides
+    # stopped: keep control, or hand back
+    await coord.start_trial("b", 1)
+    await coord.stop_trial("b", keep=True)
+    assert coord.trials["b"].stage == "stopped" and mgr.devices["b"]["control_enabled"] and "b" not in coord.overrides
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
+    await coord.start_trial("b", 1)
+    await coord.stop_trial("b", keep=False)
+    assert not mgr.devices["b"]["control_enabled"]
+    try:
+        await coord.stop_trial("b", keep=False)
+        raise AssertionError("stopped twice")
+    except ValueError as err:
+        assert "no trial" in str(err)
+    # switching control on refused: no trial is left behind
+    from custom_components.homepower.core.serde import ValidationError
+    real_save = mgr.save_device
+
+    async def refuse(raw, new=False):
+        raise ValidationError("refused")
+    mgr.save_device = refuse
+    try:
+        await coord.start_trial("b", 1)
+        raise AssertionError("accepted")
+    except ValidationError:
+        pass
+    finally:
+        mgr.save_device = real_save
+    assert coord.trials["b"].stage == "stopped", coord.trials["b"]          # (still the last one: no new trial)
+    # a removed battery's trial is ignored, then forgotten; safe mode, a read-only battery and no readings are refused
+    coord.trials["gone"] = coord.trials["b"]
+    await coord._watch_trials(dt_util.now(), {})
+    assert "gone" not in coord.view()["trials"]
+    coord.trials.pop("gone")
+    mgr.safe = True
+    try:
+        await coord.start_trial("b", 1)
+        raise AssertionError("safe mode")
+    except ValueError as err:
+        assert "Safe mode" in str(err)
+    mgr.safe = False
+    real_shown = coord.shown_actual
+    coord.shown_actual = lambda did: Actual(online=False)
+    try:
+        await coord.start_trial("b", 1)
+        raise AssertionError("offline")
+    except ValueError as err:
+        assert "not reporting" in str(err)
+    coord.shown_actual = real_shown
+    a = next(x for x in coord.adapters if x.config.device_id == "b")
+    from dataclasses import replace
+    real_caps, a.config.caps = a.config.caps, replace(a.config.caps, supported_modes=frozenset({Mode.AUTO}))
+    try:
+        await coord.start_trial("b", 1)
+        raise AssertionError("read only")
+    except ValueError as err:
+        assert "read only" in str(err)
+    a.config.caps = real_caps
+    coord._notify = real_notify
+    print("trial    : a guided trial steps through Hold and Charge to watched control; one not followed is handed back")
+
+
+def coord_world(coord):
+    """A World with one controllable and one monitor-only battery, enough for the shadow run."""
+    from homeassistant.util import dt as dt_util
+    from custom_components.homepower.core.engine import DevIn, World
+    from custom_components.homepower.core.models import Actual
+    devs = [DevIn(a.config, Actual(online=True, soc=50.0), controllable=a.config.device_id == "a") for a in coord.adapters]
+    return World(now=dt_util.now(), devices=devs)
+
+
+async def _saved(mgr):
+    seen = {}
+
+    async def grab(data):
+        seen.update(data)
+    real, mgr._store.async_save = mgr._store.async_save, grab
+    try:
+        await mgr.save_runtime()
+    finally:
+        mgr._store.async_save = real
+    return seen
+
+
+async def planning_extras(h):
+    """Goal ranges, the monthly report, firmware changes, the timeline, EV protection, wear weights and the card's fields."""
+    import datetime as dtm
+    from homeassistant.util import dt as dt_util
+    from custom_components.homepower.core.models import Actual
+    from custom_components.homepower.core.planner import Alloc
+
+    hass, mgr, coord = h.hass, h.mgr, h.coord
+    notes = []
+
+    async def note(key, msg, raised):
+        notes.append((key, msg))
+    real_notify, coord._notify = coord._notify, note
+    now = dt_util.now()
+    # ---- goal range: still learning, then a range from recorded charging
+    await mgr.save_goal({"id": "G", "device_ids": ["a"], "target_soc": 90, "by": (now + dtm.timedelta(hours=3)).strftime("%H:%M")})
+    await mgr.save_goal({"id": "Off", "device_ids": ["a"], "target_soc": 90, "by": "07:00", "enabled": False})
+    acts = {"a": Actual(online=True, soc=50.0), "b": Actual(online=False)}
+    r = coord._goal_ranges(now, acts)
+    assert r == {"G": None}, r
+    day = now.strftime("%Y-%m-%d")
+    coord.plan_log.days[day] = {"a": {"ps": [2000.0] * 48, "pn": [1] * 48, "as": [1800.0] * 48, "an": [1] * 48}}
+    coord.last_result.allocs = [Alloc("a", now, now + dtm.timedelta(hours=1), 2000, 0.1),
+                                Alloc("a", now + dtm.timedelta(hours=9), now + dtm.timedelta(hours=10), 2000, 0.1)]
+    r = coord._goal_ranges(now, acts)["G"]
+    assert r["mid"] == 68 and r["slots"] == 48 and r["short"], r                    # 10 kWh battery, 2 kWh planned at 90%
+    assert coord._goal_ranges(now, {"a": Actual(online=False)})["G"] is None        # nothing online: nothing to say
+    await mgr.delete_goal("G")
+    await mgr.delete_goal("Off")
+    coord.plan_log.days.pop(day)
+    # ---- monthly report: in the view, and sent on the 1st (once)
+    coord.ledger.days["2026-11-05"] = {"charged": 4.0, "discharged": 3.0, "cost": 0.2, "value": 0.9}
+    coord.daily.days["2026-11-05"] = {"pv": 1.0, "export": 0.0, "import": 2.0, "import_cheap": 1.0, "import_known": 2.0}
+    months = coord.view()["monthly"]
+    assert any(m["month"] == "2026-11" and m["saved"] == 0.7 for m in months), months
+    coord.apply_settings({**coord.config_entry.options, "monthly_report": True, "daily_summary_time": "08:00"})
+    first = dtm.datetime(2026, 12, 1, 9, 0, tzinfo=now.tzinfo)
+    await coord._check_events(first, 0, {}, None)
+    assert any(k == "event_monthly" and "2026-11" in m for k, m in notes), notes
+    n = len(notes)
+    await coord._check_events(first + dtm.timedelta(minutes=5), 0, {}, None)
+    assert len(notes) == n                                                          # once
+    assert coord._monthly_text(dtm.datetime(2026, 3, 1, tzinfo=now.tzinfo)) == "Nothing was recorded in 2026-02."
+    coord.apply_settings({**coord.config_entry.options, "monthly_report": False, "daily_summary_time": ""})
+    # ---- firmware: the first version is remembered, a new one is told with what to check
+    await coord._watch_firmware(now, {"a": Actual(online=True, firmware="1.0"), "b": Actual(online=False)})
+    await coord._watch_firmware(now, {"a": Actual(online=True, firmware="1.1")})
+    assert any(k == "firmware:a" and "1.0 → 1.1" in m and "registers" in m for k, m in notes), notes
+    # ---- the battery's details: its timeline and firmware changes
+    coord.why.append({"t": now.isoformat(timespec="seconds"), "did": "a", "mode": "hold", "power_w": None, "reason": "test", "inputs": {}})
+    det = await mgr.device_details("a")
+    assert det["firmware"] == [[day, "1.0", "1.1"]] and any(e["text"] == "hold: test" for e in det["timeline"]), det["timeline"][:3]
+    # ---- EV protection: a found charger blocks discharging while it draws, only when switched on
+    hass.states.async_set("sensor.zappi_power", "7.2", {"unit_of_measurement": "kW", "device_class": "power"})
+    coord._big_cache = None
+    assert coord._load_blocks() == set()
+    assert {i["key"] for i in coord.setup_check()} >= {"big_loads"}
+    coord.apply_settings({**coord.config_entry.options, "ev_protect": True})
+    coord._big_cache = None
+    assert coord._load_blocks() == {"discharge"} and "big_loads" not in {i["key"] for i in coord.setup_check()}
+    assert coord.view()["big_loads"] == ["sensor.zappi_power"]
+    coord.apply_settings({**coord.config_entry.options, "ev_protect": False})
+    hass.states.async_remove("sensor.zappi_power")
+    coord._big_cache = None
+    # ---- wear weights: one figure each from the battery's own counter or HomePower's, and safe when it fails
+    coord.meter.totals["bat:a_out"], coord.meter.totals["bat:b_out"] = 50.0, 50.0
+    w = coord._wear_weights({"a": Actual(online=True, own_kwh=(9000.0, 8000.0)), "b": Actual(online=True)})
+    assert w["a"] == w["b"] == 1.0, w                         # b has no counter of its own: HomePower's for both, the same
+    w = coord._wear_weights({"a": Actual(online=True, own_kwh=(9000.0, 8000.0)), "b": Actual(online=True, own_kwh=(100.0, 90.0))})
+    assert w["a"] < 1 < w["b"], w                             # both have their own: those
+    real_health, coord.health = coord.health, None
+    assert coord._wear_weights({}) == {}
+    coord.health = real_health
+    # ---- the card's fields for one battery
+    from custom_components.homepower.sensor import HomeBattery
+    one = HomeBattery._battery(next(a for a in coord.adapters if a.config.device_id == "b").config, {"soc": 40, "mode": "hold", "reason": "x"})
+    assert one["id"] == "b" and one["monitor_only"] and one["mode"] == "hold" and one["capacity_kwh"] == 10.0, one
+    coord._notify = real_notify
+    print("planning : goal ranges, the monthly report, firmware changes, the timeline, EV protection and wear weights")
+
+
+async def appliances(h):
+    """An appliance run: planned at the cheapest time, switched on and off, cancelled; refused when it cannot work."""
+    import datetime as dtm
+    from homeassistant.util import dt as dt_util
+
+    hass, mgr, coord = h.hass, h.mgr, h.coord
+    calls = []
+    hass.services.async_register("homeassistant", "turn_on", lambda call: calls.append(("on", call.data["entity_id"])))
+    hass.services.async_register("homeassistant", "turn_off", lambda call: calls.append(("off", call.data["entity_id"])))
+    hass.states.async_set("switch.dishwasher", "off", {"friendly_name": "Dishwasher"})
+    now = dt_util.now()
+    coord.apply_settings({**coord.config_entry.options, "price_peak": 30.0, "price_offpeak": 8.0,
+                          "offpeak_start": (now + dtm.timedelta(hours=2)).strftime("%H:%M"), "offpeak_end": (now + dtm.timedelta(hours=5)).strftime("%H:%M")})
+    v = await coord.plan_appliance("switch.dishwasher", 60, (now + dtm.timedelta(hours=8)).strftime("%H:%M"))
+    assert v["name"] == "Dishwasher" and v["price"] == 0.08 and v["state"] == "waiting", v
+    start = dtm.datetime.fromisoformat(v["start"])
+    assert start >= now + dtm.timedelta(hours=1, minutes=29), (start, now)
+    for bad, mins, by, why in (("light.x", 60, "07:00", "not a switch"), ("switch.dishwasher", 5, "07:00", "15 minutes"),
+                               ("switch.dishwasher", 60, "nope", "not a time")):
+        try:
+            await coord.plan_appliance(bad, mins, by)
+            raise AssertionError("accepted")
+        except ValueError as err:
+            assert why in str(err), err
+    await coord._run_appliances(now)
+    assert calls == []
+    await coord._run_appliances(start)
+    assert calls == [("on", "switch.dishwasher")] and coord.appliances[v["id"]].state == "running"
+    await coord._run_appliances(start + dtm.timedelta(minutes=61))
+    assert calls[-1] == ("off", "switch.dishwasher") and coord.appliances[v["id"]].state == "done"
+    # only a price-now sensor, but the cheap hours are known: the run goes in them
+    hass.states.async_set("sensor.rate_now2", "0.28")
+    cs = (now + dtm.timedelta(hours=4)).replace(minute=0)
+    coord.apply_settings({**coord.config_entry.options, "price_peak": None, "price_offpeak": None, "rates_entity": "sensor.rate_now2",
+                          "offpeak_start": cs.strftime("%H:%M"), "offpeak_end": (cs + dtm.timedelta(hours=3)).strftime("%H:%M")})
+    v7 = await coord.plan_appliance("switch.dishwasher", 60, (now + dtm.timedelta(hours=9)).strftime("%H:%M"))
+    assert v7["price"] is None and "cheap-rate hours" in v7["note"], v7
+    assert dtm.datetime.fromisoformat(v7["start"]).astimezone(cs.tzinfo).strftime("%H:%M") == cs.strftime("%H:%M"), (v7["start"], cs)
+    await coord.cancel_appliance(v7["id"])
+    coord.apply_settings({**coord.config_entry.options, "price_peak": 30.0, "price_offpeak": 8.0, "rates_entity": "",
+                          "offpeak_start": (now + dtm.timedelta(hours=2)).strftime("%H:%M"), "offpeak_end": (now + dtm.timedelta(hours=5)).strftime("%H:%M")})
+    # left on at the end: the run is over without touching the switch
+    v6 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"), switch_off=False)
+    s6 = dtm.datetime.fromisoformat(v6["start"])
+    await coord._run_appliances(s6)
+    n_calls = len(calls)
+    await coord._run_appliances(s6 + dtm.timedelta(minutes=31))
+    assert coord.appliances[v6["id"]].state == "done" and len(calls) == n_calls
+    # with no prices: now; cancelled while running switches it off; a failing switch marks the run failed
+    coord.apply_settings({**coord.config_entry.options, "price_peak": None, "price_offpeak": None, "offpeak_start": "", "offpeak_end": ""})
+    real_rates = coord._rates
+    coord._rates = lambda: None
+    v2 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    coord._rates = real_rates
+    assert v2["price"] is None and "starts now" in v2["note"]
+    await coord._run_appliances(dtm.datetime.fromisoformat(v2["start"]))
+    await coord.cancel_appliance(v2["id"])
+    assert calls[-1] == ("off", "switch.dishwasher") and coord.appliances[v2["id"]].note == "cancelled"
+    try:
+        await coord.cancel_appliance(v2["id"])
+        raise AssertionError("cancelled twice")
+    except ValueError as err:
+        assert "no such run" in str(err)
+    v3 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+    hass.services.async_remove("homeassistant", "turn_on")
+    await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
+    assert coord.appliances[v3["id"]].state == "failed" and "could not switch on" in coord.appliances[v3["id"]].note
+    # a switch that never answers: the run fails after the time limit instead of holding up the cycle
+    import custom_components.homepower.coord_appliance as CA
+    real_limit, CA.SWITCH_TIMEOUT_S = CA.SWITCH_TIMEOUT_S, 0.05
+
+    async def silent(call):
+        await asyncio.sleep(5)
+    hass.services.async_register("homeassistant", "turn_on", silent)
+    v5 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+    await coord._run_appliances(dtm.datetime.fromisoformat(v5["start"]))
+    CA.SWITCH_TIMEOUT_S = real_limit
+    assert coord.appliances[v5["id"]].state == "failed" and "no answer" in coord.appliances[v5["id"]].note, coord.appliances[v5["id"]]
+    hass.services.async_remove("homeassistant", "turn_on")
+    v4 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+    await coord._run_appliances(now + dtm.timedelta(hours=5))                          # Home Assistant was down when it was due
+    assert coord.appliances[v4["id"]].state == "failed" and "missed" in coord.appliances[v4["id"]].note
+    for i in range(10):
+        await coord.plan_appliance("switch.dishwasher", 30, "23:59" if i % 2 else "06:00")
+    try:
+        await coord.plan_appliance("switch.dishwasher", 30, "07:00")
+        raise AssertionError("too many")
+    except ValueError as err:
+        assert "at most" in str(err)
+    assert len(coord.view()["appliances"]) >= 10
+    coord.appliances.clear()
+    print("appliance: planned in the cheapest hour, switched on and off, cancelled; refused when it cannot work")
+
+
+async def main():
+    h = await _home.Home().start(batteries=("a",))
+    await h.mgr.save_device({**h.mgr.devices["a"], "device_id": "b", "name": "B", "control_enabled": False})
+    await idle_check(h)
+    await tariff_guess(h)
+    await shadow(h)
+    await trial(h)
+    await planning_extras(h)
+    await appliances(h)
+    await h.mgr.delete_device("b")
+    assert all("b" not in v for v in h.coord.shadow.days.values())
+    await h.stop()
+    print("E2E IDEAS OK")
+
+
+asyncio.run(main())

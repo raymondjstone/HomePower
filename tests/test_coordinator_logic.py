@@ -146,6 +146,7 @@ def test_phone_notification_buttons_pause_and_hand_back():
 
 def test_plan_is_recorded_for_the_chart():
     c = bare()
+    c.adapters = []
     from hp.core.reconcile import Decision
     st = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 1500))
     st.decision = Decision.OK                                     # it was told (sent, or already doing it)
@@ -160,6 +161,13 @@ def test_plan_is_recorded_for_the_chart():
     assert rows["12:00"] == [1500, 1400] and rows["12:30"] == [None, -200]
     mrows = {r[0][11:16]: r[1:] for r in c.plan_log.view("m", now.replace(minute=40))["rows"]}
     assert mrows["12:00"] == [None, 0]                            # not scored against a plan it never got
+    st.desired = Desired(Mode.HOLD)
+    c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="e", caps=types.SimpleNamespace(power_control=False)))]
+    c._record_plan(now.replace(hour=13), {"e": Actual(online=True, power_w=300)})     # Held through its reserve: its panels charge it
+    c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="e", caps=types.SimpleNamespace(power_control=True)))]
+    c._record_plan(now.replace(hour=13, minute=30), {"e": Actual(online=True, power_w=300)})   # an Anker's Hold stops that: not following
+    rows = {r[0][11:16]: r[1:] for r in c.plan_log.view("e", now.replace(hour=13, minute=40))["rows"]}
+    assert rows["13:00"] == [300, 300] and rows["13:30"] == [0, 300]
 
 
 def test_tariff_drift_alerts_only_when_the_history_disagrees_for_long_enough():
@@ -294,11 +302,11 @@ def test_auto_price_unit_is_decided_by_the_whole_table():
     from hp.core.rates import RateTable, Slot, to_main_units
     t0 = datetime(2026, 11, 18, 0, 0, tzinfo=timezone.utc)
     slots = [Slot(t0 + timedelta(minutes=30 * i), t0 + timedelta(minutes=30 * (i + 1)), p) for i, p in enumerate([3.5, 12.0, 30.0, 18.0])]   # pence, one slot under 5p
-    me = types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="auto", export_price=4.1))
+    me = types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="auto", export_price=4.1, export_rates_entity=""), _rates_entity=lambda: "")
     unit = coordinator.HomePowerCoordinator._unit(me, RateTable(slots))
     assert unit == "pence" and to_main_units(3.5, unit) == 0.035 and abs(to_main_units(4.1, unit) - 0.041) < 1e-9
     pounds = [Slot(t0, t0 + timedelta(minutes=30), 0.035), Slot(t0 + timedelta(minutes=30), t0 + timedelta(minutes=60), 0.30)]
-    assert coordinator.HomePowerCoordinator._unit(types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="auto", export_price=0.04)), RateTable(pounds)) == "main"
+    assert coordinator.HomePowerCoordinator._unit(types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="auto", export_price=0.04, export_rates_entity=""), _rates_entity=lambda: ""), RateTable(pounds)) == "main"
     assert coordinator.HomePowerCoordinator._unit(types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="pence", export_price=None)), None) == "pence"
 
 
@@ -312,7 +320,8 @@ def test_export_price_comes_from_the_export_sensor_then_the_fixed_price_and_coun
     from hp.core.rates import RateTable, Slot
     t0 = datetime(2026, 11, 18, 16, 0, tzinfo=timezone.utc)
     c = bare()
-    c.settings = types.SimpleNamespace(rates_unit="auto", export_price=15.0, wear_cost=6.0, export_keep_pct=20)
+    c.settings = types.SimpleNamespace(rates_unit="auto", rates_entity="", export_rates_entity="", export_price=15.0, wear_cost=6.0, export_keep_pct=20)
+    c._rates_entity = lambda: ""                                      # (no price sensor, and no Glow to take one from)
     imp = RateTable([Slot(t0 + timedelta(minutes=30 * i), t0 + timedelta(minutes=30 * (i + 1)), p) for i, p in enumerate([30.0, 30.0, 7.0, 7.0])])
     c._exp_table = None
     assert c._export_price_now(imp, t0) == 0.15                     # the fixed export price, pence -> pounds
@@ -727,3 +736,58 @@ def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
     assert ask() == {day: 10.0, nxt: 12.0}
     values["b_today"] = values["b_tom"] = None                     # one plane drops out: the last whole figures stand
     assert ask() == {day: 10.0, nxt: 12.0}
+
+
+def test_a_battery_at_its_own_charge_ceiling_is_not_said_to_ignore_a_charge():
+    """Told to charge to 100 %, a battery that stops at its own limit (Solarbank: 95 %), or says it can take no charge now
+    (an Anker's available charging power 0), is not "told to charge but is not charging"."""
+    async def go():
+        from hp.core.alerts import AlertTracker
+        from hp.core.sanity import ChargeWatch
+        c = bare()
+        c.alerts, c.charge_watch, c.testing, c._event_state = AlertTracker(), ChargeWatch(after_s=60), set(), {}
+        c.health = types.SimpleNamespace(degraded=lambda d: None)
+        c.grid_events = types.SimpleNamespace(observe=lambda *a: None)
+        c.trend = types.SimpleNamespace(update=lambda *a: None, warning=lambda d: None)
+        c.capacity = types.SimpleNamespace(observe=lambda *a: None, warning=lambda *a: None)
+        c._cover_text = lambda: ""
+        c.last_grid = 900.0
+        sent = []
+
+        async def notify(key, msg, raised):
+            sent.append((key, raised))
+        c._notify = notify
+        cfg = eco_cfg()
+        cfg.extra["driver"] = "ecoflow_stream"
+        a = FakeAdapter(cfg, None)
+        c.adapters = [a]
+        c.manager.paused = False
+        for act in (Actual(online=True, soc=95, power_w=0, grid_w=-800.0, limits=(95, 10, 10, False)),
+                    Actual(online=True, soc=80, power_w=0, grid_w=-800.0, avail_charge_w=0.0)):
+            c._snap.devices["e"] = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 2000, target_soc=100), reason="schedule x",
+                                                            actual=act, decision=coordinator.Decision.OK)
+            c.charge_watch.forget("e")
+            await c._check_alerts(0, [a])
+            await c._check_alerts(300, [a])
+            assert ("stuck:e", True) not in sent, act
+        c._snap.devices["e"].actual = Actual(online=True, soc=80, power_w=0, grid_w=-800.0, avail_charge_w=1800.0)
+        await c._check_alerts(600, [a])
+        await c._check_alerts(900, [a])
+        assert ("stuck:e", True) in sent, "one that can charge, and does not, still is"
+    asyncio.run(go())
+
+
+def test_a_diverted_load_that_cannot_be_switched_off_while_stopping_stays_remembered():
+    """Stopping must finish even when the load does not answer; it stays remembered, so the next start switches it off."""
+    from hp.core.insights import Diverter
+    c = bare()
+
+    async def fail(*a, **k):
+        raise OSError("switch gone")
+    c.hass = types.SimpleNamespace(services=types.SimpleNamespace(async_call=fail))
+    c.diverter, c._divert_entity = Diverter(), "switch.immersion"
+    c.diverter.on, c.manager.divert_on = True, "switch.immersion"
+    asyncio.run(c._release_diverter())
+    assert c.diverter.on and c.manager.divert_on == "switch.immersion"
+    c.diverter.on = False
+    asyncio.run(c._release_diverter())                              # nothing on: nothing to do

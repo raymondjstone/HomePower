@@ -1,0 +1,116 @@
+"""Which tariff is this house on? A guess from when it imports, matched against common UK time-of-use tariffs (HA-free).
+
+A house with batteries on a time-of-use tariff does most of its importing in the cheap hours: the batteries fill there and
+run the house afterwards. The half-hours where the recorded import is most concentrated are compared with the windows of
+well-known tariffs; the best match is offered as a one-click fill, never applied on its own.
+
+The same list gives ready-made lines for the tariff comparison (Insights). Their prices are typical figures for late 2026
+and are shown as such: the user is asked to put in their own."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import time
+from typing import Any
+
+SLOTS = 48
+MIN_DAYS = 3                 # fewer days than this with any import: too little to go on
+MIN_SHARE = 0.5              # at least half the import must fall in the window
+MIN_RATIO = 3.0              # and a window half-hour must import at least 3x an outside one, on average
+NAMED_WITHIN = 0.9           # a named tariff is offered if it explains at least 90% of what the best window does
+
+
+@dataclass(frozen=True)
+class Known:
+    name: str
+    windows: tuple[tuple[str, str], ...]
+    peak: float                # typical price per kWh (main units): a starting point for the comparison, not a quote
+    cheap: float
+
+
+KNOWN: tuple[Known, ...] = (
+    Known("Octopus Go", (("00:30", "05:30"),), 0.27, 0.085),
+    Known("Intelligent Octopus Go", (("23:30", "05:30"),), 0.27, 0.07),
+    Known("Economy 7", (("00:30", "07:30"),), 0.30, 0.15),
+    Known("Economy 7 (23:30-07:30)", (("23:30", "07:30"),), 0.30, 0.15),
+    Known("Octopus Flux", (("02:00", "05:00"),), 0.30, 0.18),
+    Known("Cosy Octopus", (("04:00", "07:00"), ("13:00", "16:00"), ("22:00", "00:00")), 0.30, 0.15),
+)
+
+
+def _slot(v: str) -> int:
+    h, m = (int(x) for x in v.split(":"))
+    return (h * 2 + (1 if m >= 30 else 0)) % SLOTS
+
+
+def slots_of(windows: tuple[tuple[str, str], ...] | list[tuple[str, str]]) -> frozenset[int]:
+    """The half-hours (0 = 00:00-00:30) inside the windows; a window that ends at or before its start crosses midnight."""
+    out: set[int] = set()
+    for a, b in windows:
+        i, j = _slot(a), _slot(b)
+        n = (j - i) % SLOTS or SLOTS
+        out.update((i + k) % SLOTS for k in range(n))
+    return frozenset(out)
+
+
+def _hhmm(slot: int) -> str:
+    return time((slot % SLOTS) // 2, 30 * (slot % 2)).strftime("%H:%M")
+
+
+def _profile(days: dict[str, dict[str, list[float]]], last: int = 28, today: str = "") -> tuple[list[float], int]:
+    """Mean import per half-hour over the newest `last` whole days that imported anything (today, half over, is left out),
+    and how many days that was."""
+    keys = [k for k in sorted(days) if k != today and len(days[k].get("imp") or []) == SLOTS and sum(days[k]["imp"]) > 0][-last:]
+    if not keys:
+        return [0.0] * SLOTS, 0
+    return [sum(days[k]["imp"][i] for k in keys) / len(keys) for i in range(SLOTS)], len(keys)
+
+
+def _fit(mean: list[float], inside: frozenset[int]) -> tuple[float, float, float]:
+    """(concentration, share, ratio): share = part of the import in the window, concentration = share less the part of the
+    day the window takes (how much better than spread evenly), ratio = per-half-hour import inside vs outside."""
+    total = sum(mean)
+    if total <= 0 or not inside or len(inside) >= SLOTS:
+        return 0.0, 0.0, 0.0
+    share = sum(mean[i] for i in inside) / total
+    out_avg = (total - share * total) / (SLOTS - len(inside))
+    in_avg = share * total / len(inside)
+    ratio = in_avg / out_avg if out_avg > 0 else float("inf")
+    return share - len(inside) / SLOTS, share, ratio
+
+
+def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str, Any] | None:
+    """The likeliest tariff from the recorded import, or None when the import shows no clear cheap window.
+    {"name": known tariff or "", "windows": [["HH:MM", "HH:MM"], ...], "share": % of import in them, "days": n}."""
+    mean, n = _profile(days, today=today)
+    if n < MIN_DAYS:
+        return None
+    best_c, best_w = 0.0, frozenset[int]()
+    for start in range(SLOTS):
+        for length in range(4, 21):             # 2 to 10 hours
+            w = frozenset((start + k) % SLOTS for k in range(length))
+            c = _fit(mean, w)[0]
+            if c > best_c + 1e-9:
+                best_c, best_w = c, w
+    named = max(KNOWN, key=lambda k: _fit(mean, slots_of(k.windows))[0])     # (several windows can beat any single one: Cosy)
+    nc, nshare, nratio = _fit(mean, slots_of(named.windows))
+    if nc >= NAMED_WITHIN * best_c and nshare >= MIN_SHARE and nratio >= MIN_RATIO:
+        return {"name": named.name, "windows": [list(w) for w in named.windows], "share": round(nshare * 100), "days": n}
+    _, share, ratio = _fit(mean, best_w)
+    if share < MIN_SHARE or ratio < MIN_RATIO:
+        return None
+    start = next(i for i in best_w if (i - 1) % SLOTS not in best_w)
+    return {"name": "", "windows": [[_hhmm(start), _hhmm(start + len(best_w))]], "share": round(share * 100), "days": n}
+
+
+def comparison_lines(current_peak: float | None = None, current_cheap: float | None = None,
+                     current_windows: list[tuple[str, str]] | None = None) -> str:
+    """Ready-made lines for the tariff comparison: what you are on now (from your own prices) first, then the common ones
+    at typical prices. The format is core/tariffs.py's."""
+    lines = []
+    if current_peak is not None:
+        w = ", ".join(f"{a}-{b}" for a, b in (current_windows or []))
+        cheap = f"; cheap={current_cheap:g}; window={w}" if current_cheap is not None and w else ""
+        lines.append(f"My tariff; peak={current_peak:g}{cheap}")
+    for k in KNOWN:
+        lines.append(f"{k.name}; peak={k.peak:g}; cheap={k.cheap:g}; window={', '.join(f'{a}-{b}' for a, b in k.windows)}")
+    return "\n".join(lines)
