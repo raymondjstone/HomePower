@@ -192,7 +192,11 @@ def test_live_feed_asks_for_the_mqtt_login_again_when_never_let_in(monkeypatch):
         live.enabled = True
         Client.refuse = 9                                            # the old login refused (EcoFlow issued a new one)
         live.register("SN1", print)
-        assert await settle(lambda: live.connected, 1000)
+        for _ in range(2000):                                        # (asyncio.sleep is patched above: real time here, for the
+            if live.connected:                                       # certificate set-up that runs off the event loop)
+                break
+            await real_sleep(0.005)
+        assert live.connected
         passwords = [c.kw["password"] for c in made]
         assert passwords == ["pw1"] * 3 + ["pw2"] * 3 + ["pw2"] * 3 + ["pw4"], passwords   # asked again after 3 refusals each time
         live.stop()
