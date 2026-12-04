@@ -403,7 +403,9 @@ a reading is used, and an unticked one is never used:
   reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. Without
   that feed, or when it goes quiet for a minute, the Hildebrand cloud sensor is used, which can run many minutes late.
 - **A meter reader added on the IHD tab**: a [HomeWizard P1 meter](#homewizard-p1-meter), read every 5 seconds on your
-  network, while its reading is fresh.
+  network, while its reading is fresh; else a [Tibber Pulse](#tibber-pulse), read every 5 seconds through its bridge;
+  else a [geo display](#geo), read every two minutes; else an [Octopus Home Mini](#octopus-home-mini), read once a
+  minute, while it is sending.
 - **EcoFlow's cloud figure**, as a last resort.
 
 Settings shows which source is in use. The setup check warns when the reading is more than two minutes old, and a reading
@@ -585,8 +587,9 @@ backups and the debug file (without their names or sensors).
 ## In-home displays (IHD)
 
 The **IHD** tab connects your smart meter's in-home display account or meter reader. Today that is **Hildebrand Glow**
-(the Bright app's login, with or without a Glow display or Glow Stick) and the **HomeWizard Wi-Fi P1 meter** (see
-[below](#homewizard-p1-meter)). The top of the tab shows the figures at a glance, from whatever is set up: power now
+(the Bright app's login, with or without a Glow display or Glow Stick), the **HomeWizard Wi-Fi P1 meter** (see
+[below](#homewizard-p1-meter)), the **Tibber Pulse** ([below](#tibber-pulse)), **geo** displays ([below](#geo)), the **Octopus Home Mini**
+([below](#octopus-home-mini)) and **n3rgy** ([below](#n3rgy)). The top of the tab shows the figures at a glance, from whatever is set up: power now
 (importing or exporting; a P1 meter's first, as it is seconds old), electricity and gas used today with their cost, the
 total cost today, export today, the unit rate and standing charge, and a P1 meter's gas reading. With a Glow account
 HomePower shows, for each smart meter (electricity and gas):
@@ -608,7 +611,10 @@ to the broker Home Assistant uses) and usage today, the rates, the meter registe
 display every few seconds instead of from Hildebrand's servers. A zero or a dip in a register, and any fall in today's
 usage other than the daily reset just after midnight, is left out, so the Energy dashboard never counts a register twice.
 The topic prefix is optional: empty accepts the display's messages under any prefix. The export register is made but
-switched off; switch it on if you export.
+switched off; switch it on if you export. If the feed goes quiet for 5 minutes (the display or the broker down), the
+figures come from Hildebrand's servers until it sends again: the display's power through the API where the account has
+it, today's usage from the DCC's half hours (never shown going down within the day), the rates from the tariff; the
+registers keep the feed's last values. The meter's card on the IHD tab says when this is happening.
 
 **Catch up** asks Hildebrand to fetch the newest readings from the DCC, and **Clear cache** makes it drop what it
 cached, for readings that look stale; both then read the data again at once. They are also the `homepower.glow_catchup`
@@ -647,8 +653,54 @@ HomePower can use its power as the grid reading: **A meter reader added on the I
 reading comes from (after the Glow display; an order saved before it existed gets it after the Glow, or last but the
 cloud figure without one). Only the P1 meter is read so far (not HomeWizard's sockets or kWh meters).
 
-Other in-home displays and meter readers (geo, Chameleon, Octopus Home Mini, n3rgy, Tibber Pulse) are planned; see the
-issues on GitHub.
+### Octopus Home Mini
+
+The Octopus Home Mini sends your electricity smart meter's readings to Octopus; HomePower reads them back through
+Octopus's API. **Add Octopus account** asks for the account number (A-…) and an API key (on octopus.energy under
+Personal details > API access; it is kept in Home Assistant and sent only to Octopus). The account's smart electricity
+meters are found from it, and each is read once a minute (Octopus allows about 100 requests an hour; after a failure, such
+as a rate limit, reads slow down, doubling each time up to 15 minutes, and come back to once a minute when they work).
+
+For each meter there is a device with: **Power (now)** (the newest half hour's demand, while the Home Mini is sending),
+**Usage today** (today's half hours added up), **Energy imported** (the register, for the Energy dashboard) and
+**Energy exported** (made but switched off; switch it on if you export). If the key is refused later, it is not tried
+again until you save it again. Its power can be the grid reading (**A meter reader added on the IHD tab**, after a P1
+meter). Gas is not read: the Home Mini's gas comes only every half hour, and late.
+
+### Tibber Pulse
+
+The Tibber Pulse IR reads your meter's optical port; its bridge keeps the meter's newest SML frame, and HomePower reads
+it on your home network every 5 seconds. **Add Tibber Pulse** asks for the bridge's address, the password printed on it
+(like `AD56-54BA`) and the Pulse's node number (1 unless the bridge has more than one). The bridge's web server is off
+until you switch it on once: unplug and replug the bridge twice, three seconds apart, so it opens its own Wi-Fi
+(`Tibber Bridge`, the same password), open `http://10.133.70.1/` (user `admin`, that password), and set
+`webserver_force_enable` (param 39) to true and store it (newer firmware: in its console, `param_set 39 TRUE` then
+`param_store`); then replug it. The Pulse P1/HAN models are not read this way.
+
+There is a device with **Power (now)**, **Energy imported** and **Energy exported** (for the Energy dashboard) and, made
+but switched off, the power per phase where the meter sends it. Its power can be the grid reading (after a P1 meter). A
+refused password is not tried again until you save it again.
+
+### n3rgy
+
+n3rgy gives a home's own smart meter data from the DCC, keyed by the in-home display's MAC address, once the home is
+signed up on n3rgy's consumer site (data.n3rgy.com) with that MAC and the MPAN. **Add n3rgy** asks for the MAC (with or
+without hyphens). Electricity and gas (where n3rgy has them) are read every half hour, slower after a failure: each has a
+device with **Usage today** (the half hours come in hours late, so it lags), **Usage yesterday** (once all of its half
+hours have come) and **Newest half hour**. Gas is in m³ unless n3rgy says kWh. It is historic, so there is no power now
+and it is never the grid reading.
+
+### geo
+
+A geo Trio (with its Wi-Fi module) or SeeZero display sends to geo's cloud; HomePower reads it there with the geo app's
+login (email address and password), every two minutes, slower after a failure. geo retired its Geo Home app in October
+2026; logins through the SeeZero app still answer, but geo may switch the service off. For electricity and gas there is a
+device each with **Power (now)**, **Usage today**, **Cost today**, **Unit rate** and **Meter reading** (kWh; gas in m³),
+where geo gives them. The electricity power can be the grid reading (after a P1 meter and a Tibber Pulse). A refused
+login is not tried again until you save it again.
+
+Chameleon's displays (IHD3-CAD / IHD6-CAD) have no documented way in yet (no local feed, no consumer API), so they are
+not read.
 
 ## Solar
 

@@ -645,6 +645,54 @@
       "hw_power": {
         "name": "Power (now)"
       },
+      "n3rgy_today": {
+        "name": "Usage today"
+      },
+      "n3rgy_yesterday": {
+        "name": "Usage yesterday"
+      },
+      "n3rgy_newest": {
+        "name": "Newest half hour"
+      },
+      "tibber_power": {
+        "name": "Power (now)"
+      },
+      "tibber_import": {
+        "name": "Energy imported"
+      },
+      "tibber_export": {
+        "name": "Energy exported"
+      },
+      "tibber_power_phase": {
+        "name": "Power phase {phase}"
+      },
+      "geo_power": {
+        "name": "Power (now)"
+      },
+      "geo_today": {
+        "name": "Usage today"
+      },
+      "geo_cost": {
+        "name": "Cost today"
+      },
+      "geo_register": {
+        "name": "Meter reading"
+      },
+      "geo_rate": {
+        "name": "Unit rate"
+      },
+      "octo_power": {
+        "name": "Power (now)"
+      },
+      "octo_today": {
+        "name": "Usage today"
+      },
+      "octo_import": {
+        "name": "Energy imported"
+      },
+      "octo_export": {
+        "name": "Energy exported"
+      },
       "hw_import": {
         "name": "Energy imported"
       },

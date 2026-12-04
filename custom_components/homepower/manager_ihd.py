@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import logging
+from datetime import timedelta
 
 from .core import ihd
 from .core.serde import ValidationError
@@ -18,11 +19,19 @@ if TYPE_CHECKING:
     from .coordinator import HomePowerCoordinator
     from .ihd_glow import GlowAccount
     from .ihd_homewizard import HomeWizardMeters
+    from .ihd_n3rgy import N3rgyAccount
+    from .ihd_octopus import OctopusAccount
+    from .ihd_geo import GeoAccount
+    from .ihd_tibber import TibberPulse
 
 _LOGGER = logging.getLogger(__name__)
 GLOW_DOMAIN = "hildebrandglow_dcc"
 GLOW_UID = "glow_"            # HomePower's Glow sensors' unique ids: this before the Glow integration's own
 HW_UID = "hw_"                # a HomeWizard P1 meter's sensors: "hw_<serial>_<what>"
+OCTO_UID = "octo_"            # an Octopus Home Mini meter's sensors: "octo_<device id>_<what>"
+N3RGY_UID = "n3rgy_"          # n3rgy's sensors: "n3rgy_<fuel>_<what>"
+TIBBER_UID = "tibber_"        # a Tibber Pulse's sensors: "tibber_<bridge>_<what>"
+GEO_UID = "geo_"              # a geo display's sensors: "geo_<supply>_<what>"
 PAIR_WAIT_S = 60              # how long the panel waits for the P1 meter's button to be pressed
 PAIR_EVERY_S = 2.0
 
@@ -34,6 +43,10 @@ class IhdMixin:
         ihd_conf: dict[str, Any]
         glow: GlowAccount | None
         homewizard: HomeWizardMeters | None
+        octopus: OctopusAccount | None
+        n3rgy: N3rgyAccount | None
+        tibber: TibberPulse | None
+        geo: GeoAccount | None
         ihd_gen: int
 
         async def _save(self) -> None: ...
@@ -42,8 +55,36 @@ class IhdMixin:
         """Start the Glow account, if a login is kept, and read the HomeWizard P1 meters, if any were added."""
         from .ihd_glow import GlowAccount
         from .ihd_homewizard import HomeWizardMeters
+        from .ihd_n3rgy import N3rgyAccount
+        from .ihd_octopus import OctopusAccount
+        from .ihd_geo import GeoAccount
+        from .ihd_tibber import TibberPulse
 
         self.stop_ihd()
+        gc = self._geo_conf()
+        if gc is not None:
+            self.geo = GeoAccount(self.hass, gc)
+            if self.coordinator is not None:
+                self.geo.changed = self.coordinator.async_update_listeners
+            self.geo.start()
+        tc = self._tibber_conf()
+        if tc is not None:
+            self.tibber = TibberPulse(self.hass, tc)
+            if self.coordinator is not None:
+                self.tibber.changed = self.coordinator.async_update_listeners
+            self.tibber.start()
+        nc = self._n3_conf()
+        if nc is not None:
+            self.n3rgy = N3rgyAccount(self.hass, nc)
+            if self.coordinator is not None:
+                self.n3rgy.changed = self.coordinator.async_update_listeners
+            self.n3rgy.start()
+        oc = self._octo_conf()
+        if oc is not None:
+            self.octopus = OctopusAccount(self.hass, oc)
+            if self.coordinator is not None:
+                self.octopus.changed = self.coordinator.async_update_listeners
+            self.octopus.start()
         hws = self._hw_confs()
         if hws:
             self.homewizard = HomeWizardMeters(self.hass, hws)
@@ -61,6 +102,22 @@ class IhdMixin:
         self.glow.start()
 
     def stop_ihd(self) -> None:
+        if getattr(self, "geo", None) is not None:
+            assert self.geo is not None
+            self.geo.stop()
+        self.geo = None
+        if getattr(self, "tibber", None) is not None:
+            assert self.tibber is not None
+            self.tibber.stop()
+        self.tibber = None
+        if getattr(self, "n3rgy", None) is not None:
+            assert self.n3rgy is not None
+            self.n3rgy.stop()
+        self.n3rgy = None
+        if getattr(self, "octopus", None) is not None:
+            assert self.octopus is not None
+            self.octopus.stop()
+        self.octopus = None
         if getattr(self, "homewizard", None) is not None:
             assert self.homewizard is not None
             self.homewizard.stop()
@@ -82,7 +139,216 @@ class IhdMixin:
         hws = hw_running.view() if hw_running is not None else [
             {"id": c["serial"], "name": c.get("name") or "P1 meter", "host": c.get("host", ""), "api": "v2" if c.get("token") else "v1",
              "online": False, "error": "", "reading": None} for c in self._hw_confs()]
-        return {"glow": glow, "glow_integration": self._glow_integration(), "homewizard": hws}
+        octo_running, oc = getattr(self, "octopus", None), self._octo_conf()
+        octo = octo_running.view() if octo_running is not None else None if oc is None else \
+            {"account": oc["account"], "error": "", "auth_failed": False, "gas_meters": 0, "meters": []}
+        n3_running = getattr(self, "n3rgy", None)
+        n3v = n3_running.view() if n3_running is not None else None if self._n3_conf() is None else \
+            {"error": "", "auth_failed": False, "read": False, "fuels": {}}
+        return {"glow": glow, "glow_integration": self._glow_integration(), "homewizard": hws, "octopus": octo, "n3rgy": n3v,
+                "tibber": self._tibber_view(), "geo": self._geo_view()}
+
+    # --- geo (its cloud, with the app's login) ----------------------------------------------------------------------
+
+    def _geo_conf(self) -> dict[str, Any] | None:
+        got = self.ihd_conf.get("geo")
+        return got if isinstance(got, dict) and got.get("username") and got.get("password") and got.get("system_id") else None
+
+    def _geo_view(self) -> dict[str, Any] | None:
+        running: GeoAccount | None = getattr(self, "geo", None)
+        conf = self._geo_conf()
+        if running is not None:
+            return running.view()
+        return None if conf is None else {"username": conf["username"], "system": conf.get("name", ""), "online": False,
+                                          "error": "", "auth_failed": False, "supplies": {}}
+
+    async def save_geo(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Read a geo display through geo's cloud with the app's login (an empty password keeps the kept one): its first
+        system with devices, checked by reading it."""
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        from .core import geo
+        from .drivers.geo_api import GeoClient
+
+        username = str(raw.get("username") or "").strip()
+        old = self._geo_conf()
+        password = str(raw.get("password") or "") or (old["password"] if old and old["username"] == username else "")
+        if not username or not password:
+            raise ValidationError("enter the email address and password of your geo app login")
+        client = GeoClient(async_get_clientsession(self.hass), username, password)
+        try:
+            found = geo.systems(await client.systems())
+            if not found:
+                raise ValidationError("that geo login has no display with a meter on it")
+            geo.periodic(await client.periodic(found[0][0]), geo.GeoReading())
+        except geo.GeoError as err:
+            raise ValidationError(str(err)) from err
+        self.ihd_conf["geo"] = {"username": username, "password": password, "system_id": found[0][0], "name": found[0][1]}
+        await self._save()
+        self.start_ihd()
+        return self.ihd_view()
+
+    async def remove_geo(self) -> dict[str, Any]:
+        """Stop reading geo and remove its sensors and devices (their history stays in Home Assistant)."""
+        if self._geo_conf() is None:
+            raise ValidationError("no geo login is kept")
+        self.ihd_conf.pop("geo", None)
+        await self._save()
+        self.start_ihd()
+        self._remove_own(GEO_UID)
+        return self.ihd_view()
+
+    # --- Tibber Pulse (its bridge, on the home network) ------------------------------------------------------------
+
+    def _tibber_conf(self) -> dict[str, Any] | None:
+        got = self.ihd_conf.get("tibber")
+        return got if isinstance(got, dict) and got.get("host") and got.get("password") else None
+
+    def _tibber_view(self) -> dict[str, Any] | None:
+        running: TibberPulse | None = getattr(self, "tibber", None)
+        conf = self._tibber_conf()
+        if running is not None:
+            return running.view()
+        return None if conf is None else {"host": conf["host"], "node": int(conf.get("node") or 1), "online": False,
+                                          "error": "", "auth_failed": False, "reading": None}
+
+    async def save_tibber(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Read a Tibber Pulse through its bridge: its address, the password printed on it (empty keeps the kept one) and
+        the Pulse's node number (1 unless the bridge has more than one); checked by reading a frame."""
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        from .core import homewizard as hw
+        from .core import tibber as tb
+        from .drivers.tibber_api import TibberBridgeClient
+
+        host = str(raw.get("host") or "").strip()
+        if not hw.valid_host(host):
+            raise ValidationError("enter the bridge's IP address or host name")
+        old = self._tibber_conf()
+        password = str(raw.get("password") or "").strip() or (old["password"] if old else "")
+        if not tb.valid_password(password):
+            raise ValidationError("enter the password printed on the bridge (like AD56-54BA)")
+        node = int(raw.get("node") or 1)
+        if not 1 <= node <= 25:
+            raise ValidationError("the node number is 1 to 25")
+        try:
+            tb.reading(tb.sml_values(await TibberBridgeClient(async_get_clientsession(self.hass), host, password, node).frame()))
+        except tb.TibberError as err:
+            raise ValidationError(str(err)) from err
+        self.ihd_conf["tibber"] = {"host": host, "password": password, "node": node}
+        await self._save()
+        self.start_ihd()
+        if old is not None and (old["host"], int(old.get("node") or 1)) != (host, node):
+            self._remove_own(TIBBER_UID)                  # (another bridge or node: its sensors start again)
+        return self.ihd_view()
+
+    async def remove_tibber(self) -> dict[str, Any]:
+        """Stop reading the Tibber Pulse and remove its sensors and device (their history stays in Home Assistant)."""
+        if self._tibber_conf() is None:
+            raise ValidationError("no Tibber Pulse is set up")
+        self.ihd_conf.pop("tibber", None)
+        await self._save()
+        self.start_ihd()
+        self._remove_own(TIBBER_UID)
+        return self.ihd_view()
+
+    # --- n3rgy ----------------------------------------------------------------------------------------------------
+
+    def _n3_conf(self) -> dict[str, Any] | None:
+        got = self.ihd_conf.get("n3rgy")
+        return got if isinstance(got, dict) and got.get("mac") else None
+
+    async def save_n3rgy(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Read the home's DCC data through n3rgy, keyed by the in-home display's MAC address (checked by reading its
+        electricity and gas): the fuels n3rgy has are kept."""
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+        from homeassistant.util import dt as dt_util
+
+        from .core import n3rgy as n3
+        from .drivers.n3rgy_api import N3rgyClient
+
+        mac = n3.clean_mac(str(raw.get("mac") or ""))
+        if mac is None:
+            raise ValidationError("enter the in-home display's MAC address (16 letters and digits, as its settings show it)")
+        client = N3rgyClient(async_get_clientsession(self.hass), mac)
+        today = dt_util.utcnow().date()
+        fuels = []
+        try:
+            for fuel in n3.FUELS:
+                got = await client.consumption(fuel, today - timedelta(days=n3.DAYS_BACK), today + timedelta(days=1))
+                if got is not None:
+                    n3.values(got)
+                    fuels.append(fuel)
+        except n3.N3Error as err:
+            raise ValidationError(str(err)) from err
+        if not fuels:
+            raise ValidationError("n3rgy has no meter data for that display")
+        self.ihd_conf["n3rgy"] = {"mac": mac, "fuels": fuels}
+        await self._save()
+        self.start_ihd()
+        for fuel in n3.FUELS:
+            if fuel not in fuels:
+                self._remove_own(f"{N3RGY_UID}{fuel}_", f"{N3RGY_UID}{fuel}")
+        return self.ihd_view()
+
+    async def remove_n3rgy(self) -> dict[str, Any]:
+        """Stop reading n3rgy and remove its sensors and devices (their history stays in Home Assistant)."""
+        if self._n3_conf() is None:
+            raise ValidationError("n3rgy is not set up")
+        self.ihd_conf.pop("n3rgy", None)
+        await self._save()
+        self.start_ihd()
+        self._remove_own(N3RGY_UID)
+        return self.ihd_view()
+
+    # --- Octopus Home Mini ----------------------------------------------------------------------------------------
+
+    def _octo_conf(self) -> dict[str, Any] | None:
+        got = self.ihd_conf.get("octopus")
+        return got if isinstance(got, dict) and got.get("account") and got.get("key") else None
+
+    async def save_octopus(self, raw: dict[str, Any]) -> dict[str, Any]:
+        """Add (or change) the Octopus account whose Home Mini is read: its number and API key, checked by listing its
+        meters. An empty key keeps the one kept."""
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        from .core import octopus as octo
+        from .drivers.octopus_api import OctopusClient
+
+        number = str(raw.get("account") or "").strip().upper()
+        key = str(raw.get("key") or "").strip()
+        old = self._octo_conf()
+        if not key and old is not None:
+            key = old["key"]
+        if not octo.valid_account(number):
+            raise ValidationError("enter the account number as Octopus shows it (A- and 8 letters or digits)")
+        if not octo.valid_key(key):
+            raise ValidationError("enter the API key from your Octopus account's developer settings (it starts sk_live_)")
+        try:
+            found, gas = octo.meters(await OctopusClient(async_get_clientsession(self.hass), key).account(number))
+        except octo.OctoError as err:
+            raise ValidationError(str(err)) from err
+        if not found:
+            raise ValidationError("that account has no smart electricity meter for a Home Mini to read")
+        self.ihd_conf["octopus"] = {"account": number, "key": key, "gas_meters": gas,
+                                    "meters": [{"device_id": m.device_id, "mpan": m.mpan, "serial": m.serial} for m in found]}
+        await self._save()
+        self.start_ihd()
+        gone = {m["device_id"] for m in (old or {}).get("meters") or []} - {m.device_id for m in found}
+        for did in sorted(gone):
+            self._remove_own(f"{OCTO_UID}{did}_", f"{OCTO_UID}{did}")
+        return self.ihd_view()
+
+    async def remove_octopus(self) -> dict[str, Any]:
+        """Forget the Octopus account and remove its sensors and devices (their history stays in Home Assistant)."""
+        if self._octo_conf() is None:
+            raise ValidationError("no Octopus account is kept")
+        self.ihd_conf.pop("octopus", None)
+        await self._save()
+        self.start_ihd()
+        self._remove_own(OCTO_UID)
+        return self.ihd_view()
+
 
     # --- HomeWizard Wi-Fi P1 meters -------------------------------------------------------------------------------
 

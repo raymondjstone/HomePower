@@ -51,7 +51,7 @@ check(tabs.indexOf("ihd") === tabs.indexOf("meters") + 1 && tabs.indexOf("socket
 
 await click('[data-tab="ihd"]');
 check(/HomeWizard P1 meters/.test(text()) && !!$('[data-act="add-hw"]'), "offers to add a HomeWizard P1 meter, with no Glow account too");
-check(/Hildebrand Glow and the HomeWizard P1 meter are supported/.test(text()), "says what is supported and what is planned");
+check(/Hildebrand Glow, the HomeWizard P1 meter, the Tibber Pulse, geo displays, the Octopus Home Mini and n3rgy are supported/.test(text()), "says what is supported and what is planned");
 
 // ---- the form: an address needed; pairing says to press the button; a refusal shown in the form
 await click('[data-act="add-hw"]');

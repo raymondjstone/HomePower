@@ -422,7 +422,7 @@ ${esc(where)}</pre></div>`;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
     if (/-socket$/.test(act || "") && await this._socketAct(act, t)) return;
-    if (/-(ihd|hw)$/.test(act || "") && await this._ihdAct(act, t)) return;
+    if (/-(ihd|hw|octo|n3|tb|geo)$/.test(act || "") && await this._ihdAct(act, t)) return;
     switch (act) {
       case "close": return this._closeModal();
       case "reload-page": return this._reloadPage();

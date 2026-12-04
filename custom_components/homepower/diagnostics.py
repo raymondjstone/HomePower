@@ -13,7 +13,13 @@ REDACT = {"secret_key", "access_key", "host", "sn", "serial", "notify_service", 
 
 def _ihd(view: dict[str, Any]) -> dict[str, Any]:
     """The IHD tab without what identifies the home: a P1 meter's id is its serial (its MAC address)."""
-    return {**view, "homewizard": [{**m, "id": f"meter {n + 1}"} for n, m in enumerate(view.get("homewizard") or [])]}
+    octo = view.get("octopus")
+    if isinstance(octo, dict):
+        octo = {**octo, "account": "**REDACTED**", "meters": [{**m, "device_id": f"meter {n + 1}", "serial": "**REDACTED**", "name": f"meter {n + 1}"}
+                                                              for n, m in enumerate(octo.get("meters") or [])]}
+    return {**view, "homewizard": [{**m, "id": f"meter {n + 1}"} for n, m in enumerate(view.get("homewizard") or [])], "octopus": octo,
+            "tibber": {**view["tibber"], "host": "**REDACTED**"} if isinstance(view.get("tibber"), dict) else None,
+            "geo": {**view["geo"], "username": "**REDACTED**", "system": "**REDACTED**"} if isinstance(view.get("geo"), dict) else None}   # (n3rgy's view holds no MAC)
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:

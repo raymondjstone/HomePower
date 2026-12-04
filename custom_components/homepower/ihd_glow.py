@@ -285,14 +285,15 @@ class GlowAccount:
         if device is not None and device.hardware_id:
             meter.serial_number = device.hardware_id
         meter.first_time = await _probe(self.client.get_first_time(rid), "read how far back the data goes")
-        if self.mqtt_mode:
-            return            # the power and register come from the display's MQTT feed
         if meter.is_electricity:
+            # (with the MQTT feed too: its power is read through the API while the feed is quiet)
             # without a display the endpoint repeats the last stored reading, in kWh: an energy unit rules power out
             current = await _probe(self.client.get_current(rid), "read the power")
             if current is not None and ihd.unit_key(current.units) not in ihd.ENERGY_KWH:
                 meter.current = meter.power = current
                 meter.power_ok = True
+        if self.mqtt_mode:
+            return            # the register comes from the display's feed only (from two sources it could seem to go back)
         meter.meter_read = await _probe(self.client.get_meter_read(rid), "read the meter register")
         meter.data.meter_read = meter.meter_read
 
@@ -342,7 +343,7 @@ class GlowAccount:
         due = self._ticks % (ihd.METER_POLL_S // ihd.ACCOUNT_POLL_S) == 0
         self._ticks += 1
         for meter in self.meters:
-            if meter.current is not None:
+            if meter.current is not None and not self.feed_live(meter):     # (the feed's power, while it sends, is newer)
                 await self._poll_power(meter)
             if due:
                 await self._poll_meter(meter)
@@ -376,7 +377,7 @@ class GlowAccount:
         day_start, t_to = ihd.day_span(now, dt_util.start_of_local_day)
         await calls(self.client.catchup(meter.resource.id))        # ask Hildebrand to fetch from the DCC: covers the meter
         results: list[bool] = []
-        targets: list[tuple[str, Resource]] = [] if self.mqtt_mode else [("usage", meter.resource)]
+        targets: list[tuple[str, Resource]] = [("usage", meter.resource)]       # (with the feed too: for when it is quiet)
         targets += [(a, r) for a, r in (("cost", meter.cost_resource), ("export", meter.export_resource)) if r is not None]
         for attr, res in targets:
             ok, readings = await calls(self.client.get_readings(res.id, day_start, t_to, "P1D", "sum"))
@@ -385,10 +386,11 @@ class GlowAccount:
                 setattr(meter.data, attr, float(sum(v for _, v in readings[:2])))       # a clock change can split the day in two
                 if attr == "cost":
                     meter.data.cost_day_start = day_start
-        if not self.mqtt_mode:
-            ok, rates = await calls(self.client.get_tariff(meter.resource.id))
-            if ok and rates is not None:
-                meter.data.rates = rates
+                if attr == "usage":
+                    meter.data.usage_day = dt_util.as_local(day_start).date()
+        ok, rates = await calls(self.client.get_tariff(meter.resource.id))
+        if ok and rates is not None:
+            meter.data.rates = rates
         if meter.cost_resource is not None:
             ok, history = await calls(self.client.get_tariff_list(meter.cost_resource.id))
             if ok and history:
@@ -479,20 +481,45 @@ class GlowAccount:
 
     # --- what is shown ------------------------------------------------------------------------------------------------
 
+    def feed_live(self, m: GlowMeter) -> bool:
+        """The display's MQTT feed is on and has sent for this meter in the last FEED_QUIET_S."""
+        return (self.mqtt_mode and m.mqtt is not None
+                and (dt_util.utcnow() - m.mqtt.received).total_seconds() < ihd.FEED_QUIET_S)
+
+    def api_usage(self, m: GlowMeter) -> float | None:
+        """Today's usage from the API (the DCC's half hours), only once it is today's (until 01:05 it is yesterday's)."""
+        return m.data.usage if m.data.usage_day == dt_util.now().date() else None
+
+    def api_power_kw(self, m: GlowMeter) -> float | None:
+        """The display's power through the API (kW), while up to date."""
+        r = m.power
+        if m.current is None or r is None or ihd.unit_key(r.units) not in ihd.POWER_KW:
+            return None
+        if (dt_util.utcnow() - r.timestamp).total_seconds() >= ihd.LIVE_STALE_S:
+            return None
+        return float(r.value) * ihd.POWER_KW[ihd.unit_key(r.units)]
+
+    def source(self, m: GlowMeter) -> str:
+        """Where a meter's live figures come from now: "mqtt" (the display's feed), "api" (Hildebrand's servers)."""
+        return "mqtt" if self.feed_live(m) else "api"
+
     def power_w(self) -> tuple[float, float] | None:
-        """The electricity meter's power now (W, + importing) and its age (s), from the display, while up to date."""
+        """The electricity meter's power now (W, + importing) and its age (s), from the display, while up to date: its MQTT
+        feed while that sends, else through the API, else the feed's last power while it is still recent."""
         now = dt_util.utcnow()
         for m in self.meters:
             if not m.is_electricity:
                 continue
+            feed = None
             if m.mqtt is not None and m.mqtt.power is not None:
                 age = (now - m.mqtt.received).total_seconds()
-                if age < ihd.LIVE_STALE_S:
-                    return m.mqtt.power * 1000.0, age
-            if m.power is not None and m.current is not None:
-                age = (now - m.power.timestamp).total_seconds()
-                if age < ihd.LIVE_STALE_S:
-                    return m.power.value * 1000.0 * ihd.POWER_KW.get(ihd.unit_key(m.power.units), 0.001), age
+                feed = (m.mqtt.power * 1000.0, age) if age < ihd.LIVE_STALE_S else None
+            if feed is not None and self.feed_live(m):
+                return feed
+            if self.api_power_kw(m) is not None and m.power is not None:
+                return float(m.power.value) * 1000.0 * ihd.POWER_KW[ihd.unit_key(m.power.units)], (now - m.power.timestamp).total_seconds()
+            if feed is not None:
+                return feed
         return None
 
     def gateway_online(self, device_id: str) -> bool | None:
@@ -507,12 +534,14 @@ class GlowAccount:
         for m in self.meters:
             d, q = m.data, m.mqtt
             rates = d.rates
+            live = self.feed_live(m)
             meters.append({
                 "id": m.resource.id, "name": m.name, "supply": m.supply, "available": m.available,
-                "usage_kwh": ihd.scaled(q.import_day, 1, 3) if self.mqtt_mode and q else ihd.scaled(d.usage, 1, 2),
+                "usage_kwh": ihd.scaled(q.import_day, 1, 3) if live and q else ihd.scaled(self.api_usage(m) if self.mqtt_mode else d.usage, 1, 2),
                 "cost": ihd.scaled(d.cost, 100, 2), "export_kwh": ihd.scaled(d.export, 1, 2) if m.export_resource else None,
-                "rate": (q.unit_rate if q else None) if self.mqtt_mode else ihd.scaled(rates.rate if rates else None, 100, 4),
-                "standing": (q.standing_charge if q else None) if self.mqtt_mode else ihd.scaled(rates.standing_charge if rates else None, 100, 4),
+                "rate": q.unit_rate if live and q and q.unit_rate is not None else ihd.scaled(rates.rate if rates else None, 100, 4),
+                "standing": q.standing_charge if live and q and q.standing_charge is not None else ihd.scaled(rates.standing_charge if rates else None, 100, 4),
+                "source": self.source(m) if self.mqtt_mode else "api",
                 "tariff": (cur.name if (cur := ihd.current_tariff(d.tariff_history, dt_util.utcnow())) else None),
                 "power_w": self._meter_power_w(m),
                 "register": self._register(m), "last_reading": t(d.last_time), "first_reading": t(m.first_time),
@@ -530,7 +559,7 @@ class GlowAccount:
         }
 
     def _meter_power_w(self, m: GlowMeter) -> float | None:
-        if m.mqtt is not None and m.mqtt.power is not None:
+        if m.mqtt is not None and m.mqtt.power is not None and (self.feed_live(m) or m.current is None or m.power is None):
             return round(m.mqtt.power * 1000.0)
         if m.power is not None and m.current is not None:
             return round(m.power.value * 1000.0 * ihd.POWER_KW.get(ihd.unit_key(m.power.units), 0.001))

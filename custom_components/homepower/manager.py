@@ -80,6 +80,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
         self.ihd_conf: dict[str, Any] = {}                  # the IHD tab's logins (manager_ihd.py)
         self.glow: Any = None
         self.homewizard: Any = None
+        self.octopus: Any = None
+        self.n3rgy: Any = None
+        self.tibber: Any = None
+        self.geo: Any = None
         self.ihd_gen = 0                                    # bumped when the Glow sensors are removed
         self.paused = False
         self.backup = False       # manual "backup mode" (keep a reserve)

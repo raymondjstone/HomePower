@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from .ihd_glow import GlowAccount, GlowMeter
 
 CURRENCY = "GBP"
+_FALLBACK = ("usage", "rate", "standing_charge", "power")     # with the MQTT feed on, from the API while it is quiet
 MANUFACTURER, MODEL = "Hildebrand", "Glow (DCC)"
 
 
@@ -120,19 +121,43 @@ class GlowMeterSensor(_Glow, SensorEntity):
         m = self._meter()
         if m is None:
             return False
+        acc = _account(self.coordinator)
+        live = acc is not None and acc.feed_live(m)
         if self._key == "power":
-            stamp = m.mqtt.received if self._mqtt and m.mqtt is not None else (m.power.timestamp if m.power is not None else None)
+            if self._mqtt and not live and acc is not None and acc.api_power_kw(m) is not None:
+                return True                         # the feed quiet: the display's power through the API
+            stamp = m.mqtt.received if self._mqtt and m.mqtt is not None else (m.power.timestamp if m.power is not None and not self._mqtt else None)
             return stamp is not None and (dt_util.utcnow() - stamp).total_seconds() < ihd.LIVE_STALE_S
+        if self._mqtt and not live and self._key in _FALLBACK:
+            # (today's usage: the feed's last day total while it is today's)
+            return self._fallback(m) is not None or (m.mqtt is not None and (
+                self._key != "usage" or dt_util.as_local(m.mqtt.received).date() == dt_util.now().date()))
         if self._mqtt and self._key in ("usage", "standing_charge", "rate", "meter_reading", "export_meter_reading"):
             return m.mqtt is not None
         return m.available or m.data.last_time is not None
 
     @property
     def native_value(self) -> Any:
+        value = self._value()
+        if self._key == "usage" and self._mqtt and isinstance(value, (int, float)):
+            # today's usage never shown falling within the day, whichever source it came from (the DCC runs behind the
+            # display): a fall would be counted as a new day by the Energy dashboard
+            today, shown = dt_util.now().date(), getattr(self, "_shown", None)
+            if shown is not None and shown[0] == today and value < shown[1]:
+                return shown[1]
+            self._shown = (today, float(value))
+        return value
+
+    def _value(self) -> Any:
         m = self._meter()
         if m is None:
             return None
         d, q, k = m.data, m.mqtt, self._key
+        acc = _account(self.coordinator)
+        if self._mqtt and k in _FALLBACK and acc is not None and not acc.feed_live(m):
+            fb = self._fallback(m)       # the feed quiet: Hildebrand's API (the DCC's half hours, the display through the API)
+            if fb is not None:
+                return fb
         if self._mqtt and q is not None and k in ("usage", "standing_charge", "rate", "power", "meter_reading", "export_meter_reading"):
             if k == "meter_reading":
                 return q.volume_cumulative if self.device_class == SensorDeviceClass.GAS else q.import_cumulative
@@ -165,6 +190,18 @@ class GlowMeterSensor(_Glow, SensorEntity):
             cur = ihd.current_tariff(d.tariff_history, dt_util.utcnow())
             return cur.name if cur else None
         return d.last_time          # last_reading
+
+    def _fallback(self, m: GlowMeter) -> Any:
+        """A figure the display's feed gives, from Hildebrand's API instead (the feed quiet); None when it has none."""
+        acc = _account(self.coordinator)
+        if acc is None:
+            return None
+        rates, k = m.data.rates, self._key
+        if k == "power":
+            return acc.api_power_kw(m)
+        if k in ("rate", "standing_charge"):
+            return ihd.scaled(getattr(rates, "rate" if k == "rate" else "standing_charge") if rates else None, 100, 4)
+        return ihd.scaled(acc.api_usage(m), 1, 3)
 
     @property
     def last_reset(self) -> datetime | None:
@@ -259,11 +296,15 @@ def _register_is_energy(coord: HomePowerCoordinator, uid: str) -> bool:
 
 
 def ihd_sensors(coord: HomePowerCoordinator, made: set[str]) -> list[SensorEntity]:
-    """The IHD tab's sensors not made yet (made: their unique ids, kept by the caller): the HomeWizard P1 meters', then the
-    Glow account's."""
+    """The IHD tab's sensors not made yet (made: their unique ids, kept by the caller): the HomeWizard P1 meters', the
+    Octopus Home Mini's, then the Glow account's."""
     from .sensor_homewizard import homewizard_sensors
+    from .sensor_geo import geo_sensors
+    from .sensor_n3rgy import n3rgy_sensors
+    from .sensor_octopus import octopus_sensors
+    from .sensor_tibber import tibber_sensors
 
-    hws = homewizard_sensors(coord, made)
+    hws = homewizard_sensors(coord, made) + octopus_sensors(coord, made) + n3rgy_sensors(coord, made) + tibber_sensors(coord, made) + geo_sensors(coord, made)
     acc = _account(coord)
     if acc is None:
         return hws

@@ -44,7 +44,19 @@ def test_every_entity_is_named_from_strings():
     hw |= {f"hw_{b}_phase" for b in ("power", "voltage", "current") if f'"{b}"' in hwc and 'f"hw_{base}_phase"' in hwc}
     hw |= {f"hw_{w}_tariff" for w in ("import", "export") if f'"{w}_"' in hwc and 'f"hw_{key[:6]}_tariff"' in hwc}
     assert "_attr_name" not in hwc
-    assert _sensor_keys(sensor) | glow | hw == set(names["sensor"])
+    occ = (C / "sensor_octopus.py").read_text(encoding="utf-8")     # the Octopus Home Mini's: "octo_" + each key
+    octo = {f"octo_{k}" for k in re.findall(r'"(\w+)"', re.search(r"^KEYS = \(([^)]*)\)", occ, re.M).group(1))}
+    assert "_attr_name" not in occ and 'f"octo_{key}"' in occ
+    n3c = (C / "sensor_n3rgy.py").read_text(encoding="utf-8")       # n3rgy's: "n3rgy_" + each key
+    n3 = {f"n3rgy_{k}" for k in re.findall(r'"(\w+)"', re.search(r"^KEYS = \(([^)]*)\)", n3c, re.M).group(1))}
+    assert "_attr_name" not in n3c and 'f"n3rgy_{key}"' in n3c
+    tbc = (C / "sensor_tibber.py").read_text(encoding="utf-8")      # the Tibber Pulse's: "tibber_" + each key, and per phase
+    tb = {f"tibber_{k}" for k in re.findall(r'"(\w+)"', re.search(r"^KEYS = \(([^)]*)\)", tbc, re.M).group(1))} | {"tibber_power_phase"}
+    assert "_attr_name" not in tbc and 'f"tibber_{key}"' in tbc and '"tibber_power_phase"' in tbc
+    gc = (C / "sensor_geo.py").read_text(encoding="utf-8")          # geo's: "geo_" + each key
+    geo = {f"geo_{k}" for k in re.findall(r'"(\w+)"', re.search(r"^KEYS = \(([^)]*)\)", gc, re.M).group(1))}
+    assert "_attr_name" not in gc and 'f"geo_{key}"' in gc
+    assert _sensor_keys(sensor) | glow | hw | octo | n3 | tb | geo == set(names["sensor"])
     assert set(re.findall(r'^    \("(\w+)", "', switch, re.M)) == set(names["switch"])
     assert all(v.get("name") for p in names.values() for v in p.values())
 

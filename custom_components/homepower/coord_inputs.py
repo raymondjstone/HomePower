@@ -177,9 +177,17 @@ class InputsMixin:
             return v
 
         def from_ihd() -> float | None:
-            # a meter reader added on the IHD tab (a HomeWizard P1 meter), while its reading is fresh
-            hws = getattr(self.manager, "homewizard", None)
+            # a meter reader added on the IHD tab (a HomeWizard P1 meter, else a Tibber Pulse, a geo display, an Octopus Home Mini), while its reading is fresh
+            hws, octo = getattr(self.manager, "homewizard", None), getattr(self.manager, "octopus", None)
+            pulse = getattr(self.manager, "tibber", None)
             got: tuple[float, float, str] | None = hws.power_w() if hws is not None else None
+            if got is None and pulse is not None:
+                got = pulse.power_w()
+            geo = getattr(self.manager, "geo", None)
+            if got is None and geo is not None:
+                got = geo.power_w()
+            if got is None and octo is not None:
+                got = octo.power_w()
             if got is None:
                 return None
             self.grid_source, self.grid_age_s, self.grid_source_key = f"{got[2]} (IHD tab)", got[1], "ihd"

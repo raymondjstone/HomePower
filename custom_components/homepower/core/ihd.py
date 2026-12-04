@@ -30,6 +30,7 @@ METER_POLL_S = 300              # the DCC data: asked for only in the half-hour 
 POWER_POLL_S = 60               # a Glow display's power through the API
 ACCOUNT_POLL_S = 60             # the displays' last-seen times
 LIVE_STALE_S = 600              # a power reading older than this is not the power now
+FEED_QUIET_S = 300              # the display's MQTT feed silent this long: its figures come from Hildebrand's API instead
 GATEWAY_OFFLINE_S = 600         # a display silent this long is offline
 DAY_RESET_GRACE = time(2, 0)    # the display's clock and Home Assistant's differ: the day total may reset up to 02:00
 INVALID_POWER = -8388.608       # the display's "no reading"
@@ -211,6 +212,7 @@ class MeterData:
     cost: float | None = None
     export: float | None = None
     cost_day_start: datetime | None = None
+    usage_day: Any = None                       # the local date `usage` is the total of (until 01:05: yesterday)
     rates: Any = None
     tariff_history: list[Any] = field(default_factory=list)
     last_time: datetime | None = None

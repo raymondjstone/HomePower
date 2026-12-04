@@ -85,7 +85,7 @@ async def main():
 
     # ---- nothing set up yet
     r = await call("homepower/ihd")
-    assert r == ("ok", {"glow": None, "glow_integration": None, "homewizard": []}), r
+    assert r == ("ok", {"glow": None, "glow_integration": None, "homewizard": [], "octopus": None, "n3rgy": None, "tibber": None, "geo": None}), r
     assert (await call("homepower/ihd/glow/takeover"))[0] == "err"
     assert (await call("homepower/ihd/glow/action", action="catchup"))[2] == "no Glow account is set up"
     try:
@@ -363,12 +363,18 @@ async def main():
     await settle()
     acc = mgr.glow
     assert acc.mqtt_mode and acc.meters[0].name == "Home smart electricity meter" and acc.meters[0].current is None
+    acc.meters[0].data.usage_day = dt_util.now().date()                 # (the API's day total is today's: after 01:05)
+    acc.meters[0].data.usage = 3.5                                      # (the DCC's half hours: behind the display)
     gas_reg = reg.async_get_or_create("sensor", "homepower", f"glow_{G}-meterread", original_device_class="energy")
     for dom, mod in (("sensor", sensor), ("binary_sensor", binary_sensor)):
         p = platforms[dom]
         await mod.async_setup_entry(hass, entry, lambda ents, p=p: hass.async_create_task(p.async_add_entities(list(ents))))
     await hass.async_block_till_done()
-    assert st(f"{E}-power").state == "unavailable" and st(E).state == "unavailable"          # nothing from the display yet
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    # nothing from the display yet: today's usage and the rates from Hildebrand's API meanwhile; no power (no display there)
+    assert st(f"{E}-power").state == "unavailable" and st(E).state == "3.5" and st(f"{E}-rate").state == "0.245", st(E).state
+    assert mgr.ihd_view()["glow"]["meters"][0]["source"] == "api"
     now = dt_util.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
     elec_msg = {"electricitymeter": {"timestamp": now, "energy": {"export": {"cumulative": 3.0, "units": "kWh"},
                 "import": {"cumulative": 6620.5, "day": 4.25, "units": "kWh", "mpan": "1100", "supplier": "ABC",
@@ -412,6 +418,43 @@ async def main():
     del gas_reg
     print("mqtt     : the display's feed: usage 4.25 kWh, rate, standing charge, 1234 W, registers (gas kept in kWh), export opt-in")
 
+    # ---- the feed goes quiet: Hildebrand's API stands in (usage never falls within the day); back when it sends again
+    el = acc.meters[0]
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))
+    coord.async_update_listeners(); await hass.async_block_till_done()
+    assert acc.feed_live(el) and st(E).state == "4.25" and mgr.ihd_view()["glow"]["meters"][0]["source"] == "mqtt"
+    el.mqtt.received = dt_util.utcnow() - timedelta(minutes=6)
+    el.data.usage, el.data.usage_day = 5.5, dt_util.now().date()
+    el.current = el.power = glow_api.CurrentReading(dt_util.utcnow(), 0.8, "kW")       # the display's power through the API
+    coord.async_update_listeners(); await hass.async_block_till_done()
+    assert not acc.feed_live(el) and st(E).state == "5.5" and st(f"{E}-power").state == "800.0", (st(E).state, st(f"{E}-power").state)
+    assert st(f"{E}-rate").state == "0.245" and st(f"{E}-meterread").state == "6620.5"     # the register keeps the feed's last
+    assert acc.power_w()[0] == 800.0 and mgr.ihd_view()["glow"]["meters"][0]["source"] == "api"      # (the account's own figure)
+    assert mgr.ihd_view()["glow"]["meters"][0]["power_w"] == 800
+    el.data.usage = 3.0                                               # the DCC behind what was shown: never shown falling
+    coord.async_update_listeners(); await hass.async_block_till_done()
+    assert st(E).state == "5.5", st(E).state
+    el.data.usage_day = dt_util.now().date() - timedelta(days=1)     # (before 01:05: yesterday's total, not shown as today's)
+    el.data.rates = None
+    el.power = glow_api.CurrentReading(dt_util.utcnow() - timedelta(minutes=11), 0.8, "kW")
+    coord.async_update_listeners(); await hass.async_block_till_done()
+    # no today's figure from the API: the feed's last day total (held at what was shown); the API's power old: the feed's last
+    assert st(E).state == "5.5" and st(f"{E}-rate").state == "0.2451" and st(f"{E}-power").state == "1234.0", (st(E).state, st(f"{E}-rate").state, st(f"{E}-power").state)
+    assert acc.power_w()[0] == 1234.0
+    el.mqtt.received = dt_util.utcnow() - timedelta(days=1)          # the feed's last total from another day: not today's
+    coord.async_update_listeners(); await hass.async_block_till_done()
+    assert st(E).state == "unavailable" and st(f"{E}-power").state == "unavailable" and acc.power_w() is None
+    real_acc = mgr.glow
+    mgr.glow = None                                                   # (no account: nothing to stand in)
+    assert st(E) is not None and sensor_ihd.GlowMeterSensor._fallback(next(e for e in platforms["sensor"].entities.values()
+                                                                             if e.unique_id == f"glow_{E}"), el) is None
+    mgr.glow = real_acc
+    el.current = el.power = None
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))   # sends again
+    coord.async_update_listeners(); await hass.async_block_till_done()
+    assert acc.feed_live(el) and st(f"{E}-power").state == "1234.0" and coord._grid_w({}) == 1234.0
+    print("quiet    : feed silent -> usage 5.5 kWh, rate and 800 W from the API; usage never falls; back on the feed")
+
     # ---- corners: the display's power only while fresh; sensors whose meter is gone; answers not as documented
     q = acc.meters[0].mqtt
     q.power = 1.0
@@ -422,7 +465,7 @@ async def main():
     ghost._rid = "nobody"
     assert ghost.native_value is None and ghost.available is False and ghost.last_reset is None and ghost.extra_state_attributes is None
     waiting = sensor_ihd.GlowMeterSensor(coord, acc.meters[1], "rate", "w", True)
-    acc.meters[1].mqtt = None
+    acc.meters[1].mqtt, acc.meters[1].data.rates = None, None           # (no feed, nor rates from the API)
     assert waiting.native_value is None
     tariff = sensor_ihd.GlowMeterSensor(coord, acc.meters[0], "tariff", "t", True)
     acc.meters[0].data.tariff_history = []
@@ -533,7 +576,7 @@ async def main():
 
     # ---- removed: the sensors and devices go, a new login makes them again
     r = await call("homepower/ihd/glow/remove")
-    assert r == ("ok", {"glow": None, "glow_integration": None, "homewizard": []}), r
+    assert r == ("ok", {"glow": None, "glow_integration": None, "homewizard": [], "octopus": None, "n3rgy": None, "tibber": None, "geo": None}), r
     assert not [e for e in reg.entities.values() if str(e.unique_id).startswith("glow_")] and mgr.glow is None
     assert not [d for d in dr.async_entries_for_config_entry(dr.async_get(hass), "e1") if any(str(i).startswith("glow_") for _, i in d.identifiers)]
     assert "glow" not in mgr.ihd_conf

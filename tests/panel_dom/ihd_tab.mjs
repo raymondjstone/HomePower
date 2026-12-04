@@ -110,6 +110,9 @@ el._ihd = { glow: { ...account, meters: [], meter_points: [], displays: [] } }; 
 check(/No smart meters on this account/.test(text()), "an account with no meters says so");
 el._ihd = { glow: { ...account, mqtt: true, mqtt_messages: 12 } }; el._render();
 check(/MQTT feed/.test(text()) && /12/.test(text()), "with the display's feed: says so, and how many messages");
+check(!/feed has been quiet/.test(text()), "the feed sending: nothing said about falling back");
+el._ihd = { glow: { ...account, mqtt: true, meters: [{ ...account.meters[0], source: "api" }, account.meters[1]] } }; el._render();
+check(/Hildebrand's servers: the display's MQTT feed has been quiet/.test(text()), "the feed quiet: the figures said to come from Hildebrand");
 
 await click('[data-act="edit-ihd"]');
 check(/Edit Glow account/.test(text()) && el.shadowRoot.getElementById("ihd-pass").placeholder === "Unchanged" && el.shadowRoot.getElementById("ihd-mqtt").checked, "edit: the kept password unchanged unless typed");
