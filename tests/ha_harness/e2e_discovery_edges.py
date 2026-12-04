@@ -162,6 +162,18 @@ async def main():
     await autodiscover.scan_once(hass, entry, mgr)
     mgr.save_device = real_save
     assert mgr.devices["a"]["connection"]["host"] == "127.0.0.1", "the refused update left it as it was"
+    # a battery Anker's own integration reads is not contacted (it holds the battery's one Modbus connection)
+    real_entries = hass.config_entries.async_entries
+    anker = [SimpleNamespace(data={"ip_address": "10.0.0.20"}), SimpleNamespace(data={})]
+    hass.config_entries.async_entries = lambda domain=None, *a, **k: anker if domain == "anker_solix_official" else real_entries(domain, *a, **k)
+    asked.clear()
+    mgr.save_device = refuse                      # (the battery found is not moved here: only what is asked matters)
+    await autodiscover.scan_once(hass, entry, mgr)
+    mgr.save_device = real_save
+    assert asked == [{"127.0.0.1", "10.0.0.20"}], asked
+    hass.config_entries.async_entries = lambda *a, **k: (_ for _ in ()).throw(RuntimeError("not set up"))
+    assert autodiscover.anker_integration_hosts(hass) == set(), "a failure only leaves the scan as wide as before"
+    hass.config_entries.async_entries = real_entries
 
     tasks, unloads, timers = [], [], []
     fake_entry = SimpleNamespace(options={"auto_discover": True}, async_on_unload=unloads.append,

@@ -75,8 +75,10 @@ class ApplianceMixin:
         run = self.appliances.get(run_id)
         if run is None or run.state not in ("waiting", "running"):
             raise ValueError("no such run is waiting")
-        if run.state == "running" and run.switch_off:
-            await self._switch_appliance(run, "off")
+        if run.state == "running" and run.switch_off and not await self._switch_appliance(run, "off"):
+            # the run says it could not switch off (not "cancelled": the appliance may still be running), and so does the panel
+            await self.manager.save_runtime()
+            raise ValueError(f"cancelled, but {run.note}: {run.entity_id} may still be on")
         run.state, run.note = "done", "cancelled"
         await self.manager.save_runtime()
 

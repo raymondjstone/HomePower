@@ -192,7 +192,7 @@ Batteries can be added by hand as above, or found for you:
   they are found as soon as they are on the network; a smart meter is offered on the **Meters** tab (under *Found*), not
   here. HomePower also looks for Anker batteries itself, for any that do not announce themselves: the same network scan as
   *Add battery*, a couple of minutes after Home Assistant starts and then every 12 hours. It reads only, and never contacts an address HomePower
-  already talks to (an Anker battery accepts one Modbus client at a time). It scans your own subnet only (at most a /24),
+  already talks to, nor one Anker's own integration is set up to read (an Anker battery accepts one Modbus client at a time). It scans your own subnet only (at most a /24),
   and only private addresses.
 
 A battery found this way appears under **Settings > Devices & services** as *Discovered: HomePower*. Press **Add**, give

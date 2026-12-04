@@ -411,6 +411,21 @@ async def appliances(h):
         raise AssertionError("cancelled twice")
     except ValueError as err:
         assert "no such run" in str(err)
+    # cancelled while running, but the switch will not go off: said so, not "cancelled" with the appliance still on
+    coord._rates = lambda: None
+    v8 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    coord._rates = real_rates
+    await coord._run_appliances(dtm.datetime.fromisoformat(v8["start"]))
+    assert coord.appliances[v8["id"]].state == "running"
+    real_off = hass.services._services["homeassistant"]["turn_off"]
+    hass.services.async_remove("homeassistant", "turn_off")
+    try:
+        await coord.cancel_appliance(v8["id"])
+        raise AssertionError("said cancelled")
+    except ValueError as err:
+        assert "may still be on" in str(err), err
+    assert coord.appliances[v8["id"]].state == "failed" and "could not switch off" in coord.appliances[v8["id"]].note
+    hass.services._services["homeassistant"]["turn_off"] = real_off
     v3 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
     hass.services.async_remove("homeassistant", "turn_on")
     await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
