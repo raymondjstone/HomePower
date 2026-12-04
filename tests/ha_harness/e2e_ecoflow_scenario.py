@@ -160,7 +160,7 @@ async def main():
     finally:
         C.asyncio = real_asyncio
     names = [x["name"] for x in r_good["steps"]]
-    assert r_good["ok"] and names == ["control allowed", "battery readable", "sent hold", "sent charge", "battery actually charged", "handed back"], r_good
+    assert r_good["ok"] and names == ["control allowed", "battery readable", "battery free to be told", "sent hold", "sent charge", "battery actually charged", "handed back"], r_good
     assert r_good["steps"][0]["detail"] == "" and r_good["steps"][1]["detail"] == "", r_good      # a passing step shows no failure hint
     assert [x for x in r_good["steps"] if x["name"] == "battery actually charged"][0]["ok"] is True
     charged = [x for x in r_deaf["steps"] if x["name"] == "battery actually charged"][0]
@@ -228,8 +228,8 @@ async def main():
     await coord._notify("stuck:good", "Good was told to charge but is not charging", True)
     await coord._notify("stuck:good", "Good was told to charge but is not charging", False)
     assert got[0]["data"]["actions"] == [{"action": "HOMEPOWER_PAUSE", "title": "Pause HomePower"}, {"action": "HOMEPOWER_HAND_BACK", "title": "Hand back to Auto"}], got
-    assert "data" not in got[1] and got[1]["message"].startswith("Resolved:"), got[1]
-    print("10 phone   : the alert has Pause and Hand back buttons; the resolved message does not")
+    assert got[1]["data"] == {"tag": got[0]["data"]["tag"]} and got[1]["message"].startswith("Resolved:"), got[1]
+    print("10 phone   : the alert has Pause and Hand back buttons; the resolved message replaces it, without them")
     await coord.async_close()
     print("E2E11 OK")
 

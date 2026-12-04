@@ -80,6 +80,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.backup = False       # manual "backup mode" (keep a reserve)
         self.away = False         # manual "away / holiday" mode
         self.safe = False         # safe mode: everything handed back, nothing sent until it is switched off
+        self.unusable: dict[str, tuple[str, str]] = {}   # stored batteries whose settings could not be used: id -> (name, why)
         self.energy: dict[str, float] = {}       # lifetime kWh counters
         self.ledger_days: dict[str, dict[str, Any]] = {}   # savings ledger
         self.ledger_stores: dict[str, Any] | None = None   # cost of the energy stored in each battery (None = saved by an older version)
@@ -284,6 +285,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         schedules: list[ScheduleEntry] = []
         goals: list[Goal] = []
         keep: dict[str, tuple[dict[str, Any], DeviceAdapter]] = {}
+        unusable: dict[str, tuple[str, str]] = {}
         for d in self.devices.values():
             try:
                 cached = self._adapters.get(d["device_id"])
@@ -293,8 +295,14 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
                     adapter = self.make_adapter(device_from_dict(d))
                 keep[d["device_id"]] = (d, adapter)
                 adapters.append(adapter)
-            except (ValidationError, KeyError):
+            except (ValidationError, KeyError) as err:
+                # its saved settings no longer pass (damaged, or a check added since): not read or controlled, and said so
+                did = str(d.get("device_id") or "?")
+                unusable[did] = (str(d.get("name") or did), str(err))
+                if did not in self.unusable:
+                    _LOGGER.warning("battery %s could not be set up from its saved settings: %s", did, err)
                 continue
+        self.unusable = unusable
         for did, (_, old) in self._adapters.items():
             if keep.get(did, (None, None))[1] is not old:
                 self.hass.async_create_task(old.close())
@@ -384,7 +392,9 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         if on:
             from homeassistant.util import dt as dt_util
 
-            until = (dt_util.now() + timedelta(hours=hours)).isoformat(timespec="minutes") if hours else ""
+            from .core.clock import later
+
+            until = later(dt_util.now(), timedelta(hours=hours)).isoformat(timespec="minutes") if hours else ""
             self.suppressed[key] = {"label": c.alert_label(key) if c else key, "at": dt_util.now().isoformat(timespec="minutes"), "until": until}
         elif self.suppressed.pop(key, None) is None:
             return

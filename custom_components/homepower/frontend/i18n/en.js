@@ -1269,7 +1269,7 @@ export default {
  "settings.anker_x1_limits": "Anker X1 limits",
  "settings.any_weather_integration_met_no_openweathermap": "Any weather integration (Met.no, OpenWeatherMap, ...). It is also used for the current temperature if you pick no sensor below.",
  "settings.automatic_daily_copies_kept_in_home": "Automatic daily copies (kept in Home Assistant's config folder, newest 7)",
- "settings.away_entity_on_away_not_home": "Away entity (on / away / not_home turns away mode on)",
+ "settings.away_entity_on_away_not_home": "Away entity (on / away turns away mode on; a person or tracker anywhere but home)",
  "settings.back_up_now": "Back up now",
  "settings.backup_away": "Backup & away",
  "settings.backup_mode_tops_up_to_this": "Backup mode tops up to this and never discharges below it.",

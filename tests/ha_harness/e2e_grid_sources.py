@@ -293,6 +293,17 @@ async def main():
         late.stop(); got.clear(); late._tried_at = None
         await late.async_ensure(hass)
         assert "topic" not in got, "stopped (unloaded): not again"
+        # unloaded while the subscription is being made: it is let go as soon as it is made
+        racing = GlowLocal()
+        async def slow_subscribe(h, topic, cb, qos=0):
+            racing.stop()                                          # (the unload, while this await is pending)
+            return lambda: got.__setitem__("unsubscribed", True)
+        _mqtt.async_subscribe = slow_subscribe
+        got.clear()
+        await racing.async_start(hass)
+        assert got.get("unsubscribed") and racing._unsub is None, "a subscription made after the unload is let go"
+        got.clear(); await racing.async_start(hass)
+        assert not got, "and none is made once stopped"
     finally:
         _mqtt.async_subscribe = real_sub
         hass.config.components.remove("mqtt")

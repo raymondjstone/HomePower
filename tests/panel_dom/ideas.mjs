@@ -159,4 +159,11 @@ el.live = { ...el.live, trials: { [dev.device_id]: { stage: "charge", mode: "cha
 el._render();
 check(el.shadowRoot.querySelector(".trial").textContent.includes("at its own rate"), "a battery that picks its own rate is not said to charge at 500 W");
 
+// ---- a CSV download: text that starts like a formula is not run by a spreadsheet; numbers (negative too) stay numbers
+const realUrl = URL.createObjectURL; let blob = null;
+URL.createObjectURL = (b) => { blob = b; return "blob:x"; };
+el._csvLink("t.csv", [["=HYPERLINK(\"x\")", "-0.41", "@a", "+1", "Go", -2]]);
+URL.createObjectURL = realUrl;
+check((await blob.text()) === `"'=HYPERLINK(""x"")","-0.41","'@a","+1","Go","-2"`, "CSV: formula-like text is prefixed, numbers are left as they are");
+
 process.exit(failures ? 1 : 0);

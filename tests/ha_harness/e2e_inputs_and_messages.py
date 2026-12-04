@@ -31,6 +31,17 @@ async def prices(h):
     coord.apply_settings({"export_rates_entity": "sensor.export"})
     put(h, "sensor.export", "0.15")
     assert coord._export_table().price_at(now) == 0.15
+    put(h, "sensor.export", "85", unit_of_measurement="EUR/MWh")            # a price per MWh: per kWh, a thousandth of it
+    assert abs(coord._export_table().price_at(now) - 0.085) < 1e-9
+    coord.apply_settings({"export_rates_entity": "sensor.export", "rates_entity": "sensor.mwh"})
+    put(h, "sensor.mwh", "120", unit_of_measurement="EUR / MWh")
+    assert abs(coord._base_rates().price_at(now) - 0.12) < 1e-9 and coord._unit(coord._base_rates()) == "main"
+    put(h, "sensor.mwh", "4.5", unit_of_measurement="p/kWh")               # 4.5p in a cheap hour: its unit says pence, not £4.50
+    assert coord._unit(coord._base_rates()) == "pence"
+    coord.apply_settings({"rates_entity": "sensor.mwh"})
+    put(h, "sensor.mwh", "4.5")                                             # no unit: the figures decide, as before
+    assert coord._unit(coord._base_rates()) == "main"
+    coord.apply_settings({"export_rates_entity": "sensor.export"})
     put(h, "sensor.export", "n/a")
     assert coord._export_table() is None
     assert coord._export_better(None, now) is False and coord._export_keep_pct(None, now) == 0 and coord._cycling("a", None, now) is None
@@ -57,6 +68,11 @@ async def prices(h):
     await coord._refresh_tariff()
     assert coord._tariff is not None and coord.history_window() is not None, coord._tariff
     await coord._refresh_tariff()                                   # not again for a few hours
+    put(h, "sensor.price", "280", unit_of_measurement="GBP/MWh")    # the same history from a sensor giving prices per MWh
+    samples[:] = [SimpleNamespace(state=str(float(s.state) * 1000), last_changed=s.last_changed) for s in samples if s.state != "unavailable"]
+    was, coord._tariff_key = coord._tariff, None
+    await coord._refresh_tariff()
+    assert coord._tariff is not None and abs(coord._tariff.offpeak - was.offpeak) < 1e-9, (coord._tariff, was)
 
     def broken(*a, **kw):
         raise OSError("recorder")
@@ -243,6 +259,33 @@ async def messages(h):
     h.hass.services = SimpleNamespace(async_call=refuse)
     coord.apply_settings({"notify_service": "notify.mobile_app_phone"})
     await coord._notify("k", "m", True)
+    coord._event_state.pop("phone_failed", None)
+
+    # ...but a phone that cannot be reached is said, once, on screen (where alerts still arrive), until it works again
+    shown, phone_up = [], [False]
+
+    async def some(domain, service, data=None, blocking=False):
+        if domain == "notify" and not phone_up[0]:
+            raise RuntimeError("Service notify.mobile_app_phone not found")
+        shown.append((domain, service, dict(data or {})))
+    h.hass.services = SimpleNamespace(async_call=some)
+    await coord._notify("k", "m", True)
+    await coord._notify("k2", "m2", True)
+    told = [d for dom, s, d in shown if d.get("notification_id") == "homepower_phone_failed" and s == "create"]
+    assert len(told) == 1 and "notify.mobile_app_phone" in told[0]["message"] and "not found" in told[0]["message"], shown
+    phone_up[0] = True
+    await coord._notify("k3", "m3", True)
+    assert ("persistent_notification", "dismiss", {"notification_id": "homepower_phone_failed"}) in shown, shown
+    assert "phone_failed" not in coord._event_state
+
+    async def screen_down(domain, service, data=None, blocking=False):
+        if domain == "persistent_notification":
+            raise RuntimeError("no screen")
+    h.hass.services = SimpleNamespace(async_call=screen_down)
+    coord._event_state["phone_failed"] = "notify.mobile_app_phone"
+    await coord._notify("k4", "m4", True)                         # the phone works again; taking the notice down fails: no matter
+    assert "phone_failed" not in coord._event_state
+    h.hass.services = SimpleNamespace(async_call=refuse)
 
     async def fail(*a, **kw):
         raise RuntimeError("x")

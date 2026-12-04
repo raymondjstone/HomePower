@@ -202,7 +202,9 @@ export default (U) => {
   },
 
   _csvLink(file, rows) {
-    const csv = rows.map((r) => r.map((c) => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    // text that starts like a formula (a tariff or battery named "=..."), not a number: a spreadsheet would run it
+    const cell = (c) => { const s = String(c ?? ""); return /^[=+\-@\t\r]/.test(s) && !isFinite(Number(s)) ? "'" + s : s; };
+    const csv = rows.map((r) => r.map((c) => `"${cell(c).replace(/"/g, '""')}"`).join(",")).join("\n");
     const urls = (this._csvUrls ||= new Map());          // one blob per distinct content: not a new one (never freed) on every refresh
     if (!urls.has(csv)) {
       if (urls.size >= 12) { const [k, u] = urls.entries().next().value; URL.revokeObjectURL(u); urls.delete(k); }

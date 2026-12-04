@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import trial as tr
+from .core.clock import later
 from .core.models import Actual, Desired, Mode
 
 if TYPE_CHECKING:
@@ -41,7 +42,7 @@ class TrialMixin:
         (`prev` = hold or charge) takes the trial's override away, so normal control decides."""
         want = tr.desired(t)
         if want is not None:
-            self.overrides[t.device_id] = (want, now + timedelta(minutes=tr.STEP_MIN + 5))
+            self.overrides[t.device_id] = (want, later(now, timedelta(minutes=tr.STEP_MIN + 5)))
         elif prev in ("hold", "charge"):
             self.overrides.pop(t.device_id, None)
 

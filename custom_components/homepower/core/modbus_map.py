@@ -15,6 +15,7 @@ from typing import Any
 import json
 
 TYPES = {"u16": 1, "i16": 1, "u32": 2, "i32": 2}
+MODE_RANGES = {"u16": (0, 0xFFFF), "i16": (-0x8000, 0x7FFF), "u32": (0, 0xFFFFFFFF), "i32": (-0x80000000, 0x7FFFFFFF)}
 
 
 class MapError(ValueError):
@@ -78,6 +79,10 @@ def parse_map(raw: dict[str, Any] | str | None) -> dict[str, Any]:
             reg["control_value"], reg["auto_value"] = int(m["control_value"]), int(m["auto_value"])
         except (KeyError, TypeError, ValueError) as e:
             raise MapError("'mode' needs integer control_value and auto_value") from e
+        lo, hi = MODE_RANGES[reg["type"]]
+        for k in ("control_value", "auto_value"):
+            if not lo <= reg[k] <= hi:                   # it would wrap round into another value: another mode
+                raise MapError(f"'mode' {k} {reg[k]} does not fit a {reg['type']} register")
         out["mode"] = reg
     else:
         out["mode"] = None

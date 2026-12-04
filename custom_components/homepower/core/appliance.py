@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass
 from collections.abc import Callable
-from datetime import datetime, time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from typing import Any
 
 from .rates import Slot
@@ -34,11 +34,14 @@ class Run:
 
 def cheapest_start(slots: list[Slot], now: datetime, by: datetime, minutes: int) -> tuple[datetime, float | None]:
     """The start (now, or a slot's edge) of the cheapest `minutes`-long run ending by `by`, and its average price. With no
-    prices for part of a run that run is not considered; with no prices at all, now."""
+    prices for part of a run that run is not considered; with no prices at all, now. Worked out in real time (UTC): on the
+    night the clocks change a 2-hour run is still 2 hours."""
+    tz, now, by = now.tzinfo, now.astimezone(timezone.utc), by.astimezone(timezone.utc)
     run = timedelta(minutes=minutes)
     if by - now < run:
         raise ValueError("there is not enough time before the deadline for the whole run")
-    known = sorted((s for s in slots if s.end > now and s.start < by), key=lambda s: s.start)
+    known = sorted((Slot(s.start.astimezone(timezone.utc), s.end.astimezone(timezone.utc), s.price) for s in slots
+                    if s.end > now and s.start < by), key=lambda s: s.start)
     starts = sorted({now} | {s.start for s in known if now < s.start <= by - run})
     best: tuple[float, datetime] | None = None
     for t in starts:
@@ -53,17 +56,19 @@ def cheapest_start(slots: list[Slot], now: datetime, by: datetime, minutes: int)
             if best is None or avg < best[0] - 1e-9:
                 best = (avg, t)
     if best is None:
-        return now, None
-    return best[1], round(best[0], 4)
+        return now.astimezone(tz), None
+    return best[1].astimezone(tz), round(best[0], 4)
 
 
 def cheap_slots(now: datetime, by: datetime, cheap: Callable[[time], bool]) -> list[Slot]:
     """Half-hours from now to `by` priced 0 in the cheap-rate hours and 1 outside them: with no prices, the cheapest run is
-    then the earliest one that lies in the cheap hours (or as much in them as it can)."""
-    out, t = [], now
+    then the earliest one that lies in the cheap hours (or as much in them as it can). Stepped in real time (UTC), each
+    judged by the local clock: the hour the clocks skip has no slot, the hour they repeat has two."""
+    tz, out, t, by = now.tzinfo, [], now.astimezone(timezone.utc), by.astimezone(timezone.utc)
     while t < by:
         end = min(by, t.replace(minute=(t.minute // 30) * 30, second=0, microsecond=0) + timedelta(minutes=30))
-        out.append(Slot(t, end, 0.0 if cheap(t.timetz().replace(tzinfo=None)) else 1.0))
+        local = t.astimezone(tz)
+        out.append(Slot(local, end.astimezone(tz), 0.0 if cheap(local.time()) else 1.0))
         t = end
     return out
 
@@ -84,8 +89,9 @@ def load(raw: Any) -> dict[str, Run]:
 def due(run: Run, now: datetime) -> str | None:
     """What to do now: "on", "off", "finish" (its time is up and it is left on), "missed" (it can no longer finish by its
     deadline: Home Assistant was not running when it was due) or None."""
-    start = datetime.fromisoformat(run.start)
-    if run.state == "waiting" and now + timedelta(minutes=run.minutes) > datetime.fromisoformat(run.by) + timedelta(minutes=10):
+    utc = timezone.utc          # real time: on the night the clocks change a run is still as long as it says
+    now, start = now.astimezone(utc), datetime.fromisoformat(run.start).astimezone(utc)
+    if run.state == "waiting" and now + timedelta(minutes=run.minutes) > datetime.fromisoformat(run.by).astimezone(utc) + timedelta(minutes=10):
         return "missed"
     if run.state == "waiting" and now >= start:
         return "on"

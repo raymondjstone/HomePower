@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import asyncio
 from datetime import datetime, time, timedelta
 
 from homeassistant.util import dt as dt_util
@@ -18,6 +19,8 @@ from .core.rates import RateTable
 from .core.sanity import grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree, reverse_fix
 from .core.reconcile import Decision
 from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, REPAIR_KINDS, repair_id)
+
+PHONE_TIMEOUT_S = 10.0      # a phone notify service that hangs must not hold up the alerts
 
 if TYPE_CHECKING:
     from homeassistant.core import Event, HomeAssistant
@@ -140,7 +143,7 @@ class AlertsMixin:
                 if fix == "battery":
                     data["device_id"] = key.split(":", 1)[1]
                 ir.async_create_issue(self.hass, DOMAIN, iid, is_fixable=fix is not None, is_persistent=False, data=data if fix else None,
-                                      severity=ir.IssueSeverity.ERROR if kind in ("offline", "error", "stuck", "grid") else ir.IssueSeverity.WARNING,
+                                      severity=ir.IssueSeverity.ERROR if kind in ("offline", "unusable", "error", "stuck", "grid") else ir.IssueSeverity.WARNING,
                                       translation_key=f"alert_fix_{fix}" if fix else "alert",
                                       translation_placeholders={"title": REPAIR_KINDS[kind], "message": message})
             else:
@@ -184,17 +187,45 @@ class AlertsMixin:
             if svc and "." in svc and message and not silenced:      # (a bare take-down has nothing to say on the phone)
                 domain, name = svc.split(".", 1)
                 note: dict[str, Any] = {"title": "HomePower", "message": message if raised else f"Resolved: {message}"}
-                if raised and name.startswith("mobile_app_"):     # the phone app shows these as buttons on the notification
-                    note["data"] = {"tag": nid, "actions": [{"action": ACTION_PAUSE, "title": "Pause HomePower"},
-                                                            {"action": ACTION_HAND_BACK, "title": "Hand back to Auto"}]}
-                await self.hass.services.async_call(domain, name, note)
+                if name.startswith("mobile_app_"):
+                    # the same tag: "Resolved" replaces the alert on the phone, buttons and all, rather than sitting beside it
+                    note["data"] = {"tag": nid}
+                    if raised:                                     # the phone app shows these as buttons on the notification
+                        note["data"]["actions"] = [{"action": ACTION_PAUSE, "title": "Pause HomePower"},
+                                                   {"action": ACTION_HAND_BACK, "title": "Hand back to Auto"}]
+                await asyncio.wait_for(self.hass.services.async_call(domain, name, note, blocking=True), PHONE_TIMEOUT_S)
+                await self._phone_ok()
+        except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
+            await self._phone_failed(str(self.settings.notify_service), err)
+
+    async def _phone_failed(self, svc: str, err: BaseException) -> None:
+        """Alerts could not reach the phone (a mistyped service, a phone app removed): say so once on screen, where alerts still
+        arrive, or the owner would wait for a power-cut alert that never comes."""
+        why = str(err) or type(err).__name__
+        if self._event_state.get("phone_failed") == svc:
+            return
+        self._event_state["phone_failed"] = svc
+        _LOGGER.warning("HomePower could not send an alert to %s: %s", svc, why)
+        try:
+            await self.hass.services.async_call("persistent_notification", "create", {
+                "title": "HomePower", "notification_id": "homepower_phone_failed",
+                "message": f"Alerts could not be sent to {svc} ({why[:200]}). Check Settings > Alerts > 'Also send alerts to'; "
+                           "they still appear here in Home Assistant."})
         except Exception:  # noqa: BLE001
-            _LOGGER.debug("phone alert delivery failed", exc_info=True)
+            _LOGGER.debug("could not say that phone alerts fail", exc_info=True)
+
+    async def _phone_ok(self) -> None:
+        if self._event_state.pop("phone_failed", None) is not None:
+            try:
+                await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": "homepower_phone_failed"})
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("could not take down the phone-alerts notice", exc_info=True)
 
     def alert_label(self, key: str) -> str:
         """An alert in words, for the list of silenced ones: what it is and which battery or meter."""
         kind, _, rest = key.partition(":")
-        bats = {a.config.device_id: a.config.name for a in self.adapters}
+        bats = {did: n for did, (n, _why) in dict(getattr(self.manager, "unusable", {}) or {}).items()}   # (no adapter: not read)
+        bats.update({a.config.device_id: a.config.name for a in self.adapters})
         meters = {m["meter_id"]: m["name"] for m, _s in getattr(self, "meters", [])}
         what = REPAIR_KINDS.get(kind, kind)
         if kind == "griddisagree":
@@ -258,6 +289,11 @@ class AlertsMixin:
                 self._event_state[month] = True      # said once this month
                 await self._notify(f"tariff_{flag['tariff']}", f"{flag['tariff']} would have been cheaper than {flag['current']} for the last {flag['months']} months running "
                                    f"(about {self.settings.currency}{flag['saved']:.2f} less in total), going by the usage HomePower recorded.", True)
+        if s.daily_summary_time is not None:       # (yesterday's figures: sent with no battery read just now too)
+            from .core.clock import since
+
+            due = 0 <= since(now, s.daily_summary_time) < 1800      # within half an hour (real time) of the clock reading it
+            await edge(f"summary_{now:%Y%m%d}", due, False, self._daily_summary(now, fig) if due else "")
         if soc is None:
             return
         # "Full" is 95%: many batteries stop at their own charge ceiling below 100. Switching a heads-up off clears it.
@@ -268,15 +304,13 @@ class AlertsMixin:
         if s.notify_cheap_soon and nxt is not None:
             await edge(f"cheap_{now:%Y%m%d}_{nxt[1]:%H%M}", 0 < nxt[0] <= 30 and soc < s.cheap_soon_below_pct, False,
                        f"Cheap rate starts at {nxt[1]:%H:%M} and the battery is at {soc:g}%.")
-        if s.daily_summary_time is not None:
-            due = now.time() >= s.daily_summary_time and (now.hour * 60 + now.minute) - (s.daily_summary_time.hour * 60 + s.daily_summary_time.minute) < 30
-            await edge(f"summary_{now:%Y%m%d}", due, False, self._daily_summary(now, fig))
 
     def _daily_summary(self, now: datetime, fig: dict[str, Any]) -> str:
         """One message a day: where the battery is and how yesterday went."""
         y = (now - timedelta(days=1)).strftime("%Y-%m-%d")
         led, cur = self.ledger.days.get(y), self.settings.currency
-        parts = [f"Home battery {fig['soc']:g}% ({fig['stored_kwh']:g} kWh stored)."]
+        parts = [f"Home battery {fig['soc']:g}% ({fig['stored_kwh']:g} kWh stored)." if fig.get("soc") is not None
+                 else "Home battery: no reading just now."]
         if led:
             parts.append(f"Yesterday: charged {led['charged']:.1f} kWh, discharged {led['discharged']:.1f} kWh, "
                          f"saved about {cur}{led['value'] - led['cost']:.2f}.")
@@ -354,7 +388,14 @@ class AlertsMixin:
                                 and st.decision is not None and st.decision is not Decision.SKIP_PROTECTED)   # nothing was sent otherwise
                 if watching and act is not None:        # (watching needs a reading)
                     tgt = st.desired.target_soc if st.desired else None
-                    stuck = self.charge_watch.stuck(did, self._grid_charging(st), act.soc, act.power_w, tgt, now_s)
+                    from .core.engine import own_charge_limit
+
+                    own = own_charge_limit(act)
+                    if own is not None:                 # it stops at its own charge limit (Solarbank): no higher is asked of it
+                        tgt = own if tgt is None else min(tgt, own)
+                    # a battery that says it can take no charge now (full at its own ceiling, or cold) is not ignoring HomePower
+                    wanted = self._grid_charging(st) and act.avail_charge_w != 0
+                    stuck = self.charge_watch.stuck(did, wanted, act.soc, act.power_w, tgt, now_s)
                 else:
                     self.charge_watch.forget(did)
                     stuck = False                       # offline, being tested or not controlled: the alert (if raised) clears
@@ -376,9 +417,9 @@ class AlertsMixin:
                     self._event_state[fw_key] = fw
                 oc = getattr(self, "own_counters", None)
                 gap = oc.gap(did, dt_util.now().strftime("%Y-%m-%d")) if oc is not None else None
-                checks[f"countgap:{did}"] = (gap is not None, f"{name}: {gap}", 0)
+                checks[f"countgap:{did}"] = (gap is not None, f"{name}: {gap}" if gap else f"{name}'s own energy counters add up again.", 0)
                 weak = self.health.degraded(did)
-                checks[f"health:{did}"] = (weak is not None, f"{name}: {weak}", 0)
+                checks[f"health:{did}"] = (weak is not None, f"{name}: {weak}" if weak else f"{name}'s round-trip efficiency is back to usual.", 0)
                 if act and act.online:
                     self.grid_events.observe(did, name, act.off_grid, dt_util.now(), act.soc)
                     self.trend.update(dt_util.now().strftime("%Y-%m-%d"), did, act.temp_c, act.pack_v)
@@ -387,7 +428,7 @@ class AlertsMixin:
                 low = self.capacity.warning(did, a.config.caps.capacity_wh, act.soh if act else None)
                 checks[f"capacity:{did}"] = (low is not None, f"{name}: {low}" if low else f"{name} holds what it should again.", 0)
                 drift = self.trend.warning(did)
-                checks[f"trend:{did}"] = (drift is not None, f"{name}: {drift}", 0)
+                checks[f"trend:{did}"] = (drift is not None, f"{name}: {drift}" if drift else f"{name}'s temperature and pack voltages are back to usual.", 0)
                 if a.config.extra.get("house_meter") or did in self.pv_health.used:   # X1 / EcoFlow: a solar string dead or clearly weaker than usual
                     pv = self.pv_health.warnings(did, dt_util.now().strftime("%Y-%m-%d"), now_s)
                     for n in range(1, 9):
@@ -399,6 +440,10 @@ class AlertsMixin:
                         await self._notify(key, msg, ev == "raised")
             except Exception:  # noqa: BLE001 - one battery whose alerts cannot be worked out must not silence the others
                 self._log_failure(f"alerts {a.config.device_id}", "could not check the alerts of battery %s", a.config.device_id)
+        try:
+            await self._check_unusable(now_s)
+        except Exception:  # noqa: BLE001
+            self._log_failure("alerts unusable", "could not check the batteries whose settings cannot be used")
         await self._check_meter_alerts(now_s)
         try:
             await self._check_grid_sources(now_s)
@@ -408,6 +453,24 @@ class AlertsMixin:
             await self._check_meters_reversed(now_s)
         except Exception:  # noqa: BLE001
             self._log_failure("alerts meter direction", "could not check which way the meters read")
+
+    async def _check_unusable(self, now_s: float) -> None:
+        """A stored battery whose saved settings no longer pass (damaged, or a check added since) is neither read nor
+        controlled: say so, rather than leave it on the Batteries tab looking merely unread."""
+        bad = dict(getattr(self.manager, "unusable", {}) or {})
+        for key in sorted({f"unusable:{d}" for d in bad} | {k for k in self.alerts.active() if k.startswith("unusable:")}):
+            did = key.split(":", 1)[1]
+            if did not in bad and did not in getattr(self.manager, "devices", {}):
+                for k in self.alerts.forget(key):          # deleted rather than put right: its alert just goes
+                    await self._notify(k, "", False)
+                continue
+            name, why = bad.get(did) or (next((a.config.name for a in self.adapters if a.config.device_id == did), did), "")
+            msg = (f"{name} cannot be used: {why}. HomePower is not reading or controlling it. Open it on the Batteries tab, "
+                   "correct that and save it again." if did in bad else f"{name}'s settings can be used again.")
+            ev = self.alerts.observe(key, did in bad, now_s, 0)
+            if ev:
+                self._log(did, ("ALERT: " if ev == "raised" else "resolved: ") + msg)
+                await self._notify(key, msg, ev == "raised")
 
     def _grid_is_counter(self) -> bool:
         """Is the grid reading in use worked out from a kWh counter (your sensor, or Glow's usage)? Then it is an average over

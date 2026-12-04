@@ -196,6 +196,12 @@ async def main():
     await coord._divert(2200.0, acts, -900.0); await coord._divert(2330.0, acts, -900.0); await asyncio.sleep(0.2)
     assert calls[-1] == ("off", "switch.immersion") and mgr.divert_on == ""
     mgr.paused = False
+    await coord._divert(2500.0, acts, -900.0); await coord._divert(2630.0, acts, -900.0)
+    assert coord.diverter.on and mgr.divert_on == "switch.immersion"
+    c3.diverter.on = False                                                        # (the restart's copy above: not switching here)
+    await coord.release_all(closing=True); await asyncio.sleep(0.2)               # unloaded or removed: nothing would switch it off
+    assert calls[-1] == ("off", "switch.immersion") and not coord.diverter.on and mgr.divert_on == "", calls
+    coord._closing = False                                                        # (the test goes on with this control loop)
     await coord._divert(3000.0, acts, -900.0); await coord._divert(3130.0, acts, -900.0)
     coord.apply_settings({"divert_entity": ""})                                   # cleared while on: the load is released
     await coord._divert(2140.0, acts, -900.0); await asyncio.sleep(0.2)
@@ -208,6 +214,7 @@ async def main():
     summ = [x for x in sent if x[1] == "homepower_alert_event_summary"]      # one id for every day's summary: each replaces the last (no date in the id)
     print("summary  :", summ, "|", coord._daily_summary(dt_util.now(), coord._combined(acts))[:60])
     assert len(summ) == 1
+    assert coord._daily_summary(dt_util.now(), {"soc": None, "stored_kwh": None}).startswith("Home battery: no reading just now."),         "no battery read just then: yesterday's figures still go out"
     await coord.async_close()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
     assert any(k.startswith("summary_") for k in mgr2.event_state) and mgr2.tests["a"]["ok"]

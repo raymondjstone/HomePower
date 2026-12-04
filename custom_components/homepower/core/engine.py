@@ -166,6 +166,12 @@ def _zero_import(w: World, dev: DevIn) -> Desired:
     return desired_for(sp, caps, act.soc)
 
 
+def own_charge_limit(act: Actual) -> int | None:
+    """The charge limit the battery itself is set to (Solarbank, in the Anker app), where it reports one."""
+    lim = act.limits[0] if act.limits else None
+    return int(lim) if isinstance(lim, (int, float)) and not isinstance(lim, bool) and 0 < lim <= 100 else None
+
+
 def _auto_target(w: World, g: Goal, devs: list[DevIn], deadline: datetime, res: Result) -> int:
     """The goal's target follows the household's usual use after the deadline (up to the next cheap period),
     never above the target the user set. Falls back to that target until the usage has been learned."""
@@ -239,7 +245,9 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
             # grid charging stops short of the battery's room-for-solar ceiling; solar-only charging may fill it, and so may the
             # charge before a grid event (the energy is to be sold during the event, so there is no point leaving room for solar)
             c = w.solar_ceiling.get(d.config.device_id)
-            return target if c is None or g.source == "solar" or g.id == EVENT_GOAL_ID else min(target, c)
+            t = target if c is None or g.source == "solar" or g.id == EVENT_GOAL_ID else min(target, c)
+            own = own_charge_limit(d.actual)        # never above the battery's own charge limit: it would not take the rest,
+            return t if own is None else min(t, own)    # and planning for it buys dearer half-hours for nothing
 
         for d in devs:
             if tgt(d) < target:

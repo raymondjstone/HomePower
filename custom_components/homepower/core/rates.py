@@ -86,7 +86,9 @@ class RateTable:
         self.peak, self.offpeak = peak, offpeak
         self.offpeak_start, self.offpeak_end = offpeak_start, offpeak_end
         # every cheap period of the day (tariffs such as Cosy have several); end <= start crosses midnight
-        self.windows: list[tuple[time, time]] = ([(offpeak_start, offpeak_end)] if offpeak_start and offpeak_end else []) + list(extra_windows or [])
+        # (a window that starts where it ends would read as cheap all day: none)
+        self.windows: list[tuple[time, time]] = [(a, b) for a, b in ([(offpeak_start, offpeak_end)] if offpeak_start and offpeak_end else [])
+                                                 + list(extra_windows or []) if a != b]
 
     def in_cheap_window(self, tt: time) -> bool:
         return any((a <= tt < b) if a < b else (tt >= a or tt < b) for a, b in self.windows)
@@ -155,6 +157,30 @@ class RateTable:
                 out.append(Slot(t, end, p))
             t = end
         return sorted(out, key=lambda x: x.start)         # UTC instants: subtracting two datetimes of one zone ignores a clock change
+
+
+def per_kwh_scale(unit: Any) -> float:
+    """What turns a price sensor's figures into prices per kWh: a price per MWh (Nord Pool and the like can be set up to
+    give EUR/MWh) is a thousandth of that a kWh; anything else is taken as it is."""
+    return 0.001 if str(unit or "").strip().lower().replace(" ", "").endswith("/mwh") else 1.0
+
+
+def unit_kind(unit: Any) -> str | None:
+    """"pence" or "main" when a price sensor's unit says which (p/kWh, c/kWh, ct/kWh; GBP/kWh, EUR/kWh, £/kWh, a price per
+    MWh, which is read per kWh in main units), else None."""
+    u = str(unit or "").strip().lower().replace(" ", "")
+    if "/" not in u or not u.endswith(("/kwh", "/mwh")):
+        return None
+    cur = u.rsplit("/", 1)[0]
+    if u.endswith("/mwh"):
+        return "main"
+    if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx"):
+        return "pence"
+    return "main" if cur else None
+
+
+def scaled(slots: list[Slot], k: float) -> list[Slot]:
+    return slots if k == 1.0 else [Slot(s.start, s.end, s.price * k) for s in slots]
 
 
 def to_main_units(price: float, unit: str = "auto") -> float:

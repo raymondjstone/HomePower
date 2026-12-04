@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from .adapters.base import DeviceAdapter
 from .const import DOMAIN, UPDATE_INTERVAL_S
 from .core.alerts import AlertTracker
+from .core.clock import later
 from .core.energy import EnergyMeter, Ledger
 from .core.engine import DevIn, Result, World, compute
 from .core.goals import Goal
@@ -191,7 +192,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @property
     def away(self) -> bool:
-        return self.manager.away or self._entity_on(self.settings.away_entity, ("on", "away", "not_home"))
+        ent = self.settings.away_entity
+        if ent.split(".", 1)[0] in ("person", "device_tracker"):      # at work, at school: a zone's name is not home either
+            st = self.hass.states.get(ent)
+            return self.manager.away or bool(st and st.state not in ("home", "unknown", "unavailable", ""))
+        return self.manager.away or self._entity_on(ent, ("on", "away", "not_home"))
 
     def _entity_on(self, entity_id: str, states: tuple[Any, ...] = ("on",)) -> bool:
         st = self.hass.states.get(entity_id) if entity_id else None
@@ -266,7 +271,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                         if device_ids and a.config.device_id in device_ids and desired.mode not in a.config.caps.supported_modes)
         if unable:       # it would be left to its own control instead: say so
             raise ValueError(f"{', '.join(unable)} cannot be told to {desired.mode.value}")
-        until =dt_util.now() + timedelta(minutes=minutes)
+        until = later(dt_util.now(), timedelta(minutes=minutes))           # real minutes, whatever the clocks do
         for a in self.adapters:
             if not device_ids or a.config.device_id in device_ids:
                 self.overrides[a.config.device_id] = (desired, until)
@@ -800,6 +805,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             before = await within(a.read())
             if not step("battery readable", before.online, "" if before.online else "could not read the battery"):
                 return {"ok": False, "steps": steps}
+            free = not before.protected          # its own protection, or the grid down and it running the house: never fought
+            if not step("battery free to be told", free, "" if free else ("the grid is down and it is running the house" if before.off_grid
+                        else "it reports its own protection (calibrating, or a fault)") + ": test again once that has ended"):
+                return {"ok": False, "steps": steps}
             soc = before.soc if before.soc is not None else 50
             if Mode.CHARGE in caps.supported_modes and soc < 95:
                 want = Desired(Mode.CHARGE, min(self._test_watts(a), caps.max_charge_w or 100))
@@ -921,10 +930,26 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             _LOGGER.warning("a command was still going out after %s s; handing the batteries back anyway",
                             HANDBACK_TIMEOUT_S if closing else APPLY_TIMEOUT_S + READ_TIMEOUT_S)
         try:
+            if closing:
+                await self._release_diverter()
             await self._release_all(force)
         finally:
             if got:
                 self._send_lock().release()
+
+    async def _release_diverter(self) -> None:
+        """Unloaded, disabled or removed: a load switched on for spare solar is switched off, or nothing would ever switch it
+        off again and it would run on the grid (an immersion heater all night). A restart or reload decides it afresh."""
+        ent = getattr(self, "_divert_entity", "") or getattr(self.manager, "divert_on", "")
+        if not (ent and getattr(self, "diverter", None) is not None and self.diverter.on):
+            return
+        try:
+            await asyncio.wait_for(self.hass.services.async_call("homeassistant", "turn_off", {"entity_id": ent}, blocking=True),
+                                   HANDBACK_TIMEOUT_S)
+            self.diverter.on, self.manager.divert_on = False, ""
+            self._log("divert", f"{ent} switched off (HomePower stopping)")
+        except Exception:  # noqa: BLE001 - stopping must still finish; remembered, so the next start switches it off
+            _LOGGER.warning("could not switch %s off while stopping", ent, exc_info=True)
 
     def _send_lock(self) -> asyncio.Lock:
         lock = getattr(self, "_send_lock_obj", None)

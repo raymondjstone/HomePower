@@ -407,7 +407,9 @@ class ForecastMixin:
         """Tomorrow's mean temperature (°C) and where it came from: the weather entity, then a sensor, then (only if switched on) Open-Meteo."""
         s, tz = self.settings, dt_util.now().tzinfo
         if s.weather_entity:
-            unit = getattr(self.hass.config.units, "temperature_unit", "°C")
+            # the forecast comes in the weather entity's own unit, which may be set apart from Home Assistant's
+            wst = self.hass.states.get(s.weather_entity)
+            unit = (wst.attributes.get("temperature_unit") if wst is not None else None) or getattr(self.hass.config.units, "temperature_unit", "°C")
             for kind in ("daily", "hourly"):
                 try:
                     reply = await self.hass.services.async_call("weather", "get_forecasts", {"entity_id": s.weather_entity, "type": kind},

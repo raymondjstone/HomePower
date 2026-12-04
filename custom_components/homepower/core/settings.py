@@ -139,6 +139,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
     for k in ("offpeak_start", "offpeak_end", "daily_summary_time"):
         if k in out:
             _t(out[k])
+    if out.get("offpeak_start") and out.get("offpeak_end") and _t(out["offpeak_start"]) == _t(out["offpeak_end"]):
+        raise SettingsError("the cheap rate must start and end at different times")    # (it would read as cheap all day)
     if "grid_order" in out:
         out["grid_order"] = grid_order_text(out["grid_order"])
     if "offpeak_extra" in out:

@@ -196,6 +196,8 @@ async def main():
     hass.states.async_set("sensor.lights_power", "-150", {"unit_of_measurement": "W"})
     await coord.async_refresh()
     # the offline alert names what the meter measures
+    from homeassistant.core import CoreState
+    hass.set_state(CoreState.running)                        # (Home Assistant has started: before then no meter is judged)
     coord.meter_readings["sub"] = MeterReading(online=False, error="no reply")
     await coord._check_meter_alerts(1e9)
     await coord._check_meter_alerts(2e9)

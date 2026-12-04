@@ -164,13 +164,17 @@ class CoordMetersMixin:
         """A smart meter that has had no reading for as long as a battery would be called offline (Settings, "offline after"):
         filed under Repairs, cleared when it answers again. Its grid reading has gone to the next source meanwhile."""
         after = max(OFFLINE_ALERT_AFTER_S, 60.0 * float(getattr(self.settings, "offline_after_min", 1) or 1))
+        # while Home Assistant is still starting, other integrations' sensors (a Shelly meter's) are still being added: no
+        # reading then is not a meter gone
+        state = getattr(getattr(self, "hass", None), "state", None)            # (CoreState: by its value, as tests run without HA)
+        starting = str(getattr(state, "value", state) or "").upper() in ("NOT_RUNNING", "STARTING")
         for m, _src in list(getattr(self, "meters", [])):
             try:
                 mid, name = m["meter_id"], m["name"]
                 r = getattr(self, "meter_readings", {}).get(mid)
                 part = bool(r is not None and r.online and r.missing)     # it reads, but not a part HomePower needs
                 # a kWh counter that has not moved yet (a solar counter at night after a restart) is waiting, not broken
-                down = r is not None and (not r.online or part) and not r.waiting
+                down = r is not None and (not r.online or part) and not r.waiting and not starting
                 parts = (("the grid reading", "grid"), ("the solar from another inverter", "solar"), ("the house's use", "house"),
                          ("its circuits' readings", "circuit"))
                 what = " and ".join(x for x, role in parts if any(c["role"] == role for c in m["channels"]))

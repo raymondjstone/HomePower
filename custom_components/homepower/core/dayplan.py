@@ -33,7 +33,7 @@ def plan_horizon_h(now: datetime, refills: list[datetime], grid_schedules: bool)
     schedule exists, else up to the first grid-charging goal's deadline (never less than 24 hours, never more than 48)."""
     if grid_schedules:
         return BASE_HORIZON_H
-    ahead = [(r - now).total_seconds() / 3600 for r in refills if r > now]
+    ahead = [(r.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds() / 3600 for r in refills if r > now]   # real hours
     first = min(ahead, default=MAX_HORIZON_H)
     return max(BASE_HORIZON_H, min(MAX_HORIZON_H, first))
 

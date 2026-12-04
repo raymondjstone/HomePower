@@ -264,6 +264,67 @@ async def main():
     coord.apply_settings({**coord.config_entry.options, "grid_import_entity": ""})
     print("grid     : a picked sensor with no reading hands over to the next source")
 
+    # a stored battery whose saved settings no longer pass (a check added since): not silently dropped, but said so
+    bad = {"device_id": "gen", "name": "Garage inverter", "kind": "modbus_map", "capacity_wh": 5000, "max_charge_w": 2000,
+           "max_discharge_w": 2000, "connection": {"host": "192.0.2.7", "map": {"soc": {"addr": 1}, "power": {"addr": 2},
+                                                   "setpoint": {"addr": 10}, "mode": {"addr": 11, "control_value": 70000, "auto_value": 0}}}}
+    told = []
+    real_notify = coord._notify
+
+    async def spy(key, msg, raised):
+        told.append((key, msg, raised))
+        await real_notify(key, msg, raised)
+    coord._notify = spy
+    mgr.devices["gen"] = bad
+    coord.set_config(*mgr.build())
+    assert "gen" in mgr.unusable and "gen" not in {a.config.device_id for a in coord.adapters}, mgr.unusable
+    await coord._check_alerts(1e9, coord.adapters)
+    up = [t for t in told if t[0] == "unusable:gen" and t[2]]
+    assert up and "Garage inverter cannot be used" in up[0][1] and "70000" in up[0][1], told
+    assert coord.alert_label("unusable:gen") == "Garage inverter - battery settings cannot be used"
+    mgr.devices["gen"] = {**bad, "connection": {**bad["connection"], "map": {**bad["connection"]["map"], "mode": {"addr": 11, "control_value": 3, "auto_value": 0}}}}
+    coord.set_config(*mgr.build())
+    await coord._check_alerts(1e9 + 10, coord.adapters)
+    assert ("unusable:gen", "Garage inverter's settings can be used again.", False) in told and not mgr.unusable, told
+    mgr.devices["gen"] = bad
+    coord.set_config(*mgr.build())
+    await coord._check_alerts(1e9 + 20, coord.adapters)
+    del mgr.devices["gen"]                                         # deleted rather than put right: the alert just goes
+    coord.set_config(*mgr.build())
+    told.clear()
+    await coord._check_alerts(1e9 + 30, coord.adapters)
+    assert told == [("unusable:gen", "", False)] and "unusable:gen" not in coord.alerts.active(), told
+    coord._notify = real_notify
+    real_check, coord._check_unusable = coord._check_unusable, aboom           # a failure there must not stop the other alerts
+    await coord._check_alerts(1e9 + 40, coord.adapters)
+    coord._check_unusable = real_check
+    print("unusable : a battery whose saved settings no longer pass is reported, not silently dropped")
+
+    # away: a person or tracker anywhere but home (a zone's name too); a switch or sensor when on / away
+    opts = dict(coord.config_entry.options)
+    for ent, state, away in (("person.me", "home", False), ("person.me", "not_home", True), ("person.me", "Work", True),
+                             ("person.me", "unavailable", False), ("device_tracker.phone", "School", True),
+                             ("binary_sensor.away", "on", True), ("binary_sensor.away", "off", False), ("input_boolean.away", "away", True)):
+        hass.states.async_set(ent, state)
+        coord.apply_settings({**opts, "away_entity": ent})
+        assert coord.away is away, (ent, state)
+    coord.apply_settings(opts)
+    print("away     : a person or tracker anywhere but home is away; a switch when on")
+
+    # the efficiency, drift and readings-missed alerts say in words that they have cleared (not "<battery>: None")
+    said = []
+    async def say(key, msg, raised):
+        said.append((key, raised, msg))
+    coord._notify = say
+    for kind in ("countgap", "health", "trend"):
+        coord.alerts.observe(f"{kind}:{did}", True, time.monotonic() - 10, 0)
+    await coord._check_alerts(time.monotonic(), list(coord.adapters))
+    cleared = {k.split(":")[0]: m for k, r, m in said if not r}
+    assert set(cleared) >= {"countgap", "health", "trend"} and not any("None" in m for m in cleared.values()), said
+    assert "back to usual" in cleared["trend"] and "efficiency" in cleared["health"] and "add up again" in cleared["countgap"], cleared
+    coord._notify = note
+    print("cleared  : the efficiency, drift and readings-missed alerts say so in words")
+
     # removing a battery whose "readings missed" alert is up takes the alert down with it
     coord.alerts.observe(f"countgap:{did}", True, time.monotonic() - 10, 0)
     notes.clear()

@@ -43,6 +43,7 @@ PV_TOTAL_MAX_W = 200_000
 STATUS = {1: "on_grid", 2: "off_grid", 3: "standby", 4: "fault"}       # the system status (10000)
 TOTALS = {"charge": 10022, "discharge": 10024, "load": 10026, "grid_in": 10030, "grid_out": 10034}
 # the models whose lifetime totals Anker publishes (its Modbus protocol document); on others they are not known to be kept
+TOTAL_STEP_KWH = 5.0        # more than a battery's lifetime counter can grow between two reads seconds apart
 TOTALS_MODELS = frozenset({"anker_solarbank_max_ac", "anker_solarbank_max", "anker_xe_ac", "anker_xe"})
 EPS_MODELS = frozenset({"anker_e5000_pro"})     # the off-grid (backup) port power (10233), as the Anker SOLIX Extras integration finds
 PV_TOTAL_FRESH_S = 60       # X1 total PV power is read every 15 s: older than this it is no longer "now"
@@ -75,6 +76,7 @@ class AnkerModbusDriver:
         self._eps: float | None = None     # Solarbank: its off-grid port's power (10233), read each cycle while it answers
         self._eps_ok = True                # False once the battery refuses that register (a model without it)
         self._tot_last: dict[str, float] = {}      # the last good lifetime totals (they never go down)
+        self._tot_pend: dict[str, float] = {}      # a first value or a jump, waiting for the next read to agree with it
         self._packs_at = 0.0
         self._pv: tuple[Any, ...] = ()                   # X1: ((V, A) x 8) from 10167-10182
         self._pv_total: float | None = None    # X1: total PV power, 10183
@@ -158,14 +160,25 @@ class AnkerModbusDriver:
         10034 grid export; 0.1 kWh), on the models Anker publishes them for. None until a good value has been read."""
         if self.config.kind not in TOTALS_MODELS:
             return None
-        order = self._order or "big"
-        last = self._tot_last
+        last, pend = self._tot_last, self._tot_pend
+        if self._order is None:
+            return dict(last) if last else None       # the word order is not known yet: a guess could read a pair backwards
         for k, a in TOTALS.items():
-            v = to_u32(inp[a - REG_BASE], inp[a - REG_BASE + 1], order) / 10
+            v = to_u32(inp[a - REG_BASE], inp[a - REG_BASE + 1], self._order) / 10
             # a lifetime total only grows: a 0 or a drop is a bad read, and would read as a meter reset (its whole life counted
             # again in Home Assistant's statistics), so the last good value stays
-            if 0 < v < 1_000_000 and v >= last.get(k, 0.0) - 0.05:     # (a million kWh: no home battery's life)
+            if not (0 < v < 1_000_000) or v < last.get(k, 0.0) - 0.05:     # (a million kWh: no home battery's life)
+                continue
+            # a first value, or a jump no battery makes between two reads, is taken only once the next read agrees: one bad read
+            # taken would stand above every true value after it, and the total would stop for good
+            if k in last and v - last[k] <= TOTAL_STEP_KWH:
                 last[k] = v
+                pend.pop(k, None)
+            elif k in pend and 0 <= v - pend[k] <= TOTAL_STEP_KWH:
+                last[k] = v
+                pend.pop(k, None)
+            else:
+                pend[k] = v
         return dict(last) if last else None
 
     def _decode(self, inp: list[int], hold: list[int]) -> Actual:
@@ -280,11 +293,13 @@ class AnkerModbusDriver:
         if not gain:
             self._own_kwh = None
             return True
+        order = self._order
+        if order is None:
+            return True                     # the word order is not known yet: a guess could read the pair backwards
         try:
             r = await self.client.read_input(10262, 4)
         except ModbusError as err:
             return err.code is not None     # refused (an answer): kept as it was; no answer at all: False
-        order = self._order or "big"
         chg, dsg = to_u32(r[0], r[1], order) / gain, to_u32(r[2], r[3], order) / gain
         # both at zero: a firmware that does not keep them (a battery in use has charged something): not reported
         self._own_kwh = (chg, dsg) if chg > 0 or dsg > 0 else None

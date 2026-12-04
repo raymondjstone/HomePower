@@ -39,6 +39,7 @@ class BackupMixin:
         meters: dict[str, dict[str, Any]]
         sockets: dict[str, dict[str, Any]]
         used_sensors: Any
+        check_not_a_socket: Any
         _circuit_ids: Any
         _drop_circuits: Any
         _apply: Any
@@ -129,6 +130,8 @@ class BackupMixin:
                 self._check_new_device(raw)
                 d = device_to_dict(device_from_dict(raw))
                 old = self.devices.get(d["device_id"])
+                had = set((old or {}).get("entities", {}).values())         # a socket's sensor would be counted twice: as when saved
+                self.check_not_a_socket([e for e in (d.get("entities") or {}).values() if e not in had], "a battery's sensor")
                 if old and old.get("control_enabled", True) and not d["control_enabled"]:
                     await self._hand_back(d["device_id"])        # control is being revoked by the restore: do not leave it forced
                 self.devices[d["device_id"]] = d
@@ -141,6 +144,8 @@ class BackupMixin:
                 m = meter_from_dict(raw)
                 if check := getattr(self, "_check_x1_meter", None):
                     check(m)                               # an X1's meter: only an X1 that is here, one meter per X1
+                had = {c.get("entity") for c in (self.meters.get(m["meter_id"]) or {}).get("channels", [])}
+                self.check_not_a_socket([c.get("entity") for c in m.get("channels", []) if c.get("entity") not in had], "a smart meter's reading")
                 self.meters[m["meter_id"]] = m
                 added["meters"] += 1
             except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:

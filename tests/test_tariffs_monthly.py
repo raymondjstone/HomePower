@@ -31,3 +31,23 @@ def test_the_tariff_that_saved_most_is_named_and_a_part_first_month_is_left_out(
              **days("2026-08", 31, 1.0), **days("2026-09", 30, 1.0), **days("2026-10", 31, 1.0), **days("2026-11", 2, 1.0)}
     flag = monthly(usage, ts)["cheaper_than_current"]
     assert flag["tariff"] == "B" and flag["months"] == 3
+
+
+def test_a_tariff_with_an_absurd_price_or_name_is_refused():
+    import pytest
+    from core.tariffs import parse_tariffs
+
+    for bad in ("Go; peak=1e308", "Go; peak=0.3; export=-2000", "Go; peak=0.3; cheap=5000; window=00:30-05:30", "Go; peak=0.3; standing=-1",
+                "Go; peak=0.3; standing=1001", "x" * 61 + "; peak=0.3"):
+        with pytest.raises(ValueError):
+            parse_tariffs(bad)
+    ok = parse_tariffs("Agile; peak=0.3; cheap=-0.05; window=13:00-16:00; export=-0.02; standing=0.6\n" + "y" * 60 + "; peak=1000")
+    assert ok[0]["cheap"] == -0.05 and ok[1]["peak"] == 1000, "negative prices and the largest are kept"
+
+
+def test_a_compared_tariff_whose_cheap_window_starts_where_it_ends_is_refused():
+    import pytest
+    from core.tariffs import parse_tariffs
+
+    with pytest.raises(ValueError, match="different times"):
+        parse_tariffs("Go; peak=0.27; cheap=0.08; window=13:00-13:00")

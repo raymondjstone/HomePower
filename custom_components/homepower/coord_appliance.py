@@ -13,7 +13,7 @@ from datetime import datetime, time, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import appliance as ap
-from .core.clock import local_at
+from .core.clock import later, local_at
 from .core.rates import to_main_units
 from .coord_base import _LOGGER
 
@@ -50,7 +50,7 @@ class ApplianceMixin:
             raise ValueError("'finished by' is not a time (HH:MM)") from err
         now = dt_util.now()
         deadline = local_at(now.date(), at, now.tzinfo)
-        if deadline <= now + timedelta(minutes=minutes):
+        if deadline <= later(now, timedelta(minutes=minutes)):              # (real minutes, as cheapest_start counts them)
             deadline = local_at(now.date() + timedelta(days=1), at, now.tzinfo)
         rates = self._rates()
         slots = rates.slots_between(now, deadline) if rates is not None else []

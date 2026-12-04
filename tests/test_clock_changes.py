@@ -28,3 +28,28 @@ def test_a_cheap_window_ending_in_the_skipped_hour_ends_at_the_jump():
 def test_a_goal_due_in_the_skipped_hour_is_due_at_the_jump():
     g = Goal("g", frozenset(), 90, time(1, 30))
     assert next_deadline(g, datetime(2026, 3, 28, 22, 0, tzinfo=LON)).astimezone(UTC) == datetime(2026, 3, 29, 1, 0, tzinfo=UTC)
+
+
+
+def test_later_is_real_time_in_the_same_zone():
+    from datetime import datetime, timedelta
+    from zoneinfo import ZoneInfo
+    from core.clock import later
+
+    L = ZoneInfo("Europe/London")
+    t = datetime(2027, 3, 28, 0, 30, tzinfo=L)                         # 30 minutes before the clocks go forward
+    assert later(t, timedelta(hours=1)) == datetime(2027, 3, 28, 2, 30, tzinfo=L) and later(t, timedelta(hours=1)).tzinfo is L
+    assert t + timedelta(hours=1) != later(t, timedelta(hours=1)), "the wall clock would say 01:30, a time that does not happen"
+    assert later(datetime(2027, 3, 28, 0, 30), timedelta(hours=1)) == datetime(2027, 3, 28, 1, 30), "no zone: plain addition"
+
+
+def test_a_daily_time_the_clocks_skip_is_due_at_the_jump():
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+    from core.clock import since
+
+    L = ZoneInfo("Europe/London")
+    assert since(datetime(2027, 3, 28, 2, 5, tzinfo=L), time(1, 30)) == 300, "01:30 never happens: due from 02:00"
+    assert since(datetime(2027, 3, 28, 2, 5, tzinfo=L), time(0, 45)) == 1200, "00:45 GMT to 02:05 BST is 20 real minutes"
+    assert since(datetime(2027, 3, 29, 8, 0, tzinfo=L), time(9, 0)) == -3600
+    assert since(datetime(2027, 3, 29, 8, 0), time(7, 0)) == 3600, "no zone: the wall clock"

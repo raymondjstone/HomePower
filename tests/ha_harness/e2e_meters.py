@@ -272,6 +272,12 @@ async def main():
     coord._notify = note
     import time as _t
     base = _t.monotonic()
+    from homeassistant.core import CoreState
+    hass.set_state(CoreState.starting)               # Home Assistant still starting: its other integrations' sensors may not be here yet
+    await coord._check_meter_alerts(base - 3600)
+    await coord._check_meter_alerts(base - 1)
+    assert not notes and "meteroffline:house" not in coord.alerts.keys(), "no alert while Home Assistant starts"
+    hass.set_state(CoreState.running)
     await coord._check_meter_alerts(base)
     await coord._check_meter_alerts(base + 5 * 60.0 + 1)
     assert notes and notes[-1][0] == "meteroffline:house" and notes[-1][1] and "House meter" in notes[-1][2] and "next source" in notes[-1][2], notes
