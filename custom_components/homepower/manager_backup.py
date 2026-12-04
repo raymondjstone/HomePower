@@ -185,16 +185,27 @@ class BackupMixin:
         if isinstance(data.get("settings"), dict) and entry is not None:
             from .core.settings import SettingsError, clean
 
+            new: dict[str, Any] = {}
+            for key, value in data["settings"].items():
+                # one by one: a setting this version refuses (a check added since the backup was made) is skipped on its own,
+                # not every other setting with it
+                try:
+                    new.update(clean({key: value}))
+                except SettingsError as err:
+                    skipped.append(f"settings: {err}")
             try:
-                new = clean(data["settings"])
-                socks = {s["entity"]: s["name"] for s in self.sockets.values()}
-                for k in ("grid_import_entity", "grid_export_entity"):
-                    if new.get(k) and new.get(k) != entry.options.get(k) and new[k] in socks:   # it would be counted twice
-                        ent = new.pop(k)
-                        skipped.append(f"settings: the grid reading {ent} is already used by socket {socks[ent]}")
-                self.hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
-                added["settings"] = len(data["settings"])
+                clean(new)             # (the one check between settings: the cheap window's start and end, read together)
             except SettingsError as err:
                 skipped.append(f"settings: {err}")
+                new.pop("offpeak_start", None)
+                new.pop("offpeak_end", None)
+            socks = {s["entity"]: s["name"] for s in self.sockets.values()}
+            for k in ("grid_import_entity", "grid_export_entity"):
+                if new.get(k) and new.get(k) != entry.options.get(k) and new[k] in socks:   # it would be counted twice
+                    ent = new.pop(k)
+                    skipped.append(f"settings: the grid reading {ent} is already used by socket {socks[ent]}")
+            if new:
+                self.hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
+                added["settings"] = len(new)
         await self._apply()
         return {"added": added, "skipped": skipped}

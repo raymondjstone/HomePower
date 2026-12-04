@@ -6,10 +6,12 @@ HA-free and unit tested; this class only performs the I/O.
 """
 from __future__ import annotations
 
+from typing import Any
+
 from homeassistant.core import HomeAssistant
 
 from ..core import strategies
-from ..core.models import Actual, Desired, DeviceConfig
+from ..core.models import Actual, Desired, DeviceConfig, Mode
 from .base import DeviceAdapter
 
 
@@ -41,17 +43,30 @@ class HaEntityAdapter(DeviceAdapter):
             if service == "set_value" and data.get("entity_id") == self.ent.get("set_power") and self._kw("set_power"):
                 data = {**data, "value": round(data["value"] / 1000, 3)}          # the setpoint entity takes kW
             if service == "set_value":
-                data = {**data, "value": self._in_range(data["entity_id"], data["value"])}
+                power = data.get("entity_id") == self.ent.get("set_power")
+                value = self._in_range(data["entity_id"], data["value"], may_raise=not power or desired.mode in (Mode.CHARGE, Mode.DISCHARGE))
+                if value is None:
+                    continue                                                    # below its min, and the mode says it: not sent
+                data = {**data, "value": value}
             await self.hass.services.async_call(domain, service, data, blocking=True)
 
-    def _in_range(self, entity_id: str, value: float) -> float:
-        """No more than the number entity's own max: Home Assistant refuses a value above it, so a battery limit set a little
-        above what its integration allows would fail every command instead of running at the most it takes. (Never raised to
-        its min: a Hold's 0 W must not become a charge.)"""
+    def _limit(self, st: Any, key: str) -> float | None:
+        raw = st.attributes.get(key) if st is not None else None
+        return None if isinstance(raw, bool) else strategies.num(raw)          # (True is not a limit of 1)
+
+    def _in_range(self, entity_id: str, value: float, may_raise: bool) -> float | None:
+        """Within the number entity's own min and max: Home Assistant refuses a value outside them, and the refusal would fail
+        the whole command, the mode change after it too, every time. Above its max: the most it takes. Below its min: the least
+        it takes (a charge of 40 W where 100 W is the least is sent as 100 W; a reserve below the lowest it allows, as that),
+        except a power under Hold or Auto (may_raise False): the mode says it, so nothing is sent (None) rather than 0 W
+        becoming a charge."""
         st = self.hass.states.get(entity_id)
-        raw = st.attributes.get("max") if st is not None else None
-        hi = None if isinstance(raw, bool) else strategies.num(raw)      # (True is not a max of 1)
-        return hi if hi is not None and value > hi else value
+        hi, lo = self._limit(st, "max"), self._limit(st, "min")
+        if hi is not None and value > hi:
+            return hi
+        if lo is not None and value < lo and (hi is None or lo <= hi):
+            return lo if may_raise else None
+        return value
 
 
 POWER_KEYS = ("power", "set_power")

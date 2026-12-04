@@ -58,6 +58,19 @@ async def main():
     mgr._apply = orig
     assert mgr.devices == snapshot and "new" not in mgr.devices
     print("3 rollback  : an unexpected failure leaves everything as it was")
+
+    # a setting this version refuses (a check added since the backup was made) is skipped on its own, not every setting with it
+    from types import SimpleNamespace
+    entry = SimpleNamespace(options={"divert_entity": "", "currency": "£"}, entry_id="e")
+    hass.config_entries = SimpleNamespace(async_update_entry=lambda e, options=None, **k: setattr(e, "options", options))
+    res = await mgr.import_all({"homepower_export": 1, "settings": {"divert_entity": "scene.boost", "import_limit_w": 4000, "currency": "€",
+                                                                     "offpeak_start": "01:00", "offpeak_end": "01:00"}}, entry)
+    assert entry.options == {"divert_entity": "", "currency": "€", "import_limit_w": 4000}, entry.options
+    assert any("must be a switch" in s for s in res["skipped"]) and any("different times" in s for s in res["skipped"]), res
+    assert res["added"]["settings"] == 2, res
+    res = await mgr.import_all({"homepower_export": 1, "settings": {"divert_entity": "scene.boost"}}, entry)
+    assert "settings" not in res["added"] and entry.options["divert_entity"] == "", res     # nothing left: nothing written
+    print("4 settings  : a refused setting is skipped on its own, the rest restored")
     print("E2E_RESTORE_JUNK OK")
 
 

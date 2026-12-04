@@ -126,6 +126,9 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 out[k] = str(v or "").strip()
                 if k == "currency":
                     out[k] = "".join(c for c in out[k] if c not in "<>&\"'`")[:8].strip()     # a short symbol: it is shown in the panel
+                if k == "divert_entity" and out[k] and out[k].split(".", 1)[0] not in ("switch", "input_boolean"):
+                    # switched on and off: a scene or a button cannot be switched off, so the load would never stop
+                    raise SettingsError("the load for spare solar must be a switch (switch.* or input_boolean.*)")
                 if k == "compare_tariffs":
                     from .tariffs import parse_tariffs
                     try:
@@ -134,6 +137,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                         raise SettingsError(str(err)) from err
             elif k == "load_rules":
                 out[k] = clean_rules(v)
+        except SettingsError:
+            raise                                  # already says what is wrong (a tariff line, a rule): not "is not valid"
         except (TypeError, ValueError, OverflowError, AttributeError) as err:
             raise SettingsError(f"{k} is not valid") from err
     for k in ("offpeak_start", "offpeak_end", "daily_summary_time"):

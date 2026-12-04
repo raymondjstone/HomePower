@@ -218,6 +218,10 @@ class InputsMixin:
         imp, exp = out
         if imp is None:
             return None if exp is None or imp_ent else -exp
+        if exp is None and s.grid_export_entity:
+            # the export half has no reading (unavailable, or a counter not read twice yet): import alone is not the grid (while
+            # exporting, the import sensor reads 0, which would look like a balanced house): no reading, the next source is used
+            return None
         return imp - (exp or 0.0)
 
     def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float) -> float | None:

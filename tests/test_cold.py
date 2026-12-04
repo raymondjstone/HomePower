@@ -31,3 +31,11 @@ def test_left_alone():
     cloud = Capabilities(capacity_wh=1, max_charge_w=1, max_discharge_w=1, power_control=False)
     assert cold_limit(CH, Actual(online=True, temp_c=3), cloud) == (CH, "")                # picks its own rate
     assert cold_limit(Desired(Mode.CHARGE), Actual(online=True, temp_c=3), CAPS)[1] == ""
+
+
+def test_zero_degrees_from_a_battery_s_packs_is_a_real_reading():
+    from core.models import Pack
+    packs = (Pack(1, temp_min_c=0.0, temp_max_c=3.0),)
+    want, note = cold_limit(CH, Actual(online=True, temp_c=0.0, packs=packs), CAPS)
+    assert want.power_w == CH.power_w // 2 and "cold (0 °C)" in note
+    assert cold_limit(CH, Actual(online=True, temp_c=0.0), CAPS)[0] == CH        # a register answering 0: no reading

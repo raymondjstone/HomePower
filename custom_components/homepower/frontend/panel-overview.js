@@ -175,7 +175,7 @@ export default (U) => {
     if (lv.off_grid) chips.push(`<span class="chip warn" title="${_t("overview.the_battery_reports_the_grid_is")}"><ha-icon icon="mdi:transmission-tower-off" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.grid_down")}</span>`);
     else if (lv.protected) chips.push(`<span class="chip warn"><ha-icon icon="mdi:shield-alert" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.protection_active")}</span>`);
     if (lv.limits) chips.push(`<span class="chip" title="${_t("overview.the_battery_s_own_limits_set", { p0: lv.limits[0], p1: lv.limits[1], p2: lv.limits[3] ? _t("overview.backup_reserve", { p0: lv.limits[2] }) : "" })}">${_t("overview.battery_limits", { p0: lv.limits[1], p1: lv.limits[0] })}</span>`);
-    if (lv.temp_c != null) chips.push(`<span class="chip" title="${_t("overview.inverter_internal_temperature")}">${lv.temp_c.toFixed(0)}°C</span>`);
+    if (lv.temp_c != null) chips.push(`<span class="chip" title="${_t("overview.battery_temperature")}">${lv.temp_c.toFixed(0)}°C</span>`);
     for (const al of lv.alarms || []) chips.push(`<span class="chip warn" title="${_t("overview.the_device_itself_reports_this")}">${esc(al)}</span>`);
     if (lv.reason) chips.push(`<span class="chip" title="${_t("overview.why_homepower_is_doing_this")}">${esc(lv.reason)}</span>`);
     if (lv.override) chips.push(`<span class="chip m" style="background:#7c3aed;color:${U.onFill("#7c3aed")}">${_t("overview.manual_until", { label: (MODES[lv.override.mode] || {}).label, p0: new Date(lv.override.until).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" })) })}</span>`);

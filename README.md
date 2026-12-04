@@ -70,7 +70,11 @@ Today at a glance, and each schedule.
 
 ### Batteries
 
-Add, edit and control each battery.
+Add, edit and control each battery. A battery made of several packs (an Anker X1's 5 kWh modules) shows them on its card:
+how many, their model, the capacity they add up to, the coldest and hottest pack, and each pack's charge (its health, state
+and temperatures on hovering it); its details sheet has a row per pack with its voltage, power, software and serial number.
+A Solarbank shows the capacity it reports with its expansion batteries. Where that is not the capacity HomePower is set to
+(an expansion battery added or removed since), the card says so.
 
 ![The Batteries tab: add, edit and control each battery](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/batteries.png)
 
@@ -211,7 +215,7 @@ HomePower polls: the batteries do not push their readings to Home Assistant (the
 | What | How often |
 |---|---|
 | Every battery's readings, the decision, and any command | Every **10 seconds**, all batteries in one cycle. A command is sent only when the battery is not already doing it, then read back to confirm. |
-| Anker X1 extras | PV string voltages and currents every 15 s; temperature every minute; pack voltages every 5 minutes; software version every 6 hours |
+| Anker X1 extras | PV string voltages and currents every 15 s; temperature every minute; battery packs (charge, health, voltage, power, temperatures) every 5 minutes; software version, and each pack's model, serial and software, every 6 hours |
 | EcoFlow (developer API) | Every **30 seconds** through EcoFlow's cloud (the cycles in between use the last reading). With the opt-in [live feed](#settings-reference) on, readings arrive over EcoFlow's MQTT feed within seconds instead; if it cannot connect, the 30-second polling carries on and the feed is tried again every 10 minutes. After a rate limit or a refused request EcoFlow is left alone for 5 minutes. |
 | EcoFlow (local Modbus) | Every 10 seconds, like Anker |
 | Grid reading, price, solar forecast, weather and other entities you chose | Read from Home Assistant's own state each cycle, so they are as fresh as the integration behind them. A grid reading older than 5 minutes is not steered by. |
@@ -386,7 +390,8 @@ importing or exporting. In **Settings > Grid meter** you choose which sources to
 a reading is used, and an unticked one is never used:
 
 - **Your own sensor:** an import sensor, optionally an export sensor to subtract. Each may be a power sensor (W/kW) or a
-  cumulative energy counter (Wh/kWh). Tick *positive when exporting* if it is the other way round.
+  cumulative energy counter (Wh/kWh). Tick *positive when exporting* if it is the other way round. With an export sensor set,
+  both must have a reading: while one is missing the next source is used.
 - **A smart meter** added on the Meters tab (see [Smart meters](#smart-meters)) with a channel on the grid connection.
 - **A battery that measures the whole house.** Each battery has a setting for this. An Anker X1 sits at the grid connection
   and does; plug-in batteries normally only measure themselves and are not used unless you say so.
@@ -638,7 +643,8 @@ backups and the debug file (without their names or sensors).
   draws over 1 kW), and charging alongside it stays within the house import limit.
 - **Cold batteries:** where a battery reports its temperature, a charge HomePower asks for is halved below 5 °C and turned
   into Hold below 0 °C; and wherever a battery says how much charging power it can take now (an Anker lowers it when cold),
-  it is never asked for more. The battery's reason says so. A reading of exactly 0 °C is taken as not reported (a battery
+  it is never asked for more. The battery's reason says so. An X1's temperature is its coldest pack's (its own
+  internal temperature is the inverter's, often 10 °C or more warmer in winter). A reading of exactly 0 °C is taken as not reported (a battery
   without the reading answers 0). Charging that keeps export under the export limit is left as it is (less of it would
   put export over the limit; the battery's own protection still limits a cold battery).
 - **Manufacturer protection:** if a battery reports its own protection is active, HomePower does not override it and
@@ -744,7 +750,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **Grid down (Anker X1):** when an X1 reports the grid is lost it is running the house itself, so HomePower sends it no commands until the grid is back, shows a *Grid down* chip and raises an alert. Backup mode is not switched on for you, because it would stop the battery discharging below the reserve during the outage.
 - **Tariff comparison (Insights):** HomePower records your grid import and export every half-hour (about 200 days; the half-hourly house load and solar are kept for the what-if below). List other tariffs in Settings > Compare tariffs, one per line (`Octopus Go; peak=0.28; cheap=0.07; window=00:30-05:30; export=0.15; standing=0.45`; rates per kWh, standing per day), and Insights prices the same recorded usage on each. It is what your house and battery actually did, so a tariff that suits a different battery schedule could do better than shown. A *Month by month* chart shows each tariff's cost per month, and if another tariff would have been cheaper than the first one you list (taken to be the one you are on) for the last three or more complete months, Insights says so and sends one heads-up a day.
 - **Surplus load in cheap hours:** the solar-surplus switch can also be switched on during cheap-rate hours (Settings > Solar surplus).
-- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
+- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. A limit above 30 kW, more than the X1's limit takes, is not mirrored (treated as none). The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
 - **Battery details (the cog on a battery card, or *Details* on the Batteries tab):** everything about one battery in one place, laid out like its page in Home Assistant. *Readings now*, a chart of its *Charge level* over the last hour to 3 days, and *HomePower's settings for it*; *Settings you can change*, with the same limits and rules as the vendor's own integration (see below); *On the battery itself*, which is what the battery reports (an Anker's named registers with units, an EcoFlow's values named the way the EcoFlow integration names them); *Why it did that*, one list of what HomePower told it to do and why (with the readings behind each decision: charge, grid, price, cheap rate, backup or away) and what happened (commands sent, results, alerts), newest first, and its firmware changes; and the matching *Home Assistant device* with its controls and sensors. Changes to the battery's own settings always ask first, are checked before anything is sent, and can only be made by an administrator.
   - *Anker Solarbank:* operating mode (only the modes that battery supports), charging limit (80-100 %), discharge limit (0-20 %) and backup reserve (0-100 %, only while the reserve is switched on in the Anker app; kept between the discharge and charging limits).
   - *Anker X1:* work mode, export and import limit mode and value (watts, or percent of rated power), and the comms watchdog (30-3600 s).
@@ -1246,6 +1252,20 @@ MIT, see [LICENSE](LICENSE).
 - `<version>` is `"version"` in `custom_components/homepower/manifest.json`. After each release the workflow moves `develop`
   on by one patch number by itself (pull before you carry on working); edit the number yourself for a bigger jump. A
   pre-release build fails with a clear message if the version is not newer than the latest release.
+
+## Contributing
+
+Pull requests are welcome: bug fixes, support for more batteries and meters, translations, clearer wording.
+
+- **Target `develop`, not `master`.** `master` only ever receives releases (see Releases above). A pull request made against
+  `master` is out of date the moment it is opened: please retarget it to `develop`.
+- **Check that it is not already fixed.** `develop` usually runs ahead of the latest release. Before you start, look at the
+  newest [pre-release](https://github.com/raymondjstone/HomePower/releases) (and the `develop` branch, and the closed issues):
+  if a beta already contains the change, a pull request for it is not needed. The exception is a solution that is better than
+  the one in the beta; then say in the pull request what the beta's version gets wrong or what yours does better, and it will
+  be judged on that.
+- **Keep the checks passing:** the tests under Development below, run on each push. A change comes with the tests that cover
+  it (combined coverage is kept at 100%), and text shown in the panel goes through `_t()` (see the translators' guide).
 
 ## Development
 

@@ -191,7 +191,6 @@ export default (U) => {
       [_t("details.set_point_on_the_battery"), A.set_power_w != null ? fmtW(A.set_power_w) : null],
       [_t("details.target_charge_it_holds"), A.target_soc != null ? A.target_soc + "%" : null], [_t("details.reserve_it_holds"), A.reserve_soc != null ? A.reserve_soc + "%" : null],
       [_t("details.temperature"), lv.temp_c != null ? lv.temp_c.toFixed(1) + " °C" : null],
-      [_t("details.battery_pack_readings"), (A.pack_v || []).length ? esc(A.pack_v.join(", ")) + _t("details.raw_one_per_pack") : null],
       [_t("details.software_version"), t(lv.firmware)], [_t("details.mode_it_reports"), t((MODES[lv.mode] || {}).label || lv.mode)],
       [_t("details.homepower_wants"), (() => {
         const plan = lv.desired_mode ? esc((MODES[lv.desired_mode] || {}).label || lv.desired_mode) + (lv.desired_power_w ? " " + fmtW(lv.desired_power_w) : "") : null;
@@ -265,6 +264,7 @@ export default (U) => {
       <h2>${esc(d.name)} ${this._linkChip(r)}</h2>
       <div style="display:flex;gap:16px;align-items:center;margin-bottom:8px">${this._ring(r.soc, 80)}<div class="sub" style="font-size:13px;color:var(--secondary-text-color)">${esc(prof.label)}${info.length ? `<br>${info.map(esc).join(" · ")}` : ""}</div></div>
       <h3>${_t("details.readings_now")}</h3>${live}
+      ${this._packsTable(lv) ? `<h3>${_t("batteries.battery_packs")}</h3>${this._packsTable(lv)}` : ""}
       <h3 style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">${_t("details.charge_level_last", { p0: this._durLabel(this._socMin()) })}<span class="durs" style="margin-left:auto">${this._socDurButtons()}</span></h3>${this._socChart([d], "soc-" + id)}
       ${this._pvHtml((det && det.pv) || lv.pv) ? `<h3>${_t("details.solar_strings")}</h3>${this._pvHtml((det && det.pv) || lv.pv)}` : ""}
       <h3>${_t("details.homepower_s_settings_for_it")}</h3>${settings}

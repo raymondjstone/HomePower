@@ -7,7 +7,8 @@ an instruction to charge is:
   - below COLD_SLOW_C: halved;
 and wherever the battery says how much charging power it can take now, never above that. A temperature of exactly 0.0 is
 taken as "not reported": a battery without the reading answers its register with 0, and halving its charging for ever on
-that would be worse than missing a reading of exactly zero."""
+that would be worse than missing a reading of exactly zero. Not so for a battery whose temperature comes from its packs (an X1):
+those are whole degrees from packs that answered, so 0 is a real reading."""
 from __future__ import annotations
 
 from .models import Actual, Capabilities, Desired, Mode
@@ -20,7 +21,8 @@ def cold_limit(want: Desired, act: Actual, caps: Capabilities) -> tuple[Desired,
     """The instruction made safe for the cold, and a note saying why it changed ("" when it did not)."""
     if want.mode is not Mode.CHARGE or not act.online:
         return want, ""
-    t = act.temp_c if act.temp_c != 0 else None
+    # (an X1's comes from its packs, in whole degrees: 0 there is a real reading, and a cold one)
+    t = act.temp_c if act.temp_c != 0 or act.packs else None
     if t is not None and t < COLD_STOP_C and Mode.HOLD in caps.supported_modes:
         return Desired(Mode.HOLD), f"too cold to charge ({t:.0f} °C): held until it is warmer"
     pw = want.power_w
