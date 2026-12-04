@@ -79,6 +79,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
         self.coordinator: HomePowerCoordinator | None = None
         self.ihd_conf: dict[str, Any] = {}                  # the IHD tab's logins (manager_ihd.py)
         self.glow: Any = None
+        self.homewizard: Any = None
         self.ihd_gen = 0                                    # bumped when the Glow sensors are removed
         self.paused = False
         self.backup = False       # manual "backup mode" (keep a reserve)
@@ -151,7 +152,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
             except ValidationError as err:
                 _LOGGER.warning("a stored socket (%s) is damaged and was left out: %s", sid, err)
         self.socket_log_data = dict(plain("socket_log"))
-        self.ihd_conf = {k: dict(v) for k, v in plain("ihd").items() if isinstance(v, dict)}      # the IHD tab's logins
+        self.ihd_conf = {k: dict(v) if isinstance(v, dict) else [dict(x) for x in v if isinstance(x, dict)]   # the IHD tab's logins
+                         for k, v in plain("ihd").items() if isinstance(v, (dict, list))}                    # (and its P1 meters)
         self.paused = bool(data.get("paused", False))
         self.backup = bool(data.get("backup", False))
         self.away = bool(data.get("away", False))

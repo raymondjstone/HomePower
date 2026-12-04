@@ -11,6 +11,11 @@ from .runtime import HomePowerData
 REDACT = {"secret_key", "access_key", "host", "sn", "serial", "notify_service", "username", "password"}
 
 
+def _ihd(view: dict[str, Any]) -> dict[str, Any]:
+    """The IHD tab without what identifies the home: a P1 meter's id is its serial (its MAC address)."""
+    return {**view, "homewizard": [{**m, "id": f"meter {n + 1}"} for n, m in enumerate(view.get("homewizard") or [])]}
+
+
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
     rd = getattr(entry, "runtime_data", None)
     coord = rd.coordinator if isinstance(rd, HomePowerData) else None
@@ -21,7 +26,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "devices": coord.diagnostics(),
         "meters": list(rd.manager.meters.values()) if isinstance(rd, HomePowerData) else [],
         "sockets": list(rd.manager.sockets.values()) if isinstance(rd, HomePowerData) else [],
-        "ihd": rd.manager.ihd_view() if isinstance(rd, HomePowerData) else {},
+        "ihd": _ihd(rd.manager.ihd_view()) if isinstance(rd, HomePowerData) else {},
         "view": {k: v for k, v in coord.view().items() if k != "events"},
         "events": [list(e) for e in list(coord._snap.events)[-50:]],
         "plan_notes": coord.last_result.notes,

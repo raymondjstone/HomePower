@@ -39,7 +39,12 @@ def test_every_entity_is_named_from_strings():
     glow = {f"glow_{k}" for k in re.findall(r'add\("(\w+)"', ihd)} | set(re.findall(r'"(glow_\w+)"', ihd))
     glow |= {f"glow_{k}" for k in re.findall(r'kind in \(([^)]*)\)', ihd)[0].replace('"', "").replace(" ", "").split(",")}
     assert "_attr_name" not in ihd
-    assert _sensor_keys(sensor) | glow == set(names["sensor"])
+    hwc = (C / "sensor_homewizard.py").read_text(encoding="utf-8")   # the HomeWizard P1 meter's: "hw_" + each figure's key
+    hw = {f"hw_{k}" for k in re.findall(r'"(\w+)": r\.', re.search(r"simple = \{([^}]*)\}", hwc).group(1))}
+    hw |= {f"hw_{b}_phase" for b in ("power", "voltage", "current") if f'"{b}"' in hwc and 'f"hw_{base}_phase"' in hwc}
+    hw |= {f"hw_{w}_tariff" for w in ("import", "export") if f'"{w}_"' in hwc and 'f"hw_{key[:6]}_tariff"' in hwc}
+    assert "_attr_name" not in hwc
+    assert _sensor_keys(sensor) | glow | hw == set(names["sensor"])
     assert set(re.findall(r'^    \("(\w+)", "', switch, re.M)) == set(names["switch"])
     assert all(v.get("name") for p in names.values() for v in p.values())
 

@@ -124,7 +124,8 @@ class InputsMixin:
         reading. Sources: "sensor" = the sensor the user picked; "meter" = a smart meter added in HomePower (the panel's
         Meters tab) with a channel on the grid connection; "battery" = a battery on the local network whose meter
         measures the whole house (many only measure themselves: see _measures_house); "glow" = Hildebrand Glow found
-        automatically (smart-meter data, which can run late); "cloud" = a cloud-reported figure (EcoFlow)."""
+        automatically (smart-meter data, which can run late); "ihd" = a meter reader added on the IHD tab (a HomeWizard P1 meter);
+        "cloud" = a cloud-reported figure (EcoFlow)."""
         s = self.settings
         cfgs = {x.config.device_id: x.config for x in self.adapters}
 
@@ -175,9 +176,18 @@ class InputsMixin:
                 self.grid_source_key = "glow"
             return v
 
+        def from_ihd() -> float | None:
+            # a meter reader added on the IHD tab (a HomeWizard P1 meter), while its reading is fresh
+            hws = getattr(self.manager, "homewizard", None)
+            got: tuple[float, float, str] | None = hws.power_w() if hws is not None else None
+            if got is None:
+                return None
+            self.grid_source, self.grid_age_s, self.grid_source_key = f"{got[2]} (IHD tab)", got[1], "ihd"
+            return got[0]
+
         sources: dict[str, Callable[[], float | None]] = {
             "sensor": lambda: from_sensor(s.grid_entity, s.grid_invert) if (s.grid_entity or s.grid_export_entity) else None,
-            "meter": from_meter, "battery": lambda: from_battery(True), "glow": glow, "cloud": lambda: from_battery(False),
+            "meter": from_meter, "battery": lambda: from_battery(True), "glow": glow, "ihd": from_ihd, "cloud": lambda: from_battery(False),
         }
         for name in s.grid_order:
             v = sources[name]()

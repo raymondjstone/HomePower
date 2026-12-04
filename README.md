@@ -402,6 +402,8 @@ a reading is used, and an unticked one is never used:
   example the Mosquitto add-on: its address, port 1883, and a Home Assistant user name and password). HomePower then
   reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. Without
   that feed, or when it goes quiet for a minute, the Hildebrand cloud sensor is used, which can run many minutes late.
+- **A meter reader added on the IHD tab**: a [HomeWizard P1 meter](#homewizard-p1-meter), read every 5 seconds on your
+  network, while its reading is fresh.
 - **EcoFlow's cloud figure**, as a last resort.
 
 Settings shows which source is in use. The setup check warns when the reading is more than two minutes old, and a reading
@@ -582,8 +584,9 @@ backups and the debug file (without their names or sensors).
 
 ## In-home displays (IHD)
 
-The **IHD** tab connects your smart meter's in-home display account. Today that is **Hildebrand Glow** (the Bright app's
-login, with or without a Glow display or Glow Stick). HomePower then shows, for each smart meter (electricity and gas):
+The **IHD** tab connects your smart meter's in-home display account or meter reader. Today that is **Hildebrand Glow**
+(the Bright app's login, with or without a Glow display or Glow Stick) and the **HomeWizard Wi-Fi P1 meter** (see
+[below](#homewizard-p1-meter)). With a Glow account HomePower shows, for each smart meter (electricity and gas):
 
 - usage today (from the DCC, half-hourly; until about 01:05 it shows yesterday's, as the DCC is still completing it),
   cost today, export today (where the account has an export meter), the unit rate, standing charge and tariff;
@@ -619,7 +622,29 @@ The login is kept in HomePower's own storage, like EcoFlow's keys: never in back
 Hildebrand refuses it later, the tab says so and HomePower stops asking until you enter it again. **Remove** forgets the
 login and removes the sensors and their devices (their history stays in Home Assistant).
 
-Other in-home displays and meter readers (geo, Chameleon, Octopus Home Mini, n3rgy, P1 readers) are planned; see the
+### HomeWizard P1 meter
+
+A HomeWizard **Wi-Fi P1 meter** plugs into a smart meter's P1 (DSMR) port and answers on your home network. Add it on the
+IHD tab with its IP address (as the HomeWizard app shows it; give it a fixed address in your router), in one of two ways:
+
+- **Save** reads it over its **Local API** (v1): switch that on first in the HomeWizard app (Settings > Meters > your
+  meter > Local API).
+- **Pair with the button** uses its newer API (v2, recent firmware): press the button on the P1 meter within a minute.
+  HomePower then gets its own token and reads it over HTTPS, checked against HomeWizard's own certificate. A token the
+  meter refuses later is said on the tab: remove the meter and pair it again.
+
+It is read every 5 seconds. Each meter is a device (**HomeWizard**) with **Power (now)** (negative while exporting),
+**Energy imported** and **Energy exported** (its registers: ready for the Energy dashboard), **Gas** (m³, where a gas
+meter is connected to the smart meter) and **Tariff now**; each phase's power, voltage and current, each tariff's
+registers and the Wi-Fi strength are made too but switched off. Power is left unavailable once it has not answered for 30
+seconds; the registers keep their last value. The settings (and the token) are kept in HomePower's own storage, never in
+backups or diagnostics (which leave out its serial and address too).
+
+HomePower can use its power as the grid reading: **A meter reader added on the IHD tab** in Settings > Where the grid
+reading comes from (after the Glow display; an order saved before it existed gets it after the Glow, or last but the
+cloud figure without one). Only the P1 meter is read so far (not HomeWizard's sockets or kWh meters).
+
+Other in-home displays and meter readers (geo, Chameleon, Octopus Home Mini, n3rgy, Tibber Pulse) are planned; see the
 issues on GitHub.
 
 ## Solar
@@ -887,7 +912,7 @@ notifications. Both optionally go to a `notify.*` service as well.
 | Schedules | Add, edit, enable and delete schedules |
 | Batteries | Add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house |
 | Meters | Smart meters on the grid connection or on solar from another inverter: add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
-| IHD | Your smart meter's in-home display account (Hildebrand Glow): each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
+| IHD | Your smart meter's in-home display account (Hildebrand Glow) and HomeWizard P1 meters: each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
 | Sockets | Sensors that measure power used inside the house (smart plugs, sub-meters): add, edit and remove them, each one's power now, energy, share of the house and cost today, and the last week. See [Sockets](#sockets) |
 | Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, EcoFlow over the cloud), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
 | Settings | Everything in the [settings reference](#settings-reference) |

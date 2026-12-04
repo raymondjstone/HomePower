@@ -259,10 +259,14 @@ def _register_is_energy(coord: HomePowerCoordinator, uid: str) -> bool:
 
 
 def ihd_sensors(coord: HomePowerCoordinator, made: set[str]) -> list[SensorEntity]:
-    """The Glow account's sensors not made yet (made: their unique ids, kept by the caller)."""
+    """The IHD tab's sensors not made yet (made: their unique ids, kept by the caller): the HomeWizard P1 meters', then the
+    Glow account's."""
+    from .sensor_homewizard import homewizard_sensors
+
+    hws = homewizard_sensors(coord, made)
     acc = _account(coord)
     if acc is None:
-        return []
+        return hws
     mq = acc.mqtt_mode
     want: list[tuple[str, Any]] = []
     for m in acc.meters:
@@ -292,7 +296,7 @@ def ihd_sensors(coord: HomePowerCoordinator, made: set[str]) -> list[SensorEntit
         add("last_reading", f"{rid}-last-time")
     for mp in acc.meter_points:
         want.append((f"meterpoint-{mp.point.mpxn}", lambda mp=mp: GlowMeterPointSensor(coord, mp.point.mpxn, mp.point.kind, mp.meter)))
-    out = []
+    out = hws
     for uid, make in want:
         if uid not in made:
             made.add(uid)

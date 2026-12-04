@@ -46,7 +46,7 @@ export default (U) => {
     {
       const [kind, id, ...rest] = a.split(":");                      // alerts are "kind:device_id[:detail]", or a bare kind
       if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
-        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? _t("plan.your_glow_display") : _t("plan.the_grid_reading_in_use");
+        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? _t("plan.your_glow_display") : k === "ihd" ? _t("plan.the_meter_reader_on_the_ihd") : _t("plan.the_grid_reading_in_use");
         const [k1, k2] = a.slice("griddisagree:".length).split("|");
         if (!k2 && (this.live.grid_mirror || []).includes(a)) {   // the other readings' power turned round: this one is reversed
           out.push(`<div class="banner warn">${_t("plan.reads_the_opposite_way_to_your", { p0: esc(label(k1)), p1: this._reverseFix(k1) })}</div>`);

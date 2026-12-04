@@ -641,6 +641,39 @@
       },
       "glow_meter_point": {
         "name": "Meter point"
+      },
+      "hw_power": {
+        "name": "Power (now)"
+      },
+      "hw_import": {
+        "name": "Energy imported"
+      },
+      "hw_export": {
+        "name": "Energy exported"
+      },
+      "hw_gas": {
+        "name": "Gas"
+      },
+      "hw_tariff": {
+        "name": "Tariff now"
+      },
+      "hw_wifi": {
+        "name": "Wi-Fi strength"
+      },
+      "hw_power_phase": {
+        "name": "Power phase {phase}"
+      },
+      "hw_voltage_phase": {
+        "name": "Voltage phase {phase}"
+      },
+      "hw_current_phase": {
+        "name": "Current phase {phase}"
+      },
+      "hw_import_tariff": {
+        "name": "Energy imported tariff {tariff}"
+      },
+      "hw_export_tariff": {
+        "name": "Energy exported tariff {tariff}"
       }
     },
     "switch": {

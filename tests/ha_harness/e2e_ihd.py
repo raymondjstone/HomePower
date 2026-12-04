@@ -85,7 +85,7 @@ async def main():
 
     # ---- nothing set up yet
     r = await call("homepower/ihd")
-    assert r == ("ok", {"glow": None, "glow_integration": None}), r
+    assert r == ("ok", {"glow": None, "glow_integration": None, "homewizard": []}), r
     assert (await call("homepower/ihd/glow/takeover"))[0] == "err"
     assert (await call("homepower/ihd/glow/action", action="catchup"))[2] == "no Glow account is set up"
     try:
@@ -533,7 +533,7 @@ async def main():
 
     # ---- removed: the sensors and devices go, a new login makes them again
     r = await call("homepower/ihd/glow/remove")
-    assert r == ("ok", {"glow": None, "glow_integration": None}), r
+    assert r == ("ok", {"glow": None, "glow_integration": None, "homewizard": []}), r
     assert not [e for e in reg.entities.values() if str(e.unique_id).startswith("glow_")] and mgr.glow is None
     assert not [d for d in dr.async_entries_for_config_entry(dr.async_get(hass), "e1") if any(str(i).startswith("glow_") for _, i in d.identifiers)]
     assert "glow" not in mgr.ihd_conf

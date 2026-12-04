@@ -82,7 +82,7 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
                 ws_save_socket, ws_delete_socket, ws_socket_candidates,
-                ws_ihd, ws_glow_save, ws_glow_remove, ws_glow_action, ws_glow_takeover):
+                ws_ihd, ws_glow_save, ws_glow_remove, ws_glow_action, ws_glow_takeover, ws_hw_save, ws_hw_pair, ws_hw_remove):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -214,6 +214,36 @@ async def ws_glow_action(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 @_guard
 async def ws_glow_takeover(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     return await _mgr(hass).glow_takeover()
+
+
+_HW_FIELDS = {vol.Required("host"): vol.All(str, vol.Length(max=255)), vol.Optional("name", default=""): vol.All(str, vol.Length(max=60)),
+              vol.Optional("meter_id", default=""): vol.All(str, vol.Length(max=32))}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/homewizard/save", **_HW_FIELDS})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_hw_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """A HomeWizard P1 meter read over its Local API (v1), or one already added renamed or moved."""
+    return await _mgr(hass).save_homewizard({"host": msg["host"], "name": msg["name"], "id": msg["meter_id"]})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/homewizard/pair", **_HW_FIELDS})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_hw_pair(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """A HomeWizard P1 meter paired over API v2: answers once its button is pressed (a minute at most)."""
+    return await _mgr(hass).pair_homewizard({k: msg[k] for k in ("host", "name")})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/homewizard/remove", vol.Required("meter_id"): vol.All(str, vol.Length(max=32))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_hw_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_homewizard(msg["meter_id"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/socket/candidates"})

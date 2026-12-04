@@ -21,7 +21,7 @@ export default (U) => {
     if (!g) {
       return head + take + `<div class="card empty"><ha-icon icon="mdi:home-analytics"></ha-icon><h3>${_t("ihd.no_in_home_display_yet")}</h3>
         <p>${_t("ihd.add_your_hildebrand_glow_account_the")}</p>
-        <button class="btn pri" data-act="add-ihd"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.add_glow_account")}</button></div>` + this._ihdMore();
+        <button class="btn pri" data-act="add-ihd"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.add_glow_account")}</button></div>` + this._hwView() + this._ihdMore();
     }
     const status = g.status === "ok" ? `<span class="chip" style="color:var(--hp-ok)">${_t("ihd.connected")}</span>`
       : g.status === "starting" ? `<span class="chip">${_t("ihd.reading_the_account")}</span>`
@@ -57,13 +57,59 @@ export default (U) => {
     const displays = (g.displays || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.glow_displays")}</h3><table class="kv" style="font-size:13px">${g.displays.map((d) =>
       `<tr><td>${esc(d.name)}</td><td>${d.online == null ? "–" : d.online ? `<span style="color:var(--hp-ok)">${_t("ihd.online")}</span>` : `<span style="color:#b45309">${_t("ihd.offline")}</span>`} · ${_t("ihd.last_seen")} ${when(d.last_seen)}</td></tr>`).join("")}</table></div>` : "";
     const none = g.status === "ok" && !(g.meters || []).length ? `<div class="card empty"><h3>${_t("ihd.no_smart_meters_on_this_account")}</h3>${_t("ihd.check_in_the_bright_app_that")}</div>` : "";
-    return head + take + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._ihdMore();
+    return head + take + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._hwView() + this._ihdMore();
+  },
+
+  // HomeWizard Wi-Fi P1 meters: read on the home network.
+  _hwView() {
+    const list = (this._ihd && this._ihd.homewizard) || [];
+    const cards = list.map((m) => {
+      const r = m.reading || {};
+      const status = m.auth_failed ? `<span class="chip bad">${_t("ihd.hw_pair_again")}</span>`
+        : m.online ? `<span class="chip" style="color:var(--hp-ok)">${_t("ihd.connected")}</span>`
+        : `<span class="chip bad">${m.error ? esc(m.error) : _t("ihd.hw_waiting")}</span>`;
+      const chips = [];
+      if (r.power_w != null) chips.push(`<span class="chip">${_t("ihd.now")} <b>${fmtW(r.power_w)}</b></span>`);
+      if (r.import_kwh != null) chips.push(`<span class="chip">${_t("ihd.hw_imported")} <b>${num(r.import_kwh, 1)} kWh</b></span>`);
+      if (r.export_kwh != null) chips.push(`<span class="chip">${_t("ihd.hw_exported")} <b>${num(r.export_kwh, 1)} kWh</b></span>`);
+      if (r.gas_m3 != null) chips.push(`<span class="chip">${_t("ihd.hw_gas")} <b>${num(r.gas_m3, 3)} m³</b></span>`);
+      const phases = Object.entries(r.phases_w || {});
+      const rows = [`<tr><td>${_t("ihd.hw_address")}</td><td>${esc(m.host)} · ${m.api === "v2" ? _t("ihd.hw_api_v2") : _t("ihd.hw_api_v1")}</td></tr>`];
+      if (phases.length > 1) rows.push(`<tr><td>${_t("ihd.hw_phases")}</td><td>${phases.map(([n, w]) => `L${esc(n)} ${fmtW(w)}`).join(" · ")}</td></tr>`);
+      if (r.tariff != null) rows.push(`<tr><td>${_t("ihd.tariff")}</td><td>${esc(r.tariff)}</td></tr>`);
+      if (r.meter_model) rows.push(`<tr><td>${_t("ihd.hw_smart_meter")}</td><td>${esc(r.meter_model)}</td></tr>`);
+      return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><ha-icon icon="mdi:meter-electric"></ha-icon><b>${esc(m.name)}</b> ${status}</div>
+        <div class="chips">${chips.join("")}</div><table class="kv" style="margin-top:8px;font-size:13px">${rows.join("")}</table>
+        <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn sm" data-act="edit-hw" data-id="${esc(m.id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.edit")}</button>
+          <button class="btn sm danger" data-act="remove-hw" data-id="${esc(m.id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.remove")}</button></div></div>`;
+    }).join("");
+    return `<div class="card" style="margin-top:12px"><div class="nm" style="display:flex;gap:8px;align-items:center"><ha-icon icon="mdi:meter-electric-outline"></ha-icon><b>${_t("ihd.hw_title")}</b></div>
+      <p>${_t("ihd.hw_intro")}</p>
+      <button class="btn sm" data-act="add-hw"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.hw_add")}</button></div>`
+      + (cards ? `<div class="grid g-cards" style="margin-top:12px">${cards}</div>` : "");
+  },
+
+  _hwModal(id) {
+    const m = ((this._ihd && this._ihd.homewizard) || []).find((x) => x.id === id) || null;
+    const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="${_t("ihd.hw_title")}">
+      <h2>${m ? _t("ihd.hw_edit") : _t("ihd.hw_add")}</h2>
+      <p class="lead">${_t("ihd.hw_form_lead")}</p>
+      <div class="f"><label for="hw-host">${_t("ihd.hw_address")}</label><input type="text" id="hw-host" maxlength="255" value="${esc((m && m.host) || "")}" placeholder="192.168.1.50"></div>
+      <div class="f"><label for="hw-name">${_t("ihd.hw_name")}</label><input type="text" id="hw-name" maxlength="60" value="${esc((m && m.name) || "")}" placeholder="${_t("ihd.hw_p1_meter")}"></div>
+      ${hint(_t("ihd.hw_v1_or_v2"))}
+      <div class="err" id="m-err"></div>
+      <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
+        ${m ? "" : `<button class="btn" data-act="pair-hw">${_t("ihd.hw_pair")}</button>`}
+        <button class="btn pri" data-act="save-hw" data-id="${esc((m && m.id) || "")}">${_t("ihd.save")}</button></div></div>
+    </div></div>`;
+    this._openModal(html);
   },
 
   // Displays that may come later.
   _ihdMore() {
     return `<div class="card" style="margin-top:12px"><h3>${_t("ihd.other_in_home_displays")}</h3>
-      <p>${_t("ihd.only_hildebrand_glow_is_supported_so")}</p></div>`;
+      <p>${_t("ihd.only_glow_and_homewizard_so_far")}</p></div>`;
   },
 
   _ihdModal() {
@@ -88,6 +134,22 @@ export default (U) => {
     const r = this.shadowRoot;
     switch (act) {
       case "add-ihd": case "edit-ihd": this._ihdModal(); return true;
+      case "add-hw": case "edit-hw": this._hwModal(act === "edit-hw" ? t.dataset.id : null); return true;
+      case "save-hw": case "pair-hw": {
+        const host = ((r.getElementById("hw-host") || {}).value || "").trim(), name = ((r.getElementById("hw-name") || {}).value || "").trim();
+        if (!host) { this._err(_t("ihd.hw_enter_the_address")); return true; }
+        const pair = act === "pair-hw";
+        if (pair) this._err(_t("ihd.hw_press_the_button"));
+        t.disabled = true;
+        const res = await this._call({ type: pair ? "homepower/ihd/homewizard/pair" : "homepower/ihd/homewizard/save", host, name, ...(pair ? {} : { meter_id: t.dataset.id || "" }) }, null, true);
+        t.disabled = false;
+        if (!res) return true;
+        this._ihd = res; this._closeModal(); return true;
+      }
+      case "remove-hw":
+        if (!confirm(_t("ihd.hw_remove_confirm"))) return true;
+        { const res = await this._call({ type: "homepower/ihd/homewizard/remove", meter_id: t.dataset.id }, (m) => alert(m), true); if (res) { this._ihd = res; this._render(); } }
+        return true;
       case "save-ihd": {
         const v = (id) => ((r.getElementById(id) || {}).value || "").trim();
         if (!v("ihd-user")) { this._err(_t("ihd.enter_the_email_address_of_your")); return true; }
