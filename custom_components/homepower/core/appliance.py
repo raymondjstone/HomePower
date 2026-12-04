@@ -105,6 +105,14 @@ def due(run: Run, now: datetime) -> str | None:
     return None
 
 
+def started(run: Run, now: datetime) -> None:
+    """Switched on: its length counts from now. A run switched on late (Home Assistant was not running at its start) still
+    runs its whole length rather than being switched off at the planned start plus its length."""
+    if now.astimezone(timezone.utc) > datetime.fromisoformat(run.start).astimezone(timezone.utc):
+        run.start = now.isoformat()
+    run.state = "running"
+
+
 def prune(runs: dict[str, Run], now: datetime) -> None:
     """Finished runs are kept a day, so the panel can still show them."""
     for rid in [k for k, r in runs.items() if r.state in ("done", "failed") and now - datetime.fromisoformat(r.by) > timedelta(hours=KEEP_DONE_H)]:

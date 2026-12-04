@@ -132,7 +132,10 @@ class ApplianceMixin:
                 if run.state == "stopping":
                     self._off_tried().pop(run.id, None)
                     run.note = "cancelled" if was_cancelled else "switched off late"
-                run.state = "running" if what == "on" else "done"
+                if what == "on":
+                    ap.started(run, now)
+                else:
+                    run.state = "done"
                 self._log("appliance", f"{run.entity_id} switched {what}")
             elif was_cancelled and not run.note.startswith("cancelled"):
                 run.note = f"cancelled, but {run.note}"
