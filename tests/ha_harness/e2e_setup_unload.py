@@ -45,7 +45,7 @@ async def main():
         print("not yet  :", err)
     ok = await HP.async_setup_entry(hass, entry)          # no hass.http, no frontend, no panel_custom
     print("setup    :", ok, "| platforms", forwarded, "| services", sorted(hass.services.async_services().get(DOMAIN, {})))
-    assert ok is True and forwarded == [["sensor", "switch"]]
+    assert ok is True and forwarded == [["binary_sensor", "sensor", "switch"]]
     assert {"override", "pause", "backup", "away", "test_control"} <= set(hass.services.async_services()[DOMAIN])
     mgr, coord = entry.runtime_data.manager, entry.runtime_data.coordinator      # kept on the entry, not in hass.data
     assert coord.view()["devices"]["a"]["soc"] == 62
@@ -119,7 +119,7 @@ async def main():
     from custom_components.homepower.runtime import running_manager
     entry._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)      # what Home Assistant does once the unload returns
     print("unload   :", ok, unloaded, "| still found:", running_manager(hass) is not None)
-    assert ok and unloaded == [["sensor", "switch"]] and running_manager(hass) is None, "an unloaded HomePower must not be found"
+    assert ok and unloaded == [["binary_sensor", "sensor", "switch"]] and running_manager(hass) is None, "an unloaded HomePower must not be found"
     # removing HomePower keeps the saved data unless the user chose to erase it
     from homeassistant.helpers.storage import Store
     from custom_components.homepower.const import STORAGE_KEY, STORAGE_VERSION

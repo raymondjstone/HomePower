@@ -81,7 +81,8 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_save_goal, ws_delete_goal, ws_trial_start, ws_trial_stop, ws_appliance_plan, ws_appliance_cancel, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
                 ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
-                ws_save_socket, ws_delete_socket, ws_socket_candidates):
+                ws_save_socket, ws_delete_socket, ws_socket_candidates,
+                ws_ihd, ws_glow_save, ws_glow_remove, ws_glow_action, ws_glow_takeover):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -170,6 +171,49 @@ async def ws_save_socket(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 async def ws_delete_socket(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     await _mgr(hass).delete_socket(msg["socket_id"])
     return {}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_ihd(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """The IHD tab: the Glow account (no password) and whether the Hildebrand Glow (DCC) integration could be taken over."""
+    return _mgr(hass).ihd_view()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/save", vol.Required("username"): str,
+                                  vol.Optional("password", default=""): str, vol.Optional("mqtt", default=False): bool,
+                                  vol.Optional("prefix", default=""): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).save_glow({k: msg[k] for k in ("username", "password", "mqtt", "prefix")})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/remove"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_glow()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/action", vol.Required("action"): vol.In(["catchup", "clear_cache"])})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_action(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).glow_action(msg["action"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/takeover"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_takeover(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).glow_takeover()
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/socket/candidates"})

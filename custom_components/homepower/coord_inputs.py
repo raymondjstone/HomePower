@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .core.meters import MeterReading
 from .core.models import Actual, battery_ac_w, battery_pv_used
+from .const import DOMAIN
 from .coord_base import _LOGGER, GLOW_DOMAIN, OTHER_SOLAR, _real
 
 
@@ -57,9 +58,10 @@ class InputsMixin:
             from homeassistant.helpers import device_registry as dr, entity_registry as er
             ereg, dreg = er.async_get(self.hass), dr.async_get(self.hass)
             for e in ereg.entities.values():
-                if e.platform != GLOW_DOMAIN or e.domain != "sensor" or e.disabled_by:
+                own = e.platform == DOMAIN and str(e.unique_id or "").startswith("glow_")     # the IHD tab's Glow account
+                if (e.platform != GLOW_DOMAIN and not own) or e.domain != "sensor" or e.disabled_by:
                     continue
-                uid = str(e.unique_id or "")
+                uid = str(e.unique_id or "").removeprefix("glow_") if own else str(e.unique_id or "")
                 dev = dreg.async_get(e.device_id) if e.device_id else None
                 elec = dev is not None and "electric" in str(dev.name_by_user or dev.name or "").lower()
                 if uid.endswith("-power") and (e.device_class or e.original_device_class) in ("power", None):
@@ -154,6 +156,11 @@ class InputsMixin:
             if live is not None:
                 self.grid_source, self.grid_age_s, self.grid_source_key = "Glow display (local MQTT)", live[1], "glow"
                 return live[0]
+            acc = getattr(self.manager, "glow", None)        # the IHD tab's Glow account: its display's power, if it has one
+            own: tuple[float, float] | None = acc.power_w() if acc is not None else None
+            if own is not None:
+                self.grid_source, self.grid_age_s, self.grid_source_key = "Glow display (IHD tab)", own[1], "glow"
+                return own[0]
             g = self._glow()
             ent = g.get("power", "") or g.get("usage", "")
             # (never turned round: "positive when exporting" is said of the sensor you picked, and the Glow is used only without one)

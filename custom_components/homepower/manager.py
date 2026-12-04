@@ -42,6 +42,7 @@ from .manager_details import DetailsMixin
 from .manager_backup import BackupMixin
 from .manager_meters import MetersMixin
 from .manager_sockets import SocketsMixin
+from .manager_ihd import IhdMixin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -61,7 +62,7 @@ BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cyc
     f"pv{i}_{kind}" for i in range(1, 9) for kind in ("voltage", "current", "power"))                  # (the PV ones: Anker X1 only)
 
 
-class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
+class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, BackupMixin):
     """Source of truth for user-defined batteries, schedules and goals (JSON dicts, validated)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -76,6 +77,9 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.socket_log_data: dict[str, Any] = {}          # each socket's energy per half hour of each day
         self.found_meters: dict[str, dict[str, Any]] = {}   # Anker smart meters the network scan found, by address (not saved)
         self.coordinator: HomePowerCoordinator | None = None
+        self.ihd_conf: dict[str, Any] = {}                  # the IHD tab's logins (manager_ihd.py)
+        self.glow: Any = None
+        self.ihd_gen = 0                                    # bumped when the Glow sensors are removed
         self.paused = False
         self.backup = False       # manual "backup mode" (keep a reserve)
         self.away = False         # manual "away / holiday" mode
@@ -147,6 +151,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
             except ValidationError as err:
                 _LOGGER.warning("a stored socket (%s) is damaged and was left out: %s", sid, err)
         self.socket_log_data = dict(plain("socket_log"))
+        self.ihd_conf = {k: dict(v) for k, v in plain("ihd").items() if isinstance(v, dict)}      # the IHD tab's logins
         self.paused = bool(data.get("paused", False))
         self.backup = bool(data.get("backup", False))
         self.away = bool(data.get("away", False))
@@ -211,6 +216,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,
             "overrides": c.dump_overrides() if c else getattr(self, "overrides_data", {}),
             "traces": c.traces.dump() if c else self.trace_data,
+            "ihd": self.ihd_conf,
             "weather": ({"temps": c.temp_log.dump(), "model": c.cold_model.dump()} if c else self.weather_data), "confirmed": sorted(self.confirmed),
         })
 
@@ -320,6 +326,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         return adapters, schedules, goals
 
     async def async_close(self) -> None:
+        self.stop_ihd()
         for hub in self._hubs.values():
             hub.stop()
         for _, adapter in self._adapters.values():

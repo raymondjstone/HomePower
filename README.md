@@ -395,7 +395,8 @@ a reading is used, and an unticked one is never used:
 - **A smart meter** added on the Meters tab (see [Smart meters](#smart-meters)) with a channel on the grid connection.
 - **A battery that measures the whole house.** Each battery has a setting for this. An Anker X1 sits at the grid connection
   and does; plug-in batteries normally only measure themselves and are not used unless you say so.
-- **Hildebrand Glow**, found automatically. Best is the **Glow display's own live feed** (Glow Bright IHD or Glow Stick):
+- **Hildebrand Glow**: the [IHD tab](#in-home-displays-ihd)'s Glow account, or the Hildebrand Glow (DCC) integration,
+  found automatically. Best is the **Glow display's own live feed** (Glow Bright IHD or Glow Stick):
   in the Glow app, under the display's settings, switch on **MQTT** and point it at the broker Home Assistant uses (for
   example the Mosquitto add-on: its address, port 1883, and a Home Assistant user name and password). HomePower then
   reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. Without
@@ -577,6 +578,48 @@ The Sockets tab shows each one's power now, its energy, share of the house's use
 moment), today by half hour and the last 7 days. HomePower adds up each socket's energy itself (kept 35 days by day, and
 for good as **HomePower &lt;socket&gt; energy**, a sensor for the Energy dashboard's individual devices). Sockets go in
 backups and the debug file (without their names or sensors).
+
+## In-home displays (IHD)
+
+The **IHD** tab connects your smart meter's in-home display account. Today that is **Hildebrand Glow** (the Bright app's
+login, with or without a Glow display or Glow Stick). HomePower then shows, for each smart meter (electricity and gas):
+
+- usage today (from the DCC, half-hourly; until about 01:05 it shows yesterday's, as the DCC is still completing it),
+  cost today, export today (where the account has an export meter), the unit rate, standing charge and tariff;
+- with a Glow display: its power now and the meter's own register;
+- the meter points (verified or not, and until when the data may be read; their numbers are on the diagnostic sensors
+  only) and whether each Glow display is online (it sent something in the last 10 minutes).
+
+Each is a sensor on a device per meter (**Smart electricity meter**, **Smart gas meter**), with the same names, units and
+state classes the Hildebrand Glow (DCC) integration gives them, so **Usage (today)** and **Cost (today)** go straight into
+the Energy dashboard. The DCC data is asked for every 5 minutes, but only in the half-hour windows when there can be
+something new; a display's power and last-seen time once a minute. HomePower also uses the display's power as a grid
+reading (see [Grid reading](#grid-reading)) and its rate sensor as the price now when you have not picked one.
+
+**The display's MQTT feed.** Tick *Use the display's MQTT feed* (needs the MQTT integration, and the display publishing
+to the broker Home Assistant uses) and usage today, the rates, the meter registers (gas in m³) and the power come from the
+display every few seconds instead of from Hildebrand's servers. A zero or a dip in a register, and any fall in today's
+usage other than the daily reset just after midnight, is left out, so the Energy dashboard never counts a register twice.
+The topic prefix is optional: empty accepts the display's messages under any prefix. The export register is made but
+switched off; switch it on if you export.
+
+**Catch up** asks Hildebrand to fetch the newest readings from the DCC, and **Clear cache** makes it drop what it
+cached, for readings that look stale; both then read the data again at once. They are also the `homepower.glow_catchup`
+and `homepower.glow_clear_cache` actions.
+
+**Moving from the Hildebrand Glow (DCC) integration.** When that integration is set up, the IHD tab offers to **take
+over** from it: its login (and MQTT choice) is kept in HomePower, the integration is turned off (not deleted: turn it on
+again under Settings > Devices & services if you change your mind, after removing the account here), its sensors are
+removed and HomePower makes the same ones **under the same entity ids**, so dashboards, automations and the Energy
+dashboard's history carry on. HomePower restarts to make them. A sensor HomePower had already made for the same meter
+gives way to the Glow one's id.
+
+The login is kept in HomePower's own storage, like EcoFlow's keys: never in backups, the debug file or diagnostics. If
+Hildebrand refuses it later, the tab says so and HomePower stops asking until you enter it again. **Remove** forgets the
+login and removes the sensors and their devices (their history stays in Home Assistant).
+
+Other in-home displays and meter readers (geo, Chameleon, Octopus Home Mini, n3rgy, P1 readers) are planned; see the
+issues on GitHub.
 
 ## Solar
 
@@ -844,6 +887,7 @@ notifications. Both optionally go to a `notify.*` service as well.
 | Batteries | Add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house |
 | Meters | Smart meters on the grid connection or on solar from another inverter: add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
 | Sockets | Sensors that measure power used inside the house (smart plugs, sub-meters): add, edit and remove them, each one's power now, energy, share of the house and cost today, and the last week. See [Sockets](#sockets) |
+| IHD | Your smart meter's in-home display account (Hildebrand Glow): each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
 | Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, EcoFlow over the cloud), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
 | Settings | Everything in the [settings reference](#settings-reference) |
 | Diagnostics | Setup check, **Which grid reading is right?** (every reading that should be your house's grid power, side by side over the last hour, against the Glow display when there is one, with what to change for one that is off), per-battery status and last command, Test control, the raw readings received, event log, copy debug info, hardware report, **Report an issue** (opens GitHub with your HomePower and Home Assistant versions and battery types filled in, for you to complete and send) |
@@ -968,6 +1012,10 @@ sensors there.
 
 **Switches:** Pause control, Backup mode, Away mode.
 
+**The IHD tab's Glow account:** a device per smart meter with Usage (today), Cost (today), Export (today), Rate, Standing
+charge, Power (now), Meter reading, Tariff, Last reading and its meter point; a **Connectivity** binary sensor per Glow
+display. See [In-home displays](#in-home-displays-ihd).
+
 **Services:**
 
 | Service | What it does |
@@ -979,6 +1027,8 @@ sensors there.
 | `homepower.away` | Away mode on or off |
 | `homepower.apply_scene` | Switch to a saved scene by name |
 | `homepower.test_control` | Run the control test on a battery and return the result |
+| `homepower.glow_catchup` | The IHD tab's Glow account: ask Hildebrand to fetch the newest DCC readings, then read them |
+| `homepower.glow_clear_cache` | The IHD tab's Glow account: make Hildebrand drop its cached data, then read it again |
 
 Batteries are named by their ID, shown as *Battery ID (for actions)* in each battery's details in the panel; `device_ids`
 takes one ID or a list. A mistyped ID is refused with a message rather than ignored.
@@ -1240,7 +1290,8 @@ itself writes (each battery's reason, plan notes, alert texts) are still in Engl
 
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The IHD tab's Glow code is ported from the Hildebrand Glow (DCC) integration (MIT, Copyright
+(c) 2019 Harley Watson); its notice is kept in `drivers/glow_api.py`.
 
 <!-- ha-marketplace:exclude-start -->
 ## Releases

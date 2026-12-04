@@ -13,7 +13,7 @@ import time
 
 from datetime import datetime, timezone
 
-from .core.glow import STALE_S, TOPIC, counters, device_of, parse, sent_at
+from .core.glow import STALE_S, TOPIC_ALL, counters, device_of, parse, sent_at
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -32,6 +32,7 @@ class GlowLocal:
         self._unsub: Callable[[], None] | None = None
         self._tried_at: float | None = None
         self._stopped = False
+        self.listener: Callable[[str, Any], None] | None = None     # every message, gas too: the IHD tab's Glow account
 
     def on_message(self, topic: str, payload: Any, now: float | None = None, utc_now: datetime | None = None) -> None:
         w = parse(payload)
@@ -43,6 +44,15 @@ class GlowLocal:
             return             # an old reading (the broker's retained copy, handed over on subscribing): not the grid now
         self.w, self.at, self.device = w, time.monotonic() if now is None else now, device_of(topic)
         self.counts = counters(payload)
+
+    def on_mqtt(self, topic: str, payload: Any) -> None:
+        if self.listener is not None:
+            try:
+                self.listener(topic, payload)
+            except Exception:  # noqa: BLE001 - the IHD account's trouble must not stop the grid reading
+                _LOGGER.debug("the Glow account could not take an MQTT message", exc_info=True)
+        if str(topic).endswith("/electricitymeter"):
+            self.on_message(topic, payload)
 
     def reading(self, now: float | None = None) -> tuple[float, float] | None:
         """(watts, age in seconds) while up to date, else None."""
@@ -66,9 +76,9 @@ class GlowLocal:
 
             @callback
             def _msg(msg: Any) -> None:
-                self.on_message(msg.topic, msg.payload)
+                self.on_mqtt(msg.topic, msg.payload)
 
-            unsub = await mqtt.async_subscribe(hass, TOPIC, _msg, 0)
+            unsub = await mqtt.async_subscribe(hass, TOPIC_ALL, _msg, 0)
             if self.stopped():           # unloaded while the subscription was being made: let it go, or it outlives HomePower
                 unsub()
             else:

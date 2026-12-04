@@ -35,7 +35,11 @@ def test_every_entity_is_named_from_strings():
     names = strings["entity"]
     sensor, switch = (C / "sensor.py").read_text(encoding="utf-8"), (C / "switch.py").read_text(encoding="utf-8")
     assert "_attr_name" not in sensor and "_attr_name" not in switch, "names come from strings.json, not the code"
-    assert _sensor_keys(sensor) == set(names["sensor"])
+    ihd = (C / "sensor_ihd.py").read_text(encoding="utf-8")       # the IHD tab's Glow sensors: "glow_" + each key it adds
+    glow = {f"glow_{k}" for k in re.findall(r'add\("(\w+)"', ihd)} | set(re.findall(r'"(glow_\w+)"', ihd))
+    glow |= {f"glow_{k}" for k in re.findall(r'kind in \(([^)]*)\)', ihd)[0].replace('"', "").replace(" ", "").split(",")}
+    assert "_attr_name" not in ihd
+    assert _sensor_keys(sensor) | glow == set(names["sensor"])
     assert set(re.findall(r'^    \("(\w+)", "', switch, re.M)) == set(names["switch"])
     assert all(v.get("name") for p in names.values() for v in p.values())
 

@@ -13,6 +13,7 @@ import re
 from datetime import datetime, timezone
 
 TOPIC = "+/+/SENSOR/electricitymeter"               # any prefix the display was given
+TOPIC_ALL = "+/+/SENSOR/+"                           # and its gas meter's (the IHD tab's Glow account, with its MQTT feed on)
 _TOPIC_RX = re.compile(r"^[^/]+/([^/]+)/SENSOR/electricitymeter$")
 ERROR_KW = -8388.608
 MAX_W = 200_000.0                                     # anything bigger is a misread, not a house

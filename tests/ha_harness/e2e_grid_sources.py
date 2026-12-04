@@ -274,7 +274,7 @@ async def main():
         from custom_components.homepower.glow_local import GlowLocal
         gl = GlowLocal()
         await gl.async_start(hass)
-        assert got["topic"] == "+/+/SENSOR/electricitymeter", got
+        assert got["topic"] == "+/+/SENSOR/+", got        # (the gas meter's too: the IHD tab's Glow account)
         got["cb"](_NS(topic="glow/CCDD/SENSOR/electricitymeter", payload=_json.dumps({"electricitymeter": {"power": {"value": 1.25, "units": "kW"}}})))
         assert gl.reading()[0] == 1250 and gl.device == "CCDD"
         gl.stop()
@@ -287,7 +287,7 @@ async def main():
         assert "topic" not in got
         hass.config.components.add("mqtt")
         await late.async_ensure(hass)
-        assert got["topic"] == "+/+/SENSOR/electricitymeter"
+        assert got["topic"] == "+/+/SENSOR/+"
         got.clear(); await late.async_ensure(hass)
         assert "topic" not in got, "already listening"
         late.stop(); got.clear(); late._tried_at = None

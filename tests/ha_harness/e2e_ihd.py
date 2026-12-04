@@ -1,0 +1,466 @@
+"""The IHD tab's Hildebrand Glow account in real Home Assistant, against a fake Glowmarkt API (tests/fake_glow.py): taking
+over from the Hildebrand Glow (DCC) integration (its sensors keep their entity ids), the sensors' values and units, the
+panel's commands, the actions, the display's MQTT feed, the grid reading, a refused login, an account that cannot be
+read, and removing the account."""
+import _home  # noqa: F401 - sets up the paths first
+import asyncio, json, logging, time
+from datetime import timedelta
+from types import SimpleNamespace
+from homeassistant.config_entries import ConfigEntries, ConfigEntry
+from homeassistant.helpers import device_registry as dr, entity_registry as er, frame
+from homeassistant.helpers.entity_platform import EntityPlatform
+from homeassistant.util import dt as dt_util
+from custom_components.homepower import binary_sensor, sensor, services, websocket_api as H
+from custom_components.homepower import diagnostics, ihd_glow, sensor_ihd
+from custom_components.homepower.core.serde import ValidationError
+from custom_components.homepower.drivers import glow_api
+from fake_glow import EC, EX, E, G, GC, FakeGlow
+
+
+async def main():
+    fake = await FakeGlow().start()
+    glow_api.BASE_URL = fake.url
+    import aiohttp
+    from homeassistant.helpers import aiohttp_client
+    session = aiohttp.ClientSession()
+    aiohttp_client.async_get_clientsession = lambda hass: session     # (Home Assistant's own needs its network set-up)
+    h = await _home.Home().start(batteries=())
+    hass, entry, mgr, coord = h.hass, h.entry, h.mgr, h.coord
+    if hasattr(frame, "async_setup"):
+        frame.async_setup(hass)
+    hass.config_entries = ConfigEntries(hass, {})
+    await hass.config_entries.async_initialize()
+    hass.config_entries._entries[entry.entry_id] = entry
+    for registry in (dr, er):
+        if hasattr(registry, "async_setup"):
+            registry.async_setup(hass)
+        if hasattr(registry, "DATA_REGISTRY") and registry.DATA_REGISTRY in hass.data:
+            await registry.async_get(hass).async_load()
+        else:
+            await registry.async_load(hass)
+    reg = er.async_get(hass)
+    reloads = []
+    hass.config_entries.async_schedule_reload = lambda eid: reloads.append(eid)
+
+    async def disable(entry_id, by):          # (the real one unloads the entry through the integration loader, not set up here)
+        object.__setattr__(hass.config_entries.async_get_entry(entry_id), "disabled_by", by)
+        return True
+    hass.config_entries.async_set_disabled_by = disable
+    entry.runtime_data.coordinator = coord
+    unloads = []
+    entry.async_on_unload = unloads.append
+    hass.data.setdefault("websocket_api", {})
+    H.async_register(hass)
+    services.async_register(hass)
+    cmds, out = hass.data["websocket_api"], {}
+
+    class Conn:
+        user = SimpleNamespace(is_admin=True)
+        def send_result(self, i, result=None): out["r"] = ("ok", json.loads(json.dumps(result, default=str)))
+        def send_error(self, i, code, msg): out["r"] = ("err", code, msg)
+        def async_handle_exception(self, msg, err): out["r"] = ("exc", repr(err))
+    conn = Conn()
+
+    async def call(type_, **kw):
+        handler, schema = cmds[type_]
+        out.pop("r", None)
+        msg = {"id": 1, "type": type_, **kw}
+        handler(hass, conn, msg if schema is False else schema(msg))
+        for _ in range(400):
+            if "r" in out:
+                break
+            await asyncio.sleep(0.02)
+        return out.get("r")
+
+    async def settle():
+        acc = mgr.glow
+        for _ in range(500):
+            if acc is None or acc._task is None or acc._task.done():
+                break
+            await asyncio.sleep(0.02)
+        coord.async_update_listeners()
+        await hass.async_block_till_done()
+
+    # ---- nothing set up yet
+    r = await call("homepower/ihd")
+    assert r == ("ok", {"glow": None, "glow_integration": None}), r
+    assert (await call("homepower/ihd/glow/takeover"))[0] == "err"
+    assert (await call("homepower/ihd/glow/action", action="catchup"))[2] == "no Glow account is set up"
+    try:
+        await mgr.glow_action("nonsense")
+        raise AssertionError("an unknown action must be refused")
+    except ValidationError:
+        pass
+    mgr.start_ihd()
+    assert mgr.glow is None
+    real_entries = hass.config_entries.async_entries
+    hass.config_entries.async_entries = lambda d=None: 1 / 0
+    assert mgr.ihd_view()["glow_integration"] is None              # (only an offer: a failure to look is not shown)
+    hass.config_entries.async_entries = real_entries
+    print("empty    : no account, nothing to take over")
+
+    # ---- the Glow integration, as a user has it: its entry and its sensors in the registry
+    old = ConfigEntry(data={"username": fake.username, "password": fake.password}, disabled_by=None, discovery_keys={},
+                      domain="hildebrandglow_dcc", entry_id="g1", minor_version=1, options={"mqtt_enabled": False},
+                      pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
+                      title="Hildebrand Glow (DCC)", unique_id=fake.username, version=1)
+    hass.config_entries._entries[old.entry_id] = old
+    had = {}
+    for dom, uid, oid in (("sensor", E, "smart_electricity_meter_usage_today"), ("sensor", f"{E}-rate", "smart_electricity_meter_rate"),
+                          ("sensor", f"{E}-power", "smart_electricity_meter_power_now"), ("sensor", EC, "smart_electricity_meter_cost_today"),
+                          ("sensor", G, "smart_gas_meter_usage_today"), ("binary_sensor", "disp1-connectivity", "glow_display_connectivity")):
+        had[f"glow_{uid}"] = reg.async_get_or_create(dom, "hildebrandglow_dcc", uid, config_entry=old, suggested_object_id=oid).entity_id
+    mine = reg.async_get_or_create("sensor", "homepower", f"glow_{E}", config_entry=entry, suggested_object_id="homepower_glow_usage").entity_id
+    r = await call("homepower/ihd")
+    assert r[1]["glow_integration"] == {"title": "Hildebrand Glow (DCC)", "entities": 6}, r
+
+    # a login the Glow integration no longer has is not taken over
+    old_data = old.data
+    hass.config_entries.async_update_entry(old, data={"username": fake.username})
+    assert "no login" in (await call("homepower/ihd/glow/takeover"))[2]
+    hass.config_entries.async_update_entry(old, data=old_data)
+
+    r = await call("homepower/ihd/glow/takeover")
+    assert r == ("ok", {"moved": 6}), r
+    assert old.disabled_by is not None and reloads == ["e1"], (old.disabled_by, reloads)
+    assert not [e for e in reg.entities.values() if e.platform == "hildebrandglow_dcc"] and reg.async_get(mine) is None
+    assert mgr.ihd_conf["glow"]["entity_ids"] == had and mgr.ihd_conf["glow"]["mqtt"] is False
+    print("takeover : login kept, integration turned off, its 6 sensors' ids kept for HomePower")
+
+    # ---- as after the reload: the account starts, the sensors are made with the old ids
+    mgr.start_ihd()
+    await settle()
+    acc = mgr.glow
+    assert acc.status == "ok" and [m.name for m in acc.meters] == ["Smart electricity meter", "Smart gas meter"], acc.status
+    elec, gas = acc.meters
+    assert elec.cost_resource.id == EC and elec.export_resource.id == EX and gas.cost_resource.id == GC and gas.export_resource is None
+    assert elec.serial_number == f"SER-{E}" and gas.serial_number == "GAS-EUI" and elec.mpxn == "1100" and gas.mpxn == "2200"
+    assert elec.current is not None and gas.current is None and elec.meter_read is not None and [g.id for g in acc.gateways] == ["disp1"]
+    platforms = {}
+    for dom, mod in (("sensor", sensor), ("binary_sensor", binary_sensor)):
+        p = EntityPlatform(hass=hass, logger=logging.getLogger("t"), domain=dom, platform_name="homepower", platform=None,
+                           scan_interval=timedelta(seconds=30), entity_namespace=None)
+        p.config_entry = entry
+        _home.load_entity_names(p, dom)
+        platforms[dom] = p
+        await mod.async_setup_entry(hass, entry, lambda ents, p=p: hass.async_create_task(p.async_add_entities(list(ents))))
+    await hass.async_block_till_done()
+
+    def eid(uid, dom="sensor"):
+        return reg.async_get_entity_id(dom, "homepower", f"glow_{uid}")
+
+    for uid, entity_id in had.items():
+        dom = entity_id.split(".")[0]
+        got = reg.async_get_entity_id(dom, "homepower", uid)
+        assert got == entity_id, (uid, got, entity_id)
+    st = lambda u, d="sensor": hass.states.get(eid(u, d))
+    assert st(E).state == "7.75" and st(E).attributes["unit_of_measurement"] == "kWh" and st(E).attributes["state_class"] == "total_increasing"
+    assert st(EC).state == "3.12" and st(EC).attributes["unit_of_measurement"] == "GBP" and st(EC).attributes["last_reset"]
+    assert st(EX).state == "1.2" and st(f"{E}-rate").state == "0.245" and st(f"{E}-tariff").state == "0.601"
+    assert st(f"{E}-power").state == "951.0" and st(f"{E}-power").attributes["unit_of_measurement"] == "W"
+    assert st(f"{E}-meterread").state == "6613.405" and st(f"{E}-meterread").attributes["unit_of_measurement"] == "kWh"     # (Wh from the API, shown in kWh)
+    assert st(f"{EC}-tariff-history").state == "Fixed" and len(st(f"{EC}-tariff-history").attributes["history"]) == 3
+    assert st(f"{E}-last-time").attributes["classifier"] == "electricity.consumption"
+    assert st("meterpoint-1100").state == "1100" and st("meterpoint-1100").attributes["type"] == "MPAN"
+    assert st("meterpoint-2200").attributes["inventory"][0]["eui"] == "GAS-EUI"
+    assert st("disp1-connectivity", "binary_sensor").state == "on"
+    assert st(G).attributes.get("icon") is None and st(G).state == "20.0"
+    print("sensors  : usage 7.75 kWh, cost GBP 3.12, export 1.2 kWh, rate GBP 0.245, power 951 W, register in Wh, tariff, MPAN, display online")
+
+    # ---- the grid: the display's power when nothing better is set; diagnostics carry the account without its login
+    acc_view = mgr.ihd_view()["glow"]
+    assert acc_view["username"] == fake.username and acc_view["meters"][0]["power_w"] == 951 and acc_view["displays"][0]["online"] is True
+    assert coord._grid_w({}) == 951.0 and coord.grid_source == "Glow display (IHD tab)", coord.grid_source
+    diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
+    assert diag["ihd"]["glow"]["username"] == "**REDACTED**", diag["ihd"]["glow"]["username"]
+    coord._glow_at = -1e9                                          # (looked up once a minute)
+    assert coord._glow().get("rate") == eid(f"{E}-rate"), coord._glow()
+    print("grid     : 951 W from the display; diagnostics without the login; the rate sensor found for prices")
+
+    # ---- the actions: from the panel and as Home Assistant actions
+    n = fake.count(f"resource/{E}/catchup")
+    assert await call("homepower/ihd/glow/action", action="catchup") == ("ok", {"failed": 0})
+    assert fake.count(f"resource/{E}/catchup") >= n + 2           # asked, then the data read again at once
+    assert await call("homepower/ihd/glow/action", action="clear_cache") == ("ok", {"failed": 0})
+    assert fake.count(f"resource/{EC}/cache") == 1
+    fake.status[f"resource/{EX}/cache"] = 500
+    assert await call("homepower/ihd/glow/action", action="clear_cache") == ("ok", {"failed": 1})
+    from homeassistant.exceptions import ServiceValidationError
+    await hass.services.async_call("homepower", "glow_catchup", {}, blocking=True)
+    try:
+        await hass.services.async_call("homepower", "glow_clear_cache", {}, blocking=True)
+        raise AssertionError("a failed clear must say so")
+    except ServiceValidationError as err:
+        assert "1 of the meters" in str(err), err
+    fake.status.pop(f"resource/{EX}/cache")
+    print("actions  : catch up and clear cache, from the panel and as actions; a failure is reported")
+
+    # ---- polling: a meter whose data all fails is shown so; the power goes stale; a display goes offline
+    acc._ticks = 0
+    for p in (f"resource/{G}/readings", f"resource/{GC}/readings", f"resource/{G}/last-time", f"resource/{G}/catchup", f"resource/{GC}/tariff-list", f"resource/{G}/tariff", f"resource/{G}/meterread"):
+        fake.status[p] = 500
+    gas.daily_ok = False
+    await acc.poll()
+    assert gas.available is False and elec.available is True and gas.data.usage == 20.0       # the last values kept
+    for p in list(fake.status):
+        fake.status.pop(p)
+    fake.status[f"resource/{E}/current"] = 500
+    await acc.poll()
+    assert elec.power_ok is False
+    fake.status.pop(f"resource/{E}/current")
+    fake.junk.add(f"resource/{E}/last-time")
+    acc._ticks = 0
+    await acc.poll()                                               # an answer that is not JSON costs that call only
+    fake.junk.discard(f"resource/{E}/last-time")
+    elec.power.timestamp = dt_util.utcnow() - timedelta(minutes=11)
+    acc.last_seen["disp1"] = dt_util.utcnow() - timedelta(minutes=11)
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    assert st(f"{E}-power").state == "unavailable" and st("disp1-connectivity", "binary_sensor").state == "off"
+    assert acc.power_w() is None and acc.gateway_online("nobody") is None
+    elec.power.units = "kW"                                       # a unit other than the one set up: not shown
+    elec.power.timestamp = dt_util.utcnow()
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    assert st(f"{E}-power").state == "unknown", st(f"{E}-power").state
+    elec.power.units = "W"
+    elec.data.meter_read = glow_api.CurrentReading(dt_util.utcnow(), 6.6, "kWh")      # the register's unit changed: held back
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    assert st(f"{E}-meterread").state == "unknown"
+    # the meter points are read again in a new half-hour window
+    acc.points_ok = False
+    fake.points[0]["isVerified"] = False
+    await acc.poll()
+    assert acc.meter_points[0].point.is_verified is False
+    print("polling  : failures keep the last values; stale power and a silent display shown so; meter points re-read")
+
+    # ---- the login refused later: the account stops asking until it is entered again
+    fake.password = "changed"
+    fake.tokens.clear()
+    await acc.poll()
+    assert acc.status == "auth_failed", acc.status
+    n = len(fake.calls)
+    acc._tick()
+    assert len(fake.calls) == n, "a refused login is not tried every minute"
+    try:
+        await acc.action("catchup")
+        raise AssertionError("refused")
+    except glow_api.GlowAuthError:
+        pass
+    r = await call("homepower/ihd/glow/save", username=fake.username, password="wrong")
+    assert r[0] == "err" and "refused" in r[2], r
+    fake.password = "secret"
+    r = await call("homepower/ihd/glow/save", username=f" {fake.username} ")      # the kept password, same user
+    assert r[0] == "ok" and r[1]["glow"]["status"] == "starting", r
+    await settle()
+    assert mgr.glow.status == "ok" and mgr.glow is not acc
+    acc = mgr.glow
+    for bad in ({"username": ""}, {"username": "x@y.z"}, {"username": fake.username, "password": "p", "prefix": "a+b"}):
+        r = await call("homepower/ihd/glow/save", **bad)
+        assert r[0] == "err", (bad, r)
+    fake.status["auth"] = 500
+    r = await call("homepower/ihd/glow/save", username=fake.username, password="secret")
+    assert "could not reach" in r[2], r
+    fake.status.pop("auth")
+    print("login    : refused later -> stops asking; saved again (password kept); wrong, empty and bad prefixes refused")
+
+    # ---- an account that cannot be read: tried again in 5 minutes
+    fake.status["virtualentity"] = 503
+    mgr.start_ihd()
+    await settle()
+    acc = mgr.glow
+    assert acc.status == "error" and not acc.ready and acc._next_try is not None
+    acc._tick()                                                     # not yet due
+    fake.status.pop("virtualentity")
+    acc._next_try = dt_util.utcnow() - timedelta(seconds=1)
+    acc._tick()
+    await settle()
+    assert acc.ready and acc.status == "ok"
+    acc._tick()                                                     # ready: a poll
+    acc._tick()                                                     # (one running: not started twice)
+    await settle()
+    try:
+        await ihd_glow.GlowAccount(hass, {"username": "u", "password": "p"}).action("catchup")
+        raise AssertionError("not read yet")
+    except glow_api.GlowError:
+        pass
+    # a home the API never serves is skipped, an outage is not; optional calls that fail are left out
+    fake.homes = [{"veId": "gone"}, {"veId": "ve1"}]
+    fake.status["virtualentity/gone/resources"] = 404
+    fake.status[f"device/resource/{E}"] = 500
+    fake.status["device"] = 404
+    fake.junk.add(f"resource/{E}/first-time")
+    mgr.start_ihd()
+    await settle()
+    assert len(mgr.glow.meters) == 2 and mgr.glow.gateways == [] and mgr.glow.meters[0].serial_number is None
+    fake.status["virtualentity/gone/resources"] = 500
+    mgr.start_ihd()
+    await settle()
+    assert mgr.glow.status == "error"
+    fake.status.clear(); fake.junk.clear(); fake.homes = [{"veId": "ve1", "name": "Home"}]
+    fake.password, fake.tokens = "secret", set()
+    fake.status["auth"] = 401
+    mgr.start_ihd()
+    await settle()
+    assert mgr.glow.status == "auth_failed"
+    fake.status.clear()
+    print("account  : unreadable -> retried; a home never served skipped; a refused login at start stops it")
+
+    # ---- the display's MQTT feed (switching it on reloads HomePower to make the sensors from it)
+    reloads.clear()
+    fake.power_units = "kWh"                                          # (no display seen by the API: no power sensor from it)
+    r = await call("homepower/ihd/glow/save", username=fake.username, password="secret", mqtt=True, prefix="glow")
+    assert r[0] == "ok" and reloads == ["e1"] and mgr.glow is None, (r, reloads)
+    for p in platforms.values():                                    # as a reload does
+        await p.async_reset()
+    while unloads:
+        unloads.pop()()
+    mgr.ihd_gen += 1
+    mgr.start_ihd()
+    await settle()
+    acc = mgr.glow
+    assert acc.mqtt_mode and acc.meters[0].name == "Home smart electricity meter" and acc.meters[0].current is None
+    gas_reg = reg.async_get_or_create("sensor", "homepower", f"glow_{G}-meterread", original_device_class="energy")
+    for dom, mod in (("sensor", sensor), ("binary_sensor", binary_sensor)):
+        p = platforms[dom]
+        await mod.async_setup_entry(hass, entry, lambda ents, p=p: hass.async_create_task(p.async_add_entities(list(ents))))
+    await hass.async_block_till_done()
+    assert st(f"{E}-power").state == "unavailable" and st(E).state == "unavailable"          # nothing from the display yet
+    now = dt_util.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    elec_msg = {"electricitymeter": {"timestamp": now, "energy": {"export": {"cumulative": 3.0, "units": "kWh"},
+                "import": {"cumulative": 6620.5, "day": 4.25, "units": "kWh", "mpan": "1100", "supplier": "ABC",
+                           "price": {"unitrate": 0.2451, "standingcharge": 0.6012}}}, "power": {"value": 1.234, "units": "kW"}}}
+    gas_msg = {"gasmeter": {"timestamp": now, "energy": {"import": {"cumulative": 900.0, "day": 2.0, "units": "kWh", "mprn": "2200",
+               "cumulativevol": 81.5, "cumulativevolunits": "m3", "price": {"unitrate": 0.06, "standingcharge": 0.3}}}}}
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/gasmeter", json.dumps(gas_msg).encode())
+    for topic, payload in (("glow/disp1/SENSOR/other", "{}"), ("other/disp1/SENSOR/gasmeter", json.dumps(gas_msg)),
+                           ("glow/disp1/SENSOR/gasmeter", "not json"), ("glow/disp1/SENSOR/gasmeter", json.dumps({"x": 1})),
+                           ("glow/d2/SENSOR/electricitymeter", json.dumps({"electricitymeter": {"energy": "x"}}))):
+        coord.glow_local.on_mqtt(topic, payload)
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))     # (the empty one above cleared the power)
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    assert acc.mqtt_messages == 4, acc.mqtt_messages
+    assert st(E).state == "4.25" and st(f"{E}-rate").state == "0.2451" and st(f"{E}-tariff").state == "0.6012"
+    assert st(f"{E}-power").state == "1234.0" and st(f"{E}-meterread").state == "6620.5", (st(f"{E}-power").state, st(f"{E}-meterread").state)
+    assert st(f"{G}-meterread").state == "900.0" and st(f"{G}-meterread").attributes["unit_of_measurement"] == "kWh"   # stays energy
+    assert reg.async_get(eid(f"{E}-export-meterread")).disabled_by is not None                                         # opt-in
+    assert coord._grid_w({}) == 1234.0
+    v = mgr.ihd_view()["glow"]
+    assert v["meters"][0]["register"] == {"value": 6620.5, "unit": "kWh"} and v["meters"][1]["register"] == {"value": 81.5, "unit": "m³"}
+    assert v["meters"][0]["rate"] == 0.2451 and v["meters"][0]["usage_kwh"] == 4.25 and v["meters"][0]["supplier"] == "ABC"
+    two = [m for m in acc.meters if m.is_electricity][0]
+    acc.meters.append(ihd_glow.GlowMeter(resource=two.resource, home=two.home, mpxn="9"))          # two electricity meters
+    coord.glow_local.on_mqtt("glow/d3/SENSOR/electricitymeter", json.dumps({"electricitymeter": {"energy": {"import": {"mpan": "7"}}}}))
+    coord.glow_local.on_mqtt("glow/d3/SENSOR/electricitymeter", json.dumps({"electricitymeter": {"energy": {"import": {"mpan": "7"}}}}))
+    assert acc.mqtt_unroutable == {"glow/d3/SENSOR/electricitymeter"}
+    acc.meters.pop()
+    acc.mqtt_mode = False
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))
+    acc.mqtt_mode = True
+    acc.meters[0].mqtt.power = None
+    assert acc._meter_power_w(acc.meters[0]) is None
+    del gas_reg
+    print("mqtt     : the display's feed: usage 4.25 kWh, rate, standing charge, 1234 W, registers (gas kept in kWh), export opt-in")
+
+    # ---- corners: the display's power only while fresh; sensors whose meter is gone; answers not as documented
+    q = acc.meters[0].mqtt
+    q.power = 1.0
+    assert acc.power_w()[0] == 1000.0
+    q.received = dt_util.utcnow() - timedelta(minutes=11)
+    assert acc.power_w() is None
+    ghost = sensor_ihd.GlowMeterSensor(coord, acc.meters[0], "usage", "ghost", True)
+    ghost._rid = "nobody"
+    assert ghost.native_value is None and ghost.available is False and ghost.last_reset is None and ghost.extra_state_attributes is None
+    waiting = sensor_ihd.GlowMeterSensor(coord, acc.meters[1], "rate", "w", True)
+    acc.meters[1].mqtt = None
+    assert waiting.native_value is None
+    tariff = sensor_ihd.GlowMeterSensor(coord, acc.meters[0], "tariff", "t", True)
+    acc.meters[0].data.tariff_history = []
+    assert tariff.extra_state_attributes == {}
+    point = sensor_ihd.GlowMeterPointSensor(coord, "nowhere", "mpxn", None)
+    assert point.extra_state_attributes is None and point.native_value is None
+    made_s, made_b = sensor_ihd.ihd_sensors, binary_sensor.ihd_binary_sensors       # a sensor failing to be made never stops the cycle
+    sensor_ihd.ihd_sensors = binary_sensor.ihd_binary_sensors = lambda coord, made: 1 / 0
+    coord.async_update_listeners()
+    sensor_ihd.ihd_sensors, binary_sensor.ihd_binary_sensors = made_s, made_b
+    listener = coord.glow_local.listener
+    coord.glow_local.listener = lambda topic, payload: 1 / 0         # nor the grid reading from the feed
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))
+    coord.glow_local.listener = listener
+    fake.register_units = "ft3"
+    rd = ihd_glow.GlowMeter(resource=glow_api.Resource("r", "gas.consumption", "g", "m3"), home=acc.meters[0].home,
+                            meter_read=glow_api.CurrentReading(dt_util.utcnow(), 1.0, "ft3"))
+    assert sensor_ihd.GlowMeterSensor(coord, rd, "meter_reading", "r", False).native_unit_of_measurement == "ft³"
+    rd.meter_read = glow_api.CurrentReading(dt_util.utcnow(), 1.0, "litres")
+    assert sensor_ihd.GlowMeterSensor(coord, rd, "meter_reading", "r", False).native_unit_of_measurement == "m³"   # the resource's
+    fake.register_units = "Wh"
+    acc.ready, acc.status = False, "error"
+    assert (await call("homepower/ihd/glow/action", action="catchup"))[2] == "the account is not read yet"
+    acc.ready, acc.status = True, "ok"
+    fake.readings[E] = [["not a time", 1.0]]                    # an answer not shaped as documented: that call only
+    acc.mqtt_mode, acc.meters[0].daily_ok = False, False
+    acc._ticks = 0
+    await acc.poll()
+    assert acc.status == "ok"
+    acc.mqtt_mode = True
+    fake.readings[E] = [[0, 7.5]]
+    print("corners  : stale display power, sensors of a meter gone, odd answers, units from the resource")
+
+    # ---- a probe that finds the login refused, or a power answer not as documented, at the start
+    orig = fake._answer
+    def refuse(path, req):
+        if path.startswith("device/resource/"):
+            fake.tokens.clear(); fake.password = "now-wrong"
+        return orig(path, req)
+    fake._answer = refuse
+    mgr.ihd_conf["glow"]["mqtt"] = False
+    mgr.start_ihd()
+    await settle()
+    assert mgr.glow.status == "auth_failed", mgr.glow.status
+    fake._answer, fake.password = orig, "secret"
+    fake.power, fake.power_units = [["x", 5]], "W"
+    mgr.start_ihd()
+    await settle()
+    assert mgr.glow.status == "ok" and mgr.glow.meters[0].current is None
+    fake.power = [[int(time.time()), 951]]
+    mgr.ihd_conf["glow"]["mqtt"] = True
+    mgr.start_ihd()
+    await settle()
+
+    # ---- removed: the sensors and devices go, a new login makes them again
+    r = await call("homepower/ihd/glow/remove")
+    assert r == ("ok", {"glow": None, "glow_integration": None}), r
+    assert not [e for e in reg.entities.values() if str(e.unique_id).startswith("glow_")] and mgr.glow is None
+    assert not [d for d in dr.async_entries_for_config_entry(dr.async_get(hass), "e1") if any(str(i).startswith("glow_") for _, i in d.identifiers)]
+    assert "glow" not in mgr.ihd_conf
+    try:
+        await hass.services.async_call("homepower", "glow_catchup", {}, blocking=True)
+        raise AssertionError("no account: the action says so")
+    except ServiceValidationError as err:
+        assert "no Glow account" in str(err), err
+    await mgr.save_glow({"username": fake.username, "password": "secret"})
+    await settle()
+    coord.async_update_listeners()
+    await hass.async_block_till_done()
+    assert eid(E) is not None
+    print("remove   : sensors and devices gone; added again, they come back")
+
+    # ---- the stored login survives a restart (and is not in the backup copy)
+    from custom_components.homepower.manager import HomePowerManager
+    await mgr._save()
+    m2 = HomePowerManager(hass)
+    await m2.async_load()
+    assert m2.ihd_conf["glow"]["username"] == fake.username and "glow" not in json.dumps(mgr.export_all({}))
+    m2.start_ihd()                                                     # (no coordinator: the account still starts)
+    m2.stop_ihd()
+    await mgr.async_close()
+    assert mgr.glow is None
+    await session.close()
+    await fake.stop()
+    print("E2E IHD OK")
+
+
+asyncio.run(main())

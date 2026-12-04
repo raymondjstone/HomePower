@@ -384,6 +384,14 @@
           "description": "The scene's name."
         }
       }
+    },
+    "glow_catchup": {
+      "name": "Glow: catch up",
+      "description": "Ask Hildebrand to fetch the smart meters' newest readings from the DCC, then read them (the IHD tab's Glow account)."
+    },
+    "glow_clear_cache": {
+      "name": "Glow: clear cache",
+      "description": "Make Hildebrand drop its cached data for the smart meters, then read them again (the IHD tab's Glow account)."
     }
   },
   "issues": {
@@ -591,6 +599,48 @@
       },
       "house_power": {
         "name": "House power"
+      },
+      "glow_usage": {
+        "name": "Usage (today)"
+      },
+      "glow_gas_usage": {
+        "name": "Usage (today)"
+      },
+      "glow_cost": {
+        "name": "Cost (today)"
+      },
+      "glow_export": {
+        "name": "Export (today)"
+      },
+      "glow_standing_charge": {
+        "name": "Standing charge"
+      },
+      "glow_rate": {
+        "name": "Rate"
+      },
+      "glow_power": {
+        "name": "Power (now)"
+      },
+      "glow_meter_reading": {
+        "name": "Meter reading"
+      },
+      "glow_export_meter_reading": {
+        "name": "Export meter reading"
+      },
+      "glow_tariff": {
+        "name": "Tariff"
+      },
+      "glow_last_reading": {
+        "name": "Last reading"
+      },
+      "glow_mpan": {
+        "name": "Meter point (MPAN)"
+      },
+      "glow_mprn": {
+        "name": "Meter point (MPRN)"
+      },
+      "glow_meter_point": {
+        "name": "Meter point"
       }
     },
     "switch": {
@@ -617,6 +667,9 @@
     },
     "scene_refused": {
       "message": "The scene was not applied: {error}"
+    },
+    "glow_refused": {
+      "message": "Glow: {error}"
     }
   }
 }

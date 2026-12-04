@@ -110,7 +110,7 @@ jobs:
                    tests/panel_dom/audit_ui.mjs tests/panel_dom/link_states.mjs tests/panel_dom/solar_forecast.mjs \
                    tests/panel_dom/field_labels.mjs tests/panel_dom/override_monitor.mjs tests/panel_dom/settings_error.mjs \
                    tests/panel_dom/report_issue.mjs tests/panel_dom/history_units.mjs tests/panel_dom/history_popup.mjs tests/panel_dom/flow_tab.mjs tests/panel_dom/flow_solar_late.mjs \
-                   tests/panel_dom/meter_form.mjs tests/panel_dom/reload_on_update.mjs tests/panel_dom/hw_report_prompt.mjs tests/panel_dom/alert_banners.mjs tests/panel_dom/soc_chart.mjs tests/panel_dom/energy_check.mjs tests/panel_dom/plan_words.mjs tests/panel_dom/sockets_tab.mjs tests/panel_dom/ideas.mjs tests/panel_dom/battery_packs.mjs tests/panel_dom/i18n.mjs; do
+                   tests/panel_dom/meter_form.mjs tests/panel_dom/reload_on_update.mjs tests/panel_dom/hw_report_prompt.mjs tests/panel_dom/alert_banners.mjs tests/panel_dom/soc_chart.mjs tests/panel_dom/energy_check.mjs tests/panel_dom/plan_words.mjs tests/panel_dom/sockets_tab.mjs tests/panel_dom/ideas.mjs tests/panel_dom/battery_packs.mjs tests/panel_dom/ihd_tab.mjs tests/panel_dom/i18n.mjs; do
             echo "::group::$t"; node "$t"; echo "::endgroup::"
           done
       - name: Install Chromium for the browser test

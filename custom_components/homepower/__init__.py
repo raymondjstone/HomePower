@@ -47,7 +47,7 @@ def _asset_tag() -> str:
 
 
 ASSET_TAG = _asset_tag()
-PLATFORMS = ["sensor", "switch"]
+PLATFORMS = ["binary_sensor", "sensor", "switch"]
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)     # set up from the UI only, nothing in configuration.yaml
@@ -101,6 +101,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     entry.async_on_unload(coordinator.async_add_listener(_cycle_done))
     prepare_devices(hass, entry, manager.devices, manager.meters)
+    manager.start_ihd()                                   # the IHD tab's Glow account, if there is a login
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     await _add_discovered(hass, entry, manager)

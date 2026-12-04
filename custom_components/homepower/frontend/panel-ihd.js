@@ -1,0 +1,124 @@
+/* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class).
+   IHD: in-home displays and the smart-meter data behind them. Today a Hildebrand Glow account (the Bright app's login):
+   each smart meter's usage, cost and export today from the DCC, its tariff, a Glow display's power and meter register,
+   the meter points and whether each display is online. Its sensors are HomePower's (manager_ihd.py, sensor_ihd.py); the
+   Hildebrand Glow (DCC) integration can be taken over, keeping its sensors' entity ids and history. */
+export default (U) => {
+  const { esc, fmtW, _t } = U;
+  const hint = (t) => `<span class="hint" style="font-size:12px;color:var(--secondary-text-color)">${t}</span>`;
+  const num = (v, d) => v == null ? "–" : Number(v).toFixed(d);
+  const when = (iso) => { if (!iso) return "–"; const d = new Date(iso); return isNaN(d) ? "–" : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" }); };
+  return {
+  // The IHD tab.
+  _ihdView() {
+    const v = this._ihd;
+    const head = `<div class="bar-actions"><h2>${_t("ihd.in_home_displays")}</h2></div>`;
+    if (!v) return head + `<div class="card empty"><h3>${_t("ihd.loading")}</h3></div>`;
+    const take = v.glow_integration ? `<div class="card" style="margin-bottom:12px"><div class="nm"><ha-icon icon="mdi:swap-horizontal"></ha-icon> <b>${_t("ihd.the_hildebrand_glow_dcc_integration_is")}</b></div>
+      <p>${_t("ihd.homepower_can_take_its_place_its")} ${_t("ihd.sensors_that_would_move")} <b>${v.glow_integration.entities}</b></p>
+      <button class="btn pri" data-act="takeover-ihd"><ha-icon icon="mdi:swap-horizontal" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.take_over_from_the_glow_integration")}</button></div>` : "";
+    const g = v.glow;
+    if (!g) {
+      return head + take + `<div class="card empty"><ha-icon icon="mdi:home-analytics"></ha-icon><h3>${_t("ihd.no_in_home_display_yet")}</h3>
+        <p>${_t("ihd.add_your_hildebrand_glow_account_the")}</p>
+        <button class="btn pri" data-act="add-ihd"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.add_glow_account")}</button></div>` + this._ihdMore();
+    }
+    const status = g.status === "ok" ? `<span class="chip" style="color:var(--hp-ok)">${_t("ihd.connected")}</span>`
+      : g.status === "starting" ? `<span class="chip">${_t("ihd.reading_the_account")}</span>`
+      : g.status === "auth_failed" ? `<span class="chip bad">${_t("ihd.login_refused_enter_it_again")}</span>`
+      : `<span class="chip bad">${_t("ihd.could_not_read_the_account")}${g.error ? ": " + esc(g.error) : ""}</span>`;
+    const acct = `<div class="card" style="margin-bottom:12px"><div class="nm" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><ha-icon icon="mdi:home-analytics"></ha-icon><b>${_t("ihd.hildebrand_glow")}</b> ${status}</div>
+      <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${esc(g.username)} · ${g.mqtt ? `${_t("ihd.live_data_from_the_display_s")} (${g.mqtt_messages} ${_t("ihd.messages")})` : _t("ihd.live_data_from_hildebrand_s_servers")}</div>
+      <div style="margin-top:12px;display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn sm" data-act="edit-ihd"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.edit")}</button>
+        <button class="btn sm" data-act="catchup-ihd" title="${_t("ihd.ask_hildebrand_to_fetch_the_newest")}"><ha-icon icon="mdi:cloud-download" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.catch_up")}</button>
+        <button class="btn sm" data-act="cache-ihd" title="${_t("ihd.make_hildebrand_drop_its_cached_data")}"><ha-icon icon="mdi:cached" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.clear_cache")}</button>
+        <button class="btn sm danger" data-act="remove-ihd"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.remove")}</button></div></div>`;
+    const meters = (g.meters || []).map((m) => {
+      const chips = [`<span class="chip">${_t("ihd.today")} <b>${num(m.usage_kwh, 2)} kWh</b></span>`];
+      if (m.has_cost) chips.push(`<span class="chip">${_t("ihd.cost_today")} <b>£${num(m.cost, 2)}</b></span>`);
+      if (m.has_export) chips.push(`<span class="chip">${_t("ihd.export_today")} <b>${num(m.export_kwh, 2)} kWh</b></span>`);
+      if (m.power_w != null) chips.push(`<span class="chip">${_t("ihd.now")} <b>${fmtW(m.power_w)}</b></span>`);
+      if (m.rate != null) chips.push(`<span class="chip">${_t("ihd.kwh", { p0: _t("ihd.rate"), p1: num(m.rate, 4) })}</span>`);
+      if (m.standing != null) chips.push(`<span class="chip">${_t("ihd.day", { p0: _t("ihd.standing_charge"), p1: num(m.standing, 4) })}</span>`);
+      const rows = [];
+      if (m.tariff) rows.push(`<tr><td>${_t("ihd.tariff")}</td><td>${esc(m.tariff)}</td></tr>`);
+      if (m.supplier) rows.push(`<tr><td>${_t("ihd.supplier")}</td><td>${esc(m.supplier)}</td></tr>`);
+      if (m.register) rows.push(`<tr><td>${_t("ihd.meter_reading")}</td><td>${num(m.register.value, 3)} ${esc(m.register.unit || "")}</td></tr>`);
+      rows.push(`<tr><td>${_t("ihd.newest_half_hour")}</td><td>${when(m.last_reading)}</td></tr>`);
+      if (m.first_reading) rows.push(`<tr><td>${_t("ihd.data_held_since")}</td><td>${when(m.first_reading)}</td></tr>`);
+      if (m.mqtt_at) rows.push(`<tr><td>${_t("ihd.display_last_sent")}</td><td>${when(m.mqtt_at)}</td></tr>`);
+      return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center"><ha-icon icon="${m.supply === "gas" ? "mdi:meter-gas" : "mdi:meter-electric"}"></ha-icon><b>${esc(m.name)}</b>${m.available ? "" : ` <span class="chip warn">${_t("ihd.no_data_yet")}</span>`}</div>
+        <div class="chips">${chips.join("")}</div><table class="kv" style="margin-top:8px;font-size:13px">${rows.join("")}</table></div>`;
+    }).join("");
+    const points = (g.meter_points || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.meter_points")}</h3><table class="kv" style="font-size:13px">${g.meter_points.map((p) =>
+      `<tr><td>${esc(p.kind)}${p.meter ? " · " + esc(p.meter) : ""}</td><td>${p.verified ? _t("ihd.verified") : _t("ihd.not_verified")}${p.valid_until ? " · " + _t("ihd.data_may_be_read_until") + " " + when(p.valid_until) : ""}</td></tr>`).join("")}</table>
+      ${hint(_t("ihd.the_meter_point_numbers_are_on"))}</div>` : "";
+    const displays = (g.displays || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.glow_displays")}</h3><table class="kv" style="font-size:13px">${g.displays.map((d) =>
+      `<tr><td>${esc(d.name)}</td><td>${d.online == null ? "–" : d.online ? `<span style="color:var(--hp-ok)">${_t("ihd.online")}</span>` : `<span style="color:#b45309">${_t("ihd.offline")}</span>`} · ${_t("ihd.last_seen")} ${when(d.last_seen)}</td></tr>`).join("")}</table></div>` : "";
+    const none = g.status === "ok" && !(g.meters || []).length ? `<div class="card empty"><h3>${_t("ihd.no_smart_meters_on_this_account")}</h3>${_t("ihd.check_in_the_bright_app_that")}</div>` : "";
+    return head + take + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._ihdMore();
+  },
+
+  // Displays that may come later.
+  _ihdMore() {
+    return `<div class="card" style="margin-top:12px"><h3>${_t("ihd.other_in_home_displays")}</h3>
+      <p>${_t("ihd.only_hildebrand_glow_is_supported_so")}</p></div>`;
+  },
+
+  _ihdModal() {
+    const g = (this._ihd && this._ihd.glow) || null;
+    const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="${_t("ihd.glow_account")}">
+      <h2>${g ? _t("ihd.edit_glow_account") : _t("ihd.add_glow_account")}</h2>
+      <p class="lead">${_t("ihd.the_email_address_and_password_you")}</p>
+      <div class="f"><label for="ihd-user">${_t("ihd.email_address")}</label><input type="email" id="ihd-user" autocomplete="username" value="${esc((g && g.username) || "")}"></div>
+      <div class="f"><label for="ihd-pass">${_t("ihd.password")}</label><input type="password" id="ihd-pass" autocomplete="current-password" placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
+      <label style="display:flex;gap:6px;align-items:center;margin:10px 0 4px"><input type="checkbox" id="ihd-mqtt" ${g && g.mqtt ? "checked" : ""}>${_t("ihd.use_the_display_s_mqtt_feed")}</label>
+      ${hint(_t("ihd.a_glow_display_can_publish_to"))}
+      <div class="f" style="margin-top:10px"><label for="ihd-prefix">${_t("ihd.mqtt_topic_prefix_optional")}</label><input type="text" id="ihd-prefix" maxlength="64" value="${esc((g && g.prefix) || "")}" placeholder="glow"></div>
+      ${hint(_t("ihd.leave_empty_to_accept_the_display"))}
+      <div class="err" id="m-err"></div>
+      <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button><button class="btn pri" data-act="save-ihd">${_t("ihd.save")}</button></div></div>
+    </div></div>`;
+    this._openModal(html);
+  },
+
+  // Clicks in the IHD tab and its form; true when the action was one of these.
+  async _ihdAct(act, t) {
+    const r = this.shadowRoot;
+    switch (act) {
+      case "add-ihd": case "edit-ihd": this._ihdModal(); return true;
+      case "save-ihd": {
+        const v = (id) => ((r.getElementById(id) || {}).value || "").trim();
+        if (!v("ihd-user")) { this._err(_t("ihd.enter_the_email_address_of_your")); return true; }
+        t.disabled = true;
+        const res = await this._call({ type: "homepower/ihd/glow/save", username: v("ihd-user"), password: (r.getElementById("ihd-pass") || {}).value || "",
+          mqtt: !!(r.getElementById("ihd-mqtt") || {}).checked, prefix: v("ihd-prefix") }, null, true);
+        t.disabled = false;
+        if (!res) return true;
+        this._ihd = res; this._closeModal(); return true;
+      }
+      case "remove-ihd":
+        if (!confirm(_t("ihd.remove_the_glow_account_from_homepower"))) return true;
+        { const res = await this._call({ type: "homepower/ihd/glow/remove" }, (m) => alert(m), true); if (res) { this._ihd = res; this._render(); } }
+        return true;
+      case "catchup-ihd": case "cache-ihd": {
+        t.disabled = true;
+        const res = await this._call({ type: "homepower/ihd/glow/action", action: act === "catchup-ihd" ? "catchup" : "clear_cache" }, (m) => alert(m), true);
+        t.disabled = false;
+        if (res && res.failed) alert(_t("ihd.hildebrand_could_not_do_it_for", { failed: res.failed }));
+        await this._tabLoad(); return true;
+      }
+      case "takeover-ihd": {
+        if (!confirm(_t("ihd.take_over_from_the_hildebrand_glow"))) return true;
+        t.disabled = true;
+        const res = await this._call({ type: "homepower/ihd/glow/takeover" }, (m) => alert(m), true);
+        t.disabled = false;
+        if (res) alert(_t("ihd.done_sensors_moved_homepower_is_restarting", { moved: res.moved }));
+        return true;
+      }
+    }
+    return false;
+  },
+  };
+};

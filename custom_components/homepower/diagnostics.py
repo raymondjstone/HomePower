@@ -8,7 +8,7 @@ from homeassistant.core import HomeAssistant
 
 from .runtime import HomePowerData
 
-REDACT = {"secret_key", "access_key", "host", "sn", "serial", "notify_service"}
+REDACT = {"secret_key", "access_key", "host", "sn", "serial", "notify_service", "username", "password"}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
@@ -21,6 +21,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "devices": coord.diagnostics(),
         "meters": list(rd.manager.meters.values()) if isinstance(rd, HomePowerData) else [],
         "sockets": list(rd.manager.sockets.values()) if isinstance(rd, HomePowerData) else [],
+        "ihd": rd.manager.ihd_view() if isinstance(rd, HomePowerData) else {},
         "view": {k: v for k, v in coord.view().items() if k != "events"},
         "events": [list(e) for e in list(coord._snap.events)[-50:]],
         "plan_notes": coord.last_result.notes,
