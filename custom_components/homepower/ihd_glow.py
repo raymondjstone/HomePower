@@ -522,4 +522,9 @@ class GlowAccount:
                 return {"value": round(m.mqtt.volume_cumulative, 3), "unit": "m³"}
             return {"value": round(m.mqtt.import_cumulative or 0.0, 3), "unit": "kWh"}
         r = m.data.meter_read
-        return {"value": r.value, "unit": r.units or m.resource.base_unit} if r is not None else None
+        if r is None:
+            return None
+        unit = r.units or m.resource.base_unit
+        if (f := ihd.ENERGY_KWH.get(ihd.unit_key(unit))) is not None:      # some meters give Wh: in kWh, as its sensor shows it
+            return {"value": round(r.value * f, 3), "unit": "kWh"}
+        return {"value": r.value, "unit": unit}

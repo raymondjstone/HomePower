@@ -192,6 +192,7 @@ async def main():
     # ---- the grid: the display's power when nothing better is set; diagnostics carry the account without its login
     acc_view = mgr.ihd_view()["glow"]
     assert acc_view["username"] == fake.username and acc_view["meters"][0]["power_w"] == 951 and acc_view["displays"][0]["online"] is True
+    assert acc_view["meters"][0]["register"] == {"value": 6613.405, "unit": "kWh"}, acc_view["meters"][0]["register"]   # (Wh from the API)
     assert coord._grid_w({}) == 951.0 and coord.grid_source == "Glow display (IHD tab)", coord.grid_source
     diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
     assert diag["ihd"]["glow"]["username"] == "**REDACTED**", diag["ihd"]["glow"]["username"]
@@ -416,6 +417,10 @@ async def main():
     rd = ihd_glow.GlowMeter(resource=glow_api.Resource("r", "gas.consumption", "g", "m3"), home=acc.meters[0].home,
                             meter_read=glow_api.CurrentReading(dt_util.utcnow(), 1.0, "ft3"))
     assert sensor_ihd.GlowMeterSensor(coord, rd, "meter_reading", "r", False).native_unit_of_measurement == "ft³"
+    rd.data.meter_read = rd.meter_read
+    assert acc._register(rd) == {"value": 1.0, "unit": "ft3"}                       # a volume is shown as given
+    rd.data.meter_read = None
+    assert acc._register(rd) is None                                                # no register read: none shown
     rd.meter_read = glow_api.CurrentReading(dt_util.utcnow(), 1.0, "litres")
     assert sensor_ihd.GlowMeterSensor(coord, rd, "meter_reading", "r", False).native_unit_of_measurement == "m³"   # the resource's
     fake.register_units = "Wh"
