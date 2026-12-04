@@ -371,6 +371,11 @@ async def main():
     assert st(f"{G}-meterread").state == "900.0" and st(f"{G}-meterread").attributes["unit_of_measurement"] == "kWh"   # stays energy
     assert reg.async_get(eid(f"{E}-export-meterread")).disabled_by is not None                                         # opt-in
     assert coord._grid_w({}) == 1234.0
+    stale = json.loads(json.dumps(elec_msg))                          # the broker's retained copy, an hour old: left out
+    stale["electricitymeter"]["timestamp"] = (dt_util.utcnow() - timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stale["electricitymeter"]["power"]["value"] = 9.9
+    coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(stale))
+    assert acc.meters[0].mqtt.power == 1.234 and coord._grid_w({}) == 1234.0, acc.meters[0].mqtt.power
     v = mgr.ihd_view()["glow"]
     assert v["meters"][0]["register"] == {"value": 6620.5, "unit": "kWh"} and v["meters"][1]["register"] == {"value": 81.5, "unit": "m³"}
     assert v["meters"][0]["rate"] == 0.2451 and v["meters"][0]["usage_kwh"] == 4.25 and v["meters"][0]["supplier"] == "ABC"

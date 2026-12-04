@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import ihd
+from .core.glow import STALE_S
 from .core.ihd import MeterData, MqttMeterData
 from .drivers.glow_api import (CurrentReading, GlowApiClient, GlowApiError, GlowAuthError, GlowDevice, GlowError, MeterPoint, Resource,
                                VirtualEntity)
@@ -433,7 +434,13 @@ class GlowAccount:
                 self.mqtt_unroutable.add(topic)
                 _LOGGER.warning("Glow: messages on %s match no meter on the account: left out", topic)
             return
-        meter.mqtt = ihd.merge_meter_data(meter.mqtt, ihd.parse_meter_payload(body, dt_util.utcnow()), dt_util.as_local)
+        now = dt_util.utcnow()
+        new = ihd.parse_meter_payload(body, now)
+        if new.timestamp is not None and (now - new.timestamp).total_seconds() > STALE_S:
+            # an old one (the broker's retained copy, handed over on subscribing): its power is not the grid now, and an
+            # old day total taken as today's would stop the real one, lower, from replacing it after 02:00
+            return
+        meter.mqtt = ihd.merge_meter_data(meter.mqtt, new, dt_util.as_local)
 
     # --- actions ------------------------------------------------------------------------------------------------------
 

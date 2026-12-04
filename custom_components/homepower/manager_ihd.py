@@ -98,7 +98,7 @@ class IhdMixin:
         if not username or not password:
             raise ValidationError("enter the email address and password of your Bright app account")
         if prefix and not ihd.valid_prefix(prefix):
-            raise ValidationError("the MQTT topic prefix may not hold +, # or spaces")
+            raise ValidationError("the MQTT topic prefix may not hold + or #")
         await self._check_login(username, password)
         self.ihd_conf["glow"] = {**old, "username": username, "password": password, "mqtt": bool(raw.get("mqtt")), "prefix": prefix}
         await self._save()

@@ -19,7 +19,8 @@ def test_units_and_windows():
     assert not ihd.should_update(datetime(2026, 1, 1, 10, 6)) and not ihd.should_update(datetime(2026, 1, 1, 10, 36))
     assert ihd.current_window(datetime(2026, 1, 1, 10, 31)) == (date(2026, 1, 1), 10, 1)
     assert ihd.current_window(datetime(2026, 1, 1, 10, 20)) is None
-    assert ihd.valid_prefix("glow") and ihd.valid_prefix("home/glow") and not ihd.valid_prefix("a+b") and not ihd.valid_prefix("x y")
+    assert ihd.valid_prefix("glow") and ihd.valid_prefix("home/glow") and not ihd.valid_prefix("a+b") and not ihd.valid_prefix("a#")
+    assert ihd.valid_prefix("my glow") and not ihd.valid_prefix("a\x00b")         # a space is allowed in a topic, as by the Glow integration
     assert not ihd.valid_prefix("/x") and not ihd.valid_prefix("")
     assert ihd.scaled(None, 1, 2) is None and ihd.scaled("x", 1, 2) is None and ihd.scaled(1234, 100, 2) == 12.34
 

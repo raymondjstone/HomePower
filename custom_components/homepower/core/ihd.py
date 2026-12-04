@@ -41,7 +41,7 @@ ENERGY_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}
 POWER_KW = {"w": 0.001, "kw": 1.0}
 VOLUME_M3 = {"m3": 1.0, "m³": 1.0, "ft3": 0.028316846592, "ft³": 0.028316846592}
 
-_PREFIX_RX = re.compile(r"^[^#+/\s][^#+\s]*$")
+_PREFIX_RX = re.compile(r"^[^#+/\x00][^#+\x00]*$")       # as the Glow integration takes it: a topic may hold a space
 
 
 def unit_key(units: Any) -> str:
