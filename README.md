@@ -609,9 +609,9 @@ and `homepower.glow_clear_cache` actions.
 
 **Moving from the Hildebrand Glow (DCC) integration.** When that integration is set up, the IHD tab offers to **take
 over** from it: its login (and MQTT choice) is kept in HomePower, the integration is turned off (not deleted: turn it on
-again under Settings > Devices & services if you change your mind, after removing the account here), its sensors are
-removed and HomePower makes the same ones **under the same entity ids**, so dashboards, automations and the Energy
-dashboard's history carry on. HomePower restarts to make them. A sensor HomePower had already made for the same meter
+again under Settings > Devices & services if you change your mind, after removing the account here), its sensors move
+to HomePower **under the same entity ids**, with what you set on them (name, icon, area, display unit, hidden or
+disabled), so dashboards, automations and the Energy dashboard's history carry on. HomePower restarts to make them. A sensor HomePower had already made for the same meter
 gives way to the Glow one's id.
 
 The login is kept in HomePower's own storage, like EcoFlow's keys: never in backups, the debug file or diagnostics. If

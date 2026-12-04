@@ -141,6 +141,8 @@ class GlowAccount:
         self._unsub: Callable[[], None] | None = None
         self._next_try: datetime | None = None
         self._task: asyncio.Task[None] | None = None
+        self._mqtt_unsub: Callable[[], None] | None = None
+        self._mqtt_trying = False
         self.changed: Callable[[], None] | None = None     # told when there is something new for the sensors
 
     # --- life ---------------------------------------------------------------------------------------------------------
@@ -150,14 +152,51 @@ class GlowAccount:
 
         self._unsub = async_track_time_interval(self.hass, self._tick, timedelta(seconds=ihd.ACCOUNT_POLL_S))
         self._spawn(self._setup())
+        self._ensure_mqtt()
 
     def stop(self) -> None:
         self._stopped = True
         if self._unsub is not None:
             self._unsub()
             self._unsub = None
+        if self._mqtt_unsub is not None:
+            self._mqtt_unsub()
+            self._mqtt_unsub = None
         if self._task is not None and not self._task.done():
             self._task.cancel()
+
+    def _own_topic(self) -> str | None:
+        """The feed's topic filter when its prefix has more than one level ("home/glow"): glow_local listens on +/+/SENSOR/+,
+        which only a one-level prefix matches, so the account listens itself (the Glow integration's {prefix}/+/SENSOR/+)."""
+        prefix = str(self.conf.get("prefix") or "").strip("/")
+        return f"{prefix}/+/SENSOR/+" if self.mqtt_mode and "/" in prefix else None
+
+    def _ensure_mqtt(self) -> None:
+        """Listen on the feed's own topic if it needs one, once MQTT is set up (tried again each minute until then)."""
+        if self._mqtt_unsub is None and not self._mqtt_trying and not self._stopped and self._own_topic() is not None \
+                and "mqtt" in self.hass.config.components:
+            self._mqtt_trying = True
+            self.hass.async_create_background_task(self._subscribe(), "homepower glow mqtt")
+
+    async def _subscribe(self) -> None:
+        from homeassistant.components import mqtt
+        from homeassistant.core import callback
+
+        @callback
+        def _msg(msg: Any) -> None:
+            self.on_mqtt(msg.topic, msg.payload)
+
+        try:
+            unsub = await mqtt.async_subscribe(self.hass, str(self._own_topic()), _msg, 0)
+        except Exception:  # noqa: BLE001 - tried again next minute
+            _LOGGER.debug("Glow: could not listen on the display's MQTT feed", exc_info=True)
+            return
+        finally:
+            self._mqtt_trying = False
+        if self._stopped:           # stopped while subscribing: let it go, or it outlives the account
+            unsub()
+        else:
+            self._mqtt_unsub = unsub
 
     def _spawn(self, coro: Coroutine[Any, Any, None]) -> None:
         if self._stopped or (self._task is not None and not self._task.done()):
@@ -166,6 +205,7 @@ class GlowAccount:
         self._task = self.hass.async_create_background_task(coro, "homepower glow")
 
     def _tick(self, _now: Any = None) -> None:
+        self._ensure_mqtt()
         if self.status == "auth_failed":
             return                 # until the login is saved again: never try a refused password every minute
         if not self.ready:

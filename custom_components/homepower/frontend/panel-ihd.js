@@ -114,8 +114,9 @@ export default (U) => {
         t.disabled = true;
         const res = await this._call({ type: "homepower/ihd/glow/takeover" }, (m) => alert(m), true);
         t.disabled = false;
-        if (res) alert(_t("ihd.done_sensors_moved_homepower_is_restarting", { moved: res.moved }));
-        return true;
+        if (!res) return true;
+        alert(_t("ihd.done_sensors_moved_homepower_is_restarting", { moved: res.moved }));
+        await this._tabLoad(); return true;         // (the offer is gone: the integration is off)
       }
     }
     return false;

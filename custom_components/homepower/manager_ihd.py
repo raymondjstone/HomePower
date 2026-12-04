@@ -146,9 +146,9 @@ class IhdMixin:
 
     async def glow_takeover(self) -> dict[str, Any]:
         """Take over from the Hildebrand Glow (DCC) integration: its login (and MQTT choice) is kept here, the integration
-        is disabled (not deleted: it can be turned back on), its sensors are removed, and HomePower makes the same ones
-        under the same entity ids, so dashboards, automations and the Energy dashboard's history carry on. HomePower is
-        reloaded to make them."""
+        is disabled (not deleted: it can be turned back on), its sensors' registry entries are moved to HomePower, and
+        HomePower makes the same sensors under them: the same entity ids and settings, so dashboards, automations and the
+        Energy dashboard's history carry on. HomePower is reloaded to make them."""
         from homeassistant.config_entries import ConfigEntryDisabler
         from homeassistant.helpers import entity_registry as er
 
@@ -165,14 +165,14 @@ class IhdMixin:
         moved = {f"{GLOW_UID}{e.unique_id}": e.entity_id for e in self._glow_entities() if e.config_entry_id == src.entry_id}
         await self.hass.config_entries.async_set_disabled_by(src.entry_id, ConfigEntryDisabler.USER)
         reg = er.async_get(self.hass)
-        for e in self._glow_entities():
-            if e.config_entry_id == src.entry_id:
-                reg.async_remove(e.entity_id)
         for e in list(reg.entities.values()):      # HomePower's own made before (both were running): the old ids win
             if e.platform == DOMAIN and e.unique_id in moved and e.entity_id != moved[e.unique_id]:
                 reg.async_remove(e.entity_id)
                 # Home Assistant would give it its old id back when it is made again: forgotten, so the Glow one is used
                 getattr(reg, "deleted_entities", {}).pop((e.domain, DOMAIN, e.unique_id), None)
+        for e in self._glow_entities():
+            if e.config_entry_id == src.entry_id:
+                self._move_entity(reg, e.entity_id, f"{GLOW_UID}{e.unique_id}")
         self.ihd_conf["glow"] = {"username": username, "password": password, "mqtt": bool(src.options.get("mqtt_enabled")),
                                  "prefix": str(src.options.get("mqtt_topic_prefix") or ""), "entity_ids": moved}
         await self._save()
@@ -181,3 +181,17 @@ class IhdMixin:
             self.hass.config_entries.async_schedule_reload(self._entry_id())
         _LOGGER.info("HomePower took over %d sensors from the Hildebrand Glow (DCC) integration", len(moved))
         return {"moved": len(moved)}
+
+    def _move_entity(self, reg: Any, entity_id: str, unique_id: str) -> None:
+        """One of the Glow integration's registry entries, moved to HomePower rather than removed, so what the user set
+        on it (name, icon, area, display unit, hidden or disabled) stays. (Turning the integration off marked it disabled
+        by its config entry: Home Assistant takes that off when it moves to HomePower's.) Removed instead if it cannot be
+        moved (still loaded): HomePower then makes it anew, same id."""
+        from .const import DOMAIN
+
+        try:
+            reg.async_update_entity_platform(entity_id, DOMAIN, new_config_entry_id=self._entry_id(), new_unique_id=unique_id,
+                                             new_device_id=None)
+        except ValueError:
+            _LOGGER.debug("could not move %s to HomePower: removed, made anew", entity_id, exc_info=True)
+            reg.async_remove(entity_id)

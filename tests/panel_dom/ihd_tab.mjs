@@ -35,7 +35,7 @@ el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Pr
     if (m.type === "homepower/ihd/glow/save") { if (refuse) throw new Error(refuse); ihd = { glow: { ...account, status: "starting" }, glow_integration: null }; return clone(ihd); }
     if (m.type === "homepower/ihd/glow/remove") { ihd = { glow: null, glow_integration: null }; return clone(ihd); }
     if (m.type === "homepower/ihd/glow/action") return { failed: m.action === "clear_cache" ? 2 : 0 };
-    if (m.type === "homepower/ihd/glow/takeover") return { moved: 9 };
+    if (m.type === "homepower/ihd/glow/takeover") { ihd = { ...ihd, glow_integration: null }; return { moved: 9 }; }
     return {};
   } };
 await new Promise((r) => setTimeout(r, 200));
@@ -58,6 +58,7 @@ check(/Hildebrand Glow \(DCC\) integration is set up/.test(text()) && /9/.test(t
 check(/Other in-home displays/.test(text()), "says which other displays are planned");
 await click('[data-act="takeover-ihd"]');
 check(sent.some((m) => m.type === "homepower/ihd/glow/takeover") && /9 sensors moved/.test(alerts.pop() || ""), "take over: done, and says so");
+check(!el.shadowRoot.querySelector('[data-act="takeover-ihd"]'), "take over: the offer is gone once done");
 
 // the form: refused, then saved
 await click('[data-act="add-ihd"]');

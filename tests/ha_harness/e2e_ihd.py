@@ -43,7 +43,9 @@ async def main():
     hass.config_entries.async_schedule_reload = lambda eid: reloads.append(eid)
 
     async def disable(entry_id, by):          # (the real one unloads the entry through the integration loader, not set up here)
-        object.__setattr__(hass.config_entries.async_get_entry(entry_id), "disabled_by", by)
+        e = hass.config_entries.async_get_entry(entry_id)
+        object.__setattr__(e, "disabled_by", by)
+        er.async_config_entry_disabled_by_changed(reg, e)      # as the real one does: its enabled entities marked disabled
         return True
     hass.config_entries.async_set_disabled_by = disable
     entry.runtime_data.coordinator = coord
@@ -120,12 +122,32 @@ async def main():
     assert "no login" in (await call("homepower/ihd/glow/takeover"))[2]
     hass.config_entries.async_update_entry(old, data=old_data)
 
+    # what the user set on the Glow sensors: a name and icon on one, another disabled by them
+    from homeassistant.helpers.entity_registry import RegistryEntryDisabler
+    reg.async_update_entity(had[f"glow_{E}"], name="House meter", icon="mdi:home-lightning-bolt")
+    reg.async_update_entity(had[f"glow_{G}"], disabled_by=RegistryEntryDisabler.USER)
+    # one that cannot be moved (still loaded): removed instead, made anew under the same id
+    real_move, stuck = reg.async_update_entity_platform, had[f"glow_{E}-rate"]
+
+    def move(entity_id, *a, **kw):
+        if entity_id == stuck:
+            raise ValueError("Only entities that haven't been loaded can be migrated")
+        return real_move(entity_id, *a, **kw)
+    reg.async_update_entity_platform = move
     r = await call("homepower/ihd/glow/takeover")
+    reg.async_update_entity_platform = real_move
     assert r == ("ok", {"moved": 6}), r
     assert old.disabled_by is not None and reloads == ["e1"], (old.disabled_by, reloads)
     assert not [e for e in reg.entities.values() if e.platform == "hildebrandglow_dcc"] and reg.async_get(mine) is None
     assert mgr.ihd_conf["glow"]["entity_ids"] == had and mgr.ihd_conf["glow"]["mqtt"] is False
-    print("takeover : login kept, integration turned off, its 6 sensors' ids kept for HomePower")
+    kept = reg.async_get(had[f"glow_{E}"])
+    assert (kept.platform, kept.unique_id, kept.config_entry_id, kept.name, kept.icon, kept.disabled_by) == \
+        ("homepower", f"glow_{E}", entry.entry_id, "House meter", "mdi:home-lightning-bolt", None), kept
+    assert reg.async_get(had[f"glow_{G}"]).disabled_by == RegistryEntryDisabler.USER       # the user's choice stays
+    reg.async_update_entity(had[f"glow_{G}"], disabled_by=None)                            # (read below)
+    assert reg.async_get(stuck) is None
+    assert all(reg.async_get(e).disabled_by is None for u, e in had.items() if e not in (stuck, had[f"glow_{G}"]))
+    print("takeover : login kept, integration turned off, its 6 sensors moved to HomePower with their settings")
 
     # ---- as after the reload: the account starts, the sensors are made with the old ids
     mgr.start_ihd()
@@ -408,6 +430,56 @@ async def main():
     acc.mqtt_mode = True
     fake.readings[E] = [[0, 7.5]]
     print("corners  : stale display power, sensors of a meter gone, odd answers, units from the resource")
+
+    # ---- a feed prefix of more than one level ("home/glow"): glow_local's +/+/SENSOR/+ misses it, the account listens itself
+    from homeassistant.components import mqtt as _mqtt
+    subs, real_sub = [], _mqtt.async_subscribe
+
+    async def fake_sub(hass_, topic, cb, qos=0):
+        await asyncio.sleep(0)                                         # (a real subscription waits on the broker)
+        if not subs:
+            subs.append(None)
+            raise RuntimeError("broker not ready")                   # the first try fails: tried again next minute
+        subs.append((topic, cb))
+        return lambda: subs.append("unsub")
+    _mqtt.async_subscribe = fake_sub
+    had_mqtt = "mqtt" in hass.config.components
+    if had_mqtt:
+        hass.config.components.remove("mqtt")
+    conf = {"username": fake.username, "password": "secret", "mqtt": True, "prefix": "home/glow"}
+    assert ihd_glow.GlowAccount(hass, {**conf, "prefix": "glow"})._own_topic() is None              # one level: glow_local's
+    deep = ihd_glow.GlowAccount(hass, conf)
+    deep.start()                                                       # no MQTT yet: nothing tried
+    await hass.async_block_till_done()
+    assert subs == []
+    hass.config.components.add("mqtt")
+    deep._tick()
+    await hass.async_block_till_done()
+    assert subs == [None] and deep._mqtt_unsub is None and not deep._mqtt_trying
+    deep._tick()
+    await hass.async_block_till_done()
+    assert subs[-1][0] == "home/glow/+/SENSOR/+", subs
+    for _ in range(500):
+        if deep.ready:
+            break
+        await asyncio.sleep(0.02)
+    subs[-1][1](type("Msg", (), {"topic": "home/glow/disp1/SENSOR/electricitymeter", "payload": json.dumps(elec_msg)})())
+    assert deep.mqtt_messages == 1 and deep.meters[0].mqtt.power == 1.234
+    deep.stop()
+    assert subs[-1] == "unsub" and deep._mqtt_unsub is None
+    late = ihd_glow.GlowAccount(hass, conf)
+    n = len(subs)
+    late.start()
+    late.stop()                                                        # stopped while subscribing: let go at once
+    for _ in range(200):
+        if len(subs) >= n + 2:
+            break
+        await asyncio.sleep(0.01)
+    assert subs[n][0] == "home/glow/+/SENSOR/+" and subs[n + 1:] == ["unsub"] and late._mqtt_unsub is None, subs[n:]
+    _mqtt.async_subscribe = real_sub
+    if not had_mqtt:
+        hass.config.components.remove("mqtt")
+    print("prefix   : a two-level MQTT prefix is listened on as home/glow/+/SENSOR/+, retried until MQTT is there")
 
     # ---- a probe that finds the login refused, or a power answer not as documented, at the start
     orig = fake._answer
