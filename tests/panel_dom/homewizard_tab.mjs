@@ -77,6 +77,11 @@ check(/L1 -676 W · L2 133 W · L3 18 W/.test(t) && /ISKRA/.test(t) && /Local AP
 check(/no answer from 192\.168\.1\.51/.test(t), "a meter not answering says why");
 check(/Token refused: remove it and pair it again/.test(t), "a refused token says to pair again");
 check(/Waiting for its first reading/.test(t), "a meter with no reading yet says so");
+const tiles = [...el.shadowRoot.querySelectorAll(".g-over .tile")].map((x) => [...x.children].map((c) => c.textContent.trim()).join(" ").replace(/\s+/g, " "));
+check(tiles.some((x) => /Power now 678 W exporting · Hall <b>/.test(x)) && tiles.some((x) => /Gas meter 2569\.6 m³/.test(x)), "at a glance: the P1 meter's power and gas");
+el._ihd = { ...ihd, homewizard: [{ ...meter, reading: { ...meter.reading, power_w: 5, gas_m3: null } }] }; el._render();
+check([...el.shadowRoot.querySelectorAll(".g-over .tile")].some((x) => /Power now5 Wbalanced/.test(x.textContent)), "a few watts: balanced");
+el._ihd = clone(ihd); el._render();
 
 // ---- edit: the form filled in, saved with its id; no Pair button
 await click('[data-act="edit-hw"][data-id="3c39e7aabbcc"]');

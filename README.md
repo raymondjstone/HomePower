@@ -586,7 +586,10 @@ backups and the debug file (without their names or sensors).
 
 The **IHD** tab connects your smart meter's in-home display account or meter reader. Today that is **Hildebrand Glow**
 (the Bright app's login, with or without a Glow display or Glow Stick) and the **HomeWizard Wi-Fi P1 meter** (see
-[below](#homewizard-p1-meter)). With a Glow account HomePower shows, for each smart meter (electricity and gas):
+[below](#homewizard-p1-meter)). The top of the tab shows the figures at a glance, from whatever is set up: power now
+(importing or exporting; a P1 meter's first, as it is seconds old), electricity and gas used today with their cost, the
+total cost today, export today, the unit rate and standing charge, and a P1 meter's gas reading. With a Glow account
+HomePower shows, for each smart meter (electricity and gas):
 
 - usage today (from the DCC, half-hourly; until about 01:05 it shows yesterday's, as the DCC is still completing it),
   cost today, export today (where the account has an export meter), the unit rate, standing charge and tariff;

@@ -5,6 +5,7 @@
    Hildebrand Glow (DCC) integration can be taken over, keeping its sensors' entity ids and history. */
 export default (U) => {
   const { esc, fmtW, _t } = U;
+  const INK = U.INK || {};
   const hint = (t) => `<span class="hint" style="font-size:12px;color:var(--secondary-text-color)">${t}</span>`;
   const num = (v, d) => v == null ? "–" : Number(v).toFixed(d);
   const when = (iso) => { if (!iso) return "–"; const d = new Date(iso); return isNaN(d) ? "–" : d.toLocaleString([], { dateStyle: "short", timeStyle: "short" }); };
@@ -18,8 +19,9 @@ export default (U) => {
       <p>${_t("ihd.homepower_can_take_its_place_its")} ${_t("ihd.sensors_that_would_move")} <b>${v.glow_integration.entities}</b></p>
       <button class="btn pri" data-act="takeover-ihd"><ha-icon icon="mdi:swap-horizontal" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.take_over_from_the_glow_integration")}</button></div>` : "";
     const g = v.glow;
+    const top = this._ihdHeadline(v);
     if (!g) {
-      return head + take + `<div class="card empty"><ha-icon icon="mdi:home-analytics"></ha-icon><h3>${_t("ihd.no_in_home_display_yet")}</h3>
+      return head + take + top + `<div class="card empty"><ha-icon icon="mdi:home-analytics"></ha-icon><h3>${_t("ihd.no_in_home_display_yet")}</h3>
         <p>${_t("ihd.add_your_hildebrand_glow_account_the")}</p>
         <button class="btn pri" data-act="add-ihd"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.add_glow_account")}</button></div>` + this._hwView() + this._ihdMore();
     }
@@ -57,7 +59,52 @@ export default (U) => {
     const displays = (g.displays || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.glow_displays")}</h3><table class="kv" style="font-size:13px">${g.displays.map((d) =>
       `<tr><td>${esc(d.name)}</td><td>${d.online == null ? "–" : d.online ? `<span style="color:var(--hp-ok)">${_t("ihd.online")}</span>` : `<span style="color:#b45309">${_t("ihd.offline")}</span>`} · ${_t("ihd.last_seen")} ${when(d.last_seen)}</td></tr>`).join("")}</table></div>` : "";
     const none = g.status === "ok" && !(g.meters || []).length ? `<div class="card empty"><h3>${_t("ihd.no_smart_meters_on_this_account")}</h3>${_t("ihd.check_in_the_bright_app_that")}</div>` : "";
-    return head + take + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._hwView() + this._ihdMore();
+    return head + take + top + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._hwView() + this._ihdMore();
+  },
+
+  // The figures at a glance, from whatever is set up: power now, today's use and cost, export, gas, the rate.
+  _ihdHeadline(v) {
+    const g = (v.glow && v.glow.status === "ok" && v.glow.meters) || [];
+    const elec = g.find((m) => m.supply !== "gas" && m.available) || null, gas = g.find((m) => m.supply === "gas" && m.available) || null;
+    const hws = (v.homewizard || []).filter((m) => m.online && m.reading);
+    const money = (x) => `£${num(x, 2)}`;
+    const tile = (label, val, sub, icon, colour) => `<div class="card tile"><ha-icon icon="${icon}" style="color:${colour || INK.auto || "var(--primary-color)"}"></ha-icon>
+      <div class="lbl">${label}</div><div class="val"${colour ? ` style="color:${colour}"` : ""}>${val}</div><div class="sub">${sub}</div></div>`;
+    const tiles = [];
+    // power now: a P1 meter (seconds old) first, else the Glow display's
+    const hwPower = hws.find((m) => m.reading.power_w != null);
+    const pw = hwPower ? hwPower.reading.power_w : elec && elec.power_w != null ? elec.power_w : null;
+    if (pw != null) {
+      const way = Math.abs(pw) < 20 ? _t("ihd.top_balanced") : pw > 0 ? _t("ihd.top_importing") : _t("ihd.top_exporting");
+      tiles.push(tile(_t("ihd.top_power_now"), fmtW(Math.abs(pw)), `${way} · ${esc(hwPower ? hwPower.name : elec.name)}`,
+        "mdi:transmission-tower", Math.abs(pw) < 20 ? "" : pw > 0 ? INK.err : INK.charge));
+    }
+    if (elec && elec.usage_kwh != null) {
+      tiles.push(tile(_t("ihd.top_electricity_today"), `${num(elec.usage_kwh, 2)}<small> kWh</small>`,
+        elec.has_cost && elec.cost != null ? _t("ihd.top_costing", { p0: money(elec.cost) }) : _t("ihd.top_so_far"), "mdi:flash"));
+    }
+    const costs = [elec, gas].filter((m) => m && m.has_cost && m.cost != null);
+    if (costs.length) {
+      const total = costs.reduce((a, m) => a + Number(m.cost), 0);
+      const parts = costs.map((m) => `${m.supply === "gas" ? _t("ihd.top_gas") : _t("ihd.top_electricity")} ${money(m.cost)}`).join(" · ");
+      tiles.push(tile(_t("ihd.top_cost_today"), money(total), costs.length > 1 ? parts : _t("ihd.top_so_far_as_hildebrand"), "mdi:cash", INK.warn));
+    }
+    if (gas && gas.usage_kwh != null) {
+      tiles.push(tile(_t("ihd.top_gas_today"), `${num(gas.usage_kwh, 2)}<small> kWh</small>`,
+        gas.has_cost && gas.cost != null ? _t("ihd.top_costing", { p0: money(gas.cost) }) : _t("ihd.top_so_far"), "mdi:fire", "#ea580c"));
+    }
+    if (elec && elec.has_export && elec.export_kwh != null) {
+      tiles.push(tile(_t("ihd.top_exported_today"), `${num(elec.export_kwh, 2)}<small> kWh</small>`, _t("ihd.top_to_the_grid"), "mdi:transmission-tower-export", INK.charge));
+    }
+    if (elec && elec.rate != null) {
+      tiles.push(tile(_t("ihd.top_unit_rate"), _t("ihd.top_rate_value", { p0: num(elec.rate, 3) }),
+        elec.standing != null ? _t("ihd.top_standing", { p0: `£${num(elec.standing, 2)}` }) : esc(elec.tariff || ""), "mdi:tag-outline"));
+    }
+    const hwGas = hws.find((m) => m.reading.gas_m3 != null);
+    if (hwGas && !gas) {
+      tiles.push(tile(_t("ihd.top_gas_meter"), `${num(hwGas.reading.gas_m3, 1)}<small> m³</small>`, esc(hwGas.name), "mdi:meter-gas", "#ea580c"));
+    }
+    return tiles.length ? `<div class="grid g-tiles g-over" style="margin-bottom:16px">${tiles.join("")}</div>` : "";
   },
 
   // HomeWizard Wi-Fi P1 meters: read on the home network.

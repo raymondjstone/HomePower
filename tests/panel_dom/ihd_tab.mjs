@@ -88,6 +88,20 @@ check(/6613\.405 kWh/.test(t) && /No data yet/.test(t) && /ABC/.test(t), "the re
 check(!el.shadowRoot.innerHTML.includes("Fixed <b>") && el.shadowRoot.innerHTML.includes("Fixed &lt;b&gt;"), "names are escaped");
 check(/MPAN/.test(t) && /Verified/.test(t) && /Not verified/.test(t) && !/1100/.test(t), "meter points without their numbers");
 check(/Glow Display/.test(t) && /Online/.test(t) && /Offline/.test(t), "displays online and offline");
+// the figures at a glance: power now, electricity and its cost, the total cost, export, the rate
+const tiles = () => [...el.shadowRoot.querySelectorAll(".g-over .tile")].map((x) => [...x.children].map((c) => c.textContent.trim()).join(" ").replace(/\s+/g, " "));
+let tl = tiles();
+check(tl.some((x) => /Power now 951 W importing · Smart electricity meter/.test(x)), "at a glance: power now, importing, from which meter");
+check(tl.some((x) => /Electricity today 7\.75 kWh costing £3\.12 so far/.test(x)) && tl.some((x) => /Cost today £3\.12 so far today/.test(x)), "electricity today and the cost so far");
+check(tl.some((x) => /Exported today 1\.20 kWh/.test(x)) && tl.some((x) => /Unit rate £0\.245\/kWh standing charge £0\.60 a day/.test(x)), "export and the rate");
+check(!tl.some((x) => /Gas today/.test(x)), "no gas tile while the gas meter has no data");
+const gasOn = { ...account.meters[1], available: true, usage_kwh: 20.5, cost: 1.5, has_cost: true };
+el._ihd = { glow: { ...account, meters: [{ ...account.meters[0], power_w: -400, standing: null }, gasOn] } }; el._render();
+tl = tiles();
+check(tl.some((x) => /Cost today £4\.62 electricity £3\.12 · gas £1\.50/.test(x)) && tl.some((x) => /Gas today 20\.50 kWh costing £1\.50/.test(x)), "with gas: the total split, and gas today");
+check(tl.some((x) => /Power now 400 W exporting/.test(x)) && tl.some((x) => /Unit rate £0\.245\/kWh Fixed/.test(x)), "exporting; with no standing charge, the tariff");
+el._ihd = { glow: { ...account, status: "starting" } }; el._render();
+check(!el.shadowRoot.querySelector(".g-over"), "nothing at a glance while the account is being read");
 for (const [status, re] of [["auth_failed", /Login refused/], ["error", /Could not read the account: down/], ["starting", /Reading the account/]]) {
   el._ihd = { glow: { ...account, status, error: status === "error" ? "down" : "", meters: [], meter_points: [], displays: [] } }; el._render();
   check(re.test(text()), `status ${status}`);
