@@ -47,6 +47,19 @@ async def panel_ok():
          panel_custom.async_register_panel, frontend.add_extra_js_url) = real
     assert data == {"ui_api": True} and static and not notes, (data, static, notes)
     assert extra and "homepower-card.js" in extra[0], extra
+    # set up again after a reload (the panel left in place): neither taken down nor registered again, so whoever has it open
+    # stays in it rather than being sent to the default dashboard
+    PANEL_URL = hp.PANEL_URL
+    hass.data.setdefault(frontend.DATA_PANELS, {})[PANEL_URL] = object()
+    took = []
+    frontend.async_remove_panel, frontend.add_extra_js_url = (lambda *a, **kw: took.append("removed")), (lambda hass, url: took.append(url))
+    try:
+        await hp._async_register_panel(hass)
+    finally:
+        frontend.async_remove_panel, frontend.add_extra_js_url = real[3], real[5]
+    assert took == [], took
+    hp._remove_panel(hass)                                     # (turned off: it goes; HA's own removal, nothing left behind)
+    assert PANEL_URL not in hass.data[frontend.DATA_PANELS]
     print("panel    : set up when Home Assistant's web parts are there")
     await h.stop()
 

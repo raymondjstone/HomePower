@@ -125,6 +125,7 @@ async def entry():
     await stops[-1](None)                               # Home Assistant stopping: batteries are handed back
     rd = fake_entry.runtime_data
     rd.coordinator.release_all = aboom
+    fake_entry.disabled_by = "user"                            # turned off (not a reload): its panel goes
     assert await hp.async_unload_entry(hass, fake_entry)      # unloading finishes even if the hand-back does not
     hp.HomePowerCoordinator, hp._async_setup_ui_api, hp._async_register_panel, hp.async_track_time_interval = real
     print("entry    : retried when the first read fails; daily copy; stop and unload")
