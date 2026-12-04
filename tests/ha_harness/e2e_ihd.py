@@ -218,6 +218,11 @@ async def main():
     fake.status.pop(f"resource/{EX}/cache")
     print("actions  : catch up and clear cache, from the panel and as actions; a failure is reported")
 
+    # ---- the minute's timer runs its update on the event loop (a plain function would be run in a worker thread, where the
+    # update it starts is dropped: "Task was destroyed but it is pending", nothing read after the first time)
+    from homeassistant.core import HassJob, HassJobType
+    assert HassJob(acc._tick).job_type is HassJobType.Callback
+
     # ---- polling: a meter whose data all fails is shown so; the power goes stale; a display goes offline
     acc._ticks = 0
     for p in (f"resource/{G}/readings", f"resource/{GC}/readings", f"resource/{G}/last-time", f"resource/{G}/catchup", f"resource/{GC}/tariff-list", f"resource/{G}/tariff", f"resource/{G}/meterread"):

@@ -17,6 +17,7 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
+from homeassistant.core import callback
 from homeassistant.util import dt as dt_util
 
 from .core import ihd
@@ -206,7 +207,10 @@ class GlowAccount:
             return
         self._task = self.hass.async_create_background_task(coro, "homepower glow")
 
+    @callback
     def _tick(self, _now: Any = None) -> None:
+        # (a callback: run on the event loop. Without it Home Assistant runs the timer's function in a worker thread, where
+        # the update it starts is never run: only the first read after a restart ever happened)
         self._ensure_mqtt()
         if self.status == "auth_failed":
             return                 # until the login is saved again: never try a refused password every minute
