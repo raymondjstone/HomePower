@@ -133,6 +133,7 @@ class GlowAccount:
         self.last_seen: dict[str, datetime] = {}
         self.points_window: Any = None
         self.points_ok = False
+        self.points_found = True               # the account's meter points could be listed (False: tried again each half hour)
         self.ready = False                     # discovery done: the sensors can be made
         self.mqtt_messages = 0
         self.mqtt_unroutable: set[str] = set()
@@ -293,7 +294,9 @@ class GlowAccount:
 
     async def _discover_meter_points(self) -> list[GlowMeterPoint]:
         out: list[GlowMeterPoint] = []
-        for point in await _probe(self.client.get_meter_points(), "read the meter points") or []:
+        points = await _probe(self.client.get_meter_points(), "read the meter points")
+        self.points_found = points is not None
+        for point in points or []:
             rids = await _probe(self.client.get_meter_point_resources(point.mpxn), "read a meter point's resources") or []
             meter = next((m for m in self.meters if m.resource.id in rids), None)
             supply = {"mpan": "electricity", "mprn": "gas"}.get(point.kind)
@@ -396,7 +399,13 @@ class GlowAccount:
             if ok and seen is not None:
                 self.last_seen[g.id] = seen
         window = ihd.current_window(dt_util.now())
-        if self.meter_points and (not self.points_ok or (window is not None and window != self.points_window)):
+        if not self.points_found and window is not None and window != self.points_window:
+            # they could not be listed when the account was read (a moment's outage): their sensors, and the MPAN / MPRN
+            # the display's messages are routed by, would otherwise never come until a restart
+            self.points_window = window
+            self.meter_points = await self._discover_meter_points()
+            self.points_ok = bool(self.meter_points)
+        elif self.meter_points and (not self.points_ok or (window is not None and window != self.points_window)):
             ok, points = await calls(self.client.get_meter_points())
             self.points_ok = ok
             if ok:

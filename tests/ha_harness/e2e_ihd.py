@@ -256,6 +256,20 @@ async def main():
     fake.points[0]["isVerified"] = False
     await acc.poll()
     assert acc.meter_points[0].point.is_verified is False
+    # they could not be listed when the account was read: tried again in the next half-hour window, not only after a restart
+    had_points = len(acc.meter_points)
+    fake.status["user/verification/status"] = 500
+    acc.meter_points = await acc._discover_meter_points()
+    assert acc.meter_points == [] and acc.points_found is False
+    fake.status.pop("user/verification/status")
+    real_window = ihd_glow.ihd.current_window
+    ihd_glow.ihd.current_window = lambda now: None                  # outside a window: not yet
+    await acc.poll()
+    assert acc.meter_points == []
+    ihd_glow.ihd.current_window = lambda now: ("w", 1, 1)
+    await acc.poll()
+    ihd_glow.ihd.current_window = real_window
+    assert len(acc.meter_points) == had_points and acc.points_found and acc.points_ok and elec.mpxn == "1100", acc.meter_points
     print("polling  : failures keep the last values; stale power and a silent display shown so; meter points re-read")
 
     # ---- the login refused later: the account stops asking until it is entered again
