@@ -783,4 +783,4 @@ ${esc(where)}</pre></div>`;
 
 
 HomePowerPanel.ready = READY;        // resolves once every part has been added (tests wait on it)
-customElements.define("homepower-panel", HomePowerPanel);
+if (!customElements.get("homepower-panel")) customElements.define("homepower-panel", HomePowerPanel);   // loaded again under a new ?v= (an update): the page keeps the first until reloaded

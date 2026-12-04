@@ -594,6 +594,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, DetailsMixin, BackupMixin):
         self.pv_seen.discard(f"~ext:{device_id}")
         self._forget_suppressed(device_id)
         self._remove_entities(device_id)
+        for mid in [k for k, m in self.meters.items() if m.get("kind") == "anker_x1_meter" and (m.get("connection") or {}).get("battery") == device_id]:
+            await self.delete_meter(mid)          # an X1's meter is read through that X1: it goes with it (its sensors, energy, circuits)
         for coll in (self.schedules, self.goals):  # drop references; an empty list would mean "all batteries"
             for item in coll.values():
                 if device_id in item.get("device_ids", []):

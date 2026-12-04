@@ -139,7 +139,7 @@ export default (U) => {
         ${devs.length ? `<div class="f"><label>${_t("batteries.auto_fill_from_a_device")}</label><select id="b-devsel"><option value="">${_t("batteries.choose_a_device")}</option>${devs.map((x) => `<option value="${esc(x.id)}">${esc(x.name_by_user || x.name || x.id)}</option>`).join("")}</select></div>` : ""}
         ${spec.entities.map((f) => `<div class="f"><label>${esc(f.label)}${f.req ? " *" : ""}</label><input type="text" id="e-${f.k}" list="dl-${f.k}" value="${esc(ent[f.k] || "")}" placeholder="${f.domains[0]}.…" autocomplete="off"><datalist id="dl-${f.k}">${this._entityOptions(f.domains)}</datalist></div>`).join("")}
         <label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="b-invchk" ${keepValues && d.invert_power ? "checked" : ""}>${_t("batteries.power_sensor_reports_discharging_as_positive")}</label>
-        <h3>${_t("batteries.mode_names")}</h3><div class="two">${spec.mode_map.map((m) => `<div class="f"><label>${esc(m.label)}${m.optional ? " (optional)" : ""}</label><select id="mm-${m.k}"></select></div>`).join("")}</div>`;
+        <h3>${_t("batteries.mode_names")}</h3><div class="two">${spec.mode_map.map((m) => `<div class="f"><label>${esc(m.label)}${m.optional ? _t("batteries.optional") : ""}</label><select id="mm-${m.k}"></select></div>`).join("")}</div>`;
       this._pendingModes = (keepValues && d.mode_map) || {};
       this._fillModeSelects(pid);
     }

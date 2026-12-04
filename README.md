@@ -468,7 +468,8 @@ Usual setups:
 - **Anker X1:** add **Anker SOLIX X1's own meter** from **Found** (or pick the kind and then the X1). Its one part is the grid
   connection. Its card shows what the X1 reads from the meter: each phase's power, the voltage, the power factor and the
   meter's own import / export kWh counters, which HomePower's energy figures for it are counted from. If the X1 says its
-  meter is offline or at fault, the meter shows no reading and says so. One meter per X1.
+  meter is offline or at fault, the meter shows no reading and says so. One meter per X1; removing the X1 from HomePower
+  removes its meter too (with its sensors and energy).
 - **Anker's own integration already reads the meter:** add it from **Found** rather than as an Anker Smart Meter Gen 2.
   HomePower then uses that integration's sensors, so the meter, which may accept only one Modbus connection, is not asked
   for a second one.
