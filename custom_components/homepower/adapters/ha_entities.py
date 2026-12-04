@@ -49,7 +49,8 @@ class HaEntityAdapter(DeviceAdapter):
         above what its integration allows would fail every command instead of running at the most it takes. (Never raised to
         its min: a Hold's 0 W must not become a charge.)"""
         st = self.hass.states.get(entity_id)
-        hi = strategies.num(st.attributes.get("max")) if st is not None else None
+        raw = st.attributes.get("max") if st is not None else None
+        hi = None if isinstance(raw, bool) else strategies.num(raw)      # (True is not a max of 1)
         return hi if hi is not None and value > hi else value
 
 

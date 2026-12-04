@@ -177,6 +177,11 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     calls.clear()
     asyncio.run(a.apply(Desired(Mode.HOLD)))
     assert not [c for c in calls if c[1] == "set_value" and c[2]["value"] > 0], "a Hold's 0 W is never raised to the entity's minimum"
+    Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
+                                                       "number.w": St("1.2", "kW", max=True)}.get(e))
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.CHARGE, 2000)))
+    assert ("number", "set_value", {"entity_id": "number.w", "value": 2.0}) in calls, "a max of True is not a max of 1"
 
 
 def test_damaged_saved_insights_never_stop_start_up_or_the_daily_figures():
