@@ -137,8 +137,8 @@ export default (U) => {
   _applianceCard() {
     const runs = this.live.appliances || [], cur = esc(this.live.currency || "");
     const t = (iso) => new Date(iso).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" }));
-    const st = { waiting: _t("plan.appliance_waiting"), running: _t("plan.appliance_running"), done: _t("plan.appliance_done"), failed: _t("plan.appliance_failed") };
-    const rows = runs.map((r) => `<tr><td>${esc(r.name || r.entity_id)}</td><td>${t(r.start)}</td><td>${_t("plan.minutes", { p0: r.minutes })}</td><td>${r.price == null ? "–" : `${cur}${r.price.toFixed(3)}`}</td><td>${st[r.state] || esc(r.state)}${r.note ? ` <span class="sub">(${esc(r.note)})</span>` : ""}</td><td>${r.state === "waiting" || r.state === "running" ? `<button class="btn sm" data-act="appliance-cancel" data-id="${esc(r.id)}">${_t("plan.cancel")}</button>` : ""}</td></tr>`).join("");
+    const st = { waiting: _t("plan.appliance_waiting"), running: _t("plan.appliance_running"), stopping: _t("plan.appliance_stopping"), done: _t("plan.appliance_done"), failed: _t("plan.appliance_failed") };
+    const rows = runs.map((r) => `<tr><td>${esc(r.name || r.entity_id)}</td><td>${t(r.start)}</td><td>${_t("plan.minutes", { p0: r.minutes })}</td><td>${r.price == null ? "–" : `${cur}${r.price.toFixed(3)}`}</td><td>${st[r.state] || esc(r.state)}${r.note ? ` <span class="sub">(${esc(r.note)})</span>` : ""}</td><td>${["waiting", "running", "stopping"].includes(r.state) ? `<button class="btn sm" data-act="appliance-cancel" data-id="${esc(r.id)}">${_t("plan.cancel")}</button>` : ""}</td></tr>`).join("");
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:washing-machine"></ha-icon>${_t("plan.run_an_appliance_at_the_cheapest")}</h2>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.pick_a_switch_how_long_it")}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">

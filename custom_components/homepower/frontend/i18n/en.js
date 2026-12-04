@@ -1119,6 +1119,7 @@ export default {
  "plan.appliance_done": "done",
  "plan.appliance_failed": "failed",
  "plan.appliance_running": "running",
+ "plan.appliance_stopping": "switching off",
  "plan.appliance_waiting": "waiting",
  "plan.at": "at {p0}",
  "plan.average_price": "Average price",

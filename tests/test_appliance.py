@@ -76,3 +76,12 @@ def test_a_run_on_the_nights_the_clocks_change_lasts_as_long_as_it_says():
     import pytest
     with pytest.raises(ValueError):
         cheapest_start([], datetime(2027, 3, 28, 0, 30, tzinfo=L), datetime(2027, 3, 28, 3, 0, tzinfo=L), 180)
+
+
+def test_a_switch_that_will_not_go_off_is_tried_again_then_given_up():
+    r = Run("r", "switch.immersion", 60, (T0 + timedelta(hours=5)).isoformat(), (T0 + timedelta(hours=1)).isoformat(), 0.1,
+            state="stopping")
+    assert due(r, T0 + timedelta(hours=1, minutes=10)) == "off"                    # cancelled early: still to go off
+    assert due(r, T0 + timedelta(hours=16)) == "off"                               # within 12 hours of the deadline
+    assert due(r, T0 + timedelta(hours=17, minutes=1)) == "give_up"
+    assert load({"r": r.dump()})["r"].state == "stopping"                           # kept over a restart

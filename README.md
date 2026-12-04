@@ -300,8 +300,9 @@ timeline of what each battery will do.
 dryer on a smart plug, say), how long it runs and when it must be finished. HomePower finds the cheapest run of that length
 before then from the prices, switches it on at the start and, if ticked, off at the end. The runs are listed with their
 start, average price and state, and can be cancelled. With no prices for those hours (a plain "price now" sensor) it goes
-in the cheap-rate hours where they are known, and otherwise starts at once. A run left on at the end simply finishes. The appliance must start by
-itself when its power comes on.
+in the cheap-rate hours where they are known, and otherwise starts at once. A run left on at the end simply finishes. If the switch will
+not go off (at the end, or when cancelled), the run shows **switching off** and HomePower tries again each minute until it
+does, giving up 12 hours after the deadline. The appliance must start by itself when its power comes on.
 
 ## Tariff and prices
 

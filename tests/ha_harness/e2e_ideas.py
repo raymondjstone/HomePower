@@ -424,8 +424,50 @@ async def appliances(h):
         raise AssertionError("said cancelled")
     except ValueError as err:
         assert "may still be on" in str(err), err
-    assert coord.appliances[v8["id"]].state == "failed" and "could not switch off" in coord.appliances[v8["id"]].note
+    r8 = coord.appliances[v8["id"]]
+    assert r8.state == "stopping" and r8.note.startswith("cancelled, but could not switch off"), r8      # tried again, not given up
+    t8 = dtm.datetime.fromisoformat(v8["start"])
+    await coord._run_appliances(t8)                                   # tried less than a minute ago: not yet
+    assert r8.state == "stopping"
+    coord._off_tried()[r8.id] = -1e18                                 # (a minute on) still refused: still cancelled, still trying
+    await coord._run_appliances(t8)
+    assert r8.state == "stopping" and r8.note.startswith("cancelled, but could not switch off"), r8
     hass.services._services["homeassistant"]["turn_off"] = real_off
+    coord._off_tried()[r8.id] = -1e18
+    await coord._run_appliances(t8)                                   # it answers again: off, and only now cancelled
+    assert calls[-1] == ("off", "switch.dishwasher") and (r8.state, r8.note) == ("done", "cancelled"), r8
+    # its time up, but the switch will not go off: tried again until it goes, and given up long after the deadline
+    coord._rates = lambda: None
+    v9 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    v10 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    coord._rates = real_rates
+    t9 = max(dtm.datetime.fromisoformat(v9["start"]), dtm.datetime.fromisoformat(v10["start"]))
+    await coord._run_appliances(t9)
+    hass.services.async_remove("homeassistant", "turn_off")
+    await coord._run_appliances(t9 + dtm.timedelta(minutes=31))
+    r9, r10 = coord.appliances[v9["id"]], coord.appliances[v10["id"]]
+    assert r9.state == r10.state == "stopping" and "trying again" in r9.note, (r9, r10)
+    assert coord.view()["appliances"] and any(a["state"] == "stopping" for a in coord.view()["appliances"])
+    coord.appliances.pop(r9.id)                                       # (only r10 long past its deadline)
+    await coord._run_appliances(dtm.datetime.fromisoformat(r10.by) + dtm.timedelta(hours=13))
+    coord.appliances[r9.id] = r9
+    assert r10.state == "failed" and "gave up" in r10.note and r10.id not in coord._off_tried(), r10
+    hass.services._services["homeassistant"]["turn_off"] = real_off
+    coord._off_tried()[r9.id] = -1e18
+    await coord._run_appliances(t9 + dtm.timedelta(minutes=32))
+    assert (r9.state, r9.note) == ("done", "switched off late"), r9
+    hass.services.async_remove("homeassistant", "turn_off")
+    coord._rates = lambda: None
+    v11 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    coord._rates = real_rates
+    t11 = dtm.datetime.fromisoformat(v11["start"])
+    await coord._run_appliances(t11)
+    await coord._run_appliances(t11 + dtm.timedelta(minutes=31))
+    hass.services._services["homeassistant"]["turn_off"] = real_off
+    await coord.cancel_appliance(v11["id"])                           # cancelled while still trying: off at once
+    assert (coord.appliances[v11["id"]].state, coord.appliances[v11["id"]].note) == ("done", "cancelled")
+    from custom_components.homepower.core import appliance as ap_core
+    assert ap_core.load({"x": {**r9.dump(), "id": "x", "state": "stopping"}})["x"].state == "stopping"   # kept over a restart
     v3 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
     hass.services.async_remove("homeassistant", "turn_on")
     await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
