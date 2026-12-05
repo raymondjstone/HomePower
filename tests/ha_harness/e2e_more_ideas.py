@@ -398,6 +398,13 @@ async def main():
     coord.readiness = lambda: None
     assert V.reply(V.LEVEL, coord) == "The batteries are at 64 percent, 12.3 kilowatt hours." and "does not know" in V.reply(V.RUNTIME, coord)
     coord._combined, coord.readiness = real_comb, real_ready
+    # switched off while a storm warning or a planned power cut keeps backup mode on: the reply says it stays on (#297)
+    real_by = coord.backup_by
+    coord.backup_by = lambda: "storm"
+    assert V.reply(V.BACKUP, coord, "off") == "Backup mode stays on for a storm warning."
+    coord.backup_by = lambda: "outage"
+    assert V.reply(V.BACKUP, coord, "off") == "Backup mode stays on for a planned power cut."
+    coord.backup_by = real_by
     hass.services.async_register("conversation", "reload", conv_reload)
     save(voice=False)
     for _ in range(50):

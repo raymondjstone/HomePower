@@ -75,7 +75,11 @@ def reply(kind: str, coord: HomePowerCoordinator, state: str | None = None) -> s
         return (f"If the grid went down now, the batteries would last about {more}{r['hours']:g} hours at {r['basis']}, "
                 f"from {r['usable_kwh']:g} kilowatt hours, ignoring solar.")
     if kind == BACKUP:
-        return "Backup mode is on." if state == "on" else "Backup mode is off."
+        if state == "on":
+            return "Backup mode is on."
+        # a storm warning or a planned power cut keeps it on whatever the switch says (as the panel says, #293)
+        why = {"storm": "a storm warning", "outage": "a planned power cut"}.get(str(coord.backup_by()))
+        return f"Backup mode stays on for {why}." if why else "Backup mode is off."
     return "HomePower is paused." if state == "on" else "HomePower is running again."
 
 
