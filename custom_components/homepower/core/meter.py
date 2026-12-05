@@ -5,6 +5,7 @@ from typing import Any, cast
 _POWER = {"w": 1.0, "kw": 1000.0, "mw": 1e6}
 _ENERGY_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0}
 MAX_WINDOW_S = 900  # a counter that has not moved for this long means "no power", not "stale"
+DIP_S = 600         # a counter read lower than before: a misread until it has stayed lower this long, then a reset
 
 
 class MeterReader:
@@ -32,9 +33,16 @@ class MeterReader:
 
     def _counter(self, key: str, kwh: float, now: float) -> float | None:
         c = self._c.get(key)
-        if c is None or kwh < c["kwh"]:           # first sight, or the counter reset
+        if c is not None and kwh < c["kwh"]:
+            # lower than before: a misread (a meter reading 0 for a moment) until it lasts, and no reading meanwhile. Taken at
+            # once as a reset, the count's return a few seconds later read as the whole counter in that time: megawatts
+            if now - c.setdefault("dip", now) < DIP_S:
+                return None
+            c = None                              # it lasted: the counter really reset
+        if c is None:                             # first sight, or the counter reset
             self._c[key] = {"kwh": kwh, "t": now, "w": None, "step": None}
             return None
+        c.pop("dip", None)
         if kwh > c["kwh"]:
             dt = now - c["t"]
             if 0 < dt <= MAX_WINDOW_S * 4:

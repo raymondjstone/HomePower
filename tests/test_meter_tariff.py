@@ -21,8 +21,13 @@ def test_energy_counter_becomes_power():
     assert round(w) == 1200
     assert round(m.read("g", "100.010", "kWh", 50)) == 1200   # held between counter updates
     assert m.read("g", "100.010", "kWh", 200) == 0.0          # still for >2 steps: no power
-    assert m.read("g", "5.0", "kWh", 230) is None             # counter reset
-    assert round(m.read("g", "5.005", "kWh", 260)) == 600
+    assert m.read("g", "5.0", "kWh", 230) is None             # lower: no reading (a misread, or a reset)...
+    assert m.read("g", "5.0", "kWh", 829) is None
+    assert m.read("g", "5.0", "kWh", 830) is None             # ...lower for 10 minutes: a reset, counted from here
+    assert round(m.read("g", "5.005", "kWh", 860)) == 600
+    # a misread 0 and back a few seconds later: never the whole counter in that time (it read 60 GW for a 100 kWh counter)
+    assert m.read("g", "0", "kWh", 870) is None
+    assert round(m.read("g", "5.010", "kWh", 880)) == 900       # 5 Wh in the 20 s since 860 (the dip skipped)
     # a counter that never moves after it is first seen (a solar counter at night, after a restart): unknown at first,
     # then no power once it has been still a full window, never "no reading" all night
     n = MeterReader()
