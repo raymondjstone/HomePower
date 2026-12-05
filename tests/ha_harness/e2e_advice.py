@@ -187,9 +187,11 @@ async def main():
     assert coord._storm_value() == 72 and coord._storm_number_on()
     hass.states.async_set("weather.home", "rainy", {"temperature": 3, "temperature_unit": "°C"})
     assert coord._storm_value() is None
-    coord._advice_weather = {"gust": 50.0}
+    coord._advice_weather = {"gust": 50.0, "gust_for": "weather.home"}
     hass.states.async_set("weather.home", "rainy", {"wind_gust_speed": "n/a", "wind_speed": 30, "temperature": 3, "temperature_unit": "°C"})
     assert coord._storm_value() == 50.0
+    coord._advice_weather = {"gust": 90.0, "gust_for": "weather.other"}   # read from the entity chosen before (#278)
+    assert coord._storm_value() == 30.0
     coord._storm_until = -1e18
     print("storm    : distance and gusts")
 
@@ -230,7 +232,7 @@ async def main():
     coord._advice_weather_at = -1e18
     await coord._refresh_advice()
     w = coord._advice_weather
-    assert w["gust"] == 81 and w["low"] == -2.0 and w["energy_price"] == "sensor.price", w
+    assert w["gust_for"] == "weather.home" and w["gust"] == 81 and w["low"] == -2.0 and w["energy_price"] == "sensor.price", w
     await coord._refresh_advice()                                          # within the hour: not asked again
     assert len(calls) == 6, calls
     coord._advice_weather_at = -1e18

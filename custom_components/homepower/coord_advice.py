@@ -207,7 +207,8 @@ class AdviceMixin:
             return None
         if ent.startswith("weather."):
             vals = [v for k in ("wind_gust_speed", "wind_speed") if (v := _num_attr(st.attributes.get(k))) is not None][:1]
-            gust = self._advice_weather.get("gust")
+            # the forecast's gust only counts for the entity it was read from (another chosen since: not until it is read, #278)
+            gust = self._advice_weather.get("gust") if self._advice_weather.get("gust_for") == ent else None
             vals += [gust] if gust is not None else []
             return max(vals) if vals else None
         try:
@@ -239,6 +240,7 @@ class AdviceMixin:
             now, out = dt_util.now(), cast("dict[str, Any]", {})
             if gusts:
                 out["gust"] = max_gust(await self._forecast_list(s.storm_number_entity, "hourly"), now)
+                out["gust_for"] = s.storm_number_entity
             if frost:
                 night = date.fromisoformat(night_of(now) or now.date().isoformat())
                 low = None
