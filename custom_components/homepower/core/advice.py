@@ -455,6 +455,36 @@ def max_gust(forecast: list[Any], now: datetime, hours: float = 12) -> float | N
 # ---------------------------------------------------------------- frost heaters on cold nights (#263)
 
 
+def calendar_spans(reply: Any, entity: str) -> list[tuple[datetime, datetime, str]]:
+    """The events in a calendar.get_events reply: (start, end, summary), with times (an all-day event: its whole days)."""
+    items = ((reply or {}).get(entity) or {}).get("events") if isinstance(reply, dict) else None
+    out: list[tuple[datetime, datetime, str]] = []
+    for ev in items if isinstance(items, list) else []:
+        if not isinstance(ev, dict):
+            continue
+        try:
+            a, b = datetime.fromisoformat(str(ev.get("start"))), datetime.fromisoformat(str(ev.get("end")))
+        except ValueError:
+            continue
+        if (a.tzinfo is None) == (b.tzinfo is None) and b > a:
+            out.append((a, b, str(ev.get("summary") or "")[:120]))
+    return out          # (sorted once all-day ones have the home's time zone: outage_window)
+
+
+def outage_window(spans: list[tuple[datetime, datetime, str]], now: datetime, lead_h: float) -> dict[str, Any] | None:
+    """Planned power cuts (#293): the one being prepared for or under way (from `lead_h` hours before it until it ends),
+    else the next one; None with none ahead. An all-day event's dates are taken at the home's midnight."""
+    def aware(t: datetime) -> datetime:
+        return t if t.tzinfo is not None else t.replace(tzinfo=now.tzinfo)
+
+    ahead = sorted(((aware(a), aware(b), n) for a, b, n in spans if aware(b) > now), key=lambda x: x[0])
+    if not ahead:
+        return None
+    a, b, name = ahead[0]
+    active = a - timedelta(hours=lead_h) <= now
+    return {"start": a.isoformat(), "end": b.isoformat(), "summary": name, "active": active, "under_way": a <= now}
+
+
 def night_of(now: datetime) -> str | None:
     """The night a reading belongs to (the date it started), 18:00 to 09:00; None in the day."""
     if now.hour >= 18:

@@ -31,11 +31,11 @@ DEFAULTS: dict[str, Any] = {
     "appliance_extras": False, "appliance_energy_entities": "", "update_button": False, "update_betas": False, "update_check_min": 15,
     "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
     "bad_data": "", "spread_charge": False, "power_eff_report": False, "power_eff_first": False, "temp_load": False,
-    "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False, "warranty": "", "voice": False,
+    "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False, "warranty": "", "voice": False, "outage_calendar": "", "outage_lead_h": 6,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
-            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min")
+            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h")
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
@@ -45,7 +45,7 @@ STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_impo
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
             "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
-            "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty")
+            "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar")
 
 
 class SettingsError(ValueError):
@@ -190,6 +190,10 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("sized_margin_pct must be 0-100 %")
     if "update_check_min" in out and not 1 <= out["update_check_min"] <= 1440:
         raise SettingsError("update_check_min must be 1-1440 minutes")
+    if out.get("outage_calendar") and not out["outage_calendar"].startswith("calendar."):
+        raise SettingsError("planned power cuts come from a calendar (calendar.*)")
+    if "outage_lead_h" in out and out["outage_lead_h"] > 48:
+        raise SettingsError("outage_lead_h must be 0-48 hours")
     if "frost_load_w" in out and out["frost_load_w"] > 20000:
         raise SettingsError("frost_load_w must be 0-20000 W")
     if out.get("frost_below_c") is not None and not -40 <= out["frost_below_c"] <= 15:
@@ -368,6 +372,8 @@ class AppSettings:
     pushover_sound: str = ""
     pushover_priority: int = 0        # -1 quiet, 0 normal, 1 high (a "resolved" message is always quiet)
     warranty: list[Any] = field(default_factory=list)   # each battery's warranty terms (core/warranty.Terms, #291)
+    outage_calendar: str = ""         # a calendar of planned power cuts: backup mode from outage_lead_h before each until it ends (#293)
+    outage_lead_h: int = 6
     voice: bool = False               # Assist sentences and intents: battery level, runtime, backup, pause (#292)
     plan_calendar: bool = False       # a calendar entity with the plan (#290)
     phone_actions: bool = False       # more buttons on phone alerts: snooze, backup now, hold 2 h (#289)
@@ -415,7 +421,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         pushover_user=str(c["pushover_user"] or ""), pushover_token=str(c["pushover_token"] or ""),
         pushover_device=str(c["pushover_device"] or ""), pushover_sound=str(c["pushover_sound"] or ""),
         pushover_priority=_int_or(c["pushover_priority"], 0) if str(c["pushover_priority"] or "0") in ("-1", "0", "1") else 0,
-        phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]), voice=bool(c["voice"]), warranty=_warranty(c["warranty"]),
+        phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]), voice=bool(c["voice"]), outage_calendar=str(c["outage_calendar"] or ""), outage_lead_h=_int_or(c["outage_lead_h"], 6), warranty=_warranty(c["warranty"]),
         temp_load=bool(c["temp_load"]), power_eff_report=bool(c["power_eff_report"]), power_eff_first=bool(c["power_eff_first"]),
     )
 

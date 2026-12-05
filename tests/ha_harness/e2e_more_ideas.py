@@ -372,6 +372,36 @@ async def main():
     V.forget_intents(hass)
     print("voice    : ok")
 
+    # ---- planned power cuts from a calendar (#293): backup mode from the lead time until the cut ends
+    asked = []
+
+    async def get_events(call: ServiceCall):
+        asked.append(dict(call.data))
+        if call.data["entity_id"] == "calendar.broken":
+            raise RuntimeError("no such calendar")
+        t = dt_util.now()
+        return {call.data["entity_id"]: {"events": [
+            {"start": (t + timedelta(hours=3)).isoformat(), "end": (t + timedelta(hours=7)).isoformat(), "summary": "Planned work"}]}}
+    hass.services.async_register("calendar", "get_events", get_events, supports_response=SupportsResponse.ONLY)
+    r = await call("homepower/settings/save", settings={"outage_calendar": "sensor.x"})
+    assert r[0] == "err" and "calendar" in r[2], r
+    r = await call("homepower/settings/save", settings={"outage_lead_h": 99})
+    assert r[0] == "err", r
+    assert not coord.backup_active and "outage" not in coord.advice_view(now, None)
+    save(outage_calendar="calendar.cuts", outage_lead_h=2)
+    assert coord._outage() is None                           # not read yet
+    await coord._refresh_advice()
+    o = coord.advice_view(now, None)["outage"]
+    assert o["summary"] == "Planned work" and not o["active"] and not coord.backup_active, o
+    save(outage_lead_h=6)
+    assert coord._outage()["active"] and coord.backup_active
+    save(outage_calendar="calendar.broken")                  # another calendar: read at once; it fails, the cuts read are kept
+    assert coord._advice_weather_at < 0
+    await coord._refresh_advice()
+    assert coord._advice_weather["outages_for"] == "calendar.cuts" and coord._outage() is None
+    save(outage_calendar="", outage_lead_h=6)
+    print("outages  : ok")
+
     srv.close()
     print("E2E more ideas OK")
 

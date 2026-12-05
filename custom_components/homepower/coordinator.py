@@ -197,7 +197,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @property
     def backup_active(self) -> bool:
-        return self.manager.backup or self._entity_on(self.settings.storm_entity) or self._storm_number_on()
+        return self.manager.backup or self._entity_on(self.settings.storm_entity) or self._storm_number_on() or self._outage_on()
 
     @property
     def away(self) -> bool:
@@ -228,8 +228,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def apply_settings(self, cfg: dict[str, Any]) -> None:
         """Apply changed global settings in place (no integration reload)."""
-        was = self.settings.voice
+        was, cal = self.settings.voice, self.settings.outage_calendar
         self.settings = build_settings(cfg)
+        if self.settings.outage_calendar != cal:
+            self._advice_weather_at = -1e18          # another calendar of power cuts: read at the next cycle, not in an hour
         self.manager.set_live(self.settings.ecoflow_live)
         self._apply_bad_data()
         if self.settings.voice != was:

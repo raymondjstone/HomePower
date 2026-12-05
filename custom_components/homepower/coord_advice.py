@@ -17,8 +17,8 @@ from datetime import date, datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
-from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, frost_floor_pct, import_cause, max_gust, night_low,
-                          night_of, peak_text, sized_target, storm_from_number, yearly_cost)
+from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, import_cause,
+                          max_gust, night_low, night_of, outage_window, peak_text, sized_target, storm_from_number, yearly_cost)
 from .core.models import Actual
 from .core.rates import RateTable, to_main_units
 from .core.weather import to_celsius
@@ -234,6 +234,19 @@ class AdviceMixin:
             self._storm_until = mono + STORM_HOLD_S
         return mono < self._storm_until
 
+    # ------------------------------------------------------------------ planned power cuts (#293)
+
+    def _outage(self) -> dict[str, Any] | None:
+        """The planned power cut being prepared for or under way, else the next one (from the calendar last read)."""
+        s, w = self.settings, self._advice_weather
+        if not s.outage_calendar or w.get("outages_for") != s.outage_calendar:
+            return None
+        return outage_window(w.get("outages") or [], dt_util.now(), s.outage_lead_h)
+
+    def _outage_on(self) -> bool:
+        o = self._outage()
+        return bool(o and o["active"])
+
     # ------------------------------------------------------------------ the forecast: gusts, the night's low, Energy's price
 
     async def _refresh_advice(self) -> None:
@@ -242,7 +255,8 @@ class AdviceMixin:
         s = self.settings
         gusts = s.storm_number_entity.startswith("weather.") and s.storm_above is not None
         frost = s.frost_below_c is not None and bool(s.frost_entity) and bool(s.weather_entity)
-        if self._advice_busy or _time.monotonic() - self._advice_weather_at < WEATHER_EVERY_S or not (gusts or frost or s.setup_hints):
+        if self._advice_busy or _time.monotonic() - self._advice_weather_at < WEATHER_EVERY_S or not (gusts or frost or s.setup_hints
+                                                                                                    or s.outage_calendar):
             return
         self._advice_busy, self._advice_weather_at = True, _time.monotonic()
         try:
@@ -260,6 +274,15 @@ class AdviceMixin:
                 wst = self.hass.states.get(s.weather_entity)
                 unit = (wst.attributes.get("temperature_unit") if wst is not None else None) or "°C"
                 out["night"], out["low"] = night.isoformat(), None if low is None else round(to_celsius(low, unit), 1)
+            if s.outage_calendar:              # planned power cuts (#293): the next two weeks of the calendar
+                try:
+                    reply = await self.hass.services.async_call(
+                        "calendar", "get_events", {"entity_id": s.outage_calendar, "start_date_time": now.isoformat(),
+                                                   "end_date_time": (now + timedelta(days=14)).isoformat()}, blocking=True, return_response=True)
+                    out["outages"], out["outages_for"] = calendar_spans(reply, s.outage_calendar), s.outage_calendar
+                except Exception:  # noqa: BLE001 - a calendar that cannot be read: the last cuts read are kept
+                    _LOGGER.debug("planned power cuts unavailable from %s", s.outage_calendar, exc_info=True)
+                    out["outages"], out["outages_for"] = self._advice_weather.get("outages"), self._advice_weather.get("outages_for")
             if s.setup_hints and "energy" in self.hass.config.components:       # (the Energy dashboard is set up)
                 out["energy_price"] = await self._energy_price_entity()
             self._advice_weather = out
@@ -468,6 +491,8 @@ class AdviceMixin:
                                    **self.appliance_runs.view(e)} for e in s.appliance_energy_entities}
             if self.frost_view:
                 out["frost"] = self.frost_view
+            if s.outage_calendar:
+                out["outage"] = self._outage()
             if s.storm_number_entity:
                 out["storm"] = {"entity": s.storm_number_entity, "value": self._storm_value(), "on": self._storm_number_on(),
                                 "below": s.storm_below, "above": s.storm_above}

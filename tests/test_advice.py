@@ -281,3 +281,25 @@ def test_settings():
                 {"storm_number_entity": "switch.x"}, {"frost_entity": "light.x"}):
         with pytest.raises(SettingsError):
             clean(bad)
+
+
+# ---------------------------------------------------------------- planned power cuts (#293)
+
+
+def test_calendar_spans_and_outage_window():
+    from core.advice import calendar_spans, outage_window
+    reply = {"calendar.cuts": {"events": [
+        {"start": "2026-12-08T09:00:00+00:00", "end": "2026-12-08T13:00:00+00:00", "summary": "UKPN planned work"},
+        {"start": "2026-12-10", "end": "2026-12-11", "summary": "all day"},
+        {"start": "junk", "end": "2026-12-11"}, {"start": "2026-12-12T10:00:00+00:00", "end": "2026-12-12T09:00:00+00:00"},
+        {"start": "2026-12-12T10:00:00+00:00", "end": "2026-12-13"}, "x"]}}
+    spans = calendar_spans(reply, "calendar.cuts")
+    assert [s[2] for s in spans] == ["UKPN planned work", "all day"]
+    assert calendar_spans(None, "calendar.cuts") == [] and calendar_spans({"calendar.cuts": {"events": "x"}}, "calendar.cuts") == []
+    assert outage_window(spans, at(8, 2), 6) == {"start": "2026-12-08T09:00:00+00:00", "end": "2026-12-08T13:00:00+00:00",
+                                                 "summary": "UKPN planned work", "active": False, "under_way": False}
+    assert outage_window(spans, at(8, 3), 6)["active"] and not outage_window(spans, at(8, 3), 6)["under_way"]
+    assert outage_window(spans, at(8, 10), 6)["under_way"]
+    nxt = outage_window(spans, at(8, 14), 6)
+    assert nxt["summary"] == "all day" and nxt["start"] == "2026-12-10T00:00:00+00:00" and not nxt["active"]
+    assert outage_window(spans, at(11, 1), 6) is None

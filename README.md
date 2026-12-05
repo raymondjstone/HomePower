@@ -1051,6 +1051,10 @@ small), so a card has something to show the day it is switched on.
   you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
   power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
   Like the other reserves it applies to batteries HomePower controls.
+- **Planned power cuts** (Settings > Backup & away): pick a calendar whose events are planned power cuts (type in the
+  network operator's notice, or use a calendar integration that carries them). From the hours you set (6 by default)
+  before each cut until it ends, backup mode is on, so the batteries go into the cut topped up to the backup reserve and
+  keep it. The calendar is read every hour; nothing is sent outside Home Assistant.
 - **Voice** (Settings > Advice and extras, English): ask Assist "what is the battery level", "how long would the
   batteries last" (the same cautious figure as *If the grid went down now*), "start / stop backup mode" or "pause / resume
   HomePower". Switching it on writes HomePower's sentences to `custom_sentences/en/homepower.yaml` in your configuration

@@ -30,6 +30,14 @@ export default (U) => {
     return d >= 0 ? _t("settings.tomorrow_about_kwh_more_than_lately", { kwh }) : _t("settings.tomorrow_about_kwh_less_than_lately", { kwh });
   },
 
+  // Planned power cuts (#293): the next one, and whether backup mode is on for it.
+  _outageText() {
+    const o = (this.live.advice || {}).outage;
+    if (!o) return "";
+    const when = new Date(o.start).toLocaleString([], this._tzOpt({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));     // (the hint is escaped where it is shown)
+    return o.active ? ` ${_t("settings.now_backup_mode_is_on_for", { when })}` : ` ${_t("settings.next", { when })}`;
+  },
+
   // Backup mode from a number (#261): what it reads now.
   _stormText() {
     const st = (this.live.advice || {}).storm;
@@ -124,6 +132,8 @@ export default (U) => {
         num("forecast_reserve_kwh", _t("settings.keep_a_reserve_when_the_day"), _t("settings.before_midday_it_uses_today_s")),
         num("forecast_reserve_pct", _t("settings.the_reserve_on_those_days")),
         { k: "storm_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "switch"], label: _t("settings.turn_backup_mode_on_automatically_while") },
+        { k: "outage_calendar", t: "entity", dom: ["calendar"], label: _t("settings.planned_power_cuts_a_calendar_whose"), hint: _t("settings.backup_mode_from_the_hours_below") + this._outageText() },
+        num("outage_lead_h", _t("settings.hours_before_a_planned_cut_to"), "0-48"),
         { k: "storm_number_entity", t: "entity", dom: ["sensor", "weather"], label: _t("settings.or_from_a_number_optional_a"), hint: _t("settings.off_until_a_level_below_or") + this._stormText() },
         num("storm_below", _t("settings.backup_mode_while_it_is_below"), "", "any"),
         num("storm_above", _t("settings.backup_mode_while_it_is_above"), "", "any"),
