@@ -61,6 +61,15 @@ def test_short_runs_gaps_and_impossible_figures_give_no_estimate():
     assert log.observe("c", DAY, t, 55, 0, CAP) is None and "c" not in log._run
     t, _ = run(log, "c", 55, 20, -2000, t0=t + 10)
     assert log.est.get("c") is None                          # (the new run started afresh: 35 points, not 70)
+    # the charge level jumps 14 points in one step while discharging (an X1 recalibrating): the run is dropped, never a
+    # capacity far too small (the 14 points moved with no energy)
+    t, _ = run(log, "d", 90, 70, -900)
+    assert log.observe("d", DAY, t, 56, -900, 25000) is None and "d" not in log._run
+    t, _ = run(log, "d", 56, 40, -900, t0=t + 10)
+    assert log.est.get("d") is None
+    # a step of a few points (whole-point steps, a level updated late) is not a jump
+    t, _ = run(log, "e", 90, 70, -2000)
+    assert log.observe("e", DAY, t, 67, -2000, CAP) is None and "e" in log._run
 
 
 def test_low_state_of_health_is_warned_about_and_the_log_is_saved_and_loaded():
