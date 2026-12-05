@@ -308,6 +308,70 @@ async def main():
     save(warranty="")
     print("warranty : ok")
 
+    # ---- voice (#292): on, the sentences written and the intents answer; off, both gone; someone else's file left alone
+    from homeassistant.helpers import intent as I
+    from custom_components.homepower import voice as V
+    reloads = []
+
+    async def conv_reload(call: ServiceCall):
+        reloads.append(1)
+    path = V._path(hass)
+    assert not os.path.exists(path) and V.LEVEL not in {h.intent_type for h in I.async_get(hass)}
+    save(voice=True)
+    for _ in range(50):
+        if os.path.exists(path): break
+        await asyncio.sleep(0.02)
+    assert os.path.exists(path), coord.voice_note
+    assert open(path, encoding="utf-8").read().startswith(V.MARK) and coord.voice_note is None
+    assert {V.LEVEL, V.RUNTIME, V.BACKUP, V.PAUSE} <= {h.intent_type for h in I.async_get(hass)}
+    said = lambda r: r.speech["plain"]["speech"]
+    r = await I.async_handle(hass, "test", V.LEVEL, {})
+    assert "percent" in said(r) or "cannot read" in said(r), said(r)
+    r = await I.async_handle(hass, "test", V.RUNTIME, {})
+    assert "last" in said(r), said(r)
+    r = await I.async_handle(hass, "test", V.BACKUP, {"state": {"value": "on"}})
+    assert said(r) == "Backup mode is on." and mgr.backup
+    r = await I.async_handle(hass, "test", V.BACKUP, {"state": {"value": "off"}})
+    assert said(r) == "Backup mode is off." and not mgr.backup
+    r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "on"}})
+    assert said(r) == "HomePower is paused." and mgr.paused
+    r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "off"}})
+    assert said(r) == "HomePower is running again." and not mgr.paused
+    # the replies when nothing is known
+    real_comb, real_ready = coord._combined, coord.readiness
+    coord._combined = lambda a: {"soc": None}
+    coord.readiness = lambda: {"hours": 5.0, "capped": True, "basis": "usual use", "usable_kwh": 3.0}
+    assert V.reply(V.LEVEL, coord) == "HomePower cannot read the batteries right now." and "more than 5" in V.reply(V.RUNTIME, coord)
+    coord._combined = lambda a: {"soc": 64.4, "stored_kwh": 12.34}
+    coord.readiness = lambda: None
+    assert V.reply(V.LEVEL, coord) == "The batteries are at 64 percent, 12.3 kilowatt hours." and "does not know" in V.reply(V.RUNTIME, coord)
+    coord._combined, coord.readiness = real_comb, real_ready
+    hass.services.async_register("conversation", "reload", conv_reload)
+    save(voice=False)
+    for _ in range(50):
+        if not os.path.exists(path): break
+        await asyncio.sleep(0.02)
+    await asyncio.sleep(0.05)
+    assert not os.path.exists(path) and reloads and V.LEVEL not in {h.intent_type for h in I.async_get(hass)}
+    with open(path, "w", encoding="utf-8") as f:
+        f.write("mine")
+    await coord._apply_voice() if not coord.settings.voice else None
+    save(voice=True)
+    await asyncio.sleep(0.1)
+    assert open(path, encoding="utf-8").read() == "mine" and "someone else's" in coord.voice_note, coord.voice_note
+    assert coord.view()["voice_note"] == coord.voice_note
+    save(voice=False)
+    await asyncio.sleep(0.1)
+    assert open(path, encoding="utf-8").read() == "mine"           # not ours: left
+    os.remove(path)
+    await V.async_apply(hass, coord, False)                         # nothing there: nothing to do
+    real_write = V._write
+    V._write = lambda p: 1 / 0
+    assert "could not be set up" in await V.async_apply(hass, coord, True)
+    V._write = real_write
+    V.forget_intents(hass)
+    print("voice    : ok")
+
     srv.close()
     print("E2E more ideas OK")
 

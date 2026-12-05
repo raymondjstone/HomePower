@@ -638,7 +638,7 @@ class ReportsMixin:
             "shadow": {a.config.device_id: v for a in self.adapters       # (monitor-only ones: a controlled battery's is history)
                        if not a.config.extra.get("control_enabled", True) and (v := self.shadow.view(a.config.device_id, now))},
             "trials": self.trials_view(now), "big_loads": self._big_loads(), "goal_ranges": self._goal_ranges(now, actuals),
-            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates), "update": self._safe_update_view(), "pushover_service": self.pushover_service(), "pushover_sounds": _pushover_sounds(),
+            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates), "update": self._safe_update_view(), "pushover_service": self.pushover_service(), "voice_note": getattr(self, "voice_note", None), "pushover_sounds": _pushover_sounds(),
             "bad_data": self.bad_data.view({a.config.device_id: a.config.name for a in self.adapters}) if self.settings.bad_periods else None,
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "left_out_weeks": self.health.left_out(a.config.device_id),

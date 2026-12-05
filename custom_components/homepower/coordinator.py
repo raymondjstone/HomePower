@@ -188,6 +188,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._last_persist = _time.monotonic()
         self._snap = Snapshot(devices={a.config.device_id: self._new_status(a.config.device_id) for a in adapters})
         self._apply_bad_data()
+        self.voice_note: str | None = None     # why the voice commands could not be set up (Settings > Voice, #292)
 
     # ------------------------------------------------------------------ flags owned by the manager
     @property
@@ -227,9 +228,17 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def apply_settings(self, cfg: dict[str, Any]) -> None:
         """Apply changed global settings in place (no integration reload)."""
+        was = self.settings.voice
         self.settings = build_settings(cfg)
         self.manager.set_live(self.settings.ecoflow_live)
         self._apply_bad_data()
+        if self.settings.voice != was:
+            self.hass.async_create_task(self._apply_voice(), "homepower voice")
+
+    async def _apply_voice(self) -> None:
+        """Voice commands (Settings > Voice, #292) set up or removed to match the setting."""
+        from .voice import async_apply
+        self.voice_note = await async_apply(self.hass, self, self.settings.voice)
 
     def _usage_wh(self, start: datetime, hours: float) -> float | None:
         """The usual use over the hours from `start` (what a goal following usual use charges for); with Settings > load

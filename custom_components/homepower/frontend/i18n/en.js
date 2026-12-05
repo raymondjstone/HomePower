@@ -1809,6 +1809,7 @@ export default {
  "settings.using_automatically": "Using {meter_entity} automatically.",
  "settings.using_automatically_2": "Using {rates_entity} automatically.",
  "settings.using_now": "Using now: {grid_source}.",
+ "settings.voice_assist_in_english_what_is": "Voice (Assist, in English): 'what is the battery level', 'how long would the batteries last', 'start / stop backup mode', 'pause / resume HomePower' (writes custom_sentences/en/homepower.yaml, removed again when switched off)",
  "settings.warn_me_30_minutes_before_the": "Warn me 30 minutes before the cheap rate starts if the battery is below...",
  "settings.warranty": "Warranty",
  "settings.weather_entity_tomorrow_s_forecast": "Weather entity (tomorrow's forecast)",

@@ -1051,6 +1051,10 @@ small), so a card has something to show the day it is switched on.
   you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
   power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
   Like the other reserves it applies to batteries HomePower controls.
+- **Voice** (Settings > Advice and extras, English): ask Assist "what is the battery level", "how long would the
+  batteries last" (the same cautious figure as *If the grid went down now*), "start / stop backup mode" or "pause / resume
+  HomePower". Switching it on writes HomePower's sentences to `custom_sentences/en/homepower.yaml` in your configuration
+  folder (a file there that HomePower did not write is left alone, and Settings says so); switching it off removes them.
 - **Plan calendar** (Settings > Advice and extras): a calendar entity, *HomePower Plan*, with the next two days of the
   Plan tab: the cheap-rate periods, what each battery is planned to do ("Garage: charge", with its power) and grid events.
   It shows in Home Assistant's calendar, and an automation can use a calendar trigger on it (for example, start the

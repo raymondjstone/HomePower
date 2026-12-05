@@ -119,6 +119,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     entry.async_on_unload(async_track_time_interval(hass, _backup, timedelta(days=1)))
     # A restart more often than daily would otherwise mean no copy is ever written: make today's now if it is missing.
     entry.async_create_background_task(hass, _backup_if_missing(hass, manager, entry), "homepower start-up backup")
+    if coordinator.settings.voice:          # Settings > Voice (#292): its intents are registered again after each start
+        entry.async_create_background_task(hass, coordinator._apply_voice(), "homepower voice")
 
     await _async_register_panel(hass)
     return True
@@ -254,6 +256,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -
         mgr, coord = (rd.manager, rd.coordinator) if isinstance(rd, HomePowerData) else (None, None)
         if coord:
             coord.stop_listening()
+            from .voice import forget_intents
+            forget_intents(hass)            # (the sentences file stays: the setting is still on for the next start)
             # Reloaded, disabled or removed: nothing will be steering the batteries, so hand back any we are forcing.
             try:
                 await coord.release_all(closing=True)
