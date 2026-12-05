@@ -329,8 +329,12 @@ class Health:
         """A message if the latest full week's efficiency fell well below the weeks before it."""
         # only weeks measured the same way as the latest: HomePower's counting and the battery's own counters can differ
         # (an X1 under-reporting charging), and a switch from one to the other is no change in the battery
+        # nor a week that read 100 %: shown (a little over is rounding), but no battery really gives back all it took, so as a
+        # baseline it is as wrong as one over 100 % and would warn of a fall from it (an Ultra X: 100 %, 77 %, then 73 %)
         weeks = self._weeks(did)
-        eff = [(w, v) for w, v, own in weeks if weeks and own == weeks[-1][2]]
+        if not weeks or weeks[-1][1] >= 100:
+            return None
+        eff = [(w, v) for w, v, own in weeks if own == weeks[-1][2] and v < 100]
         if len(eff) < 3:
             return None
         *before, (week, latest) = eff[-5:]

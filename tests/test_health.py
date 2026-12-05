@@ -80,3 +80,12 @@ def test_a_week_with_more_out_than_in_is_no_figure_and_raises_no_false_warning()
     # a little over 100 % is rounding in what it holds (read from its charge level): 100 %
     h2 = Health({"weeks": {"2026-W40": {"b": {"in": 10.0, "out": 9.0, "stored": 1.3}}}})
     assert h2.efficiency("b") == [("2026-W40", 100.0)]
+    # ...shown, but no baseline: the same Ultra X with a week of 102 % (it read exactly 100 % live) warns of nothing
+    h3 = Health({"weeks": {"2026-W46": {"u": {"in": 2.0, "out": 2.04}}, "2026-W47": {"u": {"in": 10.0, "out": 7.72}},
+                           "2026-W48": {"u": {"in": 10.0, "out": 7.27}}}})
+    assert h3.efficiency("u") == [("2026-W46", 100.0), ("2026-W47", 77.2), ("2026-W48", 72.7)] and h3.degraded("u") is None
+    h3.weeks["2026-W49"] = {"u": {"in": 10.0, "out": 10.1}}                # the latest at 100 %: nothing fell
+    h3.weeks["2026-W45"] = {"u": {"in": 10.0, "out": 9.0}}
+    assert h3.degraded("u") is None
+    del h3.weeks["2026-W49"]; h3.weeks["2026-W50"] = {"u": {"in": 10.0, "out": 5.0}}   # a real fall is still found
+    assert "fell to 50%" in (h3.degraded("u") or ""), h3.degraded("u")
