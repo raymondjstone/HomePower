@@ -73,7 +73,7 @@ check(/v0\.3\.21-beta\.206 is available/.test(note(offer)), "note: what is avail
 check(/newest, betas included/.test(note({ ...offer, latest: null })) && /newest release\./.test(note({ ...offer, latest: null, betas: false })), "note: up to date, betas or not");
 check(/Neither the Marketplace nor HACS was found/.test(note({ ...offer, latest: null, hacs: false })), "note: no Marketplace or HACS");
 el.tab = "settings"; show(clone(offer));
-check(/Offer HomePower's updates here/.test(text()) && /Include beta versions/.test(text()), "Settings: the two switches");
+check(/Offer HomePower's updates here/.test(text()) && /Include beta versions/.test(text()) && /Look for a new version every \(minutes\)/.test(text()), "Settings: the two switches and how often to look");
 
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);

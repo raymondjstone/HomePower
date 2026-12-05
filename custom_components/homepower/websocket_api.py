@@ -92,6 +92,9 @@ def async_register(hass: HomeAssistant) -> None:
 def ws_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     try:
         connection.send_result(msg["id"], _payload(hass))
+        # the panel opened: HomePower's releases looked at again unless that was within Settings > check every (shown with
+        # the next push, #284)
+        hass.async_create_task(_coord(hass)._refresh_updates(), "homepower update check")
     except ValidationError as err:   # e.g. still starting
         connection.send_error(msg["id"], "invalid", str(err))
 

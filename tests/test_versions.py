@@ -1,4 +1,7 @@
 """Which HomePower release is newer than the installed one, betas offered or not (#281)."""
+import pytest
+
+from core.settings import SettingsError, build, clean
 from core.versions import newest, parse
 
 
@@ -30,3 +33,11 @@ def test_manifest_form():
     assert parse("0.3.21b207") == parse("v0.3.21-beta.207") == (0, 3, 21, 0, 207)    # the manifest's form (#283)
     assert newest([{"tag_name": "v0.3.21-beta.207"}], "v0.3.21b207", True) is None   # the installed beta is not an update
     assert parse("v0.3.21-beta.") is None and parse("v0.3.21b") is None
+
+
+def test_check_interval_setting():
+    assert build({}).update_check_min == 15 and build({"update_check_min": 1}).update_check_min == 1     # (#284)
+    assert clean({"update_check_min": ""})["update_check_min"] == 15 and clean({"update_check_min": "60"})["update_check_min"] == 60
+    for bad in (0, 1441):
+        with pytest.raises(SettingsError):
+            clean({"update_check_min": bad})

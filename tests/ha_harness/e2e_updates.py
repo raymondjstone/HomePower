@@ -15,7 +15,7 @@ RELEASES = [{"tag_name": "v0.3.21-beta.206", "html_url": "https://example.invali
 
 
 class Resp:
-    def __init__(self, status, body): self.status, self.body = status, body
+    def __init__(self, status, body, headers=None): self.status, self.body, self.headers = status, body, headers or {}
     async def __aenter__(self): return self
     async def __aexit__(self, *a): return False
     async def json(self, content_type=None): return self.body
@@ -39,11 +39,12 @@ async def main():
     ents = er.async_get(hass)
 
     answer = {"r": Resp(200, RELEASES)}
-    asked = []
+    asked, sent_heads = [], []
 
     class Session:
         def get(self, url, **kw):
             asked.append(url)
+            sent_heads.append(kw.get("headers") or {})
             r = answer["r"]
             if isinstance(r, Exception):
                 raise r
@@ -165,9 +166,46 @@ async def main():
     assert len(asked) == n                                           # one look at a time
     coord._upd_busy = False
 
-    # ---- switched off: not offered, and an install refused
+    # ---- opening the panel looks again once the last look is a quarter of an hour old (#284)
+    from custom_components.homepower import websocket_api as H2
+    import time as _t
+    coord._upd_at, n = _t.monotonic(), len(asked)                    # just looked
+    got = {}
+    gconn = SimpleNamespace(user=SimpleNamespace(is_admin=True), send_result=lambda i, r=None: got.update(r=r), send_error=lambda i, c, m: got.update(e=m))
+    H2.ws_get(hass, gconn, {"id": 2, "type": "homepower/get"})
+    await hass.async_block_till_done()
+    assert len(asked) == n and "r" in got, (len(asked), n, {k: str(v)[:300] for k, v in got.items()})   # looked a moment ago: not again
+    coord._upd_at -= 15 * 60 + 1                                     # the default: a quarter of an hour
+    H2.ws_get(hass, gconn, {"id": 3, "type": "homepower/get"})
+    await hass.async_block_till_done()
+    assert len(asked) == n + 1, asked
+    print("open     : looked again after 15 minutes")
+
+    # ---- every minute if set (#284), asking "only if changed": an unchanged list keeps what was found
+    coord.apply_settings({"update_button": True, "update_betas": True, "update_check_min": 1})
+    answer["r"], coord._upd_at = Resp(200, RELEASES, {"ETag": 'W/"abc"'}), -1e18
+    await coord._refresh_updates()
+    coord._upd_at -= 30
+    n = len(asked)
+    await coord._refresh_updates()
+    assert len(asked) == n                                           # half a minute: not yet
+    coord._upd_at -= 31
+    answer["r"] = Resp(304, None)
+    await coord._refresh_updates()
+    assert len(asked) == n + 1 and sent_heads[-1].get("If-None-Match") == 'W/"abc"', sent_heads[-1]
+    assert coord._releases == RELEASES and coord.update_view()["error"] == ""        # unchanged: the list found before stands
+    answer["r"] = Resp(200, RELEASES)
+    print("interval : every minute, unchanged lists free")
+
+    # ---- switched off: not offered, and an install refused; on again, it looks at once (#284)
     coord.apply_settings({})
     assert coord.update_view() is None
+    await coord._refresh_updates()
+    coord.apply_settings({"update_button": True})
+    n = len(asked)
+    await coord._refresh_updates()
+    assert len(asked) == n + 1                                       # switched on again: looked at once
+    coord.apply_settings({})
     try:
         await coord.install_update("v0.3.21-beta.206")
         raise AssertionError("installed with updates off")

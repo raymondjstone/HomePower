@@ -164,6 +164,7 @@ export default (U) => {
       [_t("settings.updates"), "mdi:update", [
         { k: "update_button", t: "bool", label: _t("settings.offer_homepower_s_updates_here_installed") },
         { k: "update_betas", t: "bool", label: _t("settings.include_beta_versions_the_newest_work") },
+        num("update_check_min", _t("settings.look_for_a_new_version_every"), _t("settings.1_to_1440_also_when_this")),
         { k: "update_note", t: "note", label: this._updateText() }]],
       [_t("settings.backup_restore"), "mdi:backup-restore", [{ k: "backup_restore", t: "backup", label: "" }]],
       [_t("settings.test_run"), "mdi:test-tube", [{ k: "dry_run", t: "bool", label: _t("settings.test_run_dry_run_work_everything") },

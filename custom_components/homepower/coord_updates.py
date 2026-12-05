@@ -19,7 +19,6 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
 
 RELEASES_URL = "https://api.github.com/repos/raymondjstone/HomePower/releases?per_page=30"
-CHECK_EVERY_S = 6 * 3600       # the releases are looked at this often
 INSTALL_TIMEOUT_S = 600
 FEATURE_INSTALL, FEATURE_VERSION = 1, 2      # UpdateEntityFeature.INSTALL and SPECIFIC_VERSION
 STORES = ("marketplace", "hacs")             # whose update entities: the Marketplace (Home Assistant 2026.12 on), else HACS
@@ -36,24 +35,34 @@ class UpdatesMixin:
         self._upd_at, self._upd_busy, self._upd_error = -1e18, False, ""
         self._upd_installing = ""
         self._upd_restart = ""                       # installed, waiting for Home Assistant to restart
+        self._upd_etag = ""                          # the list's tag: an unchanged list costs nothing of GitHub's hourly allowance
 
     async def _refresh_updates(self) -> None:
-        """Every few hours with Settings > offer updates on (at once when it is switched on): the project's list of releases."""
-        if not self.settings.update_button or self._upd_busy or _time.monotonic() - self._upd_at < CHECK_EVERY_S:
+        """With Settings > offer updates on, every Settings > check every (15 minutes unless set), each cycle and when the
+        panel is opened, and at once when switched on: the project's list of releases (#284)."""
+        if not self.settings.update_button:
+            self._upd_at = -1e18                     # switched off: switched on again, it looks at once (#284)
+            return
+        if self._upd_busy or _time.monotonic() - self._upd_at < max(1, self.settings.update_check_min) * 60:
             return
         self._upd_busy, self._upd_at = True, _time.monotonic()
         try:
             from aiohttp import ClientTimeout
             from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
-            async with async_get_clientsession(self.hass).get(RELEASES_URL, timeout=ClientTimeout(total=20),
-                                                               headers={"Accept": "application/vnd.github+json"}) as resp:
+            # asked only "if changed": GitHub does not count an unchanged answer against its 60 an hour (a check every minute)
+            head = {"Accept": "application/vnd.github+json", **({"If-None-Match": self._upd_etag} if self._upd_etag else {})}
+            async with async_get_clientsession(self.hass).get(RELEASES_URL, timeout=ClientTimeout(total=20), headers=head) as resp:
+                if resp.status == 304:
+                    self._upd_error = ""
+                    return
                 if resp.status != 200:
                     raise OSError(f"the release list answered {resp.status}")
                 got = await resp.json(content_type=None)
+                tag = str((getattr(resp, "headers", None) or {}).get("ETag") or "")
             if not isinstance(got, list):
                 raise OSError("the release list was not a list")
-            self._releases, self._upd_error = got, ""
+            self._releases, self._upd_error, self._upd_etag = got, "", tag
         except Exception as err:  # noqa: BLE001 - only an offer: said in the panel, tried again later
             _LOGGER.debug("update check failed", exc_info=True)
             self._upd_error = str(err) or type(err).__name__
