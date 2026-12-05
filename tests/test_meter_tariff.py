@@ -21,13 +21,16 @@ def test_energy_counter_becomes_power():
     assert round(w) == 1200
     assert round(m.read("g", "100.010", "kWh", 50)) == 1200   # held between counter updates
     assert m.read("g", "100.010", "kWh", 200) == 0.0          # still for >2 steps: no power
-    assert m.read("g", "5.0", "kWh", 230) is None             # lower: no reading (a misread, or a reset)...
-    assert m.read("g", "5.0", "kWh", 829) is None
-    assert m.read("g", "5.0", "kWh", 830) is None             # ...lower for 10 minutes: a reset, counted from here
-    assert round(m.read("g", "5.005", "kWh", 860)) == 600
-    # a misread 0 and back a few seconds later: never the whole counter in that time (it read 60 GW for a 100 kWh counter)
-    assert m.read("g", "0", "kWh", 870) is None
-    assert round(m.read("g", "5.010", "kWh", 880)) == 900       # 5 Wh in the 20 s since 860 (the dip skipped)
+    assert m.read("g", "5.0", "kWh", 230) is None             # lower: no reading until the count tells why...
+    assert m.read("g", "5.0", "kWh", 240) is None
+    assert round(m.read("g", "5.005", "kWh", 260)) == 600     # ...rising from it: a reset (a daily counter), counted from it
+    # a misread 0 and back (the same 0 read for a while): never the whole counter in that time (it read megawatts)
+    assert m.read("g", "0", "kWh", 270) is None and m.read("g", "0", "kWh", 280) is None
+    assert round(m.read("g", "5.010", "kWh", 290)) == 600     # 5 Wh in the 30 s since 260 (the dip skipped)
+    # lower and not moving for 10 minutes: a reset all the same (no power until it moves)
+    assert m.read("g", "1.0", "kWh", 300) is None and m.read("g", "1.0", "kWh", 900) is None
+    assert m.read("g", "1.0", "kWh", 1201) == 0.0
+    assert round(m.read("g", "1.01", "kWh", 1231)) == 39       # (10 Wh since it was first seen there, at 300)
     # a counter that never moves after it is first seen (a solar counter at night, after a restart): unknown at first,
     # then no power once it has been still a full window, never "no reading" all night
     n = MeterReader()
