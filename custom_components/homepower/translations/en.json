@@ -737,6 +737,11 @@
       "away": {
         "name": "Away mode"
       }
+    },
+    "calendar": {
+      "plan": {
+        "name": "Plan"
+      }
     }
   },
   "exceptions": {

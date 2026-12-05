@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "appliance_extras": False, "appliance_energy_entities": "", "update_button": False, "update_betas": False, "update_check_min": 15,
     "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
     "bad_data": "", "spread_charge": False, "power_eff_report": False, "power_eff_first": False, "temp_load": False,
-    "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False,
+    "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
@@ -40,7 +40,7 @@ FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
              "appliance_extras", "update_button", "update_betas", "spread_charge",
-             "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on")
+             "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
@@ -361,6 +361,7 @@ class AppSettings:
     pushover_device: str = ""
     pushover_sound: str = ""
     pushover_priority: int = 0        # -1 quiet, 0 normal, 1 high (a "resolved" message is always quiet)
+    plan_calendar: bool = False       # a calendar entity with the plan (#290)
     phone_actions: bool = False       # more buttons on phone alerts: snooze, backup now, hold 2 h (#289)
     temp_load: bool = False           # the usual use goals charge for follows tomorrow's temperature (#288)
     power_eff_report: bool = False    # Insights: each battery's efficiency at each power level (#287)
@@ -406,7 +407,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         pushover_user=str(c["pushover_user"] or ""), pushover_token=str(c["pushover_token"] or ""),
         pushover_device=str(c["pushover_device"] or ""), pushover_sound=str(c["pushover_sound"] or ""),
         pushover_priority=_int_or(c["pushover_priority"], 0) if str(c["pushover_priority"] or "0") in ("-1", "0", "1") else 0,
-        phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]),
+        phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]),
         temp_load=bool(c["temp_load"]), power_eff_report=bool(c["power_eff_report"]), power_eff_first=bool(c["power_eff_first"]),
     )
 

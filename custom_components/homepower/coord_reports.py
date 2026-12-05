@@ -323,6 +323,22 @@ class ReportsMixin:
                 r.update({"volts": round(v, 1), "amps": round(a, 2), "watts": round(v * a)})
         return {"strings": rows, "total_w": None if not (act and act.online and act.pv_total_w is not None) else round(act.pv_total_w)}
 
+    def plan_calendar(self) -> list[Any]:
+        """The plan calendar's events (#290): the next 48 hours of the Plan tab's look-ahead, worked out at most once a minute."""
+        from .core.plan_calendar import plan_events
+
+        mono = _time.monotonic()
+        cached = getattr(self, "_cal_cache", None)
+        if cached is not None and mono - cached[0] < 60:
+            return cast("list[Any]", cached[1])
+        try:
+            events = plan_events(self.preview_view(48), {a.config.device_id: a.config.name for a in self.adapters})
+        except Exception:  # noqa: BLE001 - only a view of the plan: never in the way of anything
+            _LOGGER.debug("plan calendar failed", exc_info=True)
+            events = []
+        self._cal_cache = (mono, events)
+        return events
+
     def preview_view(self, hours: int = 24) -> dict[str, Any]:
         now = dt_util.now()
         ids = [a.config.device_id for a in self.adapters]

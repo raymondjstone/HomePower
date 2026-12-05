@@ -1534,6 +1534,7 @@ export default {
  "settings.100_takes_the_forecast_as_it": "100 takes the forecast as it is; 75 plans with three quarters of it. It applies to room for solar, goals, the dull-day reserve and the Overview. Insights compares the forecast as given with what came, which shows what to put here.",
  "settings.a_battery_that_measures_the_whole": "A battery that measures the whole house (set per battery)",
  "settings.a_binary_sensor_the_octopus_energy": "A binary sensor (the Octopus Energy integration's saving-session sensor), a calendar (on while one of its events runs) or an input_boolean. Separate several with commas. Each battery that can discharges down to its minimum; one that cannot is handed back to its own control. Backup mode and manual overrides still come first.",
+ "settings.a_calendar_with_the_plan_homepower": "A calendar with the plan (HomePower's Plan calendar): cheap-rate periods, what each battery is planned to do and grid events, over the next two days, for Home Assistant's calendar and calendar triggers",
  "settings.a_dispatch_is_running_now": "A dispatch is running now. ",
  "settings.a_failed_read_is_often_just": "A failed read is often just another app (another integration) holding the battery's Modbus connection for a moment. Until reads have failed for this long the battery shows \"Readings stale\" with its last values, not Offline. A battery the network reports as not there is shown offline at once.",
  "settings.a_grid_event_is_running_now": "A grid event is running now. ",

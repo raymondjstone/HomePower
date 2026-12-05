@@ -135,6 +135,11 @@
       "pause": {
         "default": "mdi:pause-circle"
       }
+    },
+    "calendar": {
+      "plan": {
+        "default": "mdi:calendar-clock"
+      }
     }
   },
   "services": {

@@ -270,6 +270,27 @@ async def main():
     save(notify_service="")
     print("pushover : ok")
 
+    # ---- the plan as a calendar (#290): unavailable and empty while off
+    from custom_components.homepower.calendar import PlanCalendar
+    cal = PlanCalendar(coord, entry)
+    assert not cal.available and cal.event is None
+    assert await cal.async_get_events(hass, dt_util.now(), dt_util.now() + timedelta(days=2)) == []
+    save(plan_calendar=True, price_peak=0.3, price_offpeak=0.1, offpeak_start="00:00", offpeak_end="23:59")
+    coord._cal_cache = None
+    await coord.async_refresh()
+    assert cal.available
+    evs = await cal.async_get_events(hass, dt_util.now() - timedelta(hours=1), dt_util.now() + timedelta(days=2))
+    assert any(e.summary == "Cheap rate" for e in evs), evs
+    assert cal.event is not None
+    assert coord.plan_calendar() is coord._cal_cache[1]            # worked out at most once a minute
+    real_preview = coord.preview_view
+    coord.preview_view = lambda hours=24: 1 / 0
+    coord._cal_cache = None
+    assert coord.plan_calendar() == [] and cal.event is None
+    coord.preview_view = real_preview
+    save(plan_calendar=False, price_peak=None, price_offpeak=None, offpeak_start="", offpeak_end="")
+    print("calendar : ok")
+
     srv.close()
     print("E2E more ideas OK")
 

@@ -47,7 +47,7 @@ def _asset_tag() -> str:
 
 
 ASSET_TAG = _asset_tag()
-PLATFORMS = ["binary_sensor", "sensor", "switch"]
+PLATFORMS = ["binary_sensor", "calendar", "sensor", "switch"]
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)     # set up from the UI only, nothing in configuration.yaml

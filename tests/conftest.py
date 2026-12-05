@@ -1,3 +1,4 @@
+import calendar  # noqa: F401 - Python's own, loaded before the integration's folder (with its calendar.py platform) is on the path
 import importlib
 import pkgutil
 import sys

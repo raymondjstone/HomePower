@@ -1051,6 +1051,10 @@ small), so a card has something to show the day it is switched on.
   you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
   power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
   Like the other reserves it applies to batteries HomePower controls.
+- **Plan calendar** (Settings > Advice and extras): a calendar entity, *HomePower Plan*, with the next two days of the
+  Plan tab: the cheap-rate periods, what each battery is planned to do ("Garage: charge", with its power) and grid events.
+  It shows in Home Assistant's calendar, and an automation can use a calendar trigger on it (for example, start the
+  dishwasher when "Cheap rate" begins). Unavailable while the setting is off.
 - **Usual use follows the temperature** (Settings > Cold weather): a goal that works its target out from your usual use
   moves that use by tomorrow's forecast temperature against the last week's, up on a colder day and down on a warmer one
   (never below half), from what HomePower has learned of your use against the temperature. The overnight charge sized to
