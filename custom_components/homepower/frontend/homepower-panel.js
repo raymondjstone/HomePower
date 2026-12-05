@@ -673,6 +673,13 @@ ${esc(where)}</pre></div>`;
       case "range": this._range = t.dataset.r; return this._tabLoad();
       case "solar-day": this._solarDay = t.dataset.day || null; return this._tabLoad();
       case "setup-test": this.tab = "diagnostics"; this._render(); await this._tabLoad(); return this._runTest(id);
+      case "setup-dismiss": case "setup-undismiss": {     // a setup item off Overview for good, or back (#243)
+        const dismissed = act === "setup-dismiss";
+        if (!(await this._call({ type: "homepower/setup/dismiss", key: id, dismissed }))) return;
+        const it = (this.live.setup || []).find((x) => x.key === id);
+        if (it) it.dismissed = dismissed;
+        return this._render();
+      }
       case "goto-tariff": this.tab = "settings"; this._render(); return this._tabLoad();
       case "tariff-preset": {
         const r = this.shadowRoot;

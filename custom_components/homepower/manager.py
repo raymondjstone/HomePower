@@ -119,6 +119,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
         self.weather_data: dict[str, Any] = {}                 # outdoor temperature by day and what it did to the house's use
         self.trace_data: dict[str, Any] = {}                   # what happened after each command to EcoFlow batteries
         self.confirmed: set[str] = set()             # batteries whose first command the user has allowed
+        self.setup_dismissed: set[str] = set()       # setup-check items the user does not want on Overview again (#243)
         self.plan_log_data: dict[str, Any] = {}                # planned against actual power per half hour
         self.shadow_data: dict[str, Any] = {}                  # what control of monitor-only batteries would have done
         self.trials_data: dict[str, Any] = {}                  # guided first control: each battery's trial
@@ -193,6 +194,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
         self.overrides_data = {k: v for k, v in plain("overrides").items() if isinstance(v, dict)}
         conf = data.get("confirmed")
         self.confirmed = {c for c in conf if isinstance(c, str)} if isinstance(conf, list) else set()
+        dis = data.get("setup_dismissed")
+        self.setup_dismissed = {k[:200] for k in dis if isinstance(k, str) and k} if isinstance(dis, list) else set()
         self.charge_rates = {k: int(v) for k, v in plain("charge_rates").items() if isinstance(v, (int, float)) and v == v and abs(v) != float("inf")}
         self.ecoflow_orig = {k: dict(v) for k, v in plain("ecoflow_orig").items() if isinstance(v, dict)}
         scenes: Any = data.get("scenes") if isinstance(data.get("scenes"), list) else DEFAULT_SCENES
@@ -223,7 +226,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
             "overrides": c.dump_overrides() if c else getattr(self, "overrides_data", {}),
             "traces": c.traces.dump() if c else self.trace_data,
             "ihd": self.ihd_conf,
-            "weather": ({"temps": c.temp_log.dump(), "model": c.cold_model.dump()} if c else self.weather_data), "confirmed": sorted(self.confirmed),
+            "weather": ({"temps": c.temp_log.dump(), "model": c.cold_model.dump()} if c else self.weather_data), "confirmed": sorted(self.confirmed), "setup_dismissed": sorted(self.setup_dismissed),
         })
 
     async def save_runtime(self) -> None:
@@ -415,6 +418,21 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
         if c is not None:
             await c.alert_suppressed(key, on)
 
+    async def dismiss_setup(self, key: str, dismissed: bool = True) -> None:
+        """Hide one setup-check item from Overview for good (dismissed), or show it again; Diagnostics still lists it (#243)."""
+        key = str(key).strip()
+        if not key or len(key) > 200:
+            raise ValidationError("unknown setup item")
+        if dismissed:
+            self.setup_dismissed.add(key)
+        elif key in self.setup_dismissed:
+            self.setup_dismissed.discard(key)
+        else:
+            return
+        await self._save()
+        if self.coordinator is not None:
+            await self.coordinator.async_request_refresh()
+
     def _forget_suppressed(self, target: str) -> None:
         """A battery or meter removed: its silenced alerts go with it (a new one with the same name starts with none)."""
         def mine(key: str) -> bool:
@@ -424,6 +442,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
             return rest.partition(":")[0] == target
         for key in [k for k in self.suppressed if mine(k)]:
             self.suppressed.pop(key)
+        for key in [k for k in getattr(self, "setup_dismissed", set()) if k.partition(":")[2] == target]:
+            self.setup_dismissed.discard(key)          # (its dismissed setup items: "tested:<id>" and the like)
 
     async def hw_report_answered(self, kinds: list[str], never: bool) -> None:
         """The user answered the hardware-report prompt: those types are not asked about again (nor any, with never)."""

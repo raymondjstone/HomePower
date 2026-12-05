@@ -173,8 +173,9 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
    without one HomePower cannot see that solar. See [Smart meters](#smart-meters).
 6. **Add schedules or goals.**
 
-The **Setup check** (on Overview until everything is done, always on Diagnostics) lists each of these with a *Fix* or
-*Test now* button: batteries reporting, control allowed and tested, prices known, cheap-rate hours confirmed, grid reading
+The **Setup check** (on Overview until everything is done or dismissed, always on Diagnostics) lists each of these with a
+*Fix* or *Test now* button, and a *Dismiss* button for one you do not mean to fix: it leaves Overview for good (kept over
+restarts and in backups), and Diagnostics still lists it, marked, with *Show again* to bring it back. It checks: batteries reporting, control allowed and tested, prices known, cheap-rate hours confirmed, grid reading
 available and live. It also names settings that are switched on but cannot do anything as things stand: a goal or schedule
 whose batteries are all monitor-only (or removed), paid export with no export price, peak shaving with no import limit,
 charging before a grid event with no event entity, a surplus load with no switch, a zero-import battery that cannot be

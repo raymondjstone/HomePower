@@ -269,6 +269,12 @@ async def main():
     except Exception:  # noqa: BLE001 - the schema refuses it before the handler runs
         pass
     r = await call("homepower/alert/suppress", key="nonsense"); assert r[0] == "err" and "unknown alert" in str(r), r
+    # a setup-check item dismissed from Overview, and shown again (#243)
+    await must("homepower/setup/dismiss", key="solar_forecast")
+    assert "solar_forecast" in mgr.setup_dismissed
+    await must("homepower/setup/dismiss", key="solar_forecast", dismissed=False)
+    assert "solar_forecast" not in mgr.setup_dismissed
+    r = await call("homepower/setup/dismiss", key="  "); assert r[0] == "err" and "unknown setup item" in str(r), r
     # the hardware-report prompt answered
     await must("homepower/hardware_report/answer", kinds=["anker_e5000_pro"], never=False)
     assert mgr.hw_asked == {"anker_e5000_pro"} and not mgr.hw_never

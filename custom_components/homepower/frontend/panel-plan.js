@@ -115,13 +115,19 @@ export default (U) => {
       <div class="legend"><span><i class="sw" style="background:${MODES.charge.color}"></i>${_t("plan.charging_planned_2")}</span><span><i class="sw" style="background:#60a5fa"></i>${_t("plan.cheap_rate")}</span><span><i class="sw" style="background:var(--disabled-text-color,#9ca3af)"></i>${_t("plan.standard_rate")}</span>${dp.some((s) => s.export_wh > 0) ? `<span><i class="sw" style="background:${MODES.discharge.color}"></i>${_t("plan.exporting_planned")}</span>` : ""}${dp.length ? `<span><i class="sw" style="background:#16a34a"></i>${_t("plan.battery_runs_the_house_2")}</span>${holds ? `<span><i class="sw" style="background:#b45309"></i>${_t("plan.kept_for_dearer_hours")}</span>` : ""}` : ""}${events.length ? `<span><i class="sw" style="background:#7c3aed;opacity:.35"></i>${_t("plan.grid_event")}</span>` : ""}<span>${_t("plan.line_now")}</span></div>${pv.day_plan ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin:6px 0 0">${_t("plan.stored_energy_usable_planned_before_when", { p0: fmtKwh(pv.day_plan.budget_wh), p1: fmtKwh(pv.day_plan.used_wh), p2: new Date(pv.day_plan.until).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })), p3: pv.day_plan.horizon_h > 24 ? ` ${_t("plan.looking_hours_ahead_tomorrow_s_prices", { p0: Math.round(pv.day_plan.horizon_h) })}` : "", cur, p4: pv.day_plan.threshold.toFixed(3) })}</p>` : ""}</div>`;
   },
 
-  // Is everything set up? Shown on Overview until all is done, and always on Diagnostics.
+  // Is everything set up? Shown on Overview until all is done or dismissed, and always on Diagnostics (where a dismissed
+  // item can be shown again, #243).
   _setupCard(always) {
-    const items = this.live.setup || [], missing = items.filter((x) => !x.ok);
-    if (!items.length || (!always && !missing.length)) return "";
-    const btn = (x) => x.ok || !x.action ? "<span></span>" : x.action === "test" ? `<button class="btn sm" data-act="setup-test" data-id="${esc(x.target)}">${_t("plan.test_now")}</button>` : `<button class="btn sm" data-tab="${esc(x.target)}">${_t("plan.fix")}</button>`;
-    const list = (always ? items : missing).map((x) => `<div class="it"><ha-icon class="${x.ok ? "ok" : "no"}" icon="${x.ok ? "mdi:check-circle" : "mdi:alert-circle-outline"}"></ha-icon><div>${esc(x.title)}${x.detail ? `<small>${esc(x.detail)}</small>` : ""}</div>${btn(x)}</div>`).join("");
-    return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:clipboard-check-outline"></ha-icon>${_t("plan.setup_check_of_done", { p0: items.length - missing.length, length: items.length })}</h2><div class="chk">${list}</div></div>`;
+    const items = this.live.setup || [], missing = items.filter((x) => !x.ok), shown = missing.filter((x) => !x.dismissed);
+    if (!items.length || (!always && !shown.length)) return "";
+    const fix = (x) => !x.action ? "" : x.action === "test" ? `<button class="btn sm" data-act="setup-test" data-id="${esc(x.target)}">${_t("plan.test_now")}</button>` : `<button class="btn sm" data-tab="${esc(x.target)}">${_t("plan.fix")}</button>`;
+    const btns = (x) => x.ok ? "<span></span>" : x.dismissed
+      ? `<div class="r"><span class="chip">${_t("plan.setup_dismissed")}</span><button class="btn sm" data-act="setup-undismiss" data-id="${esc(x.key)}">${_t("plan.setup_show_again")}</button></div>`
+      : `<div class="r">${fix(x)}<button class="btn sm" data-act="setup-dismiss" data-id="${esc(x.key)}" title="${_t("plan.setup_dismiss_title")}">${_t("plan.setup_dismiss")}</button></div>`;
+    const list = (always ? items : shown).map((x) => `<div class="it"><ha-icon class="${x.ok ? "ok" : x.dismissed ? "" : "no"}" icon="${x.ok ? "mdi:check-circle" : x.dismissed ? "mdi:eye-off-outline" : "mdi:alert-circle-outline"}"></ha-icon><div>${esc(x.title)}${x.detail ? `<small>${esc(x.detail)}</small>` : ""}</div>${btns(x)}</div>`).join("");
+    const hidden = missing.length - shown.length;
+    return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:clipboard-check-outline"></ha-icon>${_t("plan.setup_check_of_done", { p0: items.length - missing.length, length: items.length })}</h2><div class="chk">${list}</div>
+      ${!always && hidden ? `<p class="sub" style="font-size:12px;margin:6px 0 0">${_t("plan.setup_n_dismissed", { p0: hidden })}</p>` : ""}</div>`;
   },
 
   // Where a goal is likely to finish (core/confidence.py): a range drawn from how closely the batteries have charged as told.

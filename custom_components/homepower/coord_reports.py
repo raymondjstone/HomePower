@@ -194,9 +194,11 @@ class ReportsMixin:
     def setup_check(self) -> list[dict[str, Any]]:
         """Is everything set up? A plain checklist for the panel (ok / what is missing / where to fix it)."""
         s, items = self.settings, []
+        dismissed: set[str] = getattr(self.manager, "setup_dismissed", set())     # hidden from Overview by the user (#243)
 
         def add(key: str, ok: bool, title: str, detail: str = "", action: str = "", target: str = "") -> None:
-            items.append({"key": key, "ok": bool(ok), "title": title, "detail": detail, "action": action, "target": target})
+            items.append({"key": key, "ok": bool(ok), "title": title, "detail": detail, "action": action, "target": target,
+                          "dismissed": key in dismissed})
 
         add("batteries", bool(self.adapters), "At least one battery added", "" if self.adapters else "Add your first battery.", "tab", "batteries")
         for a in self.adapters:

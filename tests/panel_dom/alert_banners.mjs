@@ -88,4 +88,22 @@ cps[0].click(); await new Promise((r) => setTimeout(r, 50));
 check(copied === full, "Copy puts the alert's full text on the clipboard");
 el.shadowRoot.querySelector('[data-act="alert-copy"][data-key="meteroffline:m1"]').click(); await new Promise((r) => setTimeout(r, 50));
 check(/^Smart meter Main meter has no reading/.test(copied) && !/Snooze|Suppress|Copy/.test(copied), `without one, the banner's words: ${copied}`);
+// The setup check: Dismiss takes an item off Overview for good; on Diagnostics it is marked and can be shown again (#243)
+el.tab = "overview";
+el.live = { ...el.live, alerts: [], setup: [{ key: "solar_forecast", ok: false, title: "Solar forecast available", detail: "Add one.", action: "tab", target: "settings", dismissed: false },
+                                         { key: "prices", ok: true, title: "Electricity prices known", detail: "", action: "tab", target: "settings", dismissed: false }] };
+el._render();
+el.shadowRoot.querySelector('[data-act="setup-dismiss"][data-id="solar_forecast"]').click(); await new Promise((r) => setTimeout(r, 50));
+const dm = sent.filter((m) => m.type === "homepower/setup/dismiss").pop();
+check(dm && dm.key === "solar_forecast" && dm.dismissed === true && !/Solar forecast available/.test(el.shadowRoot.textContent), "Dismiss: sent, and off Overview at once");
+el.tab = "diagnostics"; el._diag = clone(payload.diag); el._render();
+const sa = el.shadowRoot.querySelector('[data-act="setup-undismiss"][data-id="solar_forecast"]');
+check(!!sa, "Diagnostics: the dismissed item is listed, with Show again");
+sa.click(); await new Promise((r) => setTimeout(r, 50));
+const ud = sent.filter((m) => m.type === "homepower/setup/dismiss").pop();
+el.tab = "overview"; el._render();
+check(ud.dismissed === false && /Solar forecast available/.test(el.shadowRoot.textContent), "Show again: sent, and back on Overview");
+el.hass = { ...el.hass, callWS: async (m) => { if (m.type === "homepower/setup/dismiss") throw new Error("no"); return {}; } };
+el.shadowRoot.querySelector('[data-act="setup-dismiss"]').click(); await new Promise((r) => setTimeout(r, 50));
+check(/Solar forecast available/.test(el.shadowRoot.textContent), "a refused dismissal leaves it shown");
 process.exit(failures ? 1 : 0);

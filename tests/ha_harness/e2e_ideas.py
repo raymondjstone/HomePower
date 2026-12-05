@@ -267,6 +267,54 @@ async def _saved(mgr):
     return seen
 
 
+async def setup_dismiss(h):
+    """A setup-check item the user does not want: dismissed from Overview (still listed, marked), kept, backed up, shown
+    again; a removed battery's dismissed items go with it (#243)."""
+    mgr, coord = h.mgr, h.coord
+    chk = {i["key"]: i for i in coord.setup_check()}
+    assert chk["control:b"]["ok"] is False and chk["control:b"]["dismissed"] is False
+    await mgr.dismiss_setup("control:b")
+    await mgr.dismiss_setup("control:b")                                           # (again: no harm)
+    chk = {i["key"]: i for i in coord.setup_check()}
+    assert chk["control:b"]["dismissed"] is True and chk["prices"]["dismissed"] is False
+    assert (await _saved(mgr))["setup_dismissed"] == ["control:b"]
+    assert mgr.export_all({})["setup_dismissed"] == ["control:b"]
+    await mgr.dismiss_setup("prices", False)                                       # (not dismissed: nothing to do)
+    try:
+        await mgr.dismiss_setup("x" * 201)
+        raise AssertionError("too long")
+    except Exception as err:  # noqa: BLE001
+        assert "unknown setup item" in str(err)
+    await mgr.dismiss_setup("control:b", False)
+    assert not mgr.setup_dismissed
+    exp = mgr.export_all({})
+    await mgr.import_all({**exp, "setup_dismissed": ["control:b", "", 5, "y" * 300]}, None)
+    assert mgr.setup_dismissed == {"control:b"}                                     # (restored; junk left out)
+    real = mgr._import_rows
+    async def broken(data, entry):
+        mgr.setup_dismissed.add("tariff")
+        raise RuntimeError("boom")
+    mgr._import_rows = broken
+    try:
+        await mgr.import_all(exp, None)
+    except Exception:  # noqa: BLE001
+        pass
+    mgr._import_rows = real
+    assert mgr.setup_dismissed == {"control:b"}                                     # (a failed restore changes nothing)
+    stored = await _saved(mgr)
+    mgr.setup_dismissed = set()
+    real_load = mgr._store.async_load
+    async def load():
+        return {**stored, "setup_dismissed": ["control:b", 7, ""]}
+    mgr._store.async_load = load
+    try:
+        await mgr.async_load()
+    finally:
+        mgr._store.async_load = real_load
+    assert mgr.setup_dismissed == {"control:b"}                                     # (kept over a restart)
+    print("dismiss  : a setup item off Overview: marked, kept, backed up, restored, shown again")
+
+
 async def planning_extras(h):
     """Goal ranges, the monthly report, firmware changes, the timeline, EV protection, wear weights and the card's fields."""
     import datetime as dtm
@@ -508,8 +556,10 @@ async def main():
     await trial(h)
     await planning_extras(h)
     await appliances(h)
+    await setup_dismiss(h)
     await h.mgr.delete_device("b")
     assert all("b" not in v for v in h.coord.shadow.days.values())
+    assert "control:b" not in h.mgr.setup_dismissed                                 # (gone with its battery)
     await h.stop()
     print("E2E IDEAS OK")
 
