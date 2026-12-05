@@ -56,6 +56,7 @@ export default {
  "batteries.modbus_unit_id": "Modbus unit ID",
  "batteries.mode_names": "Mode names",
  "batteries.modes": "Modes: {p0}",
+ "batteries.modes_in_min_soc": "{p0}<br>Modes: {p1}<br>{p2} · {p3} in · min SOC {min_soc}%",
  "batteries.modes_in_out_min_soc": "{p0}<br>Modes: {p1}<br>{p2} · {p3} in / {p4} out · min SOC {min_soc}%",
  "batteries.move_earlier": "Move earlier",
  "batteries.move_later": "Move later",
