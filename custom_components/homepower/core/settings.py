@@ -126,6 +126,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         try:
             if k == "forecast_use_pct" and v in (None, ""):
                 out[k] = 100                      # a cleared box means "as it is", not "ignore the solar"
+            elif k == "sized_margin_pct" and v in (None, ""):
+                out[k] = 15                       # a cleared box: the usual margin, not none
             elif k == "forecast_use_pct" and float(v) < 0:
                 out[k] = -1                       # refused below (not quietly turned into 0)
             elif k in INT_KEYS:

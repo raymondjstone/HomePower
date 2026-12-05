@@ -95,8 +95,9 @@ async def main():
     # ---- each cycle's records: losses, standard-rate import, nights, runs, frost
     t = coord.meter.totals
     coord._cheap_now = False
-    coord.sockets = [{"socket_id": "s1", "name": "Fridge"}, {"socket_id": "s2", "name": "Old"}, {"socket_id": "s3", "feeds_battery": True}]
-    coord.socket_readings = {"s1": {"w": 60.0}, "s2": {"w": 30.0, "stale": True}}
+    coord.sockets = [{"socket_id": "s1", "name": "Fridge"}, {"socket_id": "s2", "name": "Old"}, {"socket_id": "s3", "feeds_battery": True},
+                    {"socket_id": "s4", "name": "Desk", "parent": "a"}]     # on a battery's backup sockets: not the house's (#264)
+    coord.socket_readings = {"s1": {"w": 60.0}, "s2": {"w": 30.0, "stale": True}, "s4": {"w": 90.0}}
     on = Actual(online=True, soc=60, power_w=-200)
     coord._watch_advice(now, 1000.0, {"a": on}, flat)                      # the first step: where the counters are
     t["bat:a_in"] = t.get("bat:a_in", 0.0) + 2.0
@@ -221,10 +222,14 @@ async def main():
     save(setup_hints=True, frost_below_c=0.0, frost_entity="switch.heater", weather_entity="weather.home")
     coord._advice_weather_at = -1e18
     await coord._refresh_advice()
+    assert "energy_price" not in coord._advice_weather              # no Energy dashboard loaded: not read (#268)
+    hass.config.components.add("energy")
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
     w = coord._advice_weather
     assert w["gust"] == 81 and w["low"] == -2.0 and w["energy_price"] == "sensor.price", w
     await coord._refresh_advice()                                          # within the hour: not asked again
-    assert len(calls) == 3, calls
+    assert len(calls) == 6, calls
     coord._advice_weather_at = -1e18
     save(storm_number_entity="weather.broken", weather_entity="weather.broken")
     prefs = {"energy_sources": [{"type": "grid", "flow_from": []}]}
@@ -254,13 +259,20 @@ async def main():
     coord._advice_weather = {"energy_price": "sensor.price"}
     hass.states.async_set("sensor.price", "0.29")
     keys = {x["key"]: x for x in coord.setup_check() if x["key"].startswith("hint:")}
+    hass.states.async_set("person.you", "home")
+    assert {x["key"] for x in coord.setup_check() if x["key"].startswith("hint:")} == set(keys)     # worked out at most every 5 minutes (#271)
+    save(price_offpeak=0.1)                                              # prices known (only a cheap rate typed): no price hint (#265)
+    assert "hint:rates" not in {x["key"] for x in coord._setup_hints(now)}
+    save(price_offpeak=None)
     assert set(keys) == {"hint:forecast", "hint:rates", "hint:away"}, keys          # no phone to offer: no notify hint
     assert keys["hint:forecast"]["action"] == "tab" and keys["hint:away"]["value"] == "zone.home" and keys["hint:rates"]["setting"] == "rates_entity"
     hass.services.async_register("notify", "pushover", lambda c: None)
     hass.states.async_set("sensor.forecast_energy_production_tomorrow", "12.3")
+    coord._hints_cache = None
     h = {x["key"]: x for x in coord._setup_hints(now)}
     assert h["hint:notify"]["value"] == "notify.pushover" and h["hint:forecast"]["value"] == "sensor.forecast_energy_production_tomorrow"
     hass.services.async_register("notify", "mobile_app_phone", lambda c: None)
+    coord._hints_cache = None
     assert {x["key"]: x for x in coord._setup_hints(now)}["hint:notify"]["value"] == "notify.mobile_app_phone"
     r = await call("homepower/settings/save", settings={"notify_service": "notify.mobile_app_phone"})        # "Use this"
     assert r[0] == "ok" and "hint:notify" not in {x["key"] for x in coord._setup_hints(now)}, r
@@ -303,7 +315,7 @@ async def main():
     v = coord.advice_view(datetime.combine(now.date(), time(12), now.tzinfo), late)
     assert set(v) >= {"losses", "efficient_first", "peak_import", "sized", "base_load", "frost", "storm"}, set(v)
     assert v["losses"]["a"]["loss_kwh_day"] == 0.3 and v["sized"]["target_pct"] is not None and v["sized"]["levels"]["top_pct"] == 96
-    assert v["sized"]["held_kwh"] is not None and v["base_load"]["sockets"][0]["name"] == "Fridge" and v["base_load"]["risen"]["now_w"] == 650
+    assert v["sized"]["held_kwh"] is not None and v["base_load"]["sockets"][0]["name"] == "Fridge" and all(x["name"] != "Desk" for x in v["base_load"]["sockets"]) and v["base_load"]["risen"]["now_w"] == 650
     assert v["base_load"]["price"] is not None and v["base_load"]["unmetered_year"] is not None
     assert coord.advice_view(now, None)["sized"]["needs"] == "cheap_hours" and coord.advice_view(now, None)["base_load"]["price"] is None
     assert coord._avg_price(RateTable(offpeak_start=time(1), offpeak_end=time(2)), now) is None      # no prices at all
@@ -335,6 +347,13 @@ async def main():
     save(appliance_extras=True)
     run = (await call("homepower/appliance/plan", entity_id="number.wash_delay", minutes=120, by="07:00", switch_off=True))[1]
     assert run["state"] == "done" and "delay start set to" in run["note"] and set_calls[-1]["entity_id"] == "number.wash_delay", (run, set_calls)
+    # the cheapest start further off than the appliance can delay: set to its longest, and said (#266)
+    cheap_at = (dt_util.now() + timedelta(hours=4)).replace(minute=0, second=0, microsecond=0)
+    save(price_peak=0.3, price_offpeak=0.1, offpeak_start=f"{cheap_at:%H:%M}", offpeak_end=f"{cheap_at + timedelta(hours=3):%H:%M}")
+    hass.states.async_set("number.short_delay", "0", {"unit_of_measurement": "h", "min": 0, "max": 1, "step": 1})
+    run2 = (await call("homepower/appliance/plan", entity_id="number.short_delay", minutes=120, by=f"{cheap_at + timedelta(hours=3):%H:%M}", switch_off=True))[1]
+    assert "its longest" in run2["note"] and set_calls[-1]["value"] == 1, (run2, set_calls)
+    save(price_peak=None, price_offpeak=None, offpeak_start="", offpeak_end="")
     r = await call("homepower/appliance/plan", entity_id="number.broken", minutes=120, by="07:00", switch_off=True)
     assert r[0] == "err" and "could not set" in r[2], r
     print("delay    :", run["note"])

@@ -35,6 +35,11 @@ def test_losses_day_and_view():
     vb = log.view("b", "2026-12-02")
     assert vb["loss_kwh_day"] is None and vb["cost_day"] is None and vb["share"] is None and vb["days"][0]["cost"] is None
     assert log.view("c", "2026-12-02") is None and log.view("a", "2026-12-01") is None     # today is not over
+    gap = LossLog()                                                       # not read for an hour (#269)
+    gap.add("2026-12-01", "a", 0.0, 0.0, 0.0, 8.0, 0, None)
+    gap.add("2026-12-01", "a", 3600.0, 0.0, 0.0, 6.0, 0, None)            # it fell 2 kWh unseen: not a loss
+    gap.add("2026-12-01", "a", 3660.0, 0.0, 0.5, 5.4, -500, None)        # 0.5 out, 0.6 less held: 0.1 lost
+    assert gap.view("a", "2026-12-02")["days"][0]["loss_kwh"] == pytest.approx(0.1) and gap.view("a", "2026-12-02")["days"][0]["idle_kwh"] == 0
     again = LossLog(log.dump())
     assert again.view("a", "2026-12-02") == v
     log.forget("a")
@@ -87,6 +92,8 @@ def test_peak_import():
     assert peak_text({**v, "causes": {}}, {}, "£").endswith("stored.")
     again = PeakImport({**p.dump(), "x": 1, "2026-12-02": {"causes": "bad"}, "2026-12-03": {"causes": {"a": {"reserve": 2, "bogus": 1}, "b": 3}}})
     assert again.view(7)[0] == v and again.days["2026-12-02"]["causes"] == {} and again.days["2026-12-03"]["causes"] == {"a": {"reserve": 2}}
+    p.forget("b")                                                         # a removed battery (#267)
+    assert "b" not in p.view()[0]["causes"]
     for i in range(20):
         p.add(at(1, 22) + timedelta(days=i), 0.2, 0.3, False, 5, {})
     assert len(p.days) == PeakImport.KEEP_DAYS
@@ -242,10 +249,11 @@ def test_runs_power_and_keep():
 
 def test_delay_value():
     now = at(1, 20)
-    assert delay_value(now + timedelta(hours=3, minutes=40), now, "h", 0, 24, 1) == 3
-    assert delay_value(now + timedelta(hours=3, minutes=40), now, "min", 0, 1440, 30) == 210
-    assert delay_value(now + timedelta(hours=30), now, "hours", 0, 24, 0.5) == 24
-    assert delay_value(now - timedelta(hours=1), now, None, 1, 24, 0) == 1
+    assert delay_value(now + timedelta(hours=3, minutes=40), now, "h", 0, 24, 1) == (3, False)
+    assert delay_value(now + timedelta(hours=3, minutes=40), now, "min", 0, 1440, 30) == (210, False)
+    assert delay_value(now + timedelta(hours=30), now, "hours", 0, 24, 0.5) == (24, True)          # cut to its longest (#266)
+    assert delay_value(now - timedelta(hours=1), now, None, 1, 24, 0) == (1, False)
+    assert delay_value(now + timedelta(minutes=5), now, "s", 0, 86400, 1) == (300, False)          # in seconds, not minutes (#266)
 
 
 # ---------------------------------------------------------------- the settings behind them
@@ -258,6 +266,7 @@ def test_settings():
     assert c["appliance_energy_entities"] == "sensor.a, sensor.b, sensor.c" and c["frost_below_c"] == -2.0 and c["storm_below"] is None
     assert build(c).appliance_energy_entities == ["sensor.a", "sensor.b", "sensor.c"] and build(c).engine.auto_margin == pytest.approx(1.2)
     assert build({"appliance_energy_entities": "sensor.a, switch.b, sensor."}).appliance_energy_entities == ["sensor.a"]
+    assert clean({"sized_margin_pct": ""})["sized_margin_pct"] == 15 and clean({"sized_margin_pct": None})["sized_margin_pct"] == 15   # (#270)
     for bad in ({"appliance_energy_entities": "switch.x"}, {"sized_margin_pct": 101}, {"frost_load_w": 30000}, {"frost_below_c": 20},
                 {"storm_number_entity": "switch.x"}, {"frost_entity": "light.x"}):
         with pytest.raises(SettingsError):

@@ -34,6 +34,7 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
     from .manager import HomePowerManager
 
+HINTS_EVERY_S = 300          # the setup hints (each a look through Home Assistant's sensors) are worked out at most this often
 STORM_HOLD_S = 3600          # backup mode from a number stays on this long after the number last said "storm"
 WEATHER_EVERY_S = 3600       # the forecast for gusts and the night's low is asked for at most this often
 FROST_GUESS_H = 6            # with no cold night recorded yet, a heater's power is assumed to run this long
@@ -82,6 +83,7 @@ class AdviceMixin:
         self._advice_weather_at = -1e18
         self._advice_busy = False
         self.frost_view: dict[str, Any] = {}
+        self._hints_cache: tuple[Any, list[dict[str, Any]]] | None = None
 
     def advice_dump(self) -> dict[str, Any]:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
@@ -89,6 +91,7 @@ class AdviceMixin:
 
     def _forget_advice(self, did: str) -> None:
         self.losses.forget(did)
+        self.peak_import.forget(did)
         for k in (f"bat:{did}_in", f"bat:{did}_out"):
             self._advice_last.pop(k, None)
 
@@ -121,10 +124,15 @@ class AdviceMixin:
                 causes[did] = import_cause(act.soc, c.min_soc, act.power_w, c.max_discharge_w)
         self.peak_import.add(now, self._step("grid_in"), price, self._cheap_now, usable, causes)
         socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale") else r.get("w"))
-                 for s in getattr(self, "sockets", []) if not s.get("feeds_battery")}
+                 for s in self._house_sockets()}
         self.nights.add(now, self._combined(self.shown_actuals())["soc"], self._house_now(self.shown_actuals()), socks)
         self._watch_runs(now, wall, step_s, price)
         self._watch_frost(now, step_s)
+
+    def _house_sockets(self) -> list[dict[str, Any]]:
+        """The sockets whose use is part of the house figure: not one feeding a battery, nor one on a battery's backup sockets
+        (what those supply is taken off the house's figure, so it must not be taken off again)."""
+        return [s for s in getattr(self, "sockets", []) if not s.get("feeds_battery") and not s.get("parent")]
 
     def _watch_runs(self, now: datetime, wall: float, step_s: float, price: float | None) -> None:
         s = self.settings
@@ -241,7 +249,7 @@ class AdviceMixin:
                 wst = self.hass.states.get(s.weather_entity)
                 unit = (wst.attributes.get("temperature_unit") if wst is not None else None) or "°C"
                 out["night"], out["low"] = night.isoformat(), None if low is None else round(to_celsius(low, unit), 1)
-            if s.setup_hints:
+            if s.setup_hints and "energy" in self.hass.config.components:       # (the Energy dashboard is set up)
                 out["energy_price"] = await self._energy_price_entity()
             self._advice_weather = out
         except Exception:  # noqa: BLE001 - advice only: it must never disturb control
@@ -305,6 +313,9 @@ class AdviceMixin:
         """Setup-check items, each offering one setting (changed only when accepted): a solar forecast integration whose
         forecast is not found, a phone to send alerts to, the Energy dashboard's price sensor, and presence for away mode."""
         s, out = self.settings, []
+        key = (repr(s), round(_time.monotonic() // HINTS_EVERY_S))
+        if self._hints_cache is not None and self._hints_cache[0] == key:
+            return self._hints_cache[1]
 
         def hint(key: str, title: str, detail: str, setting: str = "", value: str = "") -> None:
             out.append((key, title, detail, setting, value))
@@ -327,15 +338,17 @@ class AdviceMixin:
                      f"Messages are switched on but only appear in Home Assistant. Send them with notify.{pick} too?",
                      "notify_service", f"notify.{pick}")
         price = self._advice_weather.get("energy_price")
-        if price and not s.rates_entity and s.price_peak is None and self.hass.states.get(price) is not None:
+        if price and self._rates() is None and self.hass.states.get(price) is not None:
             hint("hint:rates", "The Energy dashboard's price is not used",
                  f"Home Assistant's Energy dashboard prices grid import with {price}, but HomePower has no prices. Use it?",
                  "rates_entity", price)
         if not s.away_entity and self.hass.states.async_all("person"):
             hint("hint:away", "Away mode could follow who is home",
                  "People are set up in Home Assistant. Use zone.home, so away mode is on while nobody is home?", "away_entity", "zone.home")
-        return [{"key": k, "ok": False, "title": t, "detail": d, "action": "set" if v else "tab", "target": "settings",
-                 "setting": k2, "value": v} for k, t, d, k2, v in out]
+        items = [{"key": k, "ok": False, "title": t, "detail": d, "action": "set" if v else "tab", "target": "settings",
+                  "setting": k2, "value": v} for k, t, d, k2, v in out]
+        self._hints_cache = (key, items)
+        return items
 
     # ------------------------------------------------------------------ the Insights view
 
@@ -374,7 +387,7 @@ class AdviceMixin:
                 "controlled": any(a_.config.extra.get("control_enabled", True) and len(a_.config.caps.supported_modes) > 1 for a_ in self.adapters)}
 
     def _base_load_view(self, now: datetime, rates: RateTable | None) -> dict[str, Any] | None:
-        names = {s["socket_id"]: s.get("name") or s["socket_id"] for s in getattr(self, "sockets", []) if not s.get("feeds_battery")}
+        names = {s["socket_id"]: s.get("name") or s["socket_id"] for s in self._house_sockets()}
         b = self.nights.base_load(now.strftime("%Y-%m-%d"), now.hour, list(names))
         if b is None:
             return None
@@ -389,7 +402,7 @@ class AdviceMixin:
         if not self.settings.base_load_watch:
             return None
         now = dt_util.now()
-        names = [s["socket_id"] for s in getattr(self, "sockets", []) if not s.get("feeds_battery")]
+        names = [s["socket_id"] for s in self._house_sockets()]
         b = self.nights.base_load(now.strftime("%Y-%m-%d"), now.hour, names)
         return None if b is None else int(b["unmetered_w"])
 

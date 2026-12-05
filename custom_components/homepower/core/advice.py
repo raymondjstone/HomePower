@@ -58,6 +58,7 @@ class LossLog:
                     self.days.setdefault(day, {})[str(did)] = {k: (_num(r.get(k)) if k in ("s0", "s1") else finite(r.get(k)))
                                                               for k in ("in", "out", "s0", "s1", "cost", "priced", "idle")}
         self._idle: dict[str, tuple[float, float]] = {}      # battery -> (stored kWh, wall time) at the last idle reading
+        self._seen: dict[str, tuple[float, float]] = {}      # battery -> (stored kWh, wall time) at its last reading with a level
 
     def dump(self) -> dict[str, Any]:
         return self.days
@@ -66,6 +67,7 @@ class LossLog:
         for devs in self.days.values():
             devs.pop(did, None)
         self._idle.pop(did, None)
+        self._seen.pop(did, None)
 
     def add(self, day: str, did: str, wall: float, in_kwh: float, out_kwh: float, stored_kwh: float | None, power_w: float | None,
             price: float | None) -> None:
@@ -79,9 +81,15 @@ class LossLog:
             r["cost"] = (r["cost"] or 0.0) + in_kwh * price
             r["priced"] = (r["priced"] or 0.0) + in_kwh
         if stored_kwh is not None:
+            seen = self._seen.get(did)
             if r["s0"] is None:
                 r["s0"] = stored_kwh
+            elif seen is not None and wall - seen[1] > MAX_STEP_S and r["s0"] is not None:
+                # not read for a while (a restart, offline): what its level did meanwhile was not counted in or out, so it is
+                # neither a loss nor a gain: the day's start moves by it
+                r["s0"] += stored_kwh - seen[0]
             r["s1"] = stored_kwh
+            self._seen[did] = (stored_kwh, wall)
         last = self._idle.pop(did, None)
         if stored_kwh is not None and power_w is not None and abs(power_w) < IDLE_W:
             if last is not None and 0 < wall - last[1] <= MAX_STEP_S and stored_kwh < last[0]:
@@ -185,6 +193,10 @@ class PeakImport:
                 per = r["causes"].setdefault(did, {})
                 per[c] = per.get(c, 0) + 1
         _trim(self.days, self.KEEP_DAYS)
+
+    def forget(self, did: str) -> None:
+        for r in self.days.values():
+            r["causes"].pop(did, None)
 
     @staticmethod
     def main_cause(r: dict[str, Any], did: str) -> str | None:
@@ -497,11 +509,13 @@ class RunLog:
                 if live is not None and live.kwh > 0 else None}
 
 
-def delay_value(start: datetime, now: datetime, unit: str | None, lo: float, hi: float, step: float) -> float:
-    """What to set an appliance's own delay-start number to so that it starts at `start` (its unit: h or min). Rounded down
-    to its step, so it never starts later than planned, and kept within its range."""
-    minutes = max(0.0, (start - now).total_seconds() / 60)
-    v = minutes / 60 if str(unit or "h").strip().lower() in ("h", "hr", "hrs", "hour", "hours") else minutes
+def delay_value(start: datetime, now: datetime, unit: str | None, lo: float, hi: float, step: float) -> tuple[float, bool]:
+    """What to set an appliance's own delay-start number to so that it starts at `start` (its unit: h, min or s), and whether
+    that is cut to the longest delay it allows (it then starts earlier than planned). Rounded down to its step, so it never
+    starts later than planned, and kept within its range."""
+    secs = max(0.0, (start - now).total_seconds())
+    u = str(unit or "h").strip().lower()
+    v = secs / 3600 if u in ("h", "hr", "hrs", "hour", "hours") else secs if u in ("s", "sec", "secs", "second", "seconds") else secs / 60
     st = step if step > 0 else 1.0
-    v = int(v / st + 1e-9) * st
-    return max(lo, min(hi, round(v, 6)))
+    v = round(int(v / st + 1e-9) * st, 6)
+    return max(lo, min(hi, v)), v > hi

@@ -94,14 +94,15 @@ class ApplianceMixin:
                 return float(attrs.get(k, d))
             except (TypeError, ValueError):
                 return d
-        value = ap_delay(start, now, unit, num("min", 0.0), num("max", 24.0), num("step", 1.0))
+        value, cut = ap_delay(start, now, unit, num("min", 0.0), num("max", 24.0), num("step", 1.0))
         try:
             await asyncio.wait_for(self.hass.services.async_call(run.entity_id.split(".", 1)[0], "set_value",
                                                                  {"entity_id": run.entity_id, "value": value}, blocking=True), SWITCH_TIMEOUT_S)
         except Exception as err:  # noqa: BLE001 - said in the panel: nothing is kept
             raise ValueError(f"could not set {run.entity_id}: {str(err) or 'no answer'}") from err
         run.state, run.switch_off = "done", False
-        run.note = f"delay start set to {value:g} {unit}: start the programme on the appliance"
+        run.note = (f"delay start set to {value:g} {unit}" + (" (its longest: it starts earlier than the cheapest time)" if cut else "")
+                    + ": start the programme on the appliance")
 
     async def cancel_appliance(self, run_id: str) -> None:
         run = self.appliances.get(run_id)
