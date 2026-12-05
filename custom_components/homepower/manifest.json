@@ -3,6 +3,7 @@
   "name": "HomePower Battery Manager",
   "after_dependencies": [
     "http",
+    "energy",
     "frontend",
     "mqtt",
     "panel_custom",
