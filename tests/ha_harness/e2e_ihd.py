@@ -230,6 +230,12 @@ async def main():
     gas.daily_ok = False
     await acc.poll()
     assert gas.available is False and elec.available is True and gas.data.usage == 20.0       # the last values kept
+    # ...but the panel does not call a meter with figures "no data yet" for one failed poll (as its sensors)
+    shown = {m["id"]: m for m in acc.view()["meters"]}
+    assert shown[G]["available"] is True and gas.data.last_time is not None, shown[G]
+    had_last, gas.data.last_time = gas.data.last_time, None
+    assert {m["id"]: m for m in acc.view()["meters"]}[G]["available"] is False                 # never read: no data yet
+    gas.data.last_time = had_last
     for p in list(fake.status):
         fake.status.pop(p)
     fake.status[f"resource/{E}/current"] = 500

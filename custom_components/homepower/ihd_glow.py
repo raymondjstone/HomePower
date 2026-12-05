@@ -595,7 +595,9 @@ class GlowAccount:
             rates = d.rates
             live = self.feed_live(m)
             meters.append({
-                "id": m.resource.id, "name": m.name, "supply": m.supply, "available": m.available,
+                # (as its sensors: the last poll got something, or there is data from before or from the feed; one failed
+                # call must not show "no data yet" over a meter full of figures)
+                "id": m.resource.id, "name": m.name, "supply": m.supply, "available": m.available or d.last_time is not None or q is not None,
                 "usage_kwh": ihd.scaled(q.import_day, 1, 3) if live and q else ihd.scaled(self.api_usage(m) if self.mqtt_mode else d.usage, 1, 2),
                 "cost": ihd.scaled(d.cost, 100, 2), "export_kwh": ihd.scaled(d.export, 1, 2) if m.export_resource else None,
                 "rate": q.unit_rate if live and q and q.unit_rate is not None else ihd.scaled(rates.rate if rates else None, 100, 4),
