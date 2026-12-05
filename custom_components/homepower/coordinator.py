@@ -52,6 +52,7 @@ from .coord_trial import TrialMixin
 from .coord_appliance import ApplianceMixin
 from .coord_accounting import AccountingMixin
 from .coord_advice import AdviceMixin
+from .coord_updates import UpdatesMixin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -65,7 +66,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, UpdatesMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -150,6 +151,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         from .core.appliance import load as load_runs
         self.appliances = load_runs(getattr(manager, "appliances_data", None))   # appliances to run at the cheapest time
         self._init_advice(getattr(manager, "advice_data", None))    # optional advice and extras (coord_advice, #256-#263)
+        self._init_updates()                                         # HomePower's own updates in the panel (coord_updates, #281)
         from .core.trial import load as load_trials
         self.trials = load_trials(getattr(manager, "trials_data", None))   # guided first control, with a trial period
         self.health = Health(manager.health_data)           # weekly round-trip efficiency per battery
@@ -465,7 +467,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._observe_temp(now)
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
-                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands)):
+                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
+                          ("updates", self._refresh_updates)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         self.solar_ext_w = self._ext_solar(actuals)

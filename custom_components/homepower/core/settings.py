@@ -28,7 +28,7 @@ DEFAULTS: dict[str, Any] = {
     "losses_report": False, "efficient_first": False, "peak_import_watch": False, "peak_import_notify": False,
     "sized_charge": False, "sized_margin_pct": 15, "base_load_watch": False, "setup_hints": False,
     "storm_number_entity": "", "storm_below": None, "storm_above": None,
-    "appliance_extras": False, "appliance_energy_entities": "",
+    "appliance_extras": False, "appliance_energy_entities": "", "update_button": False, "update_betas": False,
     "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
@@ -37,7 +37,7 @@ INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_disch
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
-             "appliance_extras")
+             "appliance_extras", "update_button", "update_betas")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
@@ -323,6 +323,8 @@ class AppSettings:
     storm_below: float | None = None
     storm_above: float | None = None
     appliance_extras: bool = False    # appliances: energy and cost per run, their own delay start (#262)
+    update_button: bool = False       # the panel offers HomePower's updates and installs them through HACS (#281)
+    update_betas: bool = False        # and beta versions with them
     appliance_energy_entities: list[str] = field(default_factory=list)
     frost_below_c: float | None = None   # keep the frost heater's usual night's energy on nights forecast below this (#263)
     frost_entity: str = ""
@@ -361,6 +363,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         peak_import_notify=bool(c["peak_import_notify"]), sized_charge=bool(c["sized_charge"]), sized_margin_pct=_int_or(c["sized_margin_pct"], 15),
         base_load_watch=bool(c["base_load_watch"]), setup_hints=bool(c["setup_hints"]), storm_number_entity=c["storm_number_entity"] or "",
         storm_below=c["storm_below"], storm_above=c["storm_above"], appliance_extras=bool(c["appliance_extras"]),
+        update_button=bool(c["update_button"]), update_betas=bool(c["update_betas"]),
         appliance_energy_entities=_entity_list(c["appliance_energy_entities"], strict=False), frost_below_c=c["frost_below_c"],
         frost_entity=c["frost_entity"] or "", frost_load_w=int(c["frost_load_w"] or 0),
     )

@@ -28,6 +28,15 @@ export default (U) => {
     return ` ${st.on ? _t("settings.now_backup_mode_is_on", { value: st.value }) : _t("settings.now", { value: st.value })}`;
   },
 
+  // HomePower's updates (#281): what is installed, and what was found when it last looked.
+  _updateText() {
+    const u = this.live.update;
+    if (!u) return _t("settings.off_2");
+    if (u.error) return _t("settings.you_have_the_last_look_at", { installed: u.installed, error: u.error });
+    if (!u.checked) return _t("settings.you_have_looking_at_the_releases", { installed: u.installed });
+    return _t("settings.you_have", { installed: u.installed, p0: u.latest ? _t("settings.is_available", { version: u.latest.version }) : _t("settings.that_is_the_newest", { p0: u.betas ? _t("settings.betas_included") : _t("settings.release") }), p1: u.hacs ? "" : _t("settings.hacs_was_not_found_so_it") });
+  },
+
   // The frost reserve (#263): tonight's forecast low and what is kept.
   _frostText() {
     const f = (this.live.advice || {}).frost;
@@ -152,6 +161,10 @@ export default (U) => {
         { k: "ecoflow_live_note", t: "note", label: _t("settings.off_by_default_it_opens_a") + this._liveText() }]],
       [_t("settings.finding_batteries"), "mdi:lan-pending", [{ k: "auto_discover", t: "bool", label: _t("settings.find_batteries_automatically") },
         { k: "auto_discover_note", t: "note", label: _t("settings.on_anker_batteries_and_smart_meters") }]],
+      [_t("settings.updates"), "mdi:update", [
+        { k: "update_button", t: "bool", label: _t("settings.offer_homepower_s_updates_here_installed") },
+        { k: "update_betas", t: "bool", label: _t("settings.include_beta_versions_the_newest_work") },
+        { k: "update_note", t: "note", label: this._updateText() }]],
       [_t("settings.backup_restore"), "mdi:backup-restore", [{ k: "backup_restore", t: "backup", label: "" }]],
       [_t("settings.test_run"), "mdi:test-tube", [{ k: "dry_run", t: "bool", label: _t("settings.test_run_dry_run_work_everything") },
         { k: "dry_run_note", t: "note", label: _t("settings.unlike_pause_the_plan_is_still") }]],

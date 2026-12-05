@@ -55,6 +55,7 @@ class ReportsMixin:
         grid_compare: Any
         _setup_hints: Any
         advice_view: Any
+        update_view: Any
         reading_log: Any
         alert_label: Any
         _meters_for_report: Any
@@ -581,6 +582,13 @@ class ReportsMixin:
             _LOGGER.debug("house load for the live view failed", exc_info=True)
             return None
 
+    def _safe_update_view(self) -> dict[str, Any] | None:
+        try:
+            return cast("dict[str, Any] | None", self.update_view())
+        except Exception:  # noqa: BLE001 - only an offer: never in the way of the live view
+            _LOGGER.debug("update view failed", exc_info=True)
+            return None
+
     def view(self) -> dict[str, Any]:
         """JSON-safe live view for the panel."""
         now = dt_util.now()
@@ -614,7 +622,7 @@ class ReportsMixin:
             "shadow": {a.config.device_id: v for a in self.adapters       # (monitor-only ones: a controlled battery's is history)
                        if not a.config.extra.get("control_enabled", True) and (v := self.shadow.view(a.config.device_id, now))},
             "trials": self.trials_view(now), "big_loads": self._big_loads(), "goal_ranges": self._goal_ranges(now, actuals),
-            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates),
+            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates), "update": self._safe_update_view(),
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "warning": self.health.degraded(a.config.device_id),
                                              "cycling": self._cycling(a.config.device_id, rates, now),

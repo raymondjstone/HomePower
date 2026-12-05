@@ -334,6 +334,7 @@ ${esc(where)}</pre></div>`;
       <button class="btn sm ${this.data.safe ? "pri" : ""}" data-act="safe" title="${_t("panel.hand_every_battery_back_to_its")}">${this.data.safe ? _t("panel.leave_safe_mode") : _t("panel.safe_mode")}</button></header>
       ${!paused && (this.data.settings || {}).dry_run ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500">${_t("panel.test_run_homepower_works_out_its")}</div>` : ""}
       ${this._staleTag ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">${_t("panel.homepower_has_been_updated_this_page")} <button class="btn sm" data-act="reload-page">${_t("panel.reload_now")}</button></div>` : ""}
+      ${this._updateStrip()}
       ${paused ? `<div style="background:#b45309;color:#fff;padding:10px 20px;font-weight:500">${_t("panel.homepower_is_paused_it_is_only")}</div>` : ""}
       <nav>${tabs.map(([k, i, l]) => `<button class="${this.tab === k ? "on" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon>${l}</button>`).join("")}</nav>
       <main>${body}</main>`;
@@ -401,6 +402,20 @@ ${esc(where)}</pre></div>`;
     catch (e) { return new Date().toISOString().slice(0, 10); }
   }
 
+  // HomePower's update, with Settings > offer updates on (#281): what is newer, its notes, Install; then the restart it needs.
+  _updateStrip() {
+    const u = this.live.update;
+    if (!u) return "";
+    const bar = (html) => `<div style="background:#047857;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">${html}</div>`;
+    if (u.restart) return bar(`${_t("panel.homepower_is_installed_restart_home_assistant", { p0: esc(u.restart) })} <button class="btn sm" data-act="update-restart">${_t("panel.restart_now")}</button>`);
+    if (this._updBusy || u.installing) return bar(_t("panel.installing_homepower_through_hacs", { p0: esc(this._updBusy || u.installing) }));
+    if (!u.latest) return "";
+    const l = u.latest, notes = l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noreferrer" style="color:#fff">${_t("panel.release_notes")}</a>` : "";
+    const act = u.can_install ? `<button class="btn sm" data-act="update-install" data-v="${esc(l.version)}">${_t("panel.install")}</button>`
+      : u.hacs ? _t("panel.install_it_from_hacs_its_update") : _t("panel.hacs_was_not_found_install_it");
+    return bar(_t("panel.homepower_is_available_you_have", { p0: esc(l.version), p1: l.beta ? " (beta)" : "", p2: esc(u.installed), notes, act }));
+  }
+
   async _call(msg, errTarget, wantResult) {
     try { const res = await this._hass.callWS(msg); return wantResult ? res : true; }
     catch (e) { (errTarget || ((m) => this._err(m)))(e.message || String(e)); return false; }
@@ -428,6 +443,17 @@ ${esc(where)}</pre></div>`;
     switch (act) {
       case "close": return this._closeModal();
       case "reload-page": return this._reloadPage();
+      case "update-install": {     // HomePower's update, through HACS (#281)
+        const v = t.dataset.v;
+        if (!confirm(_t("panel.install_homepower_home_assistant_needs_a", { v }))) return;
+        this._updBusy = v; this._render();
+        await this._call({ type: "homepower/update/install", version: v }, (m) => alert(m));
+        this._updBusy = ""; await this._reload();
+        return;
+      }
+      case "update-restart":
+        if (confirm(_t("panel.restart_home_assistant_now_it_is"))) await this._hass.callService("homeassistant", "restart", {});
+        return;
       case "override": return this._overrideModal(id);
       case "clear-override":
         await this._call({ type: "homepower/override/clear", device_ids: [id] }, (m) => alert(m));
