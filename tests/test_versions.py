@@ -24,3 +24,9 @@ def test_newest_with_and_without_betas():
     assert newest(LIST + [rel("v0.3.21")], "v0.3.21-beta.206", False)["version"] == "v0.3.21"
     assert newest(LIST, "unknown", False)["version"] == "v0.3.20"     # installed version not known: the newest is offered
     assert newest("x", "v0.3.19", True) is None and newest([], "v0.3.19", True) is None
+
+
+def test_manifest_form():
+    assert parse("0.3.21b207") == parse("v0.3.21-beta.207") == (0, 3, 21, 0, 207)    # the manifest's form (#283)
+    assert newest([{"tag_name": "v0.3.21-beta.207"}], "v0.3.21b207", True) is None   # the installed beta is not an update
+    assert parse("v0.3.21-beta.") is None and parse("v0.3.21b") is None

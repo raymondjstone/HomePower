@@ -22,6 +22,7 @@ RELEASES_URL = "https://api.github.com/repos/raymondjstone/HomePower/releases?pe
 CHECK_EVERY_S = 6 * 3600       # the releases are looked at this often
 INSTALL_TIMEOUT_S = 600
 FEATURE_INSTALL, FEATURE_VERSION = 1, 2      # UpdateEntityFeature.INSTALL and SPECIFIC_VERSION
+STORES = ("marketplace", "hacs")             # whose update entities: the Marketplace (Home Assistant 2026.12 on), else HACS
 
 
 class UpdatesMixin:
@@ -60,12 +61,12 @@ class UpdatesMixin:
             self._upd_busy = False
 
     def _hacs_entity(self) -> Any:
-        """HACS's update entity for HomePower (its state), or None without HACS."""
+        """The Marketplace's (or HACS's) update entity for HomePower (its state), or None without either."""
         from homeassistant.helpers import device_registry as dr, entity_registry as er
 
         devs = dr.async_get(self.hass)
         for e in er.async_get(self.hass).entities.values():
-            if e.domain != "update" or e.platform != "hacs":
+            if e.domain != "update" or e.platform not in STORES:
                 continue
             dev = devs.async_get(e.device_id) if e.device_id else None
             names = " ".join(str(x or "") for x in (e.entity_id, e.original_name, e.name, dev and dev.name)).lower().replace(" ", "")

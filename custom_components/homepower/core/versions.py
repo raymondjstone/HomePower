@@ -8,7 +8,8 @@ from __future__ import annotations
 import re
 from typing import Any
 
-_TAG = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?$")
+# v0.3.21-beta.203 as tagged; 0.3.21b203 as the manifest holds it (PEP 440, written by CI)
+_TAG = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(?:(?:-beta\.|b)(\d+))?$")
 
 
 def parse(tag: Any) -> tuple[int, int, int, int, int] | None:

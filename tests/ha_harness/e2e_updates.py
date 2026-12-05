@@ -72,8 +72,9 @@ async def main():
     hass.states.async_set("update.other_thing", "off", {"installed_version": "v1.0.0"})
     ents.async_get_or_create("sensor", "hacs", "2", suggested_object_id="homepower_sensor")                    # not an update entity
     ents.async_get_or_create("update", "other", "3", suggested_object_id="homepower_elsewhere")                 # not HACS's
-    hp_dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("hacs", "100")}, name="HomePower Battery Manager")
-    ent = ents.async_get_or_create("update", "hacs", "4", suggested_object_id="hacs_repo_4", device_id=hp_dev.id).entity_id
+    # the Marketplace's, as Home Assistant 2026.12 names it (#282)
+    hp_dev = dr.async_get(hass).async_get_or_create(config_entry_id=entry.entry_id, identifiers={("marketplace", "100")}, name="HomePower Battery Manager")
+    ent = ents.async_get_or_create("update", "marketplace", "4", suggested_object_id="store_repo_4", device_id=hp_dev.id).entity_id
     ents.async_get_or_create("update", "hacs", "5", suggested_object_id="homepower_no_state")                   # registered, no state
     hass.states.async_set(ent, "off", {"installed_version": "v0.3.21-beta.203", "latest_version": "v0.3.20", "supported_features": 23})
     v = coord.update_view()
@@ -131,7 +132,12 @@ async def main():
 
     # ---- a bad installed version: the manifest's is used; the websocket command
     hass.states.async_set(ent, "off", {"installed_version": "main", "supported_features": 23})
-    assert coord.update_view()["installed"] == f"v{__import__('custom_components.homepower', fromlist=['VERSION']).VERSION}"
+    import custom_components.homepower as HP
+    assert coord.update_view()["installed"] == f"v{HP.VERSION}"
+    was_version, HP.VERSION = HP.VERSION, "0.3.21b206"                # the manifest as CI writes a beta's (#283)
+    v = coord.update_view()
+    assert v["installed"] == "v0.3.21b206" and v["latest"] is None, v  # that beta is not offered as an update
+    HP.VERSION = was_version
     from custom_components.homepower import websocket_api as H
     out = {}
     conn = SimpleNamespace(user=SimpleNamespace(is_admin=True), send_result=lambda i, r=None: out.update(r=("ok", r)),

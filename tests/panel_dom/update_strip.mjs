@@ -46,7 +46,7 @@ await click('[data-act="update-install"]'); await new Promise((r) => setTimeout(
 check(alerts.pop() === "the install failed: download failed" && el._updBusy === "", "a failed install said");
 refuse = null;
 el._updBusy = "v0.3.21-beta.206"; show(clone(offer));
-check(/Installing HomePower v0\.3\.21-beta\.206 through HACS/.test(text()) && !el.shadowRoot.querySelector('[data-act="update-install"]'), "while installing: said, no button");
+check(/Installing HomePower v0\.3\.21-beta\.206 through the Marketplace \(HACS\)/.test(text()) && !el.shadowRoot.querySelector('[data-act="update-install"]'), "while installing: said, no button");
 el._updBusy = "";
 show(clone(offer)); await click('[data-act="update-install"]'); await new Promise((r) => setTimeout(r, 100));
 check(sent.some((m) => m.type === "homepower/update/install" && m.version === "v0.3.21-beta.206"), "Install asks for that exact version");
@@ -56,9 +56,9 @@ check(!services.length, "Restart asks first");
 yes = true; await click('[data-act="update-restart"]');
 check(services.length === 1 && services[0][0] === "homeassistant" && services[0][1] === "restart", "Restart now restarts Home Assistant");
 show({ ...offer, can_install: false });
-check(/install it from HACS/.test(text()) && !el.shadowRoot.querySelector('[data-act="update-install"]'), "HACS cannot be asked for it: said");
+check(/install it from the Marketplace \(HACS\)/.test(text()) && !el.shadowRoot.querySelector('[data-act="update-install"]'), "HACS cannot be asked for it: said");
 show({ ...offer, hacs: false, can_install: false, latest: { ...offer.latest, beta: false, url: "" } });
-check(/HACS was not found/.test(text()) && !/\(beta\)/.test(text()) && !el.shadowRoot.querySelector('a[href^="https://example"]'), "no HACS: said; a release, no notes link");
+check(/Neither the Marketplace nor HACS was found/.test(text()) && !/\(beta\)/.test(text()) && !el.shadowRoot.querySelector('a[href^="https://example"]'), "no HACS: said; a release, no notes link");
 show({ ...offer, latest: null });
 check(!/is available/.test(text()), "up to date: no strip");
 show(null);
@@ -71,7 +71,7 @@ check(/failed \(403\)/.test(note({ ...offer, error: "403" })), "note: the last l
 check(/Looking at the releases/.test(note({ ...offer, checked: false })), "note: not looked yet");
 check(/v0\.3\.21-beta\.206 is available/.test(note(offer)), "note: what is available");
 check(/newest, betas included/.test(note({ ...offer, latest: null })) && /newest release\./.test(note({ ...offer, latest: null, betas: false })), "note: up to date, betas or not");
-check(/HACS was not found/.test(note({ ...offer, latest: null, hacs: false })), "note: no HACS");
+check(/Neither the Marketplace nor HACS was found/.test(note({ ...offer, latest: null, hacs: false })), "note: no Marketplace or HACS");
 el.tab = "settings"; show(clone(offer));
 check(/Offer HomePower's updates here/.test(text()) && /Include beta versions/.test(text()), "Settings: the two switches");
 
