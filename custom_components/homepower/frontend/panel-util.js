@@ -77,7 +77,11 @@ main{padding:16px 24px;margin:0 auto}
 .plot{display:flex;margin:8px 0 2px}
 .plot-y{position:relative;width:58px;flex:none}
 .plot-y span{position:absolute;right:6px;transform:translateY(-50%);font-size:11px;color:var(--secondary-text-color);white-space:nowrap}
-.plot-main{flex:1;min-width:0}
+.plot-main{flex:1;min-width:0;position:relative}
+.plot-cur{position:absolute;top:0;left:0;width:0;border-left:1px dashed var(--secondary-text-color,#6b7280);pointer-events:none;z-index:1}
+.plot-tip{position:absolute;top:4px;z-index:2;pointer-events:none;background:var(--card-background-color,#fff);color:var(--primary-text-color,#111);border:1px solid var(--divider-color,#ddd);border-radius:6px;padding:4px 8px;font-size:12px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.18);margin-left:8px}
+.plot-tip.lft{margin-left:0;margin-right:8px}
+.plot-tip .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px;vertical-align:-1px}
 .plot-main svg{display:block;width:100%;border-left:1px solid var(--divider-color);border-bottom:1px solid var(--divider-color)}
 .plot-x{position:relative;height:18px;margin-top:4px}
 .plot-x span{position:absolute;transform:translateX(-50%);font-size:11px;color:var(--secondary-text-color);white-space:nowrap}

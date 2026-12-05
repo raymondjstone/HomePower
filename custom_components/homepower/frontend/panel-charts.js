@@ -73,9 +73,68 @@ export default (U) => {
     const lines = series.map((s) => s.pts.length < 2 ? "" : `<path d="${s.pts.map((p, i) => `${joined(s, i) ? "L" : "M"}${X(p.t).toFixed(1)},${Math.min(H, Math.max(0, Y(p.v))).toFixed(1)}`).join("")}" fill="none" stroke="${s.color}" stroke-width="${s.width || 2.2}"${s.dash ? ' stroke-dasharray="7 5"' : ""} stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`).join("");
     const ylab = ticks.map((v) => `<span style="top:${((1 - (v - lo) / Math.max(1e-9, hi - lo)) * 100).toFixed(2)}%">${o.fmtY(v)}</span>`).join("");
     const xlab = xt.map((t, i) => `<span style="left:${i * 25}%">${this._fmtT(t, tmax - tmin)}</span>`).join("");
+    // hovering (or touching) shows each line's value at that time (#279): what is needed for it is kept by the chart's name
+    const pk = o.key || `${o.ariaLabel || ""}|${series.map((s) => s.name || "").join("|")}`;     // two of a kind on a page: told apart
+    (this._plots || (this._plots = new Map())).set(pk, { series: series.map((s) => ({ name: s.name || "", color: s.color, pts: s.pts })), tmin, tmax, fmt: o.fmtY, gapMs: o.gapMs || 0 });
     return `<div class="plot"><div class="plot-y" style="height:${height}px">${ylab}</div>
-      <div class="plot-main"><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${height}px" role="img" aria-label="${esc(o.ariaLabel || _t("charts.chart"))}">${grid}${lines}</svg>
+      <div class="plot-main" data-plot="${esc(pk)}"><div class="plot-cur" hidden style="height:${height}px"></div><div class="plot-tip" hidden></div><svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${height}px" role="img" aria-label="${esc(o.ariaLabel || _t("charts.chart"))}">${grid}${lines}</svg>
       <div class="plot-x">${xlab}</div></div></div>`;
+  },
+
+  // ---- hovering a chart: a line at that time and each line's value there (#279) ----------------------------------------
+  _plotHover(e) {
+    const el = e.target && e.target.closest ? e.target.closest(".plot-main[data-plot]") : null;
+    if (!el) { if (this._hoverAt) this._plotHide(); return; }
+    const svg = el.querySelector("svg"), r = svg ? svg.getBoundingClientRect() : null;
+    if (!r || !r.width) return;
+    const f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+    this._hoverAt = { key: el.getAttribute("data-plot"), f };
+    this._plotShow(el, f);
+  },
+
+  _plotOut(e) {
+    const el = e.target && e.target.closest ? e.target.closest(".plot-main[data-plot]") : null;
+    if (el && !(e.relatedTarget && el.contains(e.relatedTarget))) this._plotHide();
+  },
+
+  _plotHide() {
+    this._hoverAt = null;
+    for (const x of this.shadowRoot.querySelectorAll(".plot-tip:not([hidden]), .plot-cur:not([hidden])")) x.hidden = true;
+  },
+
+  // The page is redrawn as readings arrive: the value shown stays where the pointer is (only on a fresh chart, so this own
+  // change to the page does not call it again).
+  _plotRehover() {
+    const h = this._hoverAt;
+    if (!h) return;
+    const el = [...this.shadowRoot.querySelectorAll(".plot-main[data-plot]")].find((x) => x.getAttribute("data-plot") === h.key);
+    const tip = el && el.querySelector(".plot-tip");
+    if (tip && tip.hidden) this._plotShow(el, h.f);
+  },
+
+  _plotShow(el, f) {
+    const d = (this._plots || new Map()).get(el.getAttribute("data-plot")), tip = el.querySelector(".plot-tip"), cur = el.querySelector(".plot-cur");
+    if (!d || !tip || !cur) return;
+    const span = Math.max(1, d.tmax - d.tmin), t = d.tmin + f * span, near = Math.max(d.gapMs, span / 40);
+    const at = (pts) => {           // the reading nearest that time (the points are in time order)
+      let a = 0, b = pts.length - 1;
+      while (b - a > 1) { const m = (a + b) >> 1; if (pts[m].t < t) a = m; else b = m; }
+      const p = Math.abs(pts[a].t - t) <= Math.abs(pts[b].t - t) ? pts[a] : pts[b];
+      return p && Math.abs(p.t - t) <= near ? p : null;
+    };
+    const rows = d.series.map((s) => [s, s.pts.length ? at(s.pts) : null]).filter(([, p]) => p && p.v != null && isFinite(p.v));
+    if (!rows.length) { tip.hidden = cur.hidden = true; return; }
+    const when = new Date(rows[0][1].t), o = span <= 36 * 3600e3 ? { hour: "2-digit", minute: "2-digit" } : { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" };
+    const val = (v) => d.fmt(Math.abs(v) < 100 ? +v.toFixed(1) : Math.round(v));
+    tip.innerHTML = `<b>${esc(when.toLocaleString([], this._tzOpt(o)))}</b>` + rows.map(([s, p]) =>
+      `<div><i class="sw" style="background:${s.color}"></i>${s.name ? `${esc(s.name)}: ` : ""}<b>${esc(String(val(p.v)))}</b></div>`).join("");
+    const x = (f * 100).toFixed(2);
+    cur.style.left = `${x}%`;
+    // beside the line (8px off it, in the CSS), on its left near the right edge so it stays on the chart
+    tip.classList.toggle("lft", f > 0.6);
+    tip.style.left = f > 0.6 ? "" : `${x}%`;
+    tip.style.right = f > 0.6 ? `${(100 - f * 100).toFixed(2)}%` : "";
+    tip.hidden = cur.hidden = false;
   },
 
   // ---- legends: click an item to hide that series, again to show it (remembered in this browser) ----------------
@@ -211,7 +270,7 @@ export default (U) => {
     if (!series.length) return `<div class="sub" style="color:var(--secondary-text-color)">${_t("charts.collecting_readings_the_chart_fills_in", { p0: (ids[(devs[0] || {}).device_id] || {}).soc ? "" : _t("charts.home_assistant_s_history_of_the") })}</div>`;
     const shown = devs.length > 1 ? series.filter((s) => !this._isHidden(chart, s.key)) : series;
     const t0 = Math.min(tmin, ...series.flatMap((s) => s.pts.map((x) => x.t)));
-    return `${this._plot(shown, { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100], tmin: t0, tmax: now, fmtY: (v) => `${v}%`, ariaLabel: _t("charts.battery_charge_level_over_time"), gapMs: FLOW_GAP_MS, height: devs.length > 1 ? 210 : 160 })}
+    return `${this._plot(shown, { lo: 0, hi: 100, ticks: [0, 25, 50, 75, 100], tmin: t0, tmax: now, fmtY: (v) => `${v}%`, ariaLabel: _t("charts.battery_charge_level_over_time"), key: `soc:${chart}`, gapMs: FLOW_GAP_MS, height: devs.length > 1 ? 210 : 160 })}
       ${devs.length > 1 ? `<div class="legend">${this._legend(chart, series)}</div>` : ""}`;
   },
 

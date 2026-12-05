@@ -120,13 +120,15 @@ class HomePowerPanel extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="app"></div><div id="modal"></div>`;
     // Whatever is drawn (pages, dialogs, the parts of the battery form filled in later), each field's label is linked to it.
     if (!this._labelObs && typeof MutationObserver !== "undefined") {
-      this._labelObs = new MutationObserver(() => this._linkLabels(this.shadowRoot));
+      this._labelObs = new MutationObserver(() => { this._linkLabels(this.shadowRoot); this._plotRehover(); });
       this._labelObs.observe(this.shadowRoot, { childList: true, subtree: true });
     }
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
+    for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)
+    this.shadowRoot.addEventListener("pointerout", (e) => this._plotOut(e));
     this._parts = true;
     this._render();                                  // the page with 'Loading' until the data arrives, never a blank one
     await this._reload(first);
