@@ -51,6 +51,7 @@ from .coord_sockets import CoordSocketsMixin
 from .coord_trial import TrialMixin
 from .coord_appliance import ApplianceMixin
 from .coord_accounting import AccountingMixin
+from .coord_advice import AdviceMixin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -64,7 +65,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -145,6 +146,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.firmware = FirmwareLog(getattr(manager, "firmware_data", None))   # each battery's firmware version, and changes
         from .core.appliance import load as load_runs
         self.appliances = load_runs(getattr(manager, "appliances_data", None))   # appliances to run at the cheapest time
+        self._init_advice(getattr(manager, "advice_data", None))    # optional advice and extras (coord_advice, #256-#263)
         from .core.trial import load as load_trials
         self.trials = load_trials(getattr(manager, "trials_data", None))   # guided first control, with a trial period
         self.health = Health(manager.health_data)           # weekly round-trip efficiency per battery
@@ -188,7 +190,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @property
     def backup_active(self) -> bool:
-        return self.manager.backup or self._entity_on(self.settings.storm_entity)
+        return self.manager.backup or self._entity_on(self.settings.storm_entity) or self._storm_number_on()
 
     @property
     def away(self) -> bool:
@@ -196,6 +198,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if ent.split(".", 1)[0] in ("person", "device_tracker"):      # at work, at school: a zone's name is not home either
             st = self.hass.states.get(ent)
             return self.manager.away or bool(st and st.state not in ("home", "unknown", "unavailable", ""))
+        if ent.startswith("zone."):          # a zone's state is how many people are in it: away while nobody is home (#260)
+            return self.manager.away or self._entity_on(ent, ("0",))
         return self.manager.away or self._entity_on(ent, ("on", "away", "not_home"))
 
     def _entity_on(self, entity_id: str, states: tuple[Any, ...] = ("on",)) -> bool:
@@ -249,6 +253,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self.grid_events.forget(gone, dt_util.now())
             self.trend.days.pop(gone, None)
             self.capacity.forget(gone)
+            self._forget_advice(gone)
         self.adapters, self.schedules, self.goals = adapters, schedules, goals
         old = self._snap.devices
         self._snap.devices = {a.config.device_id: old.get(a.config.device_id) or self._new_status(a.config.device_id) for a in adapters}
@@ -457,7 +462,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._observe_temp(now)
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
-                          ("carbon", self._refresh_carbon)):
+                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         self.solar_ext_w = self._ext_solar(actuals)
@@ -481,7 +486,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             export_keep_pct=(0 if not self.settings.engine.export_discharge else int(self.settings.export_keep_pct or 0) if self.day_plan
                              else self._export_keep_pct(rates, now)), grid_event=event,
             overrides=self._active_overrides(now), grid_w=grid, condition_ok=self._condition_ok, usage_wh=self.profile.expected_wh,
-            backup_active=self.backup_active, away=self.away, load_blocks=self._load_blocks(), reserve_floor_pct=self._forecast_floor(now),
+            backup_active=self.backup_active, away=self.away, load_blocks=self._load_blocks(), reserve_floor_pct=max(self._forecast_floor(now), self._frost_floor(now)),
             grid_fresh=self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S,
             rates=rates, forecast_kwh=self._goal_forecast(now), forecast_by_day=self._forecast_by_day(now), sunsets=self._sunsets(now), cheap_now=self._is_cheap(rates, now, self._price_now(rates, now)),
             devices=[DevIn(self._effective_config(a.config), actuals[a.config.device_id],
@@ -579,7 +584,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if not self.paused:
             await self._keepalive(mono, adapters)
         self.last_grid = grid
-        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
+        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
                      lambda: self._divert(mono, actuals, grid), lambda: self._sync_x1_limits(mono, adapters),
                      lambda: self._note_solar(now))

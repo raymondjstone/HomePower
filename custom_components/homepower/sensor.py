@@ -32,7 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
          Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
          HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
-         ExtSolarPower(coord, entry), HousePower(coord, entry)])
+         ExtSolarPower(coord, entry), HousePower(coord, entry), UnmeteredLoad(coord, entry)])
     known: set[str] = set()
     known_meters: dict[str, tuple[str, frozenset[str]]] = {}     # meter id -> (name, what it has sensors for)
     names: dict[str, str] = {}              # each battery's name when its sensors were made, to follow a rename
@@ -870,6 +870,28 @@ class HousePower(_Base):
     @property
     def native_value(self) -> int | None:
         return self.coordinator._house_now(self.coordinator.shown_actuals())
+
+
+class UnmeteredLoad(_Base):
+    """The house's always-on night load that no socket measures (W): Settings > always-on load (#259). Unavailable with it off."""
+
+    _attr_translation_key = "unmetered_load"
+    _attr_device_class = SensorDeviceClass.POWER
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = UnitOfPower.WATT
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coord, entry)
+        self._attr_unique_id = f"{entry.entry_id}_unmetered_load"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.settings.base_load_watch
+
+    @property
+    def native_value(self) -> int | None:
+        v = self.coordinator.unmetered_w()
+        return None if v is None else int(v)
 
 
 class HomeBattery(_Base):

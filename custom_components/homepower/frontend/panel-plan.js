@@ -120,7 +120,7 @@ export default (U) => {
   _setupCard(always) {
     const items = this.live.setup || [], missing = items.filter((x) => !x.ok), shown = missing.filter((x) => !x.dismissed);
     if (!items.length || (!always && !shown.length)) return "";
-    const fix = (x) => !x.action ? "" : x.action === "test" ? `<button class="btn sm" data-act="setup-test" data-id="${esc(x.target)}">${_t("plan.test_now")}</button>` : `<button class="btn sm" data-tab="${esc(x.target)}">${_t("plan.fix")}</button>`;
+    const fix = (x) => !x.action ? "" : x.action === "set" ? `<button class="btn sm" data-act="setup-set" data-k="${esc(x.setting)}" data-v="${esc(x.value)}">${_t("plan.use_this")}</button>` : x.action === "test" ? `<button class="btn sm" data-act="setup-test" data-id="${esc(x.target)}">${_t("plan.test_now")}</button>` : `<button class="btn sm" data-tab="${esc(x.target)}">${_t("plan.fix")}</button>`;
     const btns = (x) => x.ok ? "<span></span>" : x.dismissed
       ? `<div class="r"><span class="chip">${_t("plan.setup_dismissed")}</span><button class="btn sm" data-act="setup-undismiss" data-id="${esc(x.key)}">${_t("plan.setup_show_again")}</button></div>`
       : `<div class="r">${fix(x)}<button class="btn sm" data-act="setup-dismiss" data-id="${esc(x.key)}" title="${_t("plan.setup_dismiss_title")}">${_t("plan.setup_dismiss")}</button></div>`;
@@ -142,13 +142,14 @@ export default (U) => {
   // Run an appliance at the cheapest time before a deadline (core/appliance.py): the runs set up, and a form for a new one.
   _applianceCard() {
     const runs = this.live.appliances || [], cur = esc(this.live.currency || "");
+    const delay = !!(this.data.settings || {}).appliance_extras;       // its own delay-start number may be picked (#262)
     const t = (iso) => new Date(iso).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" }));
     const st = { waiting: _t("plan.appliance_waiting"), running: _t("plan.appliance_running"), stopping: _t("plan.appliance_stopping"), done: _t("plan.appliance_done"), failed: _t("plan.appliance_failed") };
     const rows = runs.map((r) => `<tr><td>${esc(r.name || r.entity_id)}</td><td>${t(r.start)}</td><td>${_t("plan.minutes", { p0: r.minutes })}</td><td>${r.price == null ? "–" : `${cur}${r.price.toFixed(3)}`}</td><td>${st[r.state] || esc(r.state)}${r.note ? ` <span class="sub">(${esc(r.note)})</span>` : ""}</td><td>${["waiting", "running", "stopping"].includes(r.state) ? `<button class="btn sm" data-act="appliance-cancel" data-id="${esc(r.id)}">${_t("plan.cancel")}</button>` : ""}</td></tr>`).join("");
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:washing-machine"></ha-icon>${_t("plan.run_an_appliance_at_the_cheapest")}</h2>
-      <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.pick_a_switch_how_long_it")}</p>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.pick_a_switch_how_long_it")}</p>${delay ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.an_appliance_with_its_own_delay")}</p>` : ""}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-        <div class="f"><label>${_t("plan.switch")}</label><input id="ap-entity" list="ap-switches" placeholder="switch.dishwasher" autocomplete="off"><datalist id="ap-switches">${Object.keys((this._hass && this._hass.states) || {}).filter((e) => /^(switch|input_boolean)\./.test(e)).map((e) => `<option value="${esc(e)}">`).join("")}</datalist></div>
+        <div class="f"><label>${_t("plan.switch")}</label><input id="ap-entity" list="ap-switches" placeholder="switch.dishwasher" autocomplete="off"><datalist id="ap-switches">${Object.keys((this._hass && this._hass.states) || {}).filter((e) => (delay ? /^(switch|input_boolean|number|input_number)\./ : /^(switch|input_boolean)\./).test(e)).map((e) => `<option value="${esc(e)}">`).join("")}</datalist></div>
         <div class="f"><label>${_t("plan.run_minutes")}</label><input id="ap-minutes" type="number" min="15" max="720" step="15" value="120" style="width:90px"></div>
         <div class="f"><label>${_t("plan.finished_by")}</label><input id="ap-by" type="time" value="07:00"></div>
         <label style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="ap-off" checked>${_t("plan.switch_off_after")}</label>

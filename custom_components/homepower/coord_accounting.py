@@ -296,6 +296,10 @@ class AccountingMixin:
                 cycles[did] = full_cycles(out, a.config.caps.capacity_wh)
                 e = self.health.efficiency(did)
                 eff[did] = e[-1][1] if e else None
+            if self.settings.efficient_first:        # Settings: the most efficient battery first (#256)
+                from .core.advice import efficient_first_weights
+
+                return efficient_first_weights(eff)
             return wear_weights(cycles, eff)
         except Exception:  # noqa: BLE001 - only a nudge to the sharing: never in the way of a decision
             _LOGGER.debug("wear weights failed", exc_info=True)

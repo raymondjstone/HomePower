@@ -997,6 +997,52 @@ notifications. Both optionally go to a `notify.*` service as well.
   or snoozed ones), and anything unusual about each battery's day: hard to read (with its dropouts), charged but never
   discharged, or HomePower counting clearly less than the battery itself.
 
+## Advice and extras (optional)
+
+Each of these is **off until you switch it on** (Settings > *Advice and extras*, *Frost protection* and *Backup & away*), so
+a house that does not want it sees no change. HomePower records the few figures behind them all the time (they are
+small), so a card has something to show the day it is switched on.
+
+- **Battery losses** (Insights): for each battery over the last 7 whole days, the energy lost a day (what went in, less
+  what came out, less what it still holds more than at the start of the day), what that loss cost at the price the stored
+  energy cost, its share of what went in, and the drain while idle (the charge level falling while the battery moves
+  less than 15 W). **Use the most efficient battery first** makes a shared discharge (peak shaving, paid export) lean
+  hard towards the battery with the best measured round trip (its share weighted by its round trip against the best
+  one's, to the fourth power, never below 5 %); without it the usual gentle nudge for wear applies. It changes only
+  batteries HomePower controls.
+- **Standard-rate import with charge stored** (Insights): each day's grid energy bought outside the cheap hours while
+  at least 1 kWh was stored above the batteries' lowest levels, what it cost, from when, how much was stored, and why each
+  battery was not covering it: at its lowest allowed charge, already giving all it can, a fixed output below the house's
+  use, or not discharging (its own schedule or mode). Optionally a message the first time it passes 0.5 kWh in a day.
+- **Overnight charge for the next day** (Insights): the charge level that covers the usual use from the end of the cheap
+  rate to its next start, less the solar forecast that reaches the batteries, plus a margin (15 % by default), on top of
+  their lowest level, against the levels the batteries have really reached lately. With monitor-only batteries it is
+  advice for their own app; for batteries HomePower controls, a goal with *Follow usual use* (and *Use the solar
+  forecast*) charges this way, with the same margin. Charging less does not change the energy cycled each day; it keeps
+  less energy sitting in the batteries unused, and fuller cells age faster.
+- **Always-on load** (Insights): the house's use from 01:00 to 05:00 over the last 7 nights (median), split into the
+  sockets HomePower knows and what no socket measures, each with a cost per year at the day's average price; the sensor
+  *Always-on load not on a socket* (unavailable with this off); and a message when the night load has been at least
+  80 W and 20 % above the 14 nights before for 3 nights running (something new staying on).
+- **Setup hints** (setup check): what is installed in Home Assistant but not used by HomePower, each with **Use this**,
+  which changes that one setting (nothing changes until you press it; Dismiss hides it): a solar forecast integration
+  whose forecast HomePower cannot find (its *tomorrow* sensor), a phone or Pushover notify service while messages are
+  switched on but go nowhere, the price sensor the Energy dashboard uses when HomePower has no prices, and `zone.home`
+  for away mode when people are set up.
+- **Backup mode from a number**: besides an on/off entity, a sensor or weather entity and a level: below it (Blitzortung's
+  lightning distance: "within 20 km") or above it (a strike counter, or a weather entity's gusts: its current gust and
+  the strongest in the next 12 hours of its hourly forecast). Backup mode stays on for an hour after the number last
+  crossed the level.
+- **Appliance runs and delay start**: the energy and cost of each run of an appliance, priced at the time it ran, from a
+  sensor that counts one cycle's energy (a washing machine's, such as hOn's) or from a power sensor (a 3D printer's prints:
+  a run is above 30 W, over after 10 minutes below). And on the Plan tab an appliance's own **delay-start number** can be
+  picked instead of a switch: HomePower sets it (rounded down to its step, so never later than planned) so the
+  appliance starts itself at the cheapest time; then start the programme on the appliance.
+- **Frost protection**: on a night whose forecast low (the weather entity in Settings > Cold weather) is below the level
+  you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
+  power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
+  Like the other reserves it applies to batteries HomePower controls.
+
 ## The panel
 
 **Sidebar > HomePower** (administrators only):
@@ -1034,7 +1080,9 @@ EcoFlow keys are only included if you tick the box.
 | Paid export | Export price sensor, discharge to the grid while exporting pays, the lowest charge to export down to |
 | Grid events | Entities that say when a saving session runs (binary sensor, calendar, the Octopus event entity, input_boolean), charge up before the next one |
 | Solar forecast | Leave room for the solar forecast, house base load, how much of the forecast to use, tomorrow's forecast sensor (optional), share that reaches the battery (goals) |
-| Backup & away | Backup reserve, reserve by solar forecast, entity that turns backup mode on, away entity, rest level while away |
+| Backup & away | Backup reserve, reserve by solar forecast, entity that turns backup mode on, or a number that does (lightning distance or strikes, a weather entity's gusts: a level below or above), away entity (a binary sensor, a person, or `zone.home`: away while nobody is home), rest level while away |
+| Frost protection | Keep a reserve on nights forecast below a temperature, the frost heater (its power sensor or its switch), its power while switched on. See [Advice and extras](#advice-and-extras-optional) |
+| Advice and extras | Each off until ticked: battery losses, the most efficient battery first, standard-rate import with charge stored (and its message), the overnight charge sized to the next day (and its margin), the always-on load, setup hints, appliance runs and delay start (and the appliance sensors). See [Advice and extras](#advice-and-extras-optional) |
 | Protect loads | Entities that block charging and/or discharging while busy; keep the batteries out of EV chargers and heat pumps found automatically |
 | Alerts & heads-ups | Extra notify service, battery full, battery low level, cheap-rate-soon warning and its level, daily summary time, weekly digest, monthly report |
 | Solar surplus | The switch to run, export needed, minimum home battery charge |
@@ -1097,7 +1145,8 @@ sensors there.
 
 **Sensors:**
 
-- Whole system: battery power, stored energy, grid power, house power (what the house uses now), electricity price now, savings today, savings this month, home
+- Whole system: battery power, stored energy, grid power, house power (what the house uses now), always-on load not on a
+  socket (with Settings > Advice and extras > always-on load on), electricity price now, savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today (the share of the solar the
   inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy

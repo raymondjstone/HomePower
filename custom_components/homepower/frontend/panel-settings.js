@@ -21,6 +21,22 @@ export default (U) => {
     return `<p class="hint" style="margin:0 0 6px">${msg} <button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${_t("settings.use_these_hours")}</button></p>`;
   },
 
+  // Backup mode from a number (#261): what it reads now.
+  _stormText() {
+    const st = (this.live.advice || {}).storm;
+    if (!st || st.value == null) return "";
+    return ` ${st.on ? _t("settings.now_backup_mode_is_on", { value: st.value }) : _t("settings.now", { value: st.value })}`;
+  },
+
+  // The frost reserve (#263): tonight's forecast low and what is kept.
+  _frostText() {
+    const f = (this.live.advice || {}).frost;
+    if (!f) return _t("settings.off_2");
+    const low = f.low_c == null ? _t("settings.no_forecast_low_for_tonight_yet") : _t("settings.tonight_s_forecast_low_c", { low_c: f.low_c });
+    const res = f.reserve_kwh == null ? _t("settings.still_learning_what_the_heater_uses") : f.guess ? _t("settings.reserve_kwh_its_power_for_6", { reserve_kwh: f.reserve_kwh }) : _t("settings.reserve_kwh_what_it_used_on", { reserve_kwh: f.reserve_kwh, nights: f.nights });
+    return `${low} ${res}${f.active ? ` ${_t("settings.keeping_now", { pct: f.pct })}` : ""}`;
+  },
+
   _settingsView() {
     const s = this.data.settings || {};
     const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step });
@@ -88,8 +104,28 @@ export default (U) => {
         num("forecast_reserve_kwh", _t("settings.keep_a_reserve_when_the_day"), _t("settings.before_midday_it_uses_today_s")),
         num("forecast_reserve_pct", _t("settings.the_reserve_on_those_days")),
         { k: "storm_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "switch"], label: _t("settings.turn_backup_mode_on_automatically_while") },
-        { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker"], label: _t("settings.away_entity_on_away_not_home") },
+        { k: "storm_number_entity", t: "entity", dom: ["sensor", "weather"], label: _t("settings.or_from_a_number_optional_a"), hint: _t("settings.off_until_a_level_below_or") + this._stormText() },
+        num("storm_below", _t("settings.backup_mode_while_it_is_below"), "", "any"),
+        num("storm_above", _t("settings.backup_mode_while_it_is_above"), "", "any"),
+        { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker", "zone"], label: _t("settings.away_entity_on_away_not_home") },
         num("away_rest_pct", _t("settings.rest_level_while_away"), _t("settings.rest_level_hint"))]],
+      [_t("settings.frost_protection"), "mdi:snowflake-alert", [
+        num("frost_below_c", _t("settings.keep_a_reserve_on_nights_forecast"), _t("settings.from_midday_until_09_00_on"), "any"),
+        { k: "frost_entity", t: "entity", dom: ["sensor", "switch", "binary_sensor", "input_boolean"], label: _t("settings.the_frost_heater_its_power_sensor") },
+        num("frost_load_w", _t("settings.its_power_while_switched_on_w"), _t("settings.with_a_switch_used_to_count")),
+        { k: "frost_note", t: "note", label: this._frostText() }]],
+      [_t("settings.advice_and_extras"), "mdi:lightbulb-on-outline", [
+        { k: "advice_note", t: "note", label: _t("settings.each_of_these_is_off_until") },
+        { k: "losses_report", t: "bool", label: _t("settings.insights_each_battery_s_losses_per") },
+        { k: "efficient_first", t: "bool", label: _t("settings.use_the_most_efficient_battery_first") },
+        { k: "peak_import_watch", t: "bool", label: _t("settings.insights_grid_import_at_the_standard") },
+        { k: "peak_import_notify", t: "bool", label: _t("settings.also_send_a_message_the_first") },
+        { k: "sized_charge", t: "bool", label: _t("settings.insights_the_overnight_charge_sized_to") },
+        num("sized_margin_pct", _t("settings.margin_on_top_of_the_usual"), _t("settings.also_the_margin_of_a_goal")),
+        { k: "base_load_watch", t: "bool", label: _t("settings.insights_the_always_on_load_split") },
+        { k: "setup_hints", t: "bool", label: _t("settings.setup_check_offer_what_is_installed") },
+        { k: "appliance_extras", t: "bool", label: _t("settings.appliances_energy_and_cost_of_each") },
+        { k: "appliance_energy_entities", t: "text", label: _t("settings.appliance_sensors_for_the_cost_of"), hint: _t("settings.sensors_separated_by_commas_a_per") }]],
       [_t("settings.protect_loads"), "mdi:ev-station", [{ k: "load_rules", t: "rules", label: _t("settings.don_t_charge_discharge_the_battery") },
         { k: "ev_protect", t: "bool", label: _t("settings.ev_protect_label") + (this.live.big_loads && this.live.big_loads.length ? ` ${_t("settings.ev_protect_found", { p0: this.live.big_loads.map(esc).join(", ") })}` : "") }]],
       [_t("settings.alerts_heads_ups"), "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: _t("settings.also_send_alerts_to_e_g"), hint: _t("settings.alerts_always_appear_as_home_assistant") },

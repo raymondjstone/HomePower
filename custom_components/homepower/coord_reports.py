@@ -53,6 +53,8 @@ class ReportsMixin:
         own_counters: Any
         availability: Any
         grid_compare: Any
+        _setup_hints: Any
+        advice_view: Any
         reading_log: Any
         alert_label: Any
         _meters_for_report: Any
@@ -256,6 +258,11 @@ class ReportsMixin:
         for x in self._idle_settings():
             tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith("idle_schedule") else "settings"
             add(x.key, False, x.title, x.detail, "tab", tab)
+        if s.setup_hints:       # what Home Assistant has that HomePower does not use, each offered as one setting (#260)
+            try:
+                items += [{**h, "dismissed": h["key"] in dismissed} for h in self._setup_hints(dt_util.now())]
+            except Exception:  # noqa: BLE001 - only suggestions
+                _LOGGER.debug("setup hints failed", exc_info=True)
         return items
 
     def _idle_settings(self) -> list[Any]:
@@ -606,7 +613,7 @@ class ReportsMixin:
             "shadow": {a.config.device_id: v for a in self.adapters       # (monitor-only ones: a controlled battery's is history)
                        if not a.config.extra.get("control_enabled", True) and (v := self.shadow.view(a.config.device_id, now))},
             "trials": self.trials_view(now), "big_loads": self._big_loads(), "goal_ranges": self._goal_ranges(now, actuals),
-            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(),
+            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates),
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "warning": self.health.degraded(a.config.device_id),
                                              "cycling": self._cycling(a.config.device_id, rates, now),

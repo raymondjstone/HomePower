@@ -24,15 +24,24 @@ DEFAULTS: dict[str, Any] = {
     "offline_after_min": 5, "auto_discover": True, "paid_import": False, "dispatch_entity": "",
     "carbon_entity": "", "carbon_online": False, "carbon_weight": 0,
     "away_rest_pct": 0, "ev_protect": False, "monthly_report": False,
+    # optional advice and extras (#256-#263): each off until switched on
+    "losses_report": False, "efficient_first": False, "peak_import_watch": False, "peak_import_notify": False,
+    "sized_charge": False, "sized_margin_pct": 15, "base_load_watch": False, "setup_hints": False,
+    "storm_number_entity": "", "storm_below": None, "storm_above": None,
+    "appliance_extras": False, "appliance_energy_entities": "",
+    "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
-            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct")
-FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost")
-BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report")
+            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w")
+FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c")
+BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
+             "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
+             "appliance_extras")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
-            "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity")
+            "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
+            "storm_number_entity", "appliance_energy_entities", "frost_entity")
 
 
 class SettingsError(ValueError):
@@ -157,6 +166,18 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("offline_after_min must be 1-1440 minutes")
     if "forecast_use_pct" in out and not 0 <= out["forecast_use_pct"] <= 200:
         raise SettingsError("forecast_use_pct must be 0-200 %")
+    if "sized_margin_pct" in out and out["sized_margin_pct"] > 100:
+        raise SettingsError("sized_margin_pct must be 0-100 %")
+    if "frost_load_w" in out and out["frost_load_w"] > 20000:
+        raise SettingsError("frost_load_w must be 0-20000 W")
+    if out.get("frost_below_c") is not None and not -40 <= out["frost_below_c"] <= 15:
+        raise SettingsError("frost_below_c must be -40 to 15 °C")
+    if out.get("storm_number_entity") and out["storm_number_entity"].split(".", 1)[0] not in ("sensor", "weather", "number", "input_number"):
+        raise SettingsError("the storm number must come from a sensor or a weather entity")
+    if out.get("frost_entity") and out["frost_entity"].split(".", 1)[0] not in ("sensor", "switch", "binary_sensor", "input_boolean"):
+        raise SettingsError("the frost heater must be a power sensor or a switch")
+    if "appliance_energy_entities" in out:
+        out["appliance_energy_entities"] = ", ".join(_entity_list(out["appliance_energy_entities"]))
     if "base_load_w" in out and not 0 <= out["base_load_w"] <= 50000:
         raise SettingsError("base_load_w must be 0-50000 W")
     for k in ("divert_min_soc", "notify_low_pct", "cheap_soon_below_pct", "event_charge_pct", "export_keep_pct", "carbon_weight", "away_rest_pct"):
@@ -174,6 +195,22 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("rates unit must be auto, pence or main")
     if out.get("notify_service") and "." not in out["notify_service"]:
         raise SettingsError("notify service must look like notify.mobile_app_phone")
+    return out
+
+
+def _entity_list(v: Any, strict: bool = True) -> list[str]:
+    """'sensor.a, sensor.b' -> ['sensor.a', 'sensor.b']: sensors only, each once (not strict: a stored list's others dropped)."""
+    out: list[str] = []
+    for part in str(v or "").replace(";", ",").replace("\n", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.startswith("sensor.") or len(part) < 8:
+            if not strict:
+                continue
+            raise SettingsError(f"'{part[:60]}' is not a sensor (sensor.*)")
+        if part not in out:
+            out.append(part)
     return out
 
 
@@ -272,6 +309,22 @@ class AppSettings:
     carbon_online: bool = False       # ask National Grid ESO's free carbon intensity API (Great Britain, national forecast)
     ev_protect: bool = False          # EV chargers / heat pumps found automatically act as load rules (no discharging into them)
     monthly_report: bool = False      # a message on the 1st about the month before
+    losses_report: bool = False       # Insights: each battery's losses per day and their cost (#256)
+    efficient_first: bool = False     # shared discharge leans hard towards the battery with the best round trip (#256)
+    peak_import_watch: bool = False   # Insights: standard-rate import while the batteries still hold charge (#257)
+    peak_import_notify: bool = False  # ... and a message the first time it passes 0.5 kWh in a day
+    sized_charge: bool = False        # Insights: the overnight charge sized to what the next day needs (#258)
+    sized_margin_pct: int = 15        # the margin on top of the usual use (also a goal's "follow usual use" target)
+    base_load_watch: bool = False     # Insights: the always-on load split into sockets and the rest; a message when it rises (#259)
+    setup_hints: bool = False         # setup check: what is installed in Home Assistant but not used (#260)
+    storm_number_entity: str = ""     # backup mode from a number: lightning distance, a strike count or gusts (#261)
+    storm_below: float | None = None
+    storm_above: float | None = None
+    appliance_extras: bool = False    # appliances: energy and cost per run, their own delay start (#262)
+    appliance_energy_entities: list[str] = field(default_factory=list)
+    frost_below_c: float | None = None   # keep the frost heater's usual night's energy on nights forecast below this (#263)
+    frost_entity: str = ""
+    frost_load_w: int = 0
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -285,7 +338,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         charge_cap_w=c["total_charge_limit_w"] or None, discharge_cap_w=c["total_discharge_limit_w"] or None,
         import_limit_w=c["import_limit_w"] or None, export_limit_w=c["export_limit_w"] or None,
         zero_import_device=c["zero_import_device"] or None, peak_shaving=bool(c["peak_shaving"]),
-        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), paid_import=bool(c["paid_import"]), away_rest_pct=int(c["away_rest_pct"] or 0), carbon_weight=int(c["carbon_weight"] or 0) / 100, forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
+        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), paid_import=bool(c["paid_import"]), away_rest_pct=int(c["away_rest_pct"] or 0), auto_margin=1 + _int_or(c["sized_margin_pct"], 15) / 100, carbon_weight=int(c["carbon_weight"] or 0) / 100, forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
     )
     return AppSettings(
         engine=eng, cooldown_s=c["cooldown_s"], grid_entity=c["grid_import_entity"], grid_export_entity=c["grid_export_entity"], grid_invert=bool(c["grid_invert"]), grid_order=parse_grid_order(c["grid_order"] or ",".join(GRID_SOURCES)),
@@ -302,4 +355,10 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         offline_after_min=max(1, _int_or(c["offline_after_min"], 5)), dispatch_entity=c["dispatch_entity"] or "",
         carbon_entity=c["carbon_entity"] or "", carbon_online=bool(c["carbon_online"]),
         ev_protect=bool(c["ev_protect"]), monthly_report=bool(c["monthly_report"]),
+        losses_report=bool(c["losses_report"]), efficient_first=bool(c["efficient_first"]), peak_import_watch=bool(c["peak_import_watch"]),
+        peak_import_notify=bool(c["peak_import_notify"]), sized_charge=bool(c["sized_charge"]), sized_margin_pct=_int_or(c["sized_margin_pct"], 15),
+        base_load_watch=bool(c["base_load_watch"]), setup_hints=bool(c["setup_hints"]), storm_number_entity=c["storm_number_entity"] or "",
+        storm_below=c["storm_below"], storm_above=c["storm_above"], appliance_extras=bool(c["appliance_extras"]),
+        appliance_energy_entities=_entity_list(c["appliance_energy_entities"], strict=False), frost_below_c=c["frost_below_c"],
+        frost_entity=c["frost_entity"] or "", frost_load_w=int(c["frost_load_w"] or 0),
     )

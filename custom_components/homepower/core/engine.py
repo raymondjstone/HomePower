@@ -63,6 +63,7 @@ class Settings:
     paid_import: bool = False        # below-zero prices: charge while paid to import, soak up solar while exporting costs money
     carbon_weight: float = 0.0       # goals: 0 = cheapest half-hours, 1 = lowest-carbon ones, a blend between
     away_rest_pct: int = 0           # while away: goals charge no higher than this (0 = off)
+    auto_margin: float = 1.15        # a goal following usual use charges for this much more than that use (Settings, #258)
 
 
 @dataclass
@@ -182,7 +183,7 @@ def _auto_target(w: World, g: Goal, devs: list[DevIn], deadline: datetime, res: 
     use = w.usage_wh(deadline, hours) if w.usage_wh else None
     cap = sum(d.config.caps.capacity_wh for d in devs)
     floor = max((_floor(d.config.caps, w) for d in devs), default=0)
-    auto = auto_target_soc(use, cap, floor)
+    auto = auto_target_soc(use, cap, floor, w.settings.auto_margin)
     if auto is None:
         res.notes.append(f"goal '{g.id}': still learning your usual use, so it aims for {g.target_soc}% for now")
         return g.target_soc

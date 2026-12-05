@@ -1,0 +1,352 @@
+"""The optional advice and extras (#256-#263) against real Home Assistant: each off by default and changing nothing, then
+switched on: losses, standard-rate import and its message, the overnight charge sized to the next day, the always-on load
+and its sensor, setup hints offered as one setting each, backup mode from a number, an appliance's runs and its own delay
+start, the frost reserve, and the advice kept over a restart."""
+import os, sys
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
+
+import asyncio, json, tempfile
+from datetime import datetime, time, timedelta
+from types import SimpleNamespace
+import conftest  # noqa: F401
+import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
+from test_drivers import FakeAnker
+from homeassistant.core import HomeAssistant, ServiceCall, SupportsResponse
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.util import dt as dt_util
+from custom_components.homepower.manager import HomePowerManager
+from custom_components.homepower.coordinator import HomePowerCoordinator
+from custom_components.homepower import websocket_api as H
+from custom_components.homepower import coord_advice as CA
+from custom_components.homepower.core.advice import HouseNights
+from custom_components.homepower.core.models import Actual
+from custom_components.homepower.core.rates import RateTable, Slot
+from custom_components.homepower.sensor import UnmeteredLoad
+
+
+async def main():
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
+    tmp = tempfile.mkdtemp(); hass = HomeAssistant(tmp); hass.config.config_dir = tmp
+    dev = FakeAnker(); srv = await asyncio.start_server(dev.handle, "127.0.0.1", 0); port = srv.sockets[0].getsockname()[1]
+    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1, options={},
+                        pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
+                        title="HomePower", unique_id="homepower", version=1)
+    mgr = HomePowerManager(hass); await mgr.async_load()
+    coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
+    _harness.attach(hass, entry, mgr)
+    opts = {}
+
+    def save(**kw):
+        opts.update(kw)
+        coord.apply_settings(dict(opts))
+    installed = {"forecast_solar"}
+    hass.config_entries = SimpleNamespace(async_get_known_entry=lambda i: entry, async_update_entry=lambda e, options=None, **kw: save(**(options or {})) or True,
+                                          async_entries=lambda d=None: [entry] if d in (None, "homepower") else ([object()] if d in installed else []))
+    hass.data.setdefault("websocket_api", {})
+    H.async_register(hass)
+    cmds = hass.data["websocket_api"]
+    out, n = {}, [0]
+
+    class Conn:
+        user = SimpleNamespace(is_admin=True)
+        def __init__(self): self.subscriptions = {}
+        def send_result(self, i, result=None): out["r"] = ("ok", json.loads(json.dumps(result)))
+        def send_error(self, i, code, msg): out["r"] = ("err", code, msg)
+        def send_message(self, m): pass
+        def async_handle_exception(self, msg, err): out["r"] = ("exc", repr(err))
+    conn = Conn()
+
+    async def call(type_, **kw):
+        n[0] += 1
+        msg = {"id": n[0], "type": type_, **kw}
+        handler, schema = cmds[type_]
+        out.pop("r", None)
+        handler(hass, conn, msg if schema is False else schema(msg))
+        for _ in range(300):
+            if "r" in out: break
+            await asyncio.sleep(0.05)
+        return out.get("r")
+
+    now = dt_util.now()
+    flat = RateTable(peak=0.29, offpeak=0.13, offpeak_start=time(23, 30), offpeak_end=time(7, 30))
+
+    # ---- no battery yet: the sized charge has no capacity to size
+    save(sized_charge=True)
+    assert coord.advice_view(now, flat)["sized"]["target_pct"] is None
+    opts.clear(); coord.apply_settings({})
+
+    r = await call("homepower/device/save", device={"device_id": "a", "name": "A", "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": port}})
+    assert r[0] == "ok", r
+    await coord.async_refresh()
+    a = coord.adapters[0]
+    caps = a.config.caps
+
+    # ---- everything off: nothing shown, nothing acted on
+    assert coord.advice_view(now, flat) == {} and coord._frost_floor(now) == 0 and not coord._storm_number_on()
+    assert not any(x["key"].startswith("hint:") for x in coord.setup_check())
+    sensor = UnmeteredLoad(coord, entry)
+    assert not sensor.available and sensor.native_value is None and coord.unmetered_w() is None
+    assert "advice" in json.loads(json.dumps(coord.view()))
+    await coord._refresh_advice()                          # nothing switched on: no forecast asked for
+    assert coord._advice_weather == {}
+    print("off      : nothing shown or acted on")
+
+    # ---- each cycle's records: losses, standard-rate import, nights, runs, frost
+    t = coord.meter.totals
+    coord._cheap_now = False
+    coord.sockets = [{"socket_id": "s1", "name": "Fridge"}, {"socket_id": "s2", "name": "Old"}, {"socket_id": "s3", "feeds_battery": True}]
+    coord.socket_readings = {"s1": {"w": 60.0}, "s2": {"w": 30.0, "stale": True}}
+    on = Actual(online=True, soc=60, power_w=-200)
+    coord._watch_advice(now, 1000.0, {"a": on}, flat)                      # the first step: where the counters are
+    t["bat:a_in"] = t.get("bat:a_in", 0.0) + 2.0
+    t["grid_in"] = t.get("grid_in", 0.0) + 1.0
+    coord._watch_advice(now, 1060.0, {"a": on}, flat)
+    t["bat:a_out"] = t.get("bat:a_out", 0.0) - 5.0                          # a counter that went down: no step
+    coord._watch_advice(now, 1120.0, {"a": Actual(online=True, soc=None)}, flat)
+    coord._watch_advice(now, 1180.0, {}, flat)                              # not read this cycle
+    coord._watch_advice(now, 1240.0, {"a": Actual(online=False)}, None)
+    day = now.strftime("%Y-%m-%d")
+    assert abs(coord.losses.days[day]["a"]["in"] - 2.0) < 0.01 and coord.peak_import.days[day]["kwh"] == 1.0, (coord.losses.days, coord.peak_import.days)
+    assert coord.peak_import.days[day]["causes"]["a"] == {"fixed_output": 1}
+    print("records  : losses, standard-rate import, nights")
+
+    # ---- appliance runs: a per-cycle energy sensor, a power sensor, junk and a missing one
+    save(appliance_extras=True, appliance_energy_entities="sensor.wash, sensor.printer, sensor.junk, sensor.gone, sensor.noun")
+    hass.states.async_set("sensor.wash", "0.2", {"unit_of_measurement": "kWh", "friendly_name": "Washer"})
+    hass.states.async_set("sensor.printer", "0.25", {"unit_of_measurement": "kW"})
+    hass.states.async_set("sensor.junk", "x", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.noun", "300")
+    for i, (w, p) in enumerate((("0.2", "0.25"), ("0.5", "0.25"), ("900", "0.25"))):
+        hass.states.async_set("sensor.wash", w, {"unit_of_measurement": "kWh" if i < 2 else "Wh", "friendly_name": "Washer"})
+        hass.states.async_set("sensor.printer", p, {"unit_of_measurement": "kW"})
+        coord._watch_runs(now + timedelta(minutes=i), 2000.0 + 60 * i, 60.0, 0.2)
+    v = coord.advice_view(now, flat)["runs"]
+    assert v["sensor.wash"]["name"] == "Washer" and v["sensor.wash"]["now"]["kwh"] == 0.7, v
+    assert v["sensor.printer"]["now"]["kwh"] > 0 and v["sensor.gone"]["name"] == "sensor.gone"
+    print("runs     :", v["sensor.wash"]["now"], v["sensor.printer"]["now"])
+
+    # ---- the frost heater: a power sensor, a switch, junk; the reserve on a cold night
+    save(frost_entity="sensor.heater", temp_sensor_entity="sensor.out")
+    hass.states.async_set("sensor.out", "-3", {"unit_of_measurement": "°C"})
+    hass.states.async_set("sensor.heater", "1.5", {"unit_of_measurement": "kW"})
+    night = datetime.combine(now.date(), time(22, 0), now.tzinfo)
+    coord._watch_frost(night, 60.0)
+    hass.states.async_set("sensor.heater", "bad", {})
+    coord._watch_frost(night, 60.0)
+    hass.states.async_set("sensor.heater", "800", {})
+    coord._watch_frost(night, 600.0)                                         # a long gap: nothing counted
+    save(frost_entity="switch.heater", frost_load_w=2000, temp_sensor_entity="", weather_entity="weather.home")
+    hass.states.async_set("switch.heater", "on")
+    coord._watch_frost(night, 60.0)
+    hass.states.async_set("switch.heater", "off")
+    coord._watch_frost(night, 60.0)
+    save(frost_entity="switch.missing")
+    coord._watch_frost(night, 60.0)
+    save(frost_entity="")
+    coord._watch_frost(night, 60.0)
+    rec = coord.frost.nights[now.date().isoformat()]
+    assert abs(rec["kwh"] - (0.025 + 2000 * 60 / 3.6e6)) < 1e-6 and rec["low"] == -3, rec
+    assert coord._frost_floor(night) == 0 and coord.frost_view == {}                  # frost setting off
+    save(frost_below_c=0.0, frost_entity="switch.heater", frost_load_w=0)
+    coord._advice_weather = {"night": now.date().isoformat(), "low": -4.0}
+    assert coord._frost_floor(night) == 0 and coord.frost_view["reserve_kwh"] is None    # nothing learnt, no power typed
+    save(frost_load_w=2000)
+    pct = coord._frost_floor(night)
+    assert coord.frost_view["guess"] and coord.frost_view["reserve_kwh"] == 12.0 and pct > caps.min_soc, coord.frost_view
+    coord.frost.nights["2000-01-01"] = {"kwh": 3.0, "low": -5.0}
+    pct2 = coord._frost_floor(night)
+    assert not coord.frost_view["guess"] and coord.frost_view["reserve_kwh"] == 3.0 and pct2 < pct
+    early = datetime.combine(now.date() + timedelta(days=1), time(3, 0), now.tzinfo)
+    assert coord._frost_floor(early) == pct2                                    # 03:00: still that night
+    assert coord._frost_floor(datetime.combine(now.date(), time(10, 0), now.tzinfo)) == 0 and coord.frost_view["night"] is None
+    coord._advice_weather = {"night": now.date().isoformat(), "low": 5.0}
+    assert coord._frost_floor(night) == 0 and not coord.frost_view["active"]   # a mild night
+    print("frost    : reserve", pct, "% (guessed),", pct2, "% (learnt)")
+
+    # ---- backup mode from a number
+    assert not coord._storm_number_on()
+    save(storm_number_entity="sensor.lightning")
+    assert not coord._storm_number_on()                                         # no level set
+    save(storm_below=20.0)
+    assert not coord._storm_number_on()                                         # no such sensor
+    hass.states.async_set("sensor.lightning", "35", {"unit_of_measurement": "km"})
+    assert not coord.backup_active
+    hass.states.async_set("sensor.lightning", "12", {"unit_of_measurement": "km"})
+    assert coord.backup_active and coord.advice_view(now, flat)["storm"]["on"]
+    hass.states.async_set("sensor.lightning", "unknown")
+    assert coord._storm_value() is None and coord.backup_active               # held for an hour after the last strike nearby
+    coord._storm_until = -1e18
+    assert not coord.backup_active
+    save(storm_number_entity="weather.home", storm_below=None, storm_above=60.0)
+    hass.states.async_set("weather.home", "rainy", {"wind_gust_speed": 72, "temperature": 3, "temperature_unit": "°C"})
+    assert coord._storm_value() == 72 and coord._storm_number_on()
+    hass.states.async_set("weather.home", "rainy", {"temperature": 3, "temperature_unit": "°C"})
+    assert coord._storm_value() is None
+    coord._advice_weather = {"gust": 50.0}
+    hass.states.async_set("weather.home", "rainy", {"wind_gust_speed": "n/a", "wind_speed": 30, "temperature": 3, "temperature_unit": "°C"})
+    assert coord._storm_value() == 50.0
+    coord._storm_until = -1e18
+    print("storm    : distance and gusts")
+
+    # ---- away mode from zone.home (offered by the setup hints)
+    save(away_entity="zone.home")
+    hass.states.async_set("zone.home", "0")
+    assert coord.away
+    hass.states.async_set("zone.home", "2")
+    assert not coord.away
+
+    # ---- the hourly forecast: gusts, tonight's low, the Energy dashboard's price
+    calls = []
+
+    async def forecasts(call: ServiceCall):
+        calls.append(dict(call.data))
+        ent = call.data["entity_id"]
+        if ent == "weather.broken":
+            raise ValueError("no forecast")
+        if call.data["type"] == "hourly":
+            return {ent: {"forecast": [{"datetime": (dt_util.now() + timedelta(hours=2)).isoformat(), "wind_gust_speed": 81}]}}
+        tomorrow = dt_util.start_of_local_day(dt_util.now().date() + timedelta(days=(0 if dt_util.now().hour < 9 else 1)))
+        return {ent: {"forecast": [{"datetime": tomorrow.isoformat(), "temperature": 2, "templow": 28.4}]}}
+    hass.services.async_register("weather", "get_forecasts", forecasts, supports_response=SupportsResponse.ONLY)
+    hass.states.async_set("weather.home", "rainy", {"temperature": 30, "temperature_unit": "°F"})
+    prefs = {"energy_sources": ["junk", {"type": "solar"}, {"type": "grid", "flow_from": [{"stat_energy_from": "sensor.x"}, {"entity_energy_price": "sensor.price"}]}]}
+    import homeassistant.components.energy.data as energy_data
+
+    async def fake_manager(_hass):
+        if prefs is None:
+            raise RuntimeError("no energy")
+        return SimpleNamespace(data=prefs)
+    energy_data.async_get_manager = fake_manager
+    save(setup_hints=True, frost_below_c=0.0, frost_entity="switch.heater", weather_entity="weather.home")
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
+    w = coord._advice_weather
+    assert w["gust"] == 81 and w["low"] == -2.0 and w["energy_price"] == "sensor.price", w
+    await coord._refresh_advice()                                          # within the hour: not asked again
+    assert len(calls) == 3, calls
+    coord._advice_weather_at = -1e18
+    save(storm_number_entity="weather.broken", weather_entity="weather.broken")
+    prefs = {"energy_sources": [{"type": "grid", "flow_from": []}]}
+    await coord._refresh_advice()
+    assert coord._advice_weather["gust"] is None and coord._advice_weather["low"] is None and coord._advice_weather["energy_price"] is None
+    coord._advice_weather_at = -1e18
+    prefs = None
+    hass.states.async_remove("weather.broken")
+    await coord._refresh_advice()
+    assert coord._advice_weather["energy_price"] is None
+    coord._advice_weather_at = -1e18
+    real = coord._energy_price_entity
+
+    async def boom():
+        raise RuntimeError("bug")
+    coord._energy_price_entity = boom
+    await coord._refresh_advice()                                          # a bug in the advice never escapes
+    coord._energy_price_entity = real
+    assert not coord._advice_busy
+    save(storm_number_entity="", storm_above=None, frost_below_c=None, frost_entity="", weather_entity="")
+    print("forecast : gusts, night low, Energy price")
+
+    # ---- setup hints: each offers one setting, changed only when accepted
+    save(weekly_digest=True, away_entity="")
+    hass.services.async_register("notify", "notify", lambda c: None)
+    hass.states.async_set("person.me", "home")
+    coord._advice_weather = {"energy_price": "sensor.price"}
+    hass.states.async_set("sensor.price", "0.29")
+    keys = {x["key"]: x for x in coord.setup_check() if x["key"].startswith("hint:")}
+    assert set(keys) == {"hint:forecast", "hint:rates", "hint:away"}, keys          # no phone to offer: no notify hint
+    assert keys["hint:forecast"]["action"] == "tab" and keys["hint:away"]["value"] == "zone.home" and keys["hint:rates"]["setting"] == "rates_entity"
+    hass.services.async_register("notify", "pushover", lambda c: None)
+    hass.states.async_set("sensor.forecast_energy_production_tomorrow", "12.3")
+    h = {x["key"]: x for x in coord._setup_hints(now)}
+    assert h["hint:notify"]["value"] == "notify.pushover" and h["hint:forecast"]["value"] == "sensor.forecast_energy_production_tomorrow"
+    hass.services.async_register("notify", "mobile_app_phone", lambda c: None)
+    assert {x["key"]: x for x in coord._setup_hints(now)}["hint:notify"]["value"] == "notify.mobile_app_phone"
+    r = await call("homepower/settings/save", settings={"notify_service": "notify.mobile_app_phone"})        # "Use this"
+    assert r[0] == "ok" and "hint:notify" not in {x["key"] for x in coord._setup_hints(now)}, r
+    await call("homepower/setup/dismiss", key="hint:away", dismissed=True)
+    assert next(x for x in coord.setup_check() if x["key"] == "hint:away")["dismissed"]
+    real_hints = coord._setup_hints
+    coord._setup_hints = lambda now: 1 / 0
+    assert not any(x["key"].startswith("hint:") for x in coord.setup_check())       # a bug in a suggestion never stops the check
+    coord._setup_hints = real_hints
+    save(setup_hints=False)
+    print("hints    :", sorted(keys))
+
+    # ---- messages: standard-rate import, a risen always-on load
+    save(peak_import_notify=True, base_load_watch=True)
+    coord.peak_import.days[day]["kwh"] = 0.8
+    nights = HouseNights()
+    t0 = datetime.combine(now.date() - timedelta(days=17), time(1, 0), now.tzinfo)
+    for d in range(17):
+        for i in range(70):
+            nights.add(t0 + timedelta(days=d, minutes=2 * i), 50, 400 if d < 14 else 650, {"s1": 60.0})
+    coord.nights = nights
+    await coord._advice_messages(now)
+    assert mgr.coordinator._event_state.get("peakimp_day") == day and coord._event_state.get("baseload_day") == day
+    await coord._advice_messages(now)                                     # said once
+    save(base_load_watch=False)
+    await coord._advice_messages(now)
+    assert "baseload_day" not in coord._event_state
+    print("messages : standard-rate import, always-on load risen")
+
+    # ---- the Insights view with everything on
+    save(losses_report=True, efficient_first=True, peak_import_watch=True, sized_charge=True, base_load_watch=True,
+         frost_below_c=0.0, frost_entity="switch.heater", storm_number_entity="sensor.lightning", storm_below=20.0)
+    coord._frost_floor(night)
+    coord.losses.days["2000-01-01"] = {"a": {"in": 2.0, "out": 1.5, "s0": 5.0, "s1": 5.2, "cost": 0.2, "priced": 2.0, "idle": 0.1}}
+    for d in range(1, 5):
+        coord.nights.add(datetime.combine(now.date() - timedelta(days=d), time(6), now.tzinfo), 96, None, {})
+        coord.nights.add(datetime.combine(now.date() - timedelta(days=d), time(18), now.tzinfo), 55, None, {})
+    late = RateTable(peak=0.29, offpeak=0.13, offpeak_start=time(0, 0), offpeak_end=time(0, 30))       # its end already past today
+    coord.profile.expected_wh = lambda start, hours: 9000.0
+    v = coord.advice_view(datetime.combine(now.date(), time(12), now.tzinfo), late)
+    assert set(v) >= {"losses", "efficient_first", "peak_import", "sized", "base_load", "frost", "storm"}, set(v)
+    assert v["losses"]["a"]["loss_kwh_day"] == 0.3 and v["sized"]["target_pct"] is not None and v["sized"]["levels"]["top_pct"] == 96
+    assert v["sized"]["held_kwh"] is not None and v["base_load"]["sockets"][0]["name"] == "Fridge" and v["base_load"]["risen"]["now_w"] == 650
+    assert v["base_load"]["price"] is not None and v["base_load"]["unmetered_year"] is not None
+    assert coord.advice_view(now, None)["sized"]["needs"] == "cheap_hours" and coord.advice_view(now, None)["base_load"]["price"] is None
+    assert coord._avg_price(RateTable(offpeak_start=time(1), offpeak_end=time(2)), now) is None      # no prices at all
+    coord.profile.expected_wh = lambda start, hours: None
+    assert coord.advice_view(now, flat)["sized"]["target_pct"] is None
+    assert sensor.available and sensor.native_value == coord.unmetered_w() and isinstance(coord.unmetered_w(), int)
+    coord.nights = HouseNights()
+    assert coord.unmetered_w() is None and coord.advice_view(now, flat)["base_load"] is None
+    real_view = coord.losses.view
+    coord.losses.view = lambda *a: 1 / 0
+    assert coord.advice_view(now, flat) == {}                                 # a bug in the view never stops the live view
+    coord.losses.view = real_view
+    assert coord._wear_weights({"a": on}) == {"a": 1.0}                       # the most efficient first: one battery, no change
+    print("view     : every card")
+
+    # ---- an appliance's own delay start
+    set_calls = []
+
+    async def set_value(call: ServiceCall):
+        set_calls.append(dict(call.data))
+        if call.data["entity_id"] == "number.broken":
+            raise ValueError("refused")
+    hass.services.async_register("number", "set_value", set_value)
+    hass.states.async_set("number.wash_delay", "0", {"unit_of_measurement": "h", "min": 0, "max": 24, "step": 1})
+    hass.states.async_set("number.broken", "0", {"min": "x"})
+    save(appliance_extras=False)
+    r = await call("homepower/appliance/plan", entity_id="number.wash_delay", minutes=120, by="07:00", switch_off=True)
+    assert r[0] == "err" and "delay-start" in r[2], r
+    save(appliance_extras=True)
+    run = (await call("homepower/appliance/plan", entity_id="number.wash_delay", minutes=120, by="07:00", switch_off=True))[1]
+    assert run["state"] == "done" and "delay start set to" in run["note"] and set_calls[-1]["entity_id"] == "number.wash_delay", (run, set_calls)
+    r = await call("homepower/appliance/plan", entity_id="number.broken", minutes=120, by="07:00", switch_off=True)
+    assert r[0] == "err" and "could not set" in r[2], r
+    print("delay    :", run["note"])
+
+    # ---- kept over a restart, and forgotten with the battery
+    await mgr.save_runtime()
+    mgr2 = HomePowerManager(hass); await mgr2.async_load()
+    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs"} and mgr2.advice_data["losses"]
+    coord.set_config([], [], [])
+    assert all("a" not in d for d in coord.losses.days.values())
+    srv.close()
+    print("E2E advice OK")
+
+
+asyncio.run(main())

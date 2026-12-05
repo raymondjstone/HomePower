@@ -418,7 +418,7 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             opt("forecast_use_pct", _num(0, 200, "%"), 100): _num(0, 200, "%"),
             opt("backup_reserve_pct", _num(0, 100, "%")): _num(0, 100, "%"),
             opt("storm_entity", ent(["binary_sensor", "input_boolean", "switch"])): ent(["binary_sensor", "input_boolean", "switch"]),
-            opt("away_entity", ent(["binary_sensor", "input_boolean", "person", "device_tracker"])): ent(["binary_sensor", "input_boolean", "person", "device_tracker"]),
+            opt("away_entity", ent(["binary_sensor", "input_boolean", "person", "device_tracker", "zone"])): ent(["binary_sensor", "input_boolean", "person", "device_tracker", "zone"]),
             opt("notify_service", str): str,
         }))
 

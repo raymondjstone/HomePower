@@ -40,6 +40,9 @@
       "house_power": {
         "default": "mdi:home-lightning-bolt"
       },
+      "unmetered_load": {
+        "default": "mdi:power-plug-off-outline"
+      },
       "measured_capacity": {
         "default": "mdi:battery-check"
       },

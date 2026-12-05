@@ -67,6 +67,47 @@ export default (U) => {
       <div style="margin:6px 0">${this._csvLink("homepower-months.csv", [keys, ...ms.map((m) => keys.map((k) => m[k]))])}</div></div>`;
   },
 
+  // Optional advice (Settings > Advice and extras, core/advice.py): each card only when its setting is on.
+  _adviceCards() {
+    const A = this.live.advice || {}, cur = esc(this.live.currency || ""), money = (v) => (v == null ? "–" : `${cur}${(+v).toFixed(2)}`);
+    const card = (icon, title, body, foot) => `<div class="card" style="margin-top:16px"><h2><ha-icon icon="${icon}"></ha-icon>${title}</h2>${body}${foot ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${foot}</p>` : ""}</div>`;
+    const name = (did) => esc((this.data.devices.find((d) => d.device_id === did) || {}).name || did);
+    let out = "";
+    if (A.losses) {
+      const rows = Object.entries(A.losses).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.loss_kwh_day == null ? "–" : `${x.loss_kwh_day} kWh`}${x.share != null ? ` <span class="sub">${_t("insights.of_what_went_in", { share: x.share })}</span>` : ""}</td><td>${money(x.cost_day)}</td><td>${x.idle_kwh_day} kWh</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${x.days.map((r) => `${r.day.slice(5)}: ${r.loss_kwh == null ? "–" : r.loss_kwh}`).join(" · ")}</td></tr>`).join("");
+      out += card("mdi:battery-minus-variant", _t("insights.battery_losses"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.lost_a_day")}</th><th>${_t("insights.its_cost_a_day")}</th><th>${_t("insights.drain_while_idle_a_day")}</th><th>${_t("insights.by_day_kwh")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.no_whole_day_recorded_yet")}</p>`,
+        _t("insights.what_went_in_less_what_came", { p0: A.efficient_first ? _t("insights.the_most_efficient_battery_is_used") : _t("insights.settings_advice_and_extras_can_use") }));
+    }
+    if (A.peak_import) {
+      const causes = { reserve: _t("insights.at_its_lowest_allowed_charge"), limit: _t("insights.already_giving_all_it_can"), fixed_output: _t("insights.a_fixed_output_below_the_house"), not_discharging: _t("insights.not_discharging_its_own_schedule_or") };
+      const rows = A.peak_import.map((r) => `<tr><td>${esc(r.day)}</td><td>${r.kwh} kWh</td><td>${money(r.cost)}</td><td>${esc(r.from)}</td><td>${r.stored_kwh} kWh</td><td>${Object.entries(r.causes).filter(([, c]) => c).map(([did, c]) => `${name(did)}: ${causes[c]}`).join("<br>")}</td></tr>`).join("");
+      out += card("mdi:transmission-tower-import", _t("insights.standard_rate_import_with_charge_stored"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.imported")}</th><th>${_t("insights.cost")}</th><th>${_t("insights.from")}</th><th>${_t("insights.stored_then")}</th><th>${_t("insights.why_the_batteries_did_not_cover")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.none_in_the_last_week")}</p>`,
+        _t("insights.grid_energy_bought_outside_the_cheap"));
+    }
+    if (A.sized) {
+      const z = A.sized, lv = z.levels;
+      const lately = lv ? _t("insights.lately_the_batteries_reached_about_and", { top_pct: lv.top_pct, low_pct: lv.low_pct, days: lv.days }) : _t("insights.the_levels_they_reach_are_still");
+      let body;
+      if (z.needs === "cheap_hours") body = `<p>${_t("insights.needs_the_cheap_rate_hours_settings", { lately })}</p>`;
+      else if (z.target_pct == null) body = `<p>${_t("insights.still_learning_your_usual_use", { lately })}</p>`;
+      else body = `<p>${_t("insights.the_day_after_the_cheap_rate", { use_kwh: z.use_kwh, hours: z.hours, p0: z.solar_kwh != null ? _t("insights.less_kwh_of_solar_forecast_of", { solar_kwh: z.solar_kwh, p0: Math.round(z.share * 100) }) : "", margin_pct: z.margin_pct, target_pct: z.target_pct, floor_pct: z.floor_pct })}</p><p>${lately}${z.held_kwh ? ` ${_t("insights.charging_to_would_keep_about_kwh", { target_pct: z.target_pct, held_kwh: z.held_kwh })}` : ""}</p>`;
+      out += card("mdi:battery-arrow-up-outline", _t("insights.overnight_charge_for_the_next_day"), body,
+        z.controlled ? (z.goal_follows ? _t("insights.a_goal_follows_your_usual_use") : _t("insights.for_batteries_homepower_controls_tick_follow")) : _t("insights.advice_only_the_batteries_are_monitor"));
+    }
+    if (A.base_load) {
+      const b = A.base_load, yr = (v) => (v == null ? "" : ` · ${_t("insights.a_year", { p0: money(v) })}`);
+      const rows = b.sockets.map((x) => `<tr><td>${esc(x.name)}</td><td>${Math.round(x.w)} W${yr(x.year)}</td></tr>`).join("");
+      out += card("mdi:power-plug-outline", _t("insights.always_on_load"), `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.the_house_at_night")}</th><th>${b.house_w} W${yr(b.house_year)}</th></tr>${rows}<tr><td>${_t("insights.not_on_a_socket_homepower_knows")}</td><td>${b.unmetered_w} W${yr(b.unmetered_year)}</td></tr></table></div>${b.risen ? `<div class="banner warn">${_t("insights.risen_to_about_w_at_night", { now_w: b.risen.now_w, before_w: b.risen.before_w })}</div>` : ""}`,
+        _t("insights.the_house_s_use_from_01", { nights: b.nights }));
+    }
+    if (A.runs) {
+      const t = (iso) => (iso ? new Date(iso).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })) : "–");
+      const rows = Object.values(A.runs).map((r) => `<tr><td>${esc(r.name)}</td><td>${r.now ? _t("insights.running_kwh_so_far", { kwh: r.now.kwh }) : ""}${r.runs.map((x) => _t("insights.kwh_2", { p0: t(x.start), kwh: x.kwh, p1: money(x.cost) })).join("<br>") || (r.now ? "" : _t("insights.no_run_recorded_yet"))}</td></tr>`).join("");
+      out += card("mdi:washing-machine", _t("insights.appliance_runs"), `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.appliance")}</th><th>${_t("insights.runs_energy_cost_at_the_time")}</th></tr>${rows}</table></div>`, "");
+    }
+    return out;
+  },
+
   // Monitor-only batteries: what following HomePower's plan would have changed, in money, over the last week (core/shadow.py).
   _shadowCard() {
     const sh = this.live.shadow || {}, cur = esc(this.live.currency || "");
@@ -409,7 +450,7 @@ export default (U) => {
         ${L.daily && L.daily.self_consumption != null ? tile(_t("insights.solar_used_at_home_today"), `${L.daily.self_consumption}%`, _t("insights.not_exported_to_the_grid")) : ""}
         ${L.daily && L.daily.cheap_share != null ? tile(_t("insights.cheap_rate_share_today"), `${L.daily.cheap_share}%`, _t("insights.of_the_grid_energy_you_imported")) : ""}
         ${L.export && L.export.price_now != null && L.export.buyback != null ? tile(_t("insights.exporting_now_pays"), `${cur}${L.export.price_now.toFixed(3)}`, _t("insights.buying_back_costs", { cur, p0: L.export.buyback.toFixed(3), p1: L.export.pays ? _t("insights.worth_exporting") : "", p2: L.export.on ? "" : _t("insights.paid_export_is_off") })) : ""}
-      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._energyCheckCard()}${this._readingsCard()}${this._energyGuideCard()}${this._ecoflowCard()}${this._planCard()}${this._shadowCard()}${this._monthlyCard()}${this._trendCard()}${this._gridEventsCard()}${this._whatifCard()}
+      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._energyCheckCard()}${this._readingsCard()}${this._energyGuideCard()}${this._ecoflowCard()}${this._planCard()}${this._shadowCard()}${this._adviceCards()}${this._monthlyCard()}${this._trendCard()}${this._gridEventsCard()}${this._whatifCard()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-sync"></ha-icon>${_t("insights.batteries_since_homepower_started_recording")}</h2>
         <div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.charged")}</th><th>${_t("insights.discharged")}</th><th>${_t("insights.round_trip")}</th><th>${_t("insights.cycles")}</th></tr>${rows || ""}</table></div>
         <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.these_are_also_home_assistant_sensors")}</p></div>
