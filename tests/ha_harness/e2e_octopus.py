@@ -183,6 +183,7 @@ async def main():
     acc._tick()
     await settle()
     assert acc.error == "" and acc._wait == octo.POLL_S and len(ASKED) == n + 2
+    assert time.monotonic() + 50 < acc._next < time.monotonic() + 60                 # (one meter: once a minute)
     print("failure  : said; reads slow down (2x each time, 15 min at most); back to once a minute")
 
     # ---- a new day with nothing yet: yesterday's reading not kept as today's
@@ -211,6 +212,8 @@ async def main():
     assert r[0] == "ok" and mgr.ihd_conf["octopus"]["key"] == KEY and len(r[1]["octopus"]["meters"]) == 2, r
     await settle()
     assert st("power", "00-BB").state == "-200.0" and coord._grid_w({}) == 432
+    await mgr.octopus.poll()
+    assert mgr.octopus._next > time.monotonic() + 110                                    # (two meters: each every two minutes, #237)
     STATE["accounts"]["A-1234ABCD"] = account("00-BB", gas=0)
     r = await call("homepower/ihd/octopus/save", account="A-1234ABCD")
     assert r[0] == "ok" and [x["device_id"] for x in r[1]["octopus"]["meters"]] == ["00-BB"]

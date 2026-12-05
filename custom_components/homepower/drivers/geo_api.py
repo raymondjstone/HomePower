@@ -35,8 +35,8 @@ class GeoClient:
 
     async def login(self) -> None:
         status, data = await self._req("POST", "usersservice/v2/login", {"identity": self.username, "password": self.password})
-        if status >= 500:
-            raise geo.GeoError(f"geo answered {status}")
+        if status not in (200, 400, 401, 403):
+            raise geo.GeoError(f"geo answered {status}")      # (a rate limit or an outage: tried again, not a refused login)
         self._token = geo.token(data if status == 200 else None)
 
     async def get(self, path: str) -> Any:

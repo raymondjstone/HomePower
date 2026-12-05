@@ -52,6 +52,7 @@ class GlowMeter:
     daily_ok: bool = False
     available: bool = False                        # the last poll got something
     power_ok: bool = False
+    power_retry: bool = False                      # the power probe failed for a passing reason: tried again each poll
 
     @property
     def supply(self) -> str:
@@ -287,15 +288,30 @@ class GlowAccount:
         meter.first_time = await _probe(self.client.get_first_time(rid), "read how far back the data goes")
         if meter.is_electricity:
             # (with the MQTT feed too: its power is read through the API while the feed is quiet)
-            # without a display the endpoint repeats the last stored reading, in kWh: an energy unit rules power out
-            current = await _probe(self.client.get_current(rid), "read the power")
-            if current is not None and ihd.unit_key(current.units) not in ihd.ENERGY_KWH:
-                meter.current = meter.power = current
-                meter.power_ok = True
+            await self._probe_power(meter)
         if self.mqtt_mode:
             return            # the register comes from the display's feed only (from two sources it could seem to go back)
         meter.meter_read = await _probe(self.client.get_meter_read(rid), "read the meter register")
         meter.data.meter_read = meter.meter_read
+
+    async def _probe_power(self, meter: GlowMeter) -> None:
+        """Whether the API gives this meter a display's power. Only an answer that the account has none rules it out; a
+        passing failure (an outage, no answer) is tried again on the next poll (#240)."""
+        try:
+            current = await self.client.get_current(meter.resource.id)
+        except GlowAuthError:
+            raise
+        except (GlowError, *MALFORMED) as err:
+            gone = isinstance(err, GlowApiError) and err.status in ihd.UNSUPPORTED_STATUSES
+            if not gone and not meter.power_retry:
+                _LOGGER.warning("Glow: could not read the power (tried again each minute): %s", err)
+            meter.power_retry = not gone
+            return
+        meter.power_retry = False
+        # without a display the endpoint repeats the last stored reading, in kWh: an energy unit rules power out
+        if current is not None and ihd.unit_key(current.units) not in ihd.ENERGY_KWH:
+            meter.current = meter.power = current
+            meter.power_ok = True
 
     async def _discover_meter_points(self) -> list[GlowMeterPoint]:
         out: list[GlowMeterPoint] = []
@@ -343,7 +359,9 @@ class GlowAccount:
         due = self._ticks % (ihd.METER_POLL_S // ihd.ACCOUNT_POLL_S) == 0
         self._ticks += 1
         for meter in self.meters:
-            if meter.current is not None and not self.feed_live(meter):     # (the feed's power, while it sends, is newer)
+            if meter.power_retry:
+                await self._probe_power(meter)
+            elif meter.current is not None and not self.feed_live(meter):     # (the feed's power, while it sends, is newer)
                 await self._poll_power(meter)
             if due:
                 await self._poll_meter(meter)

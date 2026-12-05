@@ -54,5 +54,11 @@ class TibberBridgeClient:
             fw = tb.firmware(await self._get("/test.json", False))
             self.new_urls = fw is not None and fw >= tb.NEW_URLS_FROM
         page = "node_data.json" if self.new_urls else "data.json"
-        data: bytes = await self._get(f"/{page}?node_id={self.node}", True)
+        try:
+            data: bytes = await self._get(f"/{page}?node_id={self.node}", True)
+        except TibberAuthError:
+            raise
+        except tb.TibberError:
+            self.new_urls = None                 # (its firmware may have been updated: learnt again on the next read)
+            raise
         return data

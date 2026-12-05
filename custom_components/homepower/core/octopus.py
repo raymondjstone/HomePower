@@ -159,4 +159,4 @@ def telemetry(raw: Any) -> OctoReading | None:
     today = sum(v for _, r in good if (v := _num(r.get("consumptionDelta"))) is not None) / 1000.0
     imp, exp = _num(last.get("consumption")), _num(last.get("export"))
     return OctoReading(power_w=_num(last.get("demand")), today_kwh=round(today, 3),
-                       import_kwh=imp / 1000.0 if imp else None, export_kwh=exp / 1000.0 if exp else None, read_at=last_t)
+                       import_kwh=None if imp is None else imp / 1000.0, export_kwh=None if exp is None else exp / 1000.0, read_at=last_t)

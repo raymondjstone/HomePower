@@ -94,15 +94,21 @@ export default (U) => {
     } else if (!(elec && elec.usage_kwh != null) && octos.length) {
       tiles.push(tile(_t("ihd.top_electricity_today"), `${num(octos[0].reading.today_kwh, 2)}<small> kWh</small>`, _t("ihd.top_so_far"), "mdi:flash"));
     }
-    const costs = [elec, gas].filter((m) => m && m.has_cost && m.cost != null);
+    // each supply's cost from Glow, else from a geo display (#241)
+    const geoG = v.geo && v.geo.supplies && v.geo.supplies.gas;
+    const costs = [[elec, geoE, false], [gas, geoG, true]].map(([m, s, isGas]) => m && m.has_cost && m.cost != null ? { gas: isGas, cost: m.cost, geo: false }
+      : s && s.cost_today != null ? { gas: isGas, cost: s.cost_today, geo: true } : null).filter((c) => c);
     if (costs.length) {
-      const total = costs.reduce((a, m) => a + Number(m.cost), 0);
-      const parts = costs.map((m) => `${m.supply === "gas" ? _t("ihd.top_gas") : _t("ihd.top_electricity")} ${money(m.cost)}`).join(" · ");
-      tiles.push(tile(_t("ihd.top_cost_today"), money(total), costs.length > 1 ? parts : _t("ihd.top_so_far_as_hildebrand"), "mdi:cash", INK.warn));
+      const total = costs.reduce((a, c) => a + Number(c.cost), 0);
+      const parts = costs.map((c) => `${c.gas ? _t("ihd.top_gas") : _t("ihd.top_electricity")} ${money(c.cost)}`).join(" · ");
+      tiles.push(tile(_t("ihd.top_cost_today"), money(total), costs.length > 1 ? parts : costs[0].geo ? _t("ihd.top_so_far") : _t("ihd.top_so_far_as_hildebrand"), "mdi:cash", INK.warn));
     }
     if (gas && gas.usage_kwh != null) {
       tiles.push(tile(_t("ihd.top_gas_today"), `${num(gas.usage_kwh, 2)}<small> kWh</small>`,
         gas.has_cost && gas.cost != null ? _t("ihd.top_costing", { p0: money(gas.cost) }) : _t("ihd.top_so_far"), "mdi:fire", "#ea580c"));
+    } else if (geoG && geoG.today_kwh != null) {
+      tiles.push(tile(_t("ihd.top_gas_today"), `${num(geoG.today_kwh, 2)}<small> kWh</small>`,
+        geoG.cost_today != null ? _t("ihd.top_costing", { p0: money(geoG.cost_today) }) : _t("ihd.top_so_far"), "mdi:fire", "#ea580c"));
     }
     if (elec && elec.has_export && elec.export_kwh != null) {
       tiles.push(tile(_t("ihd.top_exported_today"), `${num(elec.export_kwh, 2)}<small> kWh</small>`, _t("ihd.top_to_the_grid"), "mdi:transmission-tower-export", INK.charge));
@@ -110,6 +116,8 @@ export default (U) => {
     if (elec && elec.rate != null) {
       tiles.push(tile(_t("ihd.top_unit_rate"), _t("ihd.top_rate_value", { p0: num(elec.rate, 3) }),
         elec.standing != null ? _t("ihd.top_standing", { p0: `£${num(elec.standing, 2)}` }) : esc(elec.tariff || ""), "mdi:tag-outline"));
+    } else if (geoE && geoE.rate != null) {
+      tiles.push(tile(_t("ihd.top_unit_rate"), _t("ihd.top_rate_value", { p0: num(geoE.rate, 3) }), _t("ihd.geo_title"), "mdi:tag-outline"));
     }
     const hwGas = hws.find((m) => m.reading.gas_m3 != null);
     if (hwGas && !gas) {

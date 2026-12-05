@@ -124,6 +124,15 @@ def test_client_addresses_and_auth():
         c = A.TibberBridgeClient(s, "fe80::1", "AD56-54BA")
         await c.frame()
         assert s.asked[1][0] == "http://[fe80::1]/data.json?node_id=1" and c.new_urls is False      # (older firmware)
+        s = Session(Resp(404, None), Resp(200, {"esp32_fw_v": "1800-0"}), Resp(200, data), Resp(401, None))
+        c.session = s
+        with pytest.raises(tb.TibberError, match="not switched on"):
+            await c.frame()                                         # (updated since: data.json is gone)
+        assert c.new_urls is None
+        assert await c.frame() == data and s.asked[-1][0] == "http://[fe80::1]/node_data.json?node_id=1"   # (learnt again, #239)
+        with pytest.raises(A.TibberAuthError):
+            await c.frame()
+        assert c.new_urls is True                                   # (a refused password is not a firmware change)
     asyncio.run(go())
 
 

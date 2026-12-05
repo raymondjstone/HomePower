@@ -97,6 +97,7 @@ class OctopusAccount:
                 elif m.reading is not None and m.reading.read_at is not None and dt_util.as_local(m.reading.read_at) < start:
                     m.reading = None                     # (a new day with no half hour yet: yesterday's is not today's)
             self.error, self._wait = "", float(octo.POLL_S)
+            self._next = time.monotonic() + octo.POLL_S * len(self.meters) - 1   # (one request a minute in all, #237)
         except octo.OctoAuthError as err:
             self.auth_failed, self.error = True, str(err)     # not asked again with a refused key until it is saved again
             _LOGGER.warning("Octopus Home Mini: %s", err)

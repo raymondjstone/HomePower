@@ -336,6 +336,34 @@ async def main():
     mgr.start_ihd()
     await settle()
     assert len(mgr.glow.meters) == 2 and mgr.glow.gateways == [] and mgr.glow.meters[0].serial_number is None
+    # the first power read failing for a passing reason: tried again each poll, not ruled out (#240); "none" rules it out
+    fake.status[f"resource/{E}/current"] = 500
+    mgr.start_ihd()
+    await settle()
+    el0 = next(m for m in mgr.glow.meters if m.is_electricity)
+    assert el0.current is None and el0.power_retry
+    await mgr.glow.poll()
+    assert el0.current is None and el0.power_retry                      # (still failing: logged once)
+    fake.status.pop(f"resource/{E}/current")
+    await mgr.glow.poll()
+    assert el0.current is not None and not el0.power_retry and mgr.glow.power_w() is not None
+    fake.status[f"resource/{E}/current"] = 404
+    mgr.start_ihd()
+    await settle()
+    el0 = next(m for m in mgr.glow.meters if m.is_electricity)
+    assert el0.current is None and not el0.power_retry
+    fake.status.pop(f"resource/{E}/current")
+    async def raises(err):
+        raise err
+    assert await ihd_glow._probe(raises(ValueError("junk")), "read it") is None          # (an answer not shaped as documented)
+    real_current = mgr.glow.client.get_current
+    mgr.glow.client.get_current = lambda rid: raises(glow_api.GlowAuthError("refused"))
+    try:
+        await mgr.glow._probe_power(el0)
+        raise AssertionError("a refused login is not a passing failure")
+    except glow_api.GlowAuthError:
+        pass
+    mgr.glow.client.get_current = real_current
     fake.status["virtualentity/gone/resources"] = 500
     mgr.start_ihd()
     await settle()

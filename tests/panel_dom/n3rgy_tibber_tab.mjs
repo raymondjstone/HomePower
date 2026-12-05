@@ -123,6 +123,11 @@ t = text();
 check(/Home <b>/.test(t) && /640 W/.test(t) && /7\.25 kWh/.test(t) && /£3\.12/.test(t) && /12345\.678 kWh/.test(t) && /2569\.646 m³/.test(t), "both supplies' figures");
 const gtiles = [...el.shadowRoot.querySelectorAll(".g-over .tile")].map((x) => [...x.children].map((c) => c.textContent.trim()).join(" ").replace(/\s+/g, " "));
 check(gtiles.some((x) => /Power now 640 W importing · geo display/.test(x)) && gtiles.some((x) => /Electricity today 7\.25 kWh costing £3\.12/.test(x)), "at a glance: geo's power and today");
+check(gtiles.some((x) => /Cost today £3\.12 so far today/.test(x)) && gtiles.some((x) => /Gas today 20\.50 kWh so far today/.test(x))
+  && gtiles.some((x) => /Unit rate .*0\.245.* geo display/.test(x)), "at a glance: geo's cost, gas today and rate too (#241)");
+el._ihd = { ...ihd, geo: { ...geoAcc, supplies: { electricity: geoAcc.supplies.electricity, gas: { ...geoAcc.supplies.gas, cost_today: 1.5 } } } }; el._render();
+const g2 = [...el.shadowRoot.querySelectorAll(".g-over .tile")].map((x) => x.textContent.replace(/\s+/g, " "));
+check(g2.some((x) => /Cost today ?£4\.62 ?electricity £3\.12 · gas £1\.50/.test(x)) && g2.some((x) => /Gas today ?20\.50 kWh ?costing £1\.50/.test(x)), "geo: both costs added up");
 for (const [state, re] of [[{ ...geoAcc, auth_failed: true }, /Login refused/], [{ ...geoAcc, online: false, error: "no answer from geo" }, /no answer from geo/],
                            [{ ...geoAcc, online: false, supplies: {} }, /Waiting for its first reading/]]) {
   el._ihd = { ...ihd, geo: state }; el._render();

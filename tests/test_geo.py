@@ -89,6 +89,7 @@ def test_client_login_and_calls():
 @pytest.mark.parametrize("answers, kind, words", [
     ([Resp(401, {"validated": False})], geo.GeoAuthError, "refused the login"),
     ([Resp(503, None)], geo.GeoError, "answered 503"),
+    ([Resp(429, None)], geo.GeoError, "answered 429"),                                  # (not a refused login, #238)
     ([LOGIN, Resp(403, None), LOGIN, Resp(403, None)], geo.GeoAuthError, "refused the login"),
     ([LOGIN, Resp(500, ValueError("not json"))], geo.GeoError, "answered 500"),
     ([asyncio.TimeoutError()], geo.GeoError, "no answer from geo"),
@@ -96,6 +97,7 @@ def test_client_login_and_calls():
 ])
 def test_client_errors(answers, kind, words):
     async def go():
-        with pytest.raises(kind, match=words):
+        with pytest.raises(kind, match=words) as got:
             await A.GeoClient(Session(*answers), "u", "p").live("s1")
+        assert got.type is kind                                                         # (a passing error is not a refused login)
     asyncio.run(go())
