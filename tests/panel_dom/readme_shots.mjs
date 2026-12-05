@@ -20,9 +20,11 @@ const NOW = Date.now(), H = 3600e3;
 const ids = ["garage", "utility"];
 const g = demo.get, lv = g.live;
 g.devices.forEach((d, i) => { d.connection = { host: `192.168.1.${50 + i}`, port: 502, unit_id: 1 }; });
+Object.values(demo.diag.devices || {}).forEach((d, i) => { d.connection = { host: `192.168.1.${50 + i}`, port: 502, unit_id: 1 }; });
 g.entity_ids = { battery_power: "sensor.bp", grid_power: "sensor.gp", devices: Object.fromEntries(ids.map((i) => [i, { soc: `sensor.${i}_soc`, power: `sensor.${i}_power` }])) };
-for (const [i, id] of ids.entries()) Object.assign(lv.devices[id], { load_w: 0, last_read_ok: new Date(NOW).toISOString() });
+for (const [i, id] of ids.entries()) Object.assign(lv.devices[id], { load_w: 0, temp_c: 19 + 3 * i, last_read_ok: new Date(NOW).toISOString() });
 lv.savings = { today: 1.42, month: 31.8 };
+Object.assign(lv.energy ||= {}, { grid_in: 412.6, grid_out: 38.2, pv_in: 286.4, pv_used_in: 271.9, load_in: 1184.3 });   // (some months of figures)
 lv.alerts = []; lv.notes = []; lv.setup = [];
 lv.readiness = { usable_kwh: 10.2, hours: 14, capped: false, basis: "your usual use" };
 lv.combined.load_w = 2070; lv.combined.runtime_h = 6.8;
@@ -52,10 +54,23 @@ const stats = (msg) => {
   return out;
 };
 
+// the IHD tab: a made-up Glow account (a display, an electricity and a gas meter)
+const at = (minsAgo) => new Date(NOW - minsAgo * 60e3).toISOString();
+const IHD = { glow_integration: null, glow: { kind: "glow", status: "ok", error: "", username: "me@example.com", mqtt: true, prefix: "", mqtt_messages: 412,
+  meters: [{ id: "e", name: "Smart electricity meter", supply: "electricity", available: true, usage_kwh: 9.42, cost: 2.71, export_kwh: 0.8,
+             rate: 0.245, standing: 0.601, tariff: "Flexible", power_w: 120, register: { value: 18342.61, unit: "kWh" },
+             last_reading: at(25), first_reading: "2021-03-14T09:00:00+00:00", mqtt_at: at(0.2), supplier: "Example Energy", has_cost: true, has_export: true },
+           { id: "g", name: "Smart gas meter", supply: "gas", available: true, usage_kwh: 21.3, cost: 1.62, export_kwh: null, rate: 0.061, standing: 0.318,
+             tariff: "Flexible", power_w: null, register: { value: 4215.8, unit: "m³" }, last_reading: at(25), first_reading: "2021-03-14T09:00:00+00:00",
+             mqtt_at: at(1), supplier: "Example Energy", has_cost: true, has_export: false }],
+  meter_points: [{ kind: "MPAN", verified: true, valid_until: "2028-03-14T00:00:00+00:00", meter: "Smart electricity meter", devices: 2 },
+                 { kind: "MPRN", verified: true, valid_until: "2028-03-14T00:00:00+00:00", meter: "Smart gas meter", devices: 1 }],
+  displays: [{ name: "Glow Display", online: true, last_seen: at(0.2) }] } };
+
 const icons = Object.fromEntries(Object.entries(mdi));
 const camel = (n) => "mdi" + n.replace(/^mdi:/, "").split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join("");
 const used = new Set(["mdi:menu"]);
-for (const f of fs.readdirSync(FRONT)) for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/mdi:[a-z0-9-]+/g)) used.add(m[0]);
+for (const f of fs.readdirSync(FRONT).filter((f) => f.endsWith(".js"))) for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/mdi:[a-z0-9-]+/g)) used.add(m[0]);
 for (const m of JSON.stringify(demo).matchAll(/mdi:[a-z0-9-]+/g)) used.add(m[0]);       // the icons the made-up home picked (its sockets')
 const paths = Object.fromEntries([...used].map((n) => [n, icons[camel(n)] || ""]));
 
@@ -72,8 +87,9 @@ const page_html = `<!doctype html><html style="${THEME}"><body style="margin:0;b
   const stats = ${stats.toString()};
   const H = 3600e3, NOW = ${NOW};
   const shape = ${shape.toString()};
+  const IHD = ${JSON.stringify(IHD)};
   const reply = (m) => m.type === "recorder/statistics_during_period" ? stats(m)
-    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] } }[m.type] ?? null);
+    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD }[m.type] ?? null);
   await import("/homepower-panel.js?v=shots");
   const el = document.createElement("homepower-panel"); document.body.appendChild(el);
   el.hass = { states: {}, language: "en-GB", config: { time_zone: "Europe/London" }, callWS: async (m) => JSON.parse(JSON.stringify(reply(m))),
@@ -84,13 +100,13 @@ const page_html = `<!doctype html><html style="${THEME}"><body style="margin:0;b
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, "http://x");
   if (url.pathname === "/") { res.writeHead(200, { "content-type": "text/html; charset=utf-8" }); return res.end(page_html); }
-  const file = path.join(FRONT, path.basename(url.pathname));
+  const file = path.join(FRONT, path.normalize(url.pathname).replace(/^([\\/]|\.\.)+/, ""));      // (i18n/ too; never outside)
   if (fs.existsSync(file) && fs.statSync(file).isFile()) { res.writeHead(200, { "content-type": "text/javascript; charset=utf-8" }); return res.end(fs.readFileSync(file)); }
   res.writeHead(404); res.end();
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 }, locale: "en-GB", timezoneId: "Europe/London" });
+const page = await browser.newPage({ viewport: { width: 1300, height: 900 }, locale: "en-GB", timezoneId: "Europe/London" });
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -106,7 +122,7 @@ const shot = async (tab, file, height) => {
   await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._render(); }, tab);
   await page.waitForTimeout(250);
   const full = await page.evaluate(() => Math.ceil(window.__panel.shadowRoot.getElementById("app").getBoundingClientRect().height));
-  await page.setViewportSize({ width: 1100, height: Math.min(height, full) });
+  await page.setViewportSize({ width: 1300, height: Math.min(height, full) });
   await page.screenshot({ path: path.join(OUT, file) });
 };
 await shot("overview", "overview.png", 945);
@@ -117,6 +133,9 @@ await shot("insights", "insights.png", 1100);
 await shot("flow", "flow.png", 1100);
 await shot("meters", "meters.png", 800);
 await shot("sockets", "sockets.png", 900);
+await shot("ihd", "ihd.png", 1000);
+await shot("settings", "settings.png", 1100);
+await shot("diagnostics", "diagnostics.png", 1100);
 
 await browser.close(); server.close();
 if (errors.length) { console.log(errors.join("\n")); process.exit(1); }

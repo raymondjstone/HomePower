@@ -90,6 +90,13 @@ Smart meters on the grid connection or on another inverter's solar, with their l
 
 ![The Meters tab: a smart meter's grid and solar readings](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/meters.png)
 
+### IHD
+
+Your smart meter's in-home display or meter reader (Hildebrand Glow, HomeWizard P1, Tibber Pulse, geo, Octopus Home Mini,
+n3rgy): power now, electricity and gas used today and their cost, the rates, the meter readings and the display.
+
+![The IHD tab: power now, electricity and gas today with their cost, the rates and each meter](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/ihd.png)
+
 ### Sockets
 
 Smart plugs and sub-meters inside the house: power now, energy, share of the house and cost today, and the last week.
@@ -101,6 +108,20 @@ Smart plugs and sub-meters inside the house: power now, energy, share of the hou
 Savings, battery health and plan against actual.
 
 ![The Insights tab: savings, battery health and plan against actual](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/insights.png)
+
+### Settings
+
+The grid reading and where it comes from, limits, tariff and prices, solar, alerts, backups and the rest of HomePower's
+settings.
+
+![The Settings tab: the grid reading and its sources, and the limits](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/settings.png)
+
+### Diagnostics
+
+Each battery's connection and what HomePower last asked of it, register tools, a port scan, why each battery did what it
+did, and buttons to report an issue or download a debug file.
+
+![The Diagnostics tab: each battery's connection, register tools and the port scan](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/diagnostics.png)
 
 ## Use cases
 
