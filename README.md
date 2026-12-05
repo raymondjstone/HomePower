@@ -4,6 +4,12 @@ A Home Assistant custom integration that is a **central battery manager** for ho
 batteries **directly** (it does not need, use or depend on any other Anker or EcoFlow integration), shows them in a
 sidebar panel, and schedules and optimises how they charge and discharge.
 
+> **Use as is, at your own risk.** HomePower is provided free, "as is", without warranty of any kind, and no liability is
+> accepted for any loss or damage arising from its use: to batteries, inverters or other equipment, to your home, from
+> energy bills or tariff costs, or from lost power or data. It is not made, endorsed or supported by Anker, EcoFlow,
+> Hildebrand, Octopus or any other manufacturer or supplier it works with. It sends commands to your batteries: check what
+> it does, and keep within your equipment's own limits and the manufacturer's instructions. See [Disclaimer](#disclaimer).
+
 ## ▶ [Watch the HomePower video](https://www.youtube.com/watch?v=qVNSPHF0my8)
 
 [![Watch the HomePower promo video on YouTube](https://img.youtube.com/vi/qVNSPHF0my8/maxresdefault.jpg)](https://www.youtube.com/watch?v=qVNSPHF0my8)
@@ -17,7 +23,7 @@ sidebar panel, and schedules and optimises how they charge and discharge.
 [Settings reference](#settings-reference) · [Entities, services and card](#entities-services-and-card) ·
 [Troubleshooting](#troubleshooting) ·
 [EcoFlow protocol notes](#ecoflow-protocol-notes) · [Generic Modbus map](#generic-modbus-register-map) · [Savings](#how-savings-are-estimated) ·
-[Removing HomePower](#removing-homepower) · [Known limits](#known-limits)
+[Removing HomePower](#removing-homepower) · [Known limits](#known-limits) · [Disclaimer](#disclaimer)
 
 ## Install
 
@@ -310,7 +316,9 @@ does, giving up 12 hours after the deadline. The appliance must start by itself 
 Prices are needed for goals, savings and the cheap-rate features. Any of these work:
 
 - **A rates sensor** with a list of `{start, end, value}` in its attributes (Octopus, Agile, Nord Pool...) or a plain
-  "price now" sensor. The Hildebrand Glow rate sensor is found automatically.
+  "price now" sensor. The Hildebrand Glow rate sensor is found automatically. With a price-now sensor (or a flat rate),
+  the prices cannot say when the cheap rate is, so the cheap hours you type (or HomePower finds) decide it: for the
+  cheap-rate share, the month's cheap-rate column and diverting surplus at the cheap rate.
 - **A simple two-rate tariff:** type the standard rate, the cheap rate and when the cheap rate starts and ends. Quick-fill
   buttons cover Octopus Go, Intelligent Octopus Go, Economy 7, 23:30 - 07:30 and Cosy Octopus.
 - **Several cheap periods a day:** add more windows, for example `13:00-16:00, 22:00-00:00`.
@@ -392,7 +400,9 @@ importing or exporting. In **Settings > Grid meter** you choose which sources to
 a reading is used, and an unticked one is never used:
 
 - **Your own sensor:** an import sensor, optionally an export sensor to subtract. Each may be a power sensor (W/kW) or a
-  cumulative energy counter (Wh/kWh). Tick *positive when exporting* if it is the other way round. With an export sensor set,
+  cumulative energy counter (Wh/kWh). A counter that reads lower than before gives no reading until it either rises from
+  there (a reset, such as a daily counter at midnight: used at once) or comes back (a misread: skipped, never counted as
+  a burst of power). Tick *positive when exporting* if it is the other way round. With an export sensor set,
   both must have a reading: while one is missing the next source is used.
 - **A smart meter** added on the Meters tab (see [Smart meters](#smart-meters)) with a channel on the grid connection.
 - **A battery that measures the whole house.** Each battery has a setting for this. An Anker X1 sits at the grid connection
@@ -497,7 +507,8 @@ Usual setups:
   Anker meter, what its own kWh counters add from when it was added, including while Home Assistant was restarting; for
   other meters HomePower adds up the grid power) and **solar energy** (added up by HomePower). They only ever go up:
   ticking Reverse changes where the next energy is counted, never what is already counted, and a meter whose counters
-  reset or change steps (a firmware update) simply carries on. Use them as the Energy dashboard's grid and solar sources,
+  reset or change steps (a firmware update) simply carries on. A count lower than before is taken as a misread, adding
+  nothing, until it has stayed lower for 10 minutes; only then is it a reset. Use them as the Energy dashboard's grid and solar sources,
   instead of HomePower's whole-house totals, if you prefer the meter's own figures; not both for the same thing.
 - **Grid reading:** a meter with a grid part is a source for HomePower's grid reading. In **Settings > Grid meter** it is
   "A smart meter added on the Meters tab": by default it is used after your own sensor and before the batteries' readings.
@@ -1378,6 +1389,22 @@ translation for it, and in English otherwise (or for any text a translation does
 far: translations are welcome, see [the translators' guide](custom_components/homepower/frontend/i18n/README.md). The
 setup and Configure forms, entity names and Repairs follow Home Assistant's own translation files. The messages HomePower
 itself writes (each battery's reason, plan notes, alert texts) are still in English.
+
+## Disclaimer
+
+HomePower is a free, independent project, provided **"as is", without warranty of any kind**, express or implied,
+including fitness for a particular purpose. You use it entirely at your own risk. To the fullest extent the law allows, no
+liability is accepted by the author or contributors for any loss or damage of any kind arising from its use or from not
+being able to use it, including damage to batteries, inverters, smart meters or other equipment, voided warranties, fire
+or electrical faults, higher energy bills or tariff charges, lost savings or export income, power cuts or lost backup
+power, and lost or wrong data. Figures it shows (savings, efficiency, capacity, forecasts, tariff comparisons) are
+estimates, not advice.
+
+HomePower talks to your devices over interfaces their makers may change or not support, and it can command batteries to
+charge, discharge or hold. It is not made, endorsed or supported by Anker, EcoFlow, Hildebrand, Octopus, HomeWizard,
+Tibber, geo, n3rgy or any other manufacturer or supplier named here; their names and trademarks belong to their owners.
+Keep your equipment within its own limits and its maker's instructions, follow your electrician's and supplier's advice,
+and do not rely on HomePower for anything safety-critical. The [LICENSE](LICENSE) (MIT) applies in full.
 
 ## License
 
