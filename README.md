@@ -966,6 +966,15 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 Alerts appear under **Settings > Repairs** while the problem lasts; heads-ups and summaries appear as Home Assistant
 notifications. Both optionally go to a `notify.*` service as well.
 
+- **Pushover (optional, Settings > Pushover):** tick *Also send alerts to Pushover*. With Home Assistant's Pushover
+  integration set up, messages go through its notify service and its own keys; without it, type your user key and an
+  application's API token from pushover.net (kept like the EcoFlow keys: shown only as dots, blanked in a backup unless
+  you include secrets, left out of diagnostics and the debug file). Pick the alert sound (*Load sounds from Pushover*
+  adds your own), the device(s) and the priority; a "Resolved" message is always quiet. *Send a test* sends one.
+- **More buttons on phone alerts (optional, Settings > Alerts):** with the Home Assistant phone app as the notify service,
+  an alert also offers *Snooze a day*, *Backup now* and *Hold 2 h* (every battery held for two hours) before *Pause* and
+  *Hand back*. Android shows the first three.
+
 - **Alerts:** a battery is offline (a minute after it is shown Offline: see
   *Readings stale* under [Modes, scenes and overrides](#modes-scenes-and-overrides)), a command failed, a battery is not following commands, manufacturer protection is
   active, a battery's round-trip efficiency has dropped well below its usual, a battery holds clearly less than it

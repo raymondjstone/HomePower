@@ -152,6 +152,7 @@ export default (U) => {
       [_t("settings.protect_loads"), "mdi:ev-station", [{ k: "load_rules", t: "rules", label: _t("settings.don_t_charge_discharge_the_battery") },
         { k: "ev_protect", t: "bool", label: _t("settings.ev_protect_label") + (this.live.big_loads && this.live.big_loads.length ? ` ${_t("settings.ev_protect_found", { p0: this.live.big_loads.map(esc).join(", ") })}` : "") }]],
       [_t("settings.alerts_heads_ups"), "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: _t("settings.also_send_alerts_to_e_g"), hint: _t("settings.alerts_always_appear_as_home_assistant") },
+        { k: "phone_actions", t: "bool", label: _t("settings.more_buttons_on_phone_alerts_snooze") },
         { k: "notify_full", t: "bool", label: _t("settings.tell_me_when_the_home_battery") },
         num("notify_low_pct", _t("settings.tell_me_when_the_charge_falls")),
         { k: "notify_cheap_soon", t: "bool", label: _t("settings.warn_me_30_minutes_before_the") },
@@ -183,6 +184,15 @@ export default (U) => {
       [_t("settings.bad_data"), "mdi:database-remove-outline", [
         { k: "bad_data_note", t: "note", label: _t("settings.off_until_a_line_is_added") },
         { k: "bad_data", t: "area", label: _t("settings.one_period_per_line_battery_start") }]],
+      [_t("settings.pushover"), "mdi:cellphone-message", [
+        { k: "pushover_on", t: "bool", label: _t("settings.also_send_alerts_to_pushover") },
+        { k: "pushover_note", t: "note", label: this.live.pushover_service ? _t("settings.the_pushover_integration_is_set_up", { pushover_service: this.live.pushover_service }) : _t("settings.through_the_pushover_integration_if_you") },
+        { k: "pushover_user", t: "secret", label: _t("settings.user_key") },
+        { k: "pushover_token", t: "secret", label: _t("settings.application_api_token") },
+        { k: "pushover_device", t: "text", label: _t("settings.device_s_optional_separated_by_commas") },
+        { k: "pushover_sound", t: "select", label: _t("settings.alert_sound"), options: [["", _t("settings.your_default_in_the_pushover_app")], ...Object.entries(this._poSounds || Object.fromEntries((this.live.pushover_sounds || []).map((x) => [x, x]))).map(([v, l]) => [esc(v), esc(l)]), ...(s.pushover_sound && !(this._poSounds || {})[s.pushover_sound] ? [[esc(s.pushover_sound), esc(s.pushover_sound)]] : [])], blank: true },
+        { k: "pushover_priority", t: "select", label: _t("settings.priority"), options: [["-1", _t("settings.quiet_no_sound")], ["0", _t("settings.normal")], ["1", _t("settings.high_past_quiet_hours")]] },
+        { k: "pushover_buttons", t: "pushover" }]],
       [_t("settings.backup_restore"), "mdi:backup-restore", [{ k: "backup_restore", t: "backup", label: "" }]],
       [_t("settings.test_run"), "mdi:test-tube", [{ k: "dry_run", t: "bool", label: _t("settings.test_run_dry_run_work_everything") },
         { k: "dry_run_note", t: "note", label: _t("settings.unlike_pause_the_plan_is_still") }]],
@@ -192,7 +202,9 @@ export default (U) => {
     const field = (f) => {
       const v = s[f.k] ?? "";
       if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>`;
-      if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${(v || "auto") === val ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+      if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${String(f.blank ? v : v || "auto") === String(val) ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+      if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="off"></div>`;
+      if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg"></div>`;
       if (f.t === "device") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}"><option value="">${_t("settings.none")}</option>${this.data.devices.map((d) => `<option value="${esc(d.device_id)}" ${v === d.device_id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>`;
       if (f.t === "order") {
         const cur = String(s[f.k] || f.items.map(([k]) => k).join(",")).split(",").map((x) => x.trim()).filter(Boolean);

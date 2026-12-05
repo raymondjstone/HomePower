@@ -29,6 +29,7 @@ UNCONFIRMED_ALERT_AFTER = 3
 GRID_SLOW_AFTER_S = 120     # setup check: warn that the grid reading is not live
 GRID_STALE_AFTER_S = 300    # control: too old to steer by (solar surplus tracking waits instead)
 ACTION_PAUSE, ACTION_HAND_BACK = "HOMEPOWER_PAUSE", "HOMEPOWER_HAND_BACK"   # buttons on phone notifications
+ACTION_SNOOZE, ACTION_BACKUP, ACTION_HOLD = "HOMEPOWER_SNOOZE|", "HOMEPOWER_BACKUP", "HOMEPOWER_HOLD"   # ... more of them (#289)
 MONEY_SAVED, MONEY_EXPORT = "money:saved", "money:export"   # lifetime money counters, kept with the energy counters
 OTHER_SOLAR = "~other_solar"   # in pv_seen: solar from another inverter has been measured (never a battery id: those have no "~")
 FORCING_REASONS = ("schedule", "goal", "manual override", "backup reserve")

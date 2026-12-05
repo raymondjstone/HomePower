@@ -338,7 +338,7 @@ class AdviceMixin:
                  "forecast_entity" if cands else "", cands[0] if cands else "")
         alerts = (s.weekly_digest or s.monthly_report or s.notify_full or bool(s.notify_low_pct) or s.notify_cheap_soon
                   or s.daily_summary_time is not None or s.peak_import_notify or s.base_load_watch)
-        if alerts and not s.notify_service:
+        if alerts and not s.notify_service and not s.pushover_on:
             names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if n not in NOT_PHONES)
             pick = next((n for n in names if n.startswith("mobile_app_")), names[0] if names else "")
             if pick:

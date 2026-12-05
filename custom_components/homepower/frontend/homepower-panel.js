@@ -589,6 +589,13 @@ ${esc(where)}</pre></div>`;
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         return;
       }
+      case "pushover-test": case "pushover-sounds": {     // Settings > Pushover (#294): a test message, or the sounds to pick from
+        const msg = this.shadowRoot.getElementById("po-msg");
+        const res = await this._call({ type: act === "pushover-test" ? "homepower/pushover/test" : "homepower/pushover/sounds" }, (m) => { if (msg) msg.textContent = m; }, true);
+        if (!res) return;
+        if (act === "pushover-test") { if (msg) msg.textContent = res.via === "api" ? _t("panel.sent_with_the_keys_above") : _t("panel.sent_through", { via: res.via }); return; }
+        this._poSounds = res.sounds; return this._render();
+      }
       case "backup-now": {
         const msg = this.shadowRoot.getElementById("bk-msg");
         const res = await this._call({ type: "homepower/backups/now" }, (m) => { if (msg) msg.textContent = m; }, true);

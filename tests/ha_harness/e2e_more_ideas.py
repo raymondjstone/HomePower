@@ -141,6 +141,135 @@ async def main():
     del coord.profile.expected_wh
     print("temp load: ok")
 
+    # ---- Pushover (#294) and more phone buttons (#289)
+    import homeassistant.helpers.aiohttp_client as AC
+    from homeassistant.core import callback
+    from custom_components.homepower import diagnostics as D
+    from custom_components.homepower.core.pushover import MASK
+    KEY = "k" * 30
+    posted, replies = [], []
+
+    class Resp:
+        def __init__(self, status, body): self.status, self._body = status, body
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def json(self, content_type=None):
+            if self._body == "bad": raise ValueError("not json")
+            return self._body
+
+    class Session:
+        def post(self, url, data=None, timeout=None):
+            posted.append((url, dict(data)))
+            return Resp(*replies.pop(0))
+        def get(self, url, timeout=None):
+            posted.append((url, None))
+            return Resp(200, {"sounds": {"siren": "Siren", "mine_1": "Mine"}})
+    real_session = AC.async_get_clientsession
+    AC.async_get_clientsession = lambda h: Session()
+    sent_notify = []
+
+    async def notify_po(call: ServiceCall):
+        sent_notify.append(dict(call.data))
+    hass.services.async_register("notify", "pushover_home", notify_po)
+    phone = []
+
+    async def notify_phone(call: ServiceCall):
+        phone.append(dict(call.data))
+    hass.services.async_register("notify", "mobile_app_x", notify_phone)
+
+    # off: nothing to Pushover
+    await coord._notify("offline:b1", "A is offline", True)
+    assert not posted and not sent_notify and coord.view()["pushover_service"] is None and "siren" in coord.view()["pushover_sounds"]
+    r = await call("homepower/pushover/test")
+    assert r[0] == "err" and "nothing to send with" in r[2], r
+    # the API with typed keys: masked in the panel, kept when sent back masked, blanked in a backup
+    r = await call("homepower/settings/save", settings={"pushover_on": True, "pushover_user": KEY, "pushover_token": KEY,
+                                                        "pushover_sound": "siren", "pushover_priority": "1", "pushover_device": "phone"})
+    assert r[0] == "ok", r
+    from types import MappingProxyType
+    sync = lambda: object.__setattr__(entry, "options", MappingProxyType(dict(opts)))
+    sync()
+    assert H._settings(entry)["pushover_token"] == MASK and H._settings(entry, secrets=True)["pushover_token"] == KEY
+    r = await call("homepower/settings/save", settings={"pushover_token": MASK, "pushover_user": MASK})
+    assert r[0] == "ok" and opts["pushover_token"] == KEY and opts["pushover_user"] == KEY, (r, opts)
+    sync()
+    exp = (await call("homepower/export"))[1]
+    assert exp["settings"]["pushover_token"] == "" and (await call("homepower/export", include_secrets=True))[1]["settings"]["pushover_token"] == KEY
+    replies.append((200, {"status": 1}))
+    await coord._notify("offline:b1", "A is offline", True)
+    url, form = posted[-1]
+    assert url.endswith("messages.json") and form["priority"] == "1" and form["sound"] == "siren" and form["device"] == "phone", form
+    replies.append((200, {"status": 1}))
+    await coord._notify("offline:b1", "A is offline", False)
+    assert posted[-1][1]["priority"] == "-1" and posted[-1][1]["message"].startswith("Resolved")
+    replies.append((400, {"status": 0, "errors": ["user identifier is invalid"]}))
+    await coord._notify("offline:b1", "A is offline", True)
+    assert coord._event_state.get("phone_failed") == "Pushover"
+    replies.append((502, "bad"))
+    r = await call("homepower/pushover/test")
+    assert r[0] == "err" and "answered 502" in r[2], r
+    replies.append((200, {"status": 1}))
+    assert (await call("homepower/pushover/test"))[1] == {"via": "api"}
+    snd = (await call("homepower/pushover/sounds"))[1]
+    assert snd["sounds"]["mine_1"] == "Mine" and snd["sounds"]["siren"] == "Siren" and snd["service"] is None
+    Session.get = lambda self, url, timeout=None: (_ for _ in ()).throw(OSError("down"))
+    assert "mine_1" not in (await call("homepower/pushover/sounds"))[1]["sounds"]
+    # restore: a backup's blanked keys leave the saved ones
+    res = await mgr.import_all({"homepower_export": 1, "settings": {"pushover_token": "", "pushover_user": MASK, "pushover_device": "tab"}}, entry)
+    assert opts["pushover_token"] == KEY and opts["pushover_device"] == "tab", opts
+    # diagnostics and the debug file leave the keys out
+    assert KEY not in json.dumps(coord.debug_bundle(), default=str)
+    assert "pushover_token" in D.REDACT
+    # the integration installed: its notify service is used, the typed keys are not
+    installed.add("pushover")
+    n0 = len(posted)
+    await coord._notify("offline:b1", "A is offline", True)
+    assert len(posted) == n0 and sent_notify[-1] == {"title": "HomePower", "message": "A is offline", "data": {"priority": 1, "sound": "siren"},
+                                                     "target": ["tab"]}, sent_notify
+    assert (await call("homepower/pushover/test"))[1] == {"via": "notify.pushover_home"} and coord.view()["pushover_service"] == "notify.pushover_home"
+    save(pushover_sound="", pushover_device="", notify_service="notify.pushover_home")      # already the notify service: not twice
+    k = len(sent_notify)
+    await coord._notify("offline:b1", "A is offline", True)
+    assert len(sent_notify) == k + 1
+    r = await call("homepower/pushover/test")
+    assert r[0] == "err" and "already go to notify.pushover_home" in r[2], r
+    save(notify_service="")
+    await coord._notify("offline:b1", "A is offline", True)
+    assert sent_notify[-1] == {"title": "HomePower", "message": "A is offline", "data": {"priority": 1}}
+    installed.discard("pushover")
+    hass.services.async_remove("notify", "pushover_home")
+    assert coord.pushover_service() is None
+    installed.add("pushover")
+    assert coord.pushover_service() is None             # installed but no notify service yet
+    installed.discard("pushover")
+    AC.async_get_clientsession = real_session
+
+    # more buttons (#289): off, the two; on, snooze / backup / hold first
+    save(pushover_on=False, notify_service="notify.mobile_app_x")
+    await coord._notify("offline:b1", "A is offline", True)
+    assert [a["title"] for a in phone[-1]["data"]["actions"]] == ["Pause HomePower", "Hand back to Auto"]
+    save(phone_actions=True)
+    await coord._notify("offline:b1", "A is offline", True)
+    acts = phone[-1]["data"]["actions"]
+    assert [a["title"] for a in acts] == ["Snooze a day", "Backup now", "Hold 2 h", "Pause HomePower", "Hand back to Auto"], acts
+    await coord._notify("nokey", "x", True)
+    assert phone[-1]["data"]["actions"][0]["title"] == "Backup now"
+    from homeassistant.core import Event
+    await coord._on_action(Event("mobile_app_notification_action", {"action": acts[0]["action"]}))
+    assert "offline:b1" in mgr.suppressed and mgr.suppressed["offline:b1"]["until"]
+    await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_BACKUP"}))
+    assert mgr.backup
+    await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_HOLD"}))
+    assert coord.overrides and all(v[0].mode.value == "hold" for v in coord.overrides.values())
+    await coord._on_action(Event("mobile_app_notification_action", {"action": 5}))
+    await coord._on_action(Event("mobile_app_notification_action", {"action": "SOMETHING_ELSE"}))
+    await mgr.set_backup(False); coord.overrides.clear()
+    save(phone_actions=False)
+    await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_BACKUP"}))
+    assert not mgr.backup                                   # switched off: an old notification's button does nothing
+    save(notify_service="")
+    print("pushover : ok")
+
     srv.close()
     print("E2E more ideas OK")
 
