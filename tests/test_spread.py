@@ -51,3 +51,8 @@ def test_spread_skips_a_need_already_met():
     allocs, unmet = plan_charge(T0, T0 + timedelta(hours=1), [need(soc=100), need("f", soc=100, fixed=True), need("s", maxw=20)],
                                 slots(2), spread=True)
     assert allocs == [] and set(unmet) == {"s"}
+
+
+def test_spread_a_fixed_rate_battery_too_big_for_the_house_limit_waits():
+    allocs, unmet = plan_charge(T0, T0 + timedelta(hours=1), [need("f", fixed=True, maxw=4000)], slots(2), ceiling_w=3000, spread=True)
+    assert allocs == [] and "f" in unmet

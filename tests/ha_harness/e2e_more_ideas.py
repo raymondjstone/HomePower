@@ -281,6 +281,11 @@ async def main():
 
     # ---- the plan as a calendar (#290): unavailable and empty while off
     from custom_components.homepower.calendar import PlanCalendar
+    from custom_components.homepower import calendar as CAL
+    added = []
+    object.__setattr__(entry, "runtime_data", SimpleNamespace(coordinator=coord))
+    await CAL.async_setup_entry(hass, entry, added.extend)
+    assert len(added) == 1 and isinstance(added[0], PlanCalendar)
     cal = PlanCalendar(coord, entry)
     assert not cal.available and cal.event is None
     assert await cal.async_get_events(hass, dt_util.now(), dt_util.now() + timedelta(days=2)) == []
@@ -379,6 +384,7 @@ async def main():
     assert "could not be set up" in await V.async_apply(hass, coord, True)
     V._write = real_write
     V.forget_intents(hass)
+    assert V._Handler(coord, V.LEVEL).slot_schema is None and V._Handler(coord, V.PAUSE).slot_schema is not None
     print("voice    : ok")
 
     # ---- planned power cuts from a calendar (#293): backup mode from the lead time until the cut ends

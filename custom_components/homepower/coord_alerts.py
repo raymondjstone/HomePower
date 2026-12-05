@@ -232,9 +232,13 @@ class AlertsMixin:
     def pushover_service(self) -> str | None:
         """The Pushover integration's notify service ('notify.pushover'), when that integration is set up (#294): then its
         own keys are used and none need typing here."""
-        if not self.hass.config_entries.async_entries("pushover"):
+        try:
+            if not self.hass.config_entries.async_entries("pushover"):
+                return None
+            names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if "pushover" in n)
+        except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
+            _LOGGER.debug("could not look for the Pushover integration", exc_info=True)
             return None
-        names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if "pushover" in n)
         return f"notify.{names[0]}" if names else None
 
     def _phone_buttons(self, key: str) -> list[dict[str, str]]:
