@@ -1042,6 +1042,10 @@ small), so a card has something to show the day it is switched on.
   you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
   power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
   Like the other reserves it applies to batteries HomePower controls.
+- **Spread grid charging** (Settings > Advice and extras): a goal charging from the grid spreads the charge over all the
+  half-hours of one price at the lowest power that still gets there (10 % to spare, so it ends a little early), rather than
+  flat out in the first ones and then sitting full. The cheapest half-hours are still used first and the cost is the same;
+  lower power means less heat and conversion loss. A battery whose charge power cannot be set still takes whole half-hours.
 - **Bad data** (Settings > Bad data): a battery that was faulty or misread for a while, one period per line, as
   `X1: 2026-11-20 to 2026-12-03 13:00 # faulty` (the battery's name or id; a date without a time is the whole day). Its
   weekly round-trip efficiency, measured capacity and daily losses leave out the weeks and days the period touches, and

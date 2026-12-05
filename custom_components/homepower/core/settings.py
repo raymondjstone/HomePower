@@ -30,7 +30,7 @@ DEFAULTS: dict[str, Any] = {
     "storm_number_entity": "", "storm_below": None, "storm_above": None,
     "appliance_extras": False, "appliance_energy_entities": "", "update_button": False, "update_betas": False, "update_check_min": 15,
     "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
-    "bad_data": "",
+    "bad_data": "", "spread_charge": False,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
@@ -38,7 +38,7 @@ INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_disch
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
-             "appliance_extras", "update_button", "update_betas")
+             "appliance_extras", "update_button", "update_betas", "spread_charge")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
@@ -356,7 +356,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         charge_cap_w=c["total_charge_limit_w"] or None, discharge_cap_w=c["total_discharge_limit_w"] or None,
         import_limit_w=c["import_limit_w"] or None, export_limit_w=c["export_limit_w"] or None,
         zero_import_device=c["zero_import_device"] or None, peak_shaving=bool(c["peak_shaving"]),
-        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), paid_import=bool(c["paid_import"]), away_rest_pct=int(c["away_rest_pct"] or 0), auto_margin=1 + _int_or(c["sized_margin_pct"], 15) / 100, carbon_weight=int(c["carbon_weight"] or 0) / 100, forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
+        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), paid_import=bool(c["paid_import"]), away_rest_pct=int(c["away_rest_pct"] or 0), auto_margin=1 + _int_or(c["sized_margin_pct"], 15) / 100, spread_charge=bool(c["spread_charge"]), carbon_weight=int(c["carbon_weight"] or 0) / 100, forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
     )
     return AppSettings(
         engine=eng, cooldown_s=c["cooldown_s"], grid_entity=c["grid_import_entity"], grid_export_entity=c["grid_export_entity"], grid_invert=bool(c["grid_invert"]), grid_order=parse_grid_order(c["grid_order"] or ",".join(GRID_SOURCES)),

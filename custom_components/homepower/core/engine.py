@@ -64,6 +64,7 @@ class Settings:
     carbon_weight: float = 0.0       # goals: 0 = cheapest half-hours, 1 = lowest-carbon ones, a blend between
     away_rest_pct: int = 0           # while away: goals charge no higher than this (0 = off)
     auto_margin: float = 1.15        # a goal following usual use charges for this much more than that use (Settings, #258)
+    spread_charge: bool = False      # goals spread grid charging evenly over half-hours of one price, at the lowest power (#286)
 
 
 @dataclass
@@ -272,7 +273,8 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
                     continue
             else:
                 weight = w.settings.carbon_weight if w.carbon_at is not None else 0.0
-                allocs, unmet = plan_charge(w.now, deadline, needs, slots, g.max_power_w, key=rank(slots, w.carbon_at, weight))
+                allocs, unmet = plan_charge(w.now, deadline, needs, slots, g.max_power_w, key=rank(slots, w.carbon_at, weight),
+                                            spread=w.settings.spread_charge)
                 if weight > 0:
                     res.notes.append(f"goal '{g.id}': half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)")
                 res.allocs += allocs

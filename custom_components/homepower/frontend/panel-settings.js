@@ -130,6 +130,7 @@ export default (U) => {
         { k: "peak_import_watch", t: "bool", label: _t("settings.insights_grid_import_at_the_standard") },
         { k: "peak_import_notify", t: "bool", label: _t("settings.also_send_a_message_the_first") },
         { k: "sized_charge", t: "bool", label: _t("settings.insights_the_overnight_charge_sized_to") },
+        { k: "spread_charge", t: "bool", label: _t("settings.goals_spread_grid_charging_over_the") },
         num("sized_margin_pct", _t("settings.margin_on_top_of_the_usual"), _t("settings.also_the_margin_of_a_goal")),
         { k: "base_load_watch", t: "bool", label: _t("settings.insights_the_always_on_load_split") },
         { k: "setup_hints", t: "bool", label: _t("settings.setup_check_offer_what_is_installed") },

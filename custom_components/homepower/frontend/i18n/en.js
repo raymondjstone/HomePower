@@ -1615,6 +1615,7 @@ export default {
  "settings.from_midday_until_09_00_on": "From midday until 09:00 on such a night, the batteries keep what the heater used on past nights as cold. Needs a weather entity (Settings > Cold weather) for the night's forecast.",
  "settings.frost_protection": "Frost protection",
  "settings.goals_pick_the_half_hours_they": "Goals pick the half-hours they charge in by price and the grid's carbon intensity together, weighted by this. Needs a carbon forecast below.",
+ "settings.goals_spread_grid_charging_over_the": "Goals: spread grid charging over the cheap half-hours at the lowest power that still gets there, rather than flat out at the start (less heat and conversion loss, less time sitting full; batteries whose power cannot be set are unchanged)",
  "settings.greenest_in_the_next_24_h": "Greenest in the next 24 h: {p0} ({p1} gCO2/kWh).",
  "settings.grid_events": "Grid events",
  "settings.grid_meter": "Grid meter",
