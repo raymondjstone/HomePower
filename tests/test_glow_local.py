@@ -70,6 +70,19 @@ def test_grid_energy_from_the_meters_own_counters_while_the_feed_is_live():
     c.meter.totals["grid_in"] += 0.02
     gi, go = step(0.02, 0.0)
     assert round(gi, 3) == 0.5 and round(go, 3) == 0.1 and round(c.meter.get("grid_in"), 3) == 100.5 and round(c.meter.get("grid_out"), 3) == 5.1
+    # a misread low export count (0) and back: nothing added (it was the whole counter again); a real reset after a while is
+    for _ in range(2):
+        g.on_message("glow/a/SENSOR/electricitymeter", m(6613.905, 0.0))
+        assert step(0.0, 0.0) == (0.0, 0.0)
+        g.on_message("glow/a/SENSOR/electricitymeter", m(6613.905, 12.6))
+        assert step(0.0, 0.0) == (0.0, 0.0) and round(c.meter.get("grid_out"), 3) == 5.1
+    g.on_message("glow/a/SENSOR/electricitymeter", m(6613.905, 0.2))
+    assert step(0.0, 0.0) == (0.0, 0.0)
+    c._glow_dips = {k: (t - 601, low) for k, (t, low) in c._glow_dips.items()}
+    g.on_message("glow/a/SENSOR/electricitymeter", m(6613.905, 0.3))
+    gi, go = step(0.0, 0.0)
+    assert gi == 0.0 and round(go, 3) == 0.1 and round(c.meter.get("grid_out"), 3) == 5.2      # from the reset's first count
+    c.meter.totals["grid_out"] = 5.1; c.meter.totals["mcount:glow:export"] = 12.6
     # the feed goes quiet: the power counts again, and the counters start afresh when it is back (nothing counted twice)
     g.at -= 120
     c.meter.totals["grid_in"] += 0.3
