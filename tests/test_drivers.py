@@ -1252,7 +1252,7 @@ def test_details_solarbank_follows_the_published_modbus_document():
 def test_details_x1_electrical_readings_and_firmware_rules():
     from core.device_details import _x1_energy_gain, anker_rows, wanted
     # Only 1.0.18.x counts energy in 0.1 kWh; every other firmware reported so far (16, 17, 19, including 19.17) in 0.01 kWh.
-    assert [_x1_energy_gain(f) for f in ("1.0.18.8", "1.0.18.16", "1.0.19.17", "1.0.16.1", "1.0.17.8", "2.0.0.1", None)] == [10, 10, 100, 100, 100, None, None]
+    assert [_x1_energy_gain(f) for f in ("1.0.18.8", "1.0.18.16", "1.0.19.17", "1.0.16.1", "1.0.17.8", "1.0.20.5", "1.0.21.1", "2.0.0.1", None)] == [10, 10, 100, 100, 100, 100, None, None, None]
     vals = {"10199": 2312, "10200": 0, "10201": 0, "10202": 2312, "10203": 0, "10204": 0, "10205": 1250, "10206": 0, "10207": 0,
             "10212": 65526, "10213": 4998, "10632": 242, "10633": 0, "10634": 0, "10635": 130, "10636": 0, "10637": 0, "10649": 5001}
     rows = {r["name"]: r for r in anker_rows(wanted(True, 0), vals, "big", True)}

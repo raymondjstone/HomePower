@@ -32,7 +32,7 @@ _REAL_ENUMS: dict[int, dict[int, str]] = {
     10132: {0: "L/N", 1: "L1/L2/L3/N", 3: "three-phase (3W)"},
     10631: {0: "normal", 1: "offline", 3: "fault"},
 }
-# X1 energy registers are in 1/100 kWh on firmware 1.0.16.1, 1.0.17.8 and 1.0.19.16 but 1/10 kWh on 1.0.18.x (same integration's notes);
+# X1 energy registers are in 1/100 kWh on firmware 1.0.16.1, 1.0.17.8, 1.0.19.16 and 1.0.20.5 but 1/10 kWh on 1.0.18.x (same integration's notes);
 # any other firmware is shown as the raw number rather than guessed. A Solarbank's totals are 1/10 kWh (Anker's official integration).
 _X1_ENERGY = {*range(10016, 10036, 2), 10185, 10187, 10258, 10260, 10262, 10264}
 _X1_METER_ENERGY = set(range(10650, 10666, 2))        # the external meter's own counters: 0.01 kWh on every firmware reported so far
@@ -71,7 +71,7 @@ def _x1_energy_gain(firmware: str | None) -> int | None:
     if not m:
         return None
     third = int(m.group(3))
-    return 10 if third == 18 else 100 if third in (16, 17, 19) else None      # only 1.0.18.x counts in 0.1 kWh (a firmware quirk)
+    return 10 if third == 18 else 100 if third in (16, 17, 19, 20) else None  # only 1.0.18.x counts in 0.1 kWh (a firmware quirk)
 
 
 def _text(words: list[int], low_first: bool) -> str:
