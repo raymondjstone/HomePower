@@ -498,6 +498,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         want = clamp(res.wants[did], max_charge_w=caps.max_charge_w, max_discharge_w=caps.max_discharge_w, min_soc=caps.min_soc)
         floor = max(_floor(caps, w), w.export_keep_pct) if res.reasons[did].startswith(EXPORT_REASON) else _floor(caps, w)
         guarded = soc_guard(want, d.actual.soc if d.actual.online else None, replace(caps, min_soc=floor), held=d.guard_held)
+        if (guarded.mode is Mode.DISCHARGE and d.actual.online and d.actual.soc is None
+                and res.reasons[did] != "manual override"):
+            # read, but its charge level not (its charge sensor unavailable): the floor (its minimum, a backup reserve) cannot
+            # be kept, so a schedule's discharge waits until it can be read (#300; every other discharge already needs it)
+            guarded = Desired(Mode.HOLD, reserve_soc=want.reserve_soc)
+            res.reasons[did] += " (held: its charge level cannot be read)"
         res.guard_held[did] = guarded.mode is not want.mode
         if res.reasons[did] not in ("manual override", "backup reserve"):
             guarded = apply_load_rules(guarded, w.load_blocks)

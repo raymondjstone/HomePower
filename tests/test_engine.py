@@ -683,3 +683,15 @@ def test_a_goal_aims_no_higher_than_the_batterys_own_charge_limit():
     assert compute(world([dev(soc=90.0)], goals=[g], rates=cheap_night_rates(), now=night)).wants["a"].mode is Mode.CHARGE
     assert own_charge_limit(Actual(True, limits=(95, 5, 5, False))) == 95
     assert own_charge_limit(Actual(True, limits=(True, 5))) is None and own_charge_limit(Actual(True, limits=(0, 5))) is None and own_charge_limit(Actual(True)) is None
+
+
+def test_a_schedule_does_not_discharge_a_battery_whose_charge_level_cannot_be_read():
+    # (#300) read, but its charge level not: the floor cannot be kept, so the schedule's discharge waits; charging is unchanged
+    d = dev(soc=None)
+    r = compute(world([d], schedules=[sched(mode=Mode.DISCHARGE, power=1500)]))
+    assert r.wants["a"].mode is Mode.HOLD and "charge level cannot be read" in r.reasons["a"]
+    r = compute(world([d], schedules=[sched(mode=Mode.CHARGE, power=1500)]))
+    assert r.wants["a"].mode is Mode.CHARGE
+    r = compute(world([d], overrides={"a": Desired(Mode.DISCHARGE, 800)}))     # the user's own override still does
+    assert r.wants["a"].mode is Mode.DISCHARGE
+    assert compute(world([dev(soc=60)], schedules=[sched(mode=Mode.DISCHARGE, power=1500)])).wants["a"].mode is Mode.DISCHARGE

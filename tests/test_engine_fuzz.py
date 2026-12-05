@@ -86,6 +86,9 @@ def test_engine_invariants_hold_for_random_worlds():
                 if d.actual.online and d.actual.soc is not None and reason != "manual override":
                     floor = max(caps.min_soc, w.settings.backup_pct) if w.backup_active else caps.min_soc
                     assert d.actual.soc > floor, f"{ctx}: discharge at soc {d.actual.soc} <= floor {floor} ({reason})"
+                if d.actual.online and d.controllable and d.actual.soc is None:
+                    # its charge level unread: no floor can be kept, so only the user's own override discharges it (#300)
+                    assert reason == "manual override", f"{ctx}: discharge with the charge level unknown ({reason})"
                 if "discharge" in w.load_blocks:
                     assert reason in ("manual override", "backup reserve"), f"{ctx}: discharge despite load rule ({reason})"
                 if reason.startswith("paid export"):
