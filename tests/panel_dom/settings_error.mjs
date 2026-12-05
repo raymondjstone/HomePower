@@ -29,4 +29,14 @@ el._hass.config = { time_zone: "America/Los_Angeles" };
 const day = el._today();
 const ok2 = /^\d{4}-\d\d-\d\d$/.test(day);
 console.log(ok2 ? "ok   file names use the home's date (" + day + ")" : "FAIL date for file names: " + day);
-process.exit(ok && ok2 ? 0 : 1);
+// Settings > Pushover: a saved sound is offered once, whether it is a built-in one or one loaded from Pushover
+const soundOpts = () => [...el.shadowRoot.querySelectorAll("#st-pushover_sound option")].map((o) => o.value);
+el.data.settings.pushover_sound = "bike"; el.live.pushover_sounds = ["pushover", "bike", "siren"]; el._poSounds = null; el._render();
+const once1 = soundOpts().filter((v) => v === "bike").length === 1;
+el._poSounds = { pushover: "Pushover", mine: "My own" }; el._render();
+const once2 = soundOpts().filter((v) => v === "bike").length === 1 && soundOpts().includes("mine");
+el.data.settings.pushover_sound = "mine"; el._render();
+const once3 = soundOpts().filter((v) => v === "mine").length === 1;
+const ok3 = once1 && once2 && once3;
+console.log(ok3 ? "ok   a saved Pushover sound is offered once" : `FAIL Pushover sounds offered: ${once1} ${once2} ${once3} ${soundOpts()}`);
+process.exit(ok && ok2 && ok3 ? 0 : 1);

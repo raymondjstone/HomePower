@@ -66,6 +66,8 @@ export default (U) => {
   _settingsView() {
     const s = this.data.settings || {};
     const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step });
+    // Pushover's sounds: as loaded from Pushover, else its built-in ones; a saved sound in neither is still offered, once
+    const sounds = this._poSounds || Object.fromEntries((this.live.pushover_sounds || []).map((x) => [x, x]));
     const SEC = [
       [_t("settings.grid_meter"), "mdi:transmission-tower", [
         { k: "grid_import_entity", t: "entity", dom: ["sensor"], label: _t("settings.smart_meter_import_sensor_optional"), hint: (this.live.meter_entity && !s.grid_import_entity ? `${_t("settings.using_automatically", { meter_entity: this.live.meter_entity })} ` : "") + _t("settings.power_w_kw_or_a_cumulative") },
@@ -206,7 +208,7 @@ export default (U) => {
         { k: "pushover_user", t: "secret", label: _t("settings.user_key") },
         { k: "pushover_token", t: "secret", label: _t("settings.application_api_token") },
         { k: "pushover_device", t: "text", label: _t("settings.device_s_optional_separated_by_commas") },
-        { k: "pushover_sound", t: "select", label: _t("settings.alert_sound"), options: [["", _t("settings.your_default_in_the_pushover_app")], ...Object.entries(this._poSounds || Object.fromEntries((this.live.pushover_sounds || []).map((x) => [x, x]))).map(([v, l]) => [esc(v), esc(l)]), ...(s.pushover_sound && !(this._poSounds || {})[s.pushover_sound] ? [[esc(s.pushover_sound), esc(s.pushover_sound)]] : [])], blank: true },
+        { k: "pushover_sound", t: "select", label: _t("settings.alert_sound"), options: [["", _t("settings.your_default_in_the_pushover_app")], ...Object.entries(sounds).map(([v, l]) => [esc(v), esc(l)]), ...(s.pushover_sound && !Object.hasOwn(sounds, s.pushover_sound) ? [[esc(s.pushover_sound), esc(s.pushover_sound)]] : [])], blank: true },
         { k: "pushover_priority", t: "select", label: _t("settings.priority"), options: [["-1", _t("settings.quiet_no_sound")], ["0", _t("settings.normal")], ["1", _t("settings.high_past_quiet_hours")]] },
         { k: "pushover_buttons", t: "pushover" }]],
       [_t("settings.backup_restore"), "mdi:backup-restore", [{ k: "backup_restore", t: "backup", label: "" }]],
