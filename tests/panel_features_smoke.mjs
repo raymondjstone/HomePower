@@ -117,6 +117,8 @@ const ovw = p._overview();
 must("battery chips: why idle, measured rate, confirm button, charge not working, changes",
   ovw.includes("Why idle") && ovw.includes("measured") && ovw.includes('data-act="confirm-first"') && ovw.includes("Charge not working") && ovw.includes("Settings changed (1)"));
 must("health card shows cycling", p._healthCard().includes("Worth cycling") && p._healthCard().includes("Yes: about"));
+p.live.health.a = { ...p.live.health.a, capacity_wh: 20250, set_wh: 25000, soh: 100 };      // (in Wh: shown in kWh, not divided twice)
+must("health card shows the measured capacity in kWh", p._capacityText(p.live.health.a) === "20.3 kWh of 25.0 kWh (81%), health 100%");
 must("settings has the cold weather group", p._settingsView().includes("weather_boost") && p._settingsView().includes("Open-Meteo"));
 p._diag = { alerts: [], devices: {}, decisions: [], events: [] };
 const dv = p._diagView();
