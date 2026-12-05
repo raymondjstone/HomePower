@@ -199,6 +199,8 @@ async def main():
     assert (gin.native_value, gout.native_value) == (1.5, 1.2), (gin.native_value, gout.native_value)
     count(10656, 12)                                         # reset (or a firmware that counts in other steps): a new start
     await coord.async_refresh()
+    assert (gin.native_value, gout.native_value) == (1.5, 1.2), "lower: a dip until it lasts"
+    coord._meter_dips = {k: (t - 601, low) for k, (t, low) in coord._meter_dips.items()}       # ...and it lasted
     count(10656, 22)
     await coord.async_refresh()
     assert (gin.native_value, gout.native_value) == (1.5, 2.2), (gin.native_value, gout.native_value)
