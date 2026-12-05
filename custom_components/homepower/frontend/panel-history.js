@@ -53,7 +53,7 @@ export default (U) => {
     const s = this._histSpec(key);
     if (!s) return;
     this._histKey = key;
-    this._openModal(`<div class="overlay" data-close-bg><div class="modal hist" role="dialog" aria-label="${esc(s.title)} history">
+    this._openModal(`<div class="overlay" data-close-bg><div class="modal hist" role="dialog" aria-label="${esc(_t("history.title_history", { title: s.title }))}">
       <h2><ha-icon icon="${s.icon}"></ha-icon> ${esc(s.title)}</h2><p class="lead">${esc(s.lead)}</p>
       <div class="durs" id="hist-ranges" style="margin:0 0 12px"></div>
       <div id="hist-body"><div class="sub" style="color:var(--secondary-text-color)">${_t("history.loading_history")}</div></div>

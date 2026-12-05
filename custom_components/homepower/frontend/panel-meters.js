@@ -144,7 +144,7 @@ export default (U) => {
       const pick = ((d.kind === kind ? d.connection : null) || {}).battery;
       box.innerHTML = `<div class="f"><label for="mc-battery">${_t("meters.the_x1_it_is_wired_to")}</label><select id="mc-battery">${x1s.map((x) => `<option value="${esc(x.device_id)}" ${x.device_id === pick ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
         ${this._meterChannels.map((c, i) => this._channelRow(i, c, esc(c.label))).join("")}`;
-      if (!r.getElementById("mt-name").value) r.getElementById("mt-name").value = `${(x1s.find((x) => x.device_id === pick) || x1s[0]).name} meter`;
+      if (!r.getElementById("mt-name").value) r.getElementById("mt-name").value = _t("meters.name_meter", { name: (x1s.find((x) => x.device_id === pick) || x1s[0]).name });
       return;
     }
     if (kind === "shelly") {

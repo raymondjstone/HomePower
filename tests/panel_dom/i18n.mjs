@@ -42,6 +42,10 @@ must("every text in en.js is used (run tools/i18n_extract.mjs after removing tex
     for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/>([A-Za-z][A-Za-z ]*[A-Za-z]|[A-Za-z])</g)) {
       if (!UNITS.has(m[1]) && !/^(Home Power|Try again)$/.test(m[1])) shown.push(`${f}: ${m[1]}`);     // (the start-up shell: pre())
     }
+    // ... or straight after a value, to the end of a text or attribute ("${name} meter", aria-label="${title} history")
+    for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/\}[ (]+([a-z]{3,}(?: [a-z]+)*)\)?["<`]/g)) {
+      if (!/^(tbody|tr|td)$/.test(m[1])) shown.push(`${f}: \${...} ${m[1]}`);       // (a selector: "#reg-t-${id} tbody")
+    }
   }
   must("no word is written into a tag untranslated", shown.length === 0, shown.join(", "));
 }
