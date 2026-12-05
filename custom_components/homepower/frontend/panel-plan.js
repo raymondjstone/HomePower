@@ -191,6 +191,16 @@ export default (U) => {
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>${_t("plan.what_will_happen_next_24_hours")}</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}${timeline}</div>`;
   },
 
+  // A day (YYYY-MM-DD, the home's clock) in words: today, tomorrow, else its weekday (not the bare date).
+  _dayWord(day) {
+    if (!day) return _t("plan.the_next_day");
+    const at = (ms) => { try { return new Intl.DateTimeFormat("en-CA", this._tzOpt({ year: "numeric", month: "2-digit", day: "2-digit" })).format(new Date(ms)); } catch (e) { return ""; } };
+    if (day === this._today()) return _t("plan.day_today");
+    if (day === at(Date.now() + 86400000)) return _t("plan.day_tomorrow");
+    const [y, m, n] = String(day).split("-").map(Number), d = new Date(y, m - 1, n, 12);     // (noon: the same weekday anywhere)
+    return isNaN(d) ? day : d.toLocaleDateString([], { weekday: "long" });
+  },
+
   // The same 24 hours in words, per battery: each instruction with its time and why, the room left for solar, and what the
   // battery does the rest of the time.
   _planWords(pv) {
@@ -205,7 +215,7 @@ export default (U) => {
         return `<li>${hm(sg.start)}–${hm(sg.end)}: <b>${esc(m.label)}</b>${pw}, ${esc(why(sg.source))}</li>`;
       });
       const r = rb[d.device_id];
-      if (r && r.ceiling < 100) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(room.day || _t("plan.the_next_day")) })}</li>`);
+      if (r && r.ceiling < 100) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(this._dayWord(room.day)) })}</li>`);
       lines.push(`<li>${segs.length ? _t("plan.the_rest_of_the_time") : _t("plan.all_day")}: ${d.control_enabled === false ? _t("plan.monitor_only_nothing_is_sent_to") : _t("plan.it_runs_itself_within_homepower_s")}.</li>`);
       return `<div style="margin-top:8px"><b>${esc(d.name)}</b><ul style="margin:4px 0 0 18px;padding:0">${lines.join("")}</ul></div>`;
     }).join("");

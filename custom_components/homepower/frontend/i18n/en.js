@@ -1247,6 +1247,8 @@ export default {
  "plan.check_which_way_round_it_is": "Check which way round it is set up.",
  "plan.copy": "Copy",
  "plan.copy_this_alert_s_full_text": "Copy this alert's full text, to paste into a message or an issue",
+ "plan.day_today": "today",
+ "plan.day_tomorrow": "tomorrow",
  "plan.delete": "Delete",
  "plan.disagrees_with_your_other_readings_of": "{p0} disagrees with your other readings of the house's grid: it probably does not measure the whole house. Set \"Does this battery's meter measure the whole house?\" to No for it (Batteries > Edit > Limits).",
  "plan.e_g_ready_for_the_morning": "e.g. Ready for the morning",

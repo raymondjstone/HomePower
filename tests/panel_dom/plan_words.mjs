@@ -32,11 +32,17 @@ const t = det ? det.textContent : "";
 check(!!det, "the timeline has an 'In words' part");
 check(t.includes("Charge") && t.includes("at 2.00 kW") && t.includes('schedule "Night"') && !t.includes("Old"), "each instruction still to come, with its power and why (past ones left out)");
 check(t.includes("3.00 kW shared") && t.includes("to reach a goal in the cheapest half-hours"), "a goal's shared charging says so");
-check(t.includes("stops at 62%") && t.includes("9.1 kWh"), "the room left for solar is said");
+check(t.includes("stops at 62%") && t.includes("9.1 kWh") && t.includes("of Tuesday's solar"), "the room left for solar is said, its day as a weekday");
 check(t.includes("Monitor") && t.includes("monitor only, nothing is sent to it") && t.includes("All day"), "a monitor-only battery says nothing is sent");
 // opened, it stays open when readings redraw the page
 det.open = true;
 el.live = { ...el.live, grid_w: 123 }; el._render();
 const again = [...el.shadowRoot.querySelectorAll("details")].find((x) => x.querySelector("summary").textContent === "In words");
 check(again && again !== det && again.open, "an opened section stays open through a redraw");
+const dayIn = (day) => { el.live = { ...el.live, solar_room: { day, batteries: { [d0.device_id]: { ceiling: 62, solar_kwh: 9.1 } } } }; el._render();
+  return [...el.shadowRoot.querySelectorAll("details")].find((x) => x.querySelector("summary").textContent === "In words").textContent; };
+const ymd = (ms) => new Intl.DateTimeFormat("en-CA", el._tzOpt({ year: "numeric", month: "2-digit", day: "2-digit" })).format(new Date(ms));
+check(dayIn(el._today()).includes("of today's solar") && dayIn(ymd(Date.now() + 86400000)).includes("of tomorrow's solar") && dayIn("").includes("of the next day's solar"),
+  "today's and tomorrow's solar said so (not the bare date)");
+check(dayIn("not a day").includes("of not a day's solar"), "an unreadable day is shown as it came");
 process.exit(failures ? 1 : 0);
