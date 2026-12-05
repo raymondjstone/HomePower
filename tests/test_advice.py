@@ -127,14 +127,20 @@ def test_nights_base_load_and_risen():
     assert b["house_w"] == 400 and b["sockets"]["s"] == 100 and "missing" not in b["sockets"] and b["unmetered_w"] >= 200
     assert n.base_load("2026-11-01", 3, ["s"]) is None                         # the first night not over yet
     assert n.base_load("2026-11-17", 3, ["s"])["nights"] == 7
-    assert n.risen(last) == (600, 400)
-    assert HouseNights().risen(last) is None
+    assert n.risen(last, 6) == (600, 400)
+    assert HouseNights().risen(last, 6) is None
     flat = HouseNights()
     for d in range(17):
         fill_night(flat, d, 400, {})
-    assert flat.risen(last) is None
+    assert flat.risen(last, 6) is None
+    part = HouseNights()                                                      # tonight, still being measured, is left out (#276)
+    for d in range(17):
+        fill_night(part, d, 600 if d >= 15 else 400, {})
+    fill_night(part, 17, 600, {})                                             # 2026-11-18, 01:00-03:18 so far
+    assert part.risen("2026-11-18", 6) == (600, 400)                          # once over, it counts
+    assert part.risen("2026-11-18", 3) is None and part.base_load("2026-11-18", 3, [])["nights"] == 7
     again = HouseNights({**n.dump(), "bad": 1, "2026-01-01": {"soc": [1], "house": "x", "sockets": {"q": [1, 2], "r": 5}}})
-    assert again.risen(last) == (600, 400) and again.days["2026-01-01"]["sockets"] == {"q": [1.0, 2]}
+    assert again.risen(last, 6) == (600, 400) and again.days["2026-01-01"]["sockets"] == {"q": [1.0, 2]}
 
 
 def test_levels_and_sized():

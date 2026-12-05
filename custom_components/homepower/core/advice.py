@@ -272,10 +272,14 @@ class HouseNights:
         out = [(d, x) for d in sorted(self.days) if d <= today and (x := self.night(d)) is not None]
         return out[-n:]
 
+    @staticmethod
+    def _done(today: str, now_hour: int) -> str:
+        """The last night whose small hours are over: today's from 05:00, else yesterday's."""
+        return today if now_hour >= NIGHT_HOURS[1] else (date.fromisoformat(today) - timedelta(days=1)).isoformat()
+
     def base_load(self, today: str, now_hour: int, sockets: list[str]) -> dict[str, Any] | None:
         """The always-on load from the last 7 nights (median), split into the sockets and what no socket measures."""
-        done = today if now_hour >= NIGHT_HOURS[1] else (date.fromisoformat(today) - timedelta(days=1)).isoformat()
-        rows = self.nights(done, 7)
+        rows = self.nights(self._done(today, now_hour), 7)
         if not rows:
             return None
         house = median(x["house_w"] for _, x in rows)
@@ -283,9 +287,10 @@ class HouseNights:
         return {"nights": len(rows), "house_w": round(house), "sockets": {k: round(v, 1) for k, v in per.items()},
                 "unmetered_w": round(max(0.0, house - sum(per.values())))}
 
-    def risen(self, today: str) -> tuple[float, float] | None:
-        """(the last 3 nights' always-on load, the 14 nights' before) when it has risen and stayed up, else None."""
-        rows = self.nights(today, 17)
+    def risen(self, today: str, now_hour: int) -> tuple[float, float] | None:
+        """(the last 3 nights' always-on load, the 14 nights' before) when it has risen and stayed up, else None. Only
+        finished nights count: one still being measured could tip it either way."""
+        rows = self.nights(self._done(today, now_hour), 17)
         if len(rows) < 10:
             return None
         now_w = median(x["house_w"] for _, x in rows[-3:])

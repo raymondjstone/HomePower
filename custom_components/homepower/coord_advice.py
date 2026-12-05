@@ -188,7 +188,7 @@ class AdviceMixin:
             msg = peak_text(r, names, s.currency)
             self._log("events", msg)
             await self._notify("peak_import", msg, True)
-        risen = self.nights.risen(today) if s.base_load_watch else None
+        risen = self.nights.risen(today, now.hour) if s.base_load_watch else None
         if risen is not None and self._event_state.get("baseload_day") is None:
             self._event_state["baseload_day"] = today
             msg = (f"The house's always-on load has risen to about {risen[0]:.0f} W at night (it was about {risen[1]:.0f} W): "
@@ -395,7 +395,7 @@ class AdviceMixin:
             return None
         price = self._avg_price(rates, now)
         rows = [{"name": names[k], "w": w, "year": yearly_cost(w, price)} for k, w in sorted(b["sockets"].items(), key=lambda x: -x[1])]
-        risen = self.nights.risen(now.strftime("%Y-%m-%d"))
+        risen = self.nights.risen(now.strftime("%Y-%m-%d"), now.hour)
         return {**b, "sockets": rows, "unmetered_year": yearly_cost(b["unmetered_w"], price), "house_year": yearly_cost(b["house_w"], price),
                 "price": price, "risen": None if risen is None else {"now_w": risen[0], "before_w": risen[1]}}
 
