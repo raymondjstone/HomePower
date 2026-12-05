@@ -59,12 +59,27 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
     `spread` (Settings, #286): among half-hours at the same price a battery whose power can be set charges at the lowest
     power that still gets there (with SPREAD_MARGIN), over all of them, rather than flat out in the first few: the same cost,
     less heat and conversion loss, and less time sitting full. Each cycle plans again from what is left, so it keeps up."""
-    plan = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, spread=spread)
+    if spread:
+        # spread may never cost more or reach less than charging flat out (#301): under a house limit, batteries spread thin
+        # over every cheap slot can leave no room there for a fixed-rate battery's whole power, which then charges dearer
+        flat = plan_charge(now, deadline, needs, slots, ceiling_w, efficiency, key)
+        even = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, spread=True)
+        if (sum(even[1].values()) > sum(flat[1].values()) + MIN_REMAINING_WH
+                or _unit_price(even[0]) > _unit_price(flat[0]) * 1.001 + 1e-9):
+            return flat
+        return even
+    plan = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key)
     if plan[1] and ceiling_w is not None and len(needs) > 1:
         fair = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=True, key=key)
         if sum(fair[1].values()) < sum(plan[1].values()) - 1:
             return fair
     return plan
+
+
+def _unit_price(allocs: list[Alloc]) -> float:
+    """What the energy of a plan costs on average (0 with none)."""
+    wh = sum(a.power_w * (a.end - a.start).total_seconds() for a in allocs)
+    return sum(a.power_w * (a.end - a.start).total_seconds() * a.price for a in allocs) / wh if wh else 0.0
 
 
 def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot], ceiling_w: int | None,
