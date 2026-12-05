@@ -64,6 +64,7 @@ class Settings:
     carbon_weight: float = 0.0       # goals: 0 = cheapest half-hours, 1 = lowest-carbon ones, a blend between
     away_rest_pct: int = 0           # while away: goals charge no higher than this (0 = off)
     auto_margin: float = 1.15        # a goal following usual use charges for this much more than that use (Settings, #258)
+    temp_load: bool = False          # a goal's usual use follows tomorrow's forecast temperature (#288)
     spread_charge: bool = False      # goals spread grid charging evenly over half-hours of one price, at the lowest power (#286)
 
 
@@ -232,7 +233,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
         if g.use_forecast:
             target = adjust_target_for_forecast(
                 target, _goal_solar_kwh(w, deadline), sum(d.config.caps.capacity_wh for d in devs) / 1000, w.settings.forecast_share)
-        if w.cold_extra_wh > 0:
+        if w.cold_extra_wh > 0 and not (g.auto_target and w.settings.temp_load):     # (its usual use already follows the temperature, #288)
             pts = boost_points(w.cold_extra_wh, sum(d.config.caps.capacity_wh for d in devs))
             top = g.target_soc if g.auto_target else 100          # an auto target stays within the target the user set
             if pts and min(top, target + pts) > target:

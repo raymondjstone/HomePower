@@ -21,6 +21,15 @@ export default (U) => {
     return `<p class="hint" style="margin:0 0 6px">${msg} <button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${_t("settings.use_these_hours")}</button></p>`;
   },
 
+  // The usual use following the temperature (#288): what it does to tomorrow.
+  _tempLoadText() {
+    const w = this.live.weather || {}, d = w.day_delta_wh;
+    if (!(this.data.settings || {}).temp_load) return _t("settings.off_2");
+    if (d == null) return w.k_wh_per_degree == null ? _t("settings.still_learning_how_the_temperature_changes") : _t("settings.no_forecast_temperature_for_tomorrow_yet");
+    const kwh = Math.abs(d / 1000).toFixed(1);
+    return d >= 0 ? _t("settings.tomorrow_about_kwh_more_than_lately", { kwh }) : _t("settings.tomorrow_about_kwh_less_than_lately", { kwh });
+  },
+
   // Backup mode from a number (#261): what it reads now.
   _stormText() {
     const st = (this.live.advice || {}).storm;
@@ -102,6 +111,8 @@ export default (U) => {
         num("forecast_share", _t("settings.share_of_forecast_solar_that_reaches"), "", "0.05")]],
       [_t("settings.cold_weather"), "mdi:snowflake-thermometer", [
         { k: "weather_boost", t: "bool", label: _t("settings.charge_more_overnight_before_a_cold") },
+        { k: "temp_load", t: "bool", label: _t("settings.goals_following_usual_use_move_that") },
+        { k: "temp_load_note", t: "note", label: this._tempLoadText() },
         { k: "weather_entity", t: "entity", dom: ["weather"], label: _t("settings.weather_entity_tomorrow_s_forecast"), hint: _t("settings.any_weather_integration_met_no_openweathermap") },
         { k: "temp_sensor_entity", t: "entity", dom: ["sensor"], label: _t("settings.outdoor_temperature_sensor_optional"), hint: _t("settings.homepower_learns_from_your_own_recorded") },
         { k: "forecast_temp_entity", t: "entity", dom: ["sensor"], label: _t("settings.tomorrow_s_temperature_sensor_optional_fallback"), hint: _t("settings.used_only_if_the_weather_entity") },

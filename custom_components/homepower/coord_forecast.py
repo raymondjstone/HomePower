@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 from .core.models import Actual
 from .core.rates import RateTable
 from .core.solar_forecast import compare_days, compare_hours, hours_by_day, remaining_kwh
-from .core.weather import BASE_C, cold_extra_wh, parse_open_meteo, pick_tomorrow, recent_degree_days, to_celsius
+from .core.weather import BASE_C, cold_extra_wh, day_delta_wh, parse_open_meteo, pick_tomorrow, recent_degree_days, to_celsius
 from .core.solar_room import SolarDay, charge_ceiling_pct, split_by_capacity
 from .coord_base import _LOGGER, FORECAST_PLATFORMS, _real
 
@@ -440,14 +440,14 @@ class ForecastMixin:
         """Hourly: tomorrow's temperature, how the house responds to cold, and the extra energy that implies."""
         s = self.settings
         if self._weather_busy or _time.monotonic() - self._weather_at < 3600 or not (
-                s.weather_boost or s.weather_entity or s.temp_sensor_entity):
+                s.weather_boost or s.temp_load or s.weather_entity or s.temp_sensor_entity):
             return
         self._weather_busy, self._weather_at = True, _time.monotonic()
         try:
             now = dt_util.now()
             today = now.strftime("%Y-%m-%d")
             self.cold_model.fit(self.temp_log, self.usage.days, today)
-            tomorrow_c, source = await self._tomorrow_temp((now + timedelta(days=1)).date()) if s.weather_boost else (None, "")
+            tomorrow_c, source = await self._tomorrow_temp((now + timedelta(days=1)).date()) if s.weather_boost or s.temp_load else (None, "")
             recent = recent_degree_days(self.temp_log, today)
             extra = cold_extra_wh(self.cold_model.k, tomorrow_c, recent)
             if not s.weather_boost:
@@ -464,7 +464,7 @@ class ForecastMixin:
             lately = None if recent is None else round(BASE_C - recent, 1)
             self.weather = {"tomorrow_c": tomorrow_c, "source": source, "k_wh_per_degree": self.cold_model.k,
                             "days_learned": self.cold_model.days, "link": self.cold_model.r, "lately_c": lately,
-                            "extra_wh": extra, "status": status,
+                            "extra_wh": extra, "status": status, "day_delta_wh": day_delta_wh(self.cold_model.k, tomorrow_c, recent),
                             "note": f"{tomorrow_c:g} °C forecast vs about {lately:g} °C lately" if tomorrow_c is not None and lately is not None else ""}
         except Exception:  # noqa: BLE001 - weather is an extra: it must never disturb control
             _LOGGER.debug("weather refresh failed", exc_info=True)

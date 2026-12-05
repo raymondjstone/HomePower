@@ -128,6 +128,19 @@ async def main():
     assert mgr2.advice_data["power_eff"]["2026-12-01"]["b1"]
     print("power eff: ok")
 
+    # ---- the usual use follows the temperature (#288): off, the learned use as it is; on, moved by the day's difference
+    start = dt_util.now()
+    coord.profile.expected_wh = lambda t, h: 8000.0
+    coord.weather = {"day_delta_wh": 2400.0}
+    assert coord._usage_wh(start, 12) == 8000.0
+    save(temp_load=True)
+    assert coord._usage_wh(start, 12) == 9200.0
+    coord.weather = {}
+    assert coord._usage_wh(start, 12) == 8000.0
+    save(temp_load=False)
+    del coord.profile.expected_wh
+    print("temp load: ok")
+
     srv.close()
     print("E2E more ideas OK")
 

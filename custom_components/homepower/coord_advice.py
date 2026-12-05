@@ -63,6 +63,7 @@ class AdviceMixin:
         _rates: Any
         _combined: Any
         _house_now: Any
+        _usage_wh: Any
         _forecast_by_day: Any
         _state_temp: Any
         _notify: Any
@@ -380,7 +381,7 @@ class AdviceMixin:
         if end <= now:
             end += timedelta(days=1)
         hours = ((a.hour * 60 + a.minute) - (b.hour * 60 + b.minute)) % 1440 / 60 or 24.0
-        use = self.profile.expected_wh(end, hours)
+        use = self._usage_wh(end, hours)
         cap = sum(a_.config.caps.capacity_wh for a_ in self.adapters) / 1000
         floor = round(sum(a_.config.caps.min_soc * a_.config.caps.capacity_wh for a_ in self.adapters) / (cap * 1000)) if cap else 0
         solar = self._forecast_by_day(now).get(end.date().isoformat())

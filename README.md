@@ -1042,6 +1042,10 @@ small), so a card has something to show the day it is switched on.
   you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
   power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
   Like the other reserves it applies to batteries HomePower controls.
+- **Usual use follows the temperature** (Settings > Cold weather): a goal that works its target out from your usual use
+  moves that use by tomorrow's forecast temperature against the last week's, up on a colder day and down on a warmer one
+  (never below half), from what HomePower has learned of your use against the temperature. The overnight charge sized to
+  the next day uses it too. For those goals it takes the place of the cold-weather raise, so the cold is not counted twice.
 - **Efficiency by power level** (Insights): each battery's one-way efficiency while charging and while discharging, in
   power bands (below 1 kW, 1-2, 2-3, above 3 kW), from the energy in or out against the change in its charge level over
   the last 30 days, with the round trip for each pair. Optionally a shared discharge leans towards the battery that is

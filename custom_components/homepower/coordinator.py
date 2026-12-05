@@ -231,6 +231,15 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.manager.set_live(self.settings.ecoflow_live)
         self._apply_bad_data()
 
+    def _usage_wh(self, start: datetime, hours: float) -> float | None:
+        """The usual use over the hours from `start` (what a goal following usual use charges for); with Settings > load
+        follows the temperature (#288), moved by how much colder or warmer tomorrow is forecast than the recent days."""
+        base = self.profile.expected_wh(start, hours)
+        if not self.settings.temp_load:
+            return base
+        from .core.weather import temp_adjusted
+        return temp_adjusted(base, (self.weather or {}).get("day_delta_wh"), hours)
+
     def _apply_bad_data(self) -> None:
         """The periods marked as bad data (Settings > Bad data, #285), matched to the batteries by name or id, for the figures
         that leave them out: round-trip efficiency, measured capacity and the daily losses."""
@@ -501,7 +510,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             # with a day plan the house's own use is in the plan, so only the level the user set is kept back from paid export
             export_keep_pct=(0 if not self.settings.engine.export_discharge else int(self.settings.export_keep_pct or 0) if self.day_plan
                              else self._export_keep_pct(rates, now)), grid_event=event,
-            overrides=self._active_overrides(now), grid_w=grid, condition_ok=self._condition_ok, usage_wh=self.profile.expected_wh,
+            overrides=self._active_overrides(now), grid_w=grid, condition_ok=self._condition_ok, usage_wh=self._usage_wh,
             backup_active=self.backup_active, away=self.away, load_blocks=self._load_blocks(), reserve_floor_pct=max(self._forecast_floor(now), self._frost_floor(now)),
             grid_fresh=self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S,
             rates=rates, forecast_kwh=self._goal_forecast(now), forecast_by_day=self._forecast_by_day(now), sunsets=self._sunsets(now), cheap_now=self._is_cheap(rates, now, self._price_now(rates, now)),

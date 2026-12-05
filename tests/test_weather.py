@@ -100,14 +100,15 @@ def test_extra_use_only_when_tomorrow_is_colder_than_lately_and_the_boost_is_cap
 
 
 # ------------------------------------------------------------------ the goal target
-def _run(goal, extra_wh, note="-2 C forecast vs about 8 C lately"):
+def _run(goal, extra_wh, note="-2 C forecast vs about 8 C lately", **kw):
     from hp.core.engine import DevIn, Settings, World, compute
     from hp.core.models import Actual, Capabilities, DeviceConfig, Mode
     from hp.core.rates import RateTable
     cfg = DeviceConfig("a", "a", "x", Capabilities(10000, 3000, 3000, 10), extra={"control_enabled": True})
     rates = RateTable([], 0.30, 0.07, time(0), time(5))
     w = World(now=datetime(2026, 11, 11, 0, 30, tzinfo=UTC), devices=[DevIn(cfg, Actual(online=True, soc=50, power_w=0, mode=Mode.AUTO))],
-              settings=Settings(import_limit_w=None), goals=[goal], rates=rates, cold_extra_wh=extra_wh, cold_note=note)
+              settings=Settings(import_limit_w=None, **kw), goals=[goal], rates=rates, cold_extra_wh=extra_wh, cold_note=note,
+              usage_wh=lambda t, h: 3000.0)
     return compute(w)
 
 
@@ -116,6 +117,14 @@ def test_a_cold_day_raises_a_fixed_goal_target_and_says_why():
     assert r.wants["a"].target_soc == 90 and any("raised to 90%" in n and "-2 C" in n for n in r.notes)
     assert _run(Goal("g", frozenset(), 70, time(7)), 0).wants["a"].target_soc == 70
     assert _run(Goal("g", frozenset(), 70, time(7)), 9000).wants["a"].target_soc == 95        # at most 25 points
+
+
+def test_a_usual_use_that_follows_the_temperature_is_not_raised_again():
+    """#288: an auto target's use already moved for the cold, so the raise is not added on top; a fixed goal still gets it."""
+    auto = Goal("g", frozenset(), 100, time(7), auto_target=True)
+    assert any("for the cold" in n for n in _run(auto, 2000).notes)
+    assert not any("for the cold" in n for n in _run(auto, 2000, temp_load=True).notes)
+    assert _run(Goal("g", frozenset(), 70, time(7)), 2000, temp_load=True).wants["a"].target_soc == 90
 
 
 def test_an_auto_target_is_never_pushed_above_the_target_the_user_set():
@@ -129,7 +138,7 @@ from test_coordinator_logic import bare  # noqa: E402  (also puts a stand-in for
 
 def _weather_coord(**settings):
     c = bare()
-    base = dict(weather_boost=True, weather_entity="", temp_sensor_entity="", forecast_temp_entity="", weather_online=False)
+    base = dict(weather_boost=True, weather_entity="", temp_sensor_entity="", forecast_temp_entity="", weather_online=False, temp_load=False)
     c.settings = types.SimpleNamespace(**{**base, **settings})
     c.temp_log, c.cold_model, c.weather = TempLog(), ColdModel(), {}
     c.usage = types.SimpleNamespace(days={})
@@ -186,6 +195,11 @@ def test_the_status_says_what_is_missing():
         c2, _ = _weather_coord(weather_boost=False, weather_entity="weather.home")
         await c2._refresh_weather()
         assert c2.weather["status"] == "off"
+        # the usual use following the temperature (#288) reads tomorrow's temperature even with the raise off
+        c3, _ = _weather_coord(weather_boost=False, temp_load=True, weather_entity="weather.home")
+        c3.hass.services.async_call = svc
+        await c3._refresh_weather()
+        assert c3.weather["tomorrow_c"] == -3.0 and c3.weather["day_delta_wh"] is None
     asyncio.run(go())
 
 
@@ -208,3 +222,13 @@ def test_parsers_survive_junk_replies():
         assert parse_open_meteo(junk, d) is None
     for junk in (None, 0, "x", {}, True, 3.5):
         assert pick_tomorrow(junk, d, None) is None
+
+
+def test_day_delta_and_temp_adjusted():
+    """The usual use follows tomorrow's temperature, either way (#288)."""
+    from core.weather import day_delta_wh, temp_adjusted
+    assert day_delta_wh(None, 5, 10) is None and day_delta_wh(500, None, 10) is None and day_delta_wh(500, 5, float("nan")) is None
+    assert day_delta_wh(500, 5, 10) == 1500          # 13 degree-days against 10: 3 more
+    assert day_delta_wh(500, 15, 10) == -3500        # 3 against 10: 7 fewer
+    assert temp_adjusted(None, 100, 12) is None and temp_adjusted(8000, None, 12) == 8000
+    assert temp_adjusted(8000, 2400, 12) == 9200 and temp_adjusted(8000, -48000, 12) == 4000
