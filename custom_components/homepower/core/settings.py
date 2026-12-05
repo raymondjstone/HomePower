@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "appliance_extras": False, "appliance_energy_entities": "", "update_button": False, "update_betas": False, "update_check_min": 15,
     "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
     "bad_data": "", "spread_charge": False, "power_eff_report": False, "power_eff_first": False, "temp_load": False,
-    "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False,
+    "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False, "warranty": "",
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
@@ -45,7 +45,7 @@ STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_impo
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
             "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
-            "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority")
+            "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty")
 
 
 class SettingsError(ValueError):
@@ -149,6 +149,12 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 if k == "divert_entity" and out[k] and out[k].split(".", 1)[0] not in ("switch", "input_boolean"):
                     # switched on and off: a scene or a button cannot be switched off, so the load would never stop
                     raise SettingsError("the load for spare solar must be a switch (switch.* or input_boolean.*)")
+                if k == "warranty":
+                    from .warranty import parse as parse_warranty
+                    try:
+                        parse_warranty(out[k])
+                    except ValueError as err:
+                        raise SettingsError(str(err)) from err
                 if k == "bad_data":
                     from .baddata import parse as parse_bad
                     try:
@@ -361,6 +367,7 @@ class AppSettings:
     pushover_device: str = ""
     pushover_sound: str = ""
     pushover_priority: int = 0        # -1 quiet, 0 normal, 1 high (a "resolved" message is always quiet)
+    warranty: list[Any] = field(default_factory=list)   # each battery's warranty terms (core/warranty.Terms, #291)
     plan_calendar: bool = False       # a calendar entity with the plan (#290)
     phone_actions: bool = False       # more buttons on phone alerts: snooze, backup now, hold 2 h (#289)
     temp_load: bool = False           # the usual use goals charge for follows tomorrow's temperature (#288)
@@ -407,7 +414,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         pushover_user=str(c["pushover_user"] or ""), pushover_token=str(c["pushover_token"] or ""),
         pushover_device=str(c["pushover_device"] or ""), pushover_sound=str(c["pushover_sound"] or ""),
         pushover_priority=_int_or(c["pushover_priority"], 0) if str(c["pushover_priority"] or "0") in ("-1", "0", "1") else 0,
-        phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]),
+        phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]), warranty=_warranty(c["warranty"]),
         temp_load=bool(c["temp_load"]), power_eff_report=bool(c["power_eff_report"]), power_eff_first=bool(c["power_eff_first"]),
     )
 
@@ -415,6 +422,15 @@ def build(cfg: dict[str, Any]) -> AppSettings:
 def _bad_periods(text: Any) -> list[Any]:
     """The bad-data periods (#285); a stored text that no longer reads (edited by hand) is none rather than a failed start."""
     from .baddata import parse
+    try:
+        return list(parse(str(text or "")))
+    except ValueError:
+        return []
+
+
+def _warranty(text: Any) -> list[Any]:
+    """The warranty terms (#291); a stored text that no longer reads is none rather than a failed start."""
+    from .warranty import parse
     try:
         return list(parse(str(text or "")))
     except ValueError:

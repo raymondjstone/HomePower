@@ -291,6 +291,23 @@ async def main():
     save(plan_calendar=False, price_peak=None, price_offpeak=None, offpeak_start="", offpeak_end="")
     print("calendar : ok")
 
+    # ---- warranty (#291): off, nothing shown; a line by name, then the battery's own counter and HomePower's
+    assert "warranty" not in coord.advice_view(now, None)
+    r = await call("homepower/settings/save", settings={"warranty": "nonsense"})
+    assert r[0] == "err" and "line 1" in r[2], r
+    save(warranty="renamed: from 2026-01-01, 10 years, 6000 cycles" + chr(10) + "nobody: 5 MWh")
+    coord.out_log.days = {"2026-11-01": {"b1": 100.0}}
+    await coord.async_refresh()
+    w = coord.advice_view(now, None)["warranty"]
+    assert w["unmatched"] == ["nobody"] and [l["kind"] for l in w["batteries"]["b1"]["limits"]] == ["years", "cycles"], w
+    assert w["batteries"]["b1"]["own_counter"] in (True, False) and coord.out_log.days[now.strftime("%Y-%m-%d")]["b1"] >= 0
+    act = coord.shown_actuals()["b1"]
+    from dataclasses import replace as dc_replace
+    assert coord._lifetime_out("b1", dc_replace(act, own_kwh=(10.0, 7.5))) == (7.5, True)
+    assert coord._lifetime_out("b1", None)[1] is False
+    save(warranty="")
+    print("warranty : ok")
+
     srv.close()
     print("E2E more ideas OK")
 

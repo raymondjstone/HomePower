@@ -73,6 +73,14 @@ export default (U) => {
     const card = (icon, title, body, foot) => `<div class="card" style="margin-top:16px"><h2><ha-icon icon="${icon}"></ha-icon>${title}</h2>${body}${foot ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${foot}</p>` : ""}</div>`;
     const name = (did) => esc((this.data.devices.find((d) => d.device_id === did) || {}).name || did);
     let out = "";
+    if (A.warranty) {     // the warranty tracker (#291)
+      const W = A.warranty, kind = (l) => (l.kind === "years" ? _t("insights.years", { limit: l.limit }) : l.kind === "cycles" ? _t("insights.cycles_2", { limit: l.limit }) : _t("insights.mwh", { limit: l.limit }));
+      const day = (d) => (d ? esc(new Date(d + "T12:00").toLocaleDateString([], { year: "numeric", month: "short", day: "numeric" })) : "–");
+      const rows = Object.entries(W.batteries || {}).flatMap(([did, x]) => x.limits.map((l) => `<tr><td>${name(did)}</td><td>${kind(l)}</td><td>${l.used_pct == null ? "–" : `${l.used_pct}%`}</td><td>${l.kind === "years" || l.reached ? day(l.reached) : x.rate_kwh_day == null ? _t("insights.not_known_yet") : _t("insights.not_at_this_rate")}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${l.kind === "years" ? "" : x.own_counter ? _t("insights.its_own_counter") : _t("insights.homepower_s_count_since_it_first")}</td></tr>`)).join("");
+      const miss = (W.unmatched || []).map(esc).join(", ");
+      out += card("mdi:shield-check-outline", _t("insights.warranty"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.limit")}</th><th>${_t("insights.used")}</th><th>${_t("insights.reached")}</th><th>${_t("insights.from")}</th></tr>${rows}</table></div>` : "",
+        `${_t("insights.energy_limits_are_projected_at_the", { p0: miss ? ` ${_t("insights.no_battery_is_called", { miss })}` : "" })}`);
+    }
     if (A.power_eff) {     // efficiency at each power level (#287)
       const pc = (v) => (v == null ? "–" : `${v}%`), any = Object.values(A.power_eff)[0];
       const rows = Object.entries(A.power_eff).map(([did, x]) => `<tr><td>${name(did)}</td>${x.bands.map((_b, i) => `<td>${pc(x.charge[i])} / ${pc(x.discharge[i])}${x.charge[i] != null && x.discharge[i] != null ? ` <span class="sub">(${Math.round(x.charge[i] * x.discharge[i] / 100)}%)</span>` : ""}</td>`).join("")}</tr>`).join("");

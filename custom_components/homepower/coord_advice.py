@@ -78,6 +78,8 @@ class AdviceMixin:
         self.frost = FrostLog(d.get("frost"))
         self.appliance_runs = RunLog(d.get("runs"))
         self.power_eff = PowerEff(d.get("power_eff"))       # efficiency at each power level (#287)
+        from .core.warranty import OutLog
+        self.out_log = OutLog(d.get("out_log"))             # each battery's lifetime energy out by day, for the warranty (#291)
         self._advice_last: dict[str, float] = {}          # meter totals at the last cycle (each step's energy is the difference)
         self._advice_wall: float | None = None
         self._storm_until = -1e18
@@ -89,12 +91,14 @@ class AdviceMixin:
 
     def advice_dump(self) -> dict[str, Any]:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
-                "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump()}
+                "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump(),
+                "out_log": self.out_log.dump()}
 
     def _forget_advice(self, did: str) -> None:
         self.losses.forget(did)
         self.peak_import.forget(did)
         self.power_eff.forget(did)
+        self.out_log.forget(did)
         for k in (f"bat:{did}_in", f"bat:{did}_out"):
             self._advice_last.pop(k, None)
 
@@ -123,6 +127,7 @@ class AdviceMixin:
             stored = act.soc / 100 * c.capacity_wh / 1000 if act.soc is not None and c.capacity_wh > 0 else None
             self.losses.add(day, did, wall, d_in, d_out, stored, act.power_w, self.ledger.stored_cost(did) if d_in > 0 else None)
             self.power_eff.add(day, did, wall, stored, act.power_w, d_in, d_out)
+            self.out_log.add(day, did, self._lifetime_out(did, act)[0])
             if act.soc is not None:
                 usable += max(0.0, act.soc - c.min_soc) / 100 * c.capacity_wh / 1000
                 causes[did] = import_cause(act.soc, c.min_soc, act.power_w, c.max_discharge_w)
@@ -414,6 +419,31 @@ class AdviceMixin:
         b = self.nights.base_load(now.strftime("%Y-%m-%d"), now.hour, names)
         return None if b is None else int(b["unmetered_w"])
 
+    def _lifetime_out(self, did: str, act: Actual | None) -> tuple[float | None, bool]:
+        """The battery's lifetime energy out (kWh) and whether it is its own counter (else HomePower's count)."""
+        if act is not None and act.own_kwh:
+            return float(act.own_kwh[1]), True
+        return self.meter.get(f"bat:{did}_out"), False
+
+    def _warranty_view(self, now: datetime) -> dict[str, Any]:
+        """Each battery with warranty terms (#291): its limits, how much is used and when each would be reached."""
+        from .core.warranty import status
+
+        names = {a.config.device_id: a.config.name for a in self.adapters}
+        lookup = {k.lower(): k for k in names} | {v.lower(): k for k, v in names.items()}
+        today, out, unmatched = now.date(), {}, []
+        for t in self.settings.warranty:
+            did = lookup.get(t.who.lower())
+            if did is None:
+                unmatched.append(t.who)
+                continue
+            a = next(x for x in self.adapters if x.config.device_id == did)
+            kwh, own = self._lifetime_out(did, self.shown_actuals().get(did))
+            rate = self.out_log.rate(did, today.isoformat())
+            out[did] = {"limits": status(t, today, kwh, a.config.caps.capacity_wh, rate), "own_counter": own,
+                        "out_kwh": None if kwh is None else round(kwh, 1), "rate_kwh_day": None if rate is None else round(rate, 2)}
+        return {"batteries": out, "unmatched": unmatched}
+
     def advice_view(self, now: datetime, rates: RateTable | None) -> dict[str, Any]:
         """What the Insights tab shows of the advice: only the parts switched on."""
         s, out = self.settings, cast("dict[str, Any]", {})
@@ -422,6 +452,8 @@ class AdviceMixin:
             if s.losses_report:
                 out["losses"] = {a.config.device_id: v for a in self.adapters if (v := self.losses.view(a.config.device_id, today))}
                 out["efficient_first"] = s.efficient_first
+            if s.warranty:
+                out["warranty"] = self._warranty_view(now)
             if s.power_eff_report:
                 out["power_eff"] = {a.config.device_id: v for a in self.adapters if (v := self.power_eff.view(a.config.device_id))}
                 out["power_eff_first"] = s.power_eff_first
