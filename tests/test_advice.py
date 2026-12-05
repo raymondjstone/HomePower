@@ -40,6 +40,9 @@ def test_losses_day_and_view():
     gap.add("2026-12-01", "a", 3600.0, 0.0, 0.0, 6.0, 0, None)            # it fell 2 kWh unseen: not a loss
     gap.add("2026-12-01", "a", 3660.0, 0.0, 0.5, 5.4, -500, None)        # 0.5 out, 0.6 less held: 0.1 lost
     assert gap.view("a", "2026-12-02")["days"][0]["loss_kwh"] == pytest.approx(0.1) and gap.view("a", "2026-12-02")["days"][0]["idle_kwh"] == 0
+    restarted = LossLog(gap.dump())                                       # Home Assistant restarted meanwhile (#273)
+    restarted.add("2026-12-01", "a", 99999.0, 0.0, 0.0, 4.0, 0, None)    # 1.4 kWh lower, unseen: not a loss
+    assert restarted.view("a", "2026-12-02")["days"][0]["loss_kwh"] == pytest.approx(0.1)
     again = LossLog(log.dump())
     assert again.view("a", "2026-12-02") == v
     log.forget("a")
@@ -217,6 +220,7 @@ def test_runs_energy():
     e(240, 0.9)
     e(250, 0.0)                                 # and the one after starts: the last is closed at once
     v = log.view("sensor.w")
+    assert v["runs"][0]["end"] == "2026-12-01T14:00+00:00"           # when it last rose, not when the next began (#275)
     assert len(v["runs"]) == 2 and v["runs"][0]["kwh"] == pytest.approx(0.9) and v["runs"][0]["cost"] == pytest.approx(0.18)
     assert v["runs"][1]["end"] == "2026-12-01T11:00+00:00"           # when it last rose
     e(260, 0.001)                               # a tiny run is not kept
@@ -249,11 +253,11 @@ def test_runs_power_and_keep():
 
 def test_delay_value():
     now = at(1, 20)
-    assert delay_value(now + timedelta(hours=3, minutes=40), now, "h", 0, 24, 1) == (3, False)
-    assert delay_value(now + timedelta(hours=3, minutes=40), now, "min", 0, 1440, 30) == (210, False)
-    assert delay_value(now + timedelta(hours=30), now, "hours", 0, 24, 0.5) == (24, True)          # cut to its longest (#266)
-    assert delay_value(now - timedelta(hours=1), now, None, 1, 24, 0) == (1, False)
-    assert delay_value(now + timedelta(minutes=5), now, "s", 0, 86400, 1) == (300, False)          # in seconds, not minutes (#266)
+    assert delay_value(now + timedelta(hours=3, minutes=40), now, "h", 0, 24, 1) == (3, "")
+    assert delay_value(now + timedelta(hours=3, minutes=40), now, "min", 0, 1440, 30) == (210, "")
+    assert delay_value(now + timedelta(hours=30), now, "hours", 0, 24, 0.5) == (24, "long")        # cut to its longest (#266)
+    assert delay_value(now - timedelta(hours=1), now, None, 1, 24, 0) == (1, "short")             # raised to its shortest (#274)
+    assert delay_value(now + timedelta(minutes=5), now, "s", 0, 86400, 1) == (300, "")            # in seconds, not minutes (#266)
 
 
 # ---------------------------------------------------------------- the settings behind them

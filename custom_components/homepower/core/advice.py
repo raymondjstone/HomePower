@@ -84,10 +84,10 @@ class LossLog:
             seen = self._seen.get(did)
             if r["s0"] is None:
                 r["s0"] = stored_kwh
-            elif seen is not None and wall - seen[1] > MAX_STEP_S and r["s0"] is not None:
-                # not read for a while (a restart, offline): what its level did meanwhile was not counted in or out, so it is
-                # neither a loss nor a gain: the day's start moves by it
-                r["s0"] += stored_kwh - seen[0]
+            elif r["s1"] is not None and (seen is None or wall - seen[1] > MAX_STEP_S):
+                # not read for a while (offline, or Home Assistant restarted: nothing seen yet since): what its level did
+                # meanwhile was not counted in or out, so it is neither a loss nor a gain: the day's start moves by it
+                r["s0"] += stored_kwh - r["s1"]
             r["s1"] = stored_kwh
             self._seen[did] = (stored_kwh, wall)
         last = self._idle.pop(did, None)
@@ -472,8 +472,8 @@ class RunLog:
             return
         last = live.last_v if live.last_v is not None else kwh
         if kwh < last - 0.005:          # the counter started again: a new programme (the last one is over)
-            if live.kwh > 0:
-                self._close(ent, live, now.isoformat(timespec="minutes"))
+            if live.kwh > 0:            # (it ended when it last used energy, not when the next one began)
+                self._close(ent, live, (now - timedelta(seconds=wall - live.last_t)).isoformat(timespec="minutes"))
             self._live[ent] = live = _Live(start="", last_t=wall, last_v=0.0)
             last = 0.0
         rise = kwh - last
@@ -509,13 +509,13 @@ class RunLog:
                 if live is not None and live.kwh > 0 else None}
 
 
-def delay_value(start: datetime, now: datetime, unit: str | None, lo: float, hi: float, step: float) -> tuple[float, bool]:
-    """What to set an appliance's own delay-start number to so that it starts at `start` (its unit: h, min or s), and whether
-    that is cut to the longest delay it allows (it then starts earlier than planned). Rounded down to its step, so it never
-    starts later than planned, and kept within its range."""
+def delay_value(start: datetime, now: datetime, unit: str | None, lo: float, hi: float, step: float) -> tuple[float, str]:
+    """What to set an appliance's own delay-start number to so that it starts at `start` (its unit: h, min or s), and "long"
+    when that is cut to the longest delay it allows (it starts earlier than planned) or "short" when it is raised to its
+    shortest (later than planned). Rounded down to its step, so otherwise it never starts later than planned."""
     secs = max(0.0, (start - now).total_seconds())
     u = str(unit or "h").strip().lower()
     v = secs / 3600 if u in ("h", "hr", "hrs", "hour", "hours") else secs if u in ("s", "sec", "secs", "second", "seconds") else secs / 60
     st = step if step > 0 else 1.0
     v = round(int(v / st + 1e-9) * st, 6)
-    return max(lo, min(hi, v)), v > hi
+    return max(lo, min(hi, v)), "long" if v > hi else "short" if v < lo else ""

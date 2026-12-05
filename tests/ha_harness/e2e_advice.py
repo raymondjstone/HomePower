@@ -158,6 +158,9 @@ async def main():
     coord.frost.nights["2000-01-01"] = {"kwh": 3.0, "low": -5.0}
     pct2 = coord._frost_floor(night)
     assert not coord.frost_view["guess"] and coord.frost_view["reserve_kwh"] == 3.0 and pct2 < pct
+    a.config.extra["control_enabled"] = False             # monitor-only: the level is worked out over all of them, for show
+    assert coord._frost_floor(night) == pct2
+    a.config.extra["control_enabled"] = True
     early = datetime.combine(now.date() + timedelta(days=1), time(3, 0), now.tzinfo)
     assert coord._frost_floor(early) == pct2                                    # 03:00: still that night
     assert coord._frost_floor(datetime.combine(now.date(), time(10, 0), now.tzinfo)) == 0 and coord.frost_view["night"] is None
@@ -354,6 +357,9 @@ async def main():
     run2 = (await call("homepower/appliance/plan", entity_id="number.short_delay", minutes=120, by=f"{cheap_at + timedelta(hours=3):%H:%M}", switch_off=True))[1]
     assert "its longest" in run2["note"] and set_calls[-1]["value"] == 1, (run2, set_calls)
     save(price_peak=None, price_offpeak=None, offpeak_start="", offpeak_end="")
+    hass.states.async_set("number.long_min", "0", {"unit_of_measurement": "h", "min": 2, "max": 24, "step": 1})
+    run3 = (await call("homepower/appliance/plan", entity_id="number.long_min", minutes=120, by="07:00", switch_off=True))[1]
+    assert "its shortest" in run3["note"], run3                         # starts later than planned: said (#274)
     r = await call("homepower/appliance/plan", entity_id="number.broken", minutes=120, by="07:00", switch_off=True)
     assert r[0] == "err" and "could not set" in r[2], r
     print("delay    :", run["note"])

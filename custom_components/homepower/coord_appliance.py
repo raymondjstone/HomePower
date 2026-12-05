@@ -101,7 +101,9 @@ class ApplianceMixin:
         except Exception as err:  # noqa: BLE001 - said in the panel: nothing is kept
             raise ValueError(f"could not set {run.entity_id}: {str(err) or 'no answer'}") from err
         run.state, run.switch_off = "done", False
-        run.note = (f"delay start set to {value:g} {unit}" + (" (its longest: it starts earlier than the cheapest time)" if cut else "")
+        run.note = (f"delay start set to {value:g} {unit}" + {"long": " (its longest: it starts earlier than the cheapest time)",
+                                                               "short": " (its shortest: it starts later than planned, and may not "
+                                                                        "finish in time)"}.get(cut, "")
                     + ": start the programme on the appliance")
 
     async def cancel_appliance(self, run_id: str) -> None:

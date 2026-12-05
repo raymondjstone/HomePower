@@ -299,8 +299,10 @@ class AdviceMixin:
         guess = kwh is None and s.frost_load_w > 0
         if kwh is None and guess:
             kwh = round(s.frost_load_w * FROST_GUESS_H / 1000, 2)
-        cap = sum(a.config.caps.capacity_wh for a in self.adapters) / 1000
-        base = max((a.config.caps.min_soc for a in self.adapters), default=0)
+        # the level holds only the batteries HomePower controls, so the energy is kept in theirs (with none, shown as for all)
+        ctl = [a for a in self.adapters if a.config.extra.get("control_enabled", True) and len(a.config.caps.supported_modes) > 1]
+        cap = sum(a.config.caps.capacity_wh for a in ctl or self.adapters) / 1000
+        base = max((a.config.caps.min_soc for a in ctl or self.adapters), default=0)
         cold = night is not None and low is not None and low <= s.frost_below_c
         pct = frost_floor_pct(kwh or 0.0, cap, base) if cold else 0
         self.frost_view = {"night": night, "low_c": low, "below_c": s.frost_below_c, "reserve_kwh": kwh, "nights": n,
