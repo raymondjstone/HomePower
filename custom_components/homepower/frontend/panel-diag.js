@@ -79,7 +79,7 @@ export default (U) => {
   _gridCompareCard() {
     const g = this.live.grid_compare || {};
     if (!(g.sources || []).length) return "";
-    const rows = g.sources.map((x) => `<tr><td>${esc(x.name)}${x.key === g.reference ? ' <span class="chip">reference</span>' : ""}</td><td>${fmtW(x.now_w)}</td><td>${fmtW(x.avg_w)}</td><td class="${x.key === g.reference ? "" : x.ok ? "ok" : x.agree_pct == null ? "" : "bad"}">${x.key === g.reference ? "–" : x.agree_pct == null ? "–" : x.agree_pct + "%"}</td><td>${esc(x.verdict)}</td></tr>`).join("");
+    const rows = g.sources.map((x) => `<tr><td>${esc(x.name)}${x.key === g.reference ? ` <span class="chip">${_t("diag.reference")}</span>` : ""}</td><td>${fmtW(x.now_w)}</td><td>${fmtW(x.avg_w)}</td><td class="${x.key === g.reference ? "" : x.ok ? "ok" : x.agree_pct == null ? "" : "bad"}">${x.key === g.reference ? "–" : x.agree_pct == null ? "–" : x.agree_pct + "%"}</td><td>${esc(x.verdict)}</td></tr>`).join("");
     return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:transmission-tower"></ha-icon>${_t("diag.which_grid_reading_is_right")}</h2>
       <div class="tblw"><table class="tbl"><tr><th>${_t("diag.reading")}</th><th>${_t("diag.now")}</th><th>${_t("diag.average_last_hour")}</th><th>${_t("diag.agrees_with_the_reference")}</th><th>${_t("diag.what_it_means")}</th></tr>${rows}</table></div>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("diag.every_reading_that_should_be_your", { p0: g.reference === "glow" ? _t("diag.your_glow_display_the_supplier_s") : _t("diag.the_reading_that_agrees_with_the") })}</p></div>`;

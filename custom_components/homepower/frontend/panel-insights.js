@@ -164,7 +164,7 @@ export default (U) => {
     const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (k.startsWith("stat_") && typeof v === "string") used.add(v); else walk(v); } };
     if (prefs) walk(prefs.energy_sources || []);
     const nm = (id) => (((this._hass.states || {})[id] || {}).attributes || {}).friendly_name || id;
-    const has = (id) => !prefs ? "" : used.has(id) ? '<span class="chip ok">in it</span>' : `<span class="chip">${_t("insights.not_in_it")}</span>`;
+    const has = (id) => !prefs ? "" : used.has(id) ? `<span class="chip ok">${_t("insights.in_it")}</span>` : `<span class="chip">${_t("insights.not_in_it")}</span>`;
     const row = (slot, id, note, chip) => id ? `<tr><td>${slot}</td><td>${esc(nm(id))}<div class="sub" style="font-size:11px;color:var(--secondary-text-color)">${esc(id)}</div></td><td>${chip != null ? chip : has(id)}</td><td class="sub" style="font-size:12px">${note || ""}</td></tr>` : "";
     // the two solar figures are either/or: with one in it, the other is not something missing
     const solarChip = (id, other) => prefs && other && used.has(other) && !used.has(id) ? `<span class="chip">${_t("insights.using_the_other")}</span>` : null;
@@ -379,7 +379,7 @@ export default (U) => {
     if (t.error) return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.tariff_comparison")}</h2><div class="err">${esc(t.error)}</div></div>`;
     if (!t.tariffs.length) return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.tariff_comparison")}</h2><p class="sub" style="color:var(--secondary-text-color)">${_t("insights.list_other_tariffs_in_settings_compare")}</p></div>`;
     const best = t.tariffs[0].total;
-    const rows = t.tariffs.map((x, i) => `<tr><td>${esc(x.name)}${i === 0 ? ' <span class="chip">cheapest</span>' : ""}</td><td>${cur}${x.import_cost.toFixed(2)}</td><td>${x.export_earned ? "-" + cur + x.export_earned.toFixed(2) : "–"}</td><td>${x.standing ? cur + x.standing.toFixed(2) : "–"}</td><td><b>${cur}${x.total.toFixed(2)}</b></td><td>${i === 0 ? "" : "+" + cur + (x.total - best).toFixed(2)}</td></tr>`).join("");
+    const rows = t.tariffs.map((x, i) => `<tr><td>${esc(x.name)}${i === 0 ? ` <span class="chip">${_t("insights.cheapest")}</span>` : ""}</td><td>${cur}${x.import_cost.toFixed(2)}</td><td>${x.export_earned ? "-" + cur + x.export_earned.toFixed(2) : "–"}</td><td>${x.standing ? cur + x.standing.toFixed(2) : "–"}</td><td><b>${cur}${x.total.toFixed(2)}</b></td><td>${i === 0 ? "" : "+" + cur + (x.total - best).toFixed(2)}</td></tr>`).join("");
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.tariff_comparison_last_day", { days: t.days, p0: t.days === 1 ? "" : "s" })}</h2>
       <div class="tblw"><table class="tbl"><tr><th>${_t("insights.tariff")}</th><th>${_t("insights.import")}</th><th>${_t("insights.export")}</th><th>${_t("insights.standing")}</th><th>${_t("insights.total")}</th><th>${_t("insights.vs_cheapest")}</th></tr>${rows}</table></div>
       ${this._monthChart(t.monthly, cur)}${this._tariffCsv(t)}

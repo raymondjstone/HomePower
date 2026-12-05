@@ -57,7 +57,7 @@ export default (U) => {
       const k = esc(x.key), msg = flash[x.key] ? `<div class="${flash[x.key].err ? "err" : "sub"}" style="font-size:12px">${esc(flash[x.key].text)}</div>` : "";
       let ctl;
       if (x.kind === "info") ctl = esc(String(x.value));
-      else if (x.locked) ctl = `${esc(shown(x))} <span class="chip warn">locked</span><div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${esc(x.locked)}</div>`;
+      else if (x.locked) ctl = `${esc(shown(x))} <span class="chip warn">${_t("details.locked")}</span><div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${esc(x.locked)}</div>`;
       else if (x.kind === "number") ctl = `<input type="number" id="bs-${k}" value="${esc(x.value)}" min="${x.min}" max="${x.max}" step="${x.step || 1}" style="width:96px"> ${esc(x.unit)} <button class="btn sm pri" data-act="setting-set" data-id="${id}" data-key="${k}">${_t("details.set")}</button> <span class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("details.to", { min: x.min, max: x.max })}</span>`;
       else if (x.kind === "select") ctl = `<select id="bs-${k}">${x.options.map((o) => `<option value="${esc(o.value)}" ${o.value === x.value ? "selected" : ""}>${esc(o.label)}</option>`).join("")}</select> <button class="btn sm pri" data-act="setting-set" data-id="${id}" data-key="${k}">${_t("details.set")}</button>`;
       else ctl = `${x.value ? _t("details.on") : _t("details.off")} <button class="btn sm" data-act="setting-set" data-id="${id}" data-key="${k}" data-value="${x.value ? 0 : 1}">${_t("details.turn", { p0: x.value ? _t("details.off_2") : _t("details.on_2") })}</button>`;
