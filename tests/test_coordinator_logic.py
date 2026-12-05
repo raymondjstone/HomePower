@@ -315,6 +315,14 @@ def test_a_device_reading_with_nan_is_cleaned_before_the_engine_sees_it():
     assert a.soc == 50.0 and a.power_w is None and a.grid_w is None and a.pv_w == 100.0
 
 
+def test_a_charge_level_outside_0_to_100_is_no_reading():
+    # an Anker register's 65535 or a wrong scale on a generic map: read as full, it would let a discharge pass the floor
+    for bad in (65535.0, 100.5, -1.0, 650.0):
+        assert coordinator.HomePowerCoordinator._finite(Actual(online=True, soc=bad, power_w=10.0)).soc is None
+    for ok in (0.0, 100.0, 37.5):
+        assert coordinator.HomePowerCoordinator._finite(Actual(online=True, soc=ok)).soc == ok
+
+
 def test_export_price_comes_from_the_export_sensor_then_the_fixed_price_and_counts_in_the_unit():
     from datetime import datetime, timedelta, timezone
     from hp.core.rates import RateTable, Slot
