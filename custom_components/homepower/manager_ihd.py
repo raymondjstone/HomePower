@@ -34,6 +34,7 @@ TIBBER_UID = "tibber_"        # a Tibber Pulse's sensors: "tibber_<bridge>_<what
 GEO_UID = "geo_"              # a geo display's sensors: "geo_<supply>_<what>"
 PAIR_WAIT_S = 60              # how long the panel waits for the P1 meter's button to be pressed
 PAIR_EVERY_S = 2.0
+READERS = ("geo", "tibber", "n3rgy", "octopus", "homewizard", "glow")     # the IHD tab's readers (manager attributes)
 
 
 class IhdMixin:
@@ -51,83 +52,55 @@ class IhdMixin:
 
         async def _save(self) -> None: ...
 
-    def start_ihd(self) -> None:
-        """Start the Glow account, if a login is kept, and read the HomeWizard P1 meters, if any were added."""
+    def start_ihd(self, only: str | None = None) -> None:
+        """Start the readers set up on the IHD tab (the Glow account, the HomeWizard P1 meters, a Tibber Pulse, geo, an
+        Octopus account, n3rgy). only: (re)start just that one (one of READERS), the others left running (#242)."""
+        for name in READERS if only is None else (only,):
+            self._stop_reader(name)
+            self._start_reader(name)
+
+    def stop_ihd(self, only: str | None = None) -> None:
+        for name in READERS if only is None else (only,):
+            self._stop_reader(name)
+
+    def _start_reader(self, name: str) -> None:
+        from .ihd_geo import GeoAccount
         from .ihd_glow import GlowAccount
         from .ihd_homewizard import HomeWizardMeters
         from .ihd_n3rgy import N3rgyAccount
         from .ihd_octopus import OctopusAccount
-        from .ihd_geo import GeoAccount
         from .ihd_tibber import TibberPulse
 
-        self.stop_ihd()
-        gc = self._geo_conf()
-        if gc is not None:
-            self.geo = GeoAccount(self.hass, gc)
-            if self.coordinator is not None:
-                self.geo.changed = self.coordinator.async_update_listeners
-            self.geo.start()
-        tc = self._tibber_conf()
-        if tc is not None:
-            self.tibber = TibberPulse(self.hass, tc)
-            if self.coordinator is not None:
-                self.tibber.changed = self.coordinator.async_update_listeners
-            self.tibber.start()
-        nc = self._n3_conf()
-        if nc is not None:
-            self.n3rgy = N3rgyAccount(self.hass, nc)
-            if self.coordinator is not None:
-                self.n3rgy.changed = self.coordinator.async_update_listeners
-            self.n3rgy.start()
-        oc = self._octo_conf()
-        if oc is not None:
-            self.octopus = OctopusAccount(self.hass, oc)
-            if self.coordinator is not None:
-                self.octopus.changed = self.coordinator.async_update_listeners
-            self.octopus.start()
-        hws = self._hw_confs()
-        if hws:
-            self.homewizard = HomeWizardMeters(self.hass, hws)
-            if self.coordinator is not None:
-                self.homewizard.changed = self.coordinator.async_update_listeners
-            self.homewizard.start()
-        conf = self.ihd_conf.get("glow")
-        if not isinstance(conf, dict) or not conf.get("username") or not conf.get("password"):
-            return
-        self.glow = GlowAccount(self.hass, conf)
         coord = self.coordinator
-        if coord is not None:
-            self.glow.changed = coord.async_update_listeners
-            coord.glow_local.listener = self.glow.on_mqtt       # the display's MQTT feed (gas too) comes through glow_local
-        self.glow.start()
+        reader: Any = None
+        if name == "glow":
+            conf = self.ihd_conf.get("glow")
+            if isinstance(conf, dict) and conf.get("username") and conf.get("password"):
+                reader = GlowAccount(self.hass, conf)
+                if coord is not None:
+                    coord.glow_local.listener = reader.on_mqtt     # the display's MQTT feed (gas too) comes through glow_local
+        elif name == "homewizard":
+            hws = self._hw_confs()
+            reader = HomeWizardMeters(self.hass, hws) if hws else None
+        else:
+            conf_of = {"geo": (self._geo_conf, GeoAccount), "tibber": (self._tibber_conf, TibberPulse),
+                       "n3rgy": (self._n3_conf, N3rgyAccount), "octopus": (self._octo_conf, OctopusAccount)}
+            get_conf, cls = conf_of[name]
+            conf = get_conf()
+            reader = cls(self.hass, conf) if conf is not None else None
+        setattr(self, name, reader)
+        if reader is not None:
+            if coord is not None:
+                reader.changed = coord.async_update_listeners
+            reader.start()
 
-    def stop_ihd(self) -> None:
-        if getattr(self, "geo", None) is not None:
-            assert self.geo is not None
-            self.geo.stop()
-        self.geo = None
-        if getattr(self, "tibber", None) is not None:
-            assert self.tibber is not None
-            self.tibber.stop()
-        self.tibber = None
-        if getattr(self, "n3rgy", None) is not None:
-            assert self.n3rgy is not None
-            self.n3rgy.stop()
-        self.n3rgy = None
-        if getattr(self, "octopus", None) is not None:
-            assert self.octopus is not None
-            self.octopus.stop()
-        self.octopus = None
-        if getattr(self, "homewizard", None) is not None:
-            assert self.homewizard is not None
-            self.homewizard.stop()
-        self.homewizard = None
-        if getattr(self, "glow", None) is not None:
-            assert self.glow is not None
-            self.glow.stop()
-            if self.coordinator is not None:
+    def _stop_reader(self, name: str) -> None:
+        reader = getattr(self, name, None)
+        if reader is not None:
+            reader.stop()
+            if name == "glow" and self.coordinator is not None:
                 self.coordinator.glow_local.listener = None
-        self.glow = None
+        setattr(self, name, None)
 
     def _entry_id(self) -> str:
         assert self.coordinator is not None and self.coordinator.config_entry is not None
@@ -185,7 +158,7 @@ class IhdMixin:
             raise ValidationError(str(err)) from err
         self.ihd_conf["geo"] = {"username": username, "password": password, "system_id": found[0][0], "name": found[0][1]}
         await self._save()
-        self.start_ihd()
+        self.start_ihd("geo")
         return self.ihd_view()
 
     async def remove_geo(self) -> dict[str, Any]:
@@ -194,7 +167,7 @@ class IhdMixin:
             raise ValidationError("no geo login is kept")
         self.ihd_conf.pop("geo", None)
         await self._save()
-        self.start_ihd()
+        self.start_ihd("geo")
         self._remove_own(GEO_UID)
         return self.ihd_view()
 
@@ -237,7 +210,7 @@ class IhdMixin:
             raise ValidationError(str(err)) from err
         self.ihd_conf["tibber"] = {"host": host, "password": password, "node": node}
         await self._save()
-        self.start_ihd()
+        self.start_ihd("tibber")
         if old is not None and (old["host"], int(old.get("node") or 1)) != (host, node):
             self._remove_own(TIBBER_UID)                  # (another bridge or node: its sensors start again)
         return self.ihd_view()
@@ -248,7 +221,7 @@ class IhdMixin:
             raise ValidationError("no Tibber Pulse is set up")
         self.ihd_conf.pop("tibber", None)
         await self._save()
-        self.start_ihd()
+        self.start_ihd("tibber")
         self._remove_own(TIBBER_UID)
         return self.ihd_view()
 
@@ -285,7 +258,7 @@ class IhdMixin:
             raise ValidationError("n3rgy has no meter data for that display")
         self.ihd_conf["n3rgy"] = {"mac": mac, "fuels": fuels}
         await self._save()
-        self.start_ihd()
+        self.start_ihd("n3rgy")
         for fuel in n3.FUELS:
             if fuel not in fuels:
                 self._remove_own(f"{N3RGY_UID}{fuel}_", f"{N3RGY_UID}{fuel}")
@@ -297,7 +270,7 @@ class IhdMixin:
             raise ValidationError("n3rgy is not set up")
         self.ihd_conf.pop("n3rgy", None)
         await self._save()
-        self.start_ihd()
+        self.start_ihd("n3rgy")
         self._remove_own(N3RGY_UID)
         return self.ihd_view()
 
@@ -333,7 +306,7 @@ class IhdMixin:
         self.ihd_conf["octopus"] = {"account": number, "key": key, "gas_meters": gas,
                                     "meters": [{"device_id": m.device_id, "mpan": m.mpan, "serial": m.serial} for m in found]}
         await self._save()
-        self.start_ihd()
+        self.start_ihd("octopus")
         gone = {m["device_id"] for m in (old or {}).get("meters") or []} - {m.device_id for m in found}
         for did in sorted(gone):
             self._remove_own(f"{OCTO_UID}{did}_", f"{OCTO_UID}{did}")
@@ -345,7 +318,7 @@ class IhdMixin:
             raise ValidationError("no Octopus account is kept")
         self.ihd_conf.pop("octopus", None)
         await self._save()
-        self.start_ihd()
+        self.start_ihd("octopus")
         self._remove_own(OCTO_UID)
         return self.ihd_view()
 
@@ -360,7 +333,7 @@ class IhdMixin:
         """Keep one meter's settings (replacing the one with its serial) and read the meters again."""
         self.ihd_conf["homewizard"] = [c for c in self._hw_confs() if c["serial"] != conf["serial"]] + [conf]
         await self._save()
-        self.start_ihd()
+        self.start_ihd("homewizard")
         return self.ihd_view()
 
     def _hw_name(self, raw: dict[str, Any], info: dict[str, str]) -> str:
@@ -440,7 +413,7 @@ class IhdMixin:
             raise ValidationError("no such P1 meter")
         self.ihd_conf["homewizard"] = [c for c in self._hw_confs() if c["serial"] != mid]
         await self._save()
-        self.start_ihd()
+        self.start_ihd("homewizard")
         self._remove_own(f"{HW_UID}{mid}_", f"{HW_UID}{mid}")
         return self.ihd_view()
 
@@ -507,15 +480,14 @@ class IhdMixin:
             self.stop_ihd()
             self.hass.config_entries.async_schedule_reload(self._entry_id())
         else:
-            self.start_ihd()
+            self.start_ihd("glow")
         return self.ihd_view()
 
     async def remove_glow(self) -> dict[str, Any]:
         """Forget the login and remove HomePower's Glow sensors (their history stays in Home Assistant)."""
-        self.stop_ihd()
+        self.stop_ihd("glow")
         self.ihd_conf.pop("glow", None)
-        await self._save()
-        self.start_ihd()                # (the P1 meters, if any, read on)
+        await self._save()                # (the other readers read on)
         self._remove_own(GLOW_UID)
         return self.ihd_view()
 

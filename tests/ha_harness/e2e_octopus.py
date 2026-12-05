@@ -205,11 +205,24 @@ async def main():
     assert len(ASKED) == n
     acc._busy = False
 
+    # ---- saving one reader restarts only it: another one running (a stand-in here) is left alone (#242)
+    class Other:
+        stopped, reading = False, None
+        def power_w(self):
+            return None
+        def stop(self):
+            self.stopped = True
+        def view(self):
+            return None
+    other = Other()
+    mgr.tibber = other
     # ---- edited: a second meter appears, the key left unchanged; then the first one goes (its sensors and device too)
     STATE["accounts"]["A-1234ABCD"] = account("00-AA", "00-BB", gas=0)
     STATE["rows"]["00-BB"] = rows(-200)
     r = await call("homepower/ihd/octopus/save", account="A-1234ABCD", key="")
     assert r[0] == "ok" and mgr.ihd_conf["octopus"]["key"] == KEY and len(r[1]["octopus"]["meters"]) == 2, r
+    assert mgr.tibber is other and not other.stopped
+    mgr.tibber = None
     await settle()
     assert st("power", "00-BB").state == "-200.0" and coord._grid_w({}) == 432
     await mgr.octopus.poll()
