@@ -88,6 +88,7 @@ class ReportsMixin:
         _rates_entity: Any
         _snap: Snapshot
         _tariff: Any
+        tariff_bands: dict[str, Any] | None
         adapters: list[DeviceAdapter]
         alerts: AlertTracker
         _alert_msgs: dict[str, str]
@@ -632,7 +633,7 @@ class ReportsMixin:
             "tariff_inferred": ({"start": self._tariff.start.strftime("%H:%M"), "end": self._tariff.end.strftime("%H:%M"),
                                  "offpeak": self._tariff.offpeak, "peak": self._tariff.peak, "days": round(self._tariff.days, 1)}
                                 if self._tariff else None), "currency": self.settings.currency,
-            "tariff_guess": self._tariff_guess(), "tariff_lines": self._tariff_lines(rates),
+            "tariff_guess": self._tariff_guess(), "tariff_lines": self._tariff_lines(rates), "tariff_bands": self.tariff_bands,
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
             "energy": {**{k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
                           for k, v in self.meter.totals.items() if not k.startswith("mcount:")},     # (a meter's last raw counts)

@@ -97,6 +97,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._tariff = None           # cheap window learnt from the rates sensor's history
         self._tariff_key: tuple[str, Any] | None = None
         self._tariff_checked, self._tariff_busy = 0.0, False
+        # the tariff's levels and times as the price history shows them (the IHD tab, #280)
+        self.tariff_bands: dict[str, Any] | None = None
+        self._bands_for, self._bands_at, self._bands_busy = "", 0.0, False
         self._glow_cache: dict[str, str] = {}
         self._glow_at = -1e9
         self._fc_cache: dict[str, list[str]] = {}
@@ -462,7 +465,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._observe_temp(now)
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
-                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice)):
+                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         self.solar_ext_w = self._ext_solar(actuals)

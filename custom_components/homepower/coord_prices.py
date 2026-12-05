@@ -16,6 +16,8 @@ from .core.report import window_drift
 from .core.sanity import cycling_margin
 from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real
 
+BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
@@ -35,6 +37,10 @@ class PricesMixin:
         _tariff_checked: Any
         _tariff_key: tuple[str, Any] | None
         _tariff_busy: bool
+        tariff_bands: dict[str, Any] | None
+        _bands_for: str
+        _bands_at: float
+        _bands_busy: bool
         _carbon_busy: bool
         _carbon_checked: float
         _fetch_json: Any
@@ -225,6 +231,42 @@ class PricesMixin:
             _LOGGER.debug("tariff history unavailable: %s", err)
         finally:
             self._tariff_busy = False
+
+    async def _refresh_bands(self) -> None:
+        """Hourly: the tariff the price sensor's recent history shows, each rate level with its times (#280)."""
+        ent = self._rates_entity()
+        if not ent:
+            self.tariff_bands = None
+            return
+        if self._bands_busy or (ent == self._bands_for and _time.monotonic() - self._bands_at < BANDS_EVERY_S):
+            return
+        self._bands_busy, self._bands_for, self._bands_at = True, ent, _time.monotonic()
+        try:
+            from homeassistant.components.recorder import get_instance, history
+
+            from .core.tariff_bands import DAYS, bands
+            end = dt_util.utcnow()
+
+            def load() -> list[Any]:
+                return history.get_significant_states(self.hass, end - timedelta(days=DAYS + 1), end, [ent],
+                                                      include_start_time_state=True, significant_changes_only=False,
+                                                      no_attributes=True).get(ent, [])
+
+            st = self.hass.states.get(ent)
+            unit = st.attributes.get("unit_of_measurement") if st is not None else None
+            k, kind = per_kwh_scale(unit), unit_kind(unit) or self._unit(self._rates())
+            samples: list[tuple[datetime, float | None]] = []
+            for x in await get_instance(self.hass).async_add_executor_job(load):
+                try:
+                    samples.append((x.last_changed, to_main_units(_real(x.state) * k, kind)))
+                except (TypeError, ValueError):
+                    samples.append((x.last_changed, None))        # unknown, unavailable: the price before it still holds
+            found = bands(samples, end, dt_util.DEFAULT_TIME_ZONE)
+            self.tariff_bands = None if found is None else {**found, "entity": ent}
+        except Exception:  # noqa: BLE001 - recorder missing/unavailable: keep what was shown
+            _LOGGER.debug("tariff bands unavailable", exc_info=True)
+        finally:
+            self._bands_busy = False
 
     def _export_better(self, rates: RateTable | None, now: datetime) -> bool:
         """Is spare solar worth more exported than stored? True when the export price beats buying the same energy back at

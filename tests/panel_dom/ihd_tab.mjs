@@ -126,5 +126,25 @@ await click('[data-act="remove-ihd"]');
 check(sent.some((m) => m.type === "homepower/ihd/glow/remove") && /No in-home display yet/.test(text()), "removed");
 check(!(await el._ihdAct("nothing-ihd", {})), "an unknown action is not one of the tab's");
 
+// the tariff the price data shows (#280): each level with its times and price, on the tab with or without a Glow account
+const tb = { entity: "sensor.dcc_rate", last_change: "2026-12-05T07:30:00+00:00", known_slots: 48, varies: false, levels: [
+  { price: 0.1358, windows: [["23:30", "07:30"]], hours: 8, last_began: "2026-12-04T23:30:00+00:00" },
+  { price: 0.2886, windows: [["07:30", "23:30"]], hours: 16, last_began: "2026-12-05T07:30:00+00:00" }] };
+el.live = { ...el.live, currency: "£", tariff_bands: tb }; el._render();
+let tt = text();
+check(/Tariff/.test(tt) && /Cheap\s*23:30–07:30\s*£0\.1358\/kWh\s*8 h/.test(tt) && /Peak\s*07:30–23:30\s*£0\.2886\/kWh\s*16 h/.test(tt) && /sensor\.dcc_rate/.test(tt), "tariff: cheap and peak with times and prices");
+check(/last began/.test(tt) && !/not been seen yet/.test(tt), "when each last began; the whole day seen");
+el.live.tariff_bands = { ...tb, known_slots: 40, levels: [{ ...tb.levels[0], price: 0.1, windows: [["00:00", "05:00"]], last_began: null }, { ...tb.levels[1], price: 0.2, windows: [["05:00", "16:00"], ["19:00", "00:00"]] }, { ...tb.levels[1], price: 0.4, windows: [["16:00", "19:00"]] }] };
+el._render(); tt = text();
+check(/Standard\s*05:00–16:00, 19:00–00:00/.test(tt) && /Peak\s*16:00–19:00/.test(tt) && /4 hours of the day have not been seen yet/.test(tt), "three levels: a standard rate; hours not seen yet said");
+el.live.tariff_bands = { ...tb, levels: [1, 2, 3, 4].map((i) => ({ ...tb.levels[0], price: i / 10 })) }; el._render();
+check(/Mid rate 1/.test(text()) && /Mid rate 2/.test(text()), "four levels: the middle ones numbered");
+el.live.tariff_bands = { ...tb, levels: [{ ...tb.levels[0], windows: [["00:00", "00:00"]], hours: 24 }] }; el._render();
+check(/Single rate\s*All day/.test(text()), "one price all day");
+el.live.tariff_bands = { ...tb, varies: true, levels: [] }; el._render();
+check(/changes through the day with the market/.test(text()) && !/Cheap/.test(text()), "a market price: no set times");
+el.live.tariff_bands = null; el._render();
+check(!/From the price history/.test(text()), "nothing known: no tariff card");
+
 console.log(failures ? `${failures} FAILED` : "all ok");
 process.exit(failures ? 1 : 0);
