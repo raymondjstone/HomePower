@@ -17,7 +17,7 @@ from datetime import date, datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
-from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, RunLog, frost_floor_pct, import_cause, max_gust, night_low,
+from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, frost_floor_pct, import_cause, max_gust, night_low,
                           night_of, peak_text, sized_target, storm_from_number, yearly_cost)
 from .core.models import Actual
 from .core.rates import RateTable, to_main_units
@@ -76,6 +76,7 @@ class AdviceMixin:
         self.nights = HouseNights(d.get("nights"))
         self.frost = FrostLog(d.get("frost"))
         self.appliance_runs = RunLog(d.get("runs"))
+        self.power_eff = PowerEff(d.get("power_eff"))       # efficiency at each power level (#287)
         self._advice_last: dict[str, float] = {}          # meter totals at the last cycle (each step's energy is the difference)
         self._advice_wall: float | None = None
         self._storm_until = -1e18
@@ -87,11 +88,12 @@ class AdviceMixin:
 
     def advice_dump(self) -> dict[str, Any]:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
-                "frost": self.frost.dump(), "runs": self.appliance_runs.dump()}
+                "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump()}
 
     def _forget_advice(self, did: str) -> None:
         self.losses.forget(did)
         self.peak_import.forget(did)
+        self.power_eff.forget(did)
         for k in (f"bat:{did}_in", f"bat:{did}_out"):
             self._advice_last.pop(k, None)
 
@@ -119,6 +121,7 @@ class AdviceMixin:
                 continue
             stored = act.soc / 100 * c.capacity_wh / 1000 if act.soc is not None and c.capacity_wh > 0 else None
             self.losses.add(day, did, wall, d_in, d_out, stored, act.power_w, self.ledger.stored_cost(did) if d_in > 0 else None)
+            self.power_eff.add(day, did, wall, stored, act.power_w, d_in, d_out)
             if act.soc is not None:
                 usable += max(0.0, act.soc - c.min_soc) / 100 * c.capacity_wh / 1000
                 causes[did] = import_cause(act.soc, c.min_soc, act.power_w, c.max_discharge_w)
@@ -418,6 +421,9 @@ class AdviceMixin:
             if s.losses_report:
                 out["losses"] = {a.config.device_id: v for a in self.adapters if (v := self.losses.view(a.config.device_id, today))}
                 out["efficient_first"] = s.efficient_first
+            if s.power_eff_report:
+                out["power_eff"] = {a.config.device_id: v for a in self.adapters if (v := self.power_eff.view(a.config.device_id))}
+                out["power_eff_first"] = s.power_eff_first
             if s.peak_import_watch:
                 out["peak_import"] = self.peak_import.view()
             if s.sized_charge:

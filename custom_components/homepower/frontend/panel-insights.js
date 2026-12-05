@@ -73,6 +73,12 @@ export default (U) => {
     const card = (icon, title, body, foot) => `<div class="card" style="margin-top:16px"><h2><ha-icon icon="${icon}"></ha-icon>${title}</h2>${body}${foot ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${foot}</p>` : ""}</div>`;
     const name = (did) => esc((this.data.devices.find((d) => d.device_id === did) || {}).name || did);
     let out = "";
+    if (A.power_eff) {     // efficiency at each power level (#287)
+      const pc = (v) => (v == null ? "–" : `${v}%`), any = Object.values(A.power_eff)[0];
+      const rows = Object.entries(A.power_eff).map(([did, x]) => `<tr><td>${name(did)}</td>${x.bands.map((_b, i) => `<td>${pc(x.charge[i])} / ${pc(x.discharge[i])}${x.charge[i] != null && x.discharge[i] != null ? ` <span class="sub">(${Math.round(x.charge[i] * x.discharge[i] / 100)}%)</span>` : ""}</td>`).join("")}</tr>`).join("");
+      out += card("mdi:speedometer", _t("insights.efficiency_by_power_level"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th>${(any ? any.bands : []).map((b) => `<th>${esc(b)}</th>`).join("")}</tr>${rows}</table></div>` : `<p class="sub">${_t("insights.nothing_recorded_yet_it_fills_in")}</p>`,
+        _t("insights.charging_discharging_one_way_from_the", { p0: A.power_eff_first ? _t("insights.a_shared_discharge_leans_towards_the") : "" }));
+    }
     if (A.losses) {
       const rows = Object.entries(A.losses).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.loss_kwh_day == null ? "–" : `${x.loss_kwh_day} kWh`}${x.share != null ? ` <span class="sub">${_t("insights.of_what_went_in", { share: x.share })}</span>` : ""}</td><td>${money(x.cost_day)}</td><td>${x.idle_kwh_day == null ? "–" : `${x.idle_kwh_day} kWh`}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${x.days.map((r) => `${r.day.slice(5)}: ${r.loss_kwh == null ? "–" : r.loss_kwh}`).join(" · ")}${x.left_out ? ` (${x.left_out === 1 ? _t("insights.1_day_left_out_as_bad") : _t("insights.days_left_out_as_bad_data", { left_out: x.left_out })})` : ""}</td></tr>`).join("");
       out += card("mdi:battery-minus-variant", _t("insights.battery_losses"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.lost_a_day")}</th><th>${_t("insights.its_cost_a_day")}</th><th>${_t("insights.drain_while_idle_a_day")}</th><th>${_t("insights.by_day_kwh")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.no_whole_day_recorded_yet")}</p>`,

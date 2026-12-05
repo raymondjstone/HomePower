@@ -236,7 +236,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         that leave them out: round-trip efficiency, measured capacity and the daily losses."""
         from .core.baddata import BadData
         self.bad_data = BadData(self.settings.bad_periods, {a.config.device_id: a.config.name for a in self.adapters})
-        self.health.bad = self.capacity.bad = self.losses.bad = self.bad_data
+        self.health.bad = self.capacity.bad = self.losses.bad = self.power_eff.bad = self.bad_data
 
     def set_config(self, adapters: list[DeviceAdapter], schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         for gone in {a.config.device_id for a in self.adapters} - {a.config.device_id for a in adapters}:

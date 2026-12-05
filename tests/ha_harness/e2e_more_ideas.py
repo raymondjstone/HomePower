@@ -98,6 +98,36 @@ async def main():
     assert coord.view()["bad_data"] is None
     print("bad data : ok")
 
+    # ---- efficiency by power level (#287): recorded always, shown and used only when switched on
+    assert "power_eff" not in coord.advice_view(now, None)
+    for i in range(30):
+        coord.power_eff.add("2026-12-01", "b1", 60.0 * i, 5.0 - 0.1 * i, -500, 0.0, 0.09)
+        coord.power_eff.add("2026-12-01", "x2", 60.0 * i, 5.0 - 0.1 * i, -500, 0.0, 0.06)
+    save(power_eff_report=True)
+    v = coord.advice_view(now, None)
+    assert v["power_eff"]["b1"]["discharge"][0] == 90.0 and v["power_eff_first"] is False, v
+    real = coord.adapters
+    two = [real[0], SimpleNamespace(config=SimpleNamespace(device_id="x2", name="X2", caps=real[0].config.caps, extra={}))]
+    coord.adapters = two
+    coord._house_now = lambda actuals: 800
+    base = coord._wear_weights({})
+    save(power_eff_first=True)
+    w = coord._wear_weights({})
+    assert w["b1"] == 1.0 and w["x2"] < 0.3 and w != base, (w, base)
+    coord._house_now = lambda actuals: None             # house unknown: the usual sharing
+    assert coord._wear_weights({}) == base
+    coord._house_now = lambda actuals: 5000              # nothing measured at that power: the usual sharing
+    assert coord._wear_weights({}) == base
+    save(efficient_first=True)
+    assert coord._wear_weights({}) == {"b1": 1.0, "x2": 1.0}      # (no round trips measured: no change)
+    coord.adapters = real
+    del coord._house_now
+    save(power_eff_report=False, power_eff_first=False, efficient_first=False)
+    await mgr.save_runtime()
+    mgr2 = HomePowerManager(hass); await mgr2.async_load()
+    assert mgr2.advice_data["power_eff"]["2026-12-01"]["b1"]
+    print("power eff: ok")
+
     srv.close()
     print("E2E more ideas OK")
 

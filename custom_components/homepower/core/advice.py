@@ -147,6 +147,102 @@ def efficient_first_weights(efficiency: dict[str, float | None]) -> dict[str, fl
     return {k: round(max(0.05, ((known.get(k) or mid) / best) ** 4), 3) for k in efficiency}
 
 
+# ---------------------------------------------------------------- efficiency by power level (#287)
+
+BANDS = ((0, 1000, "<1 kW"), (1000, 2000, "1-2 kW"), (2000, 3000, "2-3 kW"), (3000, 10 ** 9, "3+ kW"))
+BAND_MIN_KWH = 1.0          # a band is given a figure once this much has gone through it
+
+
+def band_of(power_w: float) -> int:
+    p = abs(power_w)
+    return next(i for i, (lo, hi, _n) in enumerate(BANDS) if lo <= p < hi)
+
+
+class PowerEff:
+    """Each battery's one-way efficiency at each power level, per day: while charging, the stored energy gained (from its
+    charge level) per kWh that went in; while discharging, the kWh that came out per kWh of stored energy it used. Their
+    product is the round trip for that pair of powers. The charge level moves in whole points, so a band needs a few kWh
+    through it before its figure means much; days marked as bad data (#285) are left out."""
+
+    KEEP_DAYS = 30
+
+    def __init__(self, data: dict[str, Any] | None = None) -> None:
+        self.days: dict[str, dict[str, dict[str, list[list[float]]]]] = {}
+        for day, devs in _day_dict(data).items():
+            for did, r in devs.items():
+                if not isinstance(r, dict):
+                    continue
+                for side in ("c", "d"):
+                    rows = r.get(side)
+                    if isinstance(rows, list) and len(rows) == len(BANDS):
+                        self.days.setdefault(day, {}).setdefault(str(did), {})[side] = [
+                            [finite(x[0]), finite(x[1])] if isinstance(x, list) and len(x) == 2 else [0.0, 0.0] for x in rows]
+        self._last: dict[str, tuple[float, float]] = {}     # battery -> (stored kWh, wall time) at its last reading
+        from .baddata import NONE
+        self.bad = NONE
+
+    def dump(self) -> dict[str, Any]:
+        return self.days
+
+    def forget(self, did: str) -> None:
+        for devs in self.days.values():
+            devs.pop(did, None)
+        self._last.pop(did, None)
+
+    def add(self, day: str, did: str, wall: float, stored_kwh: float | None, power_w: float | None, in_kwh: float, out_kwh: float) -> None:
+        last = self._last.pop(did, None)
+        if stored_kwh is None:
+            return
+        self._last[did] = (stored_kwh, wall)
+        if last is None or power_w is None or not 0 < wall - last[1] <= MAX_STEP_S or abs(power_w) < IDLE_W:
+            return
+        moved = stored_kwh - last[0]
+        side, energy, stored = ("c", in_kwh, moved) if power_w > 0 else ("d", out_kwh, -moved)
+        if energy <= 0:
+            return
+        r = self.days.setdefault(day, {}).setdefault(did, {})
+        rows = r.setdefault(side, [[0.0, 0.0] for _ in BANDS])
+        b = band_of(power_w)
+        rows[b][0] += energy
+        rows[b][1] += stored
+        _trim(self.days, self.KEEP_DAYS)
+
+    def view(self, did: str) -> dict[str, Any] | None:
+        """{"charge": [pct or None per band], "discharge": [...], "kwh": {"charge": [...], "discharge": [...]}}, None when
+        nothing is recorded. A one-way figure is capped at 100 % (the charge level's whole points can read a little high)."""
+        tot = {"c": [[0.0, 0.0] for _ in BANDS], "d": [[0.0, 0.0] for _ in BANDS]}
+        seen = False
+        for day, devs in self.days.items():
+            r = devs.get(did)
+            if r is None or self.bad.day(did, day):
+                continue
+            for side, rows in r.items():
+                seen = True
+                for i, (e, st) in enumerate(rows):
+                    tot[side][i][0] += e
+                    tot[side][i][1] += st
+        if not seen:
+            return None
+
+        def pct(side: str) -> list[float | None]:
+            out: list[float | None] = []
+            for e, st in tot[side]:
+                if e < BAND_MIN_KWH:
+                    out.append(None)
+                else:
+                    ratio = st / e if side == "c" else (e / st if st > 0 else 0.0)
+                    out.append(round(100 * max(0.0, min(1.0, ratio)), 1))
+            return out
+
+        return {"bands": [n for _lo, _hi, n in BANDS], "charge": pct("c"), "discharge": pct("d"),
+                "kwh": {"charge": [round(e, 1) for e, _s in tot["c"]], "discharge": [round(e, 1) for e, _s in tot["d"]]}}
+
+    def discharge_at(self, did: str, power_w: float) -> float | None:
+        """The battery's measured discharge efficiency (%) at that power, None until known."""
+        v = self.view(did)
+        return None if v is None else v["discharge"][band_of(power_w)]
+
+
 # ---------------------------------------------------------------- import at the standard rate while charge is stored (#257)
 
 CAUSES = ("reserve", "limit", "fixed_output", "not_discharging")
