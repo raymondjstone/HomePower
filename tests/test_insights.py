@@ -494,6 +494,7 @@ def test_a_slow_pack_drift_is_judged_against_where_it_began():
     for i, sp in enumerate(spread):
         h.update(f"2026-11-{15 + i}", "x1", 30.0, (100.0, 100.0 + sp))     # (packs 100 V and 100 + sp V: about sp % apart)
     assert "drifted apart" in (h.warning("x1") or ""), h.series("x1")      # 5 % against the 2.5 % it began at
+    assert "(4.9% voltage spread, usually 2.5%)" in (h.warning("x1") or ""), h.warning("x1")     # (one decimal, as the panel shows)
     # a day back down to the usual: no warning
     h.update("2026-11-30", "x1", 30.0, (100.0, 102.9))
     assert h.warning("x1") is None

@@ -449,7 +449,7 @@ class HealthTrend:
         if last["spread"] is not None and len(before) >= self.MIN_DAYS:
             base = median(before)
             if last["spread"] >= max(self.ABS_SPREAD, 2 * base):
-                return f"its battery packs have drifted apart ({last['spread']:g}% voltage spread, usually {base:g}%)"
+                return f"its battery packs have drifted apart ({last['spread']:.1f}% voltage spread, usually {base:.1f}%)"
         return None
 
     def dump(self) -> dict[str, Any]:
