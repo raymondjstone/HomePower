@@ -263,6 +263,8 @@ class Health:
         self.base: dict[str, dict[str, float]] = {k: p for k, v in base.items() if (p := pair(v))}
         week: Any = d.get("base_week")
         self.base_week: str = week if isinstance(week, str) else ""
+        from .baddata import NONE
+        self.bad = NONE           # periods marked as bad data (#285): a week touching one is not judged (set by the coordinator)
 
     def update(self, week: str, lifetime: dict[str, tuple[Any, ...]]) -> None:
         """`lifetime` = {device_id: (charged_kwh_total, discharged_kwh_total[, stored_kwh_now or None[, own]])} as of now;
@@ -311,6 +313,8 @@ class Health:
         out = []
         for w in sorted(self.weeks):
             r = self.weeks[w].get(did)
+            if r and self.bad.week(did, w):
+                continue                     # marked as bad data (#285): left out, not deleted
             if r and r["in"] >= self.MIN_KWH and r["out"] >= self.MIN_KWH:      # it really cycled that week
                 kept = r.get("stored", 0.0)                                       # (older weeks did not record it)
                 eff = max(0.0, (r["out"] + kept) / r["in"])
@@ -321,6 +325,10 @@ class Health:
                     continue
                 out.append((w, round(100 * min(1.0, eff), 1), r.get("own", 0.0)))
         return out
+
+    def left_out(self, did: str) -> int:
+        """How many of the battery's recorded weeks are left out as bad data (#285)."""
+        return sum(1 for w, x in self.weeks.items() if did in x and self.bad.week(did, w))
 
     def efficiency(self, did: str) -> list[tuple[str, float]]:
         return [(w, v) for w, v, _own in self._weeks(did)]

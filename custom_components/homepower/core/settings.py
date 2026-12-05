@@ -30,6 +30,7 @@ DEFAULTS: dict[str, Any] = {
     "storm_number_entity": "", "storm_below": None, "storm_above": None,
     "appliance_extras": False, "appliance_energy_entities": "", "update_button": False, "update_betas": False, "update_check_min": 15,
     "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
+    "bad_data": "",
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
@@ -41,7 +42,7 @@ BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
-            "storm_number_entity", "appliance_energy_entities", "frost_entity")
+            "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data")
 
 
 class SettingsError(ValueError):
@@ -145,6 +146,12 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 if k == "divert_entity" and out[k] and out[k].split(".", 1)[0] not in ("switch", "input_boolean"):
                     # switched on and off: a scene or a button cannot be switched off, so the load would never stop
                     raise SettingsError("the load for spare solar must be a switch (switch.* or input_boolean.*)")
+                if k == "bad_data":
+                    from .baddata import parse as parse_bad
+                    try:
+                        parse_bad(out[k])
+                    except ValueError as err:
+                        raise SettingsError(str(err)) from err
                 if k == "compare_tariffs":
                     from .tariffs import parse_tariffs
                     try:
@@ -334,6 +341,8 @@ class AppSettings:
     frost_below_c: float | None = None   # keep the frost heater's usual night's energy on nights forecast below this (#263)
     frost_entity: str = ""
     frost_load_w: int = 0
+    bad_data: str = ""                # periods of a battery's readings left out of its figures (#285), as typed
+    bad_periods: list[Any] = field(default_factory=list)   # ... read (core/baddata.Period)
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -371,4 +380,14 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         update_button=bool(c["update_button"]), update_betas=bool(c["update_betas"]), update_check_min=_int_or(c["update_check_min"], 15),
         appliance_energy_entities=_entity_list(c["appliance_energy_entities"], strict=False), frost_below_c=c["frost_below_c"],
         frost_entity=c["frost_entity"] or "", frost_load_w=int(c["frost_load_w"] or 0),
+        bad_data=str(c["bad_data"] or ""), bad_periods=_bad_periods(c["bad_data"]),
     )
+
+
+def _bad_periods(text: Any) -> list[Any]:
+    """The bad-data periods (#285); a stored text that no longer reads (edited by hand) is none rather than a failed start."""
+    from .baddata import parse
+    try:
+        return list(parse(str(text or "")))
+    except ValueError:
+        return []

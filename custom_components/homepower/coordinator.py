@@ -187,6 +187,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
         self._last_persist = _time.monotonic()
         self._snap = Snapshot(devices={a.config.device_id: self._new_status(a.config.device_id) for a in adapters})
+        self._apply_bad_data()
 
     # ------------------------------------------------------------------ flags owned by the manager
     @property
@@ -228,6 +229,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """Apply changed global settings in place (no integration reload)."""
         self.settings = build_settings(cfg)
         self.manager.set_live(self.settings.ecoflow_live)
+        self._apply_bad_data()
+
+    def _apply_bad_data(self) -> None:
+        """The periods marked as bad data (Settings > Bad data, #285), matched to the batteries by name or id, for the figures
+        that leave them out: round-trip efficiency, measured capacity and the daily losses."""
+        from .core.baddata import BadData
+        self.bad_data = BadData(self.settings.bad_periods, {a.config.device_id: a.config.name for a in self.adapters})
+        self.health.bad = self.capacity.bad = self.losses.bad = self.bad_data
 
     def set_config(self, adapters: list[DeviceAdapter], schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         for gone in {a.config.device_id for a in self.adapters} - {a.config.device_id for a in adapters}:
@@ -263,6 +272,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         old = self._snap.devices
         self._snap.devices = {a.config.device_id: old.get(a.config.device_id) or self._new_status(a.config.device_id) for a in adapters}
         self.overrides = {k: v for k, v in self.overrides.items() if k in self._snap.devices}
+        self._apply_bad_data()        # a battery added or renamed: its periods follow
 
     # ------------------------------------------------------------------ manual overrides
     def set_override(self, device_ids: list[str] | None, desired: Desired, minutes: int) -> None:

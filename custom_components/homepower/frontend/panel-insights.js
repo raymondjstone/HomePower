@@ -74,7 +74,7 @@ export default (U) => {
     const name = (did) => esc((this.data.devices.find((d) => d.device_id === did) || {}).name || did);
     let out = "";
     if (A.losses) {
-      const rows = Object.entries(A.losses).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.loss_kwh_day == null ? "–" : `${x.loss_kwh_day} kWh`}${x.share != null ? ` <span class="sub">${_t("insights.of_what_went_in", { share: x.share })}</span>` : ""}</td><td>${money(x.cost_day)}</td><td>${x.idle_kwh_day} kWh</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${x.days.map((r) => `${r.day.slice(5)}: ${r.loss_kwh == null ? "–" : r.loss_kwh}`).join(" · ")}</td></tr>`).join("");
+      const rows = Object.entries(A.losses).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.loss_kwh_day == null ? "–" : `${x.loss_kwh_day} kWh`}${x.share != null ? ` <span class="sub">${_t("insights.of_what_went_in", { share: x.share })}</span>` : ""}</td><td>${money(x.cost_day)}</td><td>${x.idle_kwh_day == null ? "–" : `${x.idle_kwh_day} kWh`}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${x.days.map((r) => `${r.day.slice(5)}: ${r.loss_kwh == null ? "–" : r.loss_kwh}`).join(" · ")}${x.left_out ? ` (${x.left_out === 1 ? _t("insights.1_day_left_out_as_bad") : _t("insights.days_left_out_as_bad_data", { left_out: x.left_out })})` : ""}</td></tr>`).join("");
       out += card("mdi:battery-minus-variant", _t("insights.battery_losses"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.lost_a_day")}</th><th>${_t("insights.its_cost_a_day")}</th><th>${_t("insights.drain_while_idle_a_day")}</th><th>${_t("insights.by_day_kwh")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.no_whole_day_recorded_yet")}</p>`,
         _t("insights.what_went_in_less_what_came", { p0: A.efficient_first ? _t("insights.the_most_efficient_battery_is_used") : _t("insights.settings_advice_and_extras_can_use") }));
     }
@@ -226,12 +226,20 @@ export default (U) => {
   _healthCard() {
     const h = (this.live.health || {}), rows = this.data.devices.map((d) => {
       const x = h[d.device_id] || { efficiency: [], warning: null }, e = x.efficiency || [];
-      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : _t("insights.not_enough_history_yet")}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : e.length >= 3 ? _t("insights.steady") : "–"}</td><td>${this._cyclingText(x.cycling)}</td><td>${this._capacityText(x)}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : _t("insights.not_enough_history_yet")}${x.left_out_weeks ? ` <span class="sub">(${x.left_out_weeks === 1 ? _t("insights.1_week_left_out_as_bad") : _t("insights.weeks_left_out_as_bad_data", { left_out_weeks: x.left_out_weeks })})</span>` : ""}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : e.length >= 3 ? _t("insights.steady") : "–"}</td><td>${this._cyclingText(x.cycling)}</td><td>${this._capacityText(x)}</td></tr>`;
     }).join("");
     if (!rows) return "";
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:heart-pulse"></ha-icon>${_t("insights.battery_health_weekly_round_trip_efficiency")}</h2>
       <div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.last_weeks_oldest_newest")}</th><th>${_t("insights.trend")}</th><th>${_t("insights.worth_cycling_in_the_next_24")}</th><th>${_t("insights.capacity")}</th></tr>${rows}</table></div>
-      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.energy_out_divided_by_energy_in")}</p></div>`;
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.energy_out_divided_by_energy_in")}</p>${this._badDataNote()}</div>`;
+  },
+
+  // Settings > Bad data (#285): the periods left out, and a line naming a battery that is not there.
+  _badDataNote() {
+    const b = this.live.bad_data;
+    if (!b) return "";
+    const n = Object.values(b.periods || {}).reduce((a, x) => a + x.length, 0), miss = (b.unmatched || []).map(esc).join(", ");
+    return `<p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${n === 1 ? _t("insights.1_period_is_marked_as_bad") : _t("insights.periods_are_marked_as_bad_data", { n })}${miss ? ` <span style="color:var(--hp-err)">${_t("insights.no_battery_is_called", { miss })}</span>` : ""}</p>`;
   },
 
   _capacityText(x) {
