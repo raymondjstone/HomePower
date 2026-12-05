@@ -204,7 +204,40 @@ async def main():
     assert posted[-1][1]["priority"] == "-1" and posted[-1][1]["message"].startswith("Resolved")
     replies.append((400, {"status": 0, "errors": ["user identifier is invalid"]}))
     await coord._notify("offline:b1", "A is offline", True)
-    assert coord._event_state.get("phone_failed") == "Pushover"
+    assert coord._event_state.get("pushover_failed") == "Pushover" and coord._event_state.get("phone_failed") is None
+    # both failing (#296): each said once, in its own notice pointing at its own settings, not in turns at every alert
+    notes = []
+    SR = type(hass.services)
+    real_pn = SR.async_call
+
+    async def watch(self, domain, service, data=None, *a, **k):
+        if domain == "persistent_notification":
+            notes.append((service, dict(data or {})))
+            return None
+        if domain == "notify" and service == "missing_too":
+            raise RuntimeError("Service notify.missing_too not found")
+        return await real_pn(self, domain, service, data, *a, **k)
+    SR.async_call = watch
+    save(notify_service="notify.missing_too")
+    coord._event_state.pop("pushover_failed", None)
+    for _ in range(3):
+        replies.append((400, {"status": 0, "errors": ["user identifier is invalid"]}))
+        await coord._notify("offline:b1", "A is offline", True)
+    made = [d for sv, d in notes if sv == "create" and d.get("notification_id") in ("homepower_phone_failed", "homepower_pushover_failed")]
+    assert sorted(d["notification_id"] for d in made) == ["homepower_phone_failed", "homepower_pushover_failed"], notes
+    po = next(d for d in made if d["notification_id"] == "homepower_pushover_failed")
+    assert "Settings > Pushover" in po["message"] and "Also send alerts to" not in po["message"], po
+    # Pushover works again: its notice goes, the notify service's stays
+    replies.append((200, {"status": 1}))
+    await coord._notify("offline:b1", "A is offline", True)
+    assert ("dismiss", {"notification_id": "homepower_pushover_failed"}) in notes and coord._event_state.get("pushover_failed") is None
+    assert ("dismiss", {"notification_id": "homepower_phone_failed"}) not in notes and coord._event_state.get("phone_failed") == "notify.missing_too"
+    SR.async_call = real_pn
+    coord._event_state.pop("phone_failed", None)
+    save(notify_service="")
+    replies.append((400, {"status": 0, "errors": ["user identifier is invalid"]}))
+    await coord._notify("offline:b1", "A is offline", True)
+    assert coord._event_state.get("pushover_failed") == "Pushover"
     # a notify service that fails while Pushover works: Pushover's success leaves the notify service's notice
     save(notify_service="notify.missing_phone")
     replies.append((200, {"status": 1}))
@@ -213,7 +246,7 @@ async def main():
     save(notify_service="")                                     # no longer used: the next success takes its notice down
     replies.append((200, {"status": 1}))
     await coord._notify("offline:b1", "A is offline", True)
-    assert coord._event_state.get("phone_failed") is None
+    assert coord._event_state.get("phone_failed") is None and coord._event_state.get("pushover_failed") is None
     replies.append((502, "bad"))
     r = await call("homepower/pushover/test")
     assert r[0] == "err" and "answered 502" in r[2], r

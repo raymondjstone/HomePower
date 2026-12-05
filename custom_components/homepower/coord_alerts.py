@@ -287,31 +287,39 @@ class AlertsMixin:
             read_reply(resp.status, body)
         return True
 
+    # Each channel's failure is kept and said apart (#296): the notify service's and Pushover's, so two that fail together do
+    # not take turns replacing one notice (said again at every alert), and each notice points at its own settings
+    _FAILED = (("phone_failed", "homepower_phone_failed"), ("pushover_failed", "homepower_pushover_failed"))
+
     async def _phone_failed(self, svc: str, err: BaseException) -> None:
         """Alerts could not reach the phone (a mistyped service, a phone app removed): say so once on screen, where alerts still
         arrive, or the owner would wait for a power-cut alert that never comes."""
         why = str(err) or type(err).__name__
-        if self._event_state.get("phone_failed") == svc:
+        key, nid = self._FAILED[svc == "Pushover"]
+        if self._event_state.get(key) == svc:
             return
-        self._event_state["phone_failed"] = svc
+        self._event_state[key] = svc
         _LOGGER.warning("HomePower could not send an alert to %s: %s", svc, why)
+        where = "Settings > Pushover" if svc == "Pushover" else "Settings > Alerts > 'Also send alerts to'"
         try:
             await self.hass.services.async_call("persistent_notification", "create", {
-                "title": "HomePower", "notification_id": "homepower_phone_failed",
-                "message": f"Alerts could not be sent to {svc} ({why[:200]}). Check Settings > Alerts > 'Also send alerts to'; "
-                           "they still appear here in Home Assistant."})
+                "title": "HomePower", "notification_id": nid,
+                "message": f"Alerts could not be sent to {svc} ({why[:200]}). Check {where}; they still appear here in Home Assistant."})
         except Exception:  # noqa: BLE001
             _LOGGER.debug("could not say that phone alerts fail", exc_info=True)
 
     async def _phone_ok(self, svc: str | None = None) -> None:
-        """Messages reach `svc` again (None: the notify service): its failure notice goes. Another one's stays (#294)."""
+        """Messages reach `svc` again (None: the notify service): its failure notice goes. Another channel's stays, unless that
+        channel is no longer used (#294)."""
         s = self.settings
         svc = str(s.notify_service) if svc is None else svc
-        failed = self._event_state.get("phone_failed")
-        stale = failed not in (str(s.notify_service), "Pushover" if s.pushover_on else None)    # (one no longer used)
-        if failed is not None and (failed == svc or stale) and self._event_state.pop("phone_failed", None) is not None:
+        for (key, nid), used in zip(self._FAILED, (str(s.notify_service), "Pushover" if s.pushover_on else None), strict=True):
+            failed = self._event_state.get(key)
+            if failed is None or (failed != svc and failed == used):
+                continue
+            self._event_state.pop(key, None)
             try:
-                await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": "homepower_phone_failed"})
+                await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": nid})
             except Exception:  # noqa: BLE001
                 _LOGGER.debug("could not take down the phone-alerts notice", exc_info=True)
 
