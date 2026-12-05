@@ -111,6 +111,20 @@ def async_register(hass: HomeAssistant) -> None:
             raise _unknown([call.data["device_id"]], known)
         return await c.test_control(call.data["device_id"])
 
+    def glow(what: str) -> _Handler:
+        async def run(call: ServiceCall) -> None:
+            m = _mgr(hass)
+            try:
+                res = await m.glow_action(what)
+            except ValueError as err:          # no Glow account, or Hildebrand could not be reached
+                raise _error("glow_refused", str(err), error=str(err)) from err
+            if res.get("failed"):
+                n = str(res["failed"])
+                raise _error("glow_refused", f"{n} of the meters' data could not be asked for", error=f"{n} failed")
+        return run
+
+    hass.services.async_register(DOMAIN, "glow_catchup", admin(glow("catchup")), schema=vol.Schema({}))
+    hass.services.async_register(DOMAIN, "glow_clear_cache", admin(glow("clear_cache")), schema=vol.Schema({}))
     hass.services.async_register(DOMAIN, "backup", admin(backup), schema=vol.Schema({vol.Required("enabled"): bool}))
     hass.services.async_register(DOMAIN, "apply_scene", admin(scene), schema=vol.Schema({vol.Required("name"): str}))
     hass.services.async_register(DOMAIN, "away", admin(away), schema=vol.Schema({vol.Required("enabled"): bool}))

@@ -384,6 +384,14 @@
           "description": "The scene's name."
         }
       }
+    },
+    "glow_catchup": {
+      "name": "Glow: catch up",
+      "description": "Ask Hildebrand to fetch the smart meters' newest readings from the DCC, then read them (the IHD tab's Glow account)."
+    },
+    "glow_clear_cache": {
+      "name": "Glow: clear cache",
+      "description": "Make Hildebrand drop its cached data for the smart meters, then read them again (the IHD tab's Glow account)."
     }
   },
   "issues": {
@@ -591,6 +599,129 @@
       },
       "house_power": {
         "name": "House power"
+      },
+      "glow_usage": {
+        "name": "Usage (today)"
+      },
+      "glow_gas_usage": {
+        "name": "Usage (today)"
+      },
+      "glow_cost": {
+        "name": "Cost (today)"
+      },
+      "glow_export": {
+        "name": "Export (today)"
+      },
+      "glow_standing_charge": {
+        "name": "Standing charge"
+      },
+      "glow_rate": {
+        "name": "Rate"
+      },
+      "glow_power": {
+        "name": "Power (now)"
+      },
+      "glow_meter_reading": {
+        "name": "Meter reading"
+      },
+      "glow_export_meter_reading": {
+        "name": "Export meter reading"
+      },
+      "glow_tariff": {
+        "name": "Tariff"
+      },
+      "glow_last_reading": {
+        "name": "Last reading"
+      },
+      "glow_mpan": {
+        "name": "Meter point (MPAN)"
+      },
+      "glow_mprn": {
+        "name": "Meter point (MPRN)"
+      },
+      "glow_meter_point": {
+        "name": "Meter point"
+      },
+      "hw_power": {
+        "name": "Power (now)"
+      },
+      "n3rgy_today": {
+        "name": "Usage today"
+      },
+      "n3rgy_yesterday": {
+        "name": "Usage yesterday"
+      },
+      "n3rgy_newest": {
+        "name": "Newest half hour"
+      },
+      "tibber_power": {
+        "name": "Power (now)"
+      },
+      "tibber_import": {
+        "name": "Energy imported"
+      },
+      "tibber_export": {
+        "name": "Energy exported"
+      },
+      "tibber_power_phase": {
+        "name": "Power phase {phase}"
+      },
+      "geo_power": {
+        "name": "Power (now)"
+      },
+      "geo_today": {
+        "name": "Usage today"
+      },
+      "geo_cost": {
+        "name": "Cost today"
+      },
+      "geo_register": {
+        "name": "Meter reading"
+      },
+      "geo_rate": {
+        "name": "Unit rate"
+      },
+      "octo_power": {
+        "name": "Power (now)"
+      },
+      "octo_today": {
+        "name": "Usage today"
+      },
+      "octo_import": {
+        "name": "Energy imported"
+      },
+      "octo_export": {
+        "name": "Energy exported"
+      },
+      "hw_import": {
+        "name": "Energy imported"
+      },
+      "hw_export": {
+        "name": "Energy exported"
+      },
+      "hw_gas": {
+        "name": "Gas"
+      },
+      "hw_tariff": {
+        "name": "Tariff now"
+      },
+      "hw_wifi": {
+        "name": "Wi-Fi strength"
+      },
+      "hw_power_phase": {
+        "name": "Power phase {phase}"
+      },
+      "hw_voltage_phase": {
+        "name": "Voltage phase {phase}"
+      },
+      "hw_current_phase": {
+        "name": "Current phase {phase}"
+      },
+      "hw_import_tariff": {
+        "name": "Energy imported tariff {tariff}"
+      },
+      "hw_export_tariff": {
+        "name": "Energy exported tariff {tariff}"
       }
     },
     "switch": {
@@ -617,6 +748,9 @@
     },
     "scene_refused": {
       "message": "The scene was not applied: {error}"
+    },
+    "glow_refused": {
+      "message": "Glow: {error}"
     }
   }
 }

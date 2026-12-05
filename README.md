@@ -4,6 +4,12 @@ A Home Assistant custom integration that is a **central battery manager** for ho
 batteries **directly** (it does not need, use or depend on any other Anker or EcoFlow integration), shows them in a
 sidebar panel, and schedules and optimises how they charge and discharge.
 
+> **Use as is, at your own risk.** HomePower is provided free, "as is", without warranty of any kind, and no liability is
+> accepted for any loss or damage arising from its use: to batteries, inverters or other equipment, to your home, from
+> energy bills or tariff costs, or from lost power or data. It is not made, endorsed or supported by Anker, EcoFlow,
+> Hildebrand, Octopus or any other manufacturer or supplier it works with. It sends commands to your batteries: check what
+> it does, and keep within your equipment's own limits and the manufacturer's instructions. See [Disclaimer](#disclaimer).
+
 ## ▶ [Watch the HomePower video](https://www.youtube.com/watch?v=qVNSPHF0my8)
 
 [![Watch the HomePower promo video on YouTube](https://img.youtube.com/vi/qVNSPHF0my8/maxresdefault.jpg)](https://www.youtube.com/watch?v=qVNSPHF0my8)
@@ -17,7 +23,7 @@ sidebar panel, and schedules and optimises how they charge and discharge.
 [Settings reference](#settings-reference) · [Entities, services and card](#entities-services-and-card) ·
 [Troubleshooting](#troubleshooting) ·
 [EcoFlow protocol notes](#ecoflow-protocol-notes) · [Generic Modbus map](#generic-modbus-register-map) · [Savings](#how-savings-are-estimated) ·
-[Removing HomePower](#removing-homepower) · [Known limits](#known-limits)
+[Removing HomePower](#removing-homepower) · [Known limits](#known-limits) · [Disclaimer](#disclaimer)
 
 ## Install
 
@@ -70,7 +76,11 @@ Today at a glance, and each schedule.
 
 ### Batteries
 
-Add, edit and control each battery.
+Add, edit and control each battery. A battery made of several packs (an Anker X1's 5 kWh modules) shows them on its card:
+how many, their model, the capacity they add up to, the coldest and hottest pack, and each pack's charge (its health, state
+and temperatures on hovering it); its details sheet has a row per pack with its voltage, power, software and serial number.
+A Solarbank shows the capacity it reports with its expansion batteries. Where that is not the capacity HomePower is set to
+(an expansion battery added or removed since), the card says so.
 
 ![The Batteries tab: add, edit and control each battery](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/batteries.png)
 
@@ -79,6 +89,13 @@ Add, edit and control each battery.
 Smart meters on the grid connection or on another inverter's solar, with their live readings.
 
 ![The Meters tab: a smart meter's grid and solar readings](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/meters.png)
+
+### IHD
+
+Your smart meter's in-home display or meter reader (Hildebrand Glow, HomeWizard P1, Tibber Pulse, geo, Octopus Home Mini,
+n3rgy): power now, electricity and gas used today and their cost, the rates, the meter readings and the display.
+
+![The IHD tab: power now, electricity and gas today with their cost, the rates and each meter](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/ihd.png)
 
 ### Sockets
 
@@ -91,6 +108,20 @@ Smart plugs and sub-meters inside the house: power now, energy, share of the hou
 Savings, battery health and plan against actual.
 
 ![The Insights tab: savings, battery health and plan against actual](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/insights.png)
+
+### Settings
+
+The grid reading and where it comes from, limits, tariff and prices, solar, alerts, backups and the rest of HomePower's
+settings.
+
+![The Settings tab: the grid reading and its sources, and the limits](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/settings.png)
+
+### Diagnostics
+
+Each battery's connection and what HomePower last asked of it, register tools, a port scan, why each battery did what it
+did, and buttons to report an issue or download a debug file.
+
+![The Diagnostics tab: each battery's connection, register tools and the port scan](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/diagnostics.png)
 
 ## Use cases
 
@@ -169,8 +200,9 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
    without one HomePower cannot see that solar. See [Smart meters](#smart-meters).
 6. **Add schedules or goals.**
 
-The **Setup check** (on Overview until everything is done, always on Diagnostics) lists each of these with a *Fix* or
-*Test now* button: batteries reporting, control allowed and tested, prices known, cheap-rate hours confirmed, grid reading
+The **Setup check** (on Overview until everything is done or dismissed, always on Diagnostics) lists each of these with a
+*Fix* or *Test now* button, and a *Dismiss* button for one you do not mean to fix: it leaves Overview for good (kept over
+restarts and in backups), and Diagnostics still lists it, marked, with *Show again* to bring it back. It checks: batteries reporting, control allowed and tested, prices known, cheap-rate hours confirmed, grid reading
 available and live. It also names settings that are switched on but cannot do anything as things stand: a goal or schedule
 whose batteries are all monitor-only (or removed), paid export with no export price, peak shaving with no import limit,
 charging before a grid event with no event entity, a surplus load with no switch, a zero-import battery that cannot be
@@ -188,7 +220,7 @@ Batteries can be added by hand as above, or found for you:
   they are found as soon as they are on the network; a smart meter is offered on the **Meters** tab (under *Found*), not
   here. HomePower also looks for Anker batteries itself, for any that do not announce themselves: the same network scan as
   *Add battery*, a couple of minutes after Home Assistant starts and then every 12 hours. It reads only, and never contacts an address HomePower
-  already talks to (an Anker battery accepts one Modbus client at a time). It scans your own subnet only (at most a /24),
+  already talks to, nor one Anker's own integration is set up to read (an Anker battery accepts one Modbus client at a time). It scans your own subnet only (at most a /24),
   and only private addresses.
 
 A battery found this way appears under **Settings > Devices & services** as *Discovered: HomePower*. Press **Add**, give
@@ -211,7 +243,7 @@ HomePower polls: the batteries do not push their readings to Home Assistant (the
 | What | How often |
 |---|---|
 | Every battery's readings, the decision, and any command | Every **10 seconds**, all batteries in one cycle. A command is sent only when the battery is not already doing it, then read back to confirm. |
-| Anker X1 extras | PV string voltages and currents every 15 s; temperature every minute; pack voltages every 5 minutes; software version every 6 hours |
+| Anker X1 extras | PV string voltages and currents every 15 s; temperature every minute; battery packs (charge, health, voltage, power, temperatures) every 5 minutes; software version, and each pack's model, serial and software, every 6 hours |
 | EcoFlow (developer API) | Every **30 seconds** through EcoFlow's cloud (the cycles in between use the last reading). With the opt-in [live feed](#settings-reference) on, readings arrive over EcoFlow's MQTT feed within seconds instead; if it cannot connect, the 30-second polling carries on and the feed is tried again every 10 minutes. After a rate limit or a refused request EcoFlow is left alone for 5 minutes. |
 | EcoFlow (local Modbus) | Every 10 seconds, like Anker |
 | Grid reading, price, solar forecast, weather and other entities you chose | Read from Home Assistant's own state each cycle, so they are as fresh as the integration behind them. A grid reading older than 5 minutes is not steered by. |
@@ -296,15 +328,18 @@ timeline of what each battery will do.
 dryer on a smart plug, say), how long it runs and when it must be finished. HomePower finds the cheapest run of that length
 before then from the prices, switches it on at the start and, if ticked, off at the end. The runs are listed with their
 start, average price and state, and can be cancelled. With no prices for those hours (a plain "price now" sensor) it goes
-in the cheap-rate hours where they are known, and otherwise starts at once. A run left on at the end simply finishes. The appliance must start by
-itself when its power comes on.
+in the cheap-rate hours where they are known, and otherwise starts at once. A run left on at the end simply finishes. If the switch will
+not go off (at the end, or when cancelled), the run shows **switching off** and HomePower tries again each minute until it
+does, giving up 12 hours after the deadline. The appliance must start by itself when its power comes on.
 
 ## Tariff and prices
 
 Prices are needed for goals, savings and the cheap-rate features. Any of these work:
 
 - **A rates sensor** with a list of `{start, end, value}` in its attributes (Octopus, Agile, Nord Pool...) or a plain
-  "price now" sensor. The Hildebrand Glow rate sensor is found automatically.
+  "price now" sensor. The Hildebrand Glow rate sensor is found automatically. With a price-now sensor (or a flat rate),
+  the prices cannot say when the cheap rate is, so the cheap hours you type (or HomePower finds) decide it: for the
+  cheap-rate share, the month's cheap-rate column and diverting surplus at the cheap rate.
 - **A simple two-rate tariff:** type the standard rate, the cheap rate and when the cheap rate starts and ends. Quick-fill
   buttons cover Octopus Go, Intelligent Octopus Go, Economy 7, 23:30 - 07:30 and Cosy Octopus.
 - **Several cheap periods a day:** add more windows, for example `13:00-16:00, 22:00-00:00`.
@@ -386,15 +421,23 @@ importing or exporting. In **Settings > Grid meter** you choose which sources to
 a reading is used, and an unticked one is never used:
 
 - **Your own sensor:** an import sensor, optionally an export sensor to subtract. Each may be a power sensor (W/kW) or a
-  cumulative energy counter (Wh/kWh). Tick *positive when exporting* if it is the other way round.
+  cumulative energy counter (Wh/kWh). A counter that reads lower than before gives no reading until it either rises from
+  there (a reset, such as a daily counter at midnight: used at once) or comes back (a misread: skipped, never counted as
+  a burst of power). Tick *positive when exporting* if it is the other way round. With an export sensor set,
+  both must have a reading: while one is missing the next source is used.
 - **A smart meter** added on the Meters tab (see [Smart meters](#smart-meters)) with a channel on the grid connection.
 - **A battery that measures the whole house.** Each battery has a setting for this. An Anker X1 sits at the grid connection
   and does; plug-in batteries normally only measure themselves and are not used unless you say so.
-- **Hildebrand Glow**, found automatically. Best is the **Glow display's own live feed** (Glow Bright IHD or Glow Stick):
+- **Hildebrand Glow**: the [IHD tab](#in-home-displays-ihd)'s Glow account, or the Hildebrand Glow (DCC) integration,
+  found automatically. Best is the **Glow display's own live feed** (Glow Bright IHD or Glow Stick):
   in the Glow app, under the display's settings, switch on **MQTT** and point it at the broker Home Assistant uses (for
   example the Mosquitto add-on: its address, port 1883, and a Home Assistant user name and password). HomePower then
   reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. Without
   that feed, or when it goes quiet for a minute, the Hildebrand cloud sensor is used, which can run many minutes late.
+- **A meter reader added on the IHD tab**: a [HomeWizard P1 meter](#homewizard-p1-meter), read every 5 seconds on your
+  network, while its reading is fresh; else a [Tibber Pulse](#tibber-pulse), read every 5 seconds through its bridge;
+  else a [geo display](#geo), read every two minutes; else an [Octopus Home Mini](#octopus-home-mini), read once a
+  minute, while it is sending.
 - **EcoFlow's cloud figure**, as a last resort.
 
 Settings shows which source is in use. The setup check warns when the reading is more than two minutes old, and a reading
@@ -485,7 +528,8 @@ Usual setups:
   Anker meter, what its own kWh counters add from when it was added, including while Home Assistant was restarting; for
   other meters HomePower adds up the grid power) and **solar energy** (added up by HomePower). They only ever go up:
   ticking Reverse changes where the next energy is counted, never what is already counted, and a meter whose counters
-  reset or change steps (a firmware update) simply carries on. Use them as the Energy dashboard's grid and solar sources,
+  reset or change steps (a firmware update) simply carries on. A count lower than before is taken as a misread, adding
+  nothing, until it has stayed lower for 10 minutes; only then is it a reset. Use them as the Energy dashboard's grid and solar sources,
   instead of HomePower's whole-house totals, if you prefer the meter's own figures; not both for the same thing.
 - **Grid reading:** a meter with a grid part is a source for HomePower's grid reading. In **Settings > Grid meter** it is
   "A smart meter added on the Meters tab": by default it is used after your own sensor and before the batteries' readings.
@@ -573,6 +617,133 @@ moment), today by half hour and the last 7 days. HomePower adds up each socket's
 for good as **HomePower &lt;socket&gt; energy**, a sensor for the Energy dashboard's individual devices). Sockets go in
 backups and the debug file (without their names or sensors).
 
+## In-home displays (IHD)
+
+The **IHD** tab connects your smart meter's in-home display account or meter reader. Today that is **Hildebrand Glow**
+(the Bright app's login, with or without a Glow display or Glow Stick), the **HomeWizard Wi-Fi P1 meter** (see
+[below](#homewizard-p1-meter)), the **Tibber Pulse** ([below](#tibber-pulse)), **geo** displays ([below](#geo)), the **Octopus Home Mini**
+([below](#octopus-home-mini)) and **n3rgy** ([below](#n3rgy)). The top of the tab shows the figures at a glance, from whatever is set up: power now
+(importing or exporting; a P1 meter's first, as it is seconds old), electricity and gas used today with their cost, the
+total cost today, export today, the unit rate and standing charge, and a P1 meter's gas reading. With a Glow account
+HomePower shows, for each smart meter (electricity and gas):
+
+- usage today (from the DCC, half-hourly; until about 01:05 it shows yesterday's, as the DCC is still completing it),
+  cost today, export today (where the account has an export meter), the unit rate, standing charge and tariff;
+- with a Glow display: its power now and the meter's own register;
+- the meter points (verified or not, and until when the data may be read; their numbers are on the diagnostic sensors
+  only) and whether each Glow display is online (it sent something in the last 10 minutes).
+
+Each is a sensor on a device per meter (**Smart electricity meter**, **Smart gas meter**), with the same names, units and
+state classes the Hildebrand Glow (DCC) integration gives them, so **Usage (today)** and **Cost (today)** go straight into
+the Energy dashboard. The DCC data is asked for every 5 minutes, but only in the half-hour windows when there can be
+something new; a display's power and last-seen time once a minute. HomePower also uses the display's power as a grid
+reading (see [Grid reading](#grid-reading)) and its rate sensor as the price now when you have not picked one.
+
+**The display's MQTT feed.** Tick *Use the display's MQTT feed* (needs the MQTT integration, and the display publishing
+to the broker Home Assistant uses) and usage today, the rates, the meter registers (gas in m³) and the power come from the
+display every few seconds instead of from Hildebrand's servers. A zero or a dip in a register, and any fall in today's
+usage other than the daily reset just after midnight, is left out, so the Energy dashboard never counts a register twice.
+The topic prefix is optional: empty accepts the display's messages under any prefix. The export register is made but
+switched off; switch it on if you export. If the feed goes quiet for 5 minutes (the display or the broker down), the
+figures come from Hildebrand's servers until it sends again: the display's power through the API where the account has
+it, today's usage from the DCC's half hours (never shown going down within the day), the rates from the tariff; the
+registers keep the feed's last values. The meter's card on the IHD tab says when this is happening.
+
+**Catch up** asks Hildebrand to fetch the newest readings from the DCC, and **Clear cache** makes it drop what it
+cached, for readings that look stale; both then read the data again at once. They are also the `homepower.glow_catchup`
+and `homepower.glow_clear_cache` actions.
+
+**Moving from the Hildebrand Glow (DCC) integration.** When that integration is set up, the IHD tab offers to **take
+over** from it: its login (and MQTT choice) is kept in HomePower, the integration is turned off (not deleted: turn it on
+again under Settings > Devices & services if you change your mind, after removing the account here), its sensors move
+to HomePower **under the same entity ids**, with what you set on them (name, icon, area, display unit, hidden or
+disabled), so dashboards, automations and the Energy dashboard's history carry on. HomePower restarts to make them. A sensor HomePower had already made for the same meter
+gives way to the Glow one's id.
+
+The login is kept in HomePower's own storage, like EcoFlow's keys: never in backups, the debug file or diagnostics. If
+Hildebrand refuses it later, the tab says so and HomePower stops asking until you enter it again. **Remove** forgets the
+login and removes the sensors and their devices (their history stays in Home Assistant).
+
+### HomeWizard P1 meter
+
+A HomeWizard **Wi-Fi P1 meter** plugs into a smart meter's P1 (DSMR) port and answers on your home network. Add it on the
+IHD tab with its IP address (as the HomeWizard app shows it; give it a fixed address in your router), in one of two ways:
+
+- **Save** reads it over its **Local API** (v1): switch that on first in the HomeWizard app (Settings > Meters > your
+  meter > Local API).
+- **Pair with the button** uses its newer API (v2, recent firmware): press the button on the P1 meter within a minute.
+  HomePower then gets its own token and reads it over HTTPS, checked against HomeWizard's own certificate. A token the
+  meter refuses later is said on the tab: remove the meter and pair it again.
+
+It is read every 5 seconds. Each meter is a device (**HomeWizard**) with **Power (now)** (negative while exporting),
+**Energy imported** and **Energy exported** (its registers: ready for the Energy dashboard), **Gas** (m³, where a gas
+meter is connected to the smart meter) and **Tariff now**; each phase's power, voltage and current, each tariff's
+registers and the Wi-Fi strength are made too but switched off. Power is left unavailable once it has not answered for 30
+seconds; the registers keep their last value. The settings (and the token) are kept in HomePower's own storage, never in
+backups or diagnostics (which leave out its serial and address too).
+
+HomePower can use its power as the grid reading: **A meter reader added on the IHD tab** in Settings > Where the grid
+reading comes from (after the Glow display; an order saved before it existed gets it after the Glow, or last but the
+cloud figure without one). Only the P1 meter is read so far (not HomeWizard's sockets or kWh meters).
+
+### Octopus Home Mini
+
+The Octopus Home Mini sends your electricity smart meter's readings to Octopus; HomePower reads them back through
+Octopus's API. **Add Octopus account** asks for the account number (A-…) and an API key (on octopus.energy under
+Personal details > API access; it is kept in Home Assistant and sent only to Octopus). The account's smart electricity
+meters are found from it, and each is read once a minute (Octopus allows about 100 requests an hour; after a failure, such
+as a rate limit, reads slow down, doubling each time up to 15 minutes, and come back to once a minute when they work).
+
+For each meter there is a device with: **Power (now)** (the newest half hour's demand, while the Home Mini is sending),
+**Usage today** (today's half hours added up), **Energy imported** (the register, for the Energy dashboard) and
+**Energy exported** (made but switched off; switch it on if you export). If the key is refused later, it is not tried
+again until you save it again. Its power can be the grid reading (**A meter reader added on the IHD tab**, after a P1
+meter). Gas is not read: the Home Mini's gas comes only every half hour, and late.
+
+### Tibber Pulse
+
+The Tibber Pulse IR reads your meter's optical port; its bridge keeps the meter's newest SML frame, and HomePower reads
+it on your home network every 5 seconds. **Add Tibber Pulse** asks for the bridge's address, the password printed on it
+(like `AD56-54BA`) and the Pulse's node number (1 unless the bridge has more than one). The bridge's web server is off
+until you switch it on once: unplug and replug the bridge twice, three seconds apart, so it opens its own Wi-Fi
+(`Tibber Bridge`, the same password), open `http://10.133.70.1/` (user `admin`, that password), and set
+`webserver_force_enable` (param 39) to true and store it (newer firmware: in its console, `param_set 39 TRUE` then
+`param_store`); then replug it. The Pulse P1/HAN models are not read this way.
+
+There is a device with **Power (now)**, **Energy imported** and **Energy exported** (for the Energy dashboard) and, made
+but switched off, the power per phase where the meter sends it. Its power can be the grid reading (after a P1 meter). A
+refused password is not tried again until you save it again.
+
+### n3rgy
+
+n3rgy gives a home's own smart meter data from the DCC, keyed by the in-home display's MAC address, once the home is
+signed up on n3rgy's consumer site (data.n3rgy.com) with that MAC and the MPAN. **Add n3rgy** asks for the MAC (with or
+without hyphens). Electricity and gas (where n3rgy has them) are read every half hour, slower after a failure: each has a
+device with **Usage today** (the half hours come in hours late, so it lags), **Usage yesterday** (once all of its half
+hours have come) and **Newest half hour**. Gas is in m³ unless n3rgy says kWh. It is historic, so there is no power now
+and it is never the grid reading.
+
+### geo
+
+A geo Trio (with its Wi-Fi module) or SeeZero display sends to geo's cloud; HomePower reads it there with the geo app's
+login (email address and password), every two minutes, slower after a failure. geo retired its Geo Home app in October
+2026; logins through the SeeZero app still answer, but geo may switch the service off. For electricity and gas there is a
+device each with **Power (now)**, **Usage today**, **Cost today**, **Unit rate** and **Meter reading** (kWh; gas in m³),
+where geo gives them. The electricity power can be the grid reading (after a P1 meter and a Tibber Pulse). A refused
+login is not tried again until you save it again.
+
+### Chameleon displays
+
+A Chameleon display (IHD3 / IHD6, CAD or not) sends its readings only to Chameleon's own cloud, which offers no consumer
+interface (no local feed, no public API), so the display itself cannot be read. Its smart meter can be: the IHD tab's
+**Chameleon** card offers both ways, each opening its form:
+
+- **the Bright app** (Hildebrand's, free): sign up in the app with your meter's details, then add that login as the Glow
+  account above. With no Glow hardware it gives the DCC's half hours (usage, cost, rates), hours behind;
+- **n3rgy** ([above](#n3rgy)), keyed by the Chameleon display's MAC address (in its settings).
+
+For the power second by second, a Glow display or Glow Stick paired with the meter (then read as Glow) adds it.
+
 ## Solar
 
 - **Panels per battery:** each battery can be marked as having solar panels (yes / no / detect automatically when it
@@ -638,7 +809,8 @@ backups and the debug file (without their names or sensors).
   draws over 1 kW), and charging alongside it stays within the house import limit.
 - **Cold batteries:** where a battery reports its temperature, a charge HomePower asks for is halved below 5 °C and turned
   into Hold below 0 °C; and wherever a battery says how much charging power it can take now (an Anker lowers it when cold),
-  it is never asked for more. The battery's reason says so. A reading of exactly 0 °C is taken as not reported (a battery
+  it is never asked for more. The battery's reason says so. An X1's temperature is its coldest pack's (its own
+  internal temperature is the inverter's, often 10 °C or more warmer in winter). A reading of exactly 0 °C is taken as not reported (a battery
   without the reading answers 0). Charging that keeps export under the export limit is left as it is (less of it would
   put export over the limit; the battery's own protection still limits a cold battery).
 - **Manufacturer protection:** if a battery reports its own protection is active, HomePower does not override it and
@@ -744,7 +916,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **Grid down (Anker X1):** when an X1 reports the grid is lost it is running the house itself, so HomePower sends it no commands until the grid is back, shows a *Grid down* chip and raises an alert. Backup mode is not switched on for you, because it would stop the battery discharging below the reserve during the outage.
 - **Tariff comparison (Insights):** HomePower records your grid import and export every half-hour (about 200 days; the half-hourly house load and solar are kept for the what-if below). List other tariffs in Settings > Compare tariffs, one per line (`Octopus Go; peak=0.28; cheap=0.07; window=00:30-05:30; export=0.15; standing=0.45`; rates per kWh, standing per day), and Insights prices the same recorded usage on each. It is what your house and battery actually did, so a tariff that suits a different battery schedule could do better than shown. A *Month by month* chart shows each tariff's cost per month, and if another tariff would have been cheaper than the first one you list (taken to be the one you are on) for the last three or more complete months, Insights says so and sends one heads-up a day.
 - **Surplus load in cheap hours:** the solar-surplus switch can also be switched on during cheap-rate hours (Settings > Solar surplus).
-- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
+- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. A limit above 30 kW, more than the X1's limit takes, is not mirrored (treated as none). The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
 - **Battery details (the cog on a battery card, or *Details* on the Batteries tab):** everything about one battery in one place, laid out like its page in Home Assistant. *Readings now*, a chart of its *Charge level* over the last hour to 3 days, and *HomePower's settings for it*; *Settings you can change*, with the same limits and rules as the vendor's own integration (see below); *On the battery itself*, which is what the battery reports (an Anker's named registers with units, an EcoFlow's values named the way the EcoFlow integration names them); *Why it did that*, one list of what HomePower told it to do and why (with the readings behind each decision: charge, grid, price, cheap rate, backup or away) and what happened (commands sent, results, alerts), newest first, and its firmware changes; and the matching *Home Assistant device* with its controls and sensors. Changes to the battery's own settings always ask first, are checked before anything is sent, and can only be made by an administrator.
   - *Anker Solarbank:* operating mode (only the modes that battery supports), charging limit (80-100 %), discharge limit (0-20 %) and backup reserve (0-100 %, only while the reserve is switched on in the Anker app; kept between the discharge and charging limits).
   - *Anker X1:* work mode, export and import limit mode and value (watts, or percent of rated power), and the comms watchdog (30-3600 s).
@@ -837,6 +1009,7 @@ notifications. Both optionally go to a `notify.*` service as well.
 | Schedules | Add, edit, enable and delete schedules |
 | Batteries | Add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house |
 | Meters | Smart meters on the grid connection or on solar from another inverter: add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
+| IHD | Your smart meter's in-home display account (Hildebrand Glow) and HomeWizard P1 meters: each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
 | Sockets | Sensors that measure power used inside the house (smart plugs, sub-meters): add, edit and remove them, each one's power now, energy, share of the house and cost today, and the last week. See [Sockets](#sockets) |
 | Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, EcoFlow over the cloud), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
 | Settings | Everything in the [settings reference](#settings-reference) |
@@ -962,6 +1135,10 @@ sensors there.
 
 **Switches:** Pause control, Backup mode, Away mode.
 
+**The IHD tab's Glow account:** a device per smart meter with Usage (today), Cost (today), Export (today), Rate, Standing
+charge, Power (now), Meter reading, Tariff, Last reading and its meter point; a **Connectivity** binary sensor per Glow
+display. See [In-home displays](#in-home-displays-ihd).
+
 **Services:**
 
 | Service | What it does |
@@ -973,6 +1150,8 @@ sensors there.
 | `homepower.away` | Away mode on or off |
 | `homepower.apply_scene` | Switch to a saved scene by name |
 | `homepower.test_control` | Run the control test on a battery and return the result |
+| `homepower.glow_catchup` | The IHD tab's Glow account: ask Hildebrand to fetch the newest DCC readings, then read them |
+| `homepower.glow_clear_cache` | The IHD tab's Glow account: make Hildebrand drop its cached data, then read it again |
 
 Batteries are named by their ID, shown as *Battery ID (for actions)* in each battery's details in the panel; `device_ids`
 takes one ID or a list. A mistyped ID is refused with a message rather than ignored.
@@ -1232,9 +1411,26 @@ far: translations are welcome, see [the translators' guide](custom_components/ho
 setup and Configure forms, entity names and Repairs follow Home Assistant's own translation files. The messages HomePower
 itself writes (each battery's reason, plan notes, alert texts) are still in English.
 
+## Disclaimer
+
+HomePower is a free, independent project, provided **"as is", without warranty of any kind**, express or implied,
+including fitness for a particular purpose. You use it entirely at your own risk. To the fullest extent the law allows, no
+liability is accepted by the author or contributors for any loss or damage of any kind arising from its use or from not
+being able to use it, including damage to batteries, inverters, smart meters or other equipment, voided warranties, fire
+or electrical faults, higher energy bills or tariff charges, lost savings or export income, power cuts or lost backup
+power, and lost or wrong data. Figures it shows (savings, efficiency, capacity, forecasts, tariff comparisons) are
+estimates, not advice.
+
+HomePower talks to your devices over interfaces their makers may change or not support, and it can command batteries to
+charge, discharge or hold. It is not made, endorsed or supported by Anker, EcoFlow, Hildebrand, Octopus, HomeWizard,
+Tibber, geo, n3rgy or any other manufacturer or supplier named here; their names and trademarks belong to their owners.
+Keep your equipment within its own limits and its maker's instructions, follow your electrician's and supplier's advice,
+and do not rely on HomePower for anything safety-critical. The [LICENSE](LICENSE) (MIT) applies in full.
+
 ## License
 
-MIT, see [LICENSE](LICENSE).
+MIT, see [LICENSE](LICENSE). The IHD tab's Glow code is ported from the Hildebrand Glow (DCC) integration (MIT, Copyright
+(c) 2019 Harley Watson); its notice is kept in `drivers/glow_api.py`.
 
 <!-- ha-marketplace:exclude-start -->
 ## Releases
@@ -1246,6 +1442,20 @@ MIT, see [LICENSE](LICENSE).
 - `<version>` is `"version"` in `custom_components/homepower/manifest.json`. After each release the workflow moves `develop`
   on by one patch number by itself (pull before you carry on working); edit the number yourself for a bigger jump. A
   pre-release build fails with a clear message if the version is not newer than the latest release.
+
+## Contributing
+
+Pull requests are welcome: bug fixes, support for more batteries and meters, translations, clearer wording.
+
+- **Target `develop`, not `master`.** `master` only ever receives releases (see Releases above). A pull request made against
+  `master` is out of date the moment it is opened: please retarget it to `develop`.
+- **Check that it is not already fixed.** `develop` usually runs ahead of the latest release. Before you start, look at the
+  newest [pre-release](https://github.com/raymondjstone/HomePower/releases) (and the `develop` branch, and the closed issues):
+  if a beta already contains the change, a pull request for it is not needed. The exception is a solution that is better than
+  the one in the beta; then say in the pull request what the beta's version gets wrong or what yours does better, and it will
+  be judged on that.
+- **Keep the checks passing:** the tests under Development below, run on each push. A change comes with the tests that cover
+  it (combined coverage is kept at 100%), and text shown in the panel goes through `_t()` (see the translators' guide).
 
 ## Development
 

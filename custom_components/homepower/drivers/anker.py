@@ -19,7 +19,7 @@ from typing import Any
 import asyncio
 import logging
 
-from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.models import Actual, Desired, DeviceConfig, Mode, Pack
 import time
 
 from ..core.anker_x1_map import alarm_texts
@@ -44,6 +44,30 @@ STATUS = {1: "on_grid", 2: "off_grid", 3: "standby", 4: "fault"}       # the sys
 TOTALS = {"charge": 10022, "discharge": 10024, "load": 10026, "grid_in": 10030, "grid_out": 10034}
 # the models whose lifetime totals Anker publishes (its Modbus protocol document); on others they are not known to be kept
 TOTAL_STEP_KWH = 5.0        # more than a battery's lifetime counter can grow between two reads seconds apart
+X1_LIMIT_MAX_W = 30000       # the most an X1's own import/export limit is set to (Anker's app and its integration's range)
+PACK_STATUS = {1: "charging", 2: "discharging", 3: "standby", 4: "sleep", 5: "SOC/SOH correction", 6: "heating"}
+
+
+def _kwh10(raw: int) -> float | None:
+    """A capacity in tenths of a kWh; 0, or more than any home battery holds, is no reading."""
+    return raw / 10 if 0 < raw <= 10000 else None
+
+
+def _deg(raw: int) -> float | None:
+    """A pack temperature: whole degrees (Anker's X1 document: gain 1), below 0 as a negative 16-bit number; beyond what a
+    battery can be is no reading."""
+    t = raw - 0x10000 if raw & 0x8000 else raw
+    return float(t) if -40 <= t <= 100 else None
+
+
+def x1_pack(n: int, r: list[int], ident: tuple[str | None, str | None, str | None], order: str) -> Pack:
+    """One X1 pack from its 12 live registers (block + 34: rated capacity u32 0.1 kWh, status, voltage 0.1 V, power i32 W
+    + discharging, SOC %, SOH %, total discharge u32, maximum and minimum temperature) and its model, serial and software."""
+    return Pack(n=n, model=ident[0], serial=ident[1], software=ident[2], capacity_kwh=_kwh10(to_u32(r[0], r[1], order)),
+                status=PACK_STATUS.get(r[2]), voltage_v=r[3] / 10 if r[3] else None,
+                power_w=float(-to_i32(r[4], r[5], order)),                   # the X1 counts + discharging; HomePower + charging
+                soc=float(r[6]) if r[6] <= 100 else None, soh=float(r[7]) if 0 < r[7] <= 100 else None,
+                temp_max_c=_deg(r[10]), temp_min_c=_deg(r[11]))
 TOTALS_MODELS = frozenset({"anker_solarbank_max_ac", "anker_solarbank_max", "anker_xe_ac", "anker_xe"})
 EPS_MODELS = frozenset({"anker_e5000_pro"})     # the off-grid (backup) port power (10233), as the Anker SOLIX Extras integration finds
 PV_TOTAL_FRESH_S = 60       # X1 total PV power is read every 15 s: older than this it is no longer "now"
@@ -78,6 +102,11 @@ class AnkerModbusDriver:
         self._tot_last: dict[str, float] = {}      # the last good lifetime totals (they never go down)
         self._tot_pend: dict[str, float] = {}      # a first value or a jump, waiting for the next read to agree with it
         self._packs_at = 0.0
+        self._packs: tuple[Pack, ...] = ()
+        self._pack_ident: dict[int, tuple[str | None, str | None, str | None]] = {}   # X1: each pack's model, serial, software
+        self._ident_at = 0.0                   # when the packs' model / serial / software are next read (they rarely change)
+        self._inner_temp: float | None = None  # X1: its inverter's internal temperature (10156): the battery's only without packs
+        self._rated: float | None = None       # rated capacity (10250, kWh), expansion batteries included
         self._pv: tuple[Any, ...] = ()                   # X1: ((V, A) x 8) from 10167-10182
         self._pv_total: float | None = None    # X1: total PV power, 10183
         self._pv_at = 0.0
@@ -201,6 +230,8 @@ class AnkerModbusDriver:
         soh = self._soh if x1 else (float(inp[15]) if 0 < inp[15] <= 100 else None)     # a Solarbank's: 10015, in the block
         return Actual(
             online=True, off_grid=off_grid, protected=bool(off_grid), alarms=alarms, firmware=self._firmware, temp_c=self._temp, limits=self._limits, pack_v=self._pack_v, own_kwh=self._own_kwh, soh=soh,
+            packs=self._packs if x1 else (), rated_kwh=self._rated,
+            inner_temp_c=self._inner_temp if x1 else None,
             status=status, avail_charge_w=self._avail(inp, 10036), avail_discharge_w=self._avail(inp, 10038),
             eps_w=None if x1 else self._eps, totals=None if x1 else self._totals(inp),
             grid_metered=None if not x1 or self._meter_status is None else self._meter_status == 0,
@@ -229,15 +260,22 @@ class AnkerModbusDriver:
                 self._limits = (lim[0], lim[1], lim[2], bool(lim[3]))
             except ModbusError:
                 self._limits = None
-            try:   # its battery temperature (10156, INT16, tenths of a degree), as an X1's
+            try:   # its battery temperature (10156, INT16, tenths of a degree: users report it as the battery's on the Solarbanks)
                 t = (await self.client.read_input(10156, 1))[0]
                 self._temp = round((t - 0x10000 if t & 0x8000 else t) / 10, 1)
             except ModbusError:
                 self._temp = None
+            if now >= self._packs_at:      # its rated capacity, expansion batteries included (10250, UINT32, tenths of a kWh)
+                self._packs_at = now + 300
+                try:
+                    r = await self.client.read_input(10250, 2)
+                    self._rated = _kwh10(to_u32(r[0], r[1], self._order or "big"))
+                except ModbusError:
+                    pass
             return
-        try:
+        try:   # the inverter's internal temperature (Anker's X1 document: 10156, INT16): the battery's own is each pack's
             t = (await self.client.read_input(10156, 1))[0]
-            self._temp = round((t - 0x10000 if t & 0x8000 else t) / 10, 1)
+            self._inner_temp = round((t - 0x10000 if t & 0x8000 else t) / 10, 1)
         except ModbusError as err:
             if err.code is None:
                 return          # it is not answering at all: the other extras would only wait as long again
@@ -245,28 +283,62 @@ class AnkerModbusDriver:
             self._meter_status = (await self.client.read_input(10631, 1))[0]
         except ModbusError:
             self._meter_status = None
-        if now >= self._packs_at:      # battery pack voltages every 5 minutes (pack n voltage = 10321 + 56 (n-1))
+        if now >= self._packs_at:      # its battery packs every 5 minutes
             self._packs_at = now + 300
-            volts = []
-            for n in range(6):
-                try:
-                    v = (await self.client.read_input(10321 + 56 * n, 1))[0]
-                except ModbusError:
-                    break
-                if v:
-                    volts.append(v)
-            self._pack_v = tuple(volts)
+            await self._read_packs(now)
             try:      # its state of health (%, Anker's X1 register list): 0 or above 100 is no reading
                 h = (await self.client.read_input(10257, 1))[0]
                 self._soh = float(h) if 0 < h <= 100 else None
             except ModbusError:
                 self._soh = None
+        packs_t = [p.temp_min_c for p in self._packs if p.temp_min_c is not None]
+        # the battery's temperature is its coldest pack's (what charging must allow for); the inverter's only without pack readings
+        self._temp = min(packs_t) if packs_t else self._inner_temp
         if self._firmware is None or self._fw_at is None or now - self._fw_at > 6 * 3600:
             try:
                 self._firmware = to_text_low_first(await self.client.read_input(10112, 6)) or None
                 self._fw_at = now
             except ModbusError:
                 pass
+
+    async def _read_packs(self, now: float) -> None:
+        """X1: how many packs (10249), the rated capacity (10250), and each pack's block (pack n at 10284 + 56 (n-1), Anker's X1
+        document): its live figures each time, its model / serial / software every few hours. A pack that does not answer
+        ends the list; its voltages also feed the health trend."""
+        order = self._order or "big"
+        try:
+            head = await self.client.read_input(10249, 3)
+        except ModbusError as err:
+            if err.code is None:
+                return       # no answer (a moment's timeout): the last packs stand, rather than none and the inverter's warmth
+            head = None
+        if head is not None:
+            self._rated = _kwh10(to_u32(head[1], head[2], order))
+        count = head[0] if head is not None and 1 <= head[0] <= 6 else 6       # (no count: look at all six places)
+        ident_due = now >= self._ident_at
+        packs: list[Pack] = []
+        for i in range(count):
+            b = 10284 + 56 * i
+            try:
+                r = await self.client.read_input(b + 34, 12)
+            except ModbusError as err:
+                if err.code is None:
+                    return   # no answer: the last packs stand (a refusal is the end of the list)
+                break
+            if not r[3] and not to_u32(r[0], r[1], order):
+                continue                       # an empty place (no voltage, no capacity)
+            if ident_due or i not in self._pack_ident:
+                try:
+                    s = await self.client.read_input(b, 34)
+                    self._pack_ident[i] = (to_text_low_first(s[0:10]) or None, to_text_low_first(s[10:22]) or None,
+                                           to_text_low_first(s[22:28]) or None)
+                except ModbusError:
+                    self._pack_ident.setdefault(i, (None, None, None))
+            packs.append(x1_pack(i + 1, r, self._pack_ident[i], order))
+        if ident_due:
+            self._ident_at = now + 6 * 3600
+        self._packs = tuple(packs)
+        self._pack_v = tuple(p.voltage_v for p in packs if p.voltage_v)
 
     async def _refresh_eps(self) -> None:
         """A Solarbank's off-grid (backup) port: its power now (10233-10234, signed 32-bit W; the E5000 Pro has it). A model
@@ -459,6 +531,8 @@ class AnkerModbusDriver:
         hold = await self.client.read_holding(10074, 6)
         order, changed = self._order, []
         for label, base, want in (("export", 0, export_w), ("import", 3, import_w)):
+            if want and want > X1_LIMIT_MAX_W:
+                want = None      # more than the X1's limit takes (Anker's own tools stop at 30 kW): not mirrored, as if none
             mode, cur = hold[base], to_u32(hold[base + 1], hold[base + 2], order)
             ours = mode == 2 and mine.get(label) == cur          # still the value HomePower wrote: nobody has changed it since
             if mine.get(label) is not None and not ours:
@@ -484,8 +558,10 @@ class AnkerModbusDriver:
             if not ours and label not in orig:
                 orig[label] = [int(mode), int(cur)]              # what the slot had before HomePower's first write
             await self.client.write_multiple(10074 + base + 1, from_i32(int(want), order))
-            await self.client.write_register(10074 + base, 2)
+            # HomePower's from here: a slot already in fixed watts has its new value in force even if the mode write fails,
+            # and it must still be put back when HomePower's limit is cleared (a slot that was off is not ours next time)
             mine[label] = int(want)
+            await self.client.write_register(10074 + base, 2)
             changed.append(f"{label} limit {want} W")
         return changed
 

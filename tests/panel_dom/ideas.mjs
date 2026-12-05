@@ -76,10 +76,12 @@ check(el.shadowRoot.textContent.includes("Likely to finish at 90%"), "one figure
 const realHass = el._hass;
 el._hass = { ...el._hass, states: { "switch.dishwasher": { state: "off", attributes: {} }, "light.x": { state: "on", attributes: {} } } };
 el.live = { ...el.live, currency: "£", appliances: [{ id: "r1", entity_id: "switch.dishwasher", name: "Dishwasher", minutes: 120, start: "2026-12-04T02:00:00+00:00", price: 0.08, state: "waiting", note: "" },
-  { id: "r2", entity_id: "switch.dryer", name: "Dryer", minutes: 60, start: "2026-12-03T10:00:00+00:00", price: null, state: "failed", note: "could not switch on" }] };
+  { id: "r2", entity_id: "switch.dryer", name: "Dryer", minutes: 60, start: "2026-12-03T10:00:00+00:00", price: null, state: "failed", note: "could not switch on" },
+  { id: "r3", entity_id: "switch.immersion", name: "Immersion", minutes: 60, start: "2026-12-03T09:00:00+00:00", price: null, state: "stopping", note: "could not switch off: no answer; trying again" }] };
 el._render();
 const apc = card("Run an appliance at the cheapest time");
-check(!!apc && apc.textContent.includes("Dishwasher") && apc.textContent.includes("£0.080") && apc.textContent.includes("could not switch on") && apc.querySelectorAll("[data-act=appliance-cancel]").length === 1, "the runs are listed, with a cancel button on the waiting one");
+check(!!apc && apc.textContent.includes("Dishwasher") && apc.textContent.includes("£0.080") && apc.textContent.includes("could not switch on") && apc.querySelectorAll("[data-act=appliance-cancel]").length === 2, "the runs are listed, with a cancel button on the waiting one");
+check(/switching off/.test(apc.textContent) && /trying again/.test(apc.textContent), "a run whose switch would not go off: shown as switching off, still cancellable");
 check(!!apc.querySelector('option[value="switch.dishwasher"]') && !apc.querySelector('option[value="light.x"]'), "the switch list offers switches only");
 $("#ap-entity").value = "switch.dish"; $("#ap-minutes").value = "45";
 el.live = { ...el.live, goal_ranges: { Morning: { low: 80, mid: 85, high: 88, target: 90, slots: 41, short: true } } }; el._render();

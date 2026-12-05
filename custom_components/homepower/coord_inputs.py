@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .core.meters import MeterReading
 from .core.models import Actual, battery_ac_w, battery_pv_used
+from .const import DOMAIN
 from .coord_base import _LOGGER, GLOW_DOMAIN, OTHER_SOLAR, _real
 
 
@@ -26,6 +27,12 @@ if TYPE_CHECKING:
     from .adapters.base import DeviceAdapter
     from .core.settings import AppSettings
     from .manager import HomePowerManager
+
+
+def _glow_export(e: Any, uid: str) -> bool:
+    """A Glow meter's export counter (its unique id is the export resource's, as bare as the usage one's): never the
+    grid's import."""
+    return any("export" in str(v or "").lower() for v in (getattr(e, "translation_key", None), getattr(e, "original_name", None), uid))
 
 
 class InputsMixin:
@@ -57,9 +64,10 @@ class InputsMixin:
             from homeassistant.helpers import device_registry as dr, entity_registry as er
             ereg, dreg = er.async_get(self.hass), dr.async_get(self.hass)
             for e in ereg.entities.values():
-                if e.platform != GLOW_DOMAIN or e.domain != "sensor" or e.disabled_by:
+                own = e.platform == DOMAIN and str(e.unique_id or "").startswith("glow_")     # the IHD tab's Glow account
+                if (e.platform != GLOW_DOMAIN and not own) or e.domain != "sensor" or e.disabled_by:
                     continue
-                uid = str(e.unique_id or "")
+                uid = str(e.unique_id or "").removeprefix("glow_") if own else str(e.unique_id or "")
                 dev = dreg.async_get(e.device_id) if e.device_id else None
                 elec = dev is not None and "electric" in str(dev.name_by_user or dev.name or "").lower()
                 if uid.endswith("-power") and (e.device_class or e.original_device_class) in ("power", None):
@@ -67,7 +75,7 @@ class InputsMixin:
                         found["power"] = e.entity_id
                 elif uid.endswith("-rate") and elec:
                     found["rate"] = e.entity_id
-                elif elec and (e.device_class or e.original_device_class) == "energy" and uid and "-" not in uid[-12:]:
+                elif elec and (e.device_class or e.original_device_class) == "energy" and uid and "-" not in uid[-12:]                         and not _glow_export(e, uid):
                     found["usage"] = e.entity_id   # HandyHat original: only a daily kWh counter, no live power
         except Exception as err:  # noqa: BLE001 - registries unavailable: no auto-detection
             _LOGGER.debug("glow lookup failed: %s", err)
@@ -116,7 +124,9 @@ class InputsMixin:
         reading. Sources: "sensor" = the sensor the user picked; "meter" = a smart meter added in HomePower (the panel's
         Meters tab) with a channel on the grid connection; "battery" = a battery on the local network whose meter
         measures the whole house (many only measure themselves: see _measures_house); "glow" = Hildebrand Glow found
-        automatically (smart-meter data, which can run late); "cloud" = a cloud-reported figure (EcoFlow)."""
+        automatically (smart-meter data, which can run late); "ihd" = a reader added on the IHD tab (a HomeWizard P1
+        meter, a Tibber Pulse, a geo display, an Octopus Home Mini);
+        "cloud" = a cloud-reported figure (EcoFlow)."""
         s = self.settings
         cfgs = {x.config.device_id: x.config for x in self.adapters}
 
@@ -154,6 +164,11 @@ class InputsMixin:
             if live is not None:
                 self.grid_source, self.grid_age_s, self.grid_source_key = "Glow display (local MQTT)", live[1], "glow"
                 return live[0]
+            acc = getattr(self.manager, "glow", None)        # the IHD tab's Glow account: its display's power, if it has one
+            own: tuple[float, float] | None = acc.power_w() if acc is not None else None
+            if own is not None:
+                self.grid_source, self.grid_age_s, self.grid_source_key = "Glow display (IHD tab)", own[1], "glow"
+                return own[0]
             g = self._glow()
             ent = g.get("power", "") or g.get("usage", "")
             # (never turned round: "positive when exporting" is said of the sensor you picked, and the Glow is used only without one)
@@ -162,9 +177,26 @@ class InputsMixin:
                 self.grid_source_key = "glow"
             return v
 
+        def from_ihd() -> float | None:
+            # a meter reader added on the IHD tab (a HomeWizard P1 meter, else a Tibber Pulse, a geo display, an Octopus Home Mini), while its reading is fresh
+            hws, octo = getattr(self.manager, "homewizard", None), getattr(self.manager, "octopus", None)
+            pulse = getattr(self.manager, "tibber", None)
+            got: tuple[float, float, str] | None = hws.power_w() if hws is not None else None
+            if got is None and pulse is not None:
+                got = pulse.power_w()
+            geo = getattr(self.manager, "geo", None)
+            if got is None and geo is not None:
+                got = geo.power_w()
+            if got is None and octo is not None:
+                got = octo.power_w()
+            if got is None:
+                return None
+            self.grid_source, self.grid_age_s, self.grid_source_key = f"{got[2]} (IHD tab)", got[1], "ihd"
+            return got[0]
+
         sources: dict[str, Callable[[], float | None]] = {
             "sensor": lambda: from_sensor(s.grid_entity, s.grid_invert) if (s.grid_entity or s.grid_export_entity) else None,
-            "meter": from_meter, "battery": lambda: from_battery(True), "glow": glow, "cloud": lambda: from_battery(False),
+            "meter": from_meter, "battery": lambda: from_battery(True), "glow": glow, "ihd": from_ihd, "cloud": lambda: from_battery(False),
         }
         for name in s.grid_order:
             v = sources[name]()
@@ -218,6 +250,10 @@ class InputsMixin:
         imp, exp = out
         if imp is None:
             return None if exp is None or imp_ent else -exp
+        if exp is None and s.grid_export_entity:
+            # the export half has no reading (unavailable, or a counter not read twice yet): import alone is not the grid (while
+            # exporting, the import sensor reads 0, which would look like a balanced house): no reading, the next source is used
+            return None
         return imp - (exp or 0.0)
 
     def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float) -> float | None:

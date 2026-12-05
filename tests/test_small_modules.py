@@ -169,6 +169,41 @@ def test_live_feed_reconnects_with_a_growing_wait(monkeypatch):
     asyncio.run(run())
 
 
+def test_live_feed_asks_for_the_mqtt_login_again_when_never_let_in(monkeypatch):
+    made = []
+    install(monkeypatch, aiomqtt(made))
+    real_sleep = asyncio.sleep
+
+    async def fake_sleep(s, *a):
+        await real_sleep(0)
+    monkeypatch.setattr(ecoflow_live.asyncio, "sleep", fake_sleep)
+
+    class NewLogin(Api):
+        asked = 0
+
+        async def certification(self):
+            NewLogin.asked += 1
+            if NewLogin.asked == 3:
+                raise RuntimeError("EcoFlow is down")             # asking again can fail too: the last login is tried
+            return {"certificateAccount": "acct", "certificatePassword": f"pw{NewLogin.asked}", "url": "broker", "port": "8883"}
+
+    async def run():
+        live = EcoFlowLive(NewLogin(), asyncio.get_running_loop())
+        live.enabled = True
+        Client.refuse = 9                                            # the old login refused (EcoFlow issued a new one)
+        live.register("SN1", print)
+        for _ in range(2000):                                        # (asyncio.sleep is patched above: real time here, for the
+            if live.connected:                                       # certificate set-up that runs off the event loop)
+                break
+            await real_sleep(0.005)
+        assert live.connected
+        passwords = [c.kw["password"] for c in made]
+        assert passwords == ["pw1"] * 3 + ["pw2"] * 3 + ["pw2"] * 3 + ["pw4"], passwords   # asked again after 3 refusals each time
+        live.stop()
+
+    asyncio.run(run())
+
+
 def test_live_feed_failure_is_reported_and_retried_later(monkeypatch):
     install(monkeypatch, aiomqtt([]))
 

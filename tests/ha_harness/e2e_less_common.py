@@ -43,6 +43,16 @@ async def main():
     assert coord._cycling("a", one, now) is None                          # one price is no spread to store across
     print("prices   : run out: no export judgement, the user's keep level, no cycling figure")
 
+    # ---- a sensor that gives only the price now (a smart meter's rate) and cheap hours typed in: the hours say what is cheap
+    # (else the cheap-rate share, the month's "at the cheap rate" and diverting at the cheap rate never knew)
+    local = dt_util.now().replace(hour=12, minute=0, second=0, microsecond=0)
+    noon = Slot(local, local + dtm.timedelta(minutes=30), 0.2886)
+    typed = RateTable(slots=[noon], offpeak_start=dtm.time(23, 30), offpeak_end=dtm.time(7, 30))
+    assert coord._is_cheap(typed, local, 0.2886) is False                                   # noon: not in 23:30-07:30
+    assert coord._is_cheap(typed, local.replace(hour=2), 0.2886) is True                    # 02:00: in it
+    assert coord._is_cheap(RateTable(slots=[noon]), local, 0.2886) is None                  # no hours, no prices: unknown
+    print("prices   : a price-now sensor and typed cheap hours: the hours say what is cheap")
+
     # ---- records saved by an older version: today's savings start again; impossible solar is taken out on loading
     today = dt_util.now().strftime("%Y-%m-%d")
     yesterday = (dt_util.now() - dtm.timedelta(days=1)).strftime("%Y-%m-%d")

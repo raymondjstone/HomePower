@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 # a rise of more than this, and more than half of what the counter said before, is a scale change (a firmware that counts in
 # other steps), not use; days of real use after a long restart are a small part of a counter's lifetime total
 METER_MAX_RISE_KWH = 50.0
+METER_DIP_S = 600.0         # an Anker meter's counter read lower than before: a misread until it has stayed lower this long
 METER_HOLD_S = 60          # a smart meter's last reading is kept this long through failed reads
 
 
@@ -234,19 +235,22 @@ class CoordMetersMixin:
             ok = r is not None and r.online and not (r.error or "").startswith("last reading kept")
             gkey, skey = meter_energy_keys(m["meter_id"])
             if (METER_KINDS.get(m.get("kind")) or {}).get("driver") in ("anker_meter", "x1_meter"):
-                self._count_meter_grid(m, r.info if ok and r is not None else None, gkey)
+                self._count_meter_grid(m, r.info if ok and r is not None else None, gkey, wall)
             else:
                 self.meter.add(gkey, wall, r.grid_w if ok and r is not None else None)
             self.meter.add(skey, wall, r.solar_w if ok and r is not None else None)
             self.meter.add(meter_house_key(m["meter_id"]), wall, r.house_w if ok and r is not None else None)    # None: none
 
-    def _count_meter_grid(self, m: dict[str, Any], info: dict[str, Any] | None, gkey: str) -> None:
+    def _count_meter_grid(self, m: dict[str, Any], info: dict[str, Any] | None, gkey: str, wall: float = 0.0) -> None:
         """An Anker meter's grid energy from its own kWh counters, added as they rise. Only the rise is added (to HomePower's
         own totals, which only ever go up), so ticking Reverse changes where the next energy is counted and never swaps the
         totals already shown (which the Energy dashboard would take as thousands of kWh at once), and a counter that resets
         or changes scale (a firmware update) is a new starting point, not a jump. The last counts are kept with the totals,
-        so energy used while Home Assistant was restarting is not lost."""
+        so energy used while Home Assistant was restarting is not lost. A count lower than the last is a misread (a battery
+        in trouble reads 0 now and then) until it has stayed lower for METER_DIP_S: taken at once as a reset, every return to
+        the real count added the whole count again (an X1's meter, about 30 kWh, piled up over 1300 kWh in two days)."""
         totals = self.meter.totals
+        dips: dict[str, tuple[float, float]] = self.__dict__.setdefault("_meter_dips", {})   # (when each counter first read lower, and what)
         for c in m.get("channels", []):
             if c.get("role") != "grid":
                 continue
@@ -256,6 +260,12 @@ class CoordMetersMixin:
                 if not isinstance(now, (int, float)) or now != now or now < 0:
                     continue                                       # no reading: the next one counts from the last
                 last = totals.get(last_key)
+                if last is not None and now < last:
+                    since, low = dips.setdefault(last_key, (wall, float(now)))
+                    if wall - since < METER_DIP_S:
+                        continue                                   # lower than before: a dip, the last count kept
+                    last = low                                     # lower for long: a reset, counted from its first count
+                dips.pop(last_key, None)
                 totals[last_key] = float(now)
                 rise = float(now) - last if last is not None else 0.0
                 if last is None or rise <= 0 or (rise > METER_MAX_RISE_KWH and rise > 0.5 * last):

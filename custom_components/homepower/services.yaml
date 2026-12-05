@@ -77,3 +77,11 @@ apply_scene:
       required: true
       selector:
         text:
+
+glow_catchup:
+  name: "Glow: catch up"
+  description: "Ask Hildebrand to fetch the smart meters' newest readings from the DCC, then read them (the IHD tab's Glow account)."
+
+glow_clear_cache:
+  name: "Glow: clear cache"
+  description: "Make Hildebrand drop its cached data for the smart meters, then read them again (the IHD tab's Glow account)."

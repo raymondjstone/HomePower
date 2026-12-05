@@ -10,11 +10,53 @@ export default (U) => {
       const r = this._reading(d);
       return `<div class="card"><div class="bat">${this._ring(r.soc, 80)}<div class="info">
         <div class="nm"><span class="dot" style="background:${this._color(i)}"></span>${esc(d.name)} ${this._linkChip(r)}</div>
-        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${_t("batteries.modes_in_out_min_soc", { p0: esc(this._profile(d.kind).label), p1: (d.supported_modes || []).map((m) => (MODES[m] || {}).label).join(", "), p2: fmtKwh(d.capacity_wh), p3: fmtW(d.max_charge_w), p4: fmtW(d.max_discharge_w), min_soc: d.min_soc })}</div></div></div>
+        <div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${d.max_discharge_w > 0 ? _t("batteries.modes_in_out_min_soc", { p0: esc(this._profile(d.kind).label), p1: (d.supported_modes || []).map((m) => (MODES[m] || {}).label).join(", "), p2: fmtKwh(d.capacity_wh), p3: fmtW(d.max_charge_w), p4: fmtW(d.max_discharge_w), min_soc: d.min_soc }) : _t("batteries.modes_in_min_soc", { p0: esc(this._profile(d.kind).label), p1: (d.supported_modes || []).map((m) => (MODES[m] || {}).label).join(", "), p2: fmtKwh(d.capacity_wh), p3: fmtW(d.max_charge_w), min_soc: d.min_soc })}</div>${this._packsSummary(d, r.lv || {})}</div></div>
         <div style="margin-top:12px;display:flex;gap:8px;align-items:center"><button class="btn sm" title="${_t("batteries.move_earlier")}" data-act="move-battery" data-dir="-1" data-id="${esc(d.device_id)}" ${i === 0 ? "disabled" : ""}><ha-icon icon="mdi:arrow-left" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="${_t("batteries.move_later")}" data-act="move-battery" data-dir="1" data-id="${esc(d.device_id)}" ${i === this.data.devices.length - 1 ? "disabled" : ""}><ha-icon icon="mdi:arrow-right" style="--mdc-icon-size:16px"></ha-icon></button><button class="btn sm" title="${_t("batteries.all_settings_and_readings")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.details")}</button><button class="btn sm" data-act="edit-battery" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("batteries.edit")}</button>
           <button class="btn sm" data-act="toggle-control" data-id="${esc(d.device_id)}" data-on="${d.control_enabled === false ? 1 : 0}">${d.control_enabled === false ? _t("batteries.allow_control") : _t("batteries.stop_control_monitor_only")}</button></div>${this._trialBlock(d)}</div>`;
     }).join("");
     return head + `<div class="grid g-cards">${cards}</div>`;
+  },
+
+  // The battery packs a battery reports (an X1's modules: each one's charge, health and temperature), or the capacity it reports
+  // with its expansion batteries (a Solarbank); and a word when that is not the capacity HomePower is set to.
+  _packsSummary(d, lv) {
+    const packs = lv.packs || [];
+    const kwh = packs.length ? packs.reduce((s, p) => s + (p.capacity_kwh || 0), 0) || lv.rated_kwh : lv.rated_kwh;
+    if (!packs.length && !kwh) return "";
+    const sub = (html) => `<div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${html}</div>`;
+    const off = kwh && d.capacity_wh && Math.abs(kwh * 1000 - d.capacity_wh) > 0.15 * d.capacity_wh
+      ? sub(`<span style="color:var(--warning-color,#b45309)">${_t("batteries.capacity_differs", { p0: fmtKwh(kwh * 1000), p1: fmtKwh(d.capacity_wh) })}</span>`) : "";
+    if (!packs.length) return sub(_t("batteries.rated_capacity_reported", { p0: fmtKwh(kwh * 1000) })) + off;
+    const models = [...new Set(packs.map((p) => p.model).filter(Boolean))].join(", ");
+    const lows = packs.map((p) => p.temp_min_c).filter((x) => x != null), highs = packs.map((p) => p.temp_max_c).filter((x) => x != null);
+    const temps = lows.length || highs.length ? _t("batteries.pack_temps", { lo: Math.min(...(lows.length ? lows : highs)), hi: Math.max(...(highs.length ? highs : lows)) }) : "";
+    const head = [_t("batteries.packs_installed", { n: packs.length }), esc(models), kwh ? fmtKwh(kwh * 1000) : "", temps].filter(Boolean).join(" · ");
+    const chips = packs.map((p) => {
+      const tip = [p.model, p.soh != null ? _t("batteries.pack_health", { p0: p.soh }) : "", this._packStatus(p.status),
+        p.temp_min_c != null ? _t("batteries.pack_temps", { lo: p.temp_min_c, hi: p.temp_max_c ?? p.temp_min_c }) : ""].filter(Boolean).join(" · ");
+      return `<span class="chip" title="${esc(tip)}">${_t("batteries.pack_chip", { n: p.n, p0: p.soc != null ? Math.round(p.soc) + "%" : "–" })}</span>`;
+    }).join(" ");
+    return sub(`<b>${_t("batteries.battery_packs")}</b>: ${head}<div style="display:flex;gap:4px;flex-wrap:wrap;margin-top:4px">${chips}</div>`) + off;
+  },
+
+  _packStatus(s) {
+    const words = { charging: _t("batteries.pack_charging"), discharging: _t("batteries.pack_discharging"), standby: _t("batteries.pack_standby"),
+      sleep: _t("batteries.pack_sleep"), "SOC/SOH correction": _t("batteries.pack_correction"), heating: _t("batteries.pack_heating") };
+    return s ? words[s] || esc(s) : "";
+  },
+
+  // The details sheet's table: one row per pack, everything it reports (serials too: what a warranty claim asks for).
+  _packsTable(lv) {
+    const packs = lv.packs || [];
+    if (!packs.length) return "";
+    const pw = (w) => (w == null ? "" : Math.abs(w) < 20 ? _t("details.idle") : (w > 0 ? _t("batteries.pack_charging") : _t("batteries.pack_discharging")) + " " + fmtW(Math.abs(w)));
+    const c = (v, unit = "") => (v == null ? "" : esc(String(v)) + unit);
+    const rows = packs.map((p) => `<tr><th>${p.n}</th><td>${c(p.model)}</td><td>${p.capacity_kwh != null ? fmtKwh(p.capacity_kwh * 1000) : ""}</td>
+      <td>${c(p.soc != null ? Math.round(p.soc) : null, "%")}</td><td>${c(p.soh, "%")}</td><td>${this._packStatus(p.status)}</td>
+      <td>${c(p.voltage_v != null ? p.voltage_v.toFixed(1) : null, " V")}</td><td>${pw(p.power_w)}</td>
+      <td>${p.temp_min_c != null ? _t("batteries.pack_temps", { lo: p.temp_min_c, hi: p.temp_max_c ?? p.temp_min_c }) : ""}</td><td>${c(p.software)}</td><td>${c(p.serial)}</td></tr>`).join("");
+    return `<div class="tblw"><table class="tbl"><tr><th>${_t("batteries.pack")}</th><th>${_t("details.model")}</th><th>${_t("details.capacity")}</th><th>${_t("details.charge")}</th><th>${_t("batteries.pack_health_head")}</th><th>${_t("details.status")}</th><th>${_t("batteries.pack_voltage")}</th><th>${_t("batteries.pack_power_now")}</th><th>${_t("details.temperature")}</th><th>${_t("details.software_version")}</th><th>${_t("batteries.pack_serial")}</th></tr>${rows}</table></div>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("batteries.packs_note")}</p>`;
   },
 
   // Guided first control (core/trial.py): offered to a monitor-only battery that can be controlled; while one runs, its step,

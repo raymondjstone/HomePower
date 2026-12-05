@@ -61,13 +61,24 @@ async def learn_serials(manager: HomePowerManager) -> None:
                 _LOGGER.debug("could not save the serial of %s", a.config.device_id, exc_info=True)
 
 
+def anker_integration_hosts(hass: HomeAssistant) -> set[str]:
+    """The addresses Anker's official integration is set up to read (each of its entries' ip_address)."""
+    try:
+        return {str(ce.data["ip_address"]) for ce in hass.config_entries.async_entries("anker_solix_official")
+                if ce.data.get("ip_address")}
+    except Exception:  # noqa: BLE001 - only narrows the scan
+        return set()
+
+
 async def scan_once(hass: HomeAssistant, entry: ConfigEntry[Any], manager: HomePowerManager) -> list[dict[str, Any]]:
     """One scan: put right the address of a known battery that moved, and offer the new ones. Returns what was found."""
     if not enabled(entry):
         return []
     await learn_serials(manager)
     await manager.learn_meter_serials()
-    skip = known_hosts(manager.devices)          # the smart meters HomePower reads are left out by discover_anker itself
+    # the smart meters HomePower reads are left out by discover_anker itself; so are the devices Anker's own integration reads
+    # (it holds their one Modbus connection: a probe from here could knock it off)
+    skip = known_hosts(manager.devices) | anker_integration_hosts(hass)
     found = [f for f in await manager.discover_anker(skip=skip) if f.get("host") not in skip]
     for f in found:
         host, port, serial = f["host"], int(f.get("port") or 502), norm_serial(f.get("serial"))

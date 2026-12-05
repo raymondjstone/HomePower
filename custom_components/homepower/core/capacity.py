@@ -20,6 +20,7 @@ KEEP = 12               # estimates kept per battery
 NEED = 3                # estimates needed before a measured capacity is given
 LOW_SHARE = 0.8         # a measured capacity below this share of the one set is warned about
 LOW_SOH = 70            # a reported state of health below this is warned about
+JUMP_PTS = 3            # charge-level points a step may move beyond what its energy could (whole-point steps, a late update)
 
 
 class CapacityLog:
@@ -46,7 +47,13 @@ class CapacityLog:
             dt = now_s - run["t"]
             run["t"] = now_s
             if sign == run["dir"]:
-                run["wh"] += abs(power_w) * dt / 3600
+                step_wh = abs(power_w) * dt / 3600
+                if capacity_wh > 0 and abs(soc - run["soc"]) > step_wh / (0.3 * capacity_wh) * 100 + JUMP_PTS:
+                    # the charge level jumped further than that energy could move even the smallest battery believed (an X1
+                    # recalibrating from 70 % to 56 % in half a minute): this run's swing is not energy, so it is dropped
+                    del self._run[did]
+                    return done
+                run["wh"] += step_wh
                 run["soc"], run["idle"] = soc, 0.0
                 return None
             if sign == 0:

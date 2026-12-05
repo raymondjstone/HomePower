@@ -93,6 +93,33 @@
       },
       "target": {
         "default": "mdi:home-battery"
+      },
+      "glow_gas_usage": {
+        "default": "mdi:fire"
+      },
+      "glow_rate": {
+        "default": "mdi:cash-multiple"
+      },
+      "glow_standing_charge": {
+        "default": "mdi:cash"
+      },
+      "glow_tariff": {
+        "default": "mdi:file-document-outline"
+      },
+      "glow_meter_reading": {
+        "default": "mdi:counter"
+      },
+      "glow_export_meter_reading": {
+        "default": "mdi:counter"
+      },
+      "glow_mpan": {
+        "default": "mdi:meter-electric-outline"
+      },
+      "glow_mprn": {
+        "default": "mdi:meter-gas-outline"
+      },
+      "glow_meter_point": {
+        "default": "mdi:meter-electric-outline"
       }
     },
     "switch": {
@@ -131,6 +158,12 @@
     },
     "apply_scene": {
       "service": "mdi:palette-swatch-variant"
+    },
+    "glow_catchup": {
+      "service": "mdi:cloud-download"
+    },
+    "glow_clear_cache": {
+      "service": "mdi:cached"
     }
   }
 }

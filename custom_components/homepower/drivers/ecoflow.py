@@ -212,6 +212,8 @@ class EcoFlowStreamDriver:
     logs_link = True         # logs its own read failures and recovery
     auth_failed = False      # EcoFlow refused the account keys at the last read
     _blocked_until = 0.0     # class defaults so a driver built without __init__ (tests) still works
+    _cmd_blocked_until = 0.0
+    _cmd_error: str | None = None
     _orig_val: dict[str, Any] | None = None
     _on_orig: Callable[[dict[str, Any] | None], None] | None = None
     _handed_at = -1e9
@@ -239,7 +241,10 @@ class EcoFlowStreamDriver:
         self._orig_val = dict(orig) if orig else None   # STREAM 5000: reserve switch/level and mode before HomePower changed them
         self._on_orig = on_orig         # called with the new value whenever it changes, so it survives a restart
         self.changes: list[dict[str, Any]] = []   # recent settings changes seen between readings (made in the EcoFlow app, or by us)
-        self._blocked_until = 0.0       # backing off after a rate limit or a refusal
+        self._blocked_until = 0.0       # reading: backing off after a rate limit on a read
+        self._cmd_blocked_until = 0.0   # commands: backing off after a rate limit or a refusal of one (reading goes on: a
+                                        # model that refuses commands must not look offline)
+        self._cmd_error: str | None = None      # why: said again while backing off (a good read clears last_error)
 
     @property
     def _orig(self) -> dict[str, Any] | None:
@@ -544,14 +549,14 @@ class EcoFlowStreamDriver:
         await self._write_reserve({"bpBackupConfig": {"backupSocOnOff": True, "backupSoc": level}}, level, cmd_id=38)
 
     async def apply(self, desired: Desired) -> None:
-        if time.monotonic() < self._blocked_until and desired.mode is not Mode.AUTO:
-            raise ValueError(self.last_error or "EcoFlow is being given a rest after an error: trying again shortly")
+        if time.monotonic() < self._cmd_blocked_until and desired.mode is not Mode.AUTO:
+            raise ValueError(self._cmd_error or "EcoFlow is being given a rest after an error: trying again shortly")
         try:
             await self._apply(desired)
         except EcoFlowError as err:
-            if backs_off(err):
-                self._blocked_until = time.monotonic() + BACKOFF_S
             self.last_error = friendly_error(err)
+            if backs_off(err):
+                self._cmd_blocked_until, self._cmd_error = time.monotonic() + BACKOFF_S, self.last_error
             raise ValueError(self.last_error) from err
 
     async def _apply(self, desired: Desired) -> None:

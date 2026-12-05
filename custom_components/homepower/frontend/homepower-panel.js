@@ -7,7 +7,7 @@ const V = new URL(import.meta.url).search;
 // page its tag, and a page whose tag differs reloads itself (see _checkVersion).
 const MY_TAG = new URLSearchParams(V).get("v") || "";
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
-const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets"];
+const FILES = ["overview", "charts", "schedules", "batteries", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en;
@@ -272,7 +272,7 @@ class HomePowerPanel extends HTMLElement {
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
     if (["overview", "flow", "batteries", "meters", "sockets"].includes(this.tab)) this._render();
-    else if (["plan", "insights", "diagnostics"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
+    else if (["plan", "insights", "diagnostics", "ihd"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
 
   async _tabLoad() {
@@ -284,6 +284,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
       else if (this.tab === "diagnostics") this._diag = await this._hass.callWS({ type: "homepower/diagnostics" });
+      else if (this.tab === "ihd") this._ihd = await this._hass.callWS({ type: "homepower/ihd" });
       else if (this.tab === "insights") {
         this._energyPrefs = await this._hass.callWS({ type: "energy/get_prefs" }).catch(() => null);   // the Energy dashboard's set-up
         await this._loadHistory();
@@ -299,7 +300,7 @@ class HomePowerPanel extends HTMLElement {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
-    const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["batteries", "mdi:home-battery", _t("panel.batteries")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")]];
+    const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["batteries", "mdi:home-battery", _t("panel.batteries")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")]];
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>${_t("panel.loading_homepower")}</h3></div>`;
@@ -310,6 +311,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "batteries") body = this._batteries();
       else if (this.tab === "meters") body = this._meters();
       else if (this.tab === "sockets") body = this._sockets();
+      else if (this.tab === "ihd") body = this._ihdView();
       else if (this.tab === "plan") body = this._planView();
       else if (this.tab === "insights") body = this._insightsView();
       else if (this.tab === "diagnostics") body = this._diagView();
@@ -420,6 +422,7 @@ ${esc(where)}</pre></div>`;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
     if (/-socket$/.test(act || "") && await this._socketAct(act, t)) return;
+    if (/-(ihd|hw|octo|n3|tb|geo)$/.test(act || "") && await this._ihdAct(act, t)) return;
     switch (act) {
       case "close": return this._closeModal();
       case "reload-page": return this._reloadPage();
@@ -670,6 +673,13 @@ ${esc(where)}</pre></div>`;
       case "range": this._range = t.dataset.r; return this._tabLoad();
       case "solar-day": this._solarDay = t.dataset.day || null; return this._tabLoad();
       case "setup-test": this.tab = "diagnostics"; this._render(); await this._tabLoad(); return this._runTest(id);
+      case "setup-dismiss": case "setup-undismiss": {     // a setup item off Overview for good, or back (#243)
+        const dismissed = act === "setup-dismiss";
+        if (!(await this._call({ type: "homepower/setup/dismiss", key: id, dismissed }))) return;
+        const it = (this.live.setup || []).find((x) => x.key === id);
+        if (it) it.dismissed = dismissed;
+        return this._render();
+      }
       case "goto-tariff": this.tab = "settings"; this._render(); return this._tabLoad();
       case "tariff-preset": {
         const r = this.shadowRoot;

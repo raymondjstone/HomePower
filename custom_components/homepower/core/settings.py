@@ -12,7 +12,7 @@ from .engine import Settings as EngineSettings
 DEFAULTS: dict[str, Any] = {
     "import_limit_w": 7000, "cooldown_s": 120, "total_charge_limit_w": 0, "total_discharge_limit_w": 0,
     "export_limit_w": 0, "peak_shaving": False,
-    "grid_import_entity": "", "grid_export_entity": "", "grid_invert": False, "grid_order": "sensor,meter,battery,glow,cloud", "zero_import_device": "",
+    "grid_import_entity": "", "grid_export_entity": "", "grid_invert": False, "grid_order": "sensor,meter,battery,glow,ihd,cloud", "zero_import_device": "",
     "rates_entity": "", "rates_unit": "auto", "price_peak": None, "price_offpeak": None, "export_price": None,
     "offpeak_start": "", "offpeak_end": "", "offpeak_auto": True, "currency": "£",
     "forecast_entity": "", "forecast_share": 0.5, "forecast_use_pct": 100,
@@ -49,7 +49,7 @@ def _t(v: str) -> time | None:
         raise SettingsError(f"'{v}' is not a time (HH:MM)") from e
 
 
-GRID_SOURCES = ("sensor", "meter", "battery", "glow", "cloud")
+GRID_SOURCES = ("sensor", "meter", "battery", "glow", "ihd", "cloud")
 
 
 def _grid_parts(v: Any) -> tuple[list[str], set[str]]:
@@ -71,13 +71,16 @@ def _grid_parts(v: Any) -> tuple[list[str], set[str]]:
 
 def parse_grid_order(v: Any) -> list[str]:
     """'battery, sensor' -> ['battery', 'sensor']: which grid readings to use, most trusted first. Left-out ones are never used,
-    except a source added after the order was saved: "meter" (a smart meter added in HomePower) goes in after "sensor" unless
-    it was switched off ("-meter"), as the panel saves an unticked source."""
+    except a source added after the order was saved: "meter" (a smart meter added in HomePower) goes in after "sensor", and
+    "ihd" (a meter reader added on the IHD tab) after "glow" (without "glow", last but the cloud), unless it was switched off
+    ("-meter"), as the panel saves an unticked source."""
     on, off = _grid_parts(v)
     if not on:
         raise SettingsError("choose at least one source for the grid reading")
     if "meter" not in on and "meter" not in off:
         on.insert(on.index("sensor") + 1 if "sensor" in on else 0, "meter")
+    if "ihd" not in on and "ihd" not in off:
+        on.insert(on.index("glow") + 1 if "glow" in on else on.index("cloud") if "cloud" in on else len(on), "ihd")
     return on
 
 
@@ -126,6 +129,9 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 out[k] = str(v or "").strip()
                 if k == "currency":
                     out[k] = "".join(c for c in out[k] if c not in "<>&\"'`")[:8].strip()     # a short symbol: it is shown in the panel
+                if k == "divert_entity" and out[k] and out[k].split(".", 1)[0] not in ("switch", "input_boolean"):
+                    # switched on and off: a scene or a button cannot be switched off, so the load would never stop
+                    raise SettingsError("the load for spare solar must be a switch (switch.* or input_boolean.*)")
                 if k == "compare_tariffs":
                     from .tariffs import parse_tariffs
                     try:
@@ -134,6 +140,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                         raise SettingsError(str(err)) from err
             elif k == "load_rules":
                 out[k] = clean_rules(v)
+        except SettingsError:
+            raise                                  # already says what is wrong (a tariff line, a rule): not "is not valid"
         except (TypeError, ValueError, OverflowError, AttributeError) as err:
             raise SettingsError(f"{k} is not valid") from err
     for k in ("offpeak_start", "offpeak_end", "daily_summary_time"):

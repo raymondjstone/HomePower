@@ -47,6 +47,15 @@ p.live.setup = [{ key: "batteries", ok: true, title: "At least one battery added
 const su = p._setupCard(false);
 must("setup card lists only what is missing", su.includes("1 of 3 done") && su.includes("setup-test") && su.includes('data-tab="settings"') && !su.includes("At least one battery"));
 must("setup card (full) lists everything", p._setupCard(true).includes("At least one battery"));
+must("setup card: each missing item can be dismissed", (su.match(/data-act="setup-dismiss"/g) || []).length === 2 && su.includes('data-id="tariff"'));
+p.live.setup[2].dismissed = true;                                    // (#243)
+const sd = p._setupCard(false);
+must("setup card: a dismissed item is off Overview, counted", !sd.includes("Cheap-rate hours") && sd.includes("1 dismissed") && sd.includes("A: control tested"));
+const sf = p._setupCard(true);
+must("setup card (full): a dismissed item marked, to be shown again", sf.includes("Cheap-rate hours") && sf.includes('data-act="setup-undismiss" data-id="tariff"') && sf.includes("Dismissed") && !sf.includes("dismissed: see Diagnostics"));
+p.live.setup[1].dismissed = true;
+must("setup card: hidden on Overview when all left are dismissed", p._setupCard(false) === "" && p._setupCard(true) !== "");
+p.live.setup[1].dismissed = p.live.setup[2].dismissed = false;
 p.live.setup = p.live.setup.map((i) => ({ ...i, ok: true }));
 must("setup card hides when all done", p._setupCard(false) === "" && p._setupCard(true) !== "");
 const t0 = Date.now() - 600e3, slot = (i, price, cheap) => ({ start: new Date(t0 + i * 1800e3).toISOString(), end: new Date(t0 + (i + 1) * 1800e3).toISOString(), price, cheap });
@@ -108,6 +117,8 @@ const ovw = p._overview();
 must("battery chips: why idle, measured rate, confirm button, charge not working, changes",
   ovw.includes("Why idle") && ovw.includes("measured") && ovw.includes('data-act="confirm-first"') && ovw.includes("Charge not working") && ovw.includes("Settings changed (1)"));
 must("health card shows cycling", p._healthCard().includes("Worth cycling") && p._healthCard().includes("Yes: about"));
+p.live.health.a = { ...p.live.health.a, capacity_wh: 20250, set_wh: 25000, soh: 100 };      // (in Wh: shown in kWh, not divided twice)
+must("health card shows the measured capacity in kWh", p._capacityText(p.live.health.a) === "20.3 kWh of 25.0 kWh (81%), health 100%");
 must("settings has the cold weather group", p._settingsView().includes("weather_boost") && p._settingsView().includes("Open-Meteo"));
 p._diag = { alerts: [], devices: {}, decisions: [], events: [] };
 const dv = p._diagView();

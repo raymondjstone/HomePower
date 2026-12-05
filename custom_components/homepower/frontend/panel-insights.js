@@ -195,7 +195,7 @@ export default (U) => {
 
   _capacityText(x) {
     const parts = [];
-    if (x.capacity_wh != null) parts.push(_t("insights.of_2", { p0: fmtKwh(x.capacity_wh / 1000), p1: fmtKwh((x.set_wh || 0) / 1000), p2: Math.round(100 * x.capacity_wh / Math.max(1, x.set_wh || 0)) }));
+    if (x.capacity_wh != null) parts.push(_t("insights.of_2", { p0: fmtKwh(x.capacity_wh), p1: fmtKwh(x.set_wh || 0), p2: Math.round(100 * x.capacity_wh / Math.max(1, x.set_wh || 0)) }));
     else parts.push(x.capacity_runs ? _t("insights.measuring_of_3_long_runs", { capacity_runs: x.capacity_runs }) : _t("insights.not_measured_yet"));
     if (x.soh != null) parts.push(_t("insights.health", { soh: x.soh }));
     return esc(parts.join(", "));

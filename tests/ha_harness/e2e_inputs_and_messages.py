@@ -170,13 +170,20 @@ async def figures(h):
     put(h, "sensor.exp", "500", unit_of_measurement="W")
     coord.apply_settings({"grid_export_entity": "sensor.exp"})
     assert coord._meter_w("") == -500 and coord._meter_w("sensor.gone") is None and coord._entity_age("sensor.gone") is None
+    put(h, "sensor.imp", "0", unit_of_measurement="W")
+    assert coord._meter_w("sensor.imp") == -500
+    put(h, "sensor.exp", "unavailable")          # the export half has no reading: 0 W of import alone is not "balanced"
+    assert coord._meter_w("sensor.imp") is None
+    put(h, "sensor.exp", "500", unit_of_measurement="W")
     assert coord._measures_house(DeviceConfig("x", "X", "k", Capabilities(1, 1, 1), extra={"grid_meter": "no", "house_meter": True})) is False
 
     # the Hildebrand Glow display, found by itself
     from homeassistant.helpers import device_registry as dr, entity_registry as er
     ents = [SimpleNamespace(platform=None, domain="sensor", disabled_by=None,
                             unique_id=uid, device_id="d", device_class=cls, original_device_class=None, entity_id="sensor." + name)
-            for uid, cls, name in (("m-power", "power", "glow_power"), ("m-rate", None, "glow_rate"), ("m_import_today", "energy", "glow_usage"))]
+            for uid, cls, name in (("m-power", "power", "glow_power"), ("m-rate", None, "glow_rate"), ("m_import_today", "energy", "glow_usage"),
+                                   ("x9", "energy", "glow_export_today"))]
+    ents[-1].translation_key = "export"                              # its daily export counter: never taken as the import
     from custom_components.homepower import coord_inputs as CI
     for e in ents:
         e.platform = CI.GLOW_DOMAIN

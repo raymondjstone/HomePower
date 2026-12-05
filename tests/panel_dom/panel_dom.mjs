@@ -274,6 +274,10 @@ for (const tab of ["overview", "plan", "schedules", "batteries", "insights", "di
   dev0.max_discharge_w = 0; el._lastHtml = ""; el._render();
   const t = app().textContent;
   must("one that cannot shows only its max in, never '0 W out'", /max [\d.]+ k?W in/.test(t) && !/0 W out/.test(t), t.slice(0, 300));
+  el.tab = "batteries"; el._lastHtml = ""; el._render();
+  const bt = app().textContent;
+  must("...on the Batteries tab too", / in · min SOC/.test(bt) && !/0 W out/.test(bt), bt.slice(0, 300));
+  el.tab = "overview";
   dev0.max_discharge_w = saved; el._lastHtml = ""; el._render();
 }
 // Insights' month savings: "Needs prices set in Settings" only when no price is known (it was shown beside a figure always)

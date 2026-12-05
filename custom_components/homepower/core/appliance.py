@@ -14,6 +14,8 @@ from .rates import Slot
 
 MAX_RUNS = 10
 KEEP_DONE_H = 24
+STOP_RETRY_H = 12           # a switch that will not go off is tried again (each minute) until this long after the deadline
+ACTIVE = ("waiting", "running", "stopping")
 
 
 @dataclass
@@ -25,7 +27,7 @@ class Run:
     start: str              # ISO: when it is switched on
     price: float | None     # average price over the run (main units per kWh)
     switch_off: bool = True
-    state: str = "waiting"  # waiting | running | done | failed
+    state: str = "waiting"  # waiting | running | stopping (to be switched off: tried again until it goes) | done | failed
     note: str = ""
 
     def dump(self) -> dict[str, Any]:
@@ -79,7 +81,7 @@ def load(raw: Any) -> dict[str, Run]:
         try:
             run = Run(**{k: r[k] for k in r if k in Run.__dataclass_fields__})
             datetime.fromisoformat(run.start), datetime.fromisoformat(run.by)
-            if run.id == rid and isinstance(run.minutes, int) and run.state in ("waiting", "running", "done", "failed"):
+            if run.id == rid and isinstance(run.minutes, int) and run.state in (*ACTIVE, "done", "failed"):
                 out[rid] = run
         except (TypeError, ValueError, KeyError):
             continue
@@ -88,9 +90,12 @@ def load(raw: Any) -> dict[str, Run]:
 
 def due(run: Run, now: datetime) -> str | None:
     """What to do now: "on", "off", "finish" (its time is up and it is left on), "missed" (it can no longer finish by its
-    deadline: Home Assistant was not running when it was due) or None."""
+    deadline: Home Assistant was not running when it was due), "give_up" (it would not switch off, long past its deadline)
+    or None."""
     utc = timezone.utc          # real time: on the night the clocks change a run is still as long as it says
     now, start = now.astimezone(utc), datetime.fromisoformat(run.start).astimezone(utc)
+    if run.state == "stopping":
+        return "give_up" if now > datetime.fromisoformat(run.by).astimezone(utc) + timedelta(hours=STOP_RETRY_H) else "off"
     if run.state == "waiting" and now + timedelta(minutes=run.minutes) > datetime.fromisoformat(run.by).astimezone(utc) + timedelta(minutes=10):
         return "missed"
     if run.state == "waiting" and now >= start:
@@ -98,6 +103,14 @@ def due(run: Run, now: datetime) -> str | None:
     if run.state == "running" and now >= start + timedelta(minutes=run.minutes):
         return "off" if run.switch_off else "finish"         # left on: the run is over, the switch is not touched
     return None
+
+
+def started(run: Run, now: datetime) -> None:
+    """Switched on: its length counts from now. A run switched on late (Home Assistant was not running at its start) still
+    runs its whole length rather than being switched off at the planned start plus its length."""
+    if now.astimezone(timezone.utc) > datetime.fromisoformat(run.start).astimezone(timezone.utc):
+        run.start = now.isoformat()
+    run.state = "running"
 
 
 def prune(runs: dict[str, Run], now: datetime) -> None:

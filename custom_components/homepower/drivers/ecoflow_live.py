@@ -25,6 +25,7 @@ _LOGGER = logging.getLogger(__name__)
 RETRY_AFTER_S = 600                   # the account's MQTT certificate could not be had: try again this much later
 RECONNECT_MIN_S = 5.0                 # the broker dropped us or refused us: wait this long, doubling ...
 RECONNECT_MAX_S = 120.0               # ... up to this, before connecting again
+REFRESH_AFTER = 3                     # this many tries in a row that never got in: the account's MQTT login is asked for again
 
 
 def push_params(obj: Any) -> dict[str, Any]:
@@ -121,14 +122,26 @@ class EcoFlowLive:
             return
         self._account = account
         me = asyncio.current_task()
-        delay = RECONNECT_MIN_S
+        delay, refused = RECONNECT_MIN_S, 0
         while self._task is me:             # stopped (or replaced) meanwhile: done, never reconnect
+            if refused >= REFRESH_AFTER:
+                # never let in with this login (EcoFlow may have issued a new one): asked for again, rather than trying the
+                # old one for ever (the wait keeps growing as before)
+                refused = 0
+                try:
+                    cert = await self.api.certification()
+                    account, password = str(cert["certificateAccount"]), str(cert["certificatePassword"])
+                    host, port = str(cert["url"]), int(cert["port"])
+                    self._account = account
+                except Exception:  # noqa: BLE001 - the old login is tried again
+                    _LOGGER.debug("could not ask EcoFlow for the MQTT login again", exc_info=True)
             client = aiomqtt.Client(host, port, username=account, password=password, keepalive=60, tls_context=tls,
                                     identifier=f"HomePower-{account}-{int(time.time()) % 100000}")
+            refused += 1                    # (back to 0 once connected)
             try:
                 async with client:
                     self._client, self.connected, self.error = client, True, None
-                    delay = RECONNECT_MIN_S
+                    delay, refused = RECONNECT_MIN_S, 0
                     await self._subscribe(client, list(self._devs))
                     async for msg in client.messages:
                         self._dispatch(str(msg.topic), msg.payload)

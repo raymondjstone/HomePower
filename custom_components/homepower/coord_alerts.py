@@ -422,7 +422,7 @@ class AlertsMixin:
                 checks[f"health:{did}"] = (weak is not None, f"{name}: {weak}" if weak else f"{name}'s round-trip efficiency is back to usual.", 0)
                 if act and act.online:
                     self.grid_events.observe(did, name, act.off_grid, dt_util.now(), act.soc)
-                    self.trend.update(dt_util.now().strftime("%Y-%m-%d"), did, act.temp_c, act.pack_v)
+                    self.trend.update(dt_util.now().strftime("%Y-%m-%d"), did, act.inner_temp_c if act.inner_temp_c is not None else act.temp_c, act.pack_v)
                 if act and act.online:
                     self.capacity.observe(did, dt_util.now().strftime("%Y-%m-%d"), now_s, act.soc, act.power_w, a.config.caps.capacity_wh)
                 low = self.capacity.warning(did, a.config.caps.capacity_wh, act.soh if act else None)

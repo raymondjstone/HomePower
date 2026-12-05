@@ -45,7 +45,7 @@ async def main():
         print("not yet  :", err)
     ok = await HP.async_setup_entry(hass, entry)          # no hass.http, no frontend, no panel_custom
     print("setup    :", ok, "| platforms", forwarded, "| services", sorted(hass.services.async_services().get(DOMAIN, {})))
-    assert ok is True and forwarded == [["sensor", "switch"]]
+    assert ok is True and forwarded == [["binary_sensor", "sensor", "switch"]]
     assert {"override", "pause", "backup", "away", "test_control"} <= set(hass.services.async_services()[DOMAIN])
     mgr, coord = entry.runtime_data.manager, entry.runtime_data.coordinator      # kept on the entry, not in hass.data
     assert coord.view()["devices"]["a"]["soc"] == 62
@@ -110,7 +110,10 @@ async def main():
     await coord._async_update_data()
     assert dev.hold[10064] == 3
     assert hass.bus.async_listeners().get("mobile_app_notification_action") == 1      # the phone-button listener is registered
+    panel_gone, real_remove = [], HP._remove_panel
+    HP._remove_panel = lambda hass: panel_gone.append(1)
     ok = await HP.async_unload_entry(hass, entry)
+    assert not panel_gone, "a reload took the panel down: whoever had HomePower open was sent to the default dashboard"
     assert not hass.bus.async_listeners().get("mobile_app_notification_action"), "phone-button listener left behind after unload"
     hass.bus.async_fire("mobile_app_notification_action", {"action": "HOMEPOWER_PAUSE"}); await asyncio.sleep(0.2)
     assert not mgr.paused, "a stale coordinator answered a notification button after unload"
@@ -119,7 +122,7 @@ async def main():
     from custom_components.homepower.runtime import running_manager
     entry._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)      # what Home Assistant does once the unload returns
     print("unload   :", ok, unloaded, "| still found:", running_manager(hass) is not None)
-    assert ok and unloaded == [["sensor", "switch"]] and running_manager(hass) is None, "an unloaded HomePower must not be found"
+    assert ok and unloaded == [["binary_sensor", "sensor", "switch"]] and running_manager(hass) is None, "an unloaded HomePower must not be found"
     # removing HomePower keeps the saved data unless the user chose to erase it
     from homeassistant.helpers.storage import Store
     from custom_components.homepower.const import STORAGE_KEY, STORAGE_VERSION
@@ -127,6 +130,8 @@ async def main():
     for n in ("homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"):
         open(os.path.join(bdir, n), "w").write("{}")
     await HP.async_remove_entry(hass, entry)
+    assert panel_gone == [1], "deleted, its panel must go"
+    HP._remove_panel = real_remove
     assert {"homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"} <= set(os.listdir(bdir)), "backup copies were deleted without being asked"
     kept = await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load()
     assert kept and kept["devices"], "data was erased without being asked"

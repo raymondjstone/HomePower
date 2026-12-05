@@ -123,10 +123,24 @@ class AccountingMixin:
             return g_in, g_out
         totals["grid_in"] = totals.get("grid_in", 0.0) - g_in          # this step's power-based figure: replaced
         totals["grid_out"] = totals.get("grid_out", 0.0) - g_out
+        from .coord_meters import METER_DIP_S
+
+        # a count lower than the last is a misread until it has stayed lower a while (as an Anker meter's, coord_meters):
+        # taken at once as a reset, the count's return would add it all again (a small export counter is under the jump guard)
+        dips: dict[str, tuple[float, float]] = self.__dict__.setdefault("_glow_dips", {})
+        mono = time.monotonic()
         rises = []
         for end, now_kwh in (("import", counts[0]), ("export", counts[1])):
-            last = totals.get(f"mcount:glow:{end}")
-            totals[f"mcount:glow:{end}"] = now_kwh
+            key = f"mcount:glow:{end}"
+            last = totals.get(key)
+            if last is not None and now_kwh < last:
+                since, low = dips.setdefault(key, (mono, now_kwh))
+                if mono - since < METER_DIP_S:
+                    rises.append(0.0)                          # lower than before: a dip, the last count kept
+                    continue
+                last = low                                     # lower for long: a reset, counted from its first count
+            dips.pop(key, None)
+            totals[key] = now_kwh
             rise = now_kwh - last if last is not None else 0.0
             rises.append(0.0 if last is None or rise <= 0 or (rise > 50 and rise > 0.5 * last) else rise)
         totals["grid_in"] += rises[0]

@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import asyncio
+import time as _time
 import uuid
 from datetime import datetime, time, timedelta
 
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
 
 DOMAINS = ("switch", "input_boolean")
 SWITCH_TIMEOUT_S = 20
+OFF_RETRY_S = 60            # a switch that would not go off: tried again at most this often (each try may wait SWITCH_TIMEOUT_S)
 
 
 class ApplianceMixin:
@@ -34,6 +36,7 @@ class ApplianceMixin:
         _rates: Any
         _unit: Any
         _log: Any
+        _off_tries: dict[str, float]
 
     async def plan_appliance(self, entity_id: str, minutes: int, by: str, switch_off: bool = True) -> dict[str, Any]:
         """Find the cheapest `minutes` before the next `by` (HH:MM) and keep the run; the switch goes on then."""
@@ -41,7 +44,7 @@ class ApplianceMixin:
             raise ValueError(f"'{entity_id}' is not a switch in Home Assistant")
         if not 15 <= minutes <= 720:
             raise ValueError("a run lasts 15 minutes to 12 hours")
-        if sum(1 for r in self.appliances.values() if r.state in ("waiting", "running")) >= ap.MAX_RUNS:
+        if sum(1 for r in self.appliances.values() if r.state in ap.ACTIVE) >= ap.MAX_RUNS:
             raise ValueError(f"at most {ap.MAX_RUNS} runs can wait at once")
         try:
             h, m = (int(x) for x in by.split(":")[:2])
@@ -73,10 +76,13 @@ class ApplianceMixin:
 
     async def cancel_appliance(self, run_id: str) -> None:
         run = self.appliances.get(run_id)
-        if run is None or run.state not in ("waiting", "running"):
+        if run is None or run.state not in ap.ACTIVE:
             raise ValueError("no such run is waiting")
-        if run.state == "running" and run.switch_off:
-            await self._switch_appliance(run, "off")
+        if run.state in ("running", "stopping") and run.switch_off and not await self._switch_appliance(run, "off"):
+            # not "cancelled" while the appliance may still be running: it is tried again each minute, and the panel says so
+            run.note = f"cancelled, but {run.note}"
+            await self.manager.save_runtime()
+            raise ValueError(f"{run.note}: {run.entity_id} may still be on")
         run.state, run.note = "done", "cancelled"
         await self.manager.save_runtime()
 
@@ -88,8 +94,18 @@ class ApplianceMixin:
             return True
         except Exception as err:  # noqa: BLE001 - a missing, failing or silent switch: the run says so, control carries on
             _LOGGER.debug("appliance switch failed", exc_info=True)
-            run.state, run.note = "failed", f"could not switch {how}: {str(err) or 'no answer'}"
+            if how == "off":     # left on, it may run for hours at any price: tried again until it goes (a moment's outage)
+                self._off_tried()[run.id] = _time.monotonic()
+                run.state, run.note = "stopping", f"could not switch off: {str(err) or 'no answer'}; trying again"
+            else:
+                run.state, run.note = "failed", f"could not switch on: {str(err) or 'no answer'}"
             return False
+
+    def _off_tried(self) -> dict[str, float]:
+        """When each run that would not switch off was last tried (monotonic): not kept over a restart."""
+        if not hasattr(self, "_off_tries"):
+            self._off_tries = {}
+        return self._off_tries
 
     async def _run_appliances(self, now: datetime) -> None:
         """Each cycle: switch on the runs that are due, and off the ones that are over."""
@@ -98,6 +114,8 @@ class ApplianceMixin:
             what = ap.due(run, now)
             if what is None:
                 continue
+            if run.state == "stopping" and what == "off" and _time.monotonic() - self._off_tried().get(run.id, -1e18) < OFF_RETRY_S:
+                continue             # tried less than a minute ago
             changed = True
             if what == "missed":
                 run.state, run.note = "failed", "missed: it could no longer finish in time"
@@ -105,9 +123,22 @@ class ApplianceMixin:
             if what == "finish":
                 run.state = "done"
                 continue
+            if what == "give_up":
+                run.state, run.note = "failed", f"could not switch off: gave up after {ap.STOP_RETRY_H} hours; it may still be on"
+                self._off_tried().pop(run.id, None)
+                continue
+            was_cancelled = run.note.startswith("cancelled")
             if await self._switch_appliance(run, what):
-                run.state = "running" if what == "on" else "done"
+                if run.state == "stopping":
+                    self._off_tried().pop(run.id, None)
+                    run.note = "cancelled" if was_cancelled else "switched off late"
+                if what == "on":
+                    ap.started(run, now)
+                else:
+                    run.state = "done"
                 self._log("appliance", f"{run.entity_id} switched {what}")
+            elif was_cancelled and not run.note.startswith("cancelled"):
+                run.note = f"cancelled, but {run.note}"
         ap.prune(self.appliances, now)
         if changed:
             await self.manager.save_runtime()

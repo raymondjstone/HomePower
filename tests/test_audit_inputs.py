@@ -182,6 +182,27 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     calls.clear()
     asyncio.run(a.apply(Desired(Mode.CHARGE, 2000)))
     assert ("number", "set_value", {"entity_id": "number.w", "value": 2.0}) in calls, "a max of True is not a max of 1"
+    # below the entity's min: Home Assistant refuses it, and the mode change after it would never be sent
+    Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("0", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Discharge"),
+                                                       "number.w": St("0.1", "kW", min=0.1, max=1.5),
+                                                       "number.r": St("10", "%", min=10, max=90)}.get(e))
+    a.ent["reserve_soc"] = "number.r"
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.CHARGE, 40, reserve_soc=5)))
+    assert calls == [("number", "set_value", {"entity_id": "number.r", "value": 10.0}),
+                     ("number", "set_value", {"entity_id": "number.w", "value": 0.1}),
+                     ("select", "select_option", {"entity_id": "select.m", "option": "Charge"})], calls
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.HOLD, 0)))                     # 0 W under Hold: the mode says it, the power is not sent
+    assert calls == [("select", "select_option", {"entity_id": "select.m", "option": "Hold"})], calls
+    Hass.states = types.SimpleNamespace(get=lambda e: {"number.w": St("0.1", "kW", min=2, max=1)}.get(e))
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.CHARGE, 1500)))                # a min above the max is nonsense: the max still caps it
+    assert ("number", "set_value", {"entity_id": "number.w", "value": 1.0}) in calls, calls
+    calls.clear()
+    asyncio.run(a.apply(Desired(Mode.CHARGE, 300)))                 # ...and the min is not used
+    assert ("number", "set_value", {"entity_id": "number.w", "value": 0.3}) in calls, calls
+    del a.ent["reserve_soc"]
 
 
 def test_damaged_saved_insights_never_stop_start_up_or_the_daily_figures():
@@ -217,3 +238,13 @@ def test_a_price_sensors_unit_says_pence_or_main_units():
     assert [unit_kind(u) for u in ("p/kWh", "c/kWh", "ct / kWh", "GBP/kWh", "€/kWh", "EUR/MWh", "kWh", "", None, "GBP")] == \
         ["pence", "pence", "pence", "main", "main", "main", None, None, None, None]
     assert per_kwh_scale("EUR/MWh") == 0.001 and per_kwh_scale("GBP/kWh") == 1.0 and per_kwh_scale(None) == 1.0
+
+
+def test_the_spare_solar_load_must_be_a_switch_and_settings_errors_say_what_is_wrong():
+    assert clean({"divert_entity": "input_boolean.heater"}) == {"divert_entity": "input_boolean.heater"}
+    assert clean({"divert_entity": " "}) == {"divert_entity": ""}
+    for bad in ("scene.boost", "button.start", "light"):
+        with pytest.raises(SettingsError, match="must be a switch"):          # it could never be switched off again
+            clean({"divert_entity": bad})
+    with pytest.raises(SettingsError, match="peak=... is required"):           # the tariff line's own reason, not "is not valid"
+        clean({"compare_tariffs": "Agile: lots"})

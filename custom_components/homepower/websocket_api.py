@@ -79,9 +79,10 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
                 ws_save_goal, ws_delete_goal, ws_trial_start, ws_trial_stop, ws_appliance_plan, ws_appliance_cancel, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
-                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert,
+                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert, ws_dismiss_setup,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
-                ws_save_socket, ws_delete_socket, ws_socket_candidates):
+                ws_save_socket, ws_delete_socket, ws_socket_candidates,
+                ws_ihd, ws_glow_save, ws_glow_remove, ws_glow_action, ws_glow_takeover, ws_hw_save, ws_hw_pair, ws_hw_remove, ws_octo_save, ws_octo_remove, ws_n3_save, ws_n3_remove, ws_tibber_save, ws_tibber_remove, ws_geo_save, ws_geo_remove):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -170,6 +171,151 @@ async def ws_save_socket(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 async def ws_delete_socket(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     await _mgr(hass).delete_socket(msg["socket_id"])
     return {}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_ihd(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """The IHD tab: the Glow account (no password) and whether the Hildebrand Glow (DCC) integration could be taken over."""
+    return _mgr(hass).ihd_view()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/save", vol.Required("username"): str,
+                                  vol.Optional("password", default=""): str, vol.Optional("mqtt", default=False): bool,
+                                  vol.Optional("prefix", default=""): str})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).save_glow({k: msg[k] for k in ("username", "password", "mqtt", "prefix")})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/remove"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_glow()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/action", vol.Required("action"): vol.In(["catchup", "clear_cache"])})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_action(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).glow_action(msg["action"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/glow/takeover"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_glow_takeover(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).glow_takeover()
+
+
+_HW_FIELDS = {vol.Required("host"): vol.All(str, vol.Length(max=255)), vol.Optional("name", default=""): vol.All(str, vol.Length(max=60)),
+              vol.Optional("meter_id", default=""): vol.All(str, vol.Length(max=32))}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/homewizard/save", **_HW_FIELDS})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_hw_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """A HomeWizard P1 meter read over its Local API (v1), or one already added renamed or moved."""
+    return await _mgr(hass).save_homewizard({"host": msg["host"], "name": msg["name"], "id": msg["meter_id"]})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/homewizard/pair", **_HW_FIELDS})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_hw_pair(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """A HomeWizard P1 meter paired over API v2: answers once its button is pressed (a minute at most)."""
+    return await _mgr(hass).pair_homewizard({k: msg[k] for k in ("host", "name")})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/homewizard/remove", vol.Required("meter_id"): vol.All(str, vol.Length(max=32))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_hw_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_homewizard(msg["meter_id"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/octopus/save", vol.Required("account"): vol.All(str, vol.Length(max=20)),
+                                  vol.Optional("key", default=""): vol.All(str, vol.Length(max=80))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_octo_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """The Octopus account whose Home Mini is read (an empty key keeps the one kept)."""
+    return await _mgr(hass).save_octopus({"account": msg["account"], "key": msg["key"]})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/octopus/remove"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_octo_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_octopus()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/n3rgy/save", vol.Required("mac"): vol.All(str, vol.Length(max=40))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_n3_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Read the home's DCC data through n3rgy, keyed by the in-home display's MAC address."""
+    return await _mgr(hass).save_n3rgy({"mac": msg["mac"]})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/n3rgy/remove"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_n3_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_n3rgy()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/tibber/save", vol.Required("host"): vol.All(str, vol.Length(max=255)),
+                                  vol.Optional("password", default=""): vol.All(str, vol.Length(max=20)),
+                                  vol.Optional("node", default=1): vol.All(int, vol.Range(min=1, max=25))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_tibber_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """A Tibber Pulse read through its bridge (an empty password keeps the kept one)."""
+    return await _mgr(hass).save_tibber({k: msg[k] for k in ("host", "password", "node")})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/tibber/remove"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_tibber_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_tibber()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/geo/save", vol.Required("username"): vol.All(str, vol.Length(max=254)),
+                                  vol.Optional("password", default=""): vol.All(str, vol.Length(max=200))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_geo_save(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """A geo display read through geo's cloud (an empty password keeps the kept one)."""
+    return await _mgr(hass).save_geo({"username": msg["username"], "password": msg["password"]})
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/ihd/geo/remove"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_geo_remove(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).remove_geo()
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/socket/candidates"})
@@ -532,6 +678,17 @@ async def ws_hw_report_answer(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 async def ws_suppress_alert(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     """Silence one alert (for that battery or meter only), or bring it back."""
     await _mgr(hass).suppress_alert(msg["key"], msg["suppressed"], msg.get("hours"))
+    return {}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/setup/dismiss", vol.Required("key"): vol.All(str, vol.Length(max=200)),
+                                  vol.Optional("dismissed", default=True): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_dismiss_setup(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Hide a setup-check item from Overview (the user does not want to fix it), or show it again."""
+    await _mgr(hass).dismiss_setup(msg["key"], msg["dismissed"])
     return {}
 
 

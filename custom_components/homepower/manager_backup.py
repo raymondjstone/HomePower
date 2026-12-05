@@ -32,6 +32,7 @@ _LOGGER = logging.getLogger(__name__.rsplit(".", 1)[0] + ".manager")   # the man
 class BackupMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         suppressed: dict[str, dict[str, Any]]
+        setup_dismissed: set[str]
         devices: dict[str, dict[str, Any]]
         schedules: dict[str, dict[str, Any]]
         goals: dict[str, dict[str, Any]]
@@ -93,7 +94,8 @@ class BackupMixin:
                 "sockets": list(getattr(self, "sockets", {}).values()),
                 "schedules": list(self.schedules.values()), "goals": list(self.goals.values()),
                 "scenes": list(self.scenes.values()), "settings": settings,
-                "suppressed": {k: dict(v) for k, v in getattr(self, "suppressed", {}).items()}}
+                "suppressed": {k: dict(v) for k, v in getattr(self, "suppressed", {}).items()},
+                "setup_dismissed": sorted(getattr(self, "setup_dismissed", set()))}
 
     async def import_all(self, data: dict[str, Any], entry: ConfigEntry[Any] | None) -> dict[str, Any]:
         """Restore from export_all(). Every row is validated on its own; bad ones are reported, never half-applied: if anything
@@ -101,13 +103,13 @@ class BackupMixin:
         if not isinstance(data, dict) or data.get("homepower_export") != 1:
             raise ValidationError("this is not a HomePower export file")
         before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes), dict(self.meters), dict(self.sockets))
-        suppressed_before = dict(self.suppressed)
+        suppressed_before, dismissed_before = dict(self.suppressed), set(self.setup_dismissed)
         options_before = dict(entry.options) if entry is not None else None
         try:
             return await self._import_rows(data, entry)
         except Exception as err:  # noqa: BLE001 - nothing may stay half restored
             self.devices, self.schedules, self.goals, self.scenes, self.meters, self.sockets = before
-            self.suppressed = suppressed_before
+            self.suppressed, self.setup_dismissed = suppressed_before, dismissed_before
             if entry is not None and dict(entry.options) != options_before:
                 self.hass.config_entries.async_update_entry(entry, options=cast("dict[str, Any]", options_before))   # the settings too
             if isinstance(err, ValidationError):
@@ -182,19 +184,34 @@ class BackupMixin:
             if isinstance(k, str) and k and len(k) <= 300 and isinstance(v, dict):
                 self.suppressed.setdefault(k, {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or "")[:40],
                                                "until": str(v.get("until") or "")[:40]})
+        dis = data.get("setup_dismissed")
+        for k in dis if isinstance(dis, list) else ():                  # dismissed setup items: added to the ones already
+            if isinstance(k, str) and k and len(k) <= 200:
+                self.setup_dismissed.add(k)
         if isinstance(data.get("settings"), dict) and entry is not None:
             from .core.settings import SettingsError, clean
 
+            new: dict[str, Any] = {}
+            for key, value in data["settings"].items():
+                # one by one: a setting this version refuses (a check added since the backup was made) is skipped on its own,
+                # not every other setting with it
+                try:
+                    new.update(clean({key: value}))
+                except SettingsError as err:
+                    skipped.append(f"settings: {err}")
             try:
-                new = clean(data["settings"])
-                socks = {s["entity"]: s["name"] for s in self.sockets.values()}
-                for k in ("grid_import_entity", "grid_export_entity"):
-                    if new.get(k) and new.get(k) != entry.options.get(k) and new[k] in socks:   # it would be counted twice
-                        ent = new.pop(k)
-                        skipped.append(f"settings: the grid reading {ent} is already used by socket {socks[ent]}")
-                self.hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
-                added["settings"] = len(data["settings"])
+                clean(new)             # (the one check between settings: the cheap window's start and end, read together)
             except SettingsError as err:
                 skipped.append(f"settings: {err}")
+                new.pop("offpeak_start", None)
+                new.pop("offpeak_end", None)
+            socks = {s["entity"]: s["name"] for s in self.sockets.values()}
+            for k in ("grid_import_entity", "grid_export_entity"):
+                if new.get(k) and new.get(k) != entry.options.get(k) and new[k] in socks:   # it would be counted twice
+                    ent = new.pop(k)
+                    skipped.append(f"settings: the grid reading {ent} is already used by socket {socks[ent]}")
+            if new:
+                self.hass.config_entries.async_update_entry(entry, options={**entry.options, **new})
+                added["settings"] = len(new)
         await self._apply()
         return {"added": added, "skipped": skipped}

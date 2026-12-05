@@ -267,6 +267,54 @@ async def _saved(mgr):
     return seen
 
 
+async def setup_dismiss(h):
+    """A setup-check item the user does not want: dismissed from Overview (still listed, marked), kept, backed up, shown
+    again; a removed battery's dismissed items go with it (#243)."""
+    mgr, coord = h.mgr, h.coord
+    chk = {i["key"]: i for i in coord.setup_check()}
+    assert chk["control:b"]["ok"] is False and chk["control:b"]["dismissed"] is False
+    await mgr.dismiss_setup("control:b")
+    await mgr.dismiss_setup("control:b")                                           # (again: no harm)
+    chk = {i["key"]: i for i in coord.setup_check()}
+    assert chk["control:b"]["dismissed"] is True and chk["prices"]["dismissed"] is False
+    assert (await _saved(mgr))["setup_dismissed"] == ["control:b"]
+    assert mgr.export_all({})["setup_dismissed"] == ["control:b"]
+    await mgr.dismiss_setup("prices", False)                                       # (not dismissed: nothing to do)
+    try:
+        await mgr.dismiss_setup("x" * 201)
+        raise AssertionError("too long")
+    except Exception as err:  # noqa: BLE001
+        assert "unknown setup item" in str(err)
+    await mgr.dismiss_setup("control:b", False)
+    assert not mgr.setup_dismissed
+    exp = mgr.export_all({})
+    await mgr.import_all({**exp, "setup_dismissed": ["control:b", "", 5, "y" * 300]}, None)
+    assert mgr.setup_dismissed == {"control:b"}                                     # (restored; junk left out)
+    real = mgr._import_rows
+    async def broken(data, entry):
+        mgr.setup_dismissed.add("tariff")
+        raise RuntimeError("boom")
+    mgr._import_rows = broken
+    try:
+        await mgr.import_all(exp, None)
+    except Exception:  # noqa: BLE001
+        pass
+    mgr._import_rows = real
+    assert mgr.setup_dismissed == {"control:b"}                                     # (a failed restore changes nothing)
+    stored = await _saved(mgr)
+    mgr.setup_dismissed = set()
+    real_load = mgr._store.async_load
+    async def load():
+        return {**stored, "setup_dismissed": ["control:b", 7, ""]}
+    mgr._store.async_load = load
+    try:
+        await mgr.async_load()
+    finally:
+        mgr._store.async_load = real_load
+    assert mgr.setup_dismissed == {"control:b"}                                     # (kept over a restart)
+    print("dismiss  : a setup item off Overview: marked, kept, backed up, restored, shown again")
+
+
 async def planning_extras(h):
     """Goal ranges, the monthly report, firmware changes, the timeline, EV protection, wear weights and the card's fields."""
     import datetime as dtm
@@ -411,6 +459,63 @@ async def appliances(h):
         raise AssertionError("cancelled twice")
     except ValueError as err:
         assert "no such run" in str(err)
+    # cancelled while running, but the switch will not go off: said so, not "cancelled" with the appliance still on
+    coord._rates = lambda: None
+    v8 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    coord._rates = real_rates
+    await coord._run_appliances(dtm.datetime.fromisoformat(v8["start"]))
+    assert coord.appliances[v8["id"]].state == "running"
+    real_off = hass.services._services["homeassistant"]["turn_off"]
+    hass.services.async_remove("homeassistant", "turn_off")
+    try:
+        await coord.cancel_appliance(v8["id"])
+        raise AssertionError("said cancelled")
+    except ValueError as err:
+        assert "may still be on" in str(err), err
+    r8 = coord.appliances[v8["id"]]
+    assert r8.state == "stopping" and r8.note.startswith("cancelled, but could not switch off"), r8      # tried again, not given up
+    t8 = dtm.datetime.fromisoformat(v8["start"])
+    await coord._run_appliances(t8)                                   # tried less than a minute ago: not yet
+    assert r8.state == "stopping"
+    coord._off_tried()[r8.id] = -1e18                                 # (a minute on) still refused: still cancelled, still trying
+    await coord._run_appliances(t8)
+    assert r8.state == "stopping" and r8.note.startswith("cancelled, but could not switch off"), r8
+    hass.services._services["homeassistant"]["turn_off"] = real_off
+    coord._off_tried()[r8.id] = -1e18
+    await coord._run_appliances(t8)                                   # it answers again: off, and only now cancelled
+    assert calls[-1] == ("off", "switch.dishwasher") and (r8.state, r8.note) == ("done", "cancelled"), r8
+    # its time up, but the switch will not go off: tried again until it goes, and given up long after the deadline
+    coord._rates = lambda: None
+    v9 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    v10 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    coord._rates = real_rates
+    t9 = max(dtm.datetime.fromisoformat(v9["start"]), dtm.datetime.fromisoformat(v10["start"]))
+    await coord._run_appliances(t9)
+    hass.services.async_remove("homeassistant", "turn_off")
+    await coord._run_appliances(t9 + dtm.timedelta(minutes=31))
+    r9, r10 = coord.appliances[v9["id"]], coord.appliances[v10["id"]]
+    assert r9.state == r10.state == "stopping" and "trying again" in r9.note, (r9, r10)
+    assert coord.view()["appliances"] and any(a["state"] == "stopping" for a in coord.view()["appliances"])
+    coord.appliances.pop(r9.id)                                       # (only r10 long past its deadline)
+    await coord._run_appliances(dtm.datetime.fromisoformat(r10.by) + dtm.timedelta(hours=13))
+    coord.appliances[r9.id] = r9
+    assert r10.state == "failed" and "gave up" in r10.note and r10.id not in coord._off_tried(), r10
+    hass.services._services["homeassistant"]["turn_off"] = real_off
+    coord._off_tried()[r9.id] = -1e18
+    await coord._run_appliances(t9 + dtm.timedelta(minutes=32))
+    assert (r9.state, r9.note) == ("done", "switched off late"), r9
+    hass.services.async_remove("homeassistant", "turn_off")
+    coord._rates = lambda: None
+    v11 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    coord._rates = real_rates
+    t11 = dtm.datetime.fromisoformat(v11["start"])
+    await coord._run_appliances(t11)
+    await coord._run_appliances(t11 + dtm.timedelta(minutes=31))
+    hass.services._services["homeassistant"]["turn_off"] = real_off
+    await coord.cancel_appliance(v11["id"])                           # cancelled while still trying: off at once
+    assert (coord.appliances[v11["id"]].state, coord.appliances[v11["id"]].note) == ("done", "cancelled")
+    from custom_components.homepower.core import appliance as ap_core
+    assert ap_core.load({"x": {**r9.dump(), "id": "x", "state": "stopping"}})["x"].state == "stopping"   # kept over a restart
     v3 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
     hass.services.async_remove("homeassistant", "turn_on")
     await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
@@ -451,8 +556,10 @@ async def main():
     await trial(h)
     await planning_extras(h)
     await appliances(h)
+    await setup_dismiss(h)
     await h.mgr.delete_device("b")
     assert all("b" not in v for v in h.coord.shadow.days.values())
+    assert "control:b" not in h.mgr.setup_dismissed                                 # (gone with its battery)
     await h.stop()
     print("E2E IDEAS OK")
 

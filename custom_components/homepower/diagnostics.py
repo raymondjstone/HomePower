@@ -8,7 +8,18 @@ from homeassistant.core import HomeAssistant
 
 from .runtime import HomePowerData
 
-REDACT = {"secret_key", "access_key", "host", "sn", "serial", "notify_service"}
+REDACT = {"secret_key", "access_key", "host", "sn", "serial", "notify_service", "username", "password"}
+
+
+def _ihd(view: dict[str, Any]) -> dict[str, Any]:
+    """The IHD tab without what identifies the home: a P1 meter's id is its serial (its MAC address)."""
+    octo = view.get("octopus")
+    if isinstance(octo, dict):
+        octo = {**octo, "account": "**REDACTED**", "meters": [{**m, "device_id": f"meter {n + 1}", "serial": "**REDACTED**", "name": f"meter {n + 1}"}
+                                                              for n, m in enumerate(octo.get("meters") or [])]}
+    return {**view, "homewizard": [{**m, "id": f"meter {n + 1}"} for n, m in enumerate(view.get("homewizard") or [])], "octopus": octo,
+            "tibber": {**view["tibber"], "host": "**REDACTED**"} if isinstance(view.get("tibber"), dict) else None,
+            "geo": {**view["geo"], "username": "**REDACTED**", "system": "**REDACTED**"} if isinstance(view.get("geo"), dict) else None}   # (n3rgy's view holds no MAC)
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:
@@ -21,6 +32,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
         "devices": coord.diagnostics(),
         "meters": list(rd.manager.meters.values()) if isinstance(rd, HomePowerData) else [],
         "sockets": list(rd.manager.sockets.values()) if isinstance(rd, HomePowerData) else [],
+        "ihd": _ihd(rd.manager.ihd_view()) if isinstance(rd, HomePowerData) else {},
         "view": {k: v for k, v in coord.view().items() if k != "events"},
         "events": [list(e) for e in list(coord._snap.events)[-50:]],
         "plan_notes": coord.last_result.notes,

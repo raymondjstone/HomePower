@@ -47,7 +47,7 @@ def _asset_tag() -> str:
 
 
 ASSET_TAG = _asset_tag()
-PLATFORMS = ["sensor", "switch"]
+PLATFORMS = ["binary_sensor", "sensor", "switch"]
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)     # set up from the UI only, nothing in configuration.yaml
@@ -101,6 +101,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     entry.async_on_unload(coordinator.async_add_listener(_cycle_done))
     prepare_devices(hass, entry, manager.devices, manager.meters)
+    manager.start_ihd()                                   # the IHD tab's Glow account, if there is a login
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
     await _add_discovered(hass, entry, manager)
@@ -217,6 +218,10 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
     try:
         from homeassistant.components import frontend, panel_custom
 
+        if PANEL_URL in hass.data.get(frontend.DATA_PANELS, {}):
+            # still there from before a reload (it is left in place, see _remove_panel): taking it down and putting it back
+            # would send whoever has HomePower open to the default dashboard
+            return
         frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)  # clear stale registration
         await panel_custom.async_register_panel(
             hass,
@@ -256,14 +261,21 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -
                 _LOGGER.warning("could not hand the batteries back while unloading", exc_info=True)
         if mgr:
             await mgr.async_close()
-        try:
-            from homeassistant.components import frontend
-
-            frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
-            frontend.remove_extra_js_url(hass, f"{STATIC_URL}/homepower-card.js?v={ASSET_TAG}")
-        except Exception:  # noqa: BLE001
-            pass
+        if getattr(entry, "disabled_by", None) is not None:
+            _remove_panel(hass)          # (a reload leaves it: see _async_register_panel; deleted: async_remove_entry)
     return ok
+
+
+def _remove_panel(hass: HomeAssistant) -> None:
+    """HomePower turned off or deleted: its sidebar panel and Lovelace card go. Not on a reload (saving some settings
+    reloads HomePower): the panel stays, so whoever has it open stays in it."""
+    try:
+        from homeassistant.components import frontend
+
+        frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)
+        frontend.remove_extra_js_url(hass, f"{STATIC_URL}/homepower-card.js?v={ASSET_TAG}")
+    except Exception:  # noqa: BLE001
+        pass
 
 
 async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
@@ -320,6 +332,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     """HomePower was deleted. Its batteries, schedules and history are kept (so adding it again restores everything)
     unless the user ticked 'erase everything when HomePower is removed' in Settings. Any X1 limits it wrote are taken off."""
+    _remove_panel(hass)
     try:
         await _release_x1_limits_on_remove(hass)
     except Exception:  # noqa: BLE001 - removal must always finish

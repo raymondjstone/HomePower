@@ -385,14 +385,15 @@ class PricesMixin:
         return "pence" if any(abs(v) >= 5 for v in vals) else "main"
 
     def _is_cheap(self, rates: RateTable | None, now: datetime, price: float | None) -> bool | None:
-        """Is `now` a cheap-rate period? None when there is nothing to compare with (a flat tariff)."""
+        """Is `now` a cheap-rate period? From the prices where they tell; else from the cheap hours typed in (a sensor that
+        gives only the price now, as a smart meter's rate does, is no table to compare with); None when neither can say."""
         if rates is None or price is None:
             return None
         if rates.peak is not None and rates.offpeak is not None and rates.peak != rates.offpeak:
             return price <= to_main_units((rates.peak + rates.offpeak) / 2, self._unit(rates))
         horizon = [s.price for s in rates.slots_between(now, now + timedelta(hours=24))]
         if len(horizon) < 4 or max(horizon) == min(horizon):
-            return None
+            return rates.in_cheap_window(now.astimezone(dt_util.DEFAULT_TIME_ZONE).time()) if rates.windows else None
         return to_main_units(sum(horizon) / len(horizon), self._unit(rates)) > price * 1.1
 
     def _price_now(self, rates: RateTable | None, now: datetime) -> float | None:

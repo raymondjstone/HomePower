@@ -83,7 +83,8 @@ def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot
                 budget -= int(maxw[did])
             want = {d: min(maxw[d], remaining[d] / hours) for d in remaining if d not in fixed and remaining[d] >= MIN_REMAINING_WH}
             if want and budget > 0:
-                grant = {d: int(p) for d, p in want.items()} if sum(want.values()) <= budget else                     split_power(budget, [(d, remaining[d], want[d]) for d in want])
+                grant = {d: int(p) for d, p in want.items()} if sum(want.values()) <= budget else \
+                    split_power(budget, [(d, remaining[d], want[d]) for d in want])
                 for did in sorted(grant, key=lambda k: (-eff[k], -remaining[k])):
                     if grant[did] >= MIN_POWER_W:
                         allocs.append(Alloc(did, slot.start, slot.end, int(grant[did]), slot.price))

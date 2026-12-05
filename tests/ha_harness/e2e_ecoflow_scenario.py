@@ -212,8 +212,11 @@ async def main():
     assert st("good").last_error and "1006" in st("good").last_error and "HomePower will not retry" in st("good").last_error, st("good").last_error
     n_calls = len(calls)
     assert 1 <= n_calls <= 2, n_calls
-    await cycles(10)                                          # still inside the five-minute back-off: no new attempts
-    assert len(calls) == n_calls, (len(calls), n_calls)
+    drv = next(a.driver for a in coord.adapters if a.config.device_id == "good")
+    a = await drv.read()
+    assert a.online, "a refused command must not make the battery read offline"
+    await cycles(10)                                          # within the five-minute back-off no attempt reaches EcoFlow;
+    assert len(calls) <= n_calls + 1, (len(calls), n_calls, calls)      # (the harness's clock runs on: one after it at most)
     assert any(k.startswith("error:good") for k in coord.alerts.active())
     print("9 refusal  : one refusal, a clear message,", n_calls, "attempt(s), then it backs off")
     await mgr.delete_schedule("Night")

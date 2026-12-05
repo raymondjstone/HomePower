@@ -137,7 +137,23 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
         if ents:
             add(ents)
 
+    ihd_made: set[str] = set()
+    ihd_gen = [coord.manager.ihd_gen]
+
+    def _sync_ihd() -> None:
+        from .sensor_ihd import ihd_sensors
+
+        if coord.manager.ihd_gen != ihd_gen[0]:
+            ihd_made.clear()
+            ihd_gen[0] = coord.manager.ihd_gen
+        if ents := ihd_sensors(coord, ihd_made):
+            add(ents)
+
     def _sync() -> None:
+        try:
+            _sync_ihd()
+        except Exception:  # noqa: BLE001 - the IHD tab's sensors must never stop the batteries' being added
+            _LOGGER.debug("could not add the Glow account's sensors", exc_info=True)
         try:
             _sync_sockets()
         except Exception:  # noqa: BLE001 - the sockets' sensors must never stop the batteries' being added

@@ -260,7 +260,10 @@ def test_a_meters_grid_energy_from_its_own_counters():
     from hp.coord_meters import CoordMetersMixin
 
     c = SimpleNamespace(meter=EnergyMeter())
-    count = lambda m, info: CoordMetersMixin._count_meter_grid(c, m, info, "mgrid:m")
+    clock = [0.0]
+    def count(m, info, after=31.0):
+        clock[0] += after
+        CoordMetersMixin._count_meter_grid(c, m, info, "mgrid:m", clock[0])
     both = meter_from_dict({**anker(), "channels": [{"key": "ct1", "role": "grid"}, {"key": "ct2", "role": "grid", "invert": True}]})
     info = {"ct1_import_kwh": 100.0, "ct1_export_kwh": 10.0, "ct2_import_kwh": 50.0, "ct2_export_kwh": 5.0}
     count(both, info)
@@ -268,6 +271,21 @@ def test_a_meters_grid_energy_from_its_own_counters():
     count(both, {**info, "ct1_import_kwh": 101.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
     assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (1.5, 2.0)          # ct2 reversed: its import is export
     count(both, None)                                                                      # no reading: nothing, and nothing lost
+    # a misread 0 (a battery in trouble) and back: nothing added, again and again (it was the whole count each time)
+    for _ in range(3):
+        count(both, {**info, "ct1_import_kwh": 0.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+        count(both, {**info, "ct1_import_kwh": 101.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (1.5, 2.0)
+    count(both, {**info, "ct1_import_kwh": 40.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})    # a low misread, then more use
+    count(both, {**info, "ct1_import_kwh": 101.5, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert c.meter.get("mgrid:m_in") == 2.0                                                  # only the real rise
+    # a real reset: lower for longer than a dip, then the new count is the starting point
+    count(both, {**info, "ct1_import_kwh": 0.5, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    count(both, {**info, "ct1_import_kwh": 0.6, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5}, after=700.0)
+    count(both, {**info, "ct1_import_kwh": 1.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
+    assert round(c.meter.get("mgrid:m_in"), 6) == 2.5                                       # (from the reset's first count, 0.5)
+    count(both, {**info, "ct1_import_kwh": 101.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})   # (back where the test was)
+    c.meter.totals["mgrid:m_in"] = 1.5
     count(both, {**info, "ct1_import_kwh": 1010.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})   # x10: a scale change, no jump
     count(both, {**info, "ct1_import_kwh": 1011.0, "ct2_import_kwh": 52.0, "ct2_export_kwh": 5.5})
     assert (c.meter.get("mgrid:m_in"), c.meter.get("mgrid:m_out")) == (2.5, 2.0)

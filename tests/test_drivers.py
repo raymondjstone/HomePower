@@ -161,6 +161,10 @@ def test_x1_grid_limits_homepower_set_follow_the_setting_up_and_off_but_not_some
                 mine: dict = {}
                 assert await d.set_grid_limits(None, 3000, mine) == ["export limit 3000 W"] and mine == {"export": 3000}
                 assert await d.set_grid_limits(None, 5000, mine) == ["export limit 5000 W"] and exp() == (2, 5000)   # ours: raised
+                # more than the X1's limit takes (30 kW): not written; HomePower's own limit comes off as if cleared
+                assert await d.set_grid_limits(None, 40000, mine) == ["export limit off"] and exp()[0] == 0 and mine == {}
+                assert await d.set_grid_limits(40000, 40000, mine) == [] and dev.hold[10077] == 0
+                assert await d.set_grid_limits(None, 5000, mine) == ["export limit 5000 W"]
                 assert await d.set_grid_limits(None, None, mine) == ["export limit off"] and exp()[0] == 0 and mine == {}
                 assert await d.set_grid_limits(None, 3000, mine) == ["export limit 3000 W"]
                 dev.hold[10076] = 2500                               # changed in the Anker app since: no longer ours
@@ -758,13 +762,70 @@ def test_read_registers_reads_only_what_is_asked_and_never_writes():
     asyncio.run(go())
 
 
-def test_x1_reports_pack_voltages_and_stops_at_the_first_missing_pack():
+def _text_low_first(t, n):
+    raw = t.encode("latin-1").ljust(2 * n, b"\0")
+    return [raw[2 * i] | raw[2 * i + 1] << 8 for i in range(n)]
+
+
+def _x1_pack(dev, n, *, model="X1-B5-H", serial="PACKSERIAL01", sw="0.0.1.84", cap=50, status=2, volt=520, power=365, soc=99,
+             soh=100, tmax=8, tmin=4, ident=True):
+    b = 10284 + 56 * (n - 1)
+    if ident:
+        for i, w in enumerate(_text_low_first(model, 10) + _text_low_first(serial, 12) + _text_low_first(sw, 6) + [0] * 6):
+            dev.inp[b + i] = w
+    regs = [*from_i32(cap, dev.order), status, volt, *from_i32(power, dev.order), soc, soh, *from_i32(4386, dev.order), tmax & 0xFFFF, tmin & 0xFFFF]
+    for i, w in enumerate(regs):
+        dev.inp[b + 34 + i] = w
+
+
+def test_x1_reads_each_battery_pack_and_takes_the_battery_temperature_from_the_coldest():
+    """Values as a real X1 with five X1-B5-H packs reports them (Anker's X1 document: capacity 0.1 kWh, voltage 0.1 V, power
+    + discharging, temperatures in whole degrees); the battery's temperature is its coldest pack's, not the inverter's."""
     async def go():
-        async with fake_anker() as dev:
-            dev.inp[10321], dev.inp[10377] = 500, 520          # packs 1 and 2; pack 3 is not answered
+        async with fake_anker("little") as dev:
+            dev.inp[10156] = 187                                  # the inverter's internal temperature: 18.7 degrees
+            dev.put(10250, 250)                                   # rated 25.0 kWh
+            _x1_pack(dev, 1)
+            _x1_pack(dev, 2, volt=517, power=-120, status=1, tmax=5, tmin=-2, soh=0, soc=250)   # below freezing; no SOH; a bad SOC
+            _x1_pack(dev, 3, cap=0, volt=0, ident=False)          # an empty place
+            _x1_pack(dev, 4, ident=False, tmax=300, tmin=0xFFFF)  # its model / serial / software not answered; a reading beyond belief
             d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
             try:
-                assert (await d.read()).pack_v == (500, 520)
+                a = await d.read()
+                assert [p.n for p in a.packs] == [1, 2, 4]          # pack 5's block is not there: the list ends
+                p1, p2, p4 = a.packs
+                assert (p1.model, p1.serial, p1.software, p1.capacity_kwh, p1.status, p1.voltage_v, p1.power_w, p1.soc, p1.soh,
+                        p1.temp_max_c, p1.temp_min_c) == ("X1-B5-H", "PACKSERIAL01", "0.0.1.84", 5.0, "discharging", 52.0, -365.0,
+                                                          99.0, 100.0, 8.0, 4.0)
+                assert (p2.status, p2.power_w, p2.temp_min_c, p2.soh, p2.soc) == ("charging", 120.0, -2.0, None, None)
+                assert (p4.model, p4.temp_max_c, p4.temp_min_c) == (None, None, -1.0)
+                assert a.temp_c == -2.0 and a.inner_temp_c == 18.7 and a.rated_kwh == 25.0     # not the inverter's 18.7
+                assert a.pack_v == (52.0, 51.7, 52.0)
+                d._packs = ()
+                d._slow_at = 0.0
+                assert (await d.read()).temp_c == 18.7               # no pack readings: the inverter's is all there is
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
+def test_x1_pack_count_bounds_the_packs_read_and_a_solarbank_reports_its_rated_capacity():
+    async def go():
+        async with fake_anker() as dev:
+            dev.inp[10249] = 1                                    # one pack, though a second block answers
+            _x1_pack(dev, 1)
+            _x1_pack(dev, 2)
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                assert [p.n for p in (await d.read()).packs] == [1]
+            finally:
+                await d.close()
+        async with fake_anker() as dev:
+            dev.put(10250, 100)
+            d = AnkerModbusDriver(cfg(dev.port))                  # a Solarbank: its rated capacity, expansion batteries included
+            try:
+                a = await d.read()
+                assert a.rated_kwh == 10.0 and a.packs == () and a.inner_temp_c is None
             finally:
                 await d.close()
     asyncio.run(go())
@@ -864,6 +925,9 @@ def test_ecoflow_refusal_and_rate_limit_back_off_and_say_so():
             await d.apply(Desired(Mode.HOLD))
         with pytest.raises(ValueError):                           # backing off: no second attempt reaches EcoFlow
             await d.apply(Desired(Mode.HOLD))
+        d.api._q = {"soc": 41, "backupReverseSoc": 10}              # but the battery is still read: never shown offline for it
+        a = await d.read()
+        assert a.online and a.soc == 41, a
         d.api = FakeApi({})
         await d.apply(Desired(Mode.AUTO))                         # handing back is still attempted while backing off
         assert d.api.sent
@@ -1188,7 +1252,7 @@ def test_details_solarbank_follows_the_published_modbus_document():
 def test_details_x1_electrical_readings_and_firmware_rules():
     from core.device_details import _x1_energy_gain, anker_rows, wanted
     # Only 1.0.18.x counts energy in 0.1 kWh; every other firmware reported so far (16, 17, 19, including 19.17) in 0.01 kWh.
-    assert [_x1_energy_gain(f) for f in ("1.0.18.8", "1.0.18.16", "1.0.19.17", "1.0.16.1", "1.0.17.8", "2.0.0.1", None)] == [10, 10, 100, 100, 100, None, None]
+    assert [_x1_energy_gain(f) for f in ("1.0.18.8", "1.0.18.16", "1.0.19.17", "1.0.16.1", "1.0.17.8", "1.0.20.5", "1.0.21.1", "2.0.0.1", None)] == [10, 10, 100, 100, 100, 100, None, None, None]
     vals = {"10199": 2312, "10200": 0, "10201": 0, "10202": 2312, "10203": 0, "10204": 0, "10205": 1250, "10206": 0, "10207": 0,
             "10212": 65526, "10213": 4998, "10632": 242, "10633": 0, "10634": 0, "10635": 130, "10636": 0, "10637": 0, "10649": 5001}
     rows = {r["name"]: r for r in anker_rows(wanted(True, 0), vals, "big", True)}
@@ -1650,6 +1714,20 @@ def test_x1_clearing_homepowers_limit_puts_back_an_installers_looser_limit_not_o
                 dev.hold[10074] = 0                                                # was off: HomePower's limit goes off again
                 assert await d.set_grid_limits(None, 3000, mine, orig) == ["export limit 3000 W"] and orig == {"export": [0, 6000]}
                 assert await d.set_grid_limits(None, None, mine, orig) == ["export limit off"] and exp()[0] == 0
+                # the mode write fails after the value went in: the tighter value is in force (the slot was in fixed watts
+                # already), so it is HomePower's, and clearing it still puts the installer's limit back
+                dev.hold[10074], dev.hold[10075], dev.hold[10076] = 2, 0, 6000
+                mine, orig = {}, {}
+                real_write = d.client.write_register
+
+                async def refuse(*a, **kw):
+                    raise ModbusError("refused", code=4)
+                d.client.write_register = refuse
+                with pytest.raises(ModbusError):
+                    await d.set_grid_limits(None, 3000, mine, orig)
+                d.client.write_register = real_write
+                assert exp() == (2, 3000) and mine == {"export": 3000} and orig == {"export": [2, 6000]}
+                assert await d.set_grid_limits(None, None, mine, orig) == ["export limit back to 6000 W"] and exp() == (2, 6000)
             finally:
                 await d.close()
     asyncio.run(go())
@@ -2014,6 +2092,8 @@ def test_ecoflow_backs_off_after_a_rate_limit():
     d.api = Limited({})
     a = asyncio.run(d.read())
     assert a.online is False and d._blocked_until > 0 and d.last_error
+    d.api = FakeApi({"soc": 50})                                  # backing off: EcoFlow is not asked again yet
+    assert asyncio.run(d.read()).online is False
 
 
 def test_a_refused_port_is_closed(monkeypatch):
@@ -2111,3 +2191,55 @@ def test_a_modbus_connection_that_opens_after_a_close_is_let_go():
             w.close()
         srv.close()
     asyncio.run(run())
+
+
+def test_pack_registers_that_are_refused_leave_the_rest_working():
+    from hp.core.device_details import pack_fields
+    assert pack_fields(None) == {"packs": [], "rated_kwh": None}
+
+    async def go():
+        async with fake_anker() as dev:
+            for a in (10249, 10250, 10251):
+                del dev.inp[a]                                    # no count and no rated capacity: all six places looked at
+            _x1_pack(dev, 1)
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                a = await d.read()
+                assert [p.n for p in a.packs] == [1] and a.rated_kwh is None
+            finally:
+                await d.close()
+        async with fake_anker() as dev:
+            del dev.inp[10250]                                    # a Solarbank without the register
+            d = AnkerModbusDriver(cfg(dev.port))
+            try:
+                assert (await d.read()).rated_kwh is None and (await d.read()).online
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
+def test_x1_packs_stand_through_a_moment_without_an_answer():
+    """A pack read that gets no answer (a timeout, not a refusal) keeps the last packs: none would turn the battery's
+    temperature into the inverter's, and switch cold protection off for five minutes."""
+    async def go():
+        async with fake_anker() as dev:
+            _x1_pack(dev, 1, tmin=1)
+            _x1_pack(dev, 2, tmin=3)
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            try:
+                await d.read()
+                before = d._packs
+                assert len(before) == 2
+                real = d.client.read_input
+
+                async def no_answer_at(addr, n, bad=0):
+                    if addr == bad:
+                        raise ModbusError("no reply")
+                    return await real(addr, n)
+                for bad in (10249, 10284 + 56 + 34):          # the count, then the second pack's block
+                    d.client.read_input = lambda a, n, bad=bad: no_answer_at(a, n, bad)
+                    await d._read_packs(1e12)
+                    assert d._packs == before and d._temp == 1.0, bad
+            finally:
+                await d.close()
+    asyncio.run(go())

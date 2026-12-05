@@ -345,13 +345,16 @@ def test_goal_and_battery_fields_round_trip():
 def test_grid_order_setting_and_battery_meter_flag():
     from core.serde import ValidationError, device_from_dict, device_to_dict
     from core.settings import SettingsError, build, clean
-    assert build({}).grid_order == ["sensor", "meter", "battery", "glow", "cloud"]
-    assert build(clean({"grid_order": " glow , sensor,glow"})).grid_order == ["glow", "sensor", "meter"]   # order kept, duplicates dropped
-    # an order saved before smart meters existed gets them after the sensor; one saved with the meter switched off keeps it off
-    assert build({"grid_order": "sensor,battery,glow,cloud"}).grid_order == ["sensor", "meter", "battery", "glow", "cloud"]
-    assert build({"grid_order": "battery,glow"}).grid_order == ["meter", "battery", "glow"]
+    assert build({}).grid_order == ["sensor", "meter", "battery", "glow", "ihd", "cloud"]
+    assert build(clean({"grid_order": " glow , sensor,glow"})).grid_order == ["glow", "ihd", "sensor", "meter"]   # order kept, duplicates dropped
+    # an order saved before smart meters existed gets them after the sensor; one saved with the meter switched off keeps it off.
+    # The IHD tab's meter readers likewise go in after the Glow, or (no Glow) last but the cloud figure, never first.
+    assert build({"grid_order": "sensor,battery,glow,cloud"}).grid_order == ["sensor", "meter", "battery", "glow", "ihd", "cloud"]
+    assert build({"grid_order": "battery,glow"}).grid_order == ["meter", "battery", "glow", "ihd"]
+    assert build({"grid_order": "sensor,battery,cloud"}).grid_order == ["sensor", "meter", "battery", "ihd", "cloud"]
+    assert build({"grid_order": "battery"}).grid_order == ["meter", "battery", "ihd"]
     assert clean({"grid_order": "battery,-meter,sensor,-glow"})["grid_order"] == "battery,sensor,-meter,-glow"
-    assert build(clean({"grid_order": "battery,-meter,sensor"})).grid_order == ["battery", "sensor"]
+    assert build(clean({"grid_order": "battery,-meter,sensor,-ihd"})).grid_order == ["battery", "sensor"]
     for bad in ("", "wind", "sensor,x", "-meter", "-wind,sensor"):
         try:
             clean({"grid_order": bad})
@@ -491,6 +494,7 @@ def test_a_slow_pack_drift_is_judged_against_where_it_began():
     for i, sp in enumerate(spread):
         h.update(f"2026-11-{15 + i}", "x1", 30.0, (100.0, 100.0 + sp))     # (packs 100 V and 100 + sp V: about sp % apart)
     assert "drifted apart" in (h.warning("x1") or ""), h.series("x1")      # 5 % against the 2.5 % it began at
+    assert "(4.9% voltage spread, usually 2.5%)" in (h.warning("x1") or ""), h.warning("x1")     # (one decimal, as the panel shows)
     # a day back down to the usual: no warning
     h.update("2026-11-30", "x1", 30.0, (100.0, 102.9))
     assert h.warning("x1") is None

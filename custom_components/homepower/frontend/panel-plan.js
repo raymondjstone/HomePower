@@ -46,7 +46,7 @@ export default (U) => {
     {
       const [kind, id, ...rest] = a.split(":");                      // alerts are "kind:device_id[:detail]", or a bare kind
       if (kind === "griddisagree") {       // two readings that should both be the house's grid: which two
-        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? _t("plan.your_glow_display") : _t("plan.the_grid_reading_in_use");
+        const label = (k) => k.startsWith("bat.") ? nameOf(k.slice(4)) : k.startsWith("meter.") ? ((this.data.meters || []).find((x) => x.meter_id === k.slice(6)) || {}).name || k.slice(6) : k === "glow" ? _t("plan.your_glow_display") : k === "ihd" ? _t("plan.the_meter_reader_on_the_ihd") : _t("plan.the_grid_reading_in_use");
         const [k1, k2] = a.slice("griddisagree:".length).split("|");
         if (!k2 && (this.live.grid_mirror || []).includes(a)) {   // the other readings' power turned round: this one is reversed
           out.push(`<div class="banner warn">${_t("plan.reads_the_opposite_way_to_your", { p0: esc(label(k1)), p1: this._reverseFix(k1) })}</div>`);
@@ -115,13 +115,19 @@ export default (U) => {
       <div class="legend"><span><i class="sw" style="background:${MODES.charge.color}"></i>${_t("plan.charging_planned_2")}</span><span><i class="sw" style="background:#60a5fa"></i>${_t("plan.cheap_rate")}</span><span><i class="sw" style="background:var(--disabled-text-color,#9ca3af)"></i>${_t("plan.standard_rate")}</span>${dp.some((s) => s.export_wh > 0) ? `<span><i class="sw" style="background:${MODES.discharge.color}"></i>${_t("plan.exporting_planned")}</span>` : ""}${dp.length ? `<span><i class="sw" style="background:#16a34a"></i>${_t("plan.battery_runs_the_house_2")}</span>${holds ? `<span><i class="sw" style="background:#b45309"></i>${_t("plan.kept_for_dearer_hours")}</span>` : ""}` : ""}${events.length ? `<span><i class="sw" style="background:#7c3aed;opacity:.35"></i>${_t("plan.grid_event")}</span>` : ""}<span>${_t("plan.line_now")}</span></div>${pv.day_plan ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin:6px 0 0">${_t("plan.stored_energy_usable_planned_before_when", { p0: fmtKwh(pv.day_plan.budget_wh), p1: fmtKwh(pv.day_plan.used_wh), p2: new Date(pv.day_plan.until).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })), p3: pv.day_plan.horizon_h > 24 ? ` ${_t("plan.looking_hours_ahead_tomorrow_s_prices", { p0: Math.round(pv.day_plan.horizon_h) })}` : "", cur, p4: pv.day_plan.threshold.toFixed(3) })}</p>` : ""}</div>`;
   },
 
-  // Is everything set up? Shown on Overview until all is done, and always on Diagnostics.
+  // Is everything set up? Shown on Overview until all is done or dismissed, and always on Diagnostics (where a dismissed
+  // item can be shown again, #243).
   _setupCard(always) {
-    const items = this.live.setup || [], missing = items.filter((x) => !x.ok);
-    if (!items.length || (!always && !missing.length)) return "";
-    const btn = (x) => x.ok || !x.action ? "<span></span>" : x.action === "test" ? `<button class="btn sm" data-act="setup-test" data-id="${esc(x.target)}">${_t("plan.test_now")}</button>` : `<button class="btn sm" data-tab="${esc(x.target)}">${_t("plan.fix")}</button>`;
-    const list = (always ? items : missing).map((x) => `<div class="it"><ha-icon class="${x.ok ? "ok" : "no"}" icon="${x.ok ? "mdi:check-circle" : "mdi:alert-circle-outline"}"></ha-icon><div>${esc(x.title)}${x.detail ? `<small>${esc(x.detail)}</small>` : ""}</div>${btn(x)}</div>`).join("");
-    return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:clipboard-check-outline"></ha-icon>${_t("plan.setup_check_of_done", { p0: items.length - missing.length, length: items.length })}</h2><div class="chk">${list}</div></div>`;
+    const items = this.live.setup || [], missing = items.filter((x) => !x.ok), shown = missing.filter((x) => !x.dismissed);
+    if (!items.length || (!always && !shown.length)) return "";
+    const fix = (x) => !x.action ? "" : x.action === "test" ? `<button class="btn sm" data-act="setup-test" data-id="${esc(x.target)}">${_t("plan.test_now")}</button>` : `<button class="btn sm" data-tab="${esc(x.target)}">${_t("plan.fix")}</button>`;
+    const btns = (x) => x.ok ? "<span></span>" : x.dismissed
+      ? `<div class="r"><span class="chip">${_t("plan.setup_dismissed")}</span><button class="btn sm" data-act="setup-undismiss" data-id="${esc(x.key)}">${_t("plan.setup_show_again")}</button></div>`
+      : `<div class="r">${fix(x)}<button class="btn sm" data-act="setup-dismiss" data-id="${esc(x.key)}" title="${_t("plan.setup_dismiss_title")}">${_t("plan.setup_dismiss")}</button></div>`;
+    const list = (always ? items : shown).map((x) => `<div class="it"><ha-icon class="${x.ok ? "ok" : x.dismissed ? "" : "no"}" icon="${x.ok ? "mdi:check-circle" : x.dismissed ? "mdi:eye-off-outline" : "mdi:alert-circle-outline"}"></ha-icon><div>${esc(x.title)}${x.detail ? `<small>${esc(x.detail)}</small>` : ""}</div>${btns(x)}</div>`).join("");
+    const hidden = missing.length - shown.length;
+    return `<div class="card" style="margin-bottom:16px"><h2><ha-icon icon="mdi:clipboard-check-outline"></ha-icon>${_t("plan.setup_check_of_done", { p0: items.length - missing.length, length: items.length })}</h2><div class="chk">${list}</div>
+      ${!always && hidden ? `<p class="sub" style="font-size:12px;margin:6px 0 0">${_t("plan.setup_n_dismissed", { p0: hidden })}</p>` : ""}</div>`;
   },
 
   // Where a goal is likely to finish (core/confidence.py): a range drawn from how closely the batteries have charged as told.
@@ -137,8 +143,8 @@ export default (U) => {
   _applianceCard() {
     const runs = this.live.appliances || [], cur = esc(this.live.currency || "");
     const t = (iso) => new Date(iso).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" }));
-    const st = { waiting: _t("plan.appliance_waiting"), running: _t("plan.appliance_running"), done: _t("plan.appliance_done"), failed: _t("plan.appliance_failed") };
-    const rows = runs.map((r) => `<tr><td>${esc(r.name || r.entity_id)}</td><td>${t(r.start)}</td><td>${_t("plan.minutes", { p0: r.minutes })}</td><td>${r.price == null ? "–" : `${cur}${r.price.toFixed(3)}`}</td><td>${st[r.state] || esc(r.state)}${r.note ? ` <span class="sub">(${esc(r.note)})</span>` : ""}</td><td>${r.state === "waiting" || r.state === "running" ? `<button class="btn sm" data-act="appliance-cancel" data-id="${esc(r.id)}">${_t("plan.cancel")}</button>` : ""}</td></tr>`).join("");
+    const st = { waiting: _t("plan.appliance_waiting"), running: _t("plan.appliance_running"), stopping: _t("plan.appliance_stopping"), done: _t("plan.appliance_done"), failed: _t("plan.appliance_failed") };
+    const rows = runs.map((r) => `<tr><td>${esc(r.name || r.entity_id)}</td><td>${t(r.start)}</td><td>${_t("plan.minutes", { p0: r.minutes })}</td><td>${r.price == null ? "–" : `${cur}${r.price.toFixed(3)}`}</td><td>${st[r.state] || esc(r.state)}${r.note ? ` <span class="sub">(${esc(r.note)})</span>` : ""}</td><td>${["waiting", "running", "stopping"].includes(r.state) ? `<button class="btn sm" data-act="appliance-cancel" data-id="${esc(r.id)}">${_t("plan.cancel")}</button>` : ""}</td></tr>`).join("");
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:washing-machine"></ha-icon>${_t("plan.run_an_appliance_at_the_cheapest")}</h2>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.pick_a_switch_how_long_it")}</p>
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
@@ -185,6 +191,16 @@ export default (U) => {
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:timeline-clock"></ha-icon>${_t("plan.what_will_happen_next_24_hours")}</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}${timeline}</div>`;
   },
 
+  // A day (YYYY-MM-DD, the home's clock) in words: today, tomorrow, else its weekday (not the bare date).
+  _dayWord(day) {
+    if (!day) return _t("plan.the_next_day");
+    const at = (ms) => { try { return new Intl.DateTimeFormat("en-CA", this._tzOpt({ year: "numeric", month: "2-digit", day: "2-digit" })).format(new Date(ms)); } catch (e) { return ""; } };
+    if (day === this._today()) return _t("plan.day_today");
+    if (day === at(Date.now() + 86400000)) return _t("plan.day_tomorrow");
+    const [y, m, n] = String(day).split("-").map(Number), d = new Date(y, m - 1, n, 12);     // (noon: the same weekday anywhere)
+    return isNaN(d) ? day : d.toLocaleDateString([], { weekday: "long" });
+  },
+
   // The same 24 hours in words, per battery: each instruction with its time and why, the room left for solar, and what the
   // battery does the rest of the time.
   _planWords(pv) {
@@ -199,7 +215,7 @@ export default (U) => {
         return `<li>${hm(sg.start)}–${hm(sg.end)}: <b>${esc(m.label)}</b>${pw}, ${esc(why(sg.source))}</li>`;
       });
       const r = rb[d.device_id];
-      if (r && r.ceiling < 100) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(room.day || _t("plan.the_next_day")) })}</li>`);
+      if (r && r.ceiling < 100) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(this._dayWord(room.day)) })}</li>`);
       lines.push(`<li>${segs.length ? _t("plan.the_rest_of_the_time") : _t("plan.all_day")}: ${d.control_enabled === false ? _t("plan.monitor_only_nothing_is_sent_to") : _t("plan.it_runs_itself_within_homepower_s")}.</li>`);
       return `<div style="margin-top:8px"><b>${esc(d.name)}</b><ul style="margin:4px 0 0 18px;padding:0">${lines.join("")}</ul></div>`;
     }).join("");

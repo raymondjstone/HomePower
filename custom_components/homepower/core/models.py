@@ -38,6 +38,24 @@ class Desired:
 
 
 @dataclass(frozen=True, slots=True)
+class Pack:
+    """One battery pack of a battery that takes several (an X1's 5 kWh modules), as the battery reports it."""
+
+    n: int                                  # its place, from 1
+    model: str | None = None
+    serial: str | None = None
+    software: str | None = None
+    capacity_kwh: float | None = None       # rated
+    status: str | None = None               # charging / discharging / standby / sleep / SOC/SOH correction / heating
+    voltage_v: float | None = None
+    power_w: float | None = None            # + charging, - discharging (a moment's reading: it jumps about)
+    soc: float | None = None
+    soh: float | None = None
+    temp_min_c: float | None = None
+    temp_max_c: float | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Actual:
     """Read-back state from a device."""
 
@@ -60,12 +78,15 @@ class Actual:
     load_w: float | None = None
     limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank
     firmware: str | None = None     # software version the device reports (X1)
-    temp_c: float | None = None     # internal temperature (X1)
+    temp_c: float | None = None     # battery temperature: an X1's coldest pack (its inverter's own is not the battery's)
     alarms: tuple[str, ...] = ()              # active alarms the device reports, as plain text (X1)
     off_grid: bool | None = None    # the device reports the grid is lost (None = it cannot tell)
     pv_strings: tuple[tuple[float, float], ...] = ()          # X1: (volts, amps) of each of PV1-PV8 (registers 10167-10182); () = not read yet
     pv_total_w: float | None = None  # X1: the inverter's own total PV power (register 10183)
     pack_v: tuple[Any, ...] = ()              # X1: raw voltage reading of each battery pack (for the health trend)
+    packs: tuple[Pack, ...] = ()              # X1: each battery pack, as it reports it (read every few minutes)
+    rated_kwh: float | None = None  # Anker: the battery's rated capacity as it reports it, expansion batteries included (10250)
+    inner_temp_c: float | None = None  # X1: its inverter's internal temperature (the health trend's "running hot" check)
     gone: bool = False              # not read, and known to be off the network (not just a refused or unanswered request)
     own_kwh: tuple[float, float] | None = None   # the battery's own lifetime (charged, discharged) kWh, where it reports them
     soh: float | None = None        # the state of health (%) the battery reports, where it does (X1, EcoFlow)

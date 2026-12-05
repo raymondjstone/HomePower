@@ -3,6 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
+from core import appliance as ap
 from core.appliance import Run, cheap_slots, cheapest_start, due, load, prune
 from core.rates import Slot
 
@@ -76,3 +77,26 @@ def test_a_run_on_the_nights_the_clocks_change_lasts_as_long_as_it_says():
     import pytest
     with pytest.raises(ValueError):
         cheapest_start([], datetime(2027, 3, 28, 0, 30, tzinfo=L), datetime(2027, 3, 28, 3, 0, tzinfo=L), 180)
+
+
+def test_a_switch_that_will_not_go_off_is_tried_again_then_given_up():
+    r = Run("r", "switch.immersion", 60, (T0 + timedelta(hours=5)).isoformat(), (T0 + timedelta(hours=1)).isoformat(), 0.1,
+            state="stopping")
+    assert due(r, T0 + timedelta(hours=1, minutes=10)) == "off"                    # cancelled early: still to go off
+    assert due(r, T0 + timedelta(hours=16)) == "off"                               # within 12 hours of the deadline
+    assert due(r, T0 + timedelta(hours=17, minutes=1)) == "give_up"
+    assert load({"r": r.dump()})["r"].state == "stopping"                           # kept over a restart
+
+
+def test_a_run_switched_on_late_still_runs_its_whole_length():
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 12, 4, 2, 0, tzinfo=timezone.utc)
+    run = ap.Run("r1", "switch.dw", 60, (t0 + timedelta(minutes=90)).isoformat(), t0.isoformat(), 0.1)
+    late = t0 + timedelta(minutes=35)                          # Home Assistant was restarting at 02:00
+    assert ap.due(run, late) == "on"
+    ap.started(run, late)
+    assert run.state == "running" and ap.due(run, t0 + timedelta(minutes=60)) is None    # not cut short at 03:00
+    assert ap.due(run, late + timedelta(minutes=60)) == "off"
+    on_time = ap.Run("r2", "switch.dw", 60, run.by, t0.isoformat(), 0.1)
+    ap.started(on_time, t0 - timedelta(seconds=5))              # (a cycle a moment early never moves the start back)
+    assert on_time.start == t0.isoformat()
