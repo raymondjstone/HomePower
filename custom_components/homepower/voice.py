@@ -120,12 +120,24 @@ def _write(path: str) -> bool:
     return True
 
 
-def _remove(path: str) -> None:
+def _remove(path: str) -> bool:
+    """Remove HomePower's sentences file; True when there was one."""
     if os.path.exists(path):
         with open(path, encoding="utf-8") as f:
             ours = f.read().startswith(MARK)
         if ours:
             os.remove(path)
+            return True
+    return False
+
+
+async def remove_sentences(hass: HomeAssistant) -> None:
+    """HomePower deleted: its sentences file goes (if it is there and its own), and the agent forgets them."""
+    try:
+        if await hass.async_add_executor_job(_remove, _path(hass)) and hass.services.has_service("conversation", "reload"):
+            await hass.services.async_call("conversation", "reload", {}, blocking=True)
+    except Exception:  # noqa: BLE001 - removal must always finish
+        _LOGGER.warning("could not remove HomePower's voice sentences", exc_info=True)
 
 
 async def async_apply(hass: HomeAssistant, coord: HomePowerCoordinator, on: bool) -> str | None:

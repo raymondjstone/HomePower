@@ -341,6 +341,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await _release_x1_limits_on_remove(hass)
     except Exception:  # noqa: BLE001 - removal must always finish
         _LOGGER.warning("could not check for X1 limits HomePower wrote", exc_info=True)
+    from .voice import remove_sentences
+    await remove_sentences(hass)        # Settings > Voice (#292): nothing would answer its sentences any more
     if not entry.options.get("erase_on_remove"):
         _LOGGER.info("HomePower removed; its saved batteries, schedules and history were kept")
         return

@@ -384,10 +384,21 @@ async def main():
     assert open(path, encoding="utf-8").read() == "mine"           # not ours: left
     os.remove(path)
     await V.async_apply(hass, coord, False)                         # nothing there: nothing to do
-    real_write = V._write
+    real_write, real_remove = V._write, V._remove
     V._write = lambda p: 1 / 0
     assert "could not be set up" in await V.async_apply(hass, coord, True)
     V._write = real_write
+    V.forget_intents(hass)
+    # HomePower deleted: its own sentences go and the agent reloads; someone else's file stays; a failure is only logged
+    await V.async_apply(hass, coord, True)
+    n_r = len(reloads)
+    await V.remove_sentences(hass)
+    assert not os.path.exists(path) and len(reloads) == n_r + 1
+    await V.remove_sentences(hass)                     # nothing there: no reload
+    assert len(reloads) == n_r + 1
+    V._remove = lambda p: 1 / 0
+    await V.remove_sentences(hass)
+    V._remove = real_remove
     V.forget_intents(hass)
     assert V._Handler(coord, V.LEVEL).slot_schema is None and V._Handler(coord, V.PAUSE).slot_schema is not None
     print("voice    : ok")

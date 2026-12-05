@@ -129,7 +129,13 @@ async def main():
     bdir = hass.config.path("homepower_backups"); os.makedirs(bdir, exist_ok=True)
     for n in ("homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"):
         open(os.path.join(bdir, n), "w").write("{}")
+    from custom_components.homepower import voice as V
+    for _ in range(50):                    # (voice was on at start: its sentences were written in the background)
+        if os.path.exists(V._path(hass)): break
+        await asyncio.sleep(0.02)
+    assert os.path.exists(V._path(hass)), "voice on at start: its sentences are written"
     await HP.async_remove_entry(hass, entry)
+    assert not os.path.exists(V._path(hass)), "deleted, its voice sentences must go"
     assert panel_gone == [1], "deleted, its panel must go"
     HP._remove_panel = real_remove
     assert {"homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"} <= set(os.listdir(bdir)), "backup copies were deleted without being asked"
