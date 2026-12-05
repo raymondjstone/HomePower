@@ -330,9 +330,16 @@ export default (U) => {
     this._openModal(html);
   },
 
-  // Displays that may come later.
+  // Chameleon displays (no way in to the display itself: its meter read another way, #212), and what else is supported.
   _ihdMore() {
-    return `<div class="card" style="margin-top:12px"><h3>${_t("ihd.other_in_home_displays")}</h3>
+    const v = this._ihd || {};
+    const used = [v.glow ? _t("ihd.cham_via_bright") : "", v.n3rgy ? _t("ihd.cham_via_n3rgy") : ""].filter((x) => x);
+    const btns = [v.glow ? "" : `<button class="btn sm" data-act="add-ihd"><ha-icon icon="mdi:cellphone-link" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.cham_bright")}</button>`,
+      v.n3rgy ? "" : `<button class="btn sm" data-act="add-n3"><ha-icon icon="mdi:database-clock-outline" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.cham_n3rgy")}</button>`].join("");
+    return `<div class="card" style="margin-top:12px"><div class="nm" style="display:flex;gap:8px;align-items:center"><ha-icon icon="mdi:tablet-dashboard"></ha-icon><b>${_t("ihd.cham_title")}</b></div>
+      <p>${_t("ihd.cham_intro")}</p>${used.length ? `<p class="sub">${_t("ihd.cham_in_use", { p0: used.join(" · ") })}</p>` : ""}
+      ${btns ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${btns}</div>` : ""}</div>
+      <div class="card" style="margin-top:12px"><h3>${_t("ihd.other_in_home_displays")}</h3>
       <p>${_t("ihd.only_glow_and_homewizard_so_far")}</p></div>`;
   },
 

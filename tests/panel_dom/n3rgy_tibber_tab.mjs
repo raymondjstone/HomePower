@@ -53,6 +53,22 @@ const click = async (sel) => { const b = $(sel); if (!b) throw new Error("no " +
 await click('[data-tab="ihd"]');
 check(!!$('[data-act="add-n3"]') && !!$('[data-act="add-tb"]') && /n3rgy/.test(text()) && /Tibber Pulse/.test(text()), "offers n3rgy and the Tibber Pulse");
 
+// ---- a Chameleon display: not readable itself; its meter through the Bright app or n3rgy, each opening its form (#212)
+const cham = () => [...el.shadowRoot.querySelectorAll(".card")].find((c) => /Chameleon display \(IHD3 \/ IHD6\)/.test(c.textContent));
+check(!!cham() && /only to Chameleon's own cloud/.test(cham().textContent) && !!cham().querySelector('[data-act="add-ihd"]')
+  && !!cham().querySelector('[data-act="add-n3"]') && !/Your meter is read through/.test(cham().textContent), "Chameleon: both ways offered");
+cham().querySelector('[data-act="add-ihd"]').click(); await new Promise((r) => setTimeout(r, 30));
+check(!!$("#ihd-user"), "Chameleon: the Bright app opens the Glow form");
+await click('[data-act="close"]');
+cham().querySelector('[data-act="add-n3"]').click(); await new Promise((r) => setTimeout(r, 30));
+check(!!$("#n3-mac"), "Chameleon: n3rgy opens its form");
+await click('[data-act="close"]');
+el._ihd = { ...clone(ihd), n3rgy: n3 }; el._render();
+check(/Your meter is read through n3rgy/.test(cham().textContent) && !cham().querySelector('[data-act="add-n3"]') && !!cham().querySelector('[data-act="add-ihd"]'), "Chameleon: n3rgy in use, the Bright app still offered");
+el._ihd = { ...clone(ihd), n3rgy: n3, glow: { status: "ok", meters: [], meter_points: [], displays: [], username: "u", mqtt: false } }; el._render();
+check(/read through the Bright app \(Glow\) · n3rgy/.test(cham().textContent) && !cham().querySelector("button"), "Chameleon: both in use, no buttons");
+el._ihd = clone(ihd); el._render();
+
 // ---- n3rgy: the MAC needed; refused in the form; saved
 await click('[data-act="add-n3"]');
 await click('[data-act="save-n3"]');

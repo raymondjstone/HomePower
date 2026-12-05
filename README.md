@@ -699,8 +699,17 @@ device each with **Power (now)**, **Usage today**, **Cost today**, **Unit rate**
 where geo gives them. The electricity power can be the grid reading (after a P1 meter and a Tibber Pulse). A refused
 login is not tried again until you save it again.
 
-Chameleon's displays (IHD3-CAD / IHD6-CAD) have no documented way in yet (no local feed, no consumer API), so they are
-not read.
+### Chameleon displays
+
+A Chameleon display (IHD3 / IHD6, CAD or not) sends its readings only to Chameleon's own cloud, which offers no consumer
+interface (no local feed, no public API), so the display itself cannot be read. Its smart meter can be: the IHD tab's
+**Chameleon** card offers both ways, each opening its form:
+
+- **the Bright app** (Hildebrand's, free): sign up in the app with your meter's details, then add that login as the Glow
+  account above. With no Glow hardware it gives the DCC's half hours (usage, cost, rates), hours behind;
+- **n3rgy** ([above](#n3rgy)), keyed by the Chameleon display's MAC address (in its settings).
+
+For the power second by second, a Glow display or Glow Stick paired with the meter (then read as Glow) adds it.
 
 ## Solar
 
