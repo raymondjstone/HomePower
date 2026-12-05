@@ -275,6 +275,44 @@ async def main():
     await acc.poll()
     ihd_glow.ihd.current_window = real_window
     assert len(acc.meter_points) == had_points and acc.points_found and acc.points_ok and elec.mpxn == "1100", acc.meter_points
+    # a display whose status failed for a moment (500) when the account was read: asked again next half hour, not dropped (#244)
+    fake.status["device/disp1/status"] = 500
+    acc.gateways = await acc._discover_gateways()
+    assert acc.gateways == [] and [d.id for d in acc.gateways_retry or []] == ["disp1"], acc.gateways_retry
+    ihd_glow.ihd.current_window = lambda now: ("w", 1, 1)
+    acc._gw_window = ("w", 1, 1)
+    await acc.poll()                                                 # the same window: not yet
+    assert acc.gateways == []
+    ihd_glow.ihd.current_window = lambda now: ("w", 2, 1)
+    await acc.poll()                                                 # still failing: kept to ask again
+    assert acc.gateways == [] and [d.id for d in acc.gateways_retry or []] == ["disp1"]
+    fake.status.pop("device/disp1/status")
+    ihd_glow.ihd.current_window = lambda now: ("w", 3, 1)
+    await acc.poll()
+    assert [g.id for g in acc.gateways] == ["disp1"] and acc.gateways_retry == [], acc.gateways
+    fake.status["device"] = 500                                      # the device list itself failed: listed again
+    acc.gateways = await acc._discover_gateways()
+    assert acc.gateways == [] and acc.gateways_retry is None
+    await acc.poll()                                                 # still the same window
+    assert acc.gateways == []
+    fake.status.pop("device")
+    ihd_glow.ihd.current_window = lambda now: ("w", 4, 1)
+    await acc.poll()
+    assert [g.id for g in acc.gateways] == ["disp1"] and acc.gateways_retry == [], acc.gateways
+    fake.status["device/disp1/status"] = 404                         # an answer that it has none: not asked again
+    acc.gateways = await acc._discover_gateways()
+    assert acc.gateways == [] and acc.gateways_retry == []
+    fake.status.pop("device/disp1/status")
+    right, fake.password = fake.password, "changed"                 # a refused login is never taken for a passing failure
+    fake.tokens.clear()
+    try:
+        await acc._discover_gateways()
+        raise AssertionError("a refused login must stop the account")
+    except glow_api.GlowAuthError:
+        pass
+    fake.password = right
+    ihd_glow.ihd.current_window = real_window
+    acc.gateways = await acc._discover_gateways()
     print("polling  : failures keep the last values; stale power and a silent display shown so; meter points re-read")
 
     # ---- the login refused later: the account stops asking until it is entered again

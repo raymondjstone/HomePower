@@ -119,6 +119,20 @@ async def _probe(coro: Coroutine[Any, Any, Any], what: str) -> Any:
     return None
 
 
+async def _probe_passing(coro: Coroutine[Any, Any, Any], what: str, quiet: bool = False) -> tuple[Any, bool]:
+    """As _probe, and whether a failure was a passing one (worth asking again later): anything but an answer that the
+    account does not have it. quiet: a failure is only logged at debug level (asked again, already said once)."""
+    try:
+        return await coro, False
+    except GlowAuthError:
+        raise
+    except (GlowError, *MALFORMED) as err:
+        gone = isinstance(err, GlowApiError) and err.status in ihd.UNSUPPORTED_STATUSES
+        if not gone:
+            (_LOGGER.debug if quiet else _LOGGER.warning)("Glow: could not %s (asked again in the next half hour): %s", what, err)
+        return None, not gone and not isinstance(err, MALFORMED)
+
+
 class GlowAccount:
     """One Hildebrand Glow (Bright app) login and what it finds."""
 
@@ -132,6 +146,8 @@ class GlowAccount:
         self.meters: list[GlowMeter] = []
         self.meter_points: list[GlowMeterPoint] = []
         self.gateways: list[GlowDevice] = []
+        self.gateways_retry: list[GlowDevice] | None = []      # devices to ask about again (None: the device list itself)
+        self._gw_window: Any = None
         self.last_seen: dict[str, datetime] = {}
         self.points_window: Any = None
         self.points_ok = False
@@ -249,6 +265,7 @@ class GlowAccount:
         self.meter_points = await self._discover_meter_points()
         self.gateways = await self._discover_gateways()
         self.points_ok, self.points_window = bool(self.meter_points), ihd.current_window(dt_util.now())
+        self._gw_window = self.points_window
         self.ready, self.status, self.error = True, "ok", ""
         self._ticks = 0
         await self._poll()
@@ -333,15 +350,36 @@ class GlowAccount:
             out.append(GlowMeterPoint(point=point, inventory=inventory, meter=meter))
         return out
 
-    async def _discover_gateways(self) -> list[GlowDevice]:
-        """The Glow displays: the devices that report when they last sent anything (the meters themselves never do)."""
-        gateways = []
-        for device in await _probe(self.client.get_devices(), "read the devices") or []:
-            seen = await _probe(self.client.get_device_last_seen(device.id), "read when a display was last seen")
-            if seen is not None:
-                self.last_seen[device.id] = seen
-                gateways.append(device)
+    async def _discover_gateways(self, quiet: bool = False) -> list[GlowDevice]:
+        """The Glow displays: the devices that report when they last sent anything (the meters themselves never do). A
+        device whose status failed for a passing reason (Hildebrand answering 500), or a device list that could not be
+        read, is asked about again in the next half-hour window: otherwise the display would be missing until a restart."""
+        gateways: list[GlowDevice] = []
+        devices, passing = await _probe_passing(self.client.get_devices(), "read the devices", quiet)
+        self.gateways_retry = None if passing else []
+        for device in devices or []:
+            gateways += await self._probe_gateway(device, quiet)
         return gateways
+
+    async def _probe_gateway(self, device: GlowDevice, quiet: bool = False) -> list[GlowDevice]:
+        """[device] if it is a display (it says when it was last seen), else []; kept to ask again if that failed for now."""
+        seen, passing = await _probe_passing(self.client.get_device_last_seen(device.id), "read when a display was last seen", quiet)
+        if seen is not None:
+            self.last_seen[device.id] = seen
+            return [device]
+        if passing and self.gateways_retry is not None:
+            self.gateways_retry.append(device)
+        return []
+
+    async def _retry_gateways(self) -> None:
+        """The devices (or the device list) that failed for a passing reason, asked about again (#244)."""
+        if self.gateways_retry is None:
+            known = {g.id for g in self.gateways}
+            self.gateways += [g for g in await self._discover_gateways(quiet=True) if g.id not in known]
+            return
+        again, self.gateways_retry = self.gateways_retry, []
+        for device in again:
+            self.gateways += await self._probe_gateway(device, quiet=True)
 
     # --- polling ------------------------------------------------------------------------------------------------------
 
@@ -423,6 +461,9 @@ class GlowAccount:
             if ok and seen is not None:
                 self.last_seen[g.id] = seen
         window = ihd.current_window(dt_util.now())
+        if (self.gateways_retry is None or self.gateways_retry) and window is not None and window != self._gw_window:
+            self._gw_window = window
+            await self._retry_gateways()          # (a display found: its sensor is made once the poll has told the sensors)
         if not self.points_found and window is not None and window != self.points_window:
             # they could not be listed when the account was read (a moment's outage): their sensors, and the MPAN / MPRN
             # the display's messages are routed by, would otherwise never come until a restart
