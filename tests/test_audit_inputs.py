@@ -22,6 +22,9 @@ def test_device_ids_must_be_a_list_of_strings():
             schedule_from_dict({**base, "device_ids": bad})
     with pytest.raises(ValidationError):
         goal_from_dict({"id": "g", "target_soc": 80, "by": "07:00", "device_ids": "bat1"})
+    for days in ([float("inf")], [float("-inf")]):               # (a restored backup file can hold Infinity: json.loads reads it)
+        with pytest.raises(ValidationError):
+            goal_from_dict({"id": "g", "target_soc": 80, "by": "07:00", "days": days})
 
 
 def test_settings_refuse_nan_and_infinity_and_odd_rules():
