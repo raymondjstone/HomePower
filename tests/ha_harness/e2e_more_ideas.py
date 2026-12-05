@@ -425,7 +425,8 @@ async def main():
     o = coord.advice_view(now, None)["outage"]
     assert o["summary"] == "Planned work" and not o["active"] and not coord.backup_active, o
     save(outage_lead_h=6)
-    assert coord._outage()["active"] and coord.backup_active
+    assert coord._outage()["active"] and coord.backup_active and coord.backup_by() == "outage"
+    assert coord.view()["backup_by"] == "outage"
     save(outage_calendar="calendar.broken")                  # another calendar: read at once; it fails, the cuts read are kept
     assert coord._advice_weather_at < 0
     await coord._refresh_advice()

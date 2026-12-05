@@ -21,7 +21,11 @@ export default (U) => {
     const sup = (this.live.suppressed || []).filter((x) => x.active).length;
     if (sup) out.push(`<div class="banner info">${_t("plan.suppressed_alert_active_settings_alerts_amp", { sup, p0: sup > 1 ? _t("plan.s_are") : _t("plan.is") })}</div>`);
     for (const n of this.live.notes || []) out.push(`<div class="banner info">${esc(n)}</div>`);
-    if (this.live.backup) out.push(`<div class="banner info">${_t("plan.backup_mode_is_on_batteries_are")}</div>`);
+    if (this.live.backup) {
+      const by = { storm: _t("plan.backup_on_storm"),
+                   outage: _t("plan.backup_on_outage") }[this.live.backup_by];
+      out.push(`<div class="banner info">${_t("plan.backup_mode_is_on_batteries_are")}${by ? " " + by : ""}</div>`);
+    }
     if (this.live.away) out.push(`<div class="banner info">${_t("plan.away_mode_is_on_only_schedules")}</div>`);
     return out.join("");
   },

@@ -328,7 +328,7 @@ ${esc(where)}</pre></div>`;
     }
     const paused = !!this.data.paused;
     const html = `<header><ha-menu-button></ha-menu-button><h1><ha-icon icon="mdi:home-battery"></ha-icon>${_t("panel.home_power")}</h1>
-      <button class="btn sm" data-act="flag" data-flag="backup" data-on="${this.live.backup ? 0 : 1}" title="${_t("panel.keep_a_reserve_for_power_cuts")}">${this.live.backup ? _t("panel.backup_on") : _t("panel.backup_mode")}</button>
+      <button class="btn sm" data-act="flag" data-flag="backup" data-on="${this.live.backup ? 0 : 1}" title="${this.live.backup_by ? _t("panel.backup_on_by_trigger") : _t("panel.keep_a_reserve_for_power_cuts")}">${this.live.backup ? _t("panel.backup_on") : _t("panel.backup_mode")}</button>
       <button class="btn sm" data-act="flag" data-flag="away" data-on="${this.live.away ? 0 : 1}" title="${_t("panel.use_the_away_schedules")}">${this.live.away ? _t("panel.away_on") : _t("panel.away_mode")}</button>
       <button class="btn sm" data-act="pause" title="${_t("panel.stop_homepower_sending_any_commands")}">${paused ? _t("panel.resume_control") : _t("panel.pause_control")}</button>
       <button class="btn sm ${this.data.safe ? "pri" : ""}" data-act="safe" title="${_t("panel.hand_every_battery_back_to_its")}">${this.data.safe ? _t("panel.leave_safe_mode") : _t("panel.safe_mode")}</button></header>
