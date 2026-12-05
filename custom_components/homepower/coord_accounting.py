@@ -17,6 +17,8 @@ from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT, OTHER_SOLAR
 OWN_COUNTERS_WAIT_S = 3600.0    # a battery's own lifetime counters not reported for this long: HomePower's own counting is used
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
 
     from .adapters.base import DeviceAdapter
@@ -49,7 +51,7 @@ class AccountingMixin:
         _export_price_now: Any
         _grid_charging: Any
         _house_load: Any
-        _house_now: Any
+        _house_now: Callable[[dict[str, Any]], int | None]
         power_eff: Any
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]

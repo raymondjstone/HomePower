@@ -99,6 +99,7 @@ class AdviceMixin:
         self.peak_import.forget(did)
         self.power_eff.forget(did)
         self.out_log.forget(did)
+        self.out_log.forget(f"{did}|hp")
         for k in (f"bat:{did}_in", f"bat:{did}_out"):
             self._advice_last.pop(k, None)
 
@@ -127,7 +128,8 @@ class AdviceMixin:
             stored = act.soc / 100 * c.capacity_wh / 1000 if act.soc is not None and c.capacity_wh > 0 else None
             self.losses.add(day, did, wall, d_in, d_out, stored, act.power_w, self.ledger.stored_cost(did) if d_in > 0 else None)
             self.power_eff.add(day, did, wall, stored, act.power_w, d_in, d_out)
-            self.out_log.add(day, did, self._lifetime_out(did, act)[0])
+            kwh, own = self._lifetime_out(did, act)
+            self.out_log.add(day, did if own else f"{did}|hp", kwh)     # (the two counts kept apart: they are not comparable)
             if act.soc is not None:
                 usable += max(0.0, act.soc - c.min_soc) / 100 * c.capacity_wh / 1000
                 causes[did] = import_cause(act.soc, c.min_soc, act.power_w, c.max_discharge_w)
@@ -462,7 +464,7 @@ class AdviceMixin:
                 continue
             a = next(x for x in self.adapters if x.config.device_id == did)
             kwh, own = self._lifetime_out(did, self.shown_actuals().get(did))
-            rate = self.out_log.rate(did, today.isoformat())
+            rate = self.out_log.rate(did if own else f"{did}|hp", today.isoformat())
             out[did] = {"limits": status(t, today, kwh, a.config.caps.capacity_wh, rate), "own_counter": own,
                         "out_kwh": None if kwh is None else round(kwh, 1), "rate_kwh_day": None if rate is None else round(rate, 2)}
         return {"batteries": out, "unmatched": unmatched}

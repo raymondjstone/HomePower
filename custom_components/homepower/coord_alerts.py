@@ -202,7 +202,7 @@ class AlertsMixin:
         if self.settings.pushover_on and message and not silenced:      # Pushover (#294)
             try:
                 if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1):
-                    await self._phone_ok()
+                    await self._phone_ok("Pushover")
             except Exception as err:  # noqa: BLE001 - as above
                 await self._phone_failed("Pushover", err)
 
@@ -298,8 +298,13 @@ class AlertsMixin:
         except Exception:  # noqa: BLE001
             _LOGGER.debug("could not say that phone alerts fail", exc_info=True)
 
-    async def _phone_ok(self) -> None:
-        if self._event_state.pop("phone_failed", None) is not None:
+    async def _phone_ok(self, svc: str | None = None) -> None:
+        """Messages reach `svc` again (None: the notify service): its failure notice goes. Another one's stays (#294)."""
+        s = self.settings
+        svc = str(s.notify_service) if svc is None else svc
+        failed = self._event_state.get("phone_failed")
+        stale = failed not in (str(s.notify_service), "Pushover" if s.pushover_on else None)    # (one no longer used)
+        if failed is not None and (failed == svc or stale) and self._event_state.pop("phone_failed", None) is not None:
             try:
                 await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": "homepower_phone_failed"})
             except Exception:  # noqa: BLE001

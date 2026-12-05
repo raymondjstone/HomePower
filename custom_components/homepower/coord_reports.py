@@ -55,6 +55,8 @@ class ReportsMixin:
         grid_compare: Any
         _setup_hints: Any
         advice_view: Any
+        pushover_service: Any
+        bad_data: Any
         update_view: Any
         reading_log: Any
         alert_label: Any

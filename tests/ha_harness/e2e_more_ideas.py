@@ -205,6 +205,15 @@ async def main():
     replies.append((400, {"status": 0, "errors": ["user identifier is invalid"]}))
     await coord._notify("offline:b1", "A is offline", True)
     assert coord._event_state.get("phone_failed") == "Pushover"
+    # a notify service that fails while Pushover works: Pushover's success leaves the notify service's notice
+    save(notify_service="notify.missing_phone")
+    replies.append((200, {"status": 1}))
+    await coord._notify("offline:b1", "A is offline", True)
+    assert coord._event_state.get("phone_failed") == "notify.missing_phone"
+    save(notify_service="")                                     # no longer used: the next success takes its notice down
+    replies.append((200, {"status": 1}))
+    await coord._notify("offline:b1", "A is offline", True)
+    assert coord._event_state.get("phone_failed") is None
     replies.append((502, "bad"))
     r = await call("homepower/pushover/test")
     assert r[0] == "err" and "answered 502" in r[2], r
@@ -296,11 +305,11 @@ async def main():
     r = await call("homepower/settings/save", settings={"warranty": "nonsense"})
     assert r[0] == "err" and "line 1" in r[2], r
     save(warranty="renamed: from 2026-01-01, 10 years, 6000 cycles" + chr(10) + "nobody: 5 MWh")
-    coord.out_log.days = {"2026-11-01": {"b1": 100.0}}
+    coord.out_log.days = {"2026-11-01": {"b1": 100.0, "b1|hp": 0.0}}
     await coord.async_refresh()
     w = coord.advice_view(now, None)["warranty"]
     assert w["unmatched"] == ["nobody"] and [l["kind"] for l in w["batteries"]["b1"]["limits"]] == ["years", "cycles"], w
-    assert w["batteries"]["b1"]["own_counter"] in (True, False) and coord.out_log.days[now.strftime("%Y-%m-%d")]["b1"] >= 0
+    assert w["batteries"]["b1"]["own_counter"] in (True, False) and any(k.startswith("b1") for k in coord.out_log.days[now.strftime("%Y-%m-%d")])
     act = coord.shown_actuals()["b1"]
     from dataclasses import replace as dc_replace
     assert coord._lifetime_out("b1", dc_replace(act, own_kwh=(10.0, 7.5))) == (7.5, True)
