@@ -711,8 +711,8 @@ async def ws_pushover_test(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     """Send one test message to Pushover (#294), through its integration or with the saved keys."""
     try:
         return await _coord(hass).pushover_test()
-    except (ValueError, RuntimeError) as err:
-        raise ValidationError(str(err)) from err
+    except Exception as err:  # noqa: BLE001 - a timeout or refused connection is said in the panel, like Pushover's own refusals
+        raise ValidationError(str(err) or type(err).__name__) from err
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/pushover/sounds"})

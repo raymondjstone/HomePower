@@ -225,8 +225,9 @@ class AlertsMixin:
             try:
                 from urllib.parse import quote
                 out.update(sound_names(await self._fetch_json(f"{SOUNDS_URL}?token={quote(self.settings.pushover_token)}")))
-            except Exception:  # noqa: BLE001 - the built-in list still works
-                _LOGGER.debug("Pushover sounds unavailable", exc_info=True)
+            except Exception as err:  # noqa: BLE001 - the built-in list still works
+                # (only its kind: the error's text can carry the address asked for, which holds the API token)
+                _LOGGER.debug("Pushover sounds unavailable (%s)", type(err).__name__)
         return out
 
     def pushover_service(self) -> str | None:

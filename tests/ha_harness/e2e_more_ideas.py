@@ -217,6 +217,11 @@ async def main():
     replies.append((502, "bad"))
     r = await call("homepower/pushover/test")
     assert r[0] == "err" and "answered 502" in r[2], r
+    real_post = Session.post
+    Session.post = lambda self, url, data=None, timeout=None: (_ for _ in ()).throw(TimeoutError())
+    r = await call("homepower/pushover/test")
+    assert r[0] == "err" and r[2] == "TimeoutError", r                 # said in the panel, not an internal error
+    Session.post = real_post
     replies.append((200, {"status": 1}))
     assert (await call("homepower/pushover/test"))[1] == {"via": "api"}
     snd = (await call("homepower/pushover/sounds"))[1]
