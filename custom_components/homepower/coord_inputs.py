@@ -124,7 +124,8 @@ class InputsMixin:
         reading. Sources: "sensor" = the sensor the user picked; "meter" = a smart meter added in HomePower (the panel's
         Meters tab) with a channel on the grid connection; "battery" = a battery on the local network whose meter
         measures the whole house (many only measure themselves: see _measures_house); "glow" = Hildebrand Glow found
-        automatically (smart-meter data, which can run late); "ihd" = a meter reader added on the IHD tab (a HomeWizard P1 meter);
+        automatically (smart-meter data, which can run late); "ihd" = a reader added on the IHD tab (a HomeWizard P1
+        meter, a Tibber Pulse, a geo display, an Octopus Home Mini);
         "cloud" = a cloud-reported figure (EcoFlow)."""
         s = self.settings
         cfgs = {x.config.device_id: x.config for x in self.adapters}
