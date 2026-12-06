@@ -72,8 +72,17 @@ def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[
                 continue                                  # "nan" / "inf": no price (it would wreck the cheapest-slot ordering)
             e = e if e is not None and e > s else s + SLOT
             out.append(Slot(s.astimezone(timezone.utc), e.astimezone(timezone.utc), price))
-    out.sort(key=lambda x: x.start)
-    return out
+    # a sensor giving the same half-hours twice (`rates` and `today`/`tomorrow` both): each moment is priced once, the first
+    # list's slot kept. Counted twice, the planner booked a half-hour's charging twice over and the battery finished short (#332)
+    by_start = sorted(out, key=lambda x: x.start)
+    if all(a.end <= b.start for a, b in zip(by_start, by_start[1:])):
+        return by_start                               # (the usual case: nothing overlaps)
+    kept: list[Slot] = []
+    for x in out:
+        if not any(x.start < k.end and k.start < x.end for k in kept):
+            kept.append(x)
+    kept.sort(key=lambda x: x.start)
+    return kept
 
 
 class RateTable:

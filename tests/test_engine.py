@@ -58,6 +58,20 @@ def test_parse_rates_octopus_and_nordpool_shapes():
     assert parse_rates(None) == []
 
 
+def test_a_sensor_giving_the_same_half_hours_twice_prices_each_once():
+    """#332: `rates` and `today`/`tomorrow` on one sensor: each half-hour once (the first list's), so the planner cannot book a
+    half-hour's charging twice and leave the battery short."""
+    t0 = datetime(2026, 12, 7, 0, 0, tzinfo=UTC)
+    items = [{"start": (t0 + timedelta(minutes=30 * i)).isoformat(), "end": (t0 + timedelta(minutes=30 * (i + 1))).isoformat(),
+              "value": 0.30 if i else 0.05} for i in range(8)]
+    slots = parse_rates({"rates": items, "today": [{**x, "value": 9.9} for x in items]})
+    assert len(slots) == 8 and slots[0].price == 0.05 and all(s.price != 9.9 for s in slots)
+    allocs, unmet = plan_charge(t0, t0 + timedelta(hours=4), [Need("b", 50, 10000, 3000, 100, False, None)], slots)
+    assert len({a.start for a in allocs}) == len(allocs)                     # no half-hour booked twice
+    hourly = [{"start": "2026-12-07T00:00:00Z", "end": "2026-12-07T01:00:00Z", "value": 0.2}]
+    assert [(s.price, s.end.minute) for s in parse_rates({"rates": hourly, "today": items[:2]})] == [(0.2, 0)]   # overlapping: the first's
+
+
 def test_rate_table_fixed_tariff_window_crosses_midnight():
     rt = RateTable(peak=30.0, offpeak=7.5, offpeak_start=time(0, 30), offpeak_end=time(4, 30))
     assert rt.price_at(datetime(2026, 11, 11, 1, 0, tzinfo=UTC)) == 7.5
