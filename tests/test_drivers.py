@@ -302,6 +302,9 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
             try:
                 _failing_reads(d.client, {10233: ModbusError("no reply")})
                 assert (await d.read()).eps_w is None and d._eps_ok is True   # no answer: asked again next time
+                for code in (6, 11):                                            # busy / gateway (its Modbus server restarting): a
+                    _failing_reads(d.client, {10233: ModbusError("busy", code=code)})   # passing refusal, asked again (#315)
+                    assert (await d.read()).eps_w is None and d._eps_ok is True, code
             finally:
                 await d.close()
             m = AnkerModbusDriver(cfg(dev.port))
@@ -311,6 +314,7 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
                 a = await m.read()
                 assert a.totals == {"charge": 1234.5, "discharge": 1100.0, "load": 3000.0, "grid_in": 500.0, "grid_out": 700.0}
                 assert a.eps_w is None                                        # (no backup port read: not an E5000 Pro)
+                assert a.ac_w is not None and a.ac_port_apart is False       # its 10006 includes its backup port: it is taken off (#320)
                 dev.put(10034, 7000 + 65536)                                  # one read 6553.6 kWh too high (a word slipped)
                 assert (await m.read()).totals["grid_out"] == 700.0           # not taken on its own
                 dev.put(10034, 7001)
@@ -342,6 +346,7 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
             try:
                 a = await x.read()
                 assert a.eps_w is None and a.totals is None
+                assert a.ac_port_apart is False                               # an X1's AC figure (solar + battery) includes its port
             finally:
                 await x.close()
     asyncio.run(go())
@@ -680,6 +685,19 @@ def test_ecoflow_prefixed_and_string_readings_still_decode():
     assert b.soc == 70 and b.power_w == 300
 
 
+def test_ecoflow_says_which_of_its_own_sockets_are_on():
+    """#312: STREAM AC 1 / AC 2 (relay2Onoff / relay3Onoff) and the 5000 series' AC socket; a model reporting none: None."""
+    from hp.drivers.ecoflow import EcoFlowStreamDriver, normalise
+    dec = lambda q: EcoFlowStreamDriver._decode(normalise({"soc": 50, **q})).sockets_on
+    assert dec({"relay2Onoff": True, "relay3Onoff": 0}) == ("AC 1",)
+    assert dec({"relay2Onoff": 1, "relay3Onoff": "1"}) == ("AC 1", "AC 2")        # (numbers sent as text are read as numbers)
+    assert dec({"20_1.acSocketOnoff": False}) == ()                                 # reported, and off
+    assert dec({"acSocketOnoff": True}) == ("AC socket",)
+    assert dec({}) is None and dec({"relay2Onoff": "on"}) is None                   # not reported (or not a switch value)
+    apart = lambda q: EcoFlowStreamDriver._decode(normalise({"soc": 50, **q})).ac_port_apart
+    assert apart({"onGridPwr": 0}) is True and apart({}) is False                   # its grid side only, where it reports one (#318)
+
+
 def test_ecoflow_ac5000_style_readings_decode_and_stay_read_only():
     import asyncio
     from hp.core.models import Desired, Mode
@@ -887,6 +905,23 @@ def test_setting_changes_ignore_live_figures():
     new = {"bpPwr": -650, "bpSoc": 41, "workMode": "SELF_CONSUMPTION", "backupSocOnOff": True, "backupSoc": 80, "newKey": 2, "other": 3}
     got = {c["key"]: (c["from"], c["to"]) for c in setting_changes(old, new)}
     assert got == {"workMode": ("TIMER_TASK", "SELF_CONSUMPTION"), "backupSocOnOff": (False, True), "backupSoc": (40, 80)}
+
+
+def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():
+    """#314: with live updates, a change arriving in a push is folded in at once; the next poll would see no difference."""
+    import asyncio
+    d = eco({**ES5000, "acSocketOnoff": False})
+    asyncio.run(d.read())
+    assert d.changes == []
+    d.merge_push({"acSocketOnoff": True, "bpPwr": -39})
+    assert [(c["key"], c["from"], c["to"]) for c in d.changes] == [("acSocketOnoff", False, True)], d.changes
+    d.api = FakeApi({**ES5000, "acSocketOnoff": True}); d._cache = None
+    asyncio.run(d.read())
+    assert len(d.changes) == 1, d.changes                           # (the poll after it does not list it again)
+    # nor the fresh reading taken just before HomePower first changes a setting
+    d.api = FakeApi({**ES5000, "acSocketOnoff": True, "backupSocOnOff": True})
+    asyncio.run(d._fresh())
+    assert [c["key"] for c in d.changes] == ["acSocketOnoff", "backupSocOnOff"], d.changes
 
 
 def test_es5000_originals_survive_a_restart():
@@ -1709,6 +1744,11 @@ def test_x1_clearing_homepowers_limit_puts_back_an_installers_looser_limit_not_o
                 assert await d.set_grid_limits(None, 3000, mine, orig) == ["export limit 3000 W"]   # tightened
                 assert orig == {"export": [2, 6000]} and mine == {"export": 3000}
                 assert await d.set_grid_limits(None, 4000, mine, orig) == ["export limit 4000 W"] and orig == {"export": [2, 6000]}
+                # raised past the installer's limit: never above it (#323)
+                assert await d.set_grid_limits(None, 8000, mine, orig) == ["export limit 6000 W"] and exp() == (2, 6000)
+                assert mine == {"export": 6000} and orig == {"export": [2, 6000]}
+                assert await d.set_grid_limits(None, 9000, mine, orig) == [] and exp() == (2, 6000)     # already there: no write
+                assert await d.set_grid_limits(None, 4000, mine, orig) == ["export limit 4000 W"]       # and down again
                 assert await d.set_grid_limits(None, None, mine, orig) == ["export limit back to 6000 W"]
                 assert exp() == (2, 6000) and mine == {} and orig == {}             # the installer's limit, not off
                 dev.hold[10074] = 0                                                # was off: HomePower's limit goes off again
@@ -1871,6 +1911,17 @@ def test_ecoflow_refuses_rather_than_guessing_and_sends_nothing():
         blind = {k: v for k, v in ES5000.items() if EcoFlowStreamDriver._decode({k: v}).soc is None}
         d._state, d.last_quota = dict(blind), dict(blind)
         assert EcoFlowStreamDriver._decode(blind).soc is None
+        for mode in (Mode.HOLD, Mode.CHARGE):
+            with pytest.raises(ValueError, match="charge level is not known"):
+                await d.apply(Desired(mode, 800))
+        assert d.api.sent == []
+        # a level above 100 is no charge level either (#324): held "at" it, the reserve would go to 95-100 % and the battery
+        # would top up from the grid; another key with a real level is used instead
+        assert EcoFlowStreamDriver._decode({"soc": 150, "cmsBattSoc": 60}).soc == 60
+        assert EcoFlowStreamDriver._decode({"f32ShowSoc": 65535}).soc is None
+        assert EcoFlowStreamDriver._decode({"bpSoc": 250}).soc is None
+        odd = {**blind, "soc": 150}
+        d._state, d.last_quota = dict(odd), dict(odd)
         for mode in (Mode.HOLD, Mode.CHARGE):
             with pytest.raises(ValueError, match="charge level is not known"):
                 await d.apply(Desired(mode, 800))
@@ -2243,3 +2294,27 @@ def test_x1_packs_stand_through_a_moment_without_an_answer():
             finally:
                 await d.close()
     asyncio.run(go())
+
+
+def test_ecoflow_says_how_old_the_reading_it_returns_is():
+    # (a reading kept while EcoFlow is given a rest can be minutes old: as a grid reading it must not pass for a live one, #308)
+    import time
+    from hp.drivers.ecoflow import EcoFlowError
+
+    class Limited(FakeApi):
+        async def quota(self, sn):
+            err = EcoFlowError("too many requests"); err.code = "429"
+            raise err
+    d = eco({})
+    d.api = FakeApi({"soc": 50, "powGetSysGrid": 300})
+    assert asyncio.run(d.read()).online and abs(d.data_at - time.monotonic()) < 5
+    d._cache = (d._cache[0] - 200, d._cache[1])                    # that reading is 200 s old now
+    took = d._cache[0]
+    d.api = Limited({})
+    a = asyncio.run(d.read())                                      # refused: offline, and EcoFlow is left alone a while
+    assert a.online is False and d._blocked_until > 0
+    a = asyncio.run(d.read())                                      # backing off: the kept reading, with its real age
+    assert a.online and a.grid_w == 300 and d.data_at == took
+    d.merge_push({"powGetSysGrid": 100}); d._polled = time.monotonic()
+    asyncio.run(d.read())
+    assert d.data_at == d._pushed                                 # live pushes: as old as the last push

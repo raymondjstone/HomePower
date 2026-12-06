@@ -81,6 +81,37 @@ async def prices(h):
     kept, coord._tariff_key = coord._tariff, None
     await coord._refresh_tariff()
     assert coord._tariff == kept                                    # the last answer stands
+
+    # the tariff's levels and times for the IHD tab (#280): a week of an Economy 7 price in pence, with a gap
+    from homeassistant.util import dt as _dt
+    tz = _dt.DEFAULT_TIME_ZONE
+    e7 = []
+    for d in range(8, 0, -1):
+        day = (_dt.now() - timedelta(days=d)).date()
+        e7 += [SimpleNamespace(state="13.58", last_changed=datetime.combine(day, time(23, 32), tz)),
+               SimpleNamespace(state="28.86", last_changed=datetime.combine(day + timedelta(days=1), time(7, 31), tz)),
+               SimpleNamespace(state="unavailable", last_changed=datetime.combine(day + timedelta(days=1), time(12, 0), tz)),
+               SimpleNamespace(state="28.86", last_changed=datetime.combine(day + timedelta(days=1), time(12, 1), tz))]
+    history.get_significant_states = lambda *a, **kw: {"sensor.p": sorted(e7, key=lambda s: s.last_changed)}
+    coord.apply_settings({"rates_entity": "sensor.p", "offpeak_auto": False})
+    put(h, "sensor.p", "28.86", unit_of_measurement="p/kWh")
+    await coord._refresh_bands()
+    tb = coord.tariff_bands
+    assert tb is not None and tb["entity"] == "sensor.p" and [(lv["price"], lv["windows"]) for lv in tb["levels"]] == [
+        (0.1358, [["23:30", "07:30"]]), (0.2886, [["07:30", "23:30"]])], tb
+    assert coord.view()["tariff_bands"] == tb
+    history.get_significant_states = broken
+    await coord._refresh_bands()                                    # not again within the hour
+    coord._bands_at = -1e18
+    await coord._refresh_bands()
+    assert coord.tariff_bands == tb                                 # the recorder failing: what was shown stays
+    history.get_significant_states = lambda *a, **kw: {}
+    coord._bands_at = -1e18
+    await coord._refresh_bands()
+    assert coord.tariff_bands is None                               # no history: nothing to show
+    coord.apply_settings({})
+    await coord._refresh_bands()
+    assert coord.tariff_bands is None                               # no price sensor
     recorder.get_instance, history.get_significant_states = real
     coord.apply_settings({})
     await coord._refresh_tariff()

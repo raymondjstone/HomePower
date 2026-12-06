@@ -119,6 +119,17 @@ async def main():
     item = {i["key"]: i for i in coord.view()["setup"]}["grid_fresh"]
     print("grid     :", coord.grid_source, coord.grid_age_s, "|", item["detail"][:60])
     assert not item["ok"] and "15 min old" in item["detail"]
+    # ...and is not added up as energy (a sensor stuck on its last value: energy that never flowed, #308)
+    before = coord.meter.get("grid_in")
+    shadow_grid: list[float | None] = []
+    real_shadow = coord._record_shadow
+    coord._record_shadow = lambda *a: (shadow_grid.append(a[-1]), real_shadow(*a))[1]
+    await coord._async_update_data()
+    await coord._async_update_data()
+    assert coord.meter.get("grid_in") == before and coord.last_grid == 450
+    # ...nor prices a monitor-only battery's would-be energy by it (stuck on export: the export rate)
+    assert shadow_grid == [None, None], shadow_grid
+    del coord._record_shadow
     del coord._entity_age
     # the order is the user's: battery first beats the chosen sensor; a source left out is never used
     coord.apply_settings({"grid_import_entity": "sensor.my_grid", "grid_order": "battery,sensor"})

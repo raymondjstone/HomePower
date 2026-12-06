@@ -136,7 +136,9 @@ class InputsMixin:
                 if a.online and a.grid_w is not None:
                     self.grid_source = f"{cfg.name} ({'its own meter reading' if local else 'cloud reading'})"
                     self.grid_source_key = f"{'bat' if local else 'cloud'}.{did}"
-                    self.grid_age_s = None if local else 30.0
+                    # a cloud reading's real age: one kept while EcoFlow is being given a rest can be minutes old (#308)
+                    at = getattr(next((getattr(x, "driver", None) for x in self.adapters if x.config.device_id == did), None), "data_at", None)
+                    self.grid_age_s = None if local else (max(30.0, _time.monotonic() - at) if isinstance(at, float) and at > 0 else 30.0)
                     return a.grid_w
             return None
 

@@ -50,7 +50,9 @@ def desired_for(
     if sp_w is None or sp_w == 0:
         return Desired(Mode.HOLD, reserve_soc=reserve_soc)
     if sp_w > 0:
-        if soc is not None and soc <= floor:
+        # an unknown charge level (a failed read, an unavailable entity) holds: the floor (the minimum, a backup reserve, a
+        # reserve kept for a poor solar day) cannot be kept without it (#300)
+        if soc is None or soc <= floor:
             return Desired(Mode.HOLD, reserve_soc=reserve_soc)
         return Desired(Mode.DISCHARGE, power_w=sp_w, reserve_soc=reserve_soc)
     if soc is not None and soc >= target_soc:  # full: surplus exports instead

@@ -41,6 +41,11 @@ def valid_host(host: str) -> bool:
     return bool(_HOST_RX.fullmatch(host or ""))
 
 
+def _list(v: Any) -> list[Any]:
+    """A list from the answer, or none: a number or text where a list belongs is an answer to skip, not an error."""
+    return v if isinstance(v, list) else []
+
+
 def _num(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
@@ -112,7 +117,7 @@ def parse(raw: Any) -> HwReading:
         for tn in ("1", "2", "3", "4"):
             if (v := _num(d.get(f"energy_{way}_t{tn}_kwh"))) is not None:
                 r.tariff_kwh[f"{way}_t{tn}"] = v
-    gas = [x for x in d.get("external") or [] if isinstance(x, dict) and x.get("type") == "gas_meter"
+    gas = [x for x in _list(d.get("external")) if isinstance(x, dict) and x.get("type") == "gas_meter"
            and str(x.get("unit") or "").lower().replace("³", "3") == "m3" and _num(x.get("value")) is not None]
     if gas:
         r.gas_m3, r.gas_at = _num(gas[0]["value"]), stamp(gas[0].get("timestamp"))

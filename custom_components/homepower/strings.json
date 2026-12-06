@@ -600,6 +600,9 @@
       "house_power": {
         "name": "House power"
       },
+      "unmetered_load": {
+        "name": "Always-on load not on a socket"
+      },
       "glow_usage": {
         "name": "Usage (today)"
       },
@@ -733,6 +736,11 @@
       },
       "away": {
         "name": "Away mode"
+      }
+    },
+    "calendar": {
+      "plan": {
+        "name": "Plan"
       }
     }
   },

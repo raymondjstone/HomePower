@@ -83,7 +83,10 @@ const jsStr = (s) => JSON.stringify(s);
 
 // ------------------------------------------------------------------ one file
 function transform(file) {
-  const src = fs.readFileSync(path.join(FRONT, file), "utf8");
+  // (worked on with LF: a template literal's raw text is LF by the language's rule, so a CRLF checkout (Windows,
+  // core.autocrlf) read as changed everywhere; the file keeps its own line endings when written)
+  const read = fs.readFileSync(path.join(FRONT, file), "utf8"), crlf = read.includes("\r\n");
+  const src = crlf ? read.replace(/\r\n/g, "\n") : read;
   const ast = acorn.parse(src, { ecmaVersion: "latest", sourceType: "module" });
   const prefix = file.replace(/^panel-|\.js$/g, "").replace("homepower-", "");
   const parents = new Map();
@@ -227,10 +230,19 @@ function transform(file) {
       }
       const plain = body.replace(/\u0001\d+\u0001/g, " ").replace(/<[^>]*>/g, " ").replace(/&[a-z]+;/g, " ");
       // ("${n} days", "up to ${n}%": a figure next to a word is text, though the word alone would pass for a key)
+      // (any space between them: a tag round the figure, "lowest <b>${n}</b>", leaves two once it is taken out)
+      const nextTo = (b) => /\u0001\d+\u0001\s+[a-z]{3,}\b(?!['"=:(-])/.test(b) || /(^|[\s(·])[a-z]{2,}( [a-z]{2,})*:?\s+\u0001\d+\u0001/.test(b);
       const bare = body.replace(/<[^>]*>/g, " ");
-      if (looksLikeTextRun(plain) || /\u0001\d+\u0001 [a-z]{3,}\b(?!['"=:(-])/.test(bare) || /(^|[\s(·])[a-z]{2,}( [a-z]{2,})*:? \u0001\d+\u0001/.test(bare)) {
+      if (looksLikeTextRun(plain) || nextTo(bare)) {
         changed = true;
         return m[1] + pre + "${" + message(body, exprCode) + "}" + post + m[3];
+      }
+      // a word whose figure sat in a tag at the edge ("lowest <b>${n}</b>"): taken off above, the word alone passed for a key,
+      // but with its figure it is text: the whole run is the message
+      const whole = m[2];
+      if (whole !== body && /^[a-z]+( [a-z]+)*:?$/.test(plain.trim()) && nextTo(whole.replace(/<[^>]*>/g, " "))) {
+        changed = true;
+        return m[1] + "${" + message(whole, exprCode) + "}" + m[3];
       }
       return m[1] + pre + body + post + m[3];
     }
@@ -354,7 +366,7 @@ function transform(file) {
   }
 
   const out = gen(0, src.length);
-  return { out, changed: out !== src };
+  return { out: crlf ? out.replace(/\r?\n/g, "\r\n") : out, changed: out !== src };
 }
 
 let left = 0;

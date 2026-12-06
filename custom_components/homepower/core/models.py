@@ -75,6 +75,7 @@ class Actual:
     # when the battery says (Solarbank 10006, an X1's inverter PV less its charging, a STREAM's onGridPwr). None: worked out
     # as its solar - its charging. Weak solar its inverter cannot start on (clipped) reads in pv_w but is not in this.
     ac_w: float | None = None
+    ac_port_apart: bool = False     # its ac_w is its grid side only, its backup port not in it (a STREAM 5000's onGridPwr: #318)
     load_w: float | None = None
     limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank
     firmware: str | None = None     # software version the device reports (X1)
@@ -94,6 +95,7 @@ class Actual:
     avail_charge_w: float | None = None      # Anker: the charging power available now (10036, it falls when the battery is cold)
     avail_discharge_w: float | None = None   # Anker: the discharging power available now (10038)
     eps_w: float | None = None      # Solarbank: what its off-grid (backup) port gives now (10233-10234)
+    sockets_on: tuple[str, ...] | None = None   # EcoFlow: its own outlets switched on ("AC 1"...); () none on; None = not reported (#312)
     totals: dict[str, float] | None = None   # Solarbank: the system's own lifetime kWh: charge, discharge, load, grid_in, grid_out
 
 
@@ -116,15 +118,18 @@ def battery_ac_w(a: Actual) -> float:
 
 
 def heating_w(a: Actual) -> float | None:
-    """A battery heating itself (a Solarbank in the cold): what goes into it that neither charges the battery nor leaves by its
-    backup port. In: its AC side (when it takes power in), its own solar and its battery's discharge; out: its battery's charge
-    and its backup port. Only while it takes power in on its AC side (as the Anker SOLIX Extras integration counts it): at other
-    times the small conversion losses would read as heating. None without the readings it needs."""
+    """A battery heating itself (a Solarbank in the cold): what goes into it that does not charge the battery. In: its AC side
+    (when it takes power in) and its own solar; out: its battery's charge. Only while it takes power in on its AC side (as the
+    Anker SOLIX Extras integration counts it): at other times the small conversion losses would read as heating. None without
+    the readings it needs.
+    Its backup port is not taken off (#335): while a Solarbank takes power in, the port is fed from the grid straight through
+    and its AC figure (10006) leaves it out (live: 950 W in, 950 W charging, 270 W on the port); taking the port off hid any
+    heating up to the port's load."""
     if a.ac_w is None or a.power_w is None:
         return None
     if a.ac_w >= 0:
         return 0.0
-    return float(round(max(0.0, -a.ac_w + max(0.0, a.pv_w or 0.0) - a.power_w - max(0.0, a.eps_w or 0.0))))
+    return float(round(max(0.0, -a.ac_w + max(0.0, a.pv_w or 0.0) - a.power_w)))
 
 
 def battery_pv_used(a: Actual) -> float | None:

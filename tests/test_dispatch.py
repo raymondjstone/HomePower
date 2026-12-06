@@ -28,6 +28,16 @@ def test_dispatch_windows_read_merged_and_damaged_ones_dropped():
     tz = timezone(timedelta(hours=1))
     assert dispatch_windows(attrs, tz) == [(T + H, T + 2 * H), (T + 3 * H, T + 3.5 * H)]
     assert dispatch_windows(None) == [] and dispatch_windows({"planned_dispatches": "x"}) == []
+
+
+def test_a_bump_charge_is_not_a_cheap_dispatch():
+    """#336: only Octopus's smart charging is billed at the cheap rate; a bump charge is at the normal rate (as the Octopus
+    Energy integration takes it: no source counts as smart)."""
+    w = lambda src: {"start": "2026-11-10T19:00:00+00:00", "end": "2026-11-10T19:30:00+00:00", **({} if src is None else {"source": src})}
+    for src in ("smart-charge", "SMART", None):
+        assert dispatch_windows({"planned_dispatches": [w(src)]}) == [(T + H, T + 1.5 * H)], src
+    for src in ("bump-charge", "boost", "Bump-Charge"):
+        assert dispatch_windows({"planned_dispatches": [w(src)]}) == [], src
     assert running([(T, T + H)], T) and not running([(T, T + H)], T + H)
 
 

@@ -145,12 +145,13 @@ class CoordSocketsMixin:
     def _backup_port_w(self, actuals: dict[str, Any]) -> float:
         """What the sockets on the batteries' backup ports draw now (each battery read this cycle): a battery's power includes
         it, so it is taken off the house's figure worked out from the flows. An old reading, or one feeding a battery, adds
-        nothing."""
+        nothing; nor does one on a battery whose AC figure is its grid side only, without its backup port (#318)."""
         total = 0.0
         for s in list(getattr(self, "sockets", [])):
             a = actuals.get(s.get("parent") or "")
             r = self.socket_readings.get(s["socket_id"]) or {}
-            if a is not None and a.online and not s.get("feeds_battery") and r.get("w") is not None and not r.get("stale"):
+            if (a is not None and a.online and not s.get("feeds_battery") and r.get("w") is not None and not r.get("stale")
+                    and not (a.ac_w is not None and a.ac_port_apart)):
                 total += float(r["w"])
         return total
 

@@ -58,6 +58,20 @@ def test_parse_rates_octopus_and_nordpool_shapes():
     assert parse_rates(None) == []
 
 
+def test_a_sensor_giving_the_same_half_hours_twice_prices_each_once():
+    """#332: `rates` and `today`/`tomorrow` on one sensor: each half-hour once (the first list's), so the planner cannot book a
+    half-hour's charging twice and leave the battery short."""
+    t0 = datetime(2026, 12, 7, 0, 0, tzinfo=UTC)
+    items = [{"start": (t0 + timedelta(minutes=30 * i)).isoformat(), "end": (t0 + timedelta(minutes=30 * (i + 1))).isoformat(),
+              "value": 0.30 if i else 0.05} for i in range(8)]
+    slots = parse_rates({"rates": items, "today": [{**x, "value": 9.9} for x in items]})
+    assert len(slots) == 8 and slots[0].price == 0.05 and all(s.price != 9.9 for s in slots)
+    allocs, unmet = plan_charge(t0, t0 + timedelta(hours=4), [Need("b", 50, 10000, 3000, 100, False, None)], slots)
+    assert len({a.start for a in allocs}) == len(allocs)                     # no half-hour booked twice
+    hourly = [{"start": "2026-12-07T00:00:00Z", "end": "2026-12-07T01:00:00Z", "value": 0.2}]
+    assert [(s.price, s.end.minute) for s in parse_rates({"rates": hourly, "today": items[:2]})] == [(0.2, 0)]   # overlapping: the first's
+
+
 def test_rate_table_fixed_tariff_window_crosses_midnight():
     rt = RateTable(peak=30.0, offpeak=7.5, offpeak_start=time(0, 30), offpeak_end=time(4, 30))
     assert rt.price_at(datetime(2026, 11, 11, 1, 0, tzinfo=UTC)) == 7.5
@@ -155,6 +169,24 @@ def test_priority_override_beats_schedule_beats_goal():
     w.schedules.clear()
     r = compute(world([d], goals=[g], rates=cheap_night_rates(), now=datetime(2026, 11, 11, 0, 0, tzinfo=UTC)))
     assert r.reasons["a"].startswith("goal") and r.wants["a"].mode is Mode.CHARGE
+
+
+def test_two_goals_on_one_battery_are_shown_and_counted_as_sent_not_added_up():
+    """#313: each goal is planned on its own, so two on one battery can plan the same half-hour. Each planned half-hour carries
+    its goal; the battery is sent the larger, and the look-ahead shows that, never the two added up."""
+    from core.planner import Alloc
+    now = datetime(2026, 11, 11, 0, 30, tzinfo=UTC)
+    goals = [Goal("full", frozenset(), 100, time(7)), Goal("half", frozenset(), 60, time(6))]
+    r = compute(world([dev(soc=20)], goals=goals, rates=cheap_night_rates(), now=now))
+    assert {a.goal for a in r.allocs} == {"full", "half"}
+    sent = r.wants["a"].power_w
+    assert sent == max(a.power_w for a in r.allocs if a.start <= now < a.end) <= 3000
+    a0 = [a for a in r.allocs if a.start <= now < a.end]
+    assert len(a0) == 2 and sum(a.power_w for a in a0) > 3000, a0           # (the case: added up, more than it can take)
+    seg = preview([], ["a"], now, hours=2, allocs=r.allocs)["a"][0]
+    assert seg.power_w == sent, (seg, sent)
+    one = Alloc("a", now, now + timedelta(hours=1), 2000, 0.1)
+    assert preview([], ["a"], now, hours=1, allocs=[one])["a"][0].power_w == 2000 and one.goal == ""
 
 
 def test_goal_waits_for_cheap_slot_then_charges():
@@ -683,3 +715,49 @@ def test_a_goal_aims_no_higher_than_the_batterys_own_charge_limit():
     assert compute(world([dev(soc=90.0)], goals=[g], rates=cheap_night_rates(), now=night)).wants["a"].mode is Mode.CHARGE
     assert own_charge_limit(Actual(True, limits=(95, 5, 5, False))) == 95
     assert own_charge_limit(Actual(True, limits=(True, 5))) is None and own_charge_limit(Actual(True, limits=(0, 5))) is None and own_charge_limit(Actual(True)) is None
+
+
+def test_a_schedule_does_not_discharge_a_battery_whose_charge_level_cannot_be_read():
+    # (#300) read, but its charge level not: the floor cannot be kept, so the schedule's discharge waits; charging is unchanged
+    d = dev(soc=None)
+    r = compute(world([d], schedules=[sched(mode=Mode.DISCHARGE, power=1500)]))
+    assert r.wants["a"].mode is Mode.HOLD and "charge level cannot be read" in r.reasons["a"]
+    r = compute(world([d], schedules=[sched(mode=Mode.CHARGE, power=1500)]))
+    assert r.wants["a"].mode is Mode.CHARGE
+    r = compute(world([d], overrides={"a": Desired(Mode.DISCHARGE, 800)}))     # the user's own override still does
+    assert r.wants["a"].mode is Mode.DISCHARGE
+    assert compute(world([dev(soc=60)], schedules=[sched(mode=Mode.DISCHARGE, power=1500)])).wants["a"].mode is Mode.DISCHARGE
+
+
+def test_a_shared_discharge_total_goes_to_the_batteries_that_can_give_it():
+    # a battery whose charge level cannot be read is held (#300) and an offline one is sent nothing: neither takes a share of
+    # the schedule's total, or the others would give less than it asks for
+    e = ScheduleEntry("s", frozenset(), time(21), time(23), Desired(Mode.DISCHARGE, 3000), total_power_w=3000)
+    for other in (dev("b", soc=None, md=5000), dev("b", soc=50, md=5000, online=False)):
+        r = compute(world([dev("a", soc=50, md=5000), other], schedules=[e]))
+        assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w == 3000
+        if other.actual.online:
+            assert r.wants["b"].mode is Mode.HOLD
+
+
+def test_a_shared_total_skips_a_battery_its_charge_level_stops():
+    # one at its floor (discharge) or full (charge) is held by the charge-level guard: the other gives the whole total
+    for mode, soc in ((Mode.DISCHARGE, 10), (Mode.CHARGE, 100)):
+        e = ScheduleEntry("s", frozenset(), time(21), time(23), Desired(mode, 3000, target_soc=90), total_power_w=3000)
+        r = compute(world([dev("a", soc=50, mc=5000, md=5000), dev("b", soc=soc, mc=5000, md=5000)], schedules=[e]))
+        assert r.wants["a"].mode is mode and r.wants["a"].power_w == 3000
+        assert r.wants["b"].mode is Mode.HOLD
+
+
+def test_a_grid_reading_too_old_to_steer_by_is_not_chased():
+    # a sensor stuck on its last value: on exporting, zero-import and the export guard would charge from the grid for good; on
+    # importing, zero-import and peak shaving would run the batteries down to their floor
+    zi = Settings(import_limit_w=None, zero_import_device="a")
+    assert compute(world([dev(power=0)], settings=zi, grid_w=-2000, grid_fresh=False)).wants["a"].mode is Mode.HOLD
+    assert compute(world([dev(power=0)], settings=zi, grid_w=1500, grid_fresh=False)).wants["a"].mode is Mode.HOLD
+    assert compute(world([dev(power=0)], settings=zi, grid_w=-2000)).wants["a"].mode is Mode.CHARGE      # (fresh: followed)
+    ps = Settings(import_limit_w=7000, peak_shaving=True)
+    assert "a" not in compute(world([dev(soc=80)], settings=ps, grid_w=9000, grid_fresh=False)).wants
+    eg = Settings(import_limit_w=None, export_limit_w=3000)
+    assert "a" not in compute(world([dev(soc=50, power=0)], settings=eg, grid_w=-5000, grid_fresh=False)).wants
+    assert compute(world([dev(soc=50, power=0)], settings=eg, grid_w=-5000)).wants["a"].mode is Mode.CHARGE

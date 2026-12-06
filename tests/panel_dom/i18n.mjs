@@ -34,6 +34,25 @@ must("every text the panel looks up is in en.js", missing.length === 0, missing.
 const unused = Object.keys(EN).filter((k) => !used.has(k) && !dynamic(k));
 must("every text in en.js is used (run tools/i18n_extract.mjs after removing text)", unused.length === 0, unused.slice(0, 10).join(", "));
 
+{ // a lowercase word or two alone in a tag (a chip's "locked", "cheapest"): the extraction tool takes those for keys, so they
+  // are looked for here; a unit (kWh, W, °C...) is the same in every language
+  const UNITS = new Set(["kWh", "kW", "W", "Wh", "V", "A", "Hz", "h", "min", "s", "x"]);
+  const shown = [];
+  for (const f of fs.readdirSync(FRONT).filter((x) => x.endsWith(".js"))) {
+    for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/>([A-Za-z][A-Za-z ]*[A-Za-z]|[A-Za-z])</g)) {
+      if (!UNITS.has(m[1]) && !/^(Home Power|Try again)$/.test(m[1])) shown.push(`${f}: ${m[1]}`);     // (the start-up shell: pre())
+    }
+    // ... or straight after a value, to the end of a text or attribute ("${name} meter", aria-label="${title} history")
+    for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/\}[ (]+([a-z]{3,}(?: [a-z]+)*)\)?["<`]/g)) {
+      if (!/^(tbody|tr|td)$/.test(m[1])) shown.push(`${f}: \${...} ${m[1]}`);       // (a selector: "#reg-t-${id} tbody")
+    }
+    // ... or just before a value in an inline tag ("lowest <b>${n}</b>": the tag round the value hid the word from the tool)
+    for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/[`>]([a-z]{3,}(?: [a-z]+)*):? <(?:b|strong|i|em|span)>\$\{/g)) {
+      shown.push(`${f}: ${m[1]} <b>\${...}`);
+    }
+  }
+  must("no word is written into a tag untranslated", shown.length === 0, shown.join(", "));
+}
 const attrOnly = Object.entries(EN).filter(([, v]) => /[a-zA-Z-]+="/.test(v) && !/<[a-zA-Z]/.test(v)).map(([k]) => k);
 must("no text is a bit of a tag (its attribute markup stays in the code, only the words are translated)", attrOnly.length === 0, attrOnly.join(", "));
 const withId = Object.entries(EN).filter(([, v]) => /\bid="/.test(v)).map(([k]) => k);

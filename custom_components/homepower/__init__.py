@@ -47,7 +47,7 @@ def _asset_tag() -> str:
 
 
 ASSET_TAG = _asset_tag()
-PLATFORMS = ["binary_sensor", "sensor", "switch"]
+PLATFORMS = ["binary_sensor", "calendar", "sensor", "switch"]
 
 
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)     # set up from the UI only, nothing in configuration.yaml
@@ -119,6 +119,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     entry.async_on_unload(async_track_time_interval(hass, _backup, timedelta(days=1)))
     # A restart more often than daily would otherwise mean no copy is ever written: make today's now if it is missing.
     entry.async_create_background_task(hass, _backup_if_missing(hass, manager, entry), "homepower start-up backup")
+    if coordinator.settings.voice:          # Settings > Voice (#292): its intents are registered again after each start
+        entry.async_create_background_task(hass, coordinator._apply_voice(), "homepower voice")
 
     await _async_register_panel(hass)
     return True
@@ -254,6 +256,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -
         mgr, coord = (rd.manager, rd.coordinator) if isinstance(rd, HomePowerData) else (None, None)
         if coord:
             coord.stop_listening()
+            from .voice import forget_intents
+            forget_intents(hass)            # (the sentences file stays: the setting is still on for the next start)
             # Reloaded, disabled or removed: nothing will be steering the batteries, so hand back any we are forcing.
             try:
                 await coord.release_all(closing=True)
@@ -337,6 +341,8 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         await _release_x1_limits_on_remove(hass)
     except Exception:  # noqa: BLE001 - removal must always finish
         _LOGGER.warning("could not check for X1 limits HomePower wrote", exc_info=True)
+    from .voice import remove_sentences
+    await remove_sentences(hass)        # Settings > Voice (#292): nothing would answer its sentences any more
     if not entry.options.get("erase_on_remove"):
         _LOGGER.info("HomePower removed; its saved batteries, schedules and history were kept")
         return

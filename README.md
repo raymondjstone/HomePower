@@ -354,7 +354,7 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
   prices in use) and the common time-of-use ones at typical prices, keeping lines already there. Put in the prices each
   supplier quotes you before relying on the result.
 
-Rates in pence/cents or pounds/euros are detected automatically, or you can say which: from the price sensor's own unit where it gives one (p/kWh, c/kWh or ct/kWh are pence/cents; GBP/kWh, EUR/kWh or £/kWh are pounds/euros), else from the whole price table (if any price is 5 or more it is pence/cents, so a 3.5p slot or a 4.1p export rate is read correctly). A sensor giving prices per MWh (Nord Pool can) is read per kWh. Clock-change days (23 and 25 hours) are planned in real time, so a fixed cheap window keeps its true length.
+Rates in pence/cents or pounds/euros are detected automatically, or you can say which: from the price sensor's own unit where it gives one (p/kWh, c/kWh or ct/kWh are pence/cents; GBP/kWh, EUR/kWh or £/kWh are pounds/euros), else from the whole price table (if any price is 5 or more it is pence/cents, so a 3.5p slot or a 4.1p export rate is read correctly). A sensor giving prices per MWh (Nord Pool can) is read per kWh. A sensor listing the same half-hours twice (in `rates` and in `today`/`tomorrow`) has each priced once. Clock-change days (23 and 25 hours) are planned in real time, so a fixed cheap window keeps its true length.
 
 **Save the battery for peak hours** (optional) holds the batteries during cheap-rate periods so their charge is kept for
 the expensive hours. It never holds while solar is producing.
@@ -362,7 +362,8 @@ the expensive hours. It never holds while solar is producing.
 **Intelligent Octopus extra cheap slots** (optional): pick the Octopus Energy integration's *intelligent dispatching* sensor
 (Settings > Tariff; HomePower names it there when it finds one). The extra cheap slots it lists outside your fixed cheap
 window are priced at the cheap rate, so goals and the day plan can use them and everything that asks "is it cheap now?"
-counts them. While a dispatch runs, the batteries are held (the zero-import battery too), so they are not emptied into the
+counts them. Only Octopus's own smart charging counts: a bump charge you ask for in the app is billed at the normal rate,
+so it is left out, as the Octopus Energy integration does. While a dispatch runs, the batteries are held (the zero-import battery too), so they are not emptied into the
 car while the house is on the cheap rate anyway.
 
 **Below-zero prices** (optional, off by default; Agile "plunge" slots): while you are paid to import, every battery that can
@@ -432,7 +433,9 @@ a reading is used, and an unticked one is never used:
   found automatically. Best is the **Glow display's own live feed** (Glow Bright IHD or Glow Stick):
   in the Glow app, under the display's settings, switch on **MQTT** and point it at the broker Home Assistant uses (for
   example the Mosquitto add-on: its address, port 1883, and a Home Assistant user name and password). HomePower then
-  reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. Without
+  reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. With two
+  displays on one broker (two supplies), it follows the first one heard while that one keeps sending, rather than
+  switching between two meters. Without
   that feed, or when it goes quiet for a minute, the Hildebrand cloud sensor is used, which can run many minutes late.
 - **A meter reader added on the IHD tab**: a [HomeWizard P1 meter](#homewizard-p1-meter), read every 5 seconds on your
   network, while its reading is fresh; else a [Tibber Pulse](#tibber-pulse), read every 5 seconds through its bridge;
@@ -603,7 +606,9 @@ with the others, marked as that meter's, located under the meter's name, and cha
   is not part of the house's use: it is left out of the sockets' total, Unallocated and its share of the house. The line
   from that battery into the house carries the battery's power less what its backup port gives the sockets on it (that
   power is drawn on their own lines, not counted into the house as well), and so does the house's figure when HomePower
-  works it out from the grid, battery and solar flows. If that battery is removed, the socket is drawn from the house again.
+  works it out from the grid, battery and solar flows. A battery that reports its grid side on its own (a STREAM 5000-series
+  battery) already leaves its backup port out of that figure, so nothing is taken off it again: it shows 0 W into
+  the house while it only runs the sockets on its port. If that battery is removed, the socket is drawn from the house again.
   If the house itself is wired to run from a battery's backup sockets, tick **Its backup (EPS) sockets power the house** on
   that battery (Batteries > Edit): sockets on them are then the house's own use, drawn from the house and counted in it.
 
@@ -835,9 +840,11 @@ A new battery is monitor-only. Two things help decide whether to let HomePower c
 - **Trial of control** (Batteries tab, on a monitor-only battery: *Trial: 1 day* or *Trial: 7 days*): HomePower switches
   control on and walks the battery through it, watching each step: an hour on Hold (it must stop discharging), then an
   hour charging gently at 500 W or less (a battery that picks its own rate, such as an EcoFlow over the cloud, at that rate;
-  or discharging, if it is too full to charge), then normal control for the trial's
+  or discharging, if it is too full to charge; a battery that fills up, or runs down to its lowest, during that hour turns
+  round, or the step is skipped when it cannot), then normal control for the trial's
   days. If a step is not followed, or the battery follows the plan less than 60% of the time once it has had six hours,
-  HomePower hands it back to its own control, switches control off again and tells you why. *End trial, keep control* and
+  HomePower hands it back to its own control, switches control off again and tells you why (if switching control off
+  cannot be saved at that moment, it is tried again every 10 seconds until it is). *End trial, keep control* and
   *End trial and hand back* stop it early. Nothing is judged while HomePower is paused or in a test run.
 
 ## Taking and handing back control
@@ -916,7 +923,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **Grid down (Anker X1):** when an X1 reports the grid is lost it is running the house itself, so HomePower sends it no commands until the grid is back, shows a *Grid down* chip and raises an alert. Backup mode is not switched on for you, because it would stop the battery discharging below the reserve during the outage.
 - **Tariff comparison (Insights):** HomePower records your grid import and export every half-hour (about 200 days; the half-hourly house load and solar are kept for the what-if below). List other tariffs in Settings > Compare tariffs, one per line (`Octopus Go; peak=0.28; cheap=0.07; window=00:30-05:30; export=0.15; standing=0.45`; rates per kWh, standing per day), and Insights prices the same recorded usage on each. It is what your house and battery actually did, so a tariff that suits a different battery schedule could do better than shown. A *Month by month* chart shows each tariff's cost per month, and if another tariff would have been cheaper than the first one you list (taken to be the one you are on) for the last three or more complete months, Insights says so and sends one heads-up a day.
 - **Surplus load in cheap hours:** the solar-surplus switch can also be switched on during cheap-rate hours (Settings > Solar surplus).
-- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. A limit above 30 kW, more than the X1's limit takes, is not mirrored (treated as none). The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
+- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down, but never above an installer's limit it took the place of; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. A limit above 30 kW, more than the X1's limit takes, is not mirrored (treated as none). The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
 - **Battery details (the cog on a battery card, or *Details* on the Batteries tab):** everything about one battery in one place, laid out like its page in Home Assistant. *Readings now*, a chart of its *Charge level* over the last hour to 3 days, and *HomePower's settings for it*; *Settings you can change*, with the same limits and rules as the vendor's own integration (see below); *On the battery itself*, which is what the battery reports (an Anker's named registers with units, an EcoFlow's values named the way the EcoFlow integration names them); *Why it did that*, one list of what HomePower told it to do and why (with the readings behind each decision: charge, grid, price, cheap rate, backup or away) and what happened (commands sent, results, alerts), newest first, and its firmware changes; and the matching *Home Assistant device* with its controls and sensors. Changes to the battery's own settings always ask first, are checked before anything is sent, and can only be made by an administrator.
   - *Anker Solarbank:* operating mode (only the modes that battery supports), charging limit (80-100 %), discharge limit (0-20 %) and backup reserve (0-100 %, only while the reserve is switched on in the Anker app; kept between the discharge and charging limits).
   - *Anker X1:* work mode, export and import limit mode and value (watts, or percent of rated power), and the comms watchdog (30-3600 s).
@@ -934,6 +941,11 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **What if I changed the battery settings? (Insights):** HomePower now also records your house load and solar every half-hour. Once it has at least 3 days it replays them through a simple battery model on the first tariff in Compare tariffs, with two sets of reserve and cheap-rate top-up percentages side by side, and shows the cost difference. It is an estimate (95% one-way efficiency, all batteries as one, none of HomePower's other rules).
 - **Weekly digest:** tick *Also send a weekly digest* in Settings > Alerts for one message every Monday (at the daily summary time, or 08:00): savings, grid use, outages, battery efficiency and health, and any cheaper-tariff flag.
 - **Downloads and charts:** the tariff comparison (with its monthly table) and the grid outage list have a *Download CSV* link, and the temperature and pack balance card draws each battery's daily peak temperature as a line over up to 60 days.
+- **A battery's own sockets in use:** a small green socket icon by the battery's name (Overview and Batteries) and on its
+  circle in the Flow chart, while one of its own outlets is switched on (EcoFlow: a STREAM's AC 1 / AC 2, or a STREAM
+  5000-series' AC socket) or its backup port gives power (Anker E5000 Pro: 10 W or more). Hover over it to see which, and
+  the Solarbank's power. Anker reports the port's power rather than a switch, so an idle port with nothing drawing shows
+  nothing. An EcoFlow outlet's use counts as the battery discharging: EcoFlow's cloud gives no separate reading for it.
 - **Grid outages (Insights):** each time an X1 reports the grid down, HomePower records when it started and ended and the charge level at both, so you can see how often the grid drops and whether the battery rode through.
 - **Battery temperature and pack balance (Insights, X1):** the hottest temperature each day and how far apart the battery pack voltages are (a percentage of their average) for the last 14 days. HomePower alerts you if the spread doubles against its usual or the X1's internal temperature passes 65 °C.
 - **Reserve by solar forecast (Settings > Backup & away):** set a forecast threshold in kWh and a reserve percentage. On a day forecast below the threshold (today's forecast before midday, tomorrow's after) batteries are not drained below the reserve; on a sunny day they go down to their normal minimum. Unlike backup mode it never charges from the grid, it only stops discharging. Needs a solar forecast.
@@ -966,6 +978,15 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 Alerts appear under **Settings > Repairs** while the problem lasts; heads-ups and summaries appear as Home Assistant
 notifications. Both optionally go to a `notify.*` service as well.
 
+- **Pushover (optional, Settings > Pushover):** tick *Also send alerts to Pushover*. With Home Assistant's Pushover
+  integration set up, messages go through its notify service and its own keys; without it, type your user key and an
+  application's API token from pushover.net (kept like the EcoFlow keys: shown only as dots, blanked in a backup unless
+  you include secrets, left out of diagnostics and the debug file). Pick the alert sound (*Load sounds from Pushover*
+  adds your own), the device(s) and the priority; a "Resolved" message is always quiet. *Send a test* sends one.
+- **More buttons on phone alerts (optional, Settings > Alerts):** with the Home Assistant phone app as the notify service,
+  an alert also offers *Snooze a day*, *Backup now* and *Hold 2 h* (every battery held for two hours) before *Pause* and
+  *Hand back*. Android shows the first three.
+
 - **Alerts:** a battery is offline (a minute after it is shown Offline: see
   *Readings stale* under [Modes, scenes and overrides](#modes-scenes-and-overrides)), a command failed, a battery is not following commands, manufacturer protection is
   active, a battery's round-trip efficiency has dropped well below its usual, a battery holds clearly less than it
@@ -997,6 +1018,86 @@ notifications. Both optionally go to a `notify.*` service as well.
   or snoozed ones), and anything unusual about each battery's day: hard to read (with its dropouts), charged but never
   discharged, or HomePower counting clearly less than the battery itself.
 
+## Advice and extras (optional)
+
+Each of these is **off until you switch it on** (Settings > *Advice and extras*, *Frost protection* and *Backup & away*), so
+a house that does not want it sees no change. HomePower records the few figures behind them all the time (they are
+small), so a card has something to show the day it is switched on.
+
+- **Battery losses** (Insights): for each battery over the last 7 whole days, the energy lost a day (what went in, less
+  what came out, less what it still holds more than at the start of the day), what that loss cost at the price the stored
+  energy cost, its share of what went in, and the drain while idle (the charge level falling while the battery moves
+  less than 15 W). **Use the most efficient battery first** makes a shared discharge (peak shaving, paid export) lean
+  hard towards the battery with the best measured round trip (its share weighted by its round trip against the best
+  one's, to the fourth power, never below 5 %); without it the usual gentle nudge for wear applies. It changes only
+  batteries HomePower controls.
+- **Standard-rate import with charge stored** (Insights): each day's grid energy bought outside the cheap hours while
+  at least 1 kWh was stored above the batteries' lowest levels, what it cost, from when, how much was stored, and why each
+  battery was not covering it: at its lowest allowed charge, already giving all it can, a fixed output below the house's
+  use, or not discharging (its own schedule or mode). Optionally a message the first time it passes 0.5 kWh in a day.
+- **Overnight charge for the next day** (Insights): the charge level that covers the usual use from the end of the cheap
+  rate to its next start, less the solar forecast that reaches the batteries, plus a margin (15 % by default), on top of
+  their lowest level, against the levels the batteries have really reached lately. With monitor-only batteries it is
+  advice for their own app; for batteries HomePower controls, a goal with *Follow usual use* (and *Use the solar
+  forecast*) charges this way, with the same margin. Charging less does not change the energy cycled each day; it keeps
+  less energy sitting in the batteries unused, and fuller cells age faster.
+- **Always-on load** (Insights): the house's use from 01:00 to 05:00 over the last 7 nights (median), split into the
+  sockets HomePower knows and what no socket measures, each with a cost per year at the day's average price; the sensor
+  *Always-on load not on a socket* (unavailable with this off); and a message when the night load has been at least
+  80 W and 20 % above the 14 nights before for 3 nights running (something new staying on).
+- **Setup hints** (setup check): what is installed in Home Assistant but not used by HomePower, each with **Use this**,
+  which changes that one setting (nothing changes until you press it; Dismiss hides it): a solar forecast integration
+  whose forecast HomePower cannot find (its *tomorrow* sensor), a phone or Pushover notify service while messages are
+  switched on but go nowhere, the price sensor the Energy dashboard uses when HomePower has no prices, and `zone.home`
+  for away mode when people are set up.
+- **Backup mode from a number**: besides an on/off entity, a sensor or weather entity and a level: below it (Blitzortung's
+  lightning distance: "within 20 km") or above it (a strike counter, or a weather entity's gusts: its current gust and
+  the strongest in the next 12 hours of its hourly forecast). Backup mode stays on for an hour after the number last
+  crossed the level.
+- **Appliance runs and delay start**: the energy and cost of each run of an appliance, priced at the time it ran, from a
+  sensor that counts one cycle's energy (a washing machine's, such as hOn's) or from a power sensor (a 3D printer's prints:
+  a run is above 30 W, over after 10 minutes below). And on the Plan tab an appliance's own **delay-start number** can be
+  picked instead of a switch: HomePower sets it (rounded down to its step, so never later than planned) so the
+  appliance starts itself at the cheapest time; then start the programme on the appliance.
+- **Frost protection**: on a night whose forecast low (the weather entity in Settings > Cold weather) is below the level
+  you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
+  power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
+  Like the other reserves it applies to batteries HomePower controls.
+- **Planned power cuts** (Settings > Backup & away): pick a calendar whose events are planned power cuts (type in the
+  network operator's notice, or use a calendar integration that carries them). From the hours you set (6 by default)
+  before each cut until it ends, backup mode is on, so the batteries go into the cut topped up to the backup reserve and
+  keep it. The calendar is read every hour; nothing is sent outside Home Assistant.
+- **Voice** (Settings > Advice and extras, English): ask Assist "what is the battery level", "how long would the
+  batteries last" (the same cautious figure as *If the grid went down now*), "start / stop backup mode" or "pause / resume
+  HomePower". Switching it on writes HomePower's sentences to `custom_sentences/en/homepower.yaml` in your configuration
+  folder (a file there that HomePower did not write is left alone, and Settings says so); switching it off removes them.
+- **Plan calendar** (Settings > Advice and extras): a calendar entity, *HomePower Plan*, with the next two days of the
+  Plan tab: the cheap-rate periods, what each battery is planned to do ("Garage: charge", with its power) and grid events.
+  It shows in Home Assistant's calendar, and an automation can use a calendar trigger on it (for example, start the
+  dishwasher when "Cheap rate" begins). Unavailable while the setting is off.
+- **Open on the last tab** (Settings > Advice and extras): the panel opens on the tab it was last on instead of Overview.
+  The tab is remembered in each browser (a phone and a computer each keep their own); switching it off forgets it.
+- **Usual use follows the temperature** (Settings > Cold weather): a goal that works its target out from your usual use
+  moves that use by tomorrow's forecast temperature against the last week's, up on a colder day and down on a warmer one
+  (never below half), from what HomePower has learned of your use against the temperature. The overnight charge sized to
+  the next day uses it too. For those goals it takes the place of the cold-weather raise, so the cold is not counted twice.
+- **Efficiency by power level** (Insights): each battery's one-way efficiency while charging and while discharging, in
+  power bands (below 1 kW, 1-2, 2-3, above 3 kW), from the energy in or out against the change in its charge level over
+  the last 30 days, with the round trip for each pair. Optionally a shared discharge leans towards the battery that is
+  most efficient at the power each would give (the house's use shared evenly), once two batteries have a figure there.
+- **Spread grid charging** (Settings > Advice and extras): a goal charging from the grid spreads the charge over all the
+  half-hours of one price at the lowest power that still gets there (10 % to spare, so it ends a little early), rather than
+  flat out in the first ones and then sitting full. The cheapest half-hours are still used first and the cost is the same;
+  lower power means less heat and conversion loss. A battery whose charge power cannot be set still takes whole half-hours.
+- **Warranty** (Settings > Warranty): one battery per line, `X1: from 2026-01-15, 10 years, 6000 cycles, 30 MWh` (any
+  of the three). Insights shows how much of each limit is used and the date each would be reached: the years from the
+  start date, the cycles (energy out over the usable capacity) and the energy at the last 30 days' rate. Energy comes from
+  the battery's own lifetime counter where it reports one, else HomePower's count since it first saw the battery.
+- **Bad data** (Settings > Bad data): a battery that was faulty or misread for a while, one period per line, as
+  `X1: 2026-11-20 to 2026-12-03 13:00 # faulty` (the battery's name or id; a date without a time is the whole day). Its
+  weekly round-trip efficiency, measured capacity and daily losses leave out the weeks and days the period touches, and
+  Insights says how many. Nothing is deleted: taking the line away brings them back.
+
 ## The panel
 
 **Sidebar > HomePower** (administrators only):
@@ -1009,9 +1110,9 @@ notifications. Both optionally go to a `notify.*` service as well.
 | Schedules | Add, edit, enable and delete schedules |
 | Batteries | Add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house |
 | Meters | Smart meters on the grid connection or on solar from another inverter: add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
-| IHD | Your smart meter's in-home display account (Hildebrand Glow) and HomeWizard P1 meters: each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
+| IHD | **Tariff**: the rate levels the price sensor's last week shows (the Glow display's or the DCC's unit rate), each with its times, price and when it last began, e.g. cheap 23:30–07:30 and peak otherwise, or three or more levels; a price that follows the market is said to have no set times. Your smart meter's in-home display account (Hildebrand Glow) and HomeWizard P1 meters: each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
 | Sockets | Sensors that measure power used inside the house (smart plugs, sub-meters): add, edit and remove them, each one's power now, energy, share of the house and cost today, and the last week. See [Sockets](#sockets) |
-| Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, EcoFlow over the cloud), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart) |
+| Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, EcoFlow over the cloud), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart). Hover over (or touch) a line chart to see the time and each line's value there; a bar shows its own value |
 | Settings | Everything in the [settings reference](#settings-reference) |
 | Diagnostics | Setup check, **Which grid reading is right?** (every reading that should be your house's grid power, side by side over the last hour, against the Glow display when there is one, with what to change for one that is off), per-battery status and last command, Test control, the raw readings received, event log, copy debug info, hardware report, **Report an issue** (opens GitHub with your HomePower and Home Assistant versions and battery types filled in, for you to complete and send) |
 
@@ -1034,7 +1135,10 @@ EcoFlow keys are only included if you tick the box.
 | Paid export | Export price sensor, discharge to the grid while exporting pays, the lowest charge to export down to |
 | Grid events | Entities that say when a saving session runs (binary sensor, calendar, the Octopus event entity, input_boolean), charge up before the next one |
 | Solar forecast | Leave room for the solar forecast, house base load, how much of the forecast to use, tomorrow's forecast sensor (optional), share that reaches the battery (goals) |
-| Backup & away | Backup reserve, reserve by solar forecast, entity that turns backup mode on, away entity, rest level while away |
+| Backup & away | Backup reserve, reserve by solar forecast, entity that turns backup mode on, or a number that does (lightning distance or strikes, a weather entity's gusts: a level below or above), away entity (a binary sensor, a person, or `zone.home`: away while nobody is home), rest level while away |
+| Frost protection | Keep a reserve on nights forecast below a temperature, the frost heater (its power sensor or its switch), its power while switched on. See [Advice and extras](#advice-and-extras-optional) |
+| Advice and extras | Each off until ticked: battery losses, the most efficient battery first, standard-rate import with charge stored (and its message), the overnight charge sized to the next day (and its margin), the always-on load, setup hints, appliance runs and delay start (and the appliance sensors). See [Advice and extras](#advice-and-extras-optional) |
+| Updates | Off until ticked: offer HomePower's updates in the panel (a strip at the top of every tab with the version, its release notes and **Install**, done through HomePower's update entity in the Marketplace (HACS, before Home Assistant 2026.12), then **Restart now**, since Home Assistant needs a restart to use it), whether beta versions are included (whatever the Marketplace's own beta option says), and how often to look (every 15 minutes unless set, 1 to 1440, and whenever the panel is opened; asked "only if changed", which GitHub does not count against its 60 an hour). Never offers an older version than the one installed: on a beta with betas off, the next offer is the release that follows it. Without the Marketplace or HACS it says where the update is |
 | Protect loads | Entities that block charging and/or discharging while busy; keep the batteries out of EV chargers and heat pumps found automatically |
 | Alerts & heads-ups | Extra notify service, battery full, battery low level, cheap-rate-soon warning and its level, daily summary time, weekly digest, monthly report |
 | Solar surplus | The switch to run, export needed, minimum home battery charge |
@@ -1068,7 +1172,7 @@ battery. It has not been tested against a live EcoFlow account.
 | Peak shaving | Discharge to stay under the import limit |
 | Export limit (W) | Charge, or trim discharging, to stay under it |
 | Grid import / export sensor | Your meter, if the batteries' own reading is not to be used |
-| Rates entity | A sensor or event with your prices |
+| Rates entity | A sensor or event with your prices (every entity box takes an entity's id, such as sensor.grid_power, picked from the list: other text is refused when saving, naming the box) |
 | Find cheap hours automatically | Work them out from the price history |
 | Standard and cheap price, cheap start and end | Your own two-rate tariff, without a rates entity |
 | Solar forecast sensor; share of it to use (%) | What goals may count on (100 = as forecast) |
@@ -1097,7 +1201,8 @@ sensors there.
 
 **Sensors:**
 
-- Whole system: battery power, stored energy, grid power, house power (what the house uses now), electricity price now, savings today, savings this month, home
+- Whole system: battery power, stored energy, grid power, house power (what the house uses now), always-on load not on a
+  socket (with Settings > Advice and extras > always-on load on), electricity price now, savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today (the share of the solar the
   inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy
@@ -1129,8 +1234,8 @@ sensors there.
 - Anker batteries, from Anker's published registers (the readings the Anker SOLIX Extras integration adds): battery
   temperature, operating status (on grid, off grid, standby, fault), and the charging and discharging power it can take
   now (lower when it is cold). Solarbanks also: on the E5000 Pro what the off-grid (backup) port gives now, battery
-  heating power (while it takes power in: what goes in, its own solar included, beyond what charges the battery or leaves
-  by its backup port), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
+  heating power (while it takes power in: what goes in, its own solar included, beyond what charges the battery; its
+  backup port is fed past it then), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
   lifetime totals: charged, discharged, house use, grid import and export.
 
 **Switches:** Pause control, Backup mode, Away mode.

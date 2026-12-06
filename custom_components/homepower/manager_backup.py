@@ -90,6 +90,8 @@ class BackupMixin:
                     if k in d["connection"]:
                         d["connection"][k] = ""
             devices.append(d)
+        if not include_secrets:          # Pushover's keys (#294) blanked like the EcoFlow ones
+            settings = {**settings, **{k: "" for k in ("pushover_user", "pushover_token") if settings.get(k)}}
         return {"homepower_export": 1, "includes_secrets": include_secrets, "devices": devices, "meters": list(self.meters.values()),
                 "sockets": list(getattr(self, "sockets", {}).values()),
                 "schedules": list(self.schedules.values()), "goals": list(self.goals.values()),
@@ -193,6 +195,8 @@ class BackupMixin:
 
             new: dict[str, Any] = {}
             for key, value in data["settings"].items():
+                if key in ("pushover_user", "pushover_token") and value in ("", None, "********"):
+                    continue              # blanked in a backup without secrets: the saved key stays (#294)
                 # one by one: a setting this version refuses (a check added since the backup was made) is skipped on its own,
                 # not every other setting with it
                 try:

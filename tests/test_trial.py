@@ -141,7 +141,21 @@ def test_readings_the_step_cannot_be_judged_on():
     t.stage = "charge"
     for m in range(1, 61):
         tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=11, power_w=0.0), CAPS)   # at its lowest: not judged
-    assert t.stage == "charge" and t.n == 0                                         # nothing to judge: it starts again
+    # nothing to judge, and discharging again would only be left unjudged again: it turns round and charges (#326)
+    assert t.stage == "charge" and t.n == 0 and t.mode == "charge" and t.power_w == 500 and tr.desired(t).mode is Mode.CHARGE
+    t = tr.start("a", 7, T0, CAPS, 85)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=99, power_w=0.0), CAPS)   # filled up in the Hold step
+    assert t.stage == "charge" and t.mode == "discharge"                            # full: it discharges instead
+    no_dis = Capabilities(capacity_wh=10000, max_charge_w=3000, max_discharge_w=0, min_soc=10,
+                          supported_modes=frozenset({Mode.AUTO, Mode.HOLD, Mode.CHARGE}))       # it cannot be told to discharge
+    t = tr.start("a", 7, T0, no_dis, 85)
+    t.stage = "charge"
+    ev = None
+    for m in range(1, 61):
+        ev = tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=99, power_w=0.0), no_dis) or ev
+    assert ev == "next" and t.stage == "watch" and t.steps[-1]["ok"] and "not judged" in t.steps[-1]["detail"]   # skipped
     t = tr.start("a", 7, T0, CAPS, 50)
     t.stage = "charge"
     for m in range(1, 61):

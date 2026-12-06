@@ -154,8 +154,8 @@ async def main():
     real_view = coord.plan_log.view
     coord.plan_log.view = lambda did, now, hours=24: {"rows": [], "match_pct": 92}
     assert coord.view()["hw_report_ask"] == ["anker_e5000_pro"], coord.view()["hw_report_ask"]
-    await mgr.hw_report_answered(["anker_e5000_pro"], False)
-    assert coord.view()["hw_report_ask"] == []
+    await mgr.hw_report_answered(["anker_e5000_pro", "x" * 5000, 7, "no_such_kind"], False)     # (only battery types are kept)
+    assert coord.view()["hw_report_ask"] == [] and mgr.hw_asked == {"anker_e5000_pro"}, mgr.hw_asked
     again = HomePowerManager(hass); await again.async_load()
     assert again.hw_asked == {"anker_e5000_pro"} and again.hw_never is False, "the answer is kept over a restart"
     await mgr.hw_report_answered([], True)

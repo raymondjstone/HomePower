@@ -19,7 +19,7 @@ async def main():
     dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
     tmp = tempfile.mkdtemp(); hass = HomeAssistant(tmp); hass.config.config_dir = tmp
     dev = FakeAnker(); srv = await asyncio.start_server(dev.handle, "127.0.0.1", 0); port = srv.sockets[0].getsockname()[1]
-    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain=DOMAIN, entry_id="e1", minor_version=1, options={"auto_discover": False},
+    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain=DOMAIN, entry_id="e1", minor_version=1, options={"auto_discover": False, "voice": True},
                         pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
                         title="HomePower", unique_id="homepower", version=1)
     forwarded, unloaded = [], []
@@ -45,7 +45,7 @@ async def main():
         print("not yet  :", err)
     ok = await HP.async_setup_entry(hass, entry)          # no hass.http, no frontend, no panel_custom
     print("setup    :", ok, "| platforms", forwarded, "| services", sorted(hass.services.async_services().get(DOMAIN, {})))
-    assert ok is True and forwarded == [["binary_sensor", "sensor", "switch"]]
+    assert ok is True and forwarded == [["binary_sensor", "calendar", "sensor", "switch"]]
     assert {"override", "pause", "backup", "away", "test_control"} <= set(hass.services.async_services()[DOMAIN])
     mgr, coord = entry.runtime_data.manager, entry.runtime_data.coordinator      # kept on the entry, not in hass.data
     assert coord.view()["devices"]["a"]["soc"] == 62
@@ -122,14 +122,20 @@ async def main():
     from custom_components.homepower.runtime import running_manager
     entry._async_set_state(hass, ConfigEntryState.NOT_LOADED, None)      # what Home Assistant does once the unload returns
     print("unload   :", ok, unloaded, "| still found:", running_manager(hass) is not None)
-    assert ok and unloaded == [["binary_sensor", "sensor", "switch"]] and running_manager(hass) is None, "an unloaded HomePower must not be found"
+    assert ok and unloaded == [["binary_sensor", "calendar", "sensor", "switch"]] and running_manager(hass) is None, "an unloaded HomePower must not be found"
     # removing HomePower keeps the saved data unless the user chose to erase it
     from homeassistant.helpers.storage import Store
     from custom_components.homepower.const import STORAGE_KEY, STORAGE_VERSION
     bdir = hass.config.path("homepower_backups"); os.makedirs(bdir, exist_ok=True)
     for n in ("homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"):
         open(os.path.join(bdir, n), "w").write("{}")
+    from custom_components.homepower import voice as V
+    for _ in range(50):                    # (voice was on at start: its sentences were written in the background)
+        if os.path.exists(V._path(hass)): break
+        await asyncio.sleep(0.02)
+    assert os.path.exists(V._path(hass)), "voice on at start: its sentences are written"
     await HP.async_remove_entry(hass, entry)
+    assert not os.path.exists(V._path(hass)), "deleted, its voice sentences must go"
     assert panel_gone == [1], "deleted, its panel must go"
     HP._remove_panel = real_remove
     assert {"homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"} <= set(os.listdir(bdir)), "backup copies were deleted without being asked"

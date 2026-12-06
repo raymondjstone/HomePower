@@ -18,7 +18,7 @@ from .core.anker_x1_map import X1_ALARMS
 from .core.rates import RateTable
 from .core.sanity import grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree, reverse_fix
 from .core.reconcile import Decision
-from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, REPAIR_KINDS, repair_id)
+from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, ACTION_SNOOZE, ACTION_BACKUP, ACTION_HOLD, REPAIR_KINDS, repair_id)
 
 PHONE_TIMEOUT_S = 10.0      # a phone notify service that hangs must not hold up the alerts
 
@@ -45,6 +45,9 @@ class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         own_counters: Any
         glow_local: Any
+        set_override: Any
+        _fetch_json: Any
+        async_request_refresh: Any
         _alert_msgs: dict[str, str]
         _grid_names: dict[str, str]
         _check_meter_alerts: Any
@@ -191,33 +194,132 @@ class AlertsMixin:
                     # the same tag: "Resolved" replaces the alert on the phone, buttons and all, rather than sitting beside it
                     note["data"] = {"tag": nid}
                     if raised:                                     # the phone app shows these as buttons on the notification
-                        note["data"]["actions"] = [{"action": ACTION_PAUSE, "title": "Pause HomePower"},
-                                                   {"action": ACTION_HAND_BACK, "title": "Hand back to Auto"}]
+                        note["data"]["actions"] = self._phone_buttons(key)
                 await asyncio.wait_for(self.hass.services.async_call(domain, name, note, blocking=True), PHONE_TIMEOUT_S)
                 await self._phone_ok()
         except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
             await self._phone_failed(str(self.settings.notify_service), err)
+        if self.settings.pushover_on and message and not silenced:      # Pushover (#294)
+            try:
+                if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1):
+                    await self._phone_ok("Pushover")
+            except Exception as err:  # noqa: BLE001 - as above
+                await self._phone_failed("Pushover", err)
+
+    async def pushover_test(self) -> dict[str, Any]:
+        """Settings > Pushover > Test: one message, and which way it went."""
+        if not await self._pushover("A test from HomePower: alerts reach this phone.", None):
+            svc = self.pushover_service()
+            if svc is not None:
+                raise ValueError(f"Alerts already go to {svc} as the notify service above")
+            raise ValueError("Pushover has nothing to send with: set up the Pushover integration, or type its user key and API token "
+                             "here and save")
+        return {"via": self.pushover_service() or "api"}
+
+    async def pushover_sounds(self) -> dict[str, str]:
+        """The sounds to pick from: Pushover's own, and with a typed API token the account's own sounds too."""
+        from .core.pushover import SOUNDS, SOUNDS_URL, sound_names
+
+        out = {k: k for k in SOUNDS if k}
+        if self.settings.pushover_token:
+            try:
+                from urllib.parse import quote
+                out.update(sound_names(await self._fetch_json(f"{SOUNDS_URL}?token={quote(self.settings.pushover_token)}")))
+            except Exception as err:  # noqa: BLE001 - the built-in list still works
+                # (only its kind: the error's text can carry the address asked for, which holds the API token)
+                _LOGGER.debug("Pushover sounds unavailable (%s)", type(err).__name__)
+        return out
+
+    def pushover_service(self) -> str | None:
+        """The Pushover integration's notify service ('notify.pushover'), when that integration is set up (#294): then its
+        own keys are used and none need typing here."""
+        try:
+            if not self.hass.config_entries.async_entries("pushover"):
+                return None
+            names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if "pushover" in n)
+        except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
+            _LOGGER.debug("could not look for the Pushover integration", exc_info=True)
+            return None
+        return f"notify.{names[0]}" if names else None
+
+    def _phone_buttons(self, key: str) -> list[dict[str, str]]:
+        """The buttons on a phone alert: Pause and Hand back; with Settings > more buttons (#289) Snooze this alert for a day
+        (one that can be snoozed), Backup now and Hold 2 h first (Android shows the first three)."""
+        safe = [{"action": ACTION_PAUSE, "title": "Pause HomePower"}, {"action": ACTION_HAND_BACK, "title": "Hand back to Auto"}]
+        if not self.settings.phone_actions:
+            return safe
+        snooze = [{"action": f"{ACTION_SNOOZE}{key}", "title": "Snooze a day"}] if ":" in key or key == "tariffdrift" else []
+        return [*snooze, {"action": ACTION_BACKUP, "title": "Backup now"}, {"action": ACTION_HOLD, "title": "Hold 2 h"}, *safe]
+
+    async def _pushover(self, message: str, priority: int | None = None, title: str = "HomePower") -> bool:
+        """Send one message to Pushover: through its Home Assistant integration when that is set up, else straight to its API
+        with the keys typed in Settings. False when there is nothing to send it with (or it already goes there as the notify
+        service); RuntimeError with Pushover's words if it was not taken."""
+        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+
+        from aiohttp import ClientTimeout
+
+        from .core.pushover import URL, payload, read_reply
+
+        s = self.settings
+        prio = s.pushover_priority if priority is None else priority
+        svc = self.pushover_service()
+        if svc is not None:
+            if svc == s.notify_service:
+                return False                     # alerts already go to it as the notify service: not twice
+            data: dict[str, Any] = {"priority": prio}
+            if s.pushover_sound:
+                data["sound"] = s.pushover_sound
+            call: dict[str, Any] = {"title": title, "message": message[:1024], "data": data}
+            if s.pushover_device.strip():
+                call["target"] = [d.strip() for d in s.pushover_device.split(",") if d.strip()]
+            await asyncio.wait_for(self.hass.services.async_call("notify", svc.split(".", 1)[1], call, blocking=True), PHONE_TIMEOUT_S)
+            return True
+        if not (s.pushover_user and s.pushover_token):
+            return False
+        form = payload(s.pushover_user, s.pushover_token, message, title, s.pushover_device, s.pushover_sound,
+                       prio)
+        async with async_get_clientsession(self.hass).post(URL, data=form, timeout=ClientTimeout(total=PHONE_TIMEOUT_S)) as resp:
+            try:
+                body = await resp.json(content_type=None)
+            except ValueError:
+                body = None
+            read_reply(resp.status, body)
+        return True
+
+    # Each channel's failure is kept and said apart (#296): the notify service's and Pushover's, so two that fail together do
+    # not take turns replacing one notice (said again at every alert), and each notice points at its own settings
+    _FAILED = (("phone_failed", "homepower_phone_failed"), ("pushover_failed", "homepower_pushover_failed"))
 
     async def _phone_failed(self, svc: str, err: BaseException) -> None:
         """Alerts could not reach the phone (a mistyped service, a phone app removed): say so once on screen, where alerts still
         arrive, or the owner would wait for a power-cut alert that never comes."""
         why = str(err) or type(err).__name__
-        if self._event_state.get("phone_failed") == svc:
+        key, nid = self._FAILED[svc == "Pushover"]
+        if self._event_state.get(key) == svc:
             return
-        self._event_state["phone_failed"] = svc
+        self._event_state[key] = svc
         _LOGGER.warning("HomePower could not send an alert to %s: %s", svc, why)
+        where = "Settings > Pushover" if svc == "Pushover" else "Settings > Alerts > 'Also send alerts to'"
         try:
             await self.hass.services.async_call("persistent_notification", "create", {
-                "title": "HomePower", "notification_id": "homepower_phone_failed",
-                "message": f"Alerts could not be sent to {svc} ({why[:200]}). Check Settings > Alerts > 'Also send alerts to'; "
-                           "they still appear here in Home Assistant."})
+                "title": "HomePower", "notification_id": nid,
+                "message": f"Alerts could not be sent to {svc} ({why[:200]}). Check {where}; they still appear here in Home Assistant."})
         except Exception:  # noqa: BLE001
             _LOGGER.debug("could not say that phone alerts fail", exc_info=True)
 
-    async def _phone_ok(self) -> None:
-        if self._event_state.pop("phone_failed", None) is not None:
+    async def _phone_ok(self, svc: str | None = None) -> None:
+        """Messages reach `svc` again (None: the notify service): its failure notice goes. Another channel's stays, unless that
+        channel is no longer used (#294)."""
+        s = self.settings
+        svc = str(s.notify_service) if svc is None else svc
+        for (key, nid), used in zip(self._FAILED, (str(s.notify_service), "Pushover" if s.pushover_on else None), strict=True):
+            failed = self._event_state.get(key)
+            if failed is None or (failed != svc and failed == used):
+                continue
+            self._event_state.pop(key, None)
             try:
-                await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": "homepower_phone_failed"})
+                await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": nid})
             except Exception:  # noqa: BLE001
                 _LOGGER.debug("could not take down the phone-alerts notice", exc_info=True)
 
@@ -600,5 +702,18 @@ class AlertsMixin:
                 await self.manager.set_paused(True)          # paused first: stay handed back, and no cycle forces one in between
                 await self.release_all(force=True)
                 self._log("events", "batteries handed back and HomePower paused from a notification button")
+            elif not self.settings.phone_actions or not isinstance(action, str):
+                return                                          # (the more buttons are switched off: an old notification's do nothing)
+            elif action.startswith(ACTION_SNOOZE):
+                await self.manager.suppress_alert(action[len(ACTION_SNOOZE):], True, 24)
+                self._log("events", "an alert snoozed for a day from a notification button")
+            elif action == ACTION_BACKUP:
+                await self.manager.set_backup(True)
+                self._log("events", "backup mode switched on from a notification button")
+            elif action == ACTION_HOLD:
+                from .core.models import Desired, Mode
+                self.set_override(None, Desired(Mode.HOLD), 120)
+                await self.async_request_refresh()
+                self._log("events", "every battery held for 2 hours from a notification button")
         except Exception:  # noqa: BLE001 - a button must never break the control loop
             _LOGGER.warning("notification action failed", exc_info=True)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import time
 
@@ -24,15 +25,34 @@ DEFAULTS: dict[str, Any] = {
     "offline_after_min": 5, "auto_discover": True, "paid_import": False, "dispatch_entity": "",
     "carbon_entity": "", "carbon_online": False, "carbon_weight": 0,
     "away_rest_pct": 0, "ev_protect": False, "monthly_report": False,
+    # optional advice and extras (#256-#263): each off until switched on
+    "losses_report": False, "efficient_first": False, "peak_import_watch": False, "peak_import_notify": False,
+    "sized_charge": False, "sized_margin_pct": 15, "base_load_watch": False, "setup_hints": False,
+    "storm_number_entity": "", "storm_below": None, "storm_above": None,
+    "appliance_extras": False, "appliance_energy_entities": "", "update_button": False, "update_betas": False, "update_check_min": 15,
+    "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
+    "bad_data": "", "spread_charge": False, "power_eff_report": False, "power_eff_first": False, "temp_load": False,
+    "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False, "remember_tab": False, "warranty": "", "voice": False, "outage_calendar": "", "outage_lead_h": 6,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
-            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct")
-FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost")
-BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report")
+            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h")
+FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c")
+BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
+             "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
+             "appliance_extras", "update_button", "update_betas", "spread_charge",
+             "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice")
+# settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
+ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "forecast_entity", "storm_entity", "away_entity",
+               "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "divert_entity", "export_rates_entity", "event_entity",
+               "dispatch_entity", "carbon_entity", "storm_number_entity", "frost_entity", "outage_calendar")
+ENTITY_LIST_KEYS = ("event_entity",)
+_ENTITY_RX = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
-            "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity")
+            "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
+            "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
+            "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar")
 
 
 class SettingsError(ValueError):
@@ -117,6 +137,10 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         try:
             if k == "forecast_use_pct" and v in (None, ""):
                 out[k] = 100                      # a cleared box means "as it is", not "ignore the solar"
+            elif k == "update_check_min" and v in (None, ""):
+                out[k] = 15                       # a cleared box: the usual quarter of an hour
+            elif k == "sized_margin_pct" and v in (None, ""):
+                out[k] = 15                       # a cleared box: the usual margin, not none
             elif k == "forecast_use_pct" and float(v) < 0:
                 out[k] = -1                       # refused below (not quietly turned into 0)
             elif k in INT_KEYS:
@@ -129,9 +153,28 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 out[k] = str(v or "").strip()
                 if k == "currency":
                     out[k] = "".join(c for c in out[k] if c not in "<>&\"'`")[:8].strip()     # a short symbol: it is shown in the panel
+                if k in ENTITY_KEYS and out[k]:
+                    # an entity's id, or a list of them: anything else (a browser's saved username filled into the box, #331)
+                    # is refused here rather than kept as a setting that silently does nothing
+                    for part in (out[k].split(",") if k in ENTITY_LIST_KEYS else [out[k]]):
+                        if part.strip() and not _ENTITY_RX.fullmatch(part.strip()):
+                            raise SettingsError(f"{k}: '{part.strip()[:60]}' is not a Home Assistant entity (they look like sensor.grid_power): "
+                                                "pick one from the list")
                 if k == "divert_entity" and out[k] and out[k].split(".", 1)[0] not in ("switch", "input_boolean"):
                     # switched on and off: a scene or a button cannot be switched off, so the load would never stop
                     raise SettingsError("the load for spare solar must be a switch (switch.* or input_boolean.*)")
+                if k == "warranty":
+                    from .warranty import parse as parse_warranty
+                    try:
+                        parse_warranty(out[k])
+                    except ValueError as err:
+                        raise SettingsError(str(err)) from err
+                if k == "bad_data":
+                    from .baddata import parse as parse_bad
+                    try:
+                        parse_bad(out[k])
+                    except ValueError as err:
+                        raise SettingsError(str(err)) from err
                 if k == "compare_tariffs":
                     from .tariffs import parse_tariffs
                     try:
@@ -157,6 +200,24 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("offline_after_min must be 1-1440 minutes")
     if "forecast_use_pct" in out and not 0 <= out["forecast_use_pct"] <= 200:
         raise SettingsError("forecast_use_pct must be 0-200 %")
+    if "sized_margin_pct" in out and out["sized_margin_pct"] > 100:
+        raise SettingsError("sized_margin_pct must be 0-100 %")
+    if "update_check_min" in out and not 1 <= out["update_check_min"] <= 1440:
+        raise SettingsError("update_check_min must be 1-1440 minutes")
+    if out.get("outage_calendar") and not out["outage_calendar"].startswith("calendar."):
+        raise SettingsError("planned power cuts come from a calendar (calendar.*)")
+    if "outage_lead_h" in out and out["outage_lead_h"] > 48:
+        raise SettingsError("outage_lead_h must be 0-48 hours")
+    if "frost_load_w" in out and out["frost_load_w"] > 20000:
+        raise SettingsError("frost_load_w must be 0-20000 W")
+    if out.get("frost_below_c") is not None and not -40 <= out["frost_below_c"] <= 15:
+        raise SettingsError("frost_below_c must be -40 to 15 °C")
+    if out.get("storm_number_entity") and out["storm_number_entity"].split(".", 1)[0] not in ("sensor", "weather", "number", "input_number"):
+        raise SettingsError("the storm number must come from a sensor or a weather entity")
+    if out.get("frost_entity") and out["frost_entity"].split(".", 1)[0] not in ("sensor", "switch", "binary_sensor", "input_boolean"):
+        raise SettingsError("the frost heater must be a power sensor or a switch")
+    if "appliance_energy_entities" in out:
+        out["appliance_energy_entities"] = ", ".join(_entity_list(out["appliance_energy_entities"]))
     if "base_load_w" in out and not 0 <= out["base_load_w"] <= 50000:
         raise SettingsError("base_load_w must be 0-50000 W")
     for k in ("divert_min_soc", "notify_low_pct", "cheap_soon_below_pct", "event_charge_pct", "export_keep_pct", "carbon_weight", "away_rest_pct"):
@@ -172,8 +233,33 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("forecast share must be between 0 and 1")
     if "rates_unit" in out and out["rates_unit"] not in ("auto", "pence", "main"):
         raise SettingsError("rates unit must be auto, pence or main")
+    if any(k in out for k in ("pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority")):
+        from .pushover import check
+        try:
+            check(out.get("pushover_user", ""), out.get("pushover_token", ""), out.get("pushover_device", ""), out.get("pushover_sound", ""),
+                  out.get("pushover_priority", "0") or "0")
+        except ValueError as err:
+            raise SettingsError(str(err)) from err
+        if out.get("pushover_priority") == "":
+            out["pushover_priority"] = "0"
     if out.get("notify_service") and "." not in out["notify_service"]:
         raise SettingsError("notify service must look like notify.mobile_app_phone")
+    return out
+
+
+def _entity_list(v: Any, strict: bool = True) -> list[str]:
+    """'sensor.a, sensor.b' -> ['sensor.a', 'sensor.b']: sensors only, each once (not strict: a stored list's others dropped)."""
+    out: list[str] = []
+    for part in str(v or "").replace(";", ",").replace("\n", ",").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        if not part.startswith("sensor.") or len(part) < 8:
+            if not strict:
+                continue
+            raise SettingsError(f"'{part[:60]}' is not a sensor (sensor.*)")
+        if part not in out:
+            out.append(part)
     return out
 
 
@@ -272,6 +358,42 @@ class AppSettings:
     carbon_online: bool = False       # ask National Grid ESO's free carbon intensity API (Great Britain, national forecast)
     ev_protect: bool = False          # EV chargers / heat pumps found automatically act as load rules (no discharging into them)
     monthly_report: bool = False      # a message on the 1st about the month before
+    losses_report: bool = False       # Insights: each battery's losses per day and their cost (#256)
+    efficient_first: bool = False     # shared discharge leans hard towards the battery with the best round trip (#256)
+    peak_import_watch: bool = False   # Insights: standard-rate import while the batteries still hold charge (#257)
+    peak_import_notify: bool = False  # ... and a message the first time it passes 0.5 kWh in a day
+    sized_charge: bool = False        # Insights: the overnight charge sized to what the next day needs (#258)
+    sized_margin_pct: int = 15        # the margin on top of the usual use (also a goal's "follow usual use" target)
+    base_load_watch: bool = False     # Insights: the always-on load split into sockets and the rest; a message when it rises (#259)
+    setup_hints: bool = False         # setup check: what is installed in Home Assistant but not used (#260)
+    storm_number_entity: str = ""     # backup mode from a number: lightning distance, a strike count or gusts (#261)
+    storm_below: float | None = None
+    storm_above: float | None = None
+    appliance_extras: bool = False    # appliances: energy and cost per run, their own delay start (#262)
+    update_button: bool = False       # the panel offers HomePower's updates and installs them through HACS (#281)
+    update_betas: bool = False        # and beta versions with them
+    update_check_min: int = 15        # how often the releases are looked at (minutes), and when the panel is opened
+    appliance_energy_entities: list[str] = field(default_factory=list)
+    frost_below_c: float | None = None   # keep the frost heater's usual night's energy on nights forecast below this (#263)
+    frost_entity: str = ""
+    frost_load_w: int = 0
+    bad_data: str = ""                # periods of a battery's readings left out of its figures (#285), as typed
+    bad_periods: list[Any] = field(default_factory=list)   # ... read (core/baddata.Period)
+    pushover_on: bool = False         # alerts to Pushover (#294): through its Home Assistant integration when installed, else
+    pushover_user: str = ""           # straight to its API with this user key and application token; device(s), sound
+    pushover_token: str = ""
+    pushover_device: str = ""
+    pushover_sound: str = ""
+    pushover_priority: int = 0        # -1 quiet, 0 normal, 1 high (a "resolved" message is always quiet)
+    warranty: list[Any] = field(default_factory=list)   # each battery's warranty terms (core/warranty.Terms, #291)
+    outage_calendar: str = ""         # a calendar of planned power cuts: backup mode from outage_lead_h before each until it ends (#293)
+    outage_lead_h: int = 6
+    voice: bool = False               # Assist sentences and intents: battery level, runtime, backup, pause (#292)
+    plan_calendar: bool = False       # a calendar entity with the plan (#290)
+    phone_actions: bool = False       # more buttons on phone alerts: snooze, backup now, hold 2 h (#289)
+    temp_load: bool = False           # the usual use goals charge for follows tomorrow's temperature (#288)
+    power_eff_report: bool = False    # Insights: each battery's efficiency at each power level (#287)
+    power_eff_first: bool = False     # a shared discharge leans towards the battery most efficient at the power it would give
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -285,7 +407,7 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         charge_cap_w=c["total_charge_limit_w"] or None, discharge_cap_w=c["total_discharge_limit_w"] or None,
         import_limit_w=c["import_limit_w"] or None, export_limit_w=c["export_limit_w"] or None,
         zero_import_device=c["zero_import_device"] or None, peak_shaving=bool(c["peak_shaving"]),
-        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), paid_import=bool(c["paid_import"]), away_rest_pct=int(c["away_rest_pct"] or 0), carbon_weight=int(c["carbon_weight"] or 0) / 100, forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
+        backup_pct=int(c["backup_reserve_pct"]), save_for_peak=bool(c["save_for_peak"]), hold_for_dearer=bool(c["hold_for_dearer"]), export_discharge=bool(c["export_discharge"]), paid_import=bool(c["paid_import"]), away_rest_pct=int(c["away_rest_pct"] or 0), auto_margin=1 + _int_or(c["sized_margin_pct"], 15) / 100, spread_charge=bool(c["spread_charge"]), temp_load=bool(c["temp_load"]), carbon_weight=int(c["carbon_weight"] or 0) / 100, forecast_share=float(c["forecast_share"] if c["forecast_share"] is not None else 0.5),
     )
     return AppSettings(
         engine=eng, cooldown_s=c["cooldown_s"], grid_entity=c["grid_import_entity"], grid_export_entity=c["grid_export_entity"], grid_invert=bool(c["grid_invert"]), grid_order=parse_grid_order(c["grid_order"] or ",".join(GRID_SOURCES)),
@@ -302,4 +424,35 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         offline_after_min=max(1, _int_or(c["offline_after_min"], 5)), dispatch_entity=c["dispatch_entity"] or "",
         carbon_entity=c["carbon_entity"] or "", carbon_online=bool(c["carbon_online"]),
         ev_protect=bool(c["ev_protect"]), monthly_report=bool(c["monthly_report"]),
+        losses_report=bool(c["losses_report"]), efficient_first=bool(c["efficient_first"]), peak_import_watch=bool(c["peak_import_watch"]),
+        peak_import_notify=bool(c["peak_import_notify"]), sized_charge=bool(c["sized_charge"]), sized_margin_pct=_int_or(c["sized_margin_pct"], 15),
+        base_load_watch=bool(c["base_load_watch"]), setup_hints=bool(c["setup_hints"]), storm_number_entity=c["storm_number_entity"] or "",
+        storm_below=c["storm_below"], storm_above=c["storm_above"], appliance_extras=bool(c["appliance_extras"]),
+        update_button=bool(c["update_button"]), update_betas=bool(c["update_betas"]), update_check_min=_int_or(c["update_check_min"], 15),
+        appliance_energy_entities=_entity_list(c["appliance_energy_entities"], strict=False), frost_below_c=c["frost_below_c"],
+        frost_entity=c["frost_entity"] or "", frost_load_w=int(c["frost_load_w"] or 0),
+        bad_data=str(c["bad_data"] or ""), bad_periods=_bad_periods(c["bad_data"]),
+        pushover_user=str(c["pushover_user"] or ""), pushover_token=str(c["pushover_token"] or ""),
+        pushover_device=str(c["pushover_device"] or ""), pushover_sound=str(c["pushover_sound"] or ""),
+        pushover_priority=_int_or(c["pushover_priority"], 0) if str(c["pushover_priority"] or "0") in ("-1", "0", "1") else 0,
+        phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]), voice=bool(c["voice"]), outage_calendar=str(c["outage_calendar"] or ""), outage_lead_h=_int_or(c["outage_lead_h"], 6), warranty=_warranty(c["warranty"]),
+        temp_load=bool(c["temp_load"]), power_eff_report=bool(c["power_eff_report"]), power_eff_first=bool(c["power_eff_first"]),
     )
+
+
+def _bad_periods(text: Any) -> list[Any]:
+    """The bad-data periods (#285); a stored text that no longer reads (edited by hand) is none rather than a failed start."""
+    from .baddata import parse
+    try:
+        return list(parse(str(text or "")))
+    except ValueError:
+        return []
+
+
+def _warranty(text: Any) -> list[Any]:
+    """The warranty terms (#291); a stored text that no longer reads is none rather than a failed start."""
+    from .warranty import parse
+    try:
+        return list(parse(str(text or "")))
+    except ValueError:
+        return []

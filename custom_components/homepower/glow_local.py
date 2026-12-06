@@ -33,6 +33,7 @@ class GlowLocal:
         self._tried_at: float | None = None
         self._stopped = False
         self.listener: Callable[[str, Any], None] | None = None     # every message, gas too: the IHD tab's Glow account
+        self.others: set[str | None] = set()     # other displays seen on the broker, not followed while this one sends
 
     def on_message(self, topic: str, payload: Any, now: float | None = None, utc_now: datetime | None = None) -> None:
         w = parse(payload)
@@ -42,7 +43,15 @@ class GlowLocal:
         at = sent_at(payload)
         if at is not None and ((utc_now or datetime.now(timezone.utc)) - at).total_seconds() > STALE_S:
             return             # an old reading (the broker's retained copy, handed over on subscribing): not the grid now
-        self.w, self.at, self.device = w, time.monotonic() if now is None else now, device_of(topic)
+        dev = device_of(topic)
+        if self.device is not None and dev != self.device and self.reading(now) is not None:
+            # a second display on the broker (another supply): the one followed is kept while it sends, or the grid reading
+            # would flip between two meters every few seconds (#330)
+            if dev not in self.others:
+                self.others.add(dev)
+                _LOGGER.info("a second Glow display (%s) publishes to MQTT; the grid reading follows %s", dev, self.device)
+            return
+        self.w, self.at, self.device = w, time.monotonic() if now is None else now, dev
         self.counts = counters(payload)
 
     def on_mqtt(self, topic: str, payload: Any) -> None:

@@ -21,7 +21,7 @@ export default (U) => {
     const g = v.glow;
     const top = this._ihdHeadline(v);
     if (!g) {
-      return head + take + top + `<div class="card empty"><ha-icon icon="mdi:home-analytics"></ha-icon><h3>${_t("ihd.no_in_home_display_yet")}</h3>
+      return head + take + top + this._tariffBandsCard() + `<div class="card empty"><ha-icon icon="mdi:home-analytics"></ha-icon><h3>${_t("ihd.no_in_home_display_yet")}</h3>
         <p>${_t("ihd.add_your_hildebrand_glow_account_the")}</p>
         <button class="btn pri" data-act="add-ihd"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${_t("ihd.add_glow_account")}</button></div>` + this._hwView() + this._tbView() + this._geoView() + this._octoView() + this._n3View() + this._ihdMore();
     }
@@ -60,7 +60,25 @@ export default (U) => {
     const displays = (g.displays || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.glow_displays")}</h3><table class="kv" style="font-size:13px">${g.displays.map((d) =>
       `<tr><td>${esc(d.name)}</td><td>${d.online == null ? "–" : d.online ? `<span style="color:var(--hp-ok)">${_t("ihd.online")}</span>` : `<span style="color:#b45309">${_t("ihd.offline")}</span>`} · ${_t("ihd.last_seen")} ${when(d.last_seen)}</td></tr>`).join("")}</table></div>` : "";
     const none = g.status === "ok" && !(g.meters || []).length ? `<div class="card empty"><h3>${_t("ihd.no_smart_meters_on_this_account")}</h3>${_t("ihd.check_in_the_bright_app_that")}</div>` : "";
-    return head + take + top + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._hwView() + this._tbView() + this._geoView() + this._octoView() + this._n3View() + this._ihdMore();
+    return head + take + top + this._tariffBandsCard() + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._hwView() + this._tbView() + this._geoView() + this._octoView() + this._n3View() + this._ihdMore();
+  },
+
+  // The tariff as the smart meter's price data shows it (#280): each rate level, its times and price, from the last week of the
+  // price sensor's history (the Glow display's or the DCC's unit rate).
+  _tariffBandsCard() {
+    const b = this.live.tariff_bands, cur = esc(this.live.currency || "");
+    if (!b) return "";
+    const t = (iso, o) => (iso ? new Date(iso).toLocaleString([], this._tzOpt(o)) : "–");
+    const n = b.levels.length;
+    const name = (i) => (n === 1 ? _t("ihd.single_rate") : i === 0 ? _t("ihd.cheap") : i === n - 1 ? _t("ihd.peak") : n === 3 ? _t("ihd.standard") : _t("ihd.mid_rate", { i }));
+    const span = (w) => (w[0] === w[1] ? _t("ihd.all_day") : `${w[0]}–${w[1]}`);
+    const rows = b.levels.map((lv, i) => `<tr><td><b>${name(i)}</b></td><td>${lv.windows.map(span).join(", ")}</td><td>${_t("ihd.kwh_2", { cur, p0: lv.price.toFixed(4) })}</td><td>${lv.hours} h</td>
+      <td class="sub" style="color:var(--secondary-text-color)">${lv.last_began ? _t("ihd.last_began", { p0: t(lv.last_began, { weekday: "short", hour: "2-digit", minute: "2-digit" }) }) : ""}</td></tr>`).join("");
+    const body = b.varies ? `<p>${_t("ihd.the_price_changes_through_the_day")}</p>`
+      : `<div class="tblw"><table class="tbl"><tr><th>${_t("ihd.rate")}</th><th>${_t("ihd.times")}</th><th>${_t("ihd.price")}</th><th>${_t("ihd.a_day")}</th><th></th></tr>${rows}</table></div>`;
+    const gaps = b.known_slots < 48 ? ` ${_t("ihd.hours_of_the_day_have_not", { p0: (48 - b.known_slots) / 2 })}` : "";
+    return `<div class="card" style="margin-bottom:12px"><div class="nm" style="display:flex;gap:8px;align-items:center"><ha-icon icon="mdi:cash-clock"></ha-icon><b>${_t("ihd.tariff")}</b></div>${body}
+      ${hint(_t("ihd.from_the_price_history_of_over", { p0: esc(b.entity), p1: t(b.last_change, { weekday: "short", hour: "2-digit", minute: "2-digit" }), gaps }))}</div>`;
   },
 
   // The figures at a glance, from whatever is set up: power now, today's use and cost, export, gas, the rate.
@@ -205,7 +223,7 @@ export default (U) => {
       <h2>${p ? _t("ihd.tb_edit") : _t("ihd.tb_add")}</h2>
       <p class="lead">${_t("ihd.tb_form_lead")}</p>
       <div class="f"><label for="tb-host">${_t("ihd.tb_address")}</label><input type="text" id="tb-host" maxlength="255" value="${esc((p && p.host) || "")}" placeholder="tibber-bridge"></div>
-      <div class="f"><label for="tb-pass">${_t("ihd.tb_password")}</label><input type="password" id="tb-pass" maxlength="20" autocomplete="off" placeholder="${p ? _t("ihd.unchanged") : _t("ihd.tb_password_example")}"></div>
+      <div class="f"><label for="tb-pass">${_t("ihd.tb_password")}</label><input type="password" id="tb-pass" maxlength="20" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${p ? _t("ihd.unchanged") : _t("ihd.tb_password_example")}"></div>
       <div class="f"><label for="tb-node">${_t("ihd.tb_node_label")}</label><input type="number" id="tb-node" min="1" max="25" value="${(p && p.node) || 1}"></div>
       ${hint(_t("ihd.tb_web_server_hint"))}
       <div class="err" id="m-err"></div>
@@ -286,7 +304,7 @@ export default (U) => {
       <h2>${o ? _t("ihd.octo_edit") : _t("ihd.octo_add")}</h2>
       <p class="lead">${_t("ihd.octo_form_lead")}</p>
       <div class="f"><label for="octo-acc">${_t("ihd.octo_account")}</label><input type="text" id="octo-acc" maxlength="20" value="${esc((o && o.account) || "")}" placeholder="${_t("ihd.octo_account_example")}"></div>
-      <div class="f"><label for="octo-key">${_t("ihd.octo_key")}</label><input type="password" id="octo-key" maxlength="80" autocomplete="off" placeholder="${o ? _t("ihd.unchanged") : "sk_live_…"}"></div>
+      <div class="f"><label for="octo-key">${_t("ihd.octo_key")}</label><input type="password" id="octo-key" maxlength="80" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${o ? _t("ihd.unchanged") : "sk_live_…"}"></div>
       ${hint(_t("ihd.octo_key_hint"))}
       <div class="err" id="m-err"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>

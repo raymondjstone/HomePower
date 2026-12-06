@@ -237,7 +237,7 @@ def schedule_from_dict(d: dict[str, Any]) -> ScheduleEntry:
         raise ValidationError("invalid mode") from e
     try:
         days = frozenset(int(x) for x in d.get("days", ALL_DAYS))
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, OverflowError) as e:      # (OverflowError: Infinity, which a backup file can hold)
         raise ValidationError("invalid weekdays") from e
     if not days or not days <= ALL_DAYS:
         raise ValidationError("pick at least one weekday")
@@ -320,7 +320,7 @@ def goal_from_dict(d: dict[str, Any]) -> Goal:
         raise ValidationError("the name is too long (120 characters at most)")
     try:
         days = frozenset(int(x) for x in d.get("days", ALL_DAYS))
-    except (TypeError, ValueError) as e:
+    except (TypeError, ValueError, OverflowError) as e:      # (OverflowError: Infinity, which a backup file can hold)
         raise ValidationError("invalid weekdays") from e
     if not days or not days <= ALL_DAYS:
         raise ValidationError("pick at least one weekday")

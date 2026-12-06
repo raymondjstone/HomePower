@@ -23,6 +23,17 @@ def test_picks_the_cheapest_run_before_the_deadline():
     assert start <= datetime(2026, 12, 3, 21, 45, tzinfo=timezone.utc)
 
 
+def test_a_run_not_a_whole_number_of_slots_may_be_cheapest_ending_on_an_edge():
+    """#325: 20 / 5 / 30 from 20:00: a 45-minute run is cheapest from 20:15 (ending as the cheap half-hour ends), not from
+    either slot's start; and one that must end by a deadline inside a slot may end exactly at it."""
+    sl = slots([0.20, 0.05, 0.30])
+    start, price = cheapest_start(sl, T0.replace(minute=0), T0.replace(minute=0) + timedelta(hours=2), 45)
+    assert start == T0.replace(minute=15) and price == 0.1
+    sl = slots([0.30, 0.30, 0.05, 0.30])
+    start, price = cheapest_start(sl, T0.replace(minute=0), T0.replace(hour=21, minute=20), 45)     # (ends 21:20 at the latest)
+    assert start == T0.replace(hour=20, minute=35) and price == round((25 * 0.30 + 20 * 0.05) / 45, 4)
+
+
 def test_no_prices_and_no_time():
     assert cheapest_start([], T0, T0 + timedelta(hours=5), 60) == (T0, None)
     with pytest.raises(ValueError):

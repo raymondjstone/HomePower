@@ -25,6 +25,24 @@ def test_load_profile_learns_and_refuses_until_known():
     assert p.expected_wh(datetime(2026, 11, 14, 7, 30, tzinfo=UTC), 2) is None   # weekend not learned yet
 
 
+def test_a_restart_inside_a_half_hour_counts_it_once():
+    """#334: the half-hour under way is saved as it is and carried on after a restart: one visit, not two."""
+    t = datetime(2026, 11, 3, 10, 0, tzinfo=UTC)
+    p = LoadProfile()
+    for s in range(10):
+        p.record(t + timedelta(minutes=s), 400)
+    saved = p.dump()
+    assert sum(saved["n"]["wd"]) == 0 and saved["cur"] == ["wd", 20, "2026-11-03", 4000.0, 10]
+    q = LoadProfile(saved)                                   # restarted at 10:10
+    for s in range(10, 30):
+        q.record(t + timedelta(minutes=s), 1000)
+    q.record(t + timedelta(minutes=31), 300)                 # the next half-hour: the first is folded, once
+    assert q.n["wd"][20] == 1 and q.avg["wd"][20] == (4000 + 20 * 1000) / 30
+    for bad in (["wd", 99, "2026-11-03", 1, 1], ["xx", 1, "2026-11-03", 1, 1], ["wd", 1, "no date", 1, 1], ["wd", 1, "2026-11-03", -1, 3],
+                ["wd", 1, "2026-11-03", 5, 0], "junk", ["wd", "a", "2026-11-03", 1, 1]):
+        assert LoadProfile({**saved, "cur": bad})._cur is None, bad
+
+
 def test_load_profile_ignores_nonsense():
     p = LoadProfile()
     for bad in (None, -5, 1e9):

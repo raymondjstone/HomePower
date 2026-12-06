@@ -14,6 +14,7 @@ from datetime import datetime, time, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import appliance as ap
+from .core.advice import delay_value as ap_delay
 from .core.clock import later, local_at
 from .core.rates import to_main_units
 from .coord_base import _LOGGER
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from .manager import HomePowerManager
 
 DOMAINS = ("switch", "input_boolean")
+DELAY_DOMAINS = ("number", "input_number")   # an appliance's own delay-start setting (Settings > appliance extras, #262)
 SWITCH_TIMEOUT_S = 20
 OFF_RETRY_S = 60            # a switch that would not go off: tried again at most this often (each try may wait SWITCH_TIMEOUT_S)
 
@@ -32,6 +34,7 @@ class ApplianceMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         hass: HomeAssistant
         manager: HomePowerManager
+        settings: Any
         appliances: dict[str, ap.Run]
         _rates: Any
         _unit: Any
@@ -40,8 +43,11 @@ class ApplianceMixin:
 
     async def plan_appliance(self, entity_id: str, minutes: int, by: str, switch_off: bool = True) -> dict[str, Any]:
         """Find the cheapest `minutes` before the next `by` (HH:MM) and keep the run; the switch goes on then."""
-        if entity_id.split(".", 1)[0] not in DOMAINS or self.hass.states.get(entity_id) is None:
-            raise ValueError(f"'{entity_id}' is not a switch in Home Assistant")
+        dom = entity_id.split(".", 1)[0]
+        delay = dom in DELAY_DOMAINS and bool(self.settings.appliance_extras)
+        if (dom not in DOMAINS and not delay) or self.hass.states.get(entity_id) is None:
+            raise ValueError(f"'{entity_id}' is not a switch in Home Assistant" + (" (or, with Settings > appliance extras on, its "
+                             "delay-start number)" if dom in DELAY_DOMAINS else ""))
         if not 15 <= minutes <= 720:
             raise ValueError("a run lasts 15 minutes to 12 hours")
         if sum(1 for r in self.appliances.values() if r.state in ap.ACTIVE) >= ap.MAX_RUNS:
@@ -69,10 +75,36 @@ class ApplianceMixin:
         unit = self._unit(rates)
         run = ap.Run(uuid.uuid4().hex[:10], entity_id, minutes, deadline.isoformat(), start.isoformat(),
                      None if price is None else round(to_main_units(price, unit), 4), switch_off, note=note)
+        if delay:
+            await self._set_delay(run, now, start)
         self.appliances[run.id] = run
         self._log("appliance", f"{entity_id}: {minutes} min run planned from {dt_util.as_local(start):%a %H:%M}")
         await self.manager.save_runtime()
         return self._run_view(run)
+
+    async def _set_delay(self, run: ap.Run, now: datetime, start: datetime) -> None:
+        """The appliance starts itself: its own delay-start number is set so it starts at the cheapest time (rounded down to its
+        step, so never later). The run is then done on HomePower's side; the programme is started on the appliance."""
+        st = self.hass.states.get(run.entity_id)
+        attrs = st.attributes if st is not None else {}
+        unit = str(attrs.get("unit_of_measurement") or "h")
+
+        def num(k: str, d: float) -> float:
+            try:
+                return float(attrs.get(k, d))
+            except (TypeError, ValueError):
+                return d
+        value, cut = ap_delay(start, now, unit, num("min", 0.0), num("max", 24.0), num("step", 1.0))
+        try:
+            await asyncio.wait_for(self.hass.services.async_call(run.entity_id.split(".", 1)[0], "set_value",
+                                                                 {"entity_id": run.entity_id, "value": value}, blocking=True), SWITCH_TIMEOUT_S)
+        except Exception as err:  # noqa: BLE001 - said in the panel: nothing is kept
+            raise ValueError(f"could not set {run.entity_id}: {str(err) or 'no answer'}") from err
+        run.state, run.switch_off = "done", False
+        run.note = (f"delay start set to {value:g} {unit}" + {"long": " (its longest: it starts earlier than the cheapest time)",
+                                                               "short": " (its shortest: it starts later than planned, and may not "
+                                                                        "finish in time)"}.get(cut, "")
+                    + ": start the programme on the appliance")
 
     async def cancel_appliance(self, run_id: str) -> None:
         run = self.appliances.get(run_id)

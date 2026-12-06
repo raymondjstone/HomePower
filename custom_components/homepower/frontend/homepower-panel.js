@@ -120,13 +120,15 @@ class HomePowerPanel extends HTMLElement {
     this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="app"></div><div id="modal"></div>`;
     // Whatever is drawn (pages, dialogs, the parts of the battery form filled in later), each field's label is linked to it.
     if (!this._labelObs && typeof MutationObserver !== "undefined") {
-      this._labelObs = new MutationObserver(() => this._linkLabels(this.shadowRoot));
+      this._labelObs = new MutationObserver(() => { this._linkLabels(this.shadowRoot); this._plotRehover(); });
       this._labelObs.observe(this.shadowRoot, { childList: true, subtree: true });
     }
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
+    for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)
+    this.shadowRoot.addEventListener("pointerout", (e) => this._plotOut(e));
     this._parts = true;
     this._render();                                  // the page with 'Loading' until the data arrives, never a blank one
     await this._reload(first);
@@ -295,12 +297,27 @@ class HomePowerPanel extends HTMLElement {
     if (!this._modal) this._render();
   }
 
+  // Settings > Open on the last tab (#311, off by default): the tab is kept in this browser; once the settings have loaded, the
+  // panel opens on it (if it is still a tab and nothing chose another first). Switched off, the kept tab is forgotten.
+  _rememberTab(ids) {
+    const on = !!(this.data.settings || {}).remember_tab;
+    try {
+      if (!this._tabRestored) {
+        this._tabRestored = true;
+        const kept = on ? localStorage.getItem("homepower.tab") : null;
+        if (kept && kept !== this.tab && ids.includes(kept) && this.tab === "overview") { this.tab = kept; this._tabLoad(); }
+      }
+      if (on) localStorage.setItem("homepower.tab", this.tab); else localStorage.removeItem("homepower.tab");
+    } catch (e) { /* storage unavailable: the panel opens on Overview as usual */ }
+  }
+
   // ---- rendering -------------------------------------------------------
   _render() {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
     const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["batteries", "mdi:home-battery", _t("panel.batteries")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")]];
+    if (this._loaded) this._rememberTab(tabs.map((x) => x[0]));
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>${_t("panel.loading_homepower")}</h3></div>`;
@@ -326,12 +343,13 @@ ${esc(where)}</pre></div>`;
     }
     const paused = !!this.data.paused;
     const html = `<header><ha-menu-button></ha-menu-button><h1><ha-icon icon="mdi:home-battery"></ha-icon>${_t("panel.home_power")}</h1>
-      <button class="btn sm" data-act="flag" data-flag="backup" data-on="${this.live.backup ? 0 : 1}" title="${_t("panel.keep_a_reserve_for_power_cuts")}">${this.live.backup ? _t("panel.backup_on") : _t("panel.backup_mode")}</button>
+      <button class="btn sm" data-act="flag" data-flag="backup" data-on="${this.live.backup ? 0 : 1}" title="${this.live.backup_by ? _t("panel.backup_on_by_trigger") : _t("panel.keep_a_reserve_for_power_cuts")}">${this.live.backup ? _t("panel.backup_on") : _t("panel.backup_mode")}</button>
       <button class="btn sm" data-act="flag" data-flag="away" data-on="${this.live.away ? 0 : 1}" title="${_t("panel.use_the_away_schedules")}">${this.live.away ? _t("panel.away_on") : _t("panel.away_mode")}</button>
       <button class="btn sm" data-act="pause" title="${_t("panel.stop_homepower_sending_any_commands")}">${paused ? _t("panel.resume_control") : _t("panel.pause_control")}</button>
       <button class="btn sm ${this.data.safe ? "pri" : ""}" data-act="safe" title="${_t("panel.hand_every_battery_back_to_its")}">${this.data.safe ? _t("panel.leave_safe_mode") : _t("panel.safe_mode")}</button></header>
       ${!paused && (this.data.settings || {}).dry_run ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500">${_t("panel.test_run_homepower_works_out_its")}</div>` : ""}
       ${this._staleTag ? `<div style="background:#2563eb;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">${_t("panel.homepower_has_been_updated_this_page")} <button class="btn sm" data-act="reload-page">${_t("panel.reload_now")}</button></div>` : ""}
+      ${this._updateStrip()}
       ${paused ? `<div style="background:#b45309;color:#fff;padding:10px 20px;font-weight:500">${_t("panel.homepower_is_paused_it_is_only")}</div>` : ""}
       <nav>${tabs.map(([k, i, l]) => `<button class="${this.tab === k ? "on" : ""}" data-tab="${k}"><ha-icon icon="${i}"></ha-icon>${l}</button>`).join("")}</nav>
       <main>${body}</main>`;
@@ -399,6 +417,20 @@ ${esc(where)}</pre></div>`;
     catch (e) { return new Date().toISOString().slice(0, 10); }
   }
 
+  // HomePower's update, with Settings > offer updates on (#281): what is newer, its notes, Install; then the restart it needs.
+  _updateStrip() {
+    const u = this.live.update;
+    if (!u) return "";
+    const bar = (html) => `<div style="background:#047857;color:#fff;padding:10px 20px;font-weight:500;display:flex;gap:12px;align-items:center;flex-wrap:wrap">${html}</div>`;
+    if (u.restart) return bar(`${_t("panel.homepower_is_installed_restart_home_assistant", { p0: esc(u.restart) })} <button class="btn sm" data-act="update-restart">${_t("panel.restart_now")}</button>`);
+    if (this._updBusy || u.installing) return bar(_t("panel.installing_homepower_through_hacs", { p0: esc(this._updBusy || u.installing) }));
+    if (!u.latest) return "";
+    const l = u.latest, notes = l.url ? `<a href="${esc(l.url)}" target="_blank" rel="noreferrer" style="color:#fff">${_t("panel.release_notes")}</a>` : "";
+    const act = u.can_install ? `<button class="btn sm" data-act="update-install" data-v="${esc(l.version)}">${_t("panel.install")}</button>`
+      : u.hacs ? _t("panel.install_it_from_hacs_its_update") : _t("panel.hacs_was_not_found_install_it");
+    return bar(_t("panel.homepower_is_available_you_have", { p0: esc(l.version), p1: l.beta ? " (beta)" : "", p2: esc(u.installed), notes, act }));
+  }
+
   async _call(msg, errTarget, wantResult) {
     try { const res = await this._hass.callWS(msg); return wantResult ? res : true; }
     catch (e) { (errTarget || ((m) => this._err(m)))(e.message || String(e)); return false; }
@@ -426,6 +458,17 @@ ${esc(where)}</pre></div>`;
     switch (act) {
       case "close": return this._closeModal();
       case "reload-page": return this._reloadPage();
+      case "update-install": {     // HomePower's update, through HACS (#281)
+        const v = t.dataset.v;
+        if (!confirm(_t("panel.install_homepower_home_assistant_needs_a", { v }))) return;
+        this._updBusy = v; this._render();
+        await this._call({ type: "homepower/update/install", version: v }, (m) => alert(m));
+        this._updBusy = ""; await this._reload();
+        return;
+      }
+      case "update-restart":
+        if (confirm(_t("panel.restart_home_assistant_now_it_is"))) await this._hass.callService("homeassistant", "restart", {});
+        return;
       case "override": return this._overrideModal(id);
       case "clear-override":
         await this._call({ type: "homepower/override/clear", device_ids: [id] }, (m) => alert(m));
@@ -561,6 +604,13 @@ ${esc(where)}</pre></div>`;
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         return;
       }
+      case "pushover-test": case "pushover-sounds": {     // Settings > Pushover (#294): a test message, or the sounds to pick from
+        const msg = this.shadowRoot.getElementById("po-msg");
+        const res = await this._call({ type: act === "pushover-test" ? "homepower/pushover/test" : "homepower/pushover/sounds" }, (m) => { if (msg) msg.textContent = m; }, true);
+        if (!res) return;
+        if (act === "pushover-test") { if (msg) msg.textContent = res.via === "api" ? _t("panel.sent_with_the_keys_above") : _t("panel.sent_through", { via: res.via }); return; }
+        this._poSounds = res.sounds; return this._render();
+      }
       case "backup-now": {
         const msg = this.shadowRoot.getElementById("bk-msg");
         const res = await this._call({ type: "homepower/backups/now" }, (m) => { if (msg) msg.textContent = m; }, true);
@@ -673,6 +723,10 @@ ${esc(where)}</pre></div>`;
       case "range": this._range = t.dataset.r; return this._tabLoad();
       case "solar-day": this._solarDay = t.dataset.day || null; return this._tabLoad();
       case "setup-test": this.tab = "diagnostics"; this._render(); await this._tabLoad(); return this._runTest(id);
+      case "setup-set": {     // a setup hint's one setting, changed only now that it is accepted (#260)
+        if (await this._call({ type: "homepower/settings/save", settings: { [t.dataset.k]: t.dataset.v } }, (m) => alert(m))) await this._reload();
+        return;
+      }
       case "setup-dismiss": case "setup-undismiss": {     // a setup item off Overview for good, or back (#243)
         const dismissed = act === "setup-dismiss";
         if (!(await this._call({ type: "homepower/setup/dismiss", key: id, dismissed }))) return;

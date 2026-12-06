@@ -238,6 +238,7 @@ class EcoFlowStreamDriver:
         self._state: dict[str, Any] = {}          # last full reading with live updates merged in
         self._pushed = 0.0              # when a live update last arrived
         self._polled = 0.0              # when the full reading was last fetched
+        self.data_at = 0.0              # when the reading read() last returned was taken (a cached one can be minutes old)
         self._orig_val = dict(orig) if orig else None   # STREAM 5000: reserve switch/level and mode before HomePower changed them
         self._on_orig = on_orig         # called with the new value whenever it changes, so it survives a restart
         self.changes: list[dict[str, Any]] = []   # recent settings changes seen between readings (made in the EcoFlow app, or by us)
@@ -264,7 +265,9 @@ class EcoFlowStreamDriver:
         or older while live updates flow). Anything the fresh reading leaves out is taken from the cached one."""
         q = normalise(await self.api.quota(self.sn))
         if q:
-            self._state = {**(self._state or self.last_quota), **q}
+            before = self._state or self.last_quota
+            self._note_changes(before, {**before, **q})          # (folded in here, the next poll would not see a change: #314)
+            self._state = {**before, **q}
             self.last_quota = dict(self._state)
         return self._state or self.last_quota
 
@@ -320,6 +323,7 @@ class EcoFlowStreamDriver:
         """A live update arrived: fold it into the current reading (called on the event loop)."""
         if not self._state:
             return                       # wait for the first full reading so nothing is missing
+        self._note_changes(self._state, {**self._state, **flat})     # (the next poll compares with this already-changed state: #314)
         self._state.update(flat)
         self.last_quota = dict(self._state)
         self._pushed = time.monotonic()
@@ -341,12 +345,14 @@ class EcoFlowStreamDriver:
         reserve = _first(q, "backupReverseSoc")
         if reserve is None and q.get("backupSocOnOff"):
             reserve = _first(q, "backupSoc")      # STREAM 5000 series: the same reserve, behind an on/off switch
-        soc = next((float(q[k]) for k in ("f32ShowSoc", "soc", "cmsBattSoc") if isinstance(q.get(k), (int, float)) and q[k] > 0), None)
+        soc = next((float(q[k]) for k in ("f32ShowSoc", "soc", "cmsBattSoc") if isinstance(q.get(k), (int, float)) and 0 < q[k] <= 100), None)
         if soc is None:
             soc = _guess(q, r"soc", _BAD_SOC, positive=True)
         # Newer STREAM models (e.g. the AC 5000) report sysEnergyStreamReport-bpSoc / bpPwr / gridPwr / pvPwr / loadPwr.
         if soc is None:
             soc = _first(q, "bpSoc", positive=True)
+        if soc is not None and soc > 100:
+            soc = None      # not a charge level (#324): a Hold would raise the reserve to 95-100 % and top up from the grid
         power = _first(q, "powGetBpCms", "bpPwr")
         if power is None:
             power = _guess(q, r"(bp|batt|bat).*(pow|pwr|watt)|(pow|pwr).*(bp|batt)", re.compile(r"cfg|set|max|lim|volt|temp", re.I))
@@ -362,10 +368,21 @@ class EcoFlowStreamDriver:
             grid_w=_first(q, "powGetSysGrid", "gridPwr", "gridConnectionPower"),
             pv_w=_first(q, "powGetPvSum", "pvPwr"), load_w=_first(q, "powGetSysLoad", "loadPwr"),
             ac_w=_first(q, "onGridPwr"),          # (+ out to the house side; e.g. the AC 5000)
+            ac_port_apart=_first(q, "onGridPwr") is not None,     # (its grid side only: its AC socket is not in it, #318)
             pv_strings=EcoFlowStreamDriver._strings(q),
             own_kwh=EcoFlowStreamDriver._own_kwh(q),
             soh=EcoFlowStreamDriver._soh(q),
+            sockets_on=EcoFlowStreamDriver._sockets(q),
         )
+
+    # Its own outlets' switches (#312), as EcoFlow-Cloud names them: STREAM AC 1 / AC 2, and the STREAM 5000 series' AC socket
+    SOCKETS = (("relay2Onoff", "AC 1"), ("relay3Onoff", "AC 2"), ("acSocketOnoff", "AC socket"))
+
+    @staticmethod
+    def _sockets(q: dict[str, Any]) -> tuple[str, ...] | None:
+        """The names of its outlets switched on; () when it reports them all off; None when it reports no outlet switch."""
+        seen = [(name, q[k]) for k, name in EcoFlowStreamDriver.SOCKETS if isinstance(q.get(k), (bool, int, float))]
+        return tuple(name for name, v in seen if v) if seen else None
 
     @staticmethod
     def _soh(q: dict[str, Any]) -> float | None:
@@ -436,11 +453,15 @@ class EcoFlowStreamDriver:
         if self.hub is not None:
             self.hub.register(self.sn, self.merge_push)   # no-op once registered; retries a failed connection later
         if self._pushed and now - self._pushed < 120 and now - self._polled < 300 and self._state:
+            self.data_at = self._pushed
             return self._held_at_floor(self._screen_pv(self._decode(self._state, self.config.caps.min_soc)))   # live data is flowing: no need to poll
         if self._cache and now - self._cache[0] < 30:
+            self.data_at = self._cache[0]
             return self._cache[1]
         if now < self._blocked_until:
-            return self._cache[1] if self._cache else Actual(online=False)      # backing off: do not ask again yet
+            if self._cache:
+                self.data_at = self._cache[0]          # backing off: do not ask again yet (the last reading, as old as it is)
+            return self._cache[1] if self._cache else Actual(online=False)
         try:
             q = normalise(await self.api.quota(self.sn))
             self._note_changes(self._state, q)
@@ -455,6 +476,7 @@ class EcoFlowStreamDriver:
                 _LOGGER.warning("%s: EcoFlow returned no charge level; readings it did return: %s",
                                 self.config.device_id, ", ".join(sorted(q)[:60]))
             self._cache = (time.monotonic(), actual)
+            self.data_at = self._cache[0]
             return actual
         except EcoFlowError as err:
             self.last_error = friendly_error(err)

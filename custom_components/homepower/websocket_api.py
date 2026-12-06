@@ -45,9 +45,16 @@ def _entry(hass: HomeAssistant) -> ConfigEntry[Any] | None:
     return entries[0] if entries else None
 
 
-def _settings(entry: ConfigEntry[Any]) -> dict[str, Any]:
+SECRET_SETTINGS = ("pushover_user", "pushover_token")     # shown to the panel only as MASK (#294)
+
+
+def _settings(entry: ConfigEntry[Any], secrets: bool = False) -> dict[str, Any]:
+    from .core.pushover import MASK
     cfg = {**entry.data, **entry.options}
-    return {k: cfg.get(k, d) for k, d in DEFAULTS.items()}
+    out = {k: cfg.get(k, d) for k, d in DEFAULTS.items()}
+    if not secrets:
+        out.update({k: MASK for k in SECRET_SETTINGS if out.get(k)})
+    return out
 
 
 def _payload(hass: HomeAssistant) -> dict[str, Any]:
@@ -79,7 +86,7 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
                 ws_save_goal, ws_delete_goal, ws_trial_start, ws_trial_stop, ws_appliance_plan, ws_appliance_cancel, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
-                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert, ws_dismiss_setup,
+                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert, ws_dismiss_setup, ws_update_install, ws_pushover_test, ws_pushover_sounds,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
                 ws_save_socket, ws_delete_socket, ws_socket_candidates,
                 ws_ihd, ws_glow_save, ws_glow_remove, ws_glow_action, ws_glow_takeover, ws_hw_save, ws_hw_pair, ws_hw_remove, ws_octo_save, ws_octo_remove, ws_n3_save, ws_n3_remove, ws_tibber_save, ws_tibber_remove, ws_geo_save, ws_geo_remove):
@@ -92,6 +99,9 @@ def async_register(hass: HomeAssistant) -> None:
 def ws_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     try:
         connection.send_result(msg["id"], _payload(hass))
+        # the panel opened: HomePower's releases looked at again unless that was within Settings > check every (shown with
+        # the next push, #284)
+        hass.async_create_task(_coord(hass)._refresh_updates(), "homepower update check")
     except ValidationError as err:   # e.g. still starting
         connection.send_error(msg["id"], "invalid", str(err))
 
@@ -511,8 +521,11 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     entry = _entry(hass)
     if entry is None:              # removed while the panel was open: say so rather than fail with an internal error
         raise ValidationError("HomePower is still starting; try again in a moment")
+    from .core.pushover import MASK
+    # a secret sent back as the panel was shown it (MASK) is left as saved; an empty box clears it
+    raw = {k: v for k, v in msg["settings"].items() if not (k in SECRET_SETTINGS and v == MASK)}
     try:
-        new = clean(msg["settings"])
+        new = clean(raw)
     except SettingsError as err:
         raise ValidationError(str(err)) from err
     if (mgr := running_manager(hass)) is not None:     # a newly picked grid sensor may not be one a socket measures
@@ -679,6 +692,36 @@ async def ws_suppress_alert(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     """Silence one alert (for that battery or meter only), or bring it back."""
     await _mgr(hass).suppress_alert(msg["key"], msg["suppressed"], msg.get("hours"))
     return {}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/update/install", vol.Required("version"): vol.All(str, vol.Length(max=40))})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_update_install(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Install the update on offer through HACS (#281); Home Assistant restarts afterwards (the panel asks)."""
+    return await _coord(hass).install_update(msg["version"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/pushover/test"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_pushover_test(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """Send one test message to Pushover (#294), through its integration or with the saved keys."""
+    try:
+        return await _coord(hass).pushover_test()
+    except Exception as err:  # noqa: BLE001 - a timeout or refused connection is said in the panel, like Pushover's own refusals
+        raise ValidationError(str(err) or type(err).__name__) from err
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/pushover/sounds"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_pushover_sounds(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """The Pushover sounds to pick from (#294)."""
+    return {"sounds": await _coord(hass).pushover_sounds(), "service": _coord(hass).pushover_service()}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/setup/dismiss", vol.Required("key"): vol.All(str, vol.Length(max=200)),
@@ -874,7 +917,7 @@ async def ws_apply_scene(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 @_guard
 async def ws_export(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     entry = _entry(hass)
-    return _mgr(hass).export_all(_settings(entry) if entry else {}, bool(msg.get("include_secrets")))
+    return _mgr(hass).export_all(_settings(entry, secrets=True) if entry else {}, bool(msg.get("include_secrets")))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/import", vol.Required("data"): dict})

@@ -32,6 +32,10 @@ def _num(v: Any) -> float | None:
     f = float(v)
     return f if f == f and abs(f) != float("inf") else None
 
+def _list(v: Any) -> list[Any]:
+    """A list from the answer, or none: a number or text where a list belongs is an answer to skip, not an error."""
+    return v if isinstance(v, list) else []
+
 
 def token(raw: Any) -> str:
     if not isinstance(raw, dict) or not raw.get("validated") or not isinstance(raw.get("accessToken"), str) or not raw["accessToken"]:
@@ -68,7 +72,7 @@ class GeoReading:
 
 def live(raw: Any, into: GeoReading) -> None:
     """The live answer's power for each supply."""
-    for p in (raw.get("power") if isinstance(raw, dict) else None) or []:
+    for p in _list(raw.get("power") if isinstance(raw, dict) else None):
         if isinstance(p, dict) and p.get("valueAvailable") and (s := SUPPLIES.get(str(p.get("type")))) is not None:
             into.supplies.setdefault(s, GeoSupply()).power_w = _num(p.get("watts"))
 
@@ -77,18 +81,18 @@ def periodic(raw: Any, into: GeoReading) -> None:
     """The periodic answer's registers, today's use and cost, and the unit rates."""
     if not isinstance(raw, dict):
         raise GeoError("geo's answer has no readings in it")
-    for t in raw.get("totalConsumptionList") or []:
+    for t in _list(raw.get("totalConsumptionList")):
         if isinstance(t, dict) and t.get("valueAvailable") and (s := SUPPLIES.get(str(t.get("commodityType")))) is not None:
             v = _num(t.get("totalConsumption"))
             into.supplies.setdefault(s, GeoSupply()).register = None if v is None else round(v / 1000.0, 3) if s == "gas" else round(v, 3)
     for key, s in (("currentCostsElec", "electricity"), ("currentCostsGas", "gas")):
-        for c in raw.get(key) or []:
+        for c in _list(raw.get(key)):
             if isinstance(c, dict) and c.get("duration") == "DAY":
                 sup = into.supplies.setdefault(s, GeoSupply())
                 sup.today_kwh = _num(c.get("energyAmount"))
                 cost = _num(c.get("costAmount"))
                 sup.cost_today = None if cost is None else round(cost / 100.0, 2)
-    for t in raw.get("activeTariffList") or []:
+    for t in _list(raw.get("activeTariffList")):
         if isinstance(t, dict) and t.get("valueAvailable", True) and (s := SUPPLIES.get(str(t.get("commodityType")))) is not None:
             price = _num(t.get("activeTariffPrice"))
             into.supplies.setdefault(s, GeoSupply()).rate = None if price is None else round(price / 100.0, 4)

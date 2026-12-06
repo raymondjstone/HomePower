@@ -51,6 +51,11 @@ def valid_key(key: str) -> bool:
     return bool(KEY_RX.fullmatch(key or ""))
 
 
+def _list(v: Any) -> list[Any]:
+    """A list from the answer, or none: a number or text where a list belongs is an answer to skip, not an error."""
+    return v if isinstance(v, list) else []
+
+
 def _num(v: Any) -> float | None:
     """A figure the API gives (a number, or a decimal as text)."""
     if isinstance(v, bool) or v is None:
@@ -114,16 +119,16 @@ def meters(raw: Any) -> tuple[list[OctoMeter], int]:
     if not isinstance(acc, dict):
         raise OctoError("no such account for that API key")
     out: list[OctoMeter] = []
-    for ag in acc.get("electricityAgreements") or []:
+    for ag in _list(acc.get("electricityAgreements")):
         mp = ag.get("meterPoint") if isinstance(ag, dict) else None
         if not isinstance(mp, dict):
             continue
-        for m in mp.get("meters") or []:
+        for m in _list(mp.get("meters")):
             dev = m.get("smartImportElectricityMeter") if isinstance(m, dict) else None
             did = dev.get("deviceId") if isinstance(dev, dict) else None
             if isinstance(did, str) and did and not any(o.device_id == did for o in out):
                 out.append(OctoMeter(device_id=did[:64], mpan=str(mp.get("mpan") or "")[:32], serial=str(m.get("serialNumber") or "")[:32]))
-    gas = sum(1 for ag in acc.get("gasAgreements") or [] if isinstance(ag, dict) and isinstance(ag.get("meterPoint"), dict))
+    gas = sum(1 for ag in _list(acc.get("gasAgreements")) if isinstance(ag, dict) and isinstance(ag.get("meterPoint"), dict))
     return out, gas
 
 

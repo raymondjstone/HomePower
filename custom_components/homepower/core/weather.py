@@ -147,6 +147,22 @@ def cold_extra_wh(k: float | None, tomorrow_c: float | None, recent_dd: float | 
     return max(0.0, k * (degree_days(tomorrow_c) - recent_dd))
 
 
+def day_delta_wh(k: float | None, tomorrow_c: float | None, recent_dd: float | None) -> float | None:
+    """How much more (or, when warmer, less) the house is likely to use tomorrow than over the recent days its usual use was
+    learned from: Wh a day, either sign (Settings > load forecast follows the temperature, #288). None when not known."""
+    if k is None or tomorrow_c is None or recent_dd is None or not all(isfinite(x) for x in (k, tomorrow_c, recent_dd)):
+        return None
+    return k * (degree_days(tomorrow_c) - recent_dd)
+
+
+def temp_adjusted(base_wh: float | None, delta_day_wh: float | None, hours: float) -> float | None:
+    """The usual use over `hours`, moved by the day's temperature difference spread over those hours; never below half of
+    the usual (a warm day does not switch the house off)."""
+    if base_wh is None or delta_day_wh is None:
+        return base_wh
+    return max(0.5 * base_wh, base_wh + delta_day_wh * hours / 24)
+
+
 def boost_points(extra_wh: float, capacity_wh: float, max_points: int = MAX_POINTS) -> int:
     """The extra energy as percentage points of the batteries' capacity."""
     if not (extra_wh > 0 and capacity_wh > 0):          # also false for NaN

@@ -15,6 +15,9 @@ from .rates import _END, _START, Slot, _dt, _first
 
 FOUND = re.compile(r"^binary_sensor\.octopus_energy_.+_intelligent_dispatching$")
 MAX_LEN = timedelta(hours=12)        # a dispatch longer than this is damaged data, not a real slot
+# only Octopus's own smart charging is billed at the cheap rate; a bump charge (asked for by hand) is at the normal rate. No
+# source counts as smart, as the Octopus Energy integration takes it (get_applicable_dispatch_periods) (#336)
+SMART_SOURCES = ("smart-charge", "smart")
 
 
 def find_entity(entity_ids: Iterable[str]) -> str:
@@ -29,6 +32,9 @@ def dispatch_windows(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> 
     for it in items if isinstance(items, list) else []:
         if not isinstance(it, dict):
             continue
+        src = it.get("source")
+        if src is not None and str(src).strip().lower() not in SMART_SOURCES:
+            continue                     # a bump charge: not cheap
         s, e = _dt(_first(it, _START), tz), _dt(_first(it, _END), tz)
         if s is None or e is None or not timedelta(0) < e - s <= MAX_LEN:
             continue

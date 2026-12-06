@@ -17,6 +17,8 @@ from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT, OTHER_SOLAR
 OWN_COUNTERS_WAIT_S = 3600.0    # a battery's own lifetime counters not reported for this long: HomePower's own counting is used
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from homeassistant.core import HomeAssistant
 
     from .adapters.base import DeviceAdapter
@@ -49,6 +51,8 @@ class AccountingMixin:
         _export_price_now: Any
         _grid_charging: Any
         _house_load: Any
+        _house_now: Callable[[dict[str, Any]], int | None]
+        power_eff: Any
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]
         _solar_total: Any
@@ -296,6 +300,17 @@ class AccountingMixin:
                 cycles[did] = full_cycles(out, a.config.caps.capacity_wh)
                 e = self.health.efficiency(did)
                 eff[did] = e[-1][1] if e else None
+            from .core.advice import efficient_first_weights
+            if self.settings.power_eff_first and len(self.adapters) > 1:
+                # Settings: lean towards the battery most efficient at the power each would give now (#287): the house's use
+                # shared evenly is the power looked up; until two batteries have a figure there, the usual sharing
+                house = self._house_now(actuals)
+                if house is not None and house > 0:
+                    at = {a.config.device_id: self.power_eff.discharge_at(a.config.device_id, house / len(self.adapters)) for a in self.adapters}
+                    if sum(v is not None for v in at.values()) >= 2:
+                        return efficient_first_weights(at)
+            if self.settings.efficient_first:        # Settings: the most efficient battery first (#256)
+                return efficient_first_weights(eff)
             return wear_weights(cycles, eff)
         except Exception:  # noqa: BLE001 - only a nudge to the sharing: never in the way of a decision
             _LOGGER.debug("wear weights failed", exc_info=True)

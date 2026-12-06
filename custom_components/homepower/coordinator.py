@@ -51,6 +51,8 @@ from .coord_sockets import CoordSocketsMixin
 from .coord_trial import TrialMixin
 from .coord_appliance import ApplianceMixin
 from .coord_accounting import AccountingMixin
+from .coord_advice import AdviceMixin
+from .coord_updates import UpdatesMixin
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -64,7 +66,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, UpdatesMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -96,6 +98,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._tariff = None           # cheap window learnt from the rates sensor's history
         self._tariff_key: tuple[str, Any] | None = None
         self._tariff_checked, self._tariff_busy = 0.0, False
+        # the tariff's levels and times as the price history shows them (the IHD tab, #280)
+        self.tariff_bands: dict[str, Any] | None = None
+        self._bands_for, self._bands_at, self._bands_busy = "", 0.0, False
         self._glow_cache: dict[str, str] = {}
         self._glow_at = -1e9
         self._fc_cache: dict[str, list[str]] = {}
@@ -145,6 +150,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.firmware = FirmwareLog(getattr(manager, "firmware_data", None))   # each battery's firmware version, and changes
         from .core.appliance import load as load_runs
         self.appliances = load_runs(getattr(manager, "appliances_data", None))   # appliances to run at the cheapest time
+        self._init_advice(getattr(manager, "advice_data", None))    # optional advice and extras (coord_advice, #256-#263)
+        self._init_updates()                                         # HomePower's own updates in the panel (coord_updates, #281)
         from .core.trial import load as load_trials
         self.trials = load_trials(getattr(manager, "trials_data", None))   # guided first control, with a trial period
         self.health = Health(manager.health_data)           # weekly round-trip efficiency per battery
@@ -180,6 +187,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
         self._last_persist = _time.monotonic()
         self._snap = Snapshot(devices={a.config.device_id: self._new_status(a.config.device_id) for a in adapters})
+        self._apply_bad_data()
+        self.voice_note: str | None = None     # why the voice commands could not be set up (Settings > Voice, #292)
 
     # ------------------------------------------------------------------ flags owned by the manager
     @property
@@ -188,7 +197,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @property
     def backup_active(self) -> bool:
-        return self.manager.backup or self._entity_on(self.settings.storm_entity)
+        return self.manager.backup or bool(self.backup_by())
+
+    def backup_by(self) -> str | None:
+        """What other than the user's own switch has backup mode on: "storm" (a storm entity or number) or "outage" (a
+        planned power cut, #293); None when nothing does. The panel says so, as switching it off there would not end it."""
+        if self._entity_on(self.settings.storm_entity) or self._storm_number_on():
+            return "storm"
+        return "outage" if self._outage_on() else None
 
     @property
     def away(self) -> bool:
@@ -196,6 +212,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if ent.split(".", 1)[0] in ("person", "device_tracker"):      # at work, at school: a zone's name is not home either
             st = self.hass.states.get(ent)
             return self.manager.away or bool(st and st.state not in ("home", "unknown", "unavailable", ""))
+        if ent.startswith("zone."):          # a zone's state is how many people are in it: away while nobody is home (#260)
+            return self.manager.away or self._entity_on(ent, ("0",))
         return self.manager.away or self._entity_on(ent, ("on", "away", "not_home"))
 
     def _entity_on(self, entity_id: str, states: tuple[Any, ...] = ("on",)) -> bool:
@@ -217,8 +235,35 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def apply_settings(self, cfg: dict[str, Any]) -> None:
         """Apply changed global settings in place (no integration reload)."""
+        was, cal = self.settings.voice, self.settings.outage_calendar
         self.settings = build_settings(cfg)
+        if self.settings.outage_calendar != cal:
+            self._advice_weather_at = -1e18          # another calendar of power cuts: read at the next cycle, not in an hour
         self.manager.set_live(self.settings.ecoflow_live)
+        self._apply_bad_data()
+        if self.settings.voice != was:
+            self.hass.async_create_task(self._apply_voice(), "homepower voice")
+
+    async def _apply_voice(self) -> None:
+        """Voice commands (Settings > Voice, #292) set up or removed to match the setting."""
+        from .voice import async_apply
+        self.voice_note = await async_apply(self.hass, self, self.settings.voice)
+
+    def _usage_wh(self, start: datetime, hours: float) -> float | None:
+        """The usual use over the hours from `start` (what a goal following usual use charges for); with Settings > load
+        follows the temperature (#288), moved by how much colder or warmer tomorrow is forecast than the recent days."""
+        base = self.profile.expected_wh(start, hours)
+        if not self.settings.temp_load:
+            return base
+        from .core.weather import temp_adjusted
+        return temp_adjusted(base, (self.weather or {}).get("day_delta_wh"), hours)
+
+    def _apply_bad_data(self) -> None:
+        """The periods marked as bad data (Settings > Bad data, #285), matched to the batteries by name or id, for the figures
+        that leave them out: round-trip efficiency, measured capacity and the daily losses."""
+        from .core.baddata import BadData
+        self.bad_data = BadData(self.settings.bad_periods, {a.config.device_id: a.config.name for a in self.adapters})
+        self.health.bad = self.capacity.bad = self.losses.bad = self.power_eff.bad = self.bad_data
 
     def set_config(self, adapters: list[DeviceAdapter], schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         for gone in {a.config.device_id for a in self.adapters} - {a.config.device_id for a in adapters}:
@@ -249,10 +294,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self.grid_events.forget(gone, dt_util.now())
             self.trend.days.pop(gone, None)
             self.capacity.forget(gone)
+            self._forget_advice(gone)
         self.adapters, self.schedules, self.goals = adapters, schedules, goals
         old = self._snap.devices
         self._snap.devices = {a.config.device_id: old.get(a.config.device_id) or self._new_status(a.config.device_id) for a in adapters}
         self.overrides = {k: v for k, v in self.overrides.items() if k in self._snap.devices}
+        self._apply_bad_data()        # a battery added or renamed: its periods follow
 
     # ------------------------------------------------------------------ manual overrides
     def set_override(self, device_ids: list[str] | None, desired: Desired, minutes: int) -> None:
@@ -431,6 +478,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved totals."""
         bad: dict[str, Any] = {f: None for f in ("soc", "power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "temp_c", "pv_total_w", "ac_w")
                if isinstance(getattr(act, f), float) and (getattr(act, f) != getattr(act, f) or abs(getattr(act, f)) == float("inf"))}
+        if act.soc is not None and "soc" not in bad and not 0 <= act.soc <= 100:
+            bad["soc"] = None        # no charge level (a register's 65535, a wrong scale): read as full it would pass the floor
         return _replace(act, **bad) if bad else act
 
     async def _async_update_data(self) -> Snapshot:
@@ -457,7 +506,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._observe_temp(now)
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
-                          ("carbon", self._refresh_carbon)):
+                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
+                          ("updates", self._refresh_updates)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         self.solar_ext_w = self._ext_solar(actuals)
@@ -480,8 +530,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             # with a day plan the house's own use is in the plan, so only the level the user set is kept back from paid export
             export_keep_pct=(0 if not self.settings.engine.export_discharge else int(self.settings.export_keep_pct or 0) if self.day_plan
                              else self._export_keep_pct(rates, now)), grid_event=event,
-            overrides=self._active_overrides(now), grid_w=grid, condition_ok=self._condition_ok, usage_wh=self.profile.expected_wh,
-            backup_active=self.backup_active, away=self.away, load_blocks=self._load_blocks(), reserve_floor_pct=self._forecast_floor(now),
+            overrides=self._active_overrides(now), grid_w=grid, condition_ok=self._condition_ok, usage_wh=self._usage_wh,
+            backup_active=self.backup_active, away=self.away, load_blocks=self._load_blocks(), reserve_floor_pct=max(self._forecast_floor(now), self._frost_floor(now)),
             grid_fresh=self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S,
             rates=rates, forecast_kwh=self._goal_forecast(now), forecast_by_day=self._forecast_by_day(now), sunsets=self._sunsets(now), cheap_now=self._is_cheap(rates, now, self._price_now(rates, now)),
             devices=[DevIn(self._effective_config(a.config), actuals[a.config.device_id],
@@ -579,9 +629,13 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if not self.paused:
             await self._keepalive(mono, adapters)
         self.last_grid = grid
-        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
+        # a reading too old to steer by (a sensor stuck on its last value) is no reading for what follows it too (#308): added up
+        # it is energy that never flowed, the diverted load would run from the grid for as long as it stayed stuck on export, and
+        # a monitor-only battery's would-be cost would be priced at the export rate while it read as exporting
+        live = grid if self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S else None
+        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, live, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, live), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
-                     lambda: self._divert(mono, actuals, grid), lambda: self._sync_x1_limits(mono, adapters),
+                     lambda: self._divert(mono, actuals, live), lambda: self._sync_x1_limits(mono, adapters),
                      lambda: self._note_solar(now))
         for i, step in enumerate(steps):
             try:   # accounting / alerts are secondary: a bug there must not stop control
@@ -634,7 +688,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 continue                               # nothing of HomePower's in the inverter
             if st is None or not (st.actual and st.actual.online) or (st.actual and st.actual.off_grid):
                 continue
-            await self._x1_limits(a, s.engine.import_limit_w if mirror else None, s.engine.export_limit_w if mirror else None)
+            try:          # each X1 on its own: one not answering must not stop the others' limits being kept in line (#317)
+                await self._x1_limits(a, s.engine.import_limit_w if mirror else None, s.engine.export_limit_w if mirror else None)
+            except Exception:  # noqa: BLE001 - tried again at the next sync
+                self._log_failure(f"x1lim:{did}", "could not keep %s's own grid limits in line", did)
 
     async def _x1_limits(self, a: DeviceAdapter, import_w: int | None, export_w: int | None) -> None:
         did = a.config.device_id

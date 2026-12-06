@@ -91,6 +91,15 @@ el._flowPatch();
 must("passing through to backup sockets is not called charging", !/charging batteries/.test(txt("fsum")) && /backup sockets 75 W/.test(txt("fsum")), txt("fsum"));
 el.live = { ...el.live, devices: { ...el.live.devices, a: { online: true, soc: 60, power_w: 500, pv_w: 0 } } }; el._flowPatch();
 must("charging and feeding its backup sockets: each named", /charging batteries 500 W/.test(txt("fsum")) && /backup sockets 260 W/.test(txt("fsum")), txt("fsum"));
+// #318: a STREAM 5000 or a Solarbank reports its grid side only (its port not in it): 0 W on that side, discharging 157 W into
+// the 142 W of sockets on its port. Its line to the house is 0, never the house feeding it the sockets' 142 W.
+el.live = { ...el.live, socket_flow: { branches: [{ key: "s:freezer", parent: "a", w: 142 }], other_w: 0, measured_w: 142 },
+  devices: { ...el.live.devices, a: { online: true, soc: 60, power_w: -157, pv_w: 0, ac_w: 0, ac_port_apart: true } } };
+el._flowPatch();
+must("grid side only: its port's sockets are not taken off it again", !(el._flowSpeed["bat:a"] < 0) && !/backup sockets/.test(txt("fsum")), JSON.stringify(el._flowSpeed) + " " + txt("fsum"));
+el.live = { ...el.live, devices: { ...el.live.devices, a: { online: true, soc: 60, power_w: -157, pv_w: 0, ac_w: 0, ac_port_apart: false } } };
+el._flowPatch();
+must("(an AC figure that includes the port: they are)", el._flowSpeed["bat:a"] < 0, JSON.stringify(el._flowSpeed));
 el.live = live0; el._flowPatch();
 
 globalThis.matchMedia = (q) => ({ matches: /reduce/.test(q) });

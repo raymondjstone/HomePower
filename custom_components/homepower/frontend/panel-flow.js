@@ -146,12 +146,14 @@ export default (U) => {
     this._flowLayoutNow = L;                       // which circles the sockets have (the figures are put in by _flowPatch)
     const pos = (x, y) => `left:${(x / W) * 100}%;top:${(y / H) * 100}%`;
     const size = (r) => "width:" + ((2 * r) / W) * 100 + "%";        // CSS, never text
-    const node = (id, x, y, r, icon, label, extra = "", attrs = "", css = "") => `<div class="fnode" id="fn-${id}" style="${pos(x, y)};${size(r)}${css}"${attrs}>
-      <div class="fcirc"><ha-icon icon="${icon}"></ha-icon><b class="fv">–</b><span class="fs">${label}</span>${extra}</div></div>`;
+    // (beside: drawn next to the circle's icon, on its row: a battery's socket icon)
+    const node = (id, x, y, r, icon, label, extra = "", attrs = "", css = "", beside = "") => `<div class="fnode" id="fn-${id}" style="${pos(x, y)};${size(r)}${css}"${attrs}>
+      <div class="fcirc"><span class="ficons"><ha-icon icon="${icon}"></ha-icon>${beside}</span><b class="fv">–</b><span class="fs">${label}</span>${extra}</div></div>`;
     const paths = L.lines.map((l) => `<path class="ftrack" d="${l.d}"/><path class="fglow" data-k="${esc(l.key)}" d="${l.d}"/><path class="fdots" data-k="${esc(l.key)}" d="${l.d}" stroke-dasharray="0 ${DASH}"/>`).join("");
     const labels = L.lines.filter((l) => !l.nolabel).map((l) => `<div class="flbl" data-k="${esc(l.key)}" style="${pos(l.mid[0], l.mid[1])}"></div>`).join("");
     const bats = L.bats.map((b) => node(`bat-${slugId(b.d.device_id)}`, b.x, b.y, b.r, "mdi:home-battery", esc(b.d.name),
-      `<span class="fp">–</span><div class="fsoc"><i style="background:${this._color(b.i)}"></i></div>`, this._histAttr("flow"), `;--bc:${this._color(b.i)}`)).join("");
+      `<span class="fp">–</span><div class="fsoc"><i style="background:${this._color(b.i)}"></i></div>`, this._histAttr("flow"), `;--bc:${this._color(b.i)}`,
+      `<span class="fsock" hidden><ha-icon icon="mdi:power-socket-uk"></ha-icon></span>`)).join("");      // its own socket on (#312): set by _flowPatch
     return `<div class="card flowcard"><h2><ha-icon icon="mdi:home-lightning-bolt-outline"></ha-icon>${_t("flow.power_flow")} <span class="sub" id="fage" style="font-weight:400;font-size:13px">${_t("flow.live")}</span></h2>
       <div class="flow" style="aspect-ratio:${W}/${H};max-width:max(min(100%, 600px), min(1400px, calc((100vh - 240px) * ${(W / H).toFixed(3)})))" role="img" aria-label="${_t("flow.live_power_flow_between_the_grid", { p0: L.solar ? _t("flow.solar_comma") : "", p1: L.sock.length ? _t("flow.and_out_to_the_sockets") : "" })}">
         <svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="xMidYMid meet" aria-hidden="true">${paths}</svg>
@@ -175,12 +177,14 @@ export default (U) => {
     for (const b of (sf && sf.branches) || []) if (b.parent && b.w != null) port[b.parent] = (port[b.parent] || 0) + b.w;
     // each battery's line into the house: what it puts out on its AC side (its own solar and its battery together: what it
     // says, else its solar less its charging; weak solar its inverter cannot start on is then not counted), less what its
-    // backup port gives the sockets on it. + towards the house.
+    // backup port gives the sockets on it, where that is in it (a STREAM 5000's own AC figure, onGridPwr, is its grid side only,
+    // #318; a Solarbank's 10006 includes its port, #320). + towards the house.
     for (const b of bats) {
       const lv = b.r.lv || {};
       b.pv = lv.online && lv.pv_w != null ? lv.pv_w : null;
       const ac = lv.ac_w != null ? lv.ac_w : b.w == null ? null : (b.pv || 0) - b.w;
-      b.toHouse = ac == null ? null : ac - (port[b.d.device_id] || 0);
+      const portIn = !(lv.ac_w != null && lv.ac_port_apart);
+      b.toHouse = ac == null ? null : ac - (portIn ? port[b.d.device_id] || 0 : 0);
     }
     let house = this.live.house_w;
     // (other inverters' solar never below 0 here, as in the backend's figure: a standby draw is not the house's use)
@@ -225,7 +229,9 @@ export default (U) => {
           + (b.pv != null && b.pv >= IDLE && lv.pv_used_w != null && b.pv - lv.pv_used_w >= IDLE ? ` ${_t("flow.used", { p0: fmtW(lv.pv_used_w) })}` : "");
         n.classList.toggle("off", !b.r.online);
         const bar = n.querySelector(".fsoc i"); if (bar) bar.style.width = `${Math.max(0, Math.min(100, soc || 0))}%`;
-        n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? _t("flow.no_power_reading") : _t("flow.offline_2")) : Math.abs(b.w) < IDLE ? _t("flow.idle") : (b.w > 0 ? _t("flow.charging_w", { w: fmtW(Math.abs(b.w)) }) : _t("flow.discharging_w", { w: fmtW(Math.abs(b.w)) }))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}`;
+        const sockTip = b.r.online ? this._socketTip(lv) : "", sock = n.querySelector(".fsock");    // its own socket on (#312, #316)
+        if (sock) { sock.hidden = !sockTip; sock.title = sockTip; sock.setAttribute("aria-label", sockTip); }
+        n.title = `${b.d.name}: ${soc != null ? Math.round(soc) + "% · " : ""}${b.w == null ? (b.r.online ? _t("flow.no_power_reading") : _t("flow.offline_2")) : Math.abs(b.w) < IDLE ? _t("flow.idle") : (b.w > 0 ? _t("flow.charging_w", { w: fmtW(Math.abs(b.w)) }) : _t("flow.discharging_w", { w: fmtW(Math.abs(b.w)) }))}${lv.temp_c != null ? ` · ${lv.temp_c.toFixed(0)}°C` : ""}${sockTip ? " · " + sockTip : ""}`;
       }
       // a battery discharging (-) sends power towards the house
       // (less what its backup port gives the sockets on it: that is drawn on their own lines, not counted into the house too)

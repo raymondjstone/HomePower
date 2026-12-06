@@ -242,6 +242,8 @@ class AnkerModbusDriver:
             grid_w=float(self._i32(inp, 10012)), pv_w=self._solar_w(inp), load_w=float(self._i32(inp, 10010)),
             # (an X1's 10006 does not add up with its battery and solar, so its AC side is its inverter's PV less its charging)
             ac_w=(float(self._i32(inp, 10002)) + self._i32(inp, 10008)) if x1 else float(self._i32(inp, 10006)),
+            # (its 10006 is the inverter's whole AC output, its backup port (10233) included: seen live, an E5000 Pro discharging
+            # 280 W with 280 W on 10006 and 280 W on its port. So ac_port_apart stays False: the port is taken off, #320)
             pv_ext_w=self._ext_solar_w(inp),
         )
 
@@ -342,14 +344,15 @@ class AnkerModbusDriver:
 
     async def _refresh_eps(self) -> None:
         """A Solarbank's off-grid (backup) port: its power now (10233-10234, signed 32-bit W; the E5000 Pro has it). A model
-        that refuses the register is not asked again; no answer leaves it unknown this cycle."""
+        that refuses the register as one it does not have (illegal function / address) is not asked again; any other refusal
+        (busy, a gateway error while its Modbus server restarts) or no answer leaves it unknown this cycle (#315)."""
         if self.config.kind not in EPS_MODELS or not self._eps_ok:
             return
         try:
             r = await self.client.read_input(10233, 2)
         except ModbusError as err:
             self._eps = None
-            if err.code is not None:
+            if err.code in (1, 2):
                 self._eps_ok = False
             return
         w = to_i32(r[0], r[1], self._order or "big")
@@ -551,6 +554,12 @@ class AnkerModbusDriver:
                     mine.pop(label, None)
                     orig.pop(label, None)
                 continue
+            was = orig.get(label)
+            if (ours and isinstance(was, list) and len(was) == 2 and was[0] != 0 and (was[1] or was[0] == 2)
+                    and int(was[1]) < want):
+                # taken over from someone else's limit (an installer's, often a grid-code one): HomePower's follows its own
+                # setting up again, but never above the limit that was there before (#323)
+                want = int(was[1])
             if mode == 2 and cur == want:
                 continue
             if mode != 0 and (cur or mode == 2) and cur < want and not ours:

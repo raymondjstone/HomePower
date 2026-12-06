@@ -37,6 +37,9 @@ def test_schedule_validation():
         schedule_from_dict({**SCH, "start": "07:00", "end": "07:00"})
     with pytest.raises(ValidationError):
         schedule_from_dict({**SCH, "days": []})
+    for days in ([float("inf")], [float("nan")], ["x"], 5):          # Infinity: a restored backup file can hold it (json.loads)
+        with pytest.raises(ValidationError):
+            schedule_from_dict({**SCH, "days": days})
     with pytest.raises(ValidationError):
         schedule_from_dict({**SCH, "season_end": None})
     for bad in ("13-01", "02-30", "00-10", "06-31"):                # not a day of the year: refused, not a season that never matches

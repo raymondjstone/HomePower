@@ -38,6 +38,16 @@ class LoadProfile:
                 self.avg[k] = [max(0.0, finite(x)) for x in a_k]
                 self.n[k] = [max(0, int(finite(x))) for x in n_k]
         self._cur: list[Any] | None = None    # [(kind, slot, date), sum, count]
+        # the half-hour under way when it was saved: picked up again, so a restart inside it adds to the same visit rather
+        # than blending a second one for the same half-hour (#334)
+        cur = d.get("cur")
+        try:
+            if isinstance(cur, list) and len(cur) == 5 and cur[0] in ("wd", "we") and 0 <= int(cur[1]) < 48:
+                total, count = finite(cur[3]), int(finite(cur[4]))
+                if total >= 0 and count > 0:
+                    self._cur = [(cur[0], int(cur[1]), date.fromisoformat(str(cur[2]))), total, count]
+        except (TypeError, ValueError):
+            self._cur = None
 
     @staticmethod
     def _slot(t: datetime) -> tuple[str, int]:
@@ -89,11 +99,13 @@ class LoadProfile:
         return total
 
     def dump(self) -> dict[str, Any]:
-        # A visit in progress counts too once it has enough samples, but only in the copy that is saved: folding it for real on
-        # every save (every few minutes) would turn one half-hour into many "visits" and make a new day look like days of history.
-        avg, n = {k: list(v) for k, v in self.avg.items()}, {k: list(v) for k, v in self.n.items()}
-        self._blend(avg, n, self._cur)
-        return {"avg": {k: [round(x, 1) for x in v] for k, v in avg.items()}, "n": n}
+        # The visit in progress is saved as it is (not folded: folding it on every save, every few minutes, would turn one
+        # half-hour into many "visits"); loaded again, it carries on, or is folded once the next half-hour begins (#334)
+        out: dict[str, Any] = {"avg": {k: [round(x, 1) for x in v] for k, v in self.avg.items()}, "n": {k: list(v) for k, v in self.n.items()}}
+        if self._cur is not None:
+            (kind, i, day), total, count = self._cur
+            out["cur"] = [kind, i, day.isoformat(), round(total, 1), count]
+        return out
 
 
 def auto_target_soc(usage_wh: float | None, capacity_wh: float, floor_pct: float, margin: float = 1.15,
@@ -263,6 +275,8 @@ class Health:
         self.base: dict[str, dict[str, float]] = {k: p for k, v in base.items() if (p := pair(v))}
         week: Any = d.get("base_week")
         self.base_week: str = week if isinstance(week, str) else ""
+        from .baddata import NONE
+        self.bad = NONE           # periods marked as bad data (#285): a week touching one is not judged (set by the coordinator)
 
     def update(self, week: str, lifetime: dict[str, tuple[Any, ...]]) -> None:
         """`lifetime` = {device_id: (charged_kwh_total, discharged_kwh_total[, stored_kwh_now or None[, own]])} as of now;
@@ -311,6 +325,8 @@ class Health:
         out = []
         for w in sorted(self.weeks):
             r = self.weeks[w].get(did)
+            if r and self.bad.week(did, w):
+                continue                     # marked as bad data (#285): left out, not deleted
             if r and r["in"] >= self.MIN_KWH and r["out"] >= self.MIN_KWH:      # it really cycled that week
                 kept = r.get("stored", 0.0)                                       # (older weeks did not record it)
                 eff = max(0.0, (r["out"] + kept) / r["in"])
@@ -321,6 +337,10 @@ class Health:
                     continue
                 out.append((w, round(100 * min(1.0, eff), 1), r.get("own", 0.0)))
         return out
+
+    def left_out(self, did: str) -> int:
+        """How many of the battery's recorded weeks are left out as bad data (#285)."""
+        return sum(1 for w, x in self.weeks.items() if did in x and self.bad.week(did, w))
 
     def efficiency(self, did: str) -> list[tuple[str, float]]:
         return [(w, v) for w, v, _own in self._weeks(did)]

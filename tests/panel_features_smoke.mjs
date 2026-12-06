@@ -319,3 +319,54 @@ p.live.alerts = [];
   must("power chart: the grid line can be hidden from the legend", h3.includes('data-key="__grid"') && h3.includes('aria-pressed="false"') && !h3.includes('stroke="var(--primary-text-color, #3c4043)" stroke-width="1.8"'));
   p._toggleSeries("flow", "__grid");
 }
+
+// ---- optional advice and extras (#256-#263): off shows nothing; each card on its own
+{
+  const keepLive = p.live, keepSet = p.data.settings;
+  p.live = { ...keepLive, advice: {}, currency: "£", setup: [] };
+  must("advice: nothing shown when off", p._adviceCards() === "");
+  p.live.advice = {
+    losses: { a: { days: [{ day: "2026-12-01", in_kwh: 5, out_kwh: 4, loss_kwh: 0.8, cost: 0.11, idle_kwh: 0.1 }, { day: "2026-12-02", in_kwh: 1, out_kwh: 1, loss_kwh: null, cost: null, idle_kwh: 0 }], loss_kwh_day: 0.8, cost_day: 0.11, idle_kwh_day: 0.05, share: 16 } },
+    efficient_first: true,
+    peak_import: [{ day: "2026-12-01", kwh: 0.8, cost: 0.23, stored_kwh: 25, price: 0.289, from: "22:00", causes: { a: "not_discharging", b: null } }],
+    sized: { from: "2026-12-02T07:30:00+00:00", hours: 16, use_kwh: 9.2, solar_kwh: 3, share: 0.5, margin_pct: 15, floor_pct: 10, target_pct: 62, levels: { days: 7, top_pct: 96, low_pct: 57 }, held_kwh: 6.8, goal_follows: false, controlled: false },
+    base_load: { nights: 7, house_w: 580, sockets: [{ name: "Server <b>", w: 120, year: 300.5 }], unmetered_w: 460, unmetered_year: 1150, house_year: 1450, price: 0.285, risen: { now_w: 650, before_w: 400 } },
+    runs: { "sensor.wash": { name: "Washer", runs: [{ start: "2026-12-01T10:00:00+00:00", end: "2026-12-01T12:00:00+00:00", kwh: 0.9, cost: 0.12 }], now: { kwh: 0.2, cost: 0.03 } }, "sensor.p": { name: "Printer", runs: [], now: null } },
+    frost: { night: "2026-12-01", low_c: -3, below_c: 0, reserve_kwh: 3, nights: 2, guess: false, active: true, pct: 35 },
+    storm: { entity: "sensor.lightning", value: 12, on: true, below: 20, above: null } };
+  const ad = p._adviceCards();
+  must("advice: losses card", ad.includes("Battery losses") && ad.includes("0.8 kWh") && ad.includes("£0.11") && ad.includes("16% of what went in") && ad.includes("The most efficient battery is used first"));
+  must("advice: standard-rate import card", ad.includes("Standard-rate import with charge stored") && ad.includes("22:00") && ad.includes("A: not discharging (its own schedule or mode)"));
+  must("advice: sized charge card", ad.includes("about <b>62%</b>") && ad.includes("reached about 96%") && ad.includes("6.8 kWh less") && ad.includes("monitor-only"));
+  must("advice: always-on load card", ad.includes("580 W") && ad.includes("Server &lt;b&gt;") && ad.includes("460 W") && ad.includes("£1150.00 a year") && ad.includes("Risen to about 650 W"));
+  must("advice: appliance runs card", ad.includes("Washer") && ad.includes("Running: 0.2 kWh so far") && ad.includes("No run recorded yet."));
+  must("insights view carries the advice", p._insightsView().includes("Battery losses"));
+  p.live.advice.sized = { ...p.live.advice.sized, controlled: true, goal_follows: true, held_kwh: null };
+  must("advice: sized, a goal follows usual use", p._adviceCards().includes("A goal follows your usual use"));
+  p.live.advice.sized = { ...p.live.advice.sized, goal_follows: false, solar_kwh: null };
+  must("advice: sized, tick the goal's option", p._adviceCards().includes("tick Follow usual use"));
+  p.live.advice.sized = { needs: "cheap_hours", levels: null };
+  must("advice: sized needs the cheap hours", p._adviceCards().includes("Needs the cheap-rate hours") && p._adviceCards().includes("still being recorded"));
+  p.live.advice.sized = { target_pct: null, levels: null };
+  must("advice: sized still learning", p._adviceCards().includes("Still learning your usual use"));
+  p.live.advice = { losses: {}, peak_import: [], base_load: { nights: 1, house_w: 400, sockets: [], unmetered_w: 400, unmetered_year: null, house_year: null, price: null, risen: null } };
+  const empty = p._adviceCards();
+  must("advice: empty losses and imports say so", empty.includes("No whole day recorded yet.") && empty.includes("None in the last week.") && !empty.includes("a year"));
+  p.live.advice = { frost: { low_c: null, reserve_kwh: null, active: false }, storm: { value: null } };
+  must("settings: frost and storm notes", p._frostText().includes("No forecast low") && p._frostText().includes("Still learning") && p._stormText() === "");
+  p.live.advice = { frost: { low_c: -2, reserve_kwh: 12, guess: true, active: true, pct: 60 }, storm: { value: 30, on: false } };
+  must("settings: frost guessed, storm reading", p._frostText().includes("for 6 hours") && p._frostText().includes("Keeping 60% now") && p._stormText().includes("Now 30."));
+  p.live.advice = {};
+  must("settings: frost off", p._frostText() === "Off.");
+  p.data.settings = { ...keepSet, appliance_extras: true };
+  const sv = p._settingsView();
+  must("settings: the advice section and the new fields", sv.includes("st-losses_report") && sv.includes("st-frost_below_c") && sv.includes("st-storm_number_entity") && sv.includes("st-appliance_energy_entities"));
+  p._hass = { states: { "number.wash_delay": {}, "switch.dish": {}, "sensor.x": {} } };
+  const apc = p._applianceCard();
+  must("appliances: a delay-start number may be picked with the extras on", apc.includes('value="number.wash_delay"') && apc.includes("its own delay start"));
+  p.data.settings = keepSet;
+  must("appliances: switches only with the extras off", !p._applianceCard().includes('value="number.wash_delay"'));
+  p.live.setup = [{ key: "hint:notify", ok: false, title: "Alerts are not sent to a phone", detail: "", action: "set", target: "settings", setting: "notify_service", value: "notify.mobile_app_x" }];
+  must("setup hint: Use this sets the one setting", p._setupCard(false).includes('data-act="setup-set" data-k="notify_service" data-v="notify.mobile_app_x"'));
+  p.live = keepLive;
+}

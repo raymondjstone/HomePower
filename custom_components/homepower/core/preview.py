@@ -49,7 +49,8 @@ def preview(
                 shared = e.total_power_w if e.desired.mode in (Mode.CHARGE, Mode.DISCHARGE) else None
                 key = (e.desired.mode.value, None if shared else e.desired.power_w, f"schedule {e.id}", shared or None)
             else:
-                p = sum(a.power_w for a in (allocs or []) if a.device_id == did and a.start <= t < a.end)
+                # two goals on one battery may plan the same half-hour: it is sent the larger, not both added up (#313)
+                p = max((a.power_w for a in (allocs or []) if a.device_id == did and a.start <= t < a.end), default=0)
                 key = (Mode.CHARGE.value, p, "goal plan", None) if p else None
             segs = out[did]
             if key is None:

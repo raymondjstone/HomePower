@@ -32,6 +32,8 @@ class CapacityLog:
             if good:
                 self.est[str(did)] = good[-KEEP:]
         self._run: dict[str, dict[str, Any]] = {}
+        from .baddata import NONE
+        self.bad = NONE           # periods marked as bad data (#285): estimates from those days are left out (set by the coordinator)
 
     def observe(self, did: str, day: str, now_s: float, soc: float | None, power_w: float | None, capacity_wh: float) -> float | None:
         """One reading (power + charging, - discharging). Returns the new estimate in Wh when this reading ended a run that gave one."""
@@ -89,7 +91,7 @@ class CapacityLog:
 
     def measured(self, did: str) -> float | None:
         """The usable capacity (Wh): the median of the latest estimates, once there are enough of them."""
-        rows = self.est.get(did, [])
+        rows = [r for r in self.est.get(did, []) if not self.bad.day(did, r[0])]
         return float(median(v for _d, v in rows[-6:])) if len(rows) >= NEED else None
 
     def warning(self, did: str, capacity_wh: float, soh: float | None = None) -> str | None:

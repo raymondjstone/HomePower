@@ -73,6 +73,8 @@ def test_zero_import_deadband_same_direction_only():
 def test_desired_for_failsafe_and_soc_floor():
     assert desired_for(None, X1, 80).mode is Mode.HOLD       # no grid reading
     assert desired_for(500, X1, 10).mode is Mode.HOLD        # at min_soc
+    assert desired_for(500, X1, None).mode is Mode.HOLD      # charge level unknown: its floor cannot be kept (#300)
+    assert desired_for(-500, X1, None).mode is Mode.CHARGE   # (charging needs no floor: the battery stops itself when full)
     d = desired_for(500, X1, 50)
     assert d.mode is Mode.DISCHARGE and d.power_w == 500
 

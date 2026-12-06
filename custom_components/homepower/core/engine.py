@@ -63,6 +63,9 @@ class Settings:
     paid_import: bool = False        # below-zero prices: charge while paid to import, soak up solar while exporting costs money
     carbon_weight: float = 0.0       # goals: 0 = cheapest half-hours, 1 = lowest-carbon ones, a blend between
     away_rest_pct: int = 0           # while away: goals charge no higher than this (0 = off)
+    auto_margin: float = 1.15        # a goal following usual use charges for this much more than that use (Settings, #258)
+    temp_load: bool = False          # a goal's usual use follows tomorrow's forecast temperature (#288)
+    spread_charge: bool = False      # goals spread grid charging evenly over half-hours of one price, at the lowest power (#286)
 
 
 @dataclass
@@ -153,8 +156,10 @@ def _floor(caps: Capabilities, w: World) -> int:
 
 def _zero_import(w: World, dev: DevIn) -> Desired:
     act, caps = dev.actual, dev.config.caps
-    if w.grid_w is None or not act.online:
-        return desired_for(None, caps, act.soc)  # fail safe: HOLD
+    if w.grid_w is None or not w.grid_fresh or not act.online:
+        # fail safe: HOLD. A reading too old to steer by (a sensor stuck on its last value) would be chased for good: stuck on
+        # exporting, the battery would charge from the grid; on importing, run itself down to its floor
+        return desired_for(None, caps, act.soc)
     # another battery charging from its own panels never passes the house meter, so only the rest of its charging is "other charge"
     other_charge = sum(max(0.0, (o.actual.power_w or 0.0) - max(0.0, o.actual.pv_w or 0.0)) for o in w.devices if o is not dev and o.actual.online)
     cur = act.set_power_w or 0
@@ -182,7 +187,7 @@ def _auto_target(w: World, g: Goal, devs: list[DevIn], deadline: datetime, res: 
     use = w.usage_wh(deadline, hours) if w.usage_wh else None
     cap = sum(d.config.caps.capacity_wh for d in devs)
     floor = max((_floor(d.config.caps, w) for d in devs), default=0)
-    auto = auto_target_soc(use, cap, floor)
+    auto = auto_target_soc(use, cap, floor, w.settings.auto_margin)
     if auto is None:
         res.notes.append(f"goal '{g.id}': still learning your usual use, so it aims for {g.target_soc}% for now")
         return g.target_soc
@@ -230,7 +235,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
         if g.use_forecast:
             target = adjust_target_for_forecast(
                 target, _goal_solar_kwh(w, deadline), sum(d.config.caps.capacity_wh for d in devs) / 1000, w.settings.forecast_share)
-        if w.cold_extra_wh > 0:
+        if w.cold_extra_wh > 0 and not (g.auto_target and w.settings.temp_load):     # (its usual use already follows the temperature, #288)
             pts = boost_points(w.cold_extra_wh, sum(d.config.caps.capacity_wh for d in devs))
             top = g.target_soc if g.auto_target else 100          # an auto target stays within the target the user set
             if pts and min(top, target + pts) > target:
@@ -271,7 +276,9 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
                     continue
             else:
                 weight = w.settings.carbon_weight if w.carbon_at is not None else 0.0
-                allocs, unmet = plan_charge(w.now, deadline, needs, slots, g.max_power_w, key=rank(slots, w.carbon_at, weight))
+                allocs, unmet = plan_charge(w.now, deadline, needs, slots, g.max_power_w, key=rank(slots, w.carbon_at, weight),
+                                            spread=w.settings.spread_charge)
+                allocs = [replace(a, goal=g.id) for a in allocs]
                 if weight > 0:
                     res.notes.append(f"goal '{g.id}': half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)")
                 res.allocs += allocs
@@ -426,6 +433,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         items = []
         for did in dids:
             c, soc = by_id[did].config.caps, by_id[did].actual.soc
+            if not by_id[did].actual.online or (mode is Mode.DISCHARGE and soc is None):
+                continue      # sent nothing, or held below (#300): its share would be lost, not given by the others
+            stop = soc_guard(clamp(res.wants[did], max_charge_w=c.max_charge_w, max_discharge_w=c.max_discharge_w, min_soc=c.min_soc),
+                             soc, replace(c, min_soc=_floor(c, w)), held=by_id[did].guard_held)
+            if stop.mode is not mode:
+                continue      # at its floor, or at its target: held below (step 3), so the others give the whole total
             soc = 50.0 if soc is None else soc
             weight = c.capacity_wh * ((100 - soc) if mode is Mode.CHARGE else soc) / 100
             items.append((did, max(weight, 1.0), c.max_charge_w if mode is Mode.CHARGE else c.max_discharge_w))
@@ -494,13 +507,20 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         want = clamp(res.wants[did], max_charge_w=caps.max_charge_w, max_discharge_w=caps.max_discharge_w, min_soc=caps.min_soc)
         floor = max(_floor(caps, w), w.export_keep_pct) if res.reasons[did].startswith(EXPORT_REASON) else _floor(caps, w)
         guarded = soc_guard(want, d.actual.soc if d.actual.online else None, replace(caps, min_soc=floor), held=d.guard_held)
+        if (guarded.mode is Mode.DISCHARGE and d.actual.online and d.actual.soc is None
+                and res.reasons[did] != "manual override"):
+            # read, but its charge level not (its charge sensor unavailable): the floor (its minimum, a backup reserve) cannot
+            # be kept, so a schedule's discharge waits until it can be read (#300; every other discharge already needs it)
+            guarded = Desired(Mode.HOLD, reserve_soc=want.reserve_soc)
+            res.reasons[did] += " (held: its charge level cannot be read)"
         res.guard_held[did] = guarded.mode is not want.mode
         if res.reasons[did] not in ("manual override", "backup reserve"):
             guarded = apply_load_rules(guarded, w.load_blocks)
         res.wants[did] = guarded
 
-    # ---- 4. grid guards for batteries nobody has instructed
-    if w.grid_w is not None:
+    # ---- 4. grid guards for batteries nobody has instructed (not on a reading too old to steer by: stuck on export, the
+    # export guard would charge from the grid for good; on import, peak shaving would discharge to the floor)
+    if w.grid_w is not None and w.grid_fresh:
         free = [d for d in w.devices if d.config.device_id not in res.wants and d.actual.online
                 and d.controllable and d.actual.soc is not None]
         if S.peak_shaving and S.import_limit_w and "discharge" not in w.load_blocks:
@@ -550,7 +570,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # battery is soaking up never shows at the meter, and a battery's discharge going out is not solar: so the batteries are taken out of
     # the reading (else: hold, release, hold...).
     solar_about = (any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
-                   or (w.grid_w is not None and w.grid_w <= 100 and w.grid_w - online_net < -50))   # clearly importing: not surplus
+                   or (w.grid_w is not None and w.grid_fresh and w.grid_w <= 100 and w.grid_w - online_net < -50))   # clearly importing: not surplus
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         if (did in res.wants or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes or solar_about
@@ -588,7 +608,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # ---- 6. overall caps across everything combined
     res.wants.update(apply_totals(
         {k: (v, by_id[k].config.caps, by_id[k].config.priority) for k, v in res.wants.items()},
-        charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w, online_net),
+        charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net),   # (old: the limit itself)
         S.discharge_cap_w,
     ))
 

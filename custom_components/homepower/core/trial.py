@@ -41,6 +41,7 @@ class Trial:
     offline: int = 0
     reason: str = ""                    # why it ended (failed / stopped), or a note on a passed trial
     steps: list[dict[str, Any]] = field(default_factory=list)    # each finished step: name, ok, detail
+    hand_back: bool = False             # its control is still to be switched off (a save that failed is tried again each cycle)
 
     @property
     def active(self) -> bool:
@@ -143,10 +144,21 @@ def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, pla
                 t.ok += _follows(t, act, caps, sent_w)
         if since < timedelta(minutes=STEP_MIN):
             return None
-        if t.n + t.offline < MIN_READINGS:      # HomePower was not running for most of the step (a restart): it starts again
-            hold_step(t, now)
-            return None
         name = "Hold for an hour" if t.stage == "hold" else f"{t.mode.capitalize()} at {t.power_w} W for an hour"
+        if t.n + t.offline < MIN_READINGS:
+            if (t.stage == "charge" and act is not None and act.online and act.soc is not None and sent_w != 0
+                    and _cannot(t, act, caps, sent_w)):
+                # full (or at its lowest) now: the same step would only be left unjudged again, for ever (#326). It turns
+                # round, as the trial's start would choose now; with no other way to go it is skipped
+                again = start(t.device_id, t.days, now, caps, act.soc)
+                if again.mode:
+                    t.mode, t.power_w = again.mode, again.power_w
+                    hold_step(t, now)
+                    return None
+                _next(t, now, name, True, "not judged: it was full or at its lowest charge, with no other way to test it")
+                return "next"
+            hold_step(t, now)                    # HomePower was not running for most of the step (a restart): it starts again
+            return None
         if t.n == 0 or t.offline > t.n:
             _next(t, now, name, False, "it could not be read for most of the step")
         else:

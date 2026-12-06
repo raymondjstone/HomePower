@@ -21,9 +21,53 @@ export default (U) => {
     return `<p class="hint" style="margin:0 0 6px">${msg} <button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${_t("settings.use_these_hours")}</button></p>`;
   },
 
+  // The usual use following the temperature (#288): what it does to tomorrow.
+  _tempLoadText() {
+    const w = this.live.weather || {}, d = w.day_delta_wh;
+    if (!(this.data.settings || {}).temp_load) return _t("settings.off_2");
+    if (d == null) return w.k_wh_per_degree == null ? _t("settings.still_learning_how_the_temperature_changes") : _t("settings.no_forecast_temperature_for_tomorrow_yet");
+    const kwh = Math.abs(d / 1000).toFixed(1);
+    return d >= 0 ? _t("settings.tomorrow_about_kwh_more_than_lately", { kwh }) : _t("settings.tomorrow_about_kwh_less_than_lately", { kwh });
+  },
+
+  // Planned power cuts (#293): the next one, and whether backup mode is on for it.
+  _outageText() {
+    const o = (this.live.advice || {}).outage;
+    if (!o) return "";
+    const when = new Date(o.start).toLocaleString([], this._tzOpt({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));     // (the hint is escaped where it is shown)
+    return o.active ? ` ${_t("settings.now_backup_mode_is_on_for", { when })}` : ` ${_t("settings.next", { when })}`;
+  },
+
+  // Backup mode from a number (#261): what it reads now.
+  _stormText() {
+    const st = (this.live.advice || {}).storm;
+    if (!st || st.value == null) return "";
+    return ` ${st.on ? _t("settings.now_backup_mode_is_on", { value: st.value }) : _t("settings.now", { value: st.value })}`;
+  },
+
+  // HomePower's updates (#281): what is installed, and what was found when it last looked.
+  _updateText() {
+    const u = this.live.update;
+    if (!u) return _t("settings.off_2");
+    if (u.error) return _t("settings.you_have_the_last_look_at", { installed: u.installed, error: u.error });
+    if (!u.checked) return _t("settings.you_have_looking_at_the_releases", { installed: u.installed });
+    return _t("settings.you_have", { installed: u.installed, p0: u.latest ? _t("settings.is_available", { version: u.latest.version }) : _t("settings.that_is_the_newest", { p0: u.betas ? _t("settings.betas_included") : _t("settings.release") }), p1: u.hacs ? "" : _t("settings.hacs_was_not_found_so_it") });
+  },
+
+  // The frost reserve (#263): tonight's forecast low and what is kept.
+  _frostText() {
+    const f = (this.live.advice || {}).frost;
+    if (!f) return _t("settings.off_2");
+    const low = f.low_c == null ? _t("settings.no_forecast_low_for_tonight_yet") : _t("settings.tonight_s_forecast_low_c", { low_c: f.low_c });
+    const res = f.reserve_kwh == null ? _t("settings.still_learning_what_the_heater_uses") : f.guess ? _t("settings.reserve_kwh_its_power_for_6", { reserve_kwh: f.reserve_kwh }) : _t("settings.reserve_kwh_what_it_used_on", { reserve_kwh: f.reserve_kwh, nights: f.nights });
+    return `${low} ${res}${f.active ? ` ${_t("settings.keeping_now", { pct: f.pct })}` : ""}`;
+  },
+
   _settingsView() {
     const s = this.data.settings || {};
     const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step });
+    // Pushover's sounds: as loaded from Pushover, else its built-in ones; a saved sound in neither is still offered, once
+    const sounds = this._poSounds || Object.fromEntries((this.live.pushover_sounds || []).map((x) => [x, x]));
     const SEC = [
       [_t("settings.grid_meter"), "mdi:transmission-tower", [
         { k: "grid_import_entity", t: "entity", dom: ["sensor"], label: _t("settings.smart_meter_import_sensor_optional"), hint: (this.live.meter_entity && !s.grid_import_entity ? `${_t("settings.using_automatically", { meter_entity: this.live.meter_entity })} ` : "") + _t("settings.power_w_kw_or_a_cumulative") },
@@ -77,6 +121,8 @@ export default (U) => {
         num("forecast_share", _t("settings.share_of_forecast_solar_that_reaches"), "", "0.05")]],
       [_t("settings.cold_weather"), "mdi:snowflake-thermometer", [
         { k: "weather_boost", t: "bool", label: _t("settings.charge_more_overnight_before_a_cold") },
+        { k: "temp_load", t: "bool", label: _t("settings.goals_following_usual_use_move_that") },
+        { k: "temp_load_note", t: "note", label: this._tempLoadText() },
         { k: "weather_entity", t: "entity", dom: ["weather"], label: _t("settings.weather_entity_tomorrow_s_forecast"), hint: _t("settings.any_weather_integration_met_no_openweathermap") },
         { k: "temp_sensor_entity", t: "entity", dom: ["sensor"], label: _t("settings.outdoor_temperature_sensor_optional"), hint: _t("settings.homepower_learns_from_your_own_recorded") },
         { k: "forecast_temp_entity", t: "entity", dom: ["sensor"], label: _t("settings.tomorrow_s_temperature_sensor_optional_fallback"), hint: _t("settings.used_only_if_the_weather_entity") },
@@ -88,11 +134,41 @@ export default (U) => {
         num("forecast_reserve_kwh", _t("settings.keep_a_reserve_when_the_day"), _t("settings.before_midday_it_uses_today_s")),
         num("forecast_reserve_pct", _t("settings.the_reserve_on_those_days")),
         { k: "storm_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "switch"], label: _t("settings.turn_backup_mode_on_automatically_while") },
-        { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker"], label: _t("settings.away_entity_on_away_not_home") },
+        { k: "outage_calendar", t: "entity", dom: ["calendar"], label: _t("settings.planned_power_cuts_a_calendar_whose"), hint: _t("settings.backup_mode_from_the_hours_below") + this._outageText() },
+        num("outage_lead_h", _t("settings.hours_before_a_planned_cut_to"), "0-48"),
+        { k: "storm_number_entity", t: "entity", dom: ["sensor", "weather"], label: _t("settings.or_from_a_number_optional_a"), hint: _t("settings.off_until_a_level_below_or") + this._stormText() },
+        num("storm_below", _t("settings.backup_mode_while_it_is_below"), "", "any"),
+        num("storm_above", _t("settings.backup_mode_while_it_is_above"), "", "any"),
+        { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker", "zone"], label: _t("settings.away_entity_on_away_not_home") },
         num("away_rest_pct", _t("settings.rest_level_while_away"), _t("settings.rest_level_hint"))]],
+      [_t("settings.frost_protection"), "mdi:snowflake-alert", [
+        num("frost_below_c", _t("settings.keep_a_reserve_on_nights_forecast"), _t("settings.from_midday_until_09_00_on"), "any"),
+        { k: "frost_entity", t: "entity", dom: ["sensor", "switch", "binary_sensor", "input_boolean"], label: _t("settings.the_frost_heater_its_power_sensor") },
+        num("frost_load_w", _t("settings.its_power_while_switched_on_w"), _t("settings.with_a_switch_used_to_count")),
+        { k: "frost_note", t: "note", label: this._frostText() }]],
+      [_t("settings.advice_and_extras"), "mdi:lightbulb-on-outline", [
+        { k: "advice_note", t: "note", label: _t("settings.each_of_these_is_off_until") },
+        { k: "losses_report", t: "bool", label: _t("settings.insights_each_battery_s_losses_per") },
+        { k: "efficient_first", t: "bool", label: _t("settings.use_the_most_efficient_battery_first") },
+        { k: "voice", t: "bool", label: _t("settings.voice_assist_in_english_what_is") },
+        ...(this.live.voice_note ? [{ k: "voice_note", t: "note", label: this.live.voice_note }] : []),
+        { k: "plan_calendar", t: "bool", label: _t("settings.a_calendar_with_the_plan_homepower") },
+        { k: "remember_tab", t: "bool", label: _t("settings.this_panel_opens_on_the_tab") },
+        { k: "power_eff_report", t: "bool", label: _t("settings.insights_each_battery_s_efficiency_at") },
+        { k: "power_eff_first", t: "bool", label: _t("settings.share_a_discharge_towards_the_battery") },
+        { k: "peak_import_watch", t: "bool", label: _t("settings.insights_grid_import_at_the_standard") },
+        { k: "peak_import_notify", t: "bool", label: _t("settings.also_send_a_message_the_first") },
+        { k: "sized_charge", t: "bool", label: _t("settings.insights_the_overnight_charge_sized_to") },
+        { k: "spread_charge", t: "bool", label: _t("settings.goals_spread_grid_charging_over_the") },
+        num("sized_margin_pct", _t("settings.margin_on_top_of_the_usual"), _t("settings.also_the_margin_of_a_goal")),
+        { k: "base_load_watch", t: "bool", label: _t("settings.insights_the_always_on_load_split") },
+        { k: "setup_hints", t: "bool", label: _t("settings.setup_check_offer_what_is_installed") },
+        { k: "appliance_extras", t: "bool", label: _t("settings.appliances_energy_and_cost_of_each") },
+        { k: "appliance_energy_entities", t: "text", label: _t("settings.appliance_sensors_for_the_cost_of"), hint: _t("settings.sensors_separated_by_commas_a_per") }]],
       [_t("settings.protect_loads"), "mdi:ev-station", [{ k: "load_rules", t: "rules", label: _t("settings.don_t_charge_discharge_the_battery") },
         { k: "ev_protect", t: "bool", label: _t("settings.ev_protect_label") + (this.live.big_loads && this.live.big_loads.length ? ` ${_t("settings.ev_protect_found", { p0: this.live.big_loads.map(esc).join(", ") })}` : "") }]],
       [_t("settings.alerts_heads_ups"), "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: _t("settings.also_send_alerts_to_e_g"), hint: _t("settings.alerts_always_appear_as_home_assistant") },
+        { k: "phone_actions", t: "bool", label: _t("settings.more_buttons_on_phone_alerts_snooze") },
         { k: "notify_full", t: "bool", label: _t("settings.tell_me_when_the_home_battery") },
         num("notify_low_pct", _t("settings.tell_me_when_the_charge_falls")),
         { k: "notify_cheap_soon", t: "bool", label: _t("settings.warn_me_30_minutes_before_the") },
@@ -116,6 +192,26 @@ export default (U) => {
         { k: "ecoflow_live_note", t: "note", label: _t("settings.off_by_default_it_opens_a") + this._liveText() }]],
       [_t("settings.finding_batteries"), "mdi:lan-pending", [{ k: "auto_discover", t: "bool", label: _t("settings.find_batteries_automatically") },
         { k: "auto_discover_note", t: "note", label: _t("settings.on_anker_batteries_and_smart_meters") }]],
+      [_t("settings.updates"), "mdi:update", [
+        { k: "update_button", t: "bool", label: _t("settings.offer_homepower_s_updates_here_installed") },
+        { k: "update_betas", t: "bool", label: _t("settings.include_beta_versions_the_newest_work") },
+        num("update_check_min", _t("settings.look_for_a_new_version_every"), _t("settings.1_to_1440_also_when_this")),
+        { k: "update_note", t: "note", label: this._updateText() }]],
+      [_t("settings.warranty"), "mdi:shield-check-outline", [
+        { k: "warranty_note", t: "note", label: _t("settings.off_until_a_line_is_added_2") },
+        { k: "warranty", t: "area", label: _t("settings.one_battery_per_line_battery_from") }]],
+      [_t("settings.bad_data"), "mdi:database-remove-outline", [
+        { k: "bad_data_note", t: "note", label: _t("settings.off_until_a_line_is_added") },
+        { k: "bad_data", t: "area", label: _t("settings.one_period_per_line_battery_start") }]],
+      [_t("settings.pushover"), "mdi:cellphone-message", [
+        { k: "pushover_on", t: "bool", label: _t("settings.also_send_alerts_to_pushover") },
+        { k: "pushover_note", t: "note", label: this.live.pushover_service ? _t("settings.the_pushover_integration_is_set_up", { pushover_service: this.live.pushover_service }) : _t("settings.through_the_pushover_integration_if_you") },
+        { k: "pushover_user", t: "secret", label: _t("settings.user_key") },
+        { k: "pushover_token", t: "secret", label: _t("settings.application_api_token") },
+        { k: "pushover_device", t: "text", label: _t("settings.device_s_optional_separated_by_commas") },
+        { k: "pushover_sound", t: "select", label: _t("settings.alert_sound"), options: [["", _t("settings.your_default_in_the_pushover_app")], ...Object.entries(sounds).map(([v, l]) => [esc(v), esc(l)]), ...(s.pushover_sound && !Object.hasOwn(sounds, s.pushover_sound) ? [[esc(s.pushover_sound), esc(s.pushover_sound)]] : [])], blank: true },
+        { k: "pushover_priority", t: "select", label: _t("settings.priority"), options: [["-1", _t("settings.quiet_no_sound")], ["0", _t("settings.normal")], ["1", _t("settings.high_past_quiet_hours")]] },
+        { k: "pushover_buttons", t: "pushover" }]],
       [_t("settings.backup_restore"), "mdi:backup-restore", [{ k: "backup_restore", t: "backup", label: "" }]],
       [_t("settings.test_run"), "mdi:test-tube", [{ k: "dry_run", t: "bool", label: _t("settings.test_run_dry_run_work_everything") },
         { k: "dry_run_note", t: "note", label: _t("settings.unlike_pause_the_plan_is_still") }]],
@@ -125,7 +221,9 @@ export default (U) => {
     const field = (f) => {
       const v = s[f.k] ?? "";
       if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>`;
-      if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${(v || "auto") === val ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+      if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${String(f.blank ? v : v || "auto") === String(val) ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
+      if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="new-password" data-lpignore="true" data-1p-ignore></div>`;
+      if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg"></div>`;
       if (f.t === "device") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}"><option value="">${_t("settings.none")}</option>${this.data.devices.map((d) => `<option value="${esc(d.device_id)}" ${v === d.device_id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>`;
       if (f.t === "order") {
         const cur = String(s[f.k] || f.items.map(([k]) => k).join(",")).split(",").map((x) => x.trim()).filter(Boolean);
