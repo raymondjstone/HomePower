@@ -914,6 +914,9 @@ def test_setting_changes_ignore_live_figures():
     # ...but a bypass setting is one (pass, of password, matched bypass)
     assert [c["key"] for c in setting_changes({"banBypassEn": False, "passByModeEn": 0, "wifiPassword": "a"},
                                               {"banBypassEn": True, "passByModeEn": 1, "wifiPassword": "b"})] == ["banBypassEn", "passByModeEn"]
+    # the app's charge limits, and a cfg setting named like a figure (a time, watts, a current), are settings too
+    keys = ("cmsMaxChgSoc", "cmsMinDsgSoc", "cfgAcStandbyTime", "mppt.cfgChgWatts", "mppt.cfgDcChgCurrent", "cmsBattSoc", "bmsMaxCellTemp")
+    assert [c["key"] for c in setting_changes({k: 10 for k in keys}, {k: 20 for k in keys})] == sorted(keys[:5])
     from hp.coord_base import _PRIVATE_KEY
     assert not _PRIVATE_KEY.search("cfgBypassOutDisable") and not _PRIVATE_KEY.search("latestQuotas")
     assert all(_PRIVATE_KEY.search(k) for k in ("wifiPassword", "pwd", "gpsLat", "longitude", "bmsSn", "ipAddr"))
