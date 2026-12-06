@@ -102,11 +102,13 @@ async def main():
     await mgr.suppress_alert("alarm:b:Other", True)
     await mgr.delete_device("x1")
     assert kx not in mgr.suppressed and kd not in mgr.suppressed and "alarm:b:Other" in mgr.suppressed, mgr.suppressed
-    try:
-        await mgr.suppress_alert("nonsense", True)
-        raise AssertionError("an unknown alert was accepted")
-    except Exception as err:
-        assert "unknown alert" in str(err), err
+    for junk in ("nonsense", "offline:" + "x" * 300):        # (as long as a restored backup allows, and no longer)
+        try:
+            await mgr.suppress_alert(junk, True)
+        except Exception as err:
+            assert "unknown alert" in str(err), err
+        else:
+            raise AssertionError(f"accepted: {junk[:20]}")       # (raised in the try, its own words would pass the check above)
     print("forget   : removing the battery forgets its suppressed alerts")
 
     # kept in a backup, and put back by a restore (added to any already suppressed); junk in the file is ignored

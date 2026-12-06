@@ -405,7 +405,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
     async def suppress_alert(self, key: str, on: bool, hours: float | None = None) -> None:
         """Silence one alert (one battery's or meter's: its key names it), for good or for `hours` (a snooze), or bring it back."""
         key = str(key).strip()
-        if not key or ":" not in key and key not in ("tariffdrift",):
+        if not key or len(key) > 300 or ":" not in key and key not in ("tariffdrift",):     # (300: as a restored backup's)
             raise ValidationError("unknown alert")
         c = self.coordinator
         if on:
