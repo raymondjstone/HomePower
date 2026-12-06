@@ -177,8 +177,8 @@ export default (U) => {
     for (const b of (sf && sf.branches) || []) if (b.parent && b.w != null) port[b.parent] = (port[b.parent] || 0) + b.w;
     // each battery's line into the house: what it puts out on its AC side (its own solar and its battery together: what it
     // says, else its solar less its charging; weak solar its inverter cannot start on is then not counted), less what its
-    // backup port gives the sockets on it, where that is in it (a Solarbank's or a STREAM 5000's own AC figure is its grid side
-    // only, #318). + towards the house.
+    // backup port gives the sockets on it, where that is in it (a STREAM 5000's own AC figure, onGridPwr, is its grid side only,
+    // #318; a Solarbank's 10006 includes its port, #320). + towards the house.
     for (const b of bats) {
       const lv = b.r.lv || {};
       b.pv = lv.online && lv.pv_w != null ? lv.pv_w : null;

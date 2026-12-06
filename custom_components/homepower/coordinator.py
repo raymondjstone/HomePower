@@ -630,9 +630,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             await self._keepalive(mono, adapters)
         self.last_grid = grid
         # a reading too old to steer by (a sensor stuck on its last value) is no reading for what follows it too (#308): added up
-        # it is energy that never flowed, and the diverted load would run from the grid for as long as it stayed stuck on export
+        # it is energy that never flowed, the diverted load would run from the grid for as long as it stayed stuck on export, and
+        # a monitor-only battery's would-be cost would be priced at the export rate while it read as exporting
         live = grid if self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S else None
-        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, live, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
+        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, live, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, live), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
                      lambda: self._divert(mono, actuals, live), lambda: self._sync_x1_limits(mono, adapters),
                      lambda: self._note_solar(now))

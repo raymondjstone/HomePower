@@ -150,7 +150,8 @@ class CoordSocketsMixin:
         for s in list(getattr(self, "sockets", [])):
             a = actuals.get(s.get("parent") or "")
             r = self.socket_readings.get(s["socket_id"]) or {}
-            if a is not None and a.online and not s.get("feeds_battery") and r.get("w") is not None and not r.get("stale")                     and not (a.ac_w is not None and a.ac_port_apart):
+            if (a is not None and a.online and not s.get("feeds_battery") and r.get("w") is not None and not r.get("stale")
+                    and not (a.ac_w is not None and a.ac_port_apart)):
                 total += float(r["w"])
         return total
 
