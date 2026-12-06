@@ -687,7 +687,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 continue                               # nothing of HomePower's in the inverter
             if st is None or not (st.actual and st.actual.online) or (st.actual and st.actual.off_grid):
                 continue
-            await self._x1_limits(a, s.engine.import_limit_w if mirror else None, s.engine.export_limit_w if mirror else None)
+            try:          # each X1 on its own: one not answering must not stop the others' limits being kept in line (#317)
+                await self._x1_limits(a, s.engine.import_limit_w if mirror else None, s.engine.export_limit_w if mirror else None)
+            except Exception:  # noqa: BLE001 - tried again at the next sync
+                self._log_failure(f"x1lim:{did}", "could not keep %s's own grid limits in line", did)
 
     async def _x1_limits(self, a: DeviceAdapter, import_w: int | None, export_w: int | None) -> None:
         did = a.config.device_id

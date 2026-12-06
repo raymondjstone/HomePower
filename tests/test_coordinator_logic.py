@@ -480,6 +480,35 @@ def test_x1_limits_are_taken_off_when_the_option_is_switched_off():
     assert calls == []                                                        # nothing of HomePower's left: nothing done
 
 
+def test_one_x1_not_answering_does_not_stop_another_x1s_limits():
+    """#317: each X1 on its own; the one that fails is tried again at the next sync."""
+    c = bare()
+    c._logged_failures = {}
+    calls = []
+
+    class Drv:
+        def __init__(self, name, fail):
+            self.name, self.fail = name, fail
+
+        async def set_grid_limits(self, imp, exp, mine, orig):
+            calls.append(self.name)
+            if self.fail:
+                raise OSError("no answer")
+            return []
+
+    ads = []
+    for did, fail in (("x1a", True), ("x1b", False)):
+        cfg = DeviceConfig(did, did, "anker_x1", Capabilities(10000, 3000, 3000, 10), extra={"house_meter": True, "control_enabled": True})
+        ads.append(types.SimpleNamespace(config=cfg, driver=Drv(did, fail)))
+        c._snap.devices[did] = coordinator.DeviceStatus(actual=Actual(online=True, soc=50))
+    c._event_state = {}
+    c._last_limit_sync = -1e9
+    c.settings = types.SimpleNamespace(x1_grid_limits=True, dry_run=False, engine=types.SimpleNamespace(import_limit_w=5000, export_limit_w=3000))
+    asyncio.run(c._sync_x1_limits(1000.0, ads))
+    assert calls == ["x1a", "x1b"], calls
+    assert "x1lim:x1a" in c._logged_failures
+
+
 def test_deleting_an_x1_takes_its_limits_off_and_forgets_them_even_if_unreachable():
     c = bare()
     c.hass = object()
