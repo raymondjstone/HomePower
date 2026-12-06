@@ -680,6 +680,17 @@ def test_ecoflow_prefixed_and_string_readings_still_decode():
     assert b.soc == 70 and b.power_w == 300
 
 
+def test_ecoflow_says_which_of_its_own_sockets_are_on():
+    """#312: STREAM AC 1 / AC 2 (relay2Onoff / relay3Onoff) and the 5000 series' AC socket; a model reporting none: None."""
+    from hp.drivers.ecoflow import EcoFlowStreamDriver, normalise
+    dec = lambda q: EcoFlowStreamDriver._decode(normalise({"soc": 50, **q})).sockets_on
+    assert dec({"relay2Onoff": True, "relay3Onoff": 0}) == ("AC 1",)
+    assert dec({"relay2Onoff": 1, "relay3Onoff": "1"}) == ("AC 1", "AC 2")        # (numbers sent as text are read as numbers)
+    assert dec({"20_1.acSocketOnoff": False}) == ()                                 # reported, and off
+    assert dec({"acSocketOnoff": True}) == ("AC socket",)
+    assert dec({}) is None and dec({"relay2Onoff": "on"}) is None                   # not reported (or not a switch value)
+
+
 def test_ecoflow_ac5000_style_readings_decode_and_stay_read_only():
     import asyncio
     from hp.core.models import Desired, Mode

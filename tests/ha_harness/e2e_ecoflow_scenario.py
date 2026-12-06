@@ -51,7 +51,8 @@ class FakeEco:
             self.power = 0.0
 
     async def quota(self, sn):
-        return {"soc": round(self.soc, 1), "cmsBattSoc": 0.0, "backupReverseSoc": self.reserve, "powGetBpCms": self.power, "powGetSysGrid": 300.0}
+        return {"soc": round(self.soc, 1), "cmsBattSoc": 0.0, "backupReverseSoc": self.reserve, "powGetBpCms": self.power, "powGetSysGrid": 300.0,
+                "relay2Onoff": True, "relay3Onoff": False}
 
     async def command(self, sn, params, cmd_id=17):
         self.sent.append(params)
@@ -110,6 +111,7 @@ async def main():
 
     live = coord.view()["devices"]["good"]
     assert live["measured_charge_w"] and live["report"]["worked"] >= 1 and live["why"] is None, live
+    assert live["sockets_on"] == ["AC 1"], live["sockets_on"]               # its own outlet AC 1 is on, AC 2 off (#312)
     assert coord._effective_config(ad["good"].config).caps.max_charge_w == coord.rate_learner.rates["good"]
     print("3 view     : report and measured rate are shown;", live["report"]["advice"])
 

@@ -94,6 +94,7 @@ class Actual:
     avail_charge_w: float | None = None      # Anker: the charging power available now (10036, it falls when the battery is cold)
     avail_discharge_w: float | None = None   # Anker: the discharging power available now (10038)
     eps_w: float | None = None      # Solarbank: what its off-grid (backup) port gives now (10233-10234)
+    sockets_on: tuple[str, ...] | None = None   # EcoFlow: its own outlets switched on ("AC 1"...); () none on; None = not reported (#312)
     totals: dict[str, float] | None = None   # Solarbank: the system's own lifetime kWh: charge, discharge, load, grid_in, grid_out
 
 

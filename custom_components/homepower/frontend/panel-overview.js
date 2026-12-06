@@ -155,6 +155,14 @@ export default (U) => {
       <text x="50" y="${soc == null ? 56 : 54}" text-anchor="middle" font-size="${soc == null ? 20 : 24}" font-weight="700">${soc == null ? "–" : Math.round(soc) + "%"}</text></svg>`;
   },
 
+  // A small green socket icon while a battery's own outlet is switched on (#312: EcoFlow reports AC 1 / AC 2 / its AC socket).
+  _socketIcon(lv) {
+    const on = (lv || {}).sockets_on || [];
+    if (!on.length) return "";
+    const tip = _t("overview.its_own_socket_is_switched_on", { p0: on.join(", ") });
+    return `<ha-icon class="sock-on" icon="mdi:power-socket-uk" title="${esc(tip)}" aria-label="${esc(tip)}" style="--mdc-icon-size:16px;color:var(--hp-ok);vertical-align:-3px"></ha-icon>`;
+  },
+
   _batCard(d, r, i) {
     const lv = r.lv || {};
     const p = r.power;
@@ -191,7 +199,7 @@ export default (U) => {
     if (this.data.settings.zero_import_device === d.device_id) chips.push(`<span class="chip"><ha-icon icon="mdi:scale-balance" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.zero_import")}</span>`);
     for (const sid of lv.active_schedules || []) chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-clock" style="--mdc-icon-size:14px"></ha-icon>${esc(sid)}</span>`);
     return `<div class="card"><div class="bat">${this._ring(r.soc)}
-      <div class="info"><div class="nm"><span class="dot" style="background:${this._color(i)}"></span>${esc(d.name)}<button class="btn sm" style="margin-left:auto;padding:2px 6px" title="${_t("overview.all_settings_and_readings")}" aria-label="${_t("overview.battery_details")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon></button></div>
+      <div class="info"><div class="nm"><span class="dot" style="background:${this._color(i)}"></span>${esc(d.name)}${this._socketIcon(lv)}<button class="btn sm" style="margin-left:auto;padding:2px 6px" title="${_t("overview.all_settings_and_readings")}" aria-label="${_t("overview.battery_details")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon></button></div>
       <div class="pw" style="color:${col}">${state}${r.online && p != null && Math.abs(p) >= 20 ? " · " + fmtW(Math.abs(p)) : ""}</div>
       ${!r.online && (lv.last_read_ok || lv.offline_hint || lv.offline_reason) ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:4px">${lv.last_read_ok ? _t("overview.last_read") + esc(new Date(lv.last_read_ok).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }))) + ". " : ""}${lv.offline_reason ? esc(lv.offline_reason.charAt(0).toUpperCase() + lv.offline_reason.slice(1)) + ". " : ""}${esc(lv.offline_hint || "")}</div>` : ""}
       <div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${[r.soc != null ? _t("overview.kwh_of", { p0: fmtKwh((r.soc / 100) * d.capacity_wh), p1: fmtKwh(d.capacity_wh) }) : fmtKwh(d.capacity_wh),

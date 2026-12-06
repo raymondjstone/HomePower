@@ -366,7 +366,17 @@ class EcoFlowStreamDriver:
             pv_strings=EcoFlowStreamDriver._strings(q),
             own_kwh=EcoFlowStreamDriver._own_kwh(q),
             soh=EcoFlowStreamDriver._soh(q),
+            sockets_on=EcoFlowStreamDriver._sockets(q),
         )
+
+    # Its own outlets' switches (#312), as EcoFlow-Cloud names them: STREAM AC 1 / AC 2, and the STREAM 5000 series' AC socket
+    SOCKETS = (("relay2Onoff", "AC 1"), ("relay3Onoff", "AC 2"), ("acSocketOnoff", "AC socket"))
+
+    @staticmethod
+    def _sockets(q: dict[str, Any]) -> tuple[str, ...] | None:
+        """The names of its outlets switched on; () when it reports them all off; None when it reports no outlet switch."""
+        seen = [(name, q[k]) for k, name in EcoFlowStreamDriver.SOCKETS if isinstance(q.get(k), (bool, int, float))]
+        return tuple(name for name, v in seen if v) if seen else None
 
     @staticmethod
     def _soh(q: dict[str, Any]) -> float | None:
