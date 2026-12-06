@@ -297,12 +297,27 @@ class HomePowerPanel extends HTMLElement {
     if (!this._modal) this._render();
   }
 
+  // Settings > Open on the last tab (#311, off by default): the tab is kept in this browser; once the settings have loaded, the
+  // panel opens on it (if it is still a tab and nothing chose another first). Switched off, the kept tab is forgotten.
+  _rememberTab(ids) {
+    const on = !!(this.data.settings || {}).remember_tab;
+    try {
+      if (!this._tabRestored) {
+        this._tabRestored = true;
+        const kept = on ? localStorage.getItem("homepower.tab") : null;
+        if (kept && kept !== this.tab && ids.includes(kept) && this.tab === "overview") { this.tab = kept; this._tabLoad(); }
+      }
+      if (on) localStorage.setItem("homepower.tab", this.tab); else localStorage.removeItem("homepower.tab");
+    } catch (e) { /* storage unavailable: the panel opens on Overview as usual */ }
+  }
+
   // ---- rendering -------------------------------------------------------
   _render() {
     const app = this.shadowRoot.getElementById("app");
     if (!app) return;
     this._lastRender = Date.now();
     const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["batteries", "mdi:home-battery", _t("panel.batteries")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")]];
+    if (this._loaded) this._rememberTab(tabs.map((x) => x[0]));
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>${_t("panel.loading_homepower")}</h3></div>`;

@@ -153,6 +153,7 @@ export default (U) => {
         { k: "voice", t: "bool", label: _t("settings.voice_assist_in_english_what_is") },
         ...(this.live.voice_note ? [{ k: "voice_note", t: "note", label: this.live.voice_note }] : []),
         { k: "plan_calendar", t: "bool", label: _t("settings.a_calendar_with_the_plan_homepower") },
+        { k: "remember_tab", t: "bool", label: _t("settings.this_panel_opens_on_the_tab") },
         { k: "power_eff_report", t: "bool", label: _t("settings.insights_each_battery_s_efficiency_at") },
         { k: "power_eff_first", t: "bool", label: _t("settings.share_a_discharge_towards_the_battery") },
         { k: "peak_import_watch", t: "bool", label: _t("settings.insights_grid_import_at_the_standard") },

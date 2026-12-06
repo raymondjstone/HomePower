@@ -1063,6 +1063,8 @@ small), so a card has something to show the day it is switched on.
   Plan tab: the cheap-rate periods, what each battery is planned to do ("Garage: charge", with its power) and grid events.
   It shows in Home Assistant's calendar, and an automation can use a calendar trigger on it (for example, start the
   dishwasher when "Cheap rate" begins). Unavailable while the setting is off.
+- **Open on the last tab** (Settings > Advice and extras): the panel opens on the tab it was last on instead of Overview.
+  The tab is remembered in each browser (a phone and a computer each keep their own); switching it off forgets it.
 - **Usual use follows the temperature** (Settings > Cold weather): a goal that works its target out from your usual use
   moves that use by tomorrow's forecast temperature against the last week's, up on a colder day and down on a warmer one
   (never below half), from what HomePower has learned of your use against the temperature. The overnight charge sized to

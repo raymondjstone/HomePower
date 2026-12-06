@@ -1801,6 +1801,7 @@ export default {
  "settings.the_reserve_on_those_days": "...the reserve on those days (%)",
  "settings.the_sensor_chosen_above": "The sensor chosen above",
  "settings.this_charge": "...this charge (%)",
+ "settings.this_panel_opens_on_the_tab": "This panel opens on the tab it was last on (remembered in each browser)",
  "settings.through_the_pushover_integration_if_you": "Through the Pushover integration if you set it up in Home Assistant; without it, type your user key and an application's API token from pushover.net.",
  "settings.tomorrow_about_kwh_less_than_lately": "Tomorrow: about {kwh} kWh less than lately.",
  "settings.tomorrow_about_kwh_more_than_lately": "Tomorrow: about {kwh} kWh more than lately.",
