@@ -2243,3 +2243,27 @@ def test_x1_packs_stand_through_a_moment_without_an_answer():
             finally:
                 await d.close()
     asyncio.run(go())
+
+
+def test_ecoflow_says_how_old_the_reading_it_returns_is():
+    # (a reading kept while EcoFlow is given a rest can be minutes old: as a grid reading it must not pass for a live one, #308)
+    import time
+    from hp.drivers.ecoflow import EcoFlowError
+
+    class Limited(FakeApi):
+        async def quota(self, sn):
+            err = EcoFlowError("too many requests"); err.code = "429"
+            raise err
+    d = eco({})
+    d.api = FakeApi({"soc": 50, "powGetSysGrid": 300})
+    assert asyncio.run(d.read()).online and abs(d.data_at - time.monotonic()) < 5
+    d._cache = (d._cache[0] - 200, d._cache[1])                    # that reading is 200 s old now
+    took = d._cache[0]
+    d.api = Limited({})
+    a = asyncio.run(d.read())                                      # refused: offline, and EcoFlow is left alone a while
+    assert a.online is False and d._blocked_until > 0
+    a = asyncio.run(d.read())                                      # backing off: the kept reading, with its real age
+    assert a.online and a.grid_w == 300 and d.data_at == took
+    d.merge_push({"powGetSysGrid": 100}); d._polled = time.monotonic()
+    asyncio.run(d.read())
+    assert d.data_at == d._pushed                                 # live pushes: as old as the last push

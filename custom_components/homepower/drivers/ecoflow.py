@@ -238,6 +238,7 @@ class EcoFlowStreamDriver:
         self._state: dict[str, Any] = {}          # last full reading with live updates merged in
         self._pushed = 0.0              # when a live update last arrived
         self._polled = 0.0              # when the full reading was last fetched
+        self.data_at = 0.0              # when the reading read() last returned was taken (a cached one can be minutes old)
         self._orig_val = dict(orig) if orig else None   # STREAM 5000: reserve switch/level and mode before HomePower changed them
         self._on_orig = on_orig         # called with the new value whenever it changes, so it survives a restart
         self.changes: list[dict[str, Any]] = []   # recent settings changes seen between readings (made in the EcoFlow app, or by us)
@@ -436,11 +437,15 @@ class EcoFlowStreamDriver:
         if self.hub is not None:
             self.hub.register(self.sn, self.merge_push)   # no-op once registered; retries a failed connection later
         if self._pushed and now - self._pushed < 120 and now - self._polled < 300 and self._state:
+            self.data_at = self._pushed
             return self._held_at_floor(self._screen_pv(self._decode(self._state, self.config.caps.min_soc)))   # live data is flowing: no need to poll
         if self._cache and now - self._cache[0] < 30:
+            self.data_at = self._cache[0]
             return self._cache[1]
         if now < self._blocked_until:
-            return self._cache[1] if self._cache else Actual(online=False)      # backing off: do not ask again yet
+            if self._cache:
+                self.data_at = self._cache[0]          # backing off: do not ask again yet (the last reading, as old as it is)
+            return self._cache[1] if self._cache else Actual(online=False)
         try:
             q = normalise(await self.api.quota(self.sn))
             self._note_changes(self._state, q)
@@ -455,6 +460,7 @@ class EcoFlowStreamDriver:
                 _LOGGER.warning("%s: EcoFlow returned no charge level; readings it did return: %s",
                                 self.config.device_id, ", ".join(sorted(q)[:60]))
             self._cache = (time.monotonic(), actual)
+            self.data_at = self._cache[0]
             return actual
         except EcoFlowError as err:
             self.last_error = friendly_error(err)

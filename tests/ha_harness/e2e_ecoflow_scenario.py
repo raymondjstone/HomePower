@@ -233,6 +233,15 @@ async def main():
     assert got[0]["data"]["actions"] == [{"action": "HOMEPOWER_PAUSE", "title": "Pause HomePower"}, {"action": "HOMEPOWER_HAND_BACK", "title": "Hand back to Auto"}], got
     assert got[1]["data"] == {"tag": got[0]["data"]["tag"]} and got[1]["message"].startswith("Resolved:"), got[1]
     print("10 phone   : the alert has Pause and Hand back buttons; the resolved message replaces it, without them")
+
+    # the cloud's grid reading carries its real age: one kept while EcoFlow is given a rest is not a live one (#308)
+    from custom_components.homepower.core.models import Actual
+    coord.apply_settings({"grid_order": "cloud"})
+    ad["good"].driver.data_at = CLOCK.now - 400
+    assert coord._grid_w({"good": Actual(online=True, grid_w=300.0)}) == 300.0 and coord.grid_age_s == 400, coord.grid_age_s
+    ad["good"].driver.data_at = 0.0                                      # (never read: the usual allowance)
+    assert coord._grid_w({"good": Actual(online=True, grid_w=300.0)}) == 300.0 and coord.grid_age_s == 30.0
+    print("11 age     : a cloud grid reading kept for 400 s is 400 s old, not live")
     await coord.async_close()
     print("E2E11 OK")
 
