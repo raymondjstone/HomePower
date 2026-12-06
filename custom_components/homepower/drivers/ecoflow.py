@@ -321,6 +321,7 @@ class EcoFlowStreamDriver:
         """A live update arrived: fold it into the current reading (called on the event loop)."""
         if not self._state:
             return                       # wait for the first full reading so nothing is missing
+        self._note_changes(self._state, {**self._state, **flat})     # (the next poll compares with this already-changed state: #314)
         self._state.update(flat)
         self.last_quota = dict(self._state)
         self._pushed = time.monotonic()

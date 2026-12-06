@@ -900,6 +900,19 @@ def test_setting_changes_ignore_live_figures():
     assert got == {"workMode": ("TIMER_TASK", "SELF_CONSUMPTION"), "backupSocOnOff": (False, True), "backupSoc": (40, 80)}
 
 
+def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():
+    """#314: with live updates, a change arriving in a push is folded in at once; the next poll would see no difference."""
+    import asyncio
+    d = eco({**ES5000, "acSocketOnoff": False})
+    asyncio.run(d.read())
+    assert d.changes == []
+    d.merge_push({"acSocketOnoff": True, "bpPwr": -39})
+    assert [(c["key"], c["from"], c["to"]) for c in d.changes] == [("acSocketOnoff", False, True)], d.changes
+    d.api = FakeApi({**ES5000, "acSocketOnoff": True}); d._cache = None
+    asyncio.run(d.read())
+    assert len(d.changes) == 1, d.changes                           # (the poll after it does not list it again)
+
+
 def test_es5000_originals_survive_a_restart():
     async def go():
         saved = []
