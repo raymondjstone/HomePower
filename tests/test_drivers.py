@@ -683,6 +683,9 @@ def test_ecoflow_prefixed_and_string_readings_still_decode():
     odd = normalise({"data": {"bpSoc": 70, "bpPowerWatts": 300, "socMax": 100}})
     b = EcoFlowStreamDriver._decode(odd)
     assert b.soc == 70 and b.power_w == 300
+    # how far apart its packs are, or a level asked for, is not its charge
+    c = EcoFlowStreamDriver._decode(normalise({"diffSoc": 3, "targetSoc": 100, "bpSoc": 55}))
+    assert c.soc == 55
 
 
 def test_ecoflow_says_which_of_its_own_sockets_are_on():

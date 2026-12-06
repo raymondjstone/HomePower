@@ -193,7 +193,8 @@ def normalise(q: Any) -> dict[str, Any]:
     return out
 
 
-_BAD_SOC = re.compile(r"backup|reserve|min|max|lim|cfg|set|charge|discharge|upper|lower|ctrl", re.I)
+_BAD_SOC = re.compile(r"backup|reserve|min|max|lim|cfg|set|charge|discharge|upper|lower|ctrl|diff|target", re.I)
+# (diff, target: diffSoc is how far apart its packs are, targetSoc a level asked for; neither is its charge)
 
 
 def _guess(q: dict[str, Any], pattern: str, bad: re.Pattern[str] | None = None, positive: bool = False) -> float | None:
