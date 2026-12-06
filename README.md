@@ -719,7 +719,8 @@ until you switch it on once: unplug and replug the bridge twice, three seconds a
 `param_store`); then replug it. The Pulse P1/HAN models are not read this way.
 
 There is a device with **Power (now)**, **Energy imported** and **Energy exported** (for the Energy dashboard) and, made
-but switched off, the power per phase where the meter sends it. Its power can be the grid reading (after a P1 meter). A
+but switched off, the power per phase where the meter sends it. A meter that sends the power drawn and the power fed in
+apart (no net power) has the second taken off the first, so exporting reads below 0. Its power can be the grid reading (after a P1 meter). A
 refused password is not tried again until you save it again.
 
 ### n3rgy
