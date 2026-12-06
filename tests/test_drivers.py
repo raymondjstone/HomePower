@@ -911,6 +911,12 @@ def test_setting_changes_ignore_live_figures():
     assert [c["key"] for c in setting_changes(old, new)] == ["feedGridMode"]
     # a serial is no setting, and is kept out of what may go into a report
     assert setting_changes({"packSn": "A1", "bmsSn": "B1"}, {"packSn": "A2", "bmsSn": "B2"}) == []
+    # ...but a bypass setting is one (pass, of password, matched bypass)
+    assert [c["key"] for c in setting_changes({"banBypassEn": False, "passByModeEn": 0, "wifiPassword": "a"},
+                                              {"banBypassEn": True, "passByModeEn": 1, "wifiPassword": "b"})] == ["banBypassEn", "passByModeEn"]
+    from hp.coord_base import _PRIVATE_KEY
+    assert not _PRIVATE_KEY.search("cfgBypassOutDisable") and not _PRIVATE_KEY.search("latestQuotas")
+    assert all(_PRIVATE_KEY.search(k) for k in ("wifiPassword", "pwd", "gpsLat", "longitude", "bmsSn", "ipAddr"))
 
 
 def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():

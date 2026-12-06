@@ -57,7 +57,8 @@ REFUSED_CODES = ("1006",)  # the model does not accept these commands through th
 _SETTINGISH = re.compile(r"backup|reserve|cfg|mode|onoff|switch|limit|timer|task|enable|strateg|schedul|feed", re.I)
 _TELEMETRY = re.compile(r"pwr|power|watt|volt|temp|energy|cur(rent)?$|freq|cycle|^bpSoc$|^soc$|f32|show|time$|stamp", re.I)
 _CLOCK = re.compile(r"(^|_)ts$|stamp", re.I)     # when the cloud last heard from it (quota_cloud_ts): changes every reading, text or not
-_PRIVATE = re.compile(r"sn$|serial|ssid|wifi|pass|mac|addr|ip$|token", re.I)   # serials and the like: no setting, and kept out of reports
+_PRIVATE = re.compile(r"sn$|serial|ssid|wifi|passw|pwd|mac|addr|ip$|token", re.I)   # serials and the like: no setting, and kept out of reports
+# (passw, not pass: banBypassEn, passByModeEn and cfgBypassOutDisable are settings)
 
 
 def setting_changes(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
