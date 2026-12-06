@@ -50,6 +50,8 @@ def parse(text: str) -> list[Terms]:
                 v, unit = float(t[1]), t[2].lower()
                 if v <= 0:
                     raise ValueError(f"warranty, line {n}: '{part}' must be more than 0")
+                if unit.startswith("year") and v > 100:
+                    raise ValueError(f"warranty, line {n}: '{part}' is longer than any warranty (100 years at most)")
                 kw["years" if unit.startswith("year") else "cycles" if unit.startswith("cycle") else "mwh"] = v
             else:
                 raise ValueError(f"warranty, line {n}: '{part[:40]}' is not 'from <date>', 'N years', 'N cycles' or 'N MWh'")
@@ -102,9 +104,14 @@ def status(t: Terms, today: date, out_kwh: float | None, capacity_wh: float, rat
     """Each limit: what it is, how much is used (%), and the date it would be reached (None: not known / not at this rate)."""
     rows: list[dict[str, Any]] = []
     if t.years is not None and t.start is not None:
-        end = t.start + timedelta(days=round(t.years * 365.25))
-        used = (today - t.start).days / max(1, (end - t.start).days)
-        rows.append({"kind": "years", "limit": t.years, "used_pct": round(100 * max(0.0, used), 1), "reached": end.isoformat()})
+        days = round(t.years * 365.25)
+        try:
+            end: date | None = t.start + timedelta(days=days)
+        except OverflowError:
+            end = None                       # past the year 9999 (a start date typed far ahead): no date to give
+        used = (today - t.start).days / max(1, days)
+        rows.append({"kind": "years", "limit": t.years, "used_pct": round(100 * max(0.0, used), 1),
+                     "reached": None if end is None else end.isoformat()})
 
     def by_energy(kind: str, limit_kwh: float, limit: float) -> None:
         if out_kwh is None:
