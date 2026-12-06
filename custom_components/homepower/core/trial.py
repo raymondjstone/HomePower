@@ -41,6 +41,7 @@ class Trial:
     offline: int = 0
     reason: str = ""                    # why it ended (failed / stopped), or a note on a passed trial
     steps: list[dict[str, Any]] = field(default_factory=list)    # each finished step: name, ok, detail
+    hand_back: bool = False             # its control is still to be switched off (a save that failed is tried again each cycle)
 
     @property
     def active(self) -> bool:

@@ -34,6 +34,7 @@ class TrialMixin:
         settings: Any
         shown_actual: Any
         _log: Any
+        _log_failure: Any
         _notify: Any
         _snap: Snapshot
 
@@ -84,19 +85,36 @@ class TrialMixin:
         prev = t.stage
         tr.stop(t, now, "ended early, control kept" if keep else "ended early, handed back")
         self._trial_steer(t, now, prev)
-        if not keep:
-            await self._trial_hand_back(device_id)
-        self._log(device_id, f"trial of control {t.reason}")
-        await self.manager.save_runtime()
+        try:
+            if not keep:
+                await self._trial_hand_back(device_id)     # (failing, it is kept as still to do and tried again each cycle)
+        finally:
+            self._log(device_id, f"trial of control {t.reason}")
+            await self.manager.save_runtime()
 
     async def _trial_hand_back(self, device_id: str) -> None:
+        """Switch its control off (hands the battery back to its own control). Kept as still to do until that is saved: a
+        failed save would otherwise leave HomePower controlling a battery its trial says was handed back."""
+        t = self.trials.get(device_id)
+        if t is not None:
+            t.hand_back = True
         dev = self.manager.devices.get(device_id)
         if dev is not None and dev.get("control_enabled", True):
-            await self.manager.save_device({**dev, "control_enabled": False})     # (hands the battery back to its own control)
+            await self.manager.save_device({**dev, "control_enabled": False})
+        if t is not None:
+            t.hand_back = False
 
     async def _watch_trials(self, now: datetime, actuals: dict[str, Actual]) -> None:
         """Each cycle: judge every running trial's step, move it on, or end it. Not while paused or in a test run: nothing
         is sent then, so the battery cannot follow anything, and a guided step starts again afterwards."""
+        for did, t in list(self.trials.items()):
+            if t.hand_back and not t.active:       # a hand-back whose save failed: tried again (paused or not: it sends nothing)
+                try:
+                    await self._trial_hand_back(did)
+                    self._log(did, "trial of control: handed back to its own control (the earlier try had failed)")
+                    await self.manager.save_runtime()
+                except Exception:  # noqa: BLE001 - tried again at the next cycle
+                    self._log_failure(f"trial hand back {did}", "could not hand %s back after its trial", did)
         if self.paused or self.settings.dry_run:
             for t in self.trials.values():       # a guided step starts again once commands go out (its override kept alive)
                 if tr.hold_step(t, now):
@@ -134,7 +152,10 @@ class TrialMixin:
             if ev == "next":
                 self._log(did, f"trial of control: {t.steps[-1]['name']} passed ({t.steps[-1]['detail']}); now {t.stage}")
             elif ev == "failed":
-                await self._trial_hand_back(did)
+                try:
+                    await self._trial_hand_back(did)
+                except Exception:  # noqa: BLE001 - kept as still to do (t.hand_back): tried again at the next cycle
+                    self._log_failure(f"trial hand back {did}", "could not hand %s back after its trial", did)
                 msg = f"{name}: the trial of control ended and it was handed back to its own control ({t.reason}). It is monitor-only again."
                 self._log(did, msg)
                 await self._notify(f"trial:{did}", msg, True)

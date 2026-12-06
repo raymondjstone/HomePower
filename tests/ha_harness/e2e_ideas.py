@@ -179,6 +179,22 @@ async def trial(h):
         await coord._watch_trials(start + dtm.timedelta(minutes=m), on(-900.0))
     assert coord.trials["b"].stage == "failed" and not mgr.devices["b"]["control_enabled"] and "handed back" in notes[-1]
     assert t2["stage"] == "hold"
+    # ... and when that hand-back's save fails, it is still told, and handed back at a later cycle (#333)
+    from custom_components.homepower.core.serde import ValidationError as _VE
+    await coord.start_trial("b", 1)
+    keep_save = mgr.save_device
+
+    async def busy(raw, new=False):
+        raise _VE("storage busy")
+    mgr.save_device = busy
+    start = dtm.datetime.fromisoformat(coord.trials["b"].stage_started)
+    for m in range(1, 62):
+        await coord._watch_trials(start + dtm.timedelta(minutes=m), on(-900.0))
+    assert coord.trials["b"].stage == "failed" and coord.trials["b"].hand_back and mgr.devices["b"]["control_enabled"]
+    assert "handed back" in notes[-1]
+    mgr.save_device = keep_save
+    await coord._watch_trials(start + dtm.timedelta(minutes=63), on(0.0))
+    assert not coord.trials["b"].hand_back and not mgr.devices["b"]["control_enabled"]
     # control switched off by hand during a trial: it simply ends
     await coord.start_trial("b", 1)
     await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
@@ -197,9 +213,27 @@ async def trial(h):
         raise AssertionError("stopped twice")
     except ValueError as err:
         assert "no trial" in str(err)
-    # switching control on refused: no trial is left behind
     from custom_components.homepower.core.serde import ValidationError
     real_save = mgr.save_device
+    # a hand-back whose save fails is kept as still to do and tried again each cycle (#333), not left with control on
+    await coord.start_trial("b", 1)
+
+    async def fail(raw, new=False):
+        raise ValidationError("storage busy")
+    mgr.save_device = fail
+    try:
+        await coord.stop_trial("b", keep=False)
+        raise AssertionError("hand-back did not fail")
+    except ValidationError:
+        pass
+    t3 = coord.trials["b"]
+    assert t3.stage == "stopped" and t3.hand_back and mgr.devices["b"]["control_enabled"] and t3.dump()["hand_back"]
+    await coord._watch_trials(dt_util.now(), on(0.0))                     # still failing: still to do
+    assert t3.hand_back and mgr.devices["b"]["control_enabled"]
+    mgr.save_device = real_save
+    await coord._watch_trials(dt_util.now(), on(0.0))
+    assert not t3.hand_back and not mgr.devices["b"]["control_enabled"]
+    # switching control on refused: no trial is left behind
 
     async def refuse(raw, new=False):
         raise ValidationError("refused")
