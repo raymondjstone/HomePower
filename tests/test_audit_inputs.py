@@ -246,8 +246,27 @@ def test_a_price_sensors_unit_says_pence_or_main_units():
 def test_the_spare_solar_load_must_be_a_switch_and_settings_errors_say_what_is_wrong():
     assert clean({"divert_entity": "input_boolean.heater"}) == {"divert_entity": "input_boolean.heater"}
     assert clean({"divert_entity": " "}) == {"divert_entity": ""}
-    for bad in ("scene.boost", "button.start", "light"):
+    for bad in ("scene.boost", "button.start"):
         with pytest.raises(SettingsError, match="must be a switch"):          # it could never be switched off again
             clean({"divert_entity": bad})
+    with pytest.raises(SettingsError, match="is not a Home Assistant entity"):   # not an entity at all (#331)
+        clean({"divert_entity": "light"})
     with pytest.raises(SettingsError, match="peak=... is required"):           # the tariff line's own reason, not "is not valid"
         clean({"compare_tariffs": "Agile: lots"})
+
+
+def test_a_setting_that_names_an_entity_refuses_text_that_is_not_one():
+    """#331: Edge filled a saved username ('raymond') into the grid-event entity and Settings kept it, as a setting that did
+    nothing. An entity setting now takes entity ids only (the grid-event one a comma-separated list of them)."""
+    with pytest.raises(SettingsError, match="'raymond' is not a Home Assistant entity"):
+        clean({"event_entity": "raymond"})
+    with pytest.raises(SettingsError, match="'Raymond Stone' is not"):
+        clean({"event_entity": "binary_sensor.saving_session, Raymond Stone"})
+    for k in ("grid_import_entity", "outage_calendar", "weather_entity", "rates_entity"):
+        with pytest.raises(SettingsError, match="is not a Home Assistant entity"):
+            clean({k: "hunter2"})
+    assert clean({"event_entity": "binary_sensor.saving_session, calendar.octopus"}) == {
+        "event_entity": "binary_sensor.saving_session, calendar.octopus"}
+    assert clean({"outage_calendar": "calendar.power_cuts", "grid_import_entity": "sensor.grid_power_2"}) == {
+        "outage_calendar": "calendar.power_cuts", "grid_import_entity": "sensor.grid_power_2"}
+    assert clean({"event_entity": "", "weather_entity": " "}) == {"event_entity": "", "weather_entity": ""}     # cleared: fine

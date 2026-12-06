@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import time
 
@@ -41,6 +42,12 @@ BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
              "appliance_extras", "update_button", "update_betas", "spread_charge",
              "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice")
+# settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
+ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "forecast_entity", "storm_entity", "away_entity",
+               "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "divert_entity", "export_rates_entity", "event_entity",
+               "dispatch_entity", "carbon_entity", "storm_number_entity", "frost_entity", "outage_calendar")
+ENTITY_LIST_KEYS = ("event_entity",)
+_ENTITY_RX = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
@@ -146,6 +153,13 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 out[k] = str(v or "").strip()
                 if k == "currency":
                     out[k] = "".join(c for c in out[k] if c not in "<>&\"'`")[:8].strip()     # a short symbol: it is shown in the panel
+                if k in ENTITY_KEYS and out[k]:
+                    # an entity's id, or a list of them: anything else (a browser's saved username filled into the box, #331)
+                    # is refused here rather than kept as a setting that silently does nothing
+                    for part in (out[k].split(",") if k in ENTITY_LIST_KEYS else [out[k]]):
+                        if part.strip() and not _ENTITY_RX.fullmatch(part.strip()):
+                            raise SettingsError(f"'{part.strip()[:60]}' is not a Home Assistant entity (they look like sensor.grid_power): "
+                                                "pick one from the list")
                 if k == "divert_entity" and out[k] and out[k].split(".", 1)[0] not in ("switch", "input_boolean"):
                     # switched on and off: a scene or a button cannot be switched off, so the load would never stop
                     raise SettingsError("the load for spare solar must be a switch (switch.* or input_boolean.*)")
