@@ -158,7 +158,7 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                     # is refused here rather than kept as a setting that silently does nothing
                     for part in (out[k].split(",") if k in ENTITY_LIST_KEYS else [out[k]]):
                         if part.strip() and not _ENTITY_RX.fullmatch(part.strip()):
-                            raise SettingsError(f"'{part.strip()[:60]}' is not a Home Assistant entity (they look like sensor.grid_power): "
+                            raise SettingsError(f"{k}: '{part.strip()[:60]}' is not a Home Assistant entity (they look like sensor.grid_power): "
                                                 "pick one from the list")
                 if k == "divert_entity" and out[k] and out[k].split(".", 1)[0] not in ("switch", "input_boolean"):
                     # switched on and off: a scene or a button cannot be switched off, so the load would never stop

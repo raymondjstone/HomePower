@@ -258,7 +258,7 @@ def test_the_spare_solar_load_must_be_a_switch_and_settings_errors_say_what_is_w
 def test_a_setting_that_names_an_entity_refuses_text_that_is_not_one():
     """#331: Edge filled a saved username ('raymond') into the grid-event entity and Settings kept it, as a setting that did
     nothing. An entity setting now takes entity ids only (the grid-event one a comma-separated list of them)."""
-    with pytest.raises(SettingsError, match="'raymond' is not a Home Assistant entity"):
+    with pytest.raises(SettingsError, match="event_entity: 'raymond' is not a Home Assistant entity"):
         clean({"event_entity": "raymond"})
     with pytest.raises(SettingsError, match="'Raymond Stone' is not"):
         clean({"event_entity": "binary_sensor.saving_session, Raymond Stone"})
