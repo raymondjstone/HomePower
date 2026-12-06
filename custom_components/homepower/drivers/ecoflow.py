@@ -265,7 +265,9 @@ class EcoFlowStreamDriver:
         or older while live updates flow). Anything the fresh reading leaves out is taken from the cached one."""
         q = normalise(await self.api.quota(self.sn))
         if q:
-            self._state = {**(self._state or self.last_quota), **q}
+            before = self._state or self.last_quota
+            self._note_changes(before, {**before, **q})          # (folded in here, the next poll would not see a change: #314)
+            self._state = {**before, **q}
             self.last_quota = dict(self._state)
         return self._state or self.last_quota
 

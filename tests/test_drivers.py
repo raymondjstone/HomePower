@@ -911,6 +911,10 @@ def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():
     d.api = FakeApi({**ES5000, "acSocketOnoff": True}); d._cache = None
     asyncio.run(d.read())
     assert len(d.changes) == 1, d.changes                           # (the poll after it does not list it again)
+    # nor the fresh reading taken just before HomePower first changes a setting
+    d.api = FakeApi({**ES5000, "acSocketOnoff": True, "backupSocOnOff": True})
+    asyncio.run(d._fresh())
+    assert [c["key"] for c in d.changes] == ["acSocketOnoff", "backupSocOnOff"], d.changes
 
 
 def test_es5000_originals_survive_a_restart():
