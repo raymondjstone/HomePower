@@ -45,7 +45,7 @@ def parse(text: str) -> list[Period]:
             raise ValueError(f"bad data, line {n}: write it as 'battery: 2026-11-20 to 2026-12-03 13:00'")
         try:
             a, b = _when(m["a"], False), _when(m["b"], True)
-        except ValueError as err:
+        except (ValueError, OverflowError) as err:          # (OverflowError: an end on 9999-12-31 runs to the next day)
             raise ValueError(f"bad data, line {n}: {err}") from err
         if b <= a:
             raise ValueError(f"bad data, line {n}: the end must come after the start")

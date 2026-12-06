@@ -21,6 +21,7 @@ def test_parse_lines():
 @pytest.mark.parametrize("text, words", [
     ("X1 2026-11-20 to 2026-12-03", "line 1: write it as"),
     ("X1: 2026-02-30 to 2026-03-01", "line 1:"),
+    ("X1: 2026-01-01 to 9999-12-31", "line 1: date value out of range"),       # (its end runs to the next day)
     ("X1: 2026-12-03 to 2026-12-02", "the end must come after"),
     ("X1: 2026-12-03 10:00 to 2026-12-03 10:00", "the end must come after"),
     ("\n".join(["X1: 2026-12-01 to 2026-12-02"] * 51), "at most 50"),
