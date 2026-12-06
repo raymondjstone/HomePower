@@ -203,8 +203,11 @@ class AccountingMixin:
             # they count at the cells, so their round trip reads near 100 % where the house sees 80-90 % (#341)
             if self._own_for_efficiency(did, day):
                 return (own[did][0][0], own[did][0][1], stored(did, act), True)
-            if (self.health.base.get(did) or {}).get("own") and mono_now - waiting.setdefault(did, mono_now) <= OWN_COUNTERS_WAIT_S:
+            if (did not in own and (self.health.base.get(did) or {}).get("own")
+                    and mono_now - waiting.setdefault(did, mono_now) <= OWN_COUNTERS_WAIT_S):
                 return None          # its week runs on its own counters, not reported yet since a restart: wait for them a while
+            # (while it does report them but HomePower's counting no longer misses energy, its week moves back to that
+            # counting now: waiting would never end, as the wait restarts at every reading of them)
             return (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out"), stored(did, act), False)
         totals = {did: lifetime(did, act) for did, act in actuals.items()}
         self.health.update(now.strftime("%G-W%V"), {did: v for did, v in totals.items() if v is not None})

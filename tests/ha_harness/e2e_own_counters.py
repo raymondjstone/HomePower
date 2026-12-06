@@ -30,6 +30,12 @@ async def main():
     await cycle()
     assert coord.health.base["a"]["own"] == 1.0, coord.health.base        # its week runs on its own counters
     print("own      : read; the week runs on them only while HomePower's counting misses energy")
+    del coord.own_counters.gap                                             # HomePower's counting catches up again...
+    await cycle()
+    assert coord.health.base["a"]["own"] == 0.0, "still reporting them: no waiting, back to HomePower's counting"
+    coord.own_counters.gap = lambda did, today: "short"
+    await cycle()
+    assert coord.health.base["a"]["own"] == 1.0, coord.health.base
 
     fake.put(10262, 0); fake.put(10264, 0)                                 # it stops reporting them (zeros: not counters)
     await cycle()
