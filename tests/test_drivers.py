@@ -302,6 +302,9 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
             try:
                 _failing_reads(d.client, {10233: ModbusError("no reply")})
                 assert (await d.read()).eps_w is None and d._eps_ok is True   # no answer: asked again next time
+                for code in (6, 11):                                            # busy / gateway (its Modbus server restarting): a
+                    _failing_reads(d.client, {10233: ModbusError("busy", code=code)})   # passing refusal, asked again (#315)
+                    assert (await d.read()).eps_w is None and d._eps_ok is True, code
             finally:
                 await d.close()
             m = AnkerModbusDriver(cfg(dev.port))

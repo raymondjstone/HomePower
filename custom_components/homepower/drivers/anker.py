@@ -342,14 +342,15 @@ class AnkerModbusDriver:
 
     async def _refresh_eps(self) -> None:
         """A Solarbank's off-grid (backup) port: its power now (10233-10234, signed 32-bit W; the E5000 Pro has it). A model
-        that refuses the register is not asked again; no answer leaves it unknown this cycle."""
+        that refuses the register as one it does not have (illegal function / address) is not asked again; any other refusal
+        (busy, a gateway error while its Modbus server restarts) or no answer leaves it unknown this cycle (#315)."""
         if self.config.kind not in EPS_MODELS or not self._eps_ok:
             return
         try:
             r = await self.client.read_input(10233, 2)
         except ModbusError as err:
             self._eps = None
-            if err.code is not None:
+            if err.code in (1, 2):
                 self._eps_ok = False
             return
         w = to_i32(r[0], r[1], self._order or "big")
