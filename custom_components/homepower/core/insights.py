@@ -38,6 +38,16 @@ class LoadProfile:
                 self.avg[k] = [max(0.0, finite(x)) for x in a_k]
                 self.n[k] = [max(0, int(finite(x))) for x in n_k]
         self._cur: list[Any] | None = None    # [(kind, slot, date), sum, count]
+        # the half-hour under way when it was saved: picked up again, so a restart inside it adds to the same visit rather
+        # than blending a second one for the same half-hour (#334)
+        cur = d.get("cur")
+        try:
+            if isinstance(cur, list) and len(cur) == 5 and cur[0] in ("wd", "we") and 0 <= int(cur[1]) < 48:
+                total, count = finite(cur[3]), int(finite(cur[4]))
+                if total >= 0 and count > 0:
+                    self._cur = [(cur[0], int(cur[1]), date.fromisoformat(str(cur[2]))), total, count]
+        except (TypeError, ValueError):
+            self._cur = None
 
     @staticmethod
     def _slot(t: datetime) -> tuple[str, int]:
@@ -89,11 +99,13 @@ class LoadProfile:
         return total
 
     def dump(self) -> dict[str, Any]:
-        # A visit in progress counts too once it has enough samples, but only in the copy that is saved: folding it for real on
-        # every save (every few minutes) would turn one half-hour into many "visits" and make a new day look like days of history.
-        avg, n = {k: list(v) for k, v in self.avg.items()}, {k: list(v) for k, v in self.n.items()}
-        self._blend(avg, n, self._cur)
-        return {"avg": {k: [round(x, 1) for x in v] for k, v in avg.items()}, "n": n}
+        # The visit in progress is saved as it is (not folded: folding it on every save, every few minutes, would turn one
+        # half-hour into many "visits"); loaded again, it carries on, or is folded once the next half-hour begins (#334)
+        out: dict[str, Any] = {"avg": {k: [round(x, 1) for x in v] for k, v in self.avg.items()}, "n": {k: list(v) for k, v in self.n.items()}}
+        if self._cur is not None:
+            (kind, i, day), total, count = self._cur
+            out["cur"] = [kind, i, day.isoformat(), round(total, 1), count]
+        return out
 
 
 def auto_target_soc(usage_wh: float | None, capacity_wh: float, floor_pct: float, margin: float = 1.15,
