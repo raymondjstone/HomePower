@@ -1229,8 +1229,8 @@ sensors there.
 - Anker batteries, from Anker's published registers (the readings the Anker SOLIX Extras integration adds): battery
   temperature, operating status (on grid, off grid, standby, fault), and the charging and discharging power it can take
   now (lower when it is cold). Solarbanks also: on the E5000 Pro what the off-grid (backup) port gives now, battery
-  heating power (while it takes power in: what goes in, its own solar included, beyond what charges the battery or leaves
-  by its backup port), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
+  heating power (while it takes power in: what goes in, its own solar included, beyond what charges the battery; its
+  backup port is fed past it then), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
   lifetime totals: charged, discharged, house use, grid import and export.
 
 **Switches:** Pause control, Backup mode, Away mode.

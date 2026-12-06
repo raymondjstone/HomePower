@@ -118,15 +118,18 @@ def battery_ac_w(a: Actual) -> float:
 
 
 def heating_w(a: Actual) -> float | None:
-    """A battery heating itself (a Solarbank in the cold): what goes into it that neither charges the battery nor leaves by its
-    backup port. In: its AC side (when it takes power in), its own solar and its battery's discharge; out: its battery's charge
-    and its backup port. Only while it takes power in on its AC side (as the Anker SOLIX Extras integration counts it): at other
-    times the small conversion losses would read as heating. None without the readings it needs."""
+    """A battery heating itself (a Solarbank in the cold): what goes into it that does not charge the battery. In: its AC side
+    (when it takes power in) and its own solar; out: its battery's charge. Only while it takes power in on its AC side (as the
+    Anker SOLIX Extras integration counts it): at other times the small conversion losses would read as heating. None without
+    the readings it needs.
+    Its backup port is not taken off (#335): while a Solarbank takes power in, the port is fed from the grid straight through
+    and its AC figure (10006) leaves it out (live: 950 W in, 950 W charging, 270 W on the port); taking the port off hid any
+    heating up to the port's load."""
     if a.ac_w is None or a.power_w is None:
         return None
     if a.ac_w >= 0:
         return 0.0
-    return float(round(max(0.0, -a.ac_w + max(0.0, a.pv_w or 0.0) - a.power_w - max(0.0, a.eps_w or 0.0))))
+    return float(round(max(0.0, -a.ac_w + max(0.0, a.pv_w or 0.0) - a.power_w)))
 
 
 def battery_pv_used(a: Actual) -> float | None:

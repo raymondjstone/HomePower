@@ -438,8 +438,8 @@ class BackupPortPower(_LiveReading):
 
 
 class HeatingPower(_LiveReading):
-    """A Solarbank heating its battery (core/models.heating_w): what goes in that neither charges the battery nor leaves by its
-    backup port, while it takes power in on its AC side. 0 otherwise."""
+    """A Solarbank heating its battery (core/models.heating_w): what goes in that does not charge the battery, while it takes
+    power in on its AC side. 0 otherwise."""
 
     _attr_device_class = SensorDeviceClass.POWER
     _attr_state_class = SensorStateClass.MEASUREMENT

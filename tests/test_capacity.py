@@ -101,7 +101,9 @@ def test_heating_power_from_the_energy_balance():
     a = lambda **k: Actual(online=True, **k)
     assert heating_w(a(ac_w=-500.0, power_w=400.0)) == 100.0                       # 500 W in, 400 W into the battery
     assert heating_w(a(ac_w=-200.0, power_w=400.0, pv_w=300.0)) == 100.0          # its own solar feeds the battery too
-    assert heating_w(a(ac_w=-500.0, power_w=300.0, eps_w=150.0)) == 50.0          # and its backup port takes some
+    assert heating_w(a(ac_w=-500.0, power_w=300.0, eps_w=150.0)) == 200.0         # its backup port is fed past it (#335)
+    assert heating_w(a(ac_w=-950.0, power_w=950.0, eps_w=270.0)) == 0.0           # (live: an E5000 Pro grid-charging, port in use)
+    assert heating_w(a(ac_w=-1050.0, power_w=950.0, eps_w=270.0)) == 100.0        # heating less than the port's load is seen
     assert heating_w(a(ac_w=-100.0, power_w=400.0, pv_w=300.0)) == 0.0           # all of it into the battery: none
     assert heating_w(a(ac_w=300.0, power_w=-300.0)) == 0.0                        # giving power out: not counted
     assert heating_w(a(ac_w=None, power_w=1.0)) is None and heating_w(a(ac_w=-5.0, power_w=None)) is None
