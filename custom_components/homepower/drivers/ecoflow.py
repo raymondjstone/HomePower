@@ -56,6 +56,8 @@ BACKOFF_S = 300            # after a rate limit or a refusal, leave EcoFlow alon
 REFUSED_CODES = ("1006",)  # the model does not accept these commands through the developer API
 _SETTINGISH = re.compile(r"backup|reserve|cfg|mode|onoff|switch|limit|timer|task|enable|strateg|schedul|feed", re.I)
 _TELEMETRY = re.compile(r"pwr|power|watt|volt|temp|energy|cur(rent)?$|freq|cycle|^bpSoc$|^soc$|f32|show|time$|stamp", re.I)
+_CLOCK = re.compile(r"(^|_)ts$|stamp", re.I)     # when the cloud last heard from it (quota_cloud_ts): changes every reading, text or not
+_PRIVATE = re.compile(r"sn$|serial|ssid|wifi|pass|mac|addr|ip$|token", re.I)   # serials and the like: no setting, and kept out of reports
 
 
 def setting_changes(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, Any]]:
@@ -64,8 +66,8 @@ def setting_changes(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, 
     out = []
     for k in sorted(set(old) | set(new)):
         a, b = old.get(k), new.get(k)
-        if a == b or k not in old:
-            continue                      # unchanged, or a key we had never seen (not a change)
+        if a == b or k not in old or k not in new or _CLOCK.search(k) or _PRIVATE.search(k):
+            continue                      # unchanged, a key we had never seen, or one this reading left out (not a change), or a clock (#338)
         flag = isinstance(b, (bool, str)) or isinstance(a, (bool, str))
         if (flag or _SETTINGISH.search(k)) and not (_TELEMETRY.search(k) and not flag):
             out.append({"key": k, "from": a, "to": b})
