@@ -314,6 +314,7 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
                 a = await m.read()
                 assert a.totals == {"charge": 1234.5, "discharge": 1100.0, "load": 3000.0, "grid_in": 500.0, "grid_out": 700.0}
                 assert a.eps_w is None                                        # (no backup port read: not an E5000 Pro)
+                assert a.ac_w is not None and a.ac_port_apart is True        # its AC figure: the grid side, its port not in it (#318)
                 dev.put(10034, 7000 + 65536)                                  # one read 6553.6 kWh too high (a word slipped)
                 assert (await m.read()).totals["grid_out"] == 700.0           # not taken on its own
                 dev.put(10034, 7001)
@@ -345,6 +346,7 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
             try:
                 a = await x.read()
                 assert a.eps_w is None and a.totals is None
+                assert a.ac_port_apart is False                               # an X1's AC figure (solar + battery) includes its port
             finally:
                 await x.close()
     asyncio.run(go())
@@ -692,6 +694,8 @@ def test_ecoflow_says_which_of_its_own_sockets_are_on():
     assert dec({"20_1.acSocketOnoff": False}) == ()                                 # reported, and off
     assert dec({"acSocketOnoff": True}) == ("AC socket",)
     assert dec({}) is None and dec({"relay2Onoff": "on"}) is None                   # not reported (or not a switch value)
+    apart = lambda q: EcoFlowStreamDriver._decode(normalise({"soc": 50, **q})).ac_port_apart
+    assert apart({"onGridPwr": 0}) is True and apart({}) is False                   # its grid side only, where it reports one (#318)
 
 
 def test_ecoflow_ac5000_style_readings_decode_and_stay_read_only():

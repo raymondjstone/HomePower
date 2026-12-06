@@ -551,6 +551,7 @@ class ReportsMixin:
                     "power_w": act.power_w if act else None,
                     "pv_w": act.pv_w if act and act.online else None, "has_solar": self._has_solar(a.config),
                     "ac_w": act.ac_w if act and act.online else None,
+                    "ac_port_apart": bool(act and act.ac_port_apart),     # (its ac_w leaves its backup port out: #318)
                     "pv_used_w": battery_pv_used(act) if act and act.online else None,
                     "mode": act.mode.value if act and act.mode else None,
                     "protected": bool(act and act.protected), "off_grid": bool(act and act.off_grid),

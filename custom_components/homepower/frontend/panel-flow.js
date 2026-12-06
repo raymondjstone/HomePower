@@ -176,12 +176,14 @@ export default (U) => {
     for (const b of (sf && sf.branches) || []) if (b.parent && b.w != null) port[b.parent] = (port[b.parent] || 0) + b.w;
     // each battery's line into the house: what it puts out on its AC side (its own solar and its battery together: what it
     // says, else its solar less its charging; weak solar its inverter cannot start on is then not counted), less what its
-    // backup port gives the sockets on it. + towards the house.
+    // backup port gives the sockets on it, where that is in it (a Solarbank's or a STREAM 5000's own AC figure is its grid side
+    // only, #318). + towards the house.
     for (const b of bats) {
       const lv = b.r.lv || {};
       b.pv = lv.online && lv.pv_w != null ? lv.pv_w : null;
       const ac = lv.ac_w != null ? lv.ac_w : b.w == null ? null : (b.pv || 0) - b.w;
-      b.toHouse = ac == null ? null : ac - (port[b.d.device_id] || 0);
+      const portIn = !(lv.ac_w != null && lv.ac_port_apart);
+      b.toHouse = ac == null ? null : ac - (portIn ? port[b.d.device_id] || 0 : 0);
     }
     let house = this.live.house_w;
     // (other inverters' solar never below 0 here, as in the backend's figure: a standby draw is not the house's use)
