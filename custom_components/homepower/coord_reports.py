@@ -710,14 +710,28 @@ class ReportsMixin:
 
         s, unit = self.settings, self._unit(rates)
         peak = s.price_peak if s.price_peak is not None else (rates.peak if rates is not None else None)
-        if peak is None and rates is not None and len(rates.slots) <= 1:   # a plain "price now" sensor (a Glow's rate): a flat tariff
-            # (with a table of half-hourly prices, Agile say, one half-hour's price is no flat tariff: no line of your own)
-            peak = rates.price_at(dt_util.now())
         cheap = s.price_offpeak if s.price_offpeak is not None else (rates.offpeak if rates is not None else None)
         wins = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.windows if rates is not None else [])]
 
         def main(p: float | None) -> float | None:
             return None if p is None else round(to_main_units(p, unit), 4)
+
+        if peak is None and rates is not None and len(rates.slots) <= 1:   # a plain "price now" sensor (a Glow's rate)
+            # (with a table of half-hourly prices, Agile say, one half-hour's price is no flat tariff: no line of your own)
+            b = self.tariff_bands or {}
+            levels = ([x for x in b.get("levels") or [] if isinstance(x.get("price"), (int, float))]
+                      if not b.get("varies") and b.get("entity") == self._rates_entity() else [])     # (this sensor's)
+            if len(levels) > 1:
+                # its recorded levels (#339): the price now alone made the night rate "peak" at night and left the cheap rate
+                # out. Main units already. Dearer levels than the cheapest are one peak, weighted by their hours.
+                low = min(levels, key=lambda x: x["price"])
+                dear = [x for x in levels if x is not low]
+                hours = sum(float(x.get("hours") or 0) for x in dear)
+                top = (sum(x["price"] * float(x.get("hours") or 0) for x in dear) / hours if hours > 0
+                       else max(x["price"] for x in dear))
+                wins = wins or [(w[0], w[1]) for w in low.get("windows") or [] if len(w) == 2]
+                return comparison_lines(round(top, 4), main(cheap) if cheap is not None else round(low["price"], 4), wins)
+            peak = rates.price_at(dt_util.now())                         # one level seen (or not yet known): a flat tariff
 
         return comparison_lines(main(peak), main(cheap), wins)
 
