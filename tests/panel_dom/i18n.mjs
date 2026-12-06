@@ -46,6 +46,10 @@ must("every text in en.js is used (run tools/i18n_extract.mjs after removing tex
     for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/\}[ (]+([a-z]{3,}(?: [a-z]+)*)\)?["<`]/g)) {
       if (!/^(tbody|tr|td)$/.test(m[1])) shown.push(`${f}: \${...} ${m[1]}`);       // (a selector: "#reg-t-${id} tbody")
     }
+    // ... or just before a value in an inline tag ("lowest <b>${n}</b>": the tag round the value hid the word from the tool)
+    for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/[`>]([a-z]{3,}(?: [a-z]+)*):? <(?:b|strong|i|em|span)>\$\{/g)) {
+      shown.push(`${f}: ${m[1]} <b>\${...}`);
+    }
   }
   must("no word is written into a tag untranslated", shown.length === 0, shown.join(", "));
 }

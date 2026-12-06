@@ -125,8 +125,8 @@ export default (U) => {
     }
     const nt = s.fixed ? { lo, hi, ticks: [0, 25, 50, 75, 100] } : this._niceTicks(lo, hi, 4);
     const main = series[0], mv = main.pts.map((p) => p.v);
-    const facts = [`${_t("history.now")} <b>${s.fmt(mv[mv.length - 1])}</b>`, `lowest <b>${s.fmt(Math.min(...mv))}</b>`, `highest <b>${s.fmt(Math.max(...mv))}</b>`];
-    if (!s.raw) facts.push(`average <b>${s.fmt(mv.reduce((a, v) => a + v, 0) / mv.length)}</b>`);
+    const facts = [`${_t("history.now")} <b>${s.fmt(mv[mv.length - 1])}</b>`, _t("history.lowest", { p0: s.fmt(Math.min(...mv)) }), _t("history.highest", { p0: s.fmt(Math.max(...mv)) })];
+    if (!s.raw) facts.push(_t("history.average", { p0: s.fmt(mv.reduce((a, v) => a + v, 0) / mv.length) }));
     const legend = series.length > 1 ? series.map((x) => {
       const off = this._isHidden(chart, x.key);
       return `<button type="button" class="lg${off ? " off" : ""}" data-act="hist-legend" data-key="${esc(x.key)}" aria-pressed="${!off}" title="${off ? _t("history.show") : _t("history.hide")}"><i class="sw" style="background:${x.color}"></i>${esc(x.name)}</button>`;
