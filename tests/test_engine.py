@@ -695,3 +695,14 @@ def test_a_schedule_does_not_discharge_a_battery_whose_charge_level_cannot_be_re
     r = compute(world([d], overrides={"a": Desired(Mode.DISCHARGE, 800)}))     # the user's own override still does
     assert r.wants["a"].mode is Mode.DISCHARGE
     assert compute(world([dev(soc=60)], schedules=[sched(mode=Mode.DISCHARGE, power=1500)])).wants["a"].mode is Mode.DISCHARGE
+
+
+def test_a_shared_discharge_total_goes_to_the_batteries_that_can_give_it():
+    # a battery whose charge level cannot be read is held (#300) and an offline one is sent nothing: neither takes a share of
+    # the schedule's total, or the others would give less than it asks for
+    e = ScheduleEntry("s", frozenset(), time(21), time(23), Desired(Mode.DISCHARGE, 3000), total_power_w=3000)
+    for other in (dev("b", soc=None, md=5000), dev("b", soc=50, md=5000, online=False)):
+        r = compute(world([dev("a", soc=50, md=5000), other], schedules=[e]))
+        assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w == 3000
+        if other.actual.online:
+            assert r.wants["b"].mode is Mode.HOLD
