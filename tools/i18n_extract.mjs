@@ -83,7 +83,10 @@ const jsStr = (s) => JSON.stringify(s);
 
 // ------------------------------------------------------------------ one file
 function transform(file) {
-  const src = fs.readFileSync(path.join(FRONT, file), "utf8");
+  // (worked on with LF: a template literal's raw text is LF by the language's rule, so a CRLF checkout (Windows,
+  // core.autocrlf) read as changed everywhere; the file keeps its own line endings when written)
+  const read = fs.readFileSync(path.join(FRONT, file), "utf8"), crlf = read.includes("\r\n");
+  const src = crlf ? read.replace(/\r\n/g, "\n") : read;
   const ast = acorn.parse(src, { ecmaVersion: "latest", sourceType: "module" });
   const prefix = file.replace(/^panel-|\.js$/g, "").replace("homepower-", "");
   const parents = new Map();
@@ -354,7 +357,7 @@ function transform(file) {
   }
 
   const out = gen(0, src.length);
-  return { out, changed: out !== src };
+  return { out: crlf ? out.replace(/\r?\n/g, "\r\n") : out, changed: out !== src };
 }
 
 let left = 0;
