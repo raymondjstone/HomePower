@@ -40,5 +40,33 @@ check(icon() && icon().getAttribute("title").endsWith("AC socket"), "and on the 
 show([]);
 check(!icon(), "Batteries tab, all off: no icon");
 
+// the Flow chart: a badge on the battery's circle, shown and hidden as the live figures come in (the chart is not redrawn)
+el.tab = "flow"; show(["AC 1", "AC 2"]);
+await sleep(50);
+const badge = () => el.shadowRoot.querySelector("#fn-bat-a .fsock");
+const node = () => el.shadowRoot.getElementById("fn-bat-a");
+check(badge() && !badge().hidden && badge().title === "Its own socket is switched on: AC 1, AC 2", "Flow: the socket badge on the battery, naming its outlets");
+check(/Its own socket is switched on: AC 1, AC 2$/.test(node().title), "Flow: and in the battery's hover text");
+const drawn = badge();
+el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, sockets_on: [] } } };
+el._flowPatch();
+check(badge() === drawn && badge().hidden && !/socket/.test(node().title), "Flow: hidden again when its outlets are off (patched, not redrawn)");
+el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, sockets_on: ["AC 1"], online: false } } };
+el._flowPatch();
+check(badge().hidden, "Flow: an offline battery shows no badge");
+
+// an Anker Solarbank: its backup port giving power (it reports the power, not a switch: in use from 10 W, #316)
+const port = (w, extra = {}) => { el.live = { ...el.live, devices: { ...el.live.devices, a: { ...el.live.devices.a, sockets_on: [], backup_w: w, online: true, ...extra } } }; el._flowPatch(); };
+port(287);
+check(!badge().hidden && badge().title === "Its backup port is in use: 287 W", "Solarbank: the backup port in use shows the badge, with its power");
+port(4);
+check(badge().hidden, "Solarbank: a few watts (its own draw) is not in use");
+port(null);
+check(badge().hidden, "Solarbank: no reading, no badge");
+port(287, { sockets_on: ["AC 1"] });
+check(badge().title === "Its own socket is switched on: AC 1 · Its backup port is in use: 287 W", "both said together");
+el.tab = "overview"; el._lastHtml = ""; el._render();
+check(icon() && icon().getAttribute("title").endsWith("287 W"), "Solarbank: the icon on Overview too");
+
 console.log(failures ? "FAIL" : "ok  ", "battery socket icon");
 process.exit(failures ? 1 : 0);

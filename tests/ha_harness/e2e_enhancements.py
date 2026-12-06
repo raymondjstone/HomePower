@@ -185,6 +185,7 @@ async def anker_sensors():
     try:
         assert ents["AnkerTotal:charge"].native_value == 1234.5 and ents["AnkerTotal:grid_out"].native_value == 700.0, ents["AnkerTotal:charge"].native_value
         assert ents["OperatingStatus"].native_value == "on_grid" and "BackupPortPower" not in ents and "HeatingPower" in ents
+        assert h.coord.view()["devices"]["a"]["backup_w"] is None        # a model without the port: no backup power (#316)
         assert ents["HousePower"].native_value is None or isinstance(ents["HousePower"].native_value, int)
     finally:
         await h.stop()
@@ -192,6 +193,7 @@ async def anker_sensors():
     try:
         assert ents["BackupPortPower"].native_value == 120.0 and not any(k.startswith("AnkerTotal") for k in ents)
         assert ents["AvailablePower:charge"].native_value == 3600.0
+        assert h.coord.view()["devices"]["a"]["backup_w"] == 120.0     # the panel's socket icon: the backup port in use (#316)
     finally:
         await h.stop()
     print("anker    : totals on the published models only, backup port on the E5000 Pro, status and power limits on all")

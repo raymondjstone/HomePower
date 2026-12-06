@@ -1151,6 +1151,7 @@ export default {
  "overview.idle": "Idle",
  "overview.if_the_grid_went_down_now": "If the grid went down now",
  "overview.importing": "Importing",
+ "overview.its_backup_port_is_in_use": "Its backup port is in use: {p0}",
  "overview.its_own_socket_is_switched_on": "Its own socket is switched on: {p0}",
  "overview.kwh": "/kWh",
  "overview.kwh_of": "{p0} of {p1}",

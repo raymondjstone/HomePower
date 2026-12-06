@@ -555,6 +555,7 @@ class ReportsMixin:
                     "mode": act.mode.value if act and act.mode else None,
                     "protected": bool(act and act.protected), "off_grid": bool(act and act.off_grid),
                     "sockets_on": list(act.sockets_on) if act and act.online and act.sockets_on else [],    # (#312)
+                    "backup_w": act.eps_w if act and act.online else None,       # a Solarbank's backup port, giving now (#316)
                     "limits": list(act.limits) if act and act.limits else None,
                     "temp_c": act.temp_c if act else None, "firmware": act.firmware if act else None,
                     **pack_fields(act),          # its battery packs (an X1's modules) and rated capacity: the Batteries tab

@@ -934,9 +934,11 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **What if I changed the battery settings? (Insights):** HomePower now also records your house load and solar every half-hour. Once it has at least 3 days it replays them through a simple battery model on the first tariff in Compare tariffs, with two sets of reserve and cheap-rate top-up percentages side by side, and shows the cost difference. It is an estimate (95% one-way efficiency, all batteries as one, none of HomePower's other rules).
 - **Weekly digest:** tick *Also send a weekly digest* in Settings > Alerts for one message every Monday (at the daily summary time, or 08:00): savings, grid use, outages, battery efficiency and health, and any cheaper-tariff flag.
 - **Downloads and charts:** the tariff comparison (with its monthly table) and the grid outage list have a *Download CSV* link, and the temperature and pack balance card draws each battery's daily peak temperature as a line over up to 60 days.
-- **A battery's own socket on (EcoFlow):** a small green socket icon by the battery's name (Overview and Batteries) while one of
-  its own outlets is switched on: a STREAM's AC 1 / AC 2, or a STREAM 5000-series' AC socket. Hover over it to see which.
-  What the outlet powers counts as the battery discharging: EcoFlow's cloud gives no separate reading for it.
+- **A battery's own sockets in use:** a small green socket icon by the battery's name (Overview and Batteries) and on its
+  circle in the Flow chart, while one of its own outlets is switched on (EcoFlow: a STREAM's AC 1 / AC 2, or a STREAM
+  5000-series' AC socket) or its backup port gives power (Anker E5000 Pro: 10 W or more). Hover over it to see which, and
+  the Solarbank's power. Anker reports the port's power rather than a switch, so an idle port with nothing drawing shows
+  nothing. An EcoFlow outlet's use counts as the battery discharging: EcoFlow's cloud gives no separate reading for it.
 - **Grid outages (Insights):** each time an X1 reports the grid down, HomePower records when it started and ended and the charge level at both, so you can see how often the grid drops and whether the battery rode through.
 - **Battery temperature and pack balance (Insights, X1):** the hottest temperature each day and how far apart the battery pack voltages are (a percentage of their average) for the last 14 days. HomePower alerts you if the spread doubles against its usual or the X1's internal temperature passes 65 °C.
 - **Reserve by solar forecast (Settings > Backup & away):** set a forecast threshold in kWh and a reserve percentage. On a day forecast below the threshold (today's forecast before midday, tomorrow's after) batteries are not drained below the reserve; on a sunny day they go down to their normal minimum. Unlike backup mode it never charges from the grid, it only stops discharging. Needs a solar forecast.

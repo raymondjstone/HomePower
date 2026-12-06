@@ -120,6 +120,9 @@ main{padding:16px 24px;margin:0 auto}
 #fn-grid .fcirc{--bc:var(--hp-auto)}#fn-solar .fcirc{--bc:var(--hp-solar)}
 
 .fnode.off{opacity:.45}
+.fnode .fsock{position:absolute;top:2%;right:2%;width:26%;height:26%;border-radius:50%;background:var(--card-background-color);
+  border:2px solid var(--hp-ok);box-sizing:border-box;display:flex;align-items:center;justify-content:center;--mdc-icon-size:70%;color:var(--hp-ok)}
+.fnode .fsock[hidden]{display:none}
 .fnode[data-act=hist]:hover{background:none}.fnode[data-act=hist]:hover .fcirc{box-shadow:0 0 0 3px var(--primary-color)}
 .flbl{position:absolute;transform:translate(-50%,-50%);font-size:clamp(11px,1.7cqi,14px);font-weight:600;padding:1px 8px;border-radius:10px;background:var(--card-background-color);border:2px solid transparent;white-space:nowrap;opacity:0;transition:opacity .3s}
 .flbl.on{opacity:1;box-shadow:0 1px 4px rgba(0,0,0,.15)}
