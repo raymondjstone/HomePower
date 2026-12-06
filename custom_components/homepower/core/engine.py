@@ -156,8 +156,10 @@ def _floor(caps: Capabilities, w: World) -> int:
 
 def _zero_import(w: World, dev: DevIn) -> Desired:
     act, caps = dev.actual, dev.config.caps
-    if w.grid_w is None or not act.online:
-        return desired_for(None, caps, act.soc)  # fail safe: HOLD
+    if w.grid_w is None or not w.grid_fresh or not act.online:
+        # fail safe: HOLD. A reading too old to steer by (a sensor stuck on its last value) would be chased for good: stuck on
+        # exporting, the battery would charge from the grid; on importing, run itself down to its floor
+        return desired_for(None, caps, act.soc)
     # another battery charging from its own panels never passes the house meter, so only the rest of its charging is "other charge"
     other_charge = sum(max(0.0, (o.actual.power_w or 0.0) - max(0.0, o.actual.pv_w or 0.0)) for o in w.devices if o is not dev and o.actual.online)
     cur = act.set_power_w or 0
@@ -515,8 +517,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             guarded = apply_load_rules(guarded, w.load_blocks)
         res.wants[did] = guarded
 
-    # ---- 4. grid guards for batteries nobody has instructed
-    if w.grid_w is not None:
+    # ---- 4. grid guards for batteries nobody has instructed (not on a reading too old to steer by: stuck on export, the
+    # export guard would charge from the grid for good; on import, peak shaving would discharge to the floor)
+    if w.grid_w is not None and w.grid_fresh:
         free = [d for d in w.devices if d.config.device_id not in res.wants and d.actual.online
                 and d.controllable and d.actual.soc is not None]
         if S.peak_shaving and S.import_limit_w and "discharge" not in w.load_blocks:
@@ -566,7 +569,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # battery is soaking up never shows at the meter, and a battery's discharge going out is not solar: so the batteries are taken out of
     # the reading (else: hold, release, hold...).
     solar_about = (any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
-                   or (w.grid_w is not None and w.grid_w <= 100 and w.grid_w - online_net < -50))   # clearly importing: not surplus
+                   or (w.grid_w is not None and w.grid_fresh and w.grid_w <= 100 and w.grid_w - online_net < -50))   # clearly importing: not surplus
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         if (did in res.wants or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes or solar_about
@@ -604,7 +607,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # ---- 6. overall caps across everything combined
     res.wants.update(apply_totals(
         {k: (v, by_id[k].config.caps, by_id[k].config.priority) for k, v in res.wants.items()},
-        charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w, online_net),
+        charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net),   # (old: the limit itself)
         S.discharge_cap_w,
     ))
 

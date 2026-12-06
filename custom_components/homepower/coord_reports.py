@@ -257,8 +257,8 @@ class ReportsMixin:
             age = self.grid_age_s
             fresh = age is None or age <= GRID_SLOW_AFTER_S
             add("grid_fresh", fresh, "Grid reading is live", "" if fresh else
-                f"The reading from {self.grid_source} is {age / 60:.0f} min old. Solar-only charging, peak shaving and the export "
-                "limit need a live reading: pick a faster grid sensor in Settings, or add a smart meter on the grid connection (Meters tab) and put it first in "
+                f"The reading from {self.grid_source} is {age / 60:.0f} min old. Solar-only charging, zero-import, peak shaving and "
+                "the export limit need a live reading (over 5 minutes old, they wait): pick a faster grid sensor in Settings, or add a smart meter on the grid connection (Meters tab) and put it first in "
                 "Settings > Grid meter.", "tab", "settings")
         for x in self._idle_settings():
             tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith("idle_schedule") else "settings"

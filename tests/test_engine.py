@@ -715,3 +715,17 @@ def test_a_shared_total_skips_a_battery_its_charge_level_stops():
         r = compute(world([dev("a", soc=50, mc=5000, md=5000), dev("b", soc=soc, mc=5000, md=5000)], schedules=[e]))
         assert r.wants["a"].mode is mode and r.wants["a"].power_w == 3000
         assert r.wants["b"].mode is Mode.HOLD
+
+
+def test_a_grid_reading_too_old_to_steer_by_is_not_chased():
+    # a sensor stuck on its last value: on exporting, zero-import and the export guard would charge from the grid for good; on
+    # importing, zero-import and peak shaving would run the batteries down to their floor
+    zi = Settings(import_limit_w=None, zero_import_device="a")
+    assert compute(world([dev(power=0)], settings=zi, grid_w=-2000, grid_fresh=False)).wants["a"].mode is Mode.HOLD
+    assert compute(world([dev(power=0)], settings=zi, grid_w=1500, grid_fresh=False)).wants["a"].mode is Mode.HOLD
+    assert compute(world([dev(power=0)], settings=zi, grid_w=-2000)).wants["a"].mode is Mode.CHARGE      # (fresh: followed)
+    ps = Settings(import_limit_w=7000, peak_shaving=True)
+    assert "a" not in compute(world([dev(soc=80)], settings=ps, grid_w=9000, grid_fresh=False)).wants
+    eg = Settings(import_limit_w=None, export_limit_w=3000)
+    assert "a" not in compute(world([dev(soc=50, power=0)], settings=eg, grid_w=-5000, grid_fresh=False)).wants
+    assert compute(world([dev(soc=50, power=0)], settings=eg, grid_w=-5000)).wants["a"].mode is Mode.CHARGE
