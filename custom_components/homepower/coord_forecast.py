@@ -42,6 +42,7 @@ class ForecastMixin:
         _weather_busy: Any
         _weather_at: Any
         _has_solar: Any
+        _dispatching: Any
         _takes_other_solar: Any
         profile: Any
         adapters: list[DeviceAdapter]
@@ -295,7 +296,10 @@ class ForecastMixin:
         if not s.solar_room or not solar:
             return {}
         windows = bool(rates and rates.windows)
-        t0 = (cast(RateTable, rates).cheap_window_end(now) if windows else None) or now     # charging stops when the cheap rate ends
+        # charging stops when the cheap rate ends: the window under way, or else the next one (the charge still to come). Outside
+        # one, "now" made the evening's use count as room and the Diagnostics read "charging ends" at the time of reading; a
+        # running Intelligent Octopus dispatch charges now, so it ends about now
+        t0 = (cast(RateTable, rates).next_cheap_end(now) if windows and not self._dispatching() else None) or now
         sun = self._sun(t0.date())
         if sun is not None and t0 >= sun[1]:
             sun = self._sun(t0.date() + timedelta(days=1))

@@ -53,3 +53,18 @@ def test_a_daily_time_the_clocks_skip_is_due_at_the_jump():
     assert since(datetime(2027, 3, 28, 2, 5, tzinfo=L), time(0, 45)) == 1200, "00:45 GMT to 02:05 BST is 20 real minutes"
     assert since(datetime(2027, 3, 29, 8, 0, tzinfo=L), time(9, 0)) == -3600
     assert since(datetime(2027, 3, 29, 8, 0), time(7, 0)) == 3600, "no zone: the wall clock"
+
+
+def test_the_next_cheap_window_end_is_the_one_under_way_or_the_next():
+    r = RateTable(peak=0.3, offpeak=0.13, offpeak_start=time(23, 30), offpeak_end=time(7, 30))
+    # outside the window, in the evening: the coming night's end, not now (#337)
+    assert r.next_cheap_end(datetime(2026, 12, 6, 18, 3, tzinfo=LON)) == datetime(2026, 12, 7, 7, 30, tzinfo=LON)
+    # in the morning after it: the next night's
+    assert r.next_cheap_end(datetime(2026, 12, 6, 8, 0, tzinfo=LON)) == datetime(2026, 12, 7, 7, 30, tzinfo=LON)
+    # inside it: this one's
+    assert r.next_cheap_end(datetime(2026, 12, 7, 1, 0, tzinfo=LON)) == datetime(2026, 12, 7, 7, 30, tzinfo=LON)
+    # exactly at its start, on the minute: this one's
+    assert r.next_cheap_end(datetime(2026, 12, 6, 23, 30, tzinfo=LON)) == datetime(2026, 12, 7, 7, 30, tzinfo=LON)
+    # seconds before the start: still the coming one
+    assert r.next_cheap_end(datetime(2026, 12, 6, 23, 29, 59, tzinfo=LON)) == datetime(2026, 12, 7, 7, 30, tzinfo=LON)
+    assert RateTable(peak=0.3).next_cheap_end(datetime(2026, 12, 6, 18, 0, tzinfo=LON)) is None
