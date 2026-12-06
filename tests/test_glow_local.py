@@ -100,3 +100,17 @@ def test_grid_energy_from_the_meters_own_counters_while_the_feed_is_live():
     assert AccountingMixin._grid_from_glow(c3, 0.3, 0.0) == (0.3, 0.0)         # feed not started: the power counted
     g3.on_message("glow/a/SENSOR/electricitymeter", m(6622.0, 12.6))
     assert AccountingMixin._grid_from_glow(c3, 0.0, 0.0) == (0.0, 0.0) and c3.meter.get("grid_in") == 10.3
+
+
+def test_a_second_display_on_the_broker_does_not_take_over_while_the_first_sends():
+    """#330: two displays (two supplies) on one broker: the grid reading stays with the one followed, rather than flipping
+    between two meters every few seconds; once it stops sending, the other is followed."""
+    g = GlowLocal()
+    g.on_message("glow/one/SENSOR/electricitymeter", msg(1.0), now=100.0)
+    g.on_message("glow/two/SENSOR/electricitymeter", msg(-3.0), now=101.0)
+    g.on_message("glow/two/SENSOR/electricitymeter", msg(-3.0), now=102.0)
+    assert g.reading(102.0) == (1000.0, 2.0) and g.device == "one" and g.others == {"two"}
+    g.on_message("glow/one/SENSOR/electricitymeter", msg(1.2), now=110.0)
+    assert g.reading(110.0) == (1200.0, 0.0)
+    g.on_message("glow/two/SENSOR/electricitymeter", msg(-3.0), now=110.0 + FRESH_S + 1)     # the first has gone quiet
+    assert g.device == "two" and g.reading(110.0 + FRESH_S + 1) == (-3000.0, 0.0)
