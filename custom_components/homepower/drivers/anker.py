@@ -554,6 +554,12 @@ class AnkerModbusDriver:
                     mine.pop(label, None)
                     orig.pop(label, None)
                 continue
+            was = orig.get(label)
+            if (ours and isinstance(was, list) and len(was) == 2 and was[0] != 0 and (was[1] or was[0] == 2)
+                    and int(was[1]) < want):
+                # taken over from someone else's limit (an installer's, often a grid-code one): HomePower's follows its own
+                # setting up again, but never above the limit that was there before (#323)
+                want = int(was[1])
             if mode == 2 and cur == want:
                 continue
             if mode != 0 and (cur or mode == 2) and cur < want and not ours:

@@ -345,12 +345,14 @@ class EcoFlowStreamDriver:
         reserve = _first(q, "backupReverseSoc")
         if reserve is None and q.get("backupSocOnOff"):
             reserve = _first(q, "backupSoc")      # STREAM 5000 series: the same reserve, behind an on/off switch
-        soc = next((float(q[k]) for k in ("f32ShowSoc", "soc", "cmsBattSoc") if isinstance(q.get(k), (int, float)) and q[k] > 0), None)
+        soc = next((float(q[k]) for k in ("f32ShowSoc", "soc", "cmsBattSoc") if isinstance(q.get(k), (int, float)) and 0 < q[k] <= 100), None)
         if soc is None:
             soc = _guess(q, r"soc", _BAD_SOC, positive=True)
         # Newer STREAM models (e.g. the AC 5000) report sysEnergyStreamReport-bpSoc / bpPwr / gridPwr / pvPwr / loadPwr.
         if soc is None:
             soc = _first(q, "bpSoc", positive=True)
+        if soc is not None and soc > 100:
+            soc = None      # not a charge level (#324): a Hold would raise the reserve to 95-100 % and top up from the grid
         power = _first(q, "powGetBpCms", "bpPwr")
         if power is None:
             power = _guess(q, r"(bp|batt|bat).*(pow|pwr|watt)|(pow|pwr).*(bp|batt)", re.compile(r"cfg|set|max|lim|volt|temp", re.I))

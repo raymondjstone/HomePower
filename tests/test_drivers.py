@@ -1744,6 +1744,11 @@ def test_x1_clearing_homepowers_limit_puts_back_an_installers_looser_limit_not_o
                 assert await d.set_grid_limits(None, 3000, mine, orig) == ["export limit 3000 W"]   # tightened
                 assert orig == {"export": [2, 6000]} and mine == {"export": 3000}
                 assert await d.set_grid_limits(None, 4000, mine, orig) == ["export limit 4000 W"] and orig == {"export": [2, 6000]}
+                # raised past the installer's limit: never above it (#323)
+                assert await d.set_grid_limits(None, 8000, mine, orig) == ["export limit 6000 W"] and exp() == (2, 6000)
+                assert mine == {"export": 6000} and orig == {"export": [2, 6000]}
+                assert await d.set_grid_limits(None, 9000, mine, orig) == [] and exp() == (2, 6000)     # already there: no write
+                assert await d.set_grid_limits(None, 4000, mine, orig) == ["export limit 4000 W"]       # and down again
                 assert await d.set_grid_limits(None, None, mine, orig) == ["export limit back to 6000 W"]
                 assert exp() == (2, 6000) and mine == {} and orig == {}             # the installer's limit, not off
                 dev.hold[10074] = 0                                                # was off: HomePower's limit goes off again
@@ -1906,6 +1911,17 @@ def test_ecoflow_refuses_rather_than_guessing_and_sends_nothing():
         blind = {k: v for k, v in ES5000.items() if EcoFlowStreamDriver._decode({k: v}).soc is None}
         d._state, d.last_quota = dict(blind), dict(blind)
         assert EcoFlowStreamDriver._decode(blind).soc is None
+        for mode in (Mode.HOLD, Mode.CHARGE):
+            with pytest.raises(ValueError, match="charge level is not known"):
+                await d.apply(Desired(mode, 800))
+        assert d.api.sent == []
+        # a level above 100 is no charge level either (#324): held "at" it, the reserve would go to 95-100 % and the battery
+        # would top up from the grid; another key with a real level is used instead
+        assert EcoFlowStreamDriver._decode({"soc": 150, "cmsBattSoc": 60}).soc == 60
+        assert EcoFlowStreamDriver._decode({"f32ShowSoc": 65535}).soc is None
+        assert EcoFlowStreamDriver._decode({"bpSoc": 250}).soc is None
+        odd = {**blind, "soc": 150}
+        d._state, d.last_quota = dict(odd), dict(odd)
         for mode in (Mode.HOLD, Mode.CHARGE):
             with pytest.raises(ValueError, match="charge level is not known"):
                 await d.apply(Desired(mode, 800))
