@@ -629,9 +629,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if not self.paused:
             await self._keepalive(mono, adapters)
         self.last_grid = grid
-        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, grid, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
+        # a reading too old to steer by (a sensor stuck on its last value) is no reading for what follows it too (#308): added up
+        # it is energy that never flowed, and the diverted load would run from the grid for as long as it stayed stuck on export
+        live = grid if self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S else None
+        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, live, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, grid), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
-                     lambda: self._divert(mono, actuals, grid), lambda: self._sync_x1_limits(mono, adapters),
+                     lambda: self._divert(mono, actuals, live), lambda: self._sync_x1_limits(mono, adapters),
                      lambda: self._note_solar(now))
         for i, step in enumerate(steps):
             try:   # accounting / alerts are secondary: a bug there must not stop control
