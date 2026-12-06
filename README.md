@@ -354,7 +354,7 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
   prices in use) and the common time-of-use ones at typical prices, keeping lines already there. Put in the prices each
   supplier quotes you before relying on the result.
 
-Rates in pence/cents or pounds/euros are detected automatically, or you can say which: from the price sensor's own unit where it gives one (p/kWh, c/kWh or ct/kWh are pence/cents; GBP/kWh, EUR/kWh or £/kWh are pounds/euros), else from the whole price table (if any price is 5 or more it is pence/cents, so a 3.5p slot or a 4.1p export rate is read correctly). A sensor giving prices per MWh (Nord Pool can) is read per kWh. Clock-change days (23 and 25 hours) are planned in real time, so a fixed cheap window keeps its true length.
+Rates in pence/cents or pounds/euros are detected automatically, or you can say which: from the price sensor's own unit where it gives one (p/kWh, c/kWh or ct/kWh are pence/cents; GBP/kWh, EUR/kWh or £/kWh are pounds/euros), else from the whole price table (if any price is 5 or more it is pence/cents, so a 3.5p slot or a 4.1p export rate is read correctly). A sensor giving prices per MWh (Nord Pool can) is read per kWh. A sensor listing the same half-hours twice (in `rates` and in `today`/`tomorrow`) has each priced once. Clock-change days (23 and 25 hours) are planned in real time, so a fixed cheap window keeps its true length.
 
 **Save the battery for peak hours** (optional) holds the batteries during cheap-rate periods so their charge is kept for
 the expensive hours. It never holds while solar is producing.
@@ -362,7 +362,8 @@ the expensive hours. It never holds while solar is producing.
 **Intelligent Octopus extra cheap slots** (optional): pick the Octopus Energy integration's *intelligent dispatching* sensor
 (Settings > Tariff; HomePower names it there when it finds one). The extra cheap slots it lists outside your fixed cheap
 window are priced at the cheap rate, so goals and the day plan can use them and everything that asks "is it cheap now?"
-counts them. While a dispatch runs, the batteries are held (the zero-import battery too), so they are not emptied into the
+counts them. Only Octopus's own smart charging counts: a bump charge you ask for in the app is billed at the normal rate,
+so it is left out, as the Octopus Energy integration does. While a dispatch runs, the batteries are held (the zero-import battery too), so they are not emptied into the
 car while the house is on the cheap rate anyway.
 
 **Below-zero prices** (optional, off by default; Agile "plunge" slots): while you are paid to import, every battery that can
@@ -432,7 +433,9 @@ a reading is used, and an unticked one is never used:
   found automatically. Best is the **Glow display's own live feed** (Glow Bright IHD or Glow Stick):
   in the Glow app, under the display's settings, switch on **MQTT** and point it at the broker Home Assistant uses (for
   example the Mosquitto add-on: its address, port 1883, and a Home Assistant user name and password). HomePower then
-  reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. Without
+  reads the meter's live power from it (about every 10 seconds, any topic prefix) with nothing else to set up. With two
+  displays on one broker (two supplies), it follows the first one heard while that one keeps sending, rather than
+  switching between two meters. Without
   that feed, or when it goes quiet for a minute, the Hildebrand cloud sensor is used, which can run many minutes late.
 - **A meter reader added on the IHD tab**: a [HomeWizard P1 meter](#homewizard-p1-meter), read every 5 seconds on your
   network, while its reading is fresh; else a [Tibber Pulse](#tibber-pulse), read every 5 seconds through its bridge;
@@ -837,9 +840,11 @@ A new battery is monitor-only. Two things help decide whether to let HomePower c
 - **Trial of control** (Batteries tab, on a monitor-only battery: *Trial: 1 day* or *Trial: 7 days*): HomePower switches
   control on and walks the battery through it, watching each step: an hour on Hold (it must stop discharging), then an
   hour charging gently at 500 W or less (a battery that picks its own rate, such as an EcoFlow over the cloud, at that rate;
-  or discharging, if it is too full to charge), then normal control for the trial's
+  or discharging, if it is too full to charge; a battery that fills up, or runs down to its lowest, during that hour turns
+  round, or the step is skipped when it cannot), then normal control for the trial's
   days. If a step is not followed, or the battery follows the plan less than 60% of the time once it has had six hours,
-  HomePower hands it back to its own control, switches control off again and tells you why. *End trial, keep control* and
+  HomePower hands it back to its own control, switches control off again and tells you why (if switching control off
+  cannot be saved at that moment, it is tried again every 10 seconds until it is). *End trial, keep control* and
   *End trial and hand back* stop it early. Nothing is judged while HomePower is paused or in a test run.
 
 ## Taking and handing back control
@@ -918,7 +923,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **Grid down (Anker X1):** when an X1 reports the grid is lost it is running the house itself, so HomePower sends it no commands until the grid is back, shows a *Grid down* chip and raises an alert. Backup mode is not switched on for you, because it would stop the battery discharging below the reserve during the outage.
 - **Tariff comparison (Insights):** HomePower records your grid import and export every half-hour (about 200 days; the half-hourly house load and solar are kept for the what-if below). List other tariffs in Settings > Compare tariffs, one per line (`Octopus Go; peak=0.28; cheap=0.07; window=00:30-05:30; export=0.15; standing=0.45`; rates per kWh, standing per day), and Insights prices the same recorded usage on each. It is what your house and battery actually did, so a tariff that suits a different battery schedule could do better than shown. A *Month by month* chart shows each tariff's cost per month, and if another tariff would have been cheaper than the first one you list (taken to be the one you are on) for the last three or more complete months, Insights says so and sends one heads-up a day.
 - **Surplus load in cheap hours:** the solar-surplus switch can also be switched on during cheap-rate hours (Settings > Solar surplus).
-- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. A limit above 30 kW, more than the X1's limit takes, is not mirrored (treated as none). The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
+- **Anker X1 own limits (experimental, off by default):** mirrors HomePower's import and export limit into the X1's own limit registers so they hold if Home Assistant is down. A limit HomePower wrote itself follows your setting up and down, but never above an installer's limit it took the place of; a limit set by anyone else (an installer's grid-code limit) is only ever tightened, never raised or switched off. When HomePower's limit is no longer wanted (cleared, option off, X1 monitor-only or deleted, HomePower removed) the slot gets back exactly what it had before HomePower first wrote it, so a tightened installer limit returns to the installer's value rather than to off. A limit above 30 kW, more than the X1's limit takes, is not mirrored (treated as none). The addresses (10074-10079) are the ones in Anker's own X1 Modbus protocol document.
 - **Battery details (the cog on a battery card, or *Details* on the Batteries tab):** everything about one battery in one place, laid out like its page in Home Assistant. *Readings now*, a chart of its *Charge level* over the last hour to 3 days, and *HomePower's settings for it*; *Settings you can change*, with the same limits and rules as the vendor's own integration (see below); *On the battery itself*, which is what the battery reports (an Anker's named registers with units, an EcoFlow's values named the way the EcoFlow integration names them); *Why it did that*, one list of what HomePower told it to do and why (with the readings behind each decision: charge, grid, price, cheap rate, backup or away) and what happened (commands sent, results, alerts), newest first, and its firmware changes; and the matching *Home Assistant device* with its controls and sensors. Changes to the battery's own settings always ask first, are checked before anything is sent, and can only be made by an administrator.
   - *Anker Solarbank:* operating mode (only the modes that battery supports), charging limit (80-100 %), discharge limit (0-20 %) and backup reserve (0-100 %, only while the reserve is switched on in the Anker app; kept between the discharge and charging limits).
   - *Anker X1:* work mode, export and import limit mode and value (watts, or percent of rated power), and the comms watchdog (30-3600 s).
@@ -1167,7 +1172,7 @@ battery. It has not been tested against a live EcoFlow account.
 | Peak shaving | Discharge to stay under the import limit |
 | Export limit (W) | Charge, or trim discharging, to stay under it |
 | Grid import / export sensor | Your meter, if the batteries' own reading is not to be used |
-| Rates entity | A sensor or event with your prices |
+| Rates entity | A sensor or event with your prices (every entity box takes an entity's id, such as sensor.grid_power, picked from the list: other text is refused when saving, naming the box) |
 | Find cheap hours automatically | Work them out from the price history |
 | Standard and cheap price, cheap start and end | Your own two-rate tariff, without a rates entity |
 | Solar forecast sensor; share of it to use (%) | What goals may count on (100 = as forecast) |
