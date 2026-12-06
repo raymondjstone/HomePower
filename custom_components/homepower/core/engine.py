@@ -432,6 +432,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             c, soc = by_id[did].config.caps, by_id[did].actual.soc
             if not by_id[did].actual.online or (mode is Mode.DISCHARGE and soc is None):
                 continue      # sent nothing, or held below (#300): its share would be lost, not given by the others
+            stop = soc_guard(clamp(res.wants[did], max_charge_w=c.max_charge_w, max_discharge_w=c.max_discharge_w, min_soc=c.min_soc),
+                             soc, replace(c, min_soc=_floor(c, w)), held=by_id[did].guard_held)
+            if stop.mode is not mode:
+                continue      # at its floor, or at its target: held below (step 3), so the others give the whole total
             soc = 50.0 if soc is None else soc
             weight = c.capacity_wh * ((100 - soc) if mode is Mode.CHARGE else soc) / 100
             items.append((did, max(weight, 1.0), c.max_charge_w if mode is Mode.CHARGE else c.max_discharge_w))

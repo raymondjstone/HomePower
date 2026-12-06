@@ -706,3 +706,12 @@ def test_a_shared_discharge_total_goes_to_the_batteries_that_can_give_it():
         assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w == 3000
         if other.actual.online:
             assert r.wants["b"].mode is Mode.HOLD
+
+
+def test_a_shared_total_skips_a_battery_its_charge_level_stops():
+    # one at its floor (discharge) or full (charge) is held by the charge-level guard: the other gives the whole total
+    for mode, soc in ((Mode.DISCHARGE, 10), (Mode.CHARGE, 100)):
+        e = ScheduleEntry("s", frozenset(), time(21), time(23), Desired(mode, 3000, target_soc=90), total_power_w=3000)
+        r = compute(world([dev("a", soc=50, mc=5000, md=5000), dev("b", soc=soc, mc=5000, md=5000)], schedules=[e]))
+        assert r.wants["a"].mode is mode and r.wants["a"].power_w == 3000
+        assert r.wants["b"].mode is Mode.HOLD
