@@ -242,7 +242,8 @@ class AnkerModbusDriver:
             grid_w=float(self._i32(inp, 10012)), pv_w=self._solar_w(inp), load_w=float(self._i32(inp, 10010)),
             # (an X1's 10006 does not add up with its battery and solar, so its AC side is its inverter's PV less its charging)
             ac_w=(float(self._i32(inp, 10002)) + self._i32(inp, 10008)) if x1 else float(self._i32(inp, 10006)),
-            ac_port_apart=not x1,      # a Solarbank's 10006 is its grid side: its backup port (10233) is not in it (#318)
+            # (its 10006 is the inverter's whole AC output, its backup port (10233) included: seen live, an E5000 Pro discharging
+            # 280 W with 280 W on 10006 and 280 W on its port. So ac_port_apart stays False: the port is taken off, #320)
             pv_ext_w=self._ext_solar_w(inp),
         )
 

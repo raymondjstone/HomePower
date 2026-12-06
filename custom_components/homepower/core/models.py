@@ -75,7 +75,7 @@ class Actual:
     # when the battery says (Solarbank 10006, an X1's inverter PV less its charging, a STREAM's onGridPwr). None: worked out
     # as its solar - its charging. Weak solar its inverter cannot start on (clipped) reads in pv_w but is not in this.
     ac_w: float | None = None
-    ac_port_apart: bool = False     # its ac_w is its grid side only, its backup port not in it (Solarbank, STREAM 5000: #318)
+    ac_port_apart: bool = False     # its ac_w is its grid side only, its backup port not in it (a STREAM 5000's onGridPwr: #318)
     load_w: float | None = None
     limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank
     firmware: str | None = None     # software version the device reports (X1)

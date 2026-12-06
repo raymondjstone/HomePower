@@ -278,19 +278,19 @@ async def main():
     assert by["b:sb:s:fridge"]["w"] == 120 and by["b:sb:s:fridge"]["parent"] == "sb", f
     assert f["measured_w"] == round(sum(b["w"] or 0 for b in f["branches"] if not b["parent"]), 1), "not the house's use: left out"
     assert coord.view()["sockets"]["fridge"]["share"] is None, "no share of the house for a socket the house does not power"
-    # the house's figure worked out from the flows: where a battery's AC figure includes its backup port (an X1's, or one worked
-    # out from its solar and charging), the sockets on it are taken off, as not the house's use. A Solarbank's own AC figure is
-    # its grid side only, the port not in it: nothing is taken off again (#318)
+    # the house's figure worked out from the flows: where a battery's AC figure includes its backup port (a Solarbank's 10006,
+    # an X1's, or one worked out from its solar and charging), the sockets on it are taken off, as not the house's use (#320).
+    # A STREAM 5000's own AC figure is its grid side only, the port not in it: nothing is taken off again (#318)
     import dataclasses
     real = coord.shown_actuals()
-    assert real["sb"].ac_w is not None and real["sb"].ac_port_apart is True, real["sb"]
+    assert real["sb"].ac_w is not None and real["sb"].ac_port_apart is False, real["sb"]
 
     def house(acts, stale):
         coord.socket_readings["fridge"] = {**coord.socket_readings["fridge"], "stale": stale}
         return coord._house_load(acts, 5000.0, coord._solar_total(acts) or 0.0)       # (worked out from a grid reading)
-    assert house(real, False) == house(real, True), "grid side only: the port's sockets are not taken off again"
-    incl = {**real, "sb": dataclasses.replace(real["sb"], ac_port_apart=False)}
-    assert round(house(incl, True) - house(incl, False)) == 120, "an AC figure with the port in it: they are"
+    assert round(house(real, True) - house(real, False)) == 120, "a Solarbank: its port's sockets are taken off"
+    apart = {**real, "sb": dataclasses.replace(real["sb"], ac_port_apart=True)}
+    assert house(apart, False) == house(apart, True), "grid side only: the port's sockets are not taken off again"
     worked = {**real, "sb": dataclasses.replace(real["sb"], ac_w=None)}
     assert round(house(worked, True) - house(worked, False)) == 120, "no AC figure (worked out): they are"
     coord.socket_readings["fridge"] = {**coord.socket_readings["fridge"], "stale": False}

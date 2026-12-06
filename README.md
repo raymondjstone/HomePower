@@ -603,8 +603,8 @@ with the others, marked as that meter's, located under the meter's name, and cha
   is not part of the house's use: it is left out of the sockets' total, Unallocated and its share of the house. The line
   from that battery into the house carries the battery's power less what its backup port gives the sockets on it (that
   power is drawn on their own lines, not counted into the house as well), and so does the house's figure when HomePower
-  works it out from the grid, battery and solar flows. A battery that reports its grid side on its own (a Solarbank, a STREAM
-  5000-series battery) already leaves its backup port out of that figure, so nothing is taken off it again: it shows 0 W into
+  works it out from the grid, battery and solar flows. A battery that reports its grid side on its own (a STREAM 5000-series
+  battery) already leaves its backup port out of that figure, so nothing is taken off it again: it shows 0 W into
   the house while it only runs the sockets on its port. If that battery is removed, the socket is drawn from the house again.
   If the house itself is wired to run from a battery's backup sockets, tick **Its backup (EPS) sockets power the house** on
   that battery (Batteries > Edit): sockets on them are then the house's own use, drawn from the house and counted in it.

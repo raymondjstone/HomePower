@@ -314,7 +314,7 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
                 a = await m.read()
                 assert a.totals == {"charge": 1234.5, "discharge": 1100.0, "load": 3000.0, "grid_in": 500.0, "grid_out": 700.0}
                 assert a.eps_w is None                                        # (no backup port read: not an E5000 Pro)
-                assert a.ac_w is not None and a.ac_port_apart is True        # its AC figure: the grid side, its port not in it (#318)
+                assert a.ac_w is not None and a.ac_port_apart is False       # its 10006 includes its backup port: it is taken off (#320)
                 dev.put(10034, 7000 + 65536)                                  # one read 6553.6 kWh too high (a word slipped)
                 assert (await m.read()).totals["grid_out"] == 700.0           # not taken on its own
                 dev.put(10034, 7001)
