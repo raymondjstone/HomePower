@@ -160,6 +160,9 @@ What people set HomePower up to do, and where each is described:
 | Any Modbus TCP battery | You describe its registers as a small JSON map ([see below](#generic-modbus-register-map)) | Auto, plus Charge/Discharge/Hold if the map has a setpoint and mode register |
 | Anything else | Advanced: choose Home Assistant entities that read and control it | Auto, Charge, Discharge, Hold |
 
+**Where each figure comes from:** [docs/batteries](docs/batteries/README.md) has a page per battery: every reading HomePower
+takes from it (register, API key or entity), how it is checked and scaled, what is worked out from it, and where it is used.
+
 The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **Discharge** = at a power HomePower sets;
 **Hold** = neither charge nor discharge from the battery's store.
 
