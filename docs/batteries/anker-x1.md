@@ -34,7 +34,7 @@ meter to "no"), and its external meter can be added as a smart meter of its own 
 | `soh` | Input 10257 (every 5 min) | 0 or over 100 is none. | `… state of health`; capacity warning. |
 | `rated_kwh` | Input 10250–10251, 0.1 kWh (with the pack count) |  | Battery sheet; capacity at setup. |
 | `firmware` | Input 10112, 6 registers of text, low byte first (every 6 h) |  | Firmware-change notice with what to re-check; picks the scale of its energy counters; Diagnostics. |
-| `own_kwh` | Input 10262–10265: lifetime charged / discharged | 0.01 kWh on firmware 1.0.16/17/19/20.x, 0.1 kWh on 1.0.18.x; on any other firmware **not read** (no guessing). | Round-trip efficiency, cycles, weekly efficiency, energy check, wear-aware sharing. |
+| `own_kwh` | Input 10262–10265: lifetime charged / discharged | 0.01 kWh on firmware 1.0.16/17/19/20.x, 0.1 kWh on 1.0.18.x; on any other firmware **not read** (no guessing). | Cycles sensor and wear-aware sharing; the energy check (and its own round-trip figure); round-trip efficiency (sensor and weekly Health) only while HomePower's counting is shown to miss energy. |
 | `limits`, `eps_w`, `totals` | — | Solarbank only: not read on the X1. | — |
 
 ## Identity (setup / probe)
@@ -90,7 +90,7 @@ PV1–PV8 `… PVn voltage`, `… PVn current`, `… PVn power` (V × A).
 | Stored energy | charge % × the capacity set for the battery. | `Stored energy`, run time, readiness, losses, savings ledger. |
 | Usable energy | (charge % − minimum charge) × capacity. | Overview run time, readiness, export budget. |
 | Cycles | Energy discharged ÷ capacity: from the battery's own lifetime discharge counter where it has one, else HomePower's. | `… cycles` sensor, wear-aware sharing between batteries. |
-| Round-trip efficiency | Discharged ÷ charged over the recorded life: the battery's own lifetime counters where it reports them, else HomePower's. Weekly figure: (out + change in stored energy) ÷ in, per ISO week, on one source only. | `… round-trip efficiency` sensor, Insights > Health, the value of storing a kWh, efficient-first sharing, degraded-efficiency alert. |
+| Round-trip efficiency | Discharged ÷ charged over the recorded life, from HomePower's counting on the AC side. The battery's own lifetime counters (which count at the cells and read near 100 %) are used only while the energy check shows HomePower's counting clearly short of them two days running. Weekly figure: (out + change in stored energy) ÷ in, per ISO week, on one source only. | `… round-trip efficiency` sensor, Insights > Health, the value of storing a kWh, efficient-first sharing, degraded-efficiency alert. |
 | Measured capacity | From long charges and discharges: energy counted against the change in charge %. | `… measured capacity` sensor, Insights > Health. |
 | Savings | Each kWh discharged valued at the price it avoided, less what it cost to charge (average cost of the energy held). | `Savings today/this month`, `Battery savings`, Insights. |
 | Losses | Energy in − energy out − (stored at end − stored at start), per day; plus energy lost while idle. | Insights > Losses (when switched on). |

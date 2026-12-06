@@ -23,8 +23,13 @@ async def main():
     fake.put(10262, 12345); fake.put(10264, 9876)
     await cycle(); await cycle()
     assert coord._snap.devices["a"].actual.own_kwh == (1234.5, 987.6)
+    # they count at the cells (#341): the week stays on HomePower's AC-side counting while that sees everything...
+    assert coord.health.base["a"]["own"] == 0.0, coord.health.base
+    # ...and moves to them once HomePower's counting has been clearly short of them two days running
+    coord.own_counters.gap = lambda did, today: "short"
+    await cycle()
     assert coord.health.base["a"]["own"] == 1.0, coord.health.base        # its week runs on its own counters
-    print("own      : read, and the week runs on them")
+    print("own      : read; the week runs on them only while HomePower's counting misses energy")
 
     fake.put(10262, 0); fake.put(10264, 0)                                 # it stops reporting them (zeros: not counters)
     await cycle()

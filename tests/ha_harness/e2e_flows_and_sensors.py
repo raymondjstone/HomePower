@@ -139,9 +139,14 @@ async def main():
     panel_pv = coord.view()["devices"]["a"]["pv_w"]   # the side panel's "Solar" chip
     assert vals["solar"] == (None if panel_pv is None else round(panel_pv)), (vals["solar"], panel_pv)
     assert vals["soc"] == 62 and vals["bat_in_kwh"] > 0 and vals["stored_kwh"] > 0 and vals["target"] in ("unmanaged", "auto", "charge", "discharge", "hold")
-    # a battery that reports its own lifetime counters: its efficiency is from them, not from HomePower's counting
+    # a battery that reports its own lifetime counters: they count at the cells, so its efficiency stays HomePower's (#341)...
     coord.__dict__.setdefault("_own_last", {})["a"] = ((500.0, 440.0), 0.0)
+    assert S.Efficiency(coord, entry, "a", "A").native_value == vals["eff"]
+    # ...unless HomePower's counting is clearly short of them two days running (the energy check's gap): then theirs
+    real_gap = coord.own_counters.gap
+    coord.own_counters.gap = lambda did, today: "short"
     assert S.Efficiency(coord, entry, "a", "A").native_value == 88.0
+    coord.own_counters.gap = real_gap
     assert S.Cycles(coord, entry, "a", "A", 10000).native_value == round(440.0 / (next(x for x in coord.adapters if x.config.device_id == "a").config.caps.capacity_wh / 1000), 1)
     coord._own_last.pop("a")
     assert S.Efficiency(coord, entry, "a", "A").native_value == vals["eff"]
