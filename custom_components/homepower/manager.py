@@ -450,7 +450,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, IhdMixin, DetailsMixin, Backup
 
     async def hw_report_answered(self, kinds: list[str], never: bool) -> None:
         """The user answered the hardware-report prompt: those types are not asked about again (nor any, with never)."""
-        self.hw_asked |= {str(k) for k in kinds}
+        from .core.profiles import PROFILE_BY_ID
+
+        known = set(PROFILE_BY_ID) | {str(d.get("kind")) for d in self.devices.values() if d.get("kind")}
+        self.hw_asked |= {k for k in kinds if isinstance(k, str) and k in known}     # battery types only: nothing else is kept
         self.hw_never = self.hw_never or bool(never)
         await self._save()
 
