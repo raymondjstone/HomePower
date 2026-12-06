@@ -222,7 +222,7 @@ export default (U) => {
       const v = s[f.k] ?? "";
       if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>`;
       if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${String(f.blank ? v : v || "auto") === String(val) ? "selected" : ""}>${l}</option>`).join("")}</select></div>`;
-      if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="off"></div>`;
+      if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="new-password" data-lpignore="true" data-1p-ignore></div>`;
       if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg"></div>`;
       if (f.t === "device") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}"><option value="">${_t("settings.none")}</option>${this.data.devices.map((d) => `<option value="${esc(d.device_id)}" ${v === d.device_id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>`;
       if (f.t === "order") {

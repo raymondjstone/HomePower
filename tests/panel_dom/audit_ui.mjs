@@ -52,6 +52,18 @@ must("after recovering it subscribes to the live feed", subs.at(-1) === "ok" && 
 }
 el.tab = "overview"; el._render();
 must("a hostile currency symbol is not injected into the overview", el.shadowRoot.querySelectorAll("#pwn").length === 0);
+{   // keys and tokens are not logins: a browser must not fill a saved username and password into them (Edge put them into the
+    // Pushover user key and the grid-event entity before it): every password field is a real login's or says new-password
+  el.tab = "settings"; el._render();
+  const pw = [...el.shadowRoot.querySelectorAll('input[type="password"]')];
+  must("Settings' secret fields are kept out of the browser's saved logins", pw.length >= 2 && pw.every((i) => i.getAttribute("autocomplete") === "new-password"),
+    pw.map((i) => `${i.id}:${i.getAttribute("autocomplete")}`).join(" "));
+  const FRONT = path.join(HERE, "..", "..", "custom_components", "homepower", "frontend");
+  const bad = fs.readdirSync(FRONT).filter((f) => f.endsWith(".js")).flatMap((f) =>
+    (fs.readFileSync(path.join(FRONT, f), "utf8").match(/<input type="password"[^>]*>/g) || [])
+      .filter((tag) => !/autocomplete="(new-password|current-password)"/.test(tag)).map((tag) => `${f}: ${tag.slice(0, 60)}`));
+  must("every password field in the panel is a real login or kept out of saved logins", bad.length === 0, bad.join(" | "));
+}
 el.tab = "batteries"; el._render();
 const id = (get.devices[0] || {}).device_id;
 if (id) {

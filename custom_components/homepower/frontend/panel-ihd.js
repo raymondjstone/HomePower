@@ -223,7 +223,7 @@ export default (U) => {
       <h2>${p ? _t("ihd.tb_edit") : _t("ihd.tb_add")}</h2>
       <p class="lead">${_t("ihd.tb_form_lead")}</p>
       <div class="f"><label for="tb-host">${_t("ihd.tb_address")}</label><input type="text" id="tb-host" maxlength="255" value="${esc((p && p.host) || "")}" placeholder="tibber-bridge"></div>
-      <div class="f"><label for="tb-pass">${_t("ihd.tb_password")}</label><input type="password" id="tb-pass" maxlength="20" autocomplete="off" placeholder="${p ? _t("ihd.unchanged") : _t("ihd.tb_password_example")}"></div>
+      <div class="f"><label for="tb-pass">${_t("ihd.tb_password")}</label><input type="password" id="tb-pass" maxlength="20" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${p ? _t("ihd.unchanged") : _t("ihd.tb_password_example")}"></div>
       <div class="f"><label for="tb-node">${_t("ihd.tb_node_label")}</label><input type="number" id="tb-node" min="1" max="25" value="${(p && p.node) || 1}"></div>
       ${hint(_t("ihd.tb_web_server_hint"))}
       <div class="err" id="m-err"></div>
@@ -304,7 +304,7 @@ export default (U) => {
       <h2>${o ? _t("ihd.octo_edit") : _t("ihd.octo_add")}</h2>
       <p class="lead">${_t("ihd.octo_form_lead")}</p>
       <div class="f"><label for="octo-acc">${_t("ihd.octo_account")}</label><input type="text" id="octo-acc" maxlength="20" value="${esc((o && o.account) || "")}" placeholder="${_t("ihd.octo_account_example")}"></div>
-      <div class="f"><label for="octo-key">${_t("ihd.octo_key")}</label><input type="password" id="octo-key" maxlength="80" autocomplete="off" placeholder="${o ? _t("ihd.unchanged") : "sk_live_…"}"></div>
+      <div class="f"><label for="octo-key">${_t("ihd.octo_key")}</label><input type="password" id="octo-key" maxlength="80" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${o ? _t("ihd.unchanged") : "sk_live_…"}"></div>
       ${hint(_t("ihd.octo_key_hint"))}
       <div class="err" id="m-err"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
