@@ -337,8 +337,9 @@ async def planning_extras(h):
     assert r == {"G": None}, r
     day = now.strftime("%Y-%m-%d")
     coord.plan_log.days[day] = {"a": {"ps": [2000.0] * 48, "pn": [1] * 48, "as": [1800.0] * 48, "an": [1] * 48}}
-    coord.last_result.allocs = [Alloc("a", now, now + dtm.timedelta(hours=1), 2000, 0.1),
-                                Alloc("a", now + dtm.timedelta(hours=9), now + dtm.timedelta(hours=10), 2000, 0.1)]
+    coord.last_result.allocs = [Alloc("a", now, now + dtm.timedelta(hours=1), 2000, 0.1, "G"),
+                                Alloc("a", now, now + dtm.timedelta(hours=1), 3000, 0.1, "Other"),     # another goal's: not G's (#313)
+                                Alloc("a", now + dtm.timedelta(hours=9), now + dtm.timedelta(hours=10), 2000, 0.1, "G")]
     r = coord._goal_ranges(now, acts)["G"]
     assert r["mid"] == 68 and r["slots"] == 48 and r["short"], r                    # 10 kWh battery, 2 kWh planned at 90%
     assert coord._goal_ranges(now, {"a": Actual(online=False)})["G"] is None        # nothing online: nothing to say

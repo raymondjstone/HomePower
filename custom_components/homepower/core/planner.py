@@ -33,6 +33,7 @@ class Alloc:
     end: datetime
     power_w: int
     price: float
+    goal: str = ""      # the goal it is planned for: two goals on one battery may plan the same half-hour (#313)
 
 
 def adjust_target_for_forecast(target: int, forecast_kwh: float | None, capacity_kwh: float,

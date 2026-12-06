@@ -687,7 +687,7 @@ class ReportsMixin:
             cap = sum(caps[d] for d in online)
             soc = sum(caps[d] * cast(float, online[d].soc) for d in online) / cap if cap else 0.0
             planned = sum(x.power_w * (min(x.end, deadline) - max(x.start, now)).total_seconds() / 3600 for x in self.last_result.allocs
-                          if x.device_id in online and x.start < deadline and x.end > now)     # (only what is still to come)
+                          if x.device_id in online and x.goal == g.id and x.start < deadline and x.end > now)   # (its own, still to come: #313)
             out[g.id] = goal_range(soc, cap, planned, g.target_soc, charge_ratios(self.plan_log.days, set(online)))
         return out
 

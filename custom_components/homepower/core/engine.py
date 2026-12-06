@@ -278,6 +278,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
                 weight = w.settings.carbon_weight if w.carbon_at is not None else 0.0
                 allocs, unmet = plan_charge(w.now, deadline, needs, slots, g.max_power_w, key=rank(slots, w.carbon_at, weight),
                                             spread=w.settings.spread_charge)
+                allocs = [replace(a, goal=g.id) for a in allocs]
                 if weight > 0:
                     res.notes.append(f"goal '{g.id}': half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)")
                 res.allocs += allocs

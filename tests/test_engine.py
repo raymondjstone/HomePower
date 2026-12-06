@@ -157,6 +157,24 @@ def test_priority_override_beats_schedule_beats_goal():
     assert r.reasons["a"].startswith("goal") and r.wants["a"].mode is Mode.CHARGE
 
 
+def test_two_goals_on_one_battery_are_shown_and_counted_as_sent_not_added_up():
+    """#313: each goal is planned on its own, so two on one battery can plan the same half-hour. Each planned half-hour carries
+    its goal; the battery is sent the larger, and the look-ahead shows that, never the two added up."""
+    from core.planner import Alloc
+    now = datetime(2026, 11, 11, 0, 30, tzinfo=UTC)
+    goals = [Goal("full", frozenset(), 100, time(7)), Goal("half", frozenset(), 60, time(6))]
+    r = compute(world([dev(soc=20)], goals=goals, rates=cheap_night_rates(), now=now))
+    assert {a.goal for a in r.allocs} == {"full", "half"}
+    sent = r.wants["a"].power_w
+    assert sent == max(a.power_w for a in r.allocs if a.start <= now < a.end) <= 3000
+    a0 = [a for a in r.allocs if a.start <= now < a.end]
+    assert len(a0) == 2 and sum(a.power_w for a in a0) > 3000, a0           # (the case: added up, more than it can take)
+    seg = preview([], ["a"], now, hours=2, allocs=r.allocs)["a"][0]
+    assert seg.power_w == sent, (seg, sent)
+    one = Alloc("a", now, now + timedelta(hours=1), 2000, 0.1)
+    assert preview([], ["a"], now, hours=1, allocs=[one])["a"][0].power_w == 2000 and one.goal == ""
+
+
 def test_goal_waits_for_cheap_slot_then_charges():
     g = Goal("g", frozenset(), 100, time(7))
     r = compute(world([dev()], goals=[g], rates=cheap_night_rates()))                       # 22:00, peak price
