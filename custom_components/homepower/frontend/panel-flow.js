@@ -146,8 +146,9 @@ export default (U) => {
     this._flowLayoutNow = L;                       // which circles the sockets have (the figures are put in by _flowPatch)
     const pos = (x, y) => `left:${(x / W) * 100}%;top:${(y / H) * 100}%`;
     const size = (r) => "width:" + ((2 * r) / W) * 100 + "%";        // CSS, never text
-    const node = (id, x, y, r, icon, label, extra = "", attrs = "", css = "", after = "") => `<div class="fnode" id="fn-${id}" style="${pos(x, y)};${size(r)}${css}"${attrs}>
-      <div class="fcirc"><ha-icon icon="${icon}"></ha-icon><b class="fv">–</b><span class="fs">${label}</span>${extra}</div>${after}</div>`;
+    // (beside: drawn next to the circle's icon, on its row: a battery's socket icon)
+    const node = (id, x, y, r, icon, label, extra = "", attrs = "", css = "", beside = "") => `<div class="fnode" id="fn-${id}" style="${pos(x, y)};${size(r)}${css}"${attrs}>
+      <div class="fcirc"><span class="ficons"><ha-icon icon="${icon}"></ha-icon>${beside}</span><b class="fv">–</b><span class="fs">${label}</span>${extra}</div></div>`;
     const paths = L.lines.map((l) => `<path class="ftrack" d="${l.d}"/><path class="fglow" data-k="${esc(l.key)}" d="${l.d}"/><path class="fdots" data-k="${esc(l.key)}" d="${l.d}" stroke-dasharray="0 ${DASH}"/>`).join("");
     const labels = L.lines.filter((l) => !l.nolabel).map((l) => `<div class="flbl" data-k="${esc(l.key)}" style="${pos(l.mid[0], l.mid[1])}"></div>`).join("");
     const bats = L.bats.map((b) => node(`bat-${slugId(b.d.device_id)}`, b.x, b.y, b.r, "mdi:home-battery", esc(b.d.name),
