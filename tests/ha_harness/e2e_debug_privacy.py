@@ -24,11 +24,15 @@ async def main():
                         title="HomePower", unique_id="homepower", version=1)
     mgr = HomePowerManager(hass); await mgr.async_load()
     coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
+    import custom_components.homepower.manager as M
+    M.async_get_clientsession = lambda _h: None       # (no web session here: its reads are made to fail below anyway)
     mgr.devices["anker"] = {"device_id": "anker", "name": "Anker", "kind": "anker_e5000_pro", "control_enabled": True, "capacity_wh": 10000,
                             "max_charge_w": 3000, "max_discharge_w": 3000, "min_soc": 10, "connection": {"host": "10.1.2.3", "port": 1, "unit_id": 1, "serial": "AZVSERIAL777"}}
-    mgr.devices["eco"] = {"device_id": "eco", "name": "Eco", "kind": "ecoflow_ultra_x", "control_enabled": True, "capacity_wh": 5000,
+    mgr.devices["eco"] = {"device_id": "eco", "name": "Eco", "kind": "ecoflow_stream_ultra_x", "control_enabled": True, "capacity_wh": 5000,
                           "max_charge_w": 2300, "max_discharge_w": 0, "min_soc": 10,
                           "connection": {"sn": "BKSERIAL0001", "access_key": "AKSECRET9876", "secret_key": "SKSECRET5432", "region": "eu"}}
+    from custom_components.homepower.core.serde import device_from_dict, device_to_dict
+    mgr.devices["eco"] = device_to_dict(device_from_dict(mgr.devices["eco"]))     # (saved as the panel saves it)
     coord.set_config(*mgr.build())
     # make errors that mention the secrets, the way a failing library or server might
     for a in coord.adapters:
@@ -44,7 +48,14 @@ async def main():
         if st:
             st.last_error = "failed for BKSERIAL0001 at 10.1.2.3 with AKSECRET9876"
 
+    # a raw reading naming a pack's serial in EcoFlow's camelCase (packSn, bmsSn): left out like "sn" and "serial" are
+    for a in coord.adapters:
+        if a.config.device_id == "eco":
+            a.driver.last_quota = {"packSn": "PACKSERIAL42", "bmsSn": "BMSSERIAL43", "bpSoc": 50}
+    SECRETS.extend(["PACKSERIAL42", "BMSSERIAL43"])
     bundle = json.dumps(coord.debug_bundle(), default=str)
+    assert not mgr.unusable and len(coord.adapters) == 2, mgr.unusable    # (both built: the cloud EcoFlow too)
+    assert "\"bpSoc\": 50" in bundle, "the other raw readings are still there"
     leaks = [s for s in SECRETS if s in bundle]
     import re
     for sec in SECRETS:

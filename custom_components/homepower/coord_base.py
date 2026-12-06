@@ -103,7 +103,7 @@ class Snapshot:
     events: deque[Any] = field(default_factory=lambda: deque(maxlen=200))  # diagnostics log
 
 
-_PRIVATE_KEY = re.compile(r"ssid|wifi|pass|mac|^sn$|serial|lat|lon|addr|ip$|token", re.I)
+_PRIVATE_KEY = re.compile(r"ssid|wifi|pass|mac|sn$|serial|lat|lon|addr|ip$|token", re.I)   # (sn$: EcoFlow's packSn, bmsSn too)
 
 
 def _real(v: Any) -> float:

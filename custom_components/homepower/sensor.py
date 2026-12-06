@@ -812,9 +812,10 @@ class PriceNow(_Base):
 
 
 class Efficiency(_BatteryBase):
-    """Round-trip efficiency: energy discharged / energy charged over the battery's recorded life. From the battery's own
-    lifetime counters where it reports them (as the Health card and the energy check do): HomePower's counting can miss
-    what it does, such as an X1 whose battery-power register reads 0 W while its charge falls."""
+    """Round-trip efficiency: energy discharged / energy charged over the battery's recorded life, as HomePower counts it on
+    the battery's AC side. From the battery's own lifetime counters only while HomePower's counting is shown to miss energy
+    (an X1 whose battery-power register reads 0 W while its charge falls): those count at the cells, so their round trip
+    reads near 100 % (#341, the same choice as the Health card's)."""
 
     _attr_state_class = SensorStateClass.MEASUREMENT
     _attr_native_unit_of_measurement = PERCENTAGE
@@ -826,7 +827,9 @@ class Efficiency(_BatteryBase):
     @property
     def native_value(self) -> float | None:
         own = (self.coordinator.__dict__.get("_own_last") or {}).get(self._did)     # ((charged, discharged), when)
-        if own is not None:
+        from homeassistant.util import dt as dt_util
+
+        if own is not None and self.coordinator._own_for_efficiency(self._did, dt_util.now().strftime("%Y-%m-%d")):
             cin, cout = float(own[0][0]), float(own[0][1])
         else:
             m = self.coordinator.meter

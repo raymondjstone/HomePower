@@ -905,6 +905,12 @@ def test_setting_changes_ignore_live_figures():
     new = {"bpPwr": -650, "bpSoc": 41, "workMode": "SELF_CONSUMPTION", "backupSocOnOff": True, "backupSoc": 80, "newKey": 2, "other": 3}
     got = {c["key"]: (c["from"], c["to"]) for c in setting_changes(old, new)}
     assert got == {"workMode": ("TIMER_TASK", "SELF_CONSUMPTION"), "backupSocOnOff": (False, True), "backupSoc": (40, 80)}
+    # a key one reading leaves out did not change to nothing, and the cloud's clock is not a setting (#338)
+    old = {"hwVer": "V0.0.0", "packSn": "X", "quota_cloud_ts": "2026-12-07 01:54:56", "feedGridMode": 1, "timeStamp": "a"}
+    new = {"quota_cloud_ts": "2026-12-07 01:59:21", "feedGridMode": 2, "timeStamp": "b"}
+    assert [c["key"] for c in setting_changes(old, new)] == ["feedGridMode"]
+    # a serial is no setting, and is kept out of what may go into a report
+    assert setting_changes({"packSn": "A1", "bmsSn": "B1"}, {"packSn": "A2", "bmsSn": "B2"}) == []
 
 
 def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():

@@ -196,9 +196,12 @@ class AccountingMixin:
             elif did in own and mono_now - own[did][1] > OWN_COUNTERS_WAIT_S:
                 own.pop(did)         # it has stopped reporting them (a firmware update): back to HomePower's counting
 
+        day = now.strftime("%Y-%m-%d")
+
         def lifetime(did: str, act: Actual) -> tuple[Any, ...] | None:
-            # its own counters where it reports them (HomePower's counting can be off: an X1 that under-reports charging)
-            if did in own:
+            # its own counters only where HomePower's counting is shown to miss energy (an X1 that under-reports charging):
+            # they count at the cells, so their round trip reads near 100 % where the house sees 80-90 % (#341)
+            if self._own_for_efficiency(did, day):
                 return (own[did][0][0], own[did][0][1], stored(did, act), True)
             if (self.health.base.get(did) or {}).get("own") and mono_now - waiting.setdefault(did, mono_now) <= OWN_COUNTERS_WAIT_S:
                 return None          # its week runs on its own counters, not reported yet since a restart: wait for them a while
@@ -215,6 +218,13 @@ class AccountingMixin:
             if act.online:
                 self.own_counters.update(today, did, act.own_kwh, (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out")))
         self._account_savings(now, actuals, grid, rates, steps, g_out)
+
+    def _own_for_efficiency(self, did: str, today: str) -> bool:
+        """Is a battery's round-trip efficiency worked out from its own lifetime counters? Only while it reports them and
+        HomePower's counting has been clearly short of them two whole days running (the energy check's gap): those counters
+        count at the cells (an E5000 Pro's charging reads about 10 % below its AC side, its discharging about 15 % above),
+        so their round trip is no AC round trip; HomePower counts the AC side the house sees (#341)."""
+        return did in (self.__dict__.get("_own_last") or {}) and self.own_counters.gap(did, today) is not None
 
     def _account_savings(self, now: datetime, actuals: dict[str, Actual], grid: float | None, rates: RateTable | None,
                          steps: dict[str, tuple[float, float]], g_out_kwh: float = 0.0) -> None:

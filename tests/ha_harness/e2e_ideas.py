@@ -54,6 +54,24 @@ async def tariff_guess(h):
     coord.apply_settings({**coord.config_entry.options, "rates_entity": "sensor.rate_now"})
     first = coord.view()["tariff_lines"].splitlines()[0]
     assert first == "My tariff; peak=0.2886", first                                 # a plain price-now sensor: a flat tariff
+    # its recorded levels known (#339): the cheapest is the cheap rate with its times, the dearer ones the peak
+    two = [{"price": 0.1358, "windows": [["23:30", "07:30"]], "hours": 8.0}, {"price": 0.2886, "windows": [["07:30", "23:30"]], "hours": 16.0}]
+    coord.tariff_bands = {"levels": two, "varies": False, "entity": "sensor.rate_now"}
+    first = coord.view()["tariff_lines"].splitlines()[0]
+    assert first == "My tariff; peak=0.2886; cheap=0.1358; window=23:30-07:30", first
+    three = [{"price": 0.1, "windows": [["00:00", "06:00"]], "hours": 6.0}, {"price": 0.4, "windows": [["16:00", "19:00"]], "hours": 3.0},
+             {"price": 0.25, "windows": [["06:00", "16:00"], ["19:00", "00:00"]], "hours": 15.0}]
+    coord.tariff_bands = {"levels": three, "varies": False, "entity": "sensor.rate_now"}
+    first = coord.view()["tariff_lines"].splitlines()[0]
+    assert first == "My tariff; peak=0.275; cheap=0.1; window=00:00-06:00", first      # day and peak weighted by their hours
+    coord.tariff_bands = {"levels": [{"price": 0.1, "windows": [], "hours": 0}, {"price": 0.3, "windows": [], "hours": 0}],
+                          "varies": False, "entity": "sensor.rate_now"}
+    assert coord.view()["tariff_lines"].splitlines()[0] == "My tariff; peak=0.3", coord.view()["tariff_lines"][:60]   # (no times: no cheap rate to price)
+    for other in ({"levels": two, "varies": False, "entity": "sensor.another"}, {"levels": [], "varies": True, "entity": "sensor.rate_now"},
+                  {"levels": two[:1], "varies": False, "entity": "sensor.rate_now"}):
+        coord.tariff_bands = other                 # another sensor's, a market price, or one level: the flat tariff as before
+        assert coord.view()["tariff_lines"].splitlines()[0] == "My tariff; peak=0.2886", other
+    coord.tariff_bands = None
     import datetime as dtm
     from homeassistant.util import dt as dt_util
     t0 = dt_util.utcnow().replace(minute=0, second=0, microsecond=0)

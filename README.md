@@ -160,6 +160,9 @@ What people set HomePower up to do, and where each is described:
 | Any Modbus TCP battery | You describe its registers as a small JSON map ([see below](#generic-modbus-register-map)) | Auto, plus Charge/Discharge/Hold if the map has a setpoint and mode register |
 | Anything else | Advanced: choose Home Assistant entities that read and control it | Auto, Charge, Discharge, Hold |
 
+**Where each figure comes from:** [docs/batteries](docs/batteries/README.md) has a page per battery: every reading HomePower
+takes from it (register, API key or entity), how it is checked and scaled, what is worked out from it, and where it is used.
+
 The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **Discharge** = at a power HomePower sets;
 **Hold** = neither charge nor discharge from the battery's store.
 
@@ -1224,7 +1227,7 @@ sensors there.
   Energy dashboard) and **Battery savings** (the running total of the estimate below).
 - Per battery: charge, power, solar power (the battery's own reading, the same figure as the side panel's *Solar* chip;
   a Solarbank's PV power; on an X1 the total of its PV inputs, the same as *PV input power*), target (what HomePower wants it to do, with the reason in its attributes), energy charged,
-  energy discharged, round-trip efficiency and cycles (both from the battery's own lifetime counters where it reports them). In the Energy dashboard, add each battery under *Battery systems* with
+  energy discharged, round-trip efficiency (HomePower's counting on the battery's AC side; the battery's own lifetime counters count at its cells and read near 100 %, so they are used only while HomePower's counting misses energy, as the Energy check shows) and cycles (from the battery's own lifetime discharge counter where it reports one). In the Energy dashboard, add each battery under *Battery systems* with
   its *energy charged* as "energy going in" and *energy discharged* as "energy coming out". While a battery's readings
   are only stale (see *Readings stale*), its sensors keep their last good value and its target sensor's `stale` attribute
   is true; once it is shown Offline its charge, power, solar and PV sensors

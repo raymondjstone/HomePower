@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.util import dt as dt_util
 from custom_components.homepower.manager import HomePowerManager
+from custom_components.homepower.core.rates import RateTable
 from custom_components.homepower.coordinator import HomePowerCoordinator
 
 
@@ -170,6 +171,18 @@ async def main():
     tomorrow = (late.date() + dtm.timedelta(days=1)).isoformat()
     assert coord.solar_room["day"] == tomorrow and coord.solar_room["charge_ends"] == "23:30", coord.solar_room
     print("evening  : after sunset with no cheap window the room is for tomorrow's sun")
+    # --- outside the cheap window: charging ends when the coming window does, not now (#337); a running dispatch charges now
+    night = RateTable(peak=0.3, offpeak=0.13, offpeak_start=dtm.time(23, 30), offpeak_end=dtm.time(7, 30))
+    evening = dt_util.now().replace(hour=18, minute=3, second=0, microsecond=0)
+    acts = {a.config.device_id: coord._snap.devices[a.config.device_id].actual for a in coord.adapters}
+    coord._solar_ceilings(evening, acts, night)
+    assert coord.solar_room["charge_ends"] == "07:30" and coord.solar_room["day"] == tomorrow, coord.solar_room
+    real_dispatching = coord._dispatching
+    coord._dispatching = lambda: True
+    coord._solar_ceilings(evening, acts, night)
+    coord._dispatching = real_dispatching
+    assert coord.solar_room["charge_ends"] == "18:03", coord.solar_room
+    print("between  : outside the cheap window charging ends with the coming one")
 
     # --- switched off: nothing capped
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": 14.0, "solar_room": False, "forecast_entity": "sensor.fc_tomorrow",

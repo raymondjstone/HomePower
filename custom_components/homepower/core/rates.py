@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone, tzinfo
 from statistics import median
-from typing import Any
+from typing import Any, cast
 
 from .clock import local_at
 
@@ -118,6 +118,15 @@ class RateTable:
                 return t
             t = max(ends)
         return t
+
+    def next_cheap_end(self, now: datetime) -> datetime | None:
+        """When the cheap window `now` is in ends, or else when the next one does (None with no cheap windows)."""
+        end = self.cheap_window_end(now)
+        if end is not None or not self.windows:
+            return end
+        a = cast(tuple[int, time], self.minutes_to_cheap(now.time()))[1]
+        # outside every window, a start not still to come today is tomorrow's
+        return self.cheap_window_end(local_at(now.date() + timedelta(days=int(a <= now.time())), a, now.tzinfo))
 
     def minutes_to_cheap(self, tt: time) -> tuple[int, time] | None:
         """Minutes from `tt` until the next cheap window starts (0 = it starts right now), and that start time."""
