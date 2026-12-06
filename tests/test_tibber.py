@@ -54,6 +54,10 @@ def test_a_meters_frame():
 def test_aliases_scalers_and_odd_frames():
     r = tb.reading(tb.sml_values(frame(entry("0100010700ff", 27, 0, 42), entry(tb.IMPORT, 30, 255 - 256, 10))))
     assert r.power_w == 42 and r.import_kwh == 0.001 and r.export_kwh is None
+    # a meter giving the power drawn (1.7.0) and fed in (2.7.0) apart: exporting reads below 0, not as the 0 W drawn
+    r = tb.reading(tb.sml_values(frame(entry("0100010700ff", 27, 0, 0), entry("0100020700ff", 27, 0, 900))))
+    assert r.power_w == -900
+    assert tb.reading(tb.sml_values(frame(entry("01000f0700ff", 27, 0, 300)))).power_w == 300     # (its size only: last resort)
     unsigned_scaler = lst(octet(bytes.fromhex(tb.POWER)), NONE, NONE, num(27, 1, False), num(255, 1, False), num(50, 2, True), NONE)
     assert tb.sml_values(frame(unsigned_scaler))[tb.POWER][0] == 5.0            # (a scaler of 255 sent unsigned: -1)
     no_scaler = lst(octet(bytes.fromhex(tb.POWER)), NONE, NONE, NONE, NONE, num(7, 1, True), NONE)
