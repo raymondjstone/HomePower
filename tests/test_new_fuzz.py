@@ -151,6 +151,8 @@ def test_weather_functions_never_raise_on_odd_input():
 def test_every_newer_saved_structure_tolerates_damaged_data():
     for junk in (None, "x", 5, [], [1, 2], {"a": "junk"}, {"a": [1, "x"]}, {"a": {"b": 1}}, {"k": float("nan")}):
         TempLog(junk), ColdModel(junk), CommandTrace(junk), RateLearner(junk), PlanLog(junk)
-    assert RateLearner({"a": float("inf"), "b": 3000, "c": -5, "d": "x"}).rates == {"b": 3000}
+    assert RateLearner({"a": float("inf"), "b": 3000, "c": -5, "d": "x", "e": 0.5}).rates == {"b": 3000}
+    rl = RateLearner({"e": 0.5})      # (a rate under 1 W was kept as 0, and the next reading divided by it)
+    assert not any(rl.observe("e", True, 2000.0, 50.0) for _ in range(5)) and rl.observe("e", True, 2000.0, 50.0)
     assert CommandTrace({"a": [{"mode": 5, "ok": True}, {"mode": "charge", "ok": True}]}).results["a"] == [{"mode": "charge", "ok": True}]
     assert TempLog({"a": [float("nan"), 3]}).days == {}

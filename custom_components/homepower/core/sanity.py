@@ -94,7 +94,7 @@ class RateLearner:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.rates: dict[str, int] = {k: int(v) for k, v in (data.items() if isinstance(data, dict) else ())
-                                      if isinstance(v, (int, float)) and 0 < v < 1e6}
+                                      if isinstance(v, (int, float)) and 1 <= v < 1e6}     # (under 1 W: 0 once whole, then divided by)
         self._samples: dict[str, list[float]] = {}
 
     def observe(self, did: str, charging_wanted: bool, power_w: float | None, soc: float | None) -> bool:
