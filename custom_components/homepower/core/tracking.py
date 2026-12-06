@@ -85,13 +85,23 @@ class OwnCounters:
         return round(100 * o / i, 1) if i >= 5 and o >= 1 else None
 
     def gap(self, did: str, today: str) -> str | None:
-        """A message when HomePower counted clearly less than the battery itself on the last two whole days."""
+        """A message when HomePower counted clearly less than the battery itself on the last two whole days: less in all, or
+        less charging alone. (Charging alone matters: an X1 short of a third of its charging while its discharging matches
+        can still be 80 % counted in all, and its round trip then reads over 100 %. Charging counted on the AC side reads
+        more than at the cells, never less, so a shortfall there is energy missed.)"""
+        def short(r: dict[str, Any]) -> bool:
+            return r["counted_pct"] is not None and (r["counted_pct"] < GAP_SHARE * 100
+                                                     or (r["in_pct"] is not None and r["in_pct"] < GAP_SHARE * 100))
         done = [r for r in self.rows(did, KEEP_DAYS) if r["day"] < today][-2:]
-        if len(done) < 2 or any(r["counted_pct"] is None or r["counted_pct"] >= GAP_SHARE * 100 for r in done):
+        if len(done) < 2 or not all(short(r) for r in done):
             return None
         last = done[-1]
-        head = (f"HomePower counted only {last['counted_pct']}% of the energy the battery itself counted on {last['day']} "
-                f"({last['hp_in'] + last['hp_out']:.1f} of {last['own_in'] + last['own_out']:.1f} kWh in and out), two days running: ")
+        if last["counted_pct"] < GAP_SHARE * 100:
+            head = (f"HomePower counted only {last['counted_pct']}% of the energy the battery itself counted on {last['day']} "
+                    f"({last['hp_in'] + last['hp_out']:.1f} of {last['own_in'] + last['own_out']:.1f} kWh in and out), two days running: ")
+        else:     # its charging alone
+            head = (f"HomePower counted only {last['in_pct']}% of the charging the battery itself counted on {last['day']} "
+                    f"({last['hp_in']:.1f} of {last['own_in']:.1f} kWh in), two days running: ")
         if all(r["out_pct"] is not None and r["out_pct"] >= 90 and r["in_pct"] is not None and r["in_pct"] < GAP_SHARE * 100 for r in done):
             # discharging matches and only charging is short: its power reading under-reports charging (a firmware fault
             # seen on Anker X1s charging from AC), not readings missed

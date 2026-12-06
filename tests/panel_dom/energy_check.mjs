@@ -30,6 +30,12 @@ el._render();
 const ec = card("Energy check"), rd = card("Readings");
 check(!!ec && ec.textContent.includes(name) && ec.textContent.includes("77%") && ec.querySelector("td.bad") && ec.textContent.includes("88.5%"), "Energy check: the day HomePower missed readings is flagged, with its own round trip");
 check(ec.textContent.includes("too little to judge"), "a quiet day is not judged");
+el.live = { ...el.live, own_check: { [id]: { round_trip: 90, days: [{ day: "2026-11-29", own_in: 10, own_out: 9, hp_in: 6.5, hp_out: 9, counted_pct: 82, in_pct: 65, out_pct: 100 }] } } };
+el._render();
+check(!!card("Energy check").querySelector("td.bad"), "a day HomePower counted most of, but only 65% of its charging, is flagged too");
+el.live = { ...el.live, own_check: { [id]: { round_trip: 90, days: [{ day: "2026-11-29", own_in: 10, own_out: 9, hp_in: 11, hp_out: 8, counted_pct: 100, in_pct: 110, out_pct: 89 }] } } };
+el._render();
+check(!card("Energy check").querySelector("td.bad"), "a usual day (AC-side charging above the cells') is not flagged");
 check(!!rd && rd.textContent.includes("83.1%") && rd.textContent.includes("1.6 h") && rd.querySelector("td.bad"), "Readings: today's share, dropouts and the longest in hours");
 // Insights: the Energy dashboard guide, against what the dashboard has now
 const E = { grid_in: "sensor.hp_grid_in", grid_out: "sensor.hp_grid_out", solar: "sensor.hp_solar", house: "sensor.hp_house",

@@ -145,7 +145,8 @@ export default (U) => {
     const rows = this.data.devices.filter((d) => oc[d.device_id]).map((d) => {
       const x = oc[d.device_id], days = x.days.slice(-3).reverse();
       return days.map((r, i) => {
-        const cls = r.counted_pct == null ? "" : r.counted_pct >= 80 && r.counted_pct <= 120 ? "ok" : "bad";
+        // (charging alone short is energy missed too: AC-side charging reads more than at the cells, never less)
+        const cls = r.counted_pct == null ? "" : r.counted_pct >= 80 && r.counted_pct <= 120 && !(r.in_pct != null && r.in_pct < 80) ? "ok" : "bad";
         return `<tr><td>${i ? "" : esc(d.name)}</td><td>${esc(r.day)}</td><td>${_t("insights.kwh", { p0: r.own_in.toFixed(1), p1: r.own_out.toFixed(1) })}</td><td>${_t("insights.kwh", { p0: r.hp_in.toFixed(1), p1: r.hp_out.toFixed(1) })}</td><td class="${cls}">${r.counted_pct == null ? _t("insights.too_little_to_judge") : r.counted_pct + "%"}</td><td>${i || x.round_trip == null ? "" : x.round_trip + "%"}</td></tr>`;
       }).join("");
     }).join("");
