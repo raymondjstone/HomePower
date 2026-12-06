@@ -44,7 +44,10 @@ def cheapest_start(slots: list[Slot], now: datetime, by: datetime, minutes: int)
         raise ValueError("there is not enough time before the deadline for the whole run")
     known = sorted((Slot(s.start.astimezone(timezone.utc), s.end.astimezone(timezone.utc), s.price) for s in slots
                     if s.end > now and s.start < by), key=lambda s: s.start)
-    starts = sorted({now} | {s.start for s in known if now < s.start <= by - run})
+    # the cost changes in a straight line between the points where the run's start or its end crosses a slot's edge, so its
+    # lowest is at one of them: starting on an edge, or ending on one (or at the deadline) (#325)
+    edges = {s.start for s in known} | {s.end - run for s in known} | {by - run}
+    starts = sorted({now} | {t for t in edges if now < t <= by - run})
     best: tuple[float, datetime] | None = None
     for t in starts:
         end, cost, covered = t + run, 0.0, timedelta()
