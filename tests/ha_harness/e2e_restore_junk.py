@@ -68,6 +68,12 @@ async def main():
     assert entry.options == {"divert_entity": "", "currency": "€", "import_limit_w": 4000}, entry.options
     assert any("must be a switch" in s for s in res["skipped"]) and any("different times" in s for s in res["skipped"]), res
     assert res["added"]["settings"] == 2, res
+    res = await mgr.import_all({"homepower_export": 1, "settings": {"offpeak_start": "00:30", "offpeak_end": "04:30",
+                                                                     "quiet_start": "22:00", "quiet_end": "22:00"}}, entry)
+    assert entry.options["offpeak_start"] == "00:30" and "quiet_start" not in entry.options, entry.options   # the bad pair only
+    assert any("quiet hours" in s for s in res["skipped"]), res
+    res = await mgr.import_all({"homepower_export": 1, "settings": {"quiet_start": "22:00"}}, entry)
+    assert "quiet_start" not in entry.options and any("both a start and an end" in s for s in res["skipped"]), res
     res = await mgr.import_all({"homepower_export": 1, "settings": {"divert_entity": "scene.boost"}}, entry)
     assert "settings" not in res["added"] and entry.options["divert_entity"] == "", res     # nothing left: nothing written
     print("4 settings  : a refused setting is skipped on its own, the rest restored")

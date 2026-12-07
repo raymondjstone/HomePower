@@ -203,12 +203,14 @@ class BackupMixin:
                     new.update(clean({key: value}))
                 except SettingsError as err:
                     skipped.append(f"settings: {err}")
-            try:
-                clean(new)             # (the one check between settings: the cheap window's start and end, read together)
-            except SettingsError as err:
-                skipped.append(f"settings: {err}")
-                new.pop("offpeak_start", None)
-                new.pop("offpeak_end", None)
+            for pair in (("offpeak_start", "offpeak_end"), ("quiet_start", "quiet_end")):
+                try:                   # (the checks between settings: a window's start and end, read together)
+                    if any(k in new for k in pair):      # (one end alone is read with the other end already saved)
+                        clean({k: new[k] if k in new else entry.options.get(k) or "" for k in pair})
+                except SettingsError as err:
+                    skipped.append(f"settings: {err}")
+                    for k in pair:     # that pair only: not the other one, which was fine
+                        new.pop(k, None)
             socks = {s["entity"]: s["name"] for s in self.sockets.values()}
             for k in ("grid_import_entity", "grid_export_entity"):
                 if new.get(k) and new.get(k) != entry.options.get(k) and new[k] in socks:   # it would be counted twice
