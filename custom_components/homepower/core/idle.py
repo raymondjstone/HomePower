@@ -69,6 +69,10 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
     if s.divert_cheap and not s.divert_entity:
         out.append(Idle("idle_divert", "Solar surplus load has no switch",
                         "Running the surplus load in cheap hours is on, but no switch is chosen. Pick one in Settings > Solar surplus."))
+    if s.divert_power_entity and not s.divert_entity:
+        out.append(Idle("idle_divert_power", "Diverter power has no surplus load",
+                        "A number to follow the spare solar is chosen, but no surplus load switch, so it is only ever kept at its "
+                        "lowest. Pick the load's switch in Settings > Solar surplus, or clear the number."))
     zid = eng.zero_import_device
     if zid and zid not in controllable:
         out.append(Idle("idle_zero", "The zero-import battery cannot be controlled",
