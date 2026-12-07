@@ -276,6 +276,10 @@
           "carbon_entity": "Carbon intensity forecast sensor (gCO2/kWh slots in its attributes)",
           "carbon_online": "Or ask National Grid ESO's free carbon intensity API (Great Britain, national forecast, nothing personal sent)"
         }
+      },
+      "saved_warnings": {
+        "title": "Saved, with a heads-up",
+        "description": "Saved. Worth a look:\n\n{warnings}"
       }
     },
     "error": {

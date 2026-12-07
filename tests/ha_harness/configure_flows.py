@@ -41,6 +41,16 @@ class FakeMgr:
     async def save_schedule(self, raw):
         from custom_components.homepower.core.serde import schedule_from_dict, schedule_to_dict
         sc = schedule_to_dict(schedule_from_dict(raw)); self.schedules[sc["id"]] = sc
+        return sc
+
+    async def save_goal(self, raw):
+        from custom_components.homepower.core.serde import goal_from_dict, goal_to_dict
+        g = goal_to_dict(goal_from_dict(raw)); self.goals[g["id"]] = g
+        return g
+
+    def warnings_for(self, kind, row):
+        from custom_components.homepower.core.report import goal_warnings, schedule_warnings
+        return (schedule_warnings if kind == "schedule" else goal_warnings)(row, list(self.devices.values()))
 
     async def save_device(self, raw):
         d = device_to_dict(device_from_dict(raw)); self.devices[d["device_id"]] = d
@@ -138,6 +148,24 @@ async def main():
     assert (sc["start"], sc["end"], sc["source"], sc["power_w"], sc["enabled"]) == ("11:00", "16:00", "both", 2500, False)
     assert sc["target_soc"] is None, "a cleared optional field is cleared"
     assert sc["priority"] == 3 and sc["total_power_w"] == 4000, "fields the form does not show are kept"
+
+    # ---- the heads-ups the panel shows on saving are shown here too (#368); none: the flow just closes
+    f = mkflow(mgr)
+    r = await f.async_step_add_schedule()
+    r = await f.async_step_add_schedule(r["data_schema"]({"name": "Zero", "mode": "discharge", "start": "17:00:00", "end": "19:00:00",
+                                                          "power_w": 0}))
+    assert r["type"] == "form" and r["step_id"] == "saved_warnings", r
+    assert "0 W" in r["description_placeholders"]["warnings"] and "Zero" in mgr.schedules, r
+    r = await f.async_step_saved_warnings({})
+    assert r["type"] == "create_entry", r
+    f = mkflow(mgr)
+    f._warnings = ""
+    f._mgr().warnings_for = lambda kind, row: []                     # (a goal with nothing to say)
+    r = await f.async_step_add_goal()
+    r = await f.async_step_add_goal(r["data_schema"]({"name": "Quiet", "target_soc": 80, "by": "07:00:00"}))
+    assert r["type"] == "create_entry" and "Quiet" in mgr.goals, r
+    del mgr.warnings_for
+    print("save warnings:", "shown")
 
     srv.close(); await srv.wait_closed()
     print("ALL FLOWS OK")
