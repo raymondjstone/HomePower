@@ -65,6 +65,7 @@ class ExtrasMixin:
         self._quiet_held: dict[str, tuple[str, bool]] = {}     # phone messages held in quiet hours: key -> (message, raised)
         self._quiet_sent: set[str] = set()                    # keys whose raised message went to the phone (so their "Resolved" is due)
         self._extras_wall: float | None = None
+        self._idle_checked: dict[str, str] = {}               # battery -> the day its idle drain was last looked at (#361)
         self._divert_set_at = -1e18
 
     def extras_dump(self) -> dict[str, Any]:
@@ -72,6 +73,7 @@ class ExtrasMixin:
 
     def _forget_extras(self, did: str) -> None:
         self.full_charge.forget(did)
+        self._idle_checked.pop(did, None)
 
     # ------------------------------------------------------------------ each cycle
 
@@ -126,7 +128,9 @@ class ExtrasMixin:
                 await self._notify(f"fullcharge:{did}", msg, True)
             elif not self.full_charge.overdue(did, today, s.full_charge_days) and self._event_state.pop(f"full_day:{did}", None) is not None:
                 await self._notify(f"fullcharge:{did}", "", False)       # full again (or the reminder off): the reminder goes
-            if s.idle_drain_notify and s.losses_report and self._event_state.get(f"idle_day:{did}") != today:
+            if (s.idle_drain_notify and s.losses_report and self._event_state.get(f"idle_day:{did}") != today
+                    and self._idle_checked.get(did) != today):
+                self._idle_checked[did] = today          # whole days only: the answer does not change until tomorrow
                 v = self.losses.view(did, today, 10)
                 risen = idle_risen(v["days"]) if v else None
                 if risen is not None:
@@ -155,6 +159,11 @@ class ExtrasMixin:
             del self._quiet_held[key]          # raised and resolved while quiet: nothing to say
             return
         self._quiet_held[key] = (message, raised)
+
+    def _phone_taken_down(self, key: str) -> None:
+        """Taken down with nothing to say (a bare take-down, or silenced): a message still held for it in quiet hours is
+        dropped, so the phone is not told in the morning about a problem that has already gone."""
+        self._quiet_held.pop(key, None)
 
     def _note_sent(self, key: str, raised: bool) -> None:
         (self._quiet_sent.add if raised else self._quiet_sent.discard)(key)
@@ -189,7 +198,7 @@ class ExtrasMixin:
 
     async def _divert_set(self, ent: str, wall: float, on: bool, grid: float | None) -> None:
         st = self.hass.states.get(ent)
-        if st is None:
+        if st is None or st.state == "unavailable":       # not there, or its device offline: nothing to send it (not every 10 s)
             return
         a = st.attributes
         try:

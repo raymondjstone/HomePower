@@ -45,6 +45,7 @@ class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         own_counters: Any
         _phone: Any
+        _phone_taken_down: Any
         carbon_month_kg: Any
         glow_local: Any
         set_override: Any
@@ -196,6 +197,8 @@ class AlertsMixin:
             _LOGGER.debug("in-app alert delivery failed", exc_info=True)
         if message and not silenced:      # (a bare take-down has nothing to say on the phone)
             await self._phone(key, message, raised)          # (held in quiet hours unless urgent: coord_extras.py, #365)
+        elif not raised:
+            self._phone_taken_down(key)                      # ... and one held meanwhile is not sent later
 
     async def _phone_send(self, key: str, message: str, raised: bool) -> None:
         """The phone's part of an alert: the notify service and Pushover, each tried on its own."""

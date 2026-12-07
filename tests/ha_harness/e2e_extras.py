@@ -101,7 +101,13 @@ async def main():
     await coord._advice_messages(now)
     coord.losses.days.clear()
     coord._event_state.pop("idle_day:a", None)
+    await coord._advice_messages(now)                                 # looked at once already today: not again
+    assert coord._idle_checked == {"a": today}, coord._idle_checked
+    coord._idle_checked.clear()
     await coord._advice_messages(now)                                 # no whole days: nothing to say about idle drain
+    assert coord._idle_checked == {"a": today} and "idle_day:a" not in coord._event_state
+    coord._forget_extras("a")
+    assert "a" not in coord._idle_checked
     print("messages :", len(sent), "sent")
 
     # ---- payback
@@ -145,6 +151,17 @@ async def main():
     save(quiet_start="", quiet_end="")
     await coord._flush_quiet(now)
     assert sent[-1]["message"] == "Resolved: standard-rate import" and "peak_import" not in coord._quiet_sent, sent
+    save(quiet_start=f"{(h - 1) % 24:02d}:00", quiet_end=f"{(h + 1) % 24:02d}:59")
+    n = len(sent)
+    await coord._notify("base_load", "always-on load up", True)
+    await coord._notify("base_load", "", False)                       # taken down with nothing to say while held: dropped
+    await coord._notify("peak_import", "standard-rate import", True)
+    await coord.alert_suppressed("peak_import", True)                 # silenced while held: dropped too
+    assert not coord._quiet_held, coord._quiet_held
+    save(quiet_start="", quiet_end="")
+    await coord._flush_quiet(now)
+    assert len(sent) == n, sent[n:]                                   # nothing about either in the morning
+    await coord.alert_suppressed("peak_import", False)
     print("quiet    : held, dropped and sent as they should be")
 
     # ---- a diverter's power following the spare solar
@@ -188,6 +205,11 @@ async def main():
     await coord._divert_power(5600.0, True, -500.0)                   # its value unknown: from the bottom, no step
     await hass.async_block_till_done()
     assert len(calls) == n + 1 and calls[-1]["value"] == 500.0, calls
+    hass.states.async_set("input_number.diverter", "unavailable", {"min": 0, "max": 3000, "step": 100})
+    n = len(calls)
+    await coord._divert_power(5650.0, False, None)                    # its device offline: nothing sent to it
+    await hass.async_block_till_done()
+    assert len(calls) == n, calls
     hass.states.async_set("input_number.diverter", "1500", {"min": 0, "max": 3000, "step": 100})
     hass.states.async_set("number.gone", "100", {"min": 0, "max": 3000})
     save(divert_power_entity="number.gone")                           # a number whose service is not there: logged, nothing breaks
