@@ -108,7 +108,7 @@ class AlertsMixin:
             eff = self.health.efficiency(a.config.device_id)
             if eff:
                 parts.append(f"{a.config.name}: round-trip efficiency {eff[-1][1]:g}%.")
-            if (w := self.trend.warning(a.config.device_id)):
+            if (w := self.trend.warning(a.config.device_id, now.strftime("%Y-%m-%d"))):
                 parts.append(f"{a.config.name}: {w}.")
         try:
             flag = self.tariff_comparison(30)["monthly"]["cheaper_than_current"]
@@ -554,7 +554,7 @@ class AlertsMixin:
                     self.capacity.observe(did, dt_util.now().strftime("%Y-%m-%d"), now_s, act.soc, act.power_w, a.config.caps.capacity_wh)
                 low = self.capacity.warning(did, a.config.caps.capacity_wh, act.soh if act else None)
                 checks[f"capacity:{did}"] = (low is not None, f"{name}: {low}" if low else f"{name} holds what it should again.", 0)
-                drift = self.trend.warning(did)
+                drift = self.trend.warning(did, dt_util.now().strftime("%Y-%m-%d"))
                 checks[f"trend:{did}"] = (drift is not None, f"{name}: {drift}" if drift else f"{name}'s temperature and pack voltages are back to usual.", 0)
                 if a.config.extra.get("house_meter") or did in self.pv_health.used:   # X1 / EcoFlow: a solar string dead or clearly weaker than usual
                     pv = self.pv_health.warnings(did, dt_util.now().strftime("%Y-%m-%d"), now_s)

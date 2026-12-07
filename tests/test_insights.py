@@ -416,7 +416,8 @@ def test_health_trend_warns_when_packs_drift_apart_or_run_hot():
     assert "drifted" in h.warning("a")
     hot = HealthTrend()
     hot.update("2026-11-01", "a", 70.0, ())
-    assert "70" in hot.warning("a")
+    assert "70" in hot.warning("a") and "70" in hot.warning("a", "2026-11-01")
+    assert hot.warning("a", "2026-11-04") is None          # quiet since that hot day: not "at 70 °C today" days later
     cool = HealthTrend()
     cool.update("2026-11-01", "a", 55.0, ())
     assert cool.warning("a") is None
@@ -516,3 +517,13 @@ def test_a_slow_pack_drift_is_judged_against_where_it_began():
     # a day back down to the usual: no warning
     h.update("2026-11-30", "x1", 30.0, (100.0, 102.9))
     assert h.warning("x1") is None
+
+
+def test_a_half_hour_barely_seen_is_not_learned():
+    p = LoadProfile()
+    t = datetime(2026, 11, 3, 10, 0, tzinfo=UTC)
+    for s in range(LoadProfile.MIN_SAMPLES_PER_VISIT - 1):        # a restart in it: too few readings
+        p.record(t + timedelta(seconds=10 * s), 900)
+    p.record(t + timedelta(minutes=30), 100)                       # the next half-hour: the last one is over
+    kind, i = LoadProfile._slot(t)
+    assert p.n[kind][i] == 0

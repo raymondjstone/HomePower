@@ -247,7 +247,7 @@ def test_stuck_and_grid_sign_alerts_clear_when_the_battery_goes_offline():
         c.alerts, c.charge_watch, c.testing, c._event_state = AlertTracker(), ChargeWatch(after_s=60), set(), {}
         c.health = types.SimpleNamespace(degraded=lambda d: None)
         c.grid_events = types.SimpleNamespace(observe=lambda *a: None)
-        c.trend = types.SimpleNamespace(update=lambda *a: None, warning=lambda d: None)
+        c.trend = types.SimpleNamespace(update=lambda *a: None, warning=lambda *a: None)
         c.capacity = types.SimpleNamespace(observe=lambda *a: None, warning=lambda *a: None)
         c._cover_text = lambda: ""
         c.last_grid = 900.0
@@ -785,7 +785,7 @@ def test_a_battery_at_its_own_charge_ceiling_is_not_said_to_ignore_a_charge():
         c.alerts, c.charge_watch, c.testing, c._event_state = AlertTracker(), ChargeWatch(after_s=60), set(), {}
         c.health = types.SimpleNamespace(degraded=lambda d: None)
         c.grid_events = types.SimpleNamespace(observe=lambda *a: None)
-        c.trend = types.SimpleNamespace(update=lambda *a: None, warning=lambda d: None)
+        c.trend = types.SimpleNamespace(update=lambda *a: None, warning=lambda *a: None)
         c.capacity = types.SimpleNamespace(observe=lambda *a: None, warning=lambda *a: None)
         c._cover_text = lambda: ""
         c.last_grid = 900.0

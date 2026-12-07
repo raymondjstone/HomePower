@@ -659,7 +659,7 @@ class ReportsMixin:
                                                 "round_trip": self.own_counters.round_trip(a.config.device_id)}
                           for a in self.adapters if self.own_counters.rows(a.config.device_id)},
             "availability": {a.config.device_id: self.availability.view(a.config.device_id, _time.monotonic()) for a in self.adapters},
-            "trend": {a.config.device_id: {"days": self.trend.series(a.config.device_id, 60), "warning": self.trend.warning(a.config.device_id)} for a in self.adapters},
+            "trend": {a.config.device_id: {"days": self.trend.series(a.config.device_id, 60), "warning": self.trend.warning(a.config.device_id, dt_util.now().strftime("%Y-%m-%d"))} for a in self.adapters},
             "forecast_reserve": self.forecast_floor, "readiness": self.readiness(), "startup": self.startup_note, "weather": self.weather,
             "learning": {"known_slots": sum(1 for n in self.profile.n["wd"] if n >= self.profile.MIN_VISITS)},
             "tariff_inferred": ({"start": self._tariff.start.strftime("%H:%M"), "end": self._tariff.end.strftime("%H:%M"),
