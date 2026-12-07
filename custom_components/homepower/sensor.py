@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
-from .core.models import Actual, heating_w
+from .core.models import Actual, Mode, heating_w
 from .drivers.anker import EPS_MODELS, TOTALS_MODELS
 from .core.meters import KINDS as METER_KINDS, meter_energy_keys, meter_house_key
 from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
@@ -256,6 +256,9 @@ class BatteryTarget(_Base):
 
     _attr_translation_key = "target"
     _unrecorded_attributes = frozenset({MATCH_ALL})   # they change every cycle and have sensors of their own: keep the database small
+    # an enum, so Home Assistant shows its states in words ("Monitor only", not monitor_only) and offers them in automations (#403)
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [m.value for m in Mode] + ["paused", "monitor_only", "unmanaged"]
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
         super().__init__(coord, entry)

@@ -446,7 +446,16 @@
         "name": "Stored energy"
       },
       "target": {
-        "name": "target"
+        "name": "target",
+        "state": {
+          "auto": "Auto",
+          "charge": "Charge",
+          "discharge": "Discharge",
+          "hold": "Hold",
+          "paused": "Paused",
+          "monitor_only": "Monitor only",
+          "unmanaged": "Left to the battery"
+        }
       },
       "grid_power": {
         "name": "Grid power"
