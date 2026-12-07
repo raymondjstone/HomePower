@@ -363,6 +363,8 @@ p.live.alerts = [];
   must("extras: nothing yet", ex2.includes("None seen yet.") && ex2.includes("No reading yet.") && ex2.includes("Paid back.") && ex2.includes("Needs a carbon intensity forecast") && ex2.includes("A reminder after 7 days without reaching 100%."));
   p.live.advice = { ...p.live.advice, payback: { cost: 6000, saved: 10, pct: 0.2, left: 5990, rate_day: null, paid_back: false, date: null }, idle_year: { a: null } };
   must("extras: payback with no rate yet", p._adviceCards().includes("needs a week of savings"));
+  p.live.advice = { ...p.live.advice, payback: { cost: 6000, saved: 10, pct: 0.2, left: 5990, rate_day: -0.4, paid_back: false, date: null } };
+  must("extras: payback losing money: no 'needs a week'", p._adviceCards().includes("too little to project") && !p._adviceCards().includes("needs a week of savings"));
   p.live.advice = keepAdvice;
   p.live.advice.sized = { ...p.live.advice.sized, controlled: true, goal_follows: true, held_kwh: null };
   must("advice: sized, a goal follows usual use", p._adviceCards().includes("A goal follows your usual use"));

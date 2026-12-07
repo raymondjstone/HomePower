@@ -87,6 +87,8 @@ class ExtrasMixin:
         self._idle_checked.pop(did, None)
         self._event_state.pop(f"idle_day:{did}", None)
         self._quiet_sent = {k for k in self._quiet_sent if k.split(":")[1:2] != [did]}     # (no "Resolved" will come for its alerts)
+        for k in [k for k in self._quiet_held if k.split(":")[1:2] == [did]]:              # nor a held message about it in the morning
+            del self._quiet_held[k]
         if self._event_state.pop(f"full_day:{did}", None) is not None:      # a battery removed: its reminder goes with it
             self.hass.async_create_task(self._notify(f"fullcharge:{did}", "", False))
 

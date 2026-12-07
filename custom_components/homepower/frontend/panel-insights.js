@@ -132,7 +132,7 @@ export default (U) => {
     if (A.payback) {       // payback (#362)
       const P = A.payback;
       out += card("mdi:cash-check", _t("insights.payback_title"), `<p>${_t("insights.payback_saved", { saved: money(P.saved), cost: money(P.cost), pct: P.pct })}</p>
-        <p class="sub">${P.paid_back ? _t("insights.payback_done") : P.date ? _t("insights.payback_date", { date: esc(P.date), left: money(P.left), rate: money(P.rate_day) }) : _t("insights.payback_no_rate", { left: money(P.left) })}</p>`,
+        <p class="sub">${P.paid_back ? _t("insights.payback_done") : P.date ? _t("insights.payback_date", { date: esc(P.date), left: money(P.left), rate: money(P.rate_day) }) : P.rate_day != null ? _t("insights.payback_too_slow", { left: money(P.left), rate: money(P.rate_day) }) : _t("insights.payback_no_rate", { left: money(P.left) })}</p>`,
         _t("insights.payback_foot"));
     }
     if (A.carbon) {        // CO2 avoided (#364)
