@@ -36,7 +36,8 @@ HOSTS = {"eu": "api-e.ecoflow.com", "america": "api-a.ecoflow.com", "global": "a
 SIGN_ERRORS = ("8521", "7000")
 AUTH_ERRORS = ("8513", "8521")    # access key not valid / signature wrong (also after the POST form): the keys need entering again
 QUOTAS = ("backupReverseSoc", "f32ShowSoc", "soc", "cmsBattSoc", "powGetBpCms", "powGetSysGrid", "gridConnectionPower",
-          "powGetPvSum", "powGetSysLoad", "cmsBattFullEnergy", "productName", "accuChgEnergy", "accuDsgEnergy")
+          "powGetPvSum", "powGetSysLoad", "cmsBattFullEnergy", "productName", "accuChgEnergy", "accuDsgEnergy",
+          "cmsMaxChgSoc", "cmsMinDsgSoc")
 RAISED_RESERVE = 85   # a reserve at or above this, with no saved original, is taken to be one HomePower raised (lower ones are the user's own)
 HANDBACK_QUIET_S = 600  # after a hand-back the cloud may still show the raised reserve for a while: no second hand-back in that time
 HOLD_RESERVE = 95  # STREAM accepts a backup reserve of 3-95 %; Hold raises the reserve to the current charge level
@@ -379,7 +380,18 @@ class EcoFlowStreamDriver:
             own_kwh=EcoFlowStreamDriver._own_kwh(q),
             soh=EcoFlowStreamDriver._soh(q),
             sockets_on=EcoFlowStreamDriver._sockets(q),
+            limits=EcoFlowStreamDriver._limits(q),
         )
+
+    @staticmethod
+    def _limits(q: dict[str, Any]) -> tuple[Any, ...] | None:
+        """The charge and discharge limits set in the EcoFlow app, as a Solarbank reports its own: what the battery charges
+        to and stops discharging at. Its reserve is the one HomePower moves to control it, so it is not shown as the
+        user's backup reserve (the fourth place, "backup on", is False)."""
+        hi, lo = _first(q, "cmsMaxChgSoc", positive=True), _first(q, "cmsMinDsgSoc")
+        if hi is None or lo is None or not 0 < hi <= 100 or not 0 <= lo < hi:
+            return None
+        return (int(hi), int(lo), None, False)
 
     # Its own outlets' switches (#312), as EcoFlow-Cloud names them: STREAM AC 1 / AC 2, and the STREAM 5000 series' AC socket
     SOCKETS = (("relay2Onoff", "AC 1"), ("relay3Onoff", "AC 2"), ("acSocketOnoff", "AC socket"))

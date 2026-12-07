@@ -32,6 +32,8 @@ if TYPE_CHECKING:
 # phone messages that are sent at once even in quiet hours (#365): a battery that stopped answering, failing or stuck, the
 # grid down, a battery alarm or its protection, and a trial handing control back
 URGENT_KINDS = ("offline", "unusable", "error", "stuck", "grid", "alarm", "protect", "trial", "unconfirmed")
+# ... and ones only of use within the next half-hour, dropped rather than held: "cheap rate starts at 23:30" is no use at 07:00
+TIMELY_KEYS = ("event_cheap",)
 GRID_FRESH_S = 120.0            # the grid reading used for batteries charging from each other: no older than this
 PAYBACK_RATE_DAYS = 30          # payback's projected date: at the savings rate of the last this many days
 
@@ -155,6 +157,8 @@ class ExtrasMixin:
             await self._phone_send(key, message, raised)
             self._note_sent(key, raised)
             return
+        if key in TIMELY_KEYS:
+            return                             # out of date by the time the quiet hours end: not sent at all
         if not raised and key in self._quiet_held and key not in self._quiet_sent:
             del self._quiet_held[key]          # raised and resolved while quiet: nothing to say
             return

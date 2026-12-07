@@ -40,10 +40,13 @@ def cross_w(batteries: list[tuple[float | None, float | None]], other_solar_w: f
     """Power moving from one battery to another now. `batteries`: each one's (power: + charging, its own panels' power).
     A battery's charging beyond its own panels has to come from somewhere: other solar, the grid, or another battery
     discharging. Only what is left after the other solar and any import is counted, so this never blames a battery for
-    charging from the sun or the grid."""
+    charging from the sun or the grid; with no grid reading (none, or too old) nothing is counted: a battery charging from
+    the grid while another runs the house would look the same."""
+    if grid_w is None:
+        return 0.0
     out = sum(max(0.0, -(p or 0.0)) for p, _ in batteries)
     taken = sum(max(0.0, (p or 0.0) - max(0.0, pv or 0.0)) for p, pv in batteries)
-    moved = min(out, max(0.0, taken - max(0.0, other_solar_w or 0.0) - max(0.0, grid_w or 0.0)))
+    moved = min(out, max(0.0, taken - max(0.0, other_solar_w or 0.0) - max(0.0, grid_w)))
     return moved if moved >= CROSS_MIN_W else 0.0
 
 

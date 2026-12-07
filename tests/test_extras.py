@@ -12,13 +12,14 @@ from core.settings import DEFAULTS, SettingsError, build, clean
 
 
 def test_cross_charging_only_counts_what_no_sun_or_grid_covers():
-    assert cross_w([(-800, 0), (800, 0)], None, None) == 800                 # one empties into the other
-    assert cross_w([(-800, 0), (800, 900)], None, None) == 0                 # the charging one runs on its own panels
-    assert cross_w([(-800, 0), (800, 0)], 600, None) == 200                  # other solar covers most of it
+    assert cross_w([(-800, 0), (800, 0)], None, 0) == 800                    # one empties into the other
+    assert cross_w([(-800, 0), (800, 0)], None, None) == 0                   # no grid reading: could be from the grid
+    assert cross_w([(-800, 0), (800, 900)], None, 0) == 0                 # the charging one runs on its own panels
+    assert cross_w([(-800, 0), (800, 0)], 600, 0) == 200                  # other solar covers most of it
     assert cross_w([(-800, 0), (800, 0)], None, 800) == 0                    # imported: from the grid, not the other battery
-    assert cross_w([(-30, 0), (30, 0)], None, None) == 0                     # a few watts: noise
+    assert cross_w([(-30, 0), (30, 0)], None, 0) == 0                     # a few watts: noise
     assert cross_w([(None, None), (500, None)], None, -500) == 0             # nothing discharging
-    assert cross_w([(-300, 0), (900, 0)], None, None) == 300                 # never more than is given out
+    assert cross_w([(-300, 0), (900, 0)], None, -50) == 300                 # never more than is given out
 
 
 def test_cross_log_counts_energy_and_the_cost_of_what_is_lost():

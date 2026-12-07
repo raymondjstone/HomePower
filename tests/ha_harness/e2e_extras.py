@@ -155,6 +155,7 @@ async def main():
     n = len(sent)
     await coord._notify("base_load", "always-on load up", True)
     await coord._notify("base_load", "", False)                       # taken down with nothing to say while held: dropped
+    await coord._notify("event_cheap", "Cheap rate starts at 23:30", True)   # of no use by morning: not held at all
     await coord._notify("peak_import", "standard-rate import", True)
     await coord.alert_suppressed("peak_import", True)                 # silenced while held: dropped too
     assert not coord._quiet_held, coord._quiet_held

@@ -675,6 +675,19 @@ def test_generic_driver_clamps_to_limits():
     asyncio.run(go())
 
 
+def test_ecoflow_reports_the_charge_limits_set_in_its_app():
+    """cmsMaxChgSoc / cmsMinDsgSoc come through as the battery's own limits, as a Solarbank's do, so a battery capped below
+    100 % in the EcoFlow app counts as full at its cap and is never planned past it."""
+    from core.engine import own_charge_limit
+    dec = lambda q: EcoFlowStreamDriver._decode({"soc": 50, "backupReverseSoc": 10, **q})
+    a = dec({"cmsMaxChgSoc": 90, "cmsMinDsgSoc": 10})
+    assert a.limits == (90, 10, None, False) and own_charge_limit(a) == 90
+    for bad in ({}, {"cmsMaxChgSoc": 90}, {"cmsMaxChgSoc": 0, "cmsMinDsgSoc": 10}, {"cmsMaxChgSoc": 150, "cmsMinDsgSoc": 10},
+                {"cmsMaxChgSoc": 50, "cmsMinDsgSoc": 60}, {"cmsMaxChgSoc": "n/a", "cmsMinDsgSoc": 5}):
+        assert dec(bad).limits is None, bad
+    assert "cmsMaxChgSoc" in __import__("hp.drivers.ecoflow", fromlist=["QUOTAS"]).QUOTAS
+
+
 def test_ecoflow_prefixed_and_string_readings_still_decode():
     from hp.drivers.ecoflow import EcoFlowStreamDriver, normalise
     q = normalise({"20_1.cmsBattSoc": "0", "20_1.f32ShowSoc": "64.5", "20_1.powGetBpCms": "-1200", "20_1.backupReverseSoc": 10})

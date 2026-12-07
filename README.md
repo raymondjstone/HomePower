@@ -1105,7 +1105,8 @@ small), so a card has something to show the day it is switched on.
   it in, beyond what the other solar and any import covers (a battery charging from its own panels is not counted). Insights
   shows each day's energy moved and the cost of the share lost doing it (about 15 %: out of one battery and into the
   other); a message on a day it passes 0.5 kWh. It usually means a battery's own app has a fixed output or schedule
-  running while another charges.
+  running while another charges. It needs a grid reading: without one (or with one gone stale) nothing is counted, as a
+  battery charging from the grid while another runs the house would look the same.
 - **Full-charge reminder** (Settings > Advice and extras): a message when a battery has not reached 100 % for the days you
   set (LFP batteries' charge readings drift unless they are full now and then), and in Insights the day each was last
   full. Optionally the room kept for solar is let off an overdue battery until it gets there.
@@ -1120,7 +1121,8 @@ small), so a card has something to show the day it is switched on.
   of import count, charging from the grid counts against. Insights shows the days, the month and the year; the monthly
   report and the month-by-month table carry each month's figure.
 - **Quiet hours** (Settings > Alerts): phone messages that are not urgent are held from the start to the end you set,
-  then sent together. A problem raised and resolved meanwhile is never sent. A battery offline, failing, stuck, in alarm
+  then sent together. A problem raised and resolved meanwhile is never sent, and the "cheap rate starts soon" heads-up is
+  dropped rather than held (it would be out of date by then). A battery offline, failing, stuck, in alarm
   or protection, the grid down and a trial handing back still go at once; Home Assistant's own notifications are shown as
   usual.
 - **Grid voltage watch** (Settings > Advice and extras): pick a voltage sensor (a smart meter, Glow, Shelly). Insights
