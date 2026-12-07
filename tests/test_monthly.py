@@ -1,5 +1,5 @@
 """The monthly report (core/monthly.py)."""
-from core.monthly import month_report, previous_month
+from core.monthly import month_report, previous_month, saved_text
 
 LEDGER = {"2026-11-01": {"charged": 10.0, "discharged": 9.0, "cost": 0.7, "value": 2.5, "bought": 0.7},
           "2026-11-02": {"charged": 5.0, "discharged": 4.0, "cost": 0.3, "value": 1.2},
@@ -24,3 +24,8 @@ def test_sparse_and_empty():
 
 def test_helpers():
     assert previous_month("2026-01-05") == "2025-12" and previous_month("2026-12-01") == "2026-11"
+
+
+def test_saved_text_never_says_a_negative_saving():
+    assert saved_text(1.204, "£") == "saved about £1.20" and saved_text(-0.004, "£") == "saved about £0.00"
+    assert saved_text(-0.5, "£") == "cost about £0.50 more than they saved"

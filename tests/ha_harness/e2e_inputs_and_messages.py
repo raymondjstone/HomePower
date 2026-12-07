@@ -249,12 +249,12 @@ async def messages(h):
     coord.trend.warning = lambda did: "capacity is falling"
     coord.grid_events.outages_since = lambda *a: (2, 15.0)
     text = coord._weekly_digest(monday)
-    for words in ("Imported 24 kWh", "2 grid outages", "88%", "capacity is falling", "Other has been cheaper"):
+    for words in ("the batteries saved about", "Imported 24 kWh", "2 grid outages", "88%", "capacity is falling", "Other has been cheaper"):
         assert words in text, (words, text)
     coord.daily.self_consumption = lambda d: 70
     coord.daily.cheap_share = lambda d: 60
     day = coord._daily_summary(monday, {"soc": 50, "stored_kwh": 5, "runtime_h": 4})
-    for words in ("Yesterday: charged 5.0", "70% of your solar", "60% of grid energy", "lasts about 4 h"):
+    for words in ("Yesterday: charged 5.0", "saved about £0.80", "70% of your solar", "60% of grid energy", "lasts about 4 h"):
         assert words in day, (words, day)
     # ...and the alerts happening now (not a suppressed one) and anything unusual about each battery's day
     did, bname = coord.adapters[0].config.device_id, coord.adapters[0].config.name

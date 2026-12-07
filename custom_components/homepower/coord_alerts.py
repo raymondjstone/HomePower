@@ -93,7 +93,9 @@ class AlertsMixin:
         """One message a week: savings, grid use, outages and how the batteries are doing."""
         cur = self.settings.currency
         days = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, 8)]
-        parts = [f"Last 7 days: saved about {cur}{sum(self.ledger.saved(d) for d in days):.2f}."]
+        from .core.monthly import saved_text
+
+        parts = [f"Last 7 days: the batteries {saved_text(sum(self.ledger.saved(d) for d in days), cur)}."]
         imp = sum(sum(self.usage.days[d]["imp"]) for d in days if d in self.usage.days)
         exp = sum(sum(self.usage.days[d]["exp"]) for d in days if d in self.usage.days)
         if imp or exp:
@@ -428,13 +430,15 @@ class AlertsMixin:
 
     def _daily_summary(self, now: datetime, fig: dict[str, Any]) -> str:
         """One message a day: where the battery is and how yesterday went."""
+        from .core.monthly import saved_text
+
         y = (now - timedelta(days=1)).strftime("%Y-%m-%d")
         led, cur = self.ledger.days.get(y), self.settings.currency
         parts = [f"Home battery {fig['soc']:g}% ({fig['stored_kwh']:g} kWh stored)." if fig.get("soc") is not None
                  else "Home battery: no reading just now."]
         if led:
             parts.append(f"Yesterday: charged {led['charged']:.1f} kWh, discharged {led['discharged']:.1f} kWh, "
-                         f"saved about {cur}{led['value'] - led['cost']:.2f}.")
+                         f"{saved_text(led['value'] - led['cost'], cur)}.")
         sc, ch = self.daily.self_consumption(y), self.daily.cheap_share(y)
         if sc is not None:
             parts.append(f"{sc:g}% of your solar was used at home.")
