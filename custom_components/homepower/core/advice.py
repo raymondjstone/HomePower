@@ -130,11 +130,14 @@ class LossLog:
         known = [x for x in rows if x["loss_kwh"] is not None]
         costed = [x for x in known if x["cost"] is not None]
         put_in = sum(x["in_kwh"] for x in known)
+        lost = sum(x["loss_kwh"] for x in known)
         return {"days": rows,
                 "loss_kwh_day": round(sum(x["loss_kwh"] for x in known) / len(known), 2) if known else None,
                 "cost_day": round(sum(x["cost"] for x in costed) / len(costed), 3) if costed else None,
                 "idle_kwh_day": round(sum(x["idle_kwh"] for x in rows) / len(rows), 2),
-                "share": round(100 * sum(x["loss_kwh"] for x in known) / put_in, 1) if put_in >= 0.5 else None,
+                # more lost than went in: the rest came out of what it already held (standby drain, its own column), so a share
+                # of what went in says nothing ("153.8% of what went in", #399)
+                "share": round(100 * lost / put_in, 1) if put_in >= 0.5 and lost <= put_in else None,
                 "left_out": left_out}
 
 
