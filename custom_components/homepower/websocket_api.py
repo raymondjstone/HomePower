@@ -98,12 +98,16 @@ def async_register(hass: HomeAssistant) -> None:
 @callback
 def ws_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     try:
-        connection.send_result(msg["id"], _payload(hass))
-        # the panel opened: HomePower's releases looked at again unless that was within Settings > check every (shown with
-        # the next push, #284)
-        hass.async_create_task(_coord(hass)._refresh_updates(), "homepower update check")
+        payload = _payload(hass)
     except ValidationError as err:   # e.g. still starting
         connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], payload)
+    # the panel opened: HomePower's releases looked at again unless that was within Settings > check every (shown with the
+    # next push, #284). Not while the control loop is still starting: the answer above was already sent, so a second one
+    # (an error for the same request) must not follow it
+    if (mgr := running_manager(hass)) is not None and mgr.coordinator is not None:
+        hass.async_create_task(mgr.coordinator._refresh_updates(), "homepower update check")
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/subscribe"})

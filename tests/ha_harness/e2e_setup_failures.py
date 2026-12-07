@@ -44,6 +44,13 @@ async def panel_api():
         pass
     else:
         raise AssertionError("no control loop yet")
+    # the manager is up but its control loop not yet: the panel gets its page, and only that (no error for the same request)
+    real_coord, h.mgr.coordinator = h.mgr.coordinator, None
+    H.running_manager = lambda hass: h.mgr
+    sent.clear(), errors.clear()
+    raw(H.ws_get)(hass, conn, {"id": 5})
+    assert len(sent) == 1 and "devices" in sent[0] and not errors, (sent, errors)
+    h.mgr.coordinator = real_coord
     H.running_manager = real
 
     # a live view that cannot be drawn is logged, never raised into Home Assistant's dispatcher
