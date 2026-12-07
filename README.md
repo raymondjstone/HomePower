@@ -210,7 +210,8 @@ available and live. It also names settings that are switched on but cannot do an
 whose batteries are all monitor-only (or removed), paid export with no export price, peak shaving with no import limit,
 charging before a grid event with no event entity, a surplus load with no switch, a diverter power number with no surplus
 load, a zero-import battery that cannot be controlled, a cold-weather target with no forecast, the idle drain message with
-the losses report off, letting the room for solar off with no full-charge reminder period, and a notify service or chosen
+the losses report off, letting the room for solar off with no full-charge reminder period, quiet hours with no phone to
+send alerts to, savings from before with no system cost for payback, and a notify service or chosen
 entity that no longer exists (judged once Home Assistant has finished starting).
 
 ### Batteries found automatically

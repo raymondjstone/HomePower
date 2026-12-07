@@ -81,6 +81,14 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_full_lift", "Letting the room for solar off has no full-charge reminder",
                         "It acts on a battery overdue a full charge, but no number of days is set for the reminder. Set one in "
                         "Settings > Advice and extras."))
+    if s.quiet_start and s.quiet_end and not s.notify_service and not s.pushover_on:
+        out.append(Idle("idle_quiet", "Quiet hours have no phone to hold messages for",
+                        "Quiet hours hold phone messages overnight, but alerts go to no phone (alerts in Home Assistant are "
+                        "never held). Pick one in Settings > Alerts, or set up Pushover."))
+    if s.payback_before and not s.payback_cost:
+        out.append(Idle("idle_payback", "Savings from before have no system cost",
+                        "Payback weighs savings against what the system cost, which is not set. Type it in Settings > Advice "
+                        "and extras."))
     zid = eng.zero_import_device
     if zid and zid not in controllable:
         out.append(Idle("idle_zero", "The zero-import battery cannot be controlled",
