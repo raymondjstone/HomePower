@@ -226,8 +226,15 @@ async def main():
     await coord._divert(2500.0, acts, -900.0); await coord._divert(2630.0, acts, -900.0)
     assert coord.diverter.on and mgr.divert_on == "switch.immersion"
     c3.diverter.on = False                                                        # (the restart's copy above: not switching here)
+    powers = []
+    hass.services.async_register("input_number", "set_value", lambda c: powers.append(c.data["value"]))
+    hass.states.async_set("input_number.diverter", "2400", {"min": 0, "max": 3000, "step": 100})
+    divert = {"divert_entity": "switch.immersion", "divert_export_w": 500, "divert_min_soc": 50}      # (the whole settings)
+    coord.apply_settings({**divert, "divert_power_entity": "input_number.diverter"})
     await coord.release_all(closing=True); await asyncio.sleep(0.2)               # unloaded or removed: nothing would switch it off
     assert calls[-1] == ("off", "switch.immersion") and not coord.diverter.on and mgr.divert_on == "", calls
+    assert powers == [0.0], powers                                                # ... and its diverter's power back to its lowest
+    coord.apply_settings(divert)
     coord._closing = False                                                        # (the test goes on with this control loop)
     await coord._divert(3000.0, acts, -900.0); await coord._divert(3130.0, acts, -900.0)
     coord.apply_settings({"divert_entity": ""})                                   # cleared while on: the load is released

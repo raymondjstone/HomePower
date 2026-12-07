@@ -1006,6 +1006,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                                    HANDBACK_TIMEOUT_S)
             self.diverter.on, self.manager.divert_on = False, ""
             self._log("divert", f"{ent} switched off (HomePower stopping)")
+            if power := self.settings.divert_power_entity:      # its diverter's power to its lowest, as when the load goes off (#367)
+                await self._divert_set(power, 0.0, False, None)
         except Exception:  # noqa: BLE001 - stopping must still finish; remembered, so the next start switches it off
             _LOGGER.warning("could not switch %s off while stopping", ent, exc_info=True)
 
