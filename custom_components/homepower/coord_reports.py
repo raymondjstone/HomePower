@@ -575,7 +575,8 @@ class ReportsMixin:
                     "charge_verdict": self.traces.verdict(did) if not a.config.caps.power_control else None,
                     "traces": self.traces.recent(did) if not a.config.caps.power_control else [],
                     "report": (ecoflow_report(self.traces.results.get(did, []), self.plan_log.view(did, now)["match_pct"],
-                                              self.rate_learner.rates.get(did), self.traces.verdict(did))
+                                              self.rate_learner.rates.get(did), self.traces.verdict(did),
+                                              bool(a.config.extra.get("control_enabled", True)))
                                if not a.config.caps.power_control else None),
                     "measured_charge_w": self.rate_learner.rates.get(did) if not a.config.caps.power_control else None,
                     "last_read_ok": datetime.fromtimestamp(st.last_read_ok, dt_util.UTC).isoformat() if st.last_read_ok else None,

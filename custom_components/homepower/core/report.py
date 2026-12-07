@@ -32,13 +32,17 @@ def hw_report_due(batteries: list[dict[str, Any]], asked: set[str], never: bool,
     return out
 
 
-def ecoflow_report(results: list[dict[str, Any]], match_pct: int | None, rate_w: int | None, verdict: str) -> dict[str, Any]:
-    """A one-glance summary of how well control of a battery that picks its own rate has worked (from the command log)."""
+def ecoflow_report(results: list[dict[str, Any]], match_pct: int | None, rate_w: int | None, verdict: str,
+                   control_on: bool = True) -> dict[str, Any]:
+    """A one-glance summary of how well control of a battery that picks its own rate has worked (from the command log).
+    `control_on`: False for a monitor-only battery, which is sent no commands at all."""
     sent = len(results)
     worked = sum(1 for r in results if r.get("ok"))
     times = [r["reaction_s"] for r in results if r.get("ok") and isinstance(r.get("reaction_s"), (int, float))]
     avg = round(mean(times)) if times else None
-    if sent < 3:
+    if sent < 3 and not control_on:    # (#402)
+        advice = "Monitor only: control is off for this battery, so HomePower sends it no commands. Turn control on to see how well it follows them."
+    elif sent < 3:
         advice = "Not enough commands yet: leave control on for a few days, then check back."
     elif verdict == "unreliable":
         advice = ("Charge is not working on this battery, so HomePower no longer sends it Charge (schedules that ask for it leave the battery on its own control). Check its app (operating mode, backup reserve), "

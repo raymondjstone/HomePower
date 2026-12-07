@@ -19,6 +19,8 @@ def test_ecoflow_report_gives_a_plain_verdict():
     assert "overriding" in ecoflow_report(ok, 30, 2800, "works")["advice"]
     assert "not working" in ecoflow_report([{"ok": False, "reaction_s": None}] * 4, None, None, "unreliable")["advice"]
     assert "Not enough" in ecoflow_report(ok[:2], None, None, "works")["advice"]
+    assert "Monitor only" in ecoflow_report([], None, None, "unknown", control_on=False)["advice"]       # (#402)
+    assert "Control looks reliable" in ecoflow_report(ok, 90, 2800, "works", control_on=False)["advice"]  # (commands from before)
 
 
 DEVS = [{"device_id": "a", "name": "Anker", "supported_modes": ["auto", "charge", "discharge", "hold"], "min_soc": 10, "power_control": True},
