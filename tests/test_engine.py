@@ -560,6 +560,19 @@ def test_whatif_battery_never_moves_more_than_its_power_in_a_half_hour():
     assert r["import_kwh"] >= 48 * 1.0 - 1e-6 + 0.0 - 10 / 0.95          # imports ~ the whole load; the battery cannot beat its power limit by discharging and recharging at once
 
 
+def test_whatif_battery_holds_in_cheap_hours_with_a_top_up_rather_than_cycling():
+    """In a cheap period with a top-up level the house runs from the grid: the battery is not emptied into the house and
+    bought back the same half-hour (a tenth lost each time)."""
+    from core.tariffs import parse_tariffs
+    from core.whatif import simulate
+    t = parse_tariffs("Go; peak=0.30; cheap=0.10; window=00:00-23:30")[0]
+    day = {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.4] * 48, "pv": [0.0] * 48}           # 19.2 kWh a day
+    r = simulate({"2026-11-01": day}, t, 10, 5, reserve_pct=10, cheap_pct=100)
+    assert r["import_kwh"] <= 19.2 + 9 / 0.95 + 0.05                    # the house's own use, and filling the battery once
+    no_top_up = simulate({"2026-11-01": day}, t, 10, 5, reserve_pct=10, cheap_pct=0)
+    assert no_top_up["import_kwh"] == 19.2                              # no top-up level: the battery (at its reserve) has nothing to give
+
+
 def test_charge_without_power_control_never_follows_solar_or_meter():
     caps = Capabilities(5000, 2300, 2300, 10, frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), power_control=False)
     d = DevIn(DeviceConfig("a", "a", "x", caps, extra={"control_enabled": True}), Actual(online=True, soc=50.0, power_w=0.0, mode=Mode.AUTO),

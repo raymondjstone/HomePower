@@ -3,7 +3,8 @@ through a simple battery model, and prices the grid import and export on a tarif
 
 The model: solar feeds the house first, any surplus charges the battery (then is exported), any shortfall is met from the
 battery down to the reserve (then imported). In cheap-rate periods the battery is also topped up from the grid to
-`cheap_pct`. It is an estimate: a fixed 95% one-way efficiency, one battery made of all of yours, and none of HomePower's
+`cheap_pct`, and the house runs from the grid then (the battery holds, as HomePower's does: emptying it into the house only to
+buy the same energy back the same half-hour would lose a tenth of it). It is an estimate: a fixed 95% one-way efficiency, one battery made of all of yours, and none of HomePower's
 other rules (limits, forecast, goals)."""
 from __future__ import annotations
 from typing import Any
@@ -33,7 +34,7 @@ def simulate(days: dict[str, dict[str, list[float]]], tariff: dict[str, Any], ca
                 soc += put * ONE_WAY
                 exp, moved = -net - put, put
             else:                                                    # shortfall: battery down to the reserve, then the grid
-                take = min(net, step, max(0.0, soc - floor) * ONE_WAY)
+                take = 0.0 if cheap and target > floor else min(net, step, max(0.0, soc - floor) * ONE_WAY)
                 soc -= take / ONE_WAY
                 imp, moved = net - take, take
             if cheap and soc < target:                               # cheap-rate top-up from the grid
