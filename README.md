@@ -275,7 +275,8 @@ already doing it, and reads back to confirm. For each battery the first of these
 Then, for batteries nobody has instructed: **peak shaving** and **export limiting**, **hold-back** (reserve role, save for
 peak hours), and finally **hand-back** to the battery's own control. Device limits, charge-level limits and the overall
 caps are applied to whatever was decided. Every decision has a visible reason: the *Why* chip on each battery, and the
-battery's *target* sensor (`paused` while HomePower is paused, `monitor_only` for a battery whose control is off).
+battery's *target* sensor (*Paused* while HomePower is paused, *Monitor only* for a battery whose control is off, *Left to
+the battery* when nothing applies; in automations its states are `paused`, `monitor_only`, `unmanaged` and the modes).
 
 ## Schedules
 
