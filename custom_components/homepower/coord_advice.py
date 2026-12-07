@@ -69,6 +69,12 @@ class AdviceMixin:
         _notify: Any
         _log: Any
         shown_actuals: Any
+        _init_extras: Any
+        extras_dump: Any
+        _forget_extras: Any
+        _watch_extras: Any
+        _extras_messages: Any
+        extras_view: Any
 
     def _init_advice(self, data: dict[str, Any] | None) -> None:
         d = data if isinstance(data, dict) else {}
@@ -88,11 +94,12 @@ class AdviceMixin:
         self._advice_busy = False
         self.frost_view: dict[str, Any] = {}
         self._hints_cache: tuple[Any, list[dict[str, Any]]] | None = None
+        self._init_extras(d)                                # more extras (coord_extras.py, #359-#367)
 
     def advice_dump(self) -> dict[str, Any]:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
                 "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump(),
-                "out_log": self.out_log.dump()}
+                "out_log": self.out_log.dump(), **self.extras_dump()}
 
     def _forget_advice(self, did: str) -> None:
         self.losses.forget(did)
@@ -100,6 +107,7 @@ class AdviceMixin:
         self.power_eff.forget(did)
         self.out_log.forget(did)
         self.out_log.forget(f"{did}|hp")
+        self._forget_extras(did)
         for k in (f"bat:{did}_in", f"bat:{did}_out"):
             self._advice_last.pop(k, None)
 
@@ -133,12 +141,14 @@ class AdviceMixin:
             if act.soc is not None:
                 usable += max(0.0, act.soc - c.min_soc) / 100 * c.capacity_wh / 1000
                 causes[did] = import_cause(act.soc, c.min_soc, act.power_w, c.max_discharge_w)
-        self.peak_import.add(now, self._step("grid_in"), price, self._cheap_now, usable, causes)
+        grid_kwh = self._step("grid_in")
+        self.peak_import.add(now, grid_kwh, price, self._cheap_now, usable, causes)
         socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale") else r.get("w"))
                  for s in self._house_sockets()}
         self.nights.add(now, self._combined(self.shown_actuals())["soc"], self._house_now(self.shown_actuals()), socks)
         self._watch_runs(now, wall, step_s, price)
         self._watch_frost(now, step_s)
+        self._watch_extras(now, wall, actuals, price, grid_kwh)
 
     def _house_sockets(self) -> list[dict[str, Any]]:
         """The sockets whose use is part of the house figure: not one feeding a battery, nor one on a battery's backup sockets
@@ -208,6 +218,7 @@ class AdviceMixin:
             await self._notify("base_load", msg, True)
         elif risen is None and self._event_state.pop("baseload_day", None) is not None:
             await self._notify("base_load", "", False)
+        await self._extras_messages(now)
 
     # ------------------------------------------------------------------ backup mode from a number (#261)
 
@@ -498,6 +509,7 @@ class AdviceMixin:
             if s.storm_number_entity:
                 out["storm"] = {"entity": s.storm_number_entity, "value": self._storm_value(), "on": self._storm_number_on(),
                                 "below": s.storm_below, "above": s.storm_above}
+            out.update(self.extras_view(now, rates))
         except Exception:  # noqa: BLE001 - part of the live view, which must always be sent
             _LOGGER.debug("advice view failed", exc_info=True)
         return out

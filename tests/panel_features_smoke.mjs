@@ -341,6 +341,29 @@ p.live.alerts = [];
   must("advice: always-on load card", ad.includes("580 W") && ad.includes("Server &lt;b&gt;") && ad.includes("460 W") && ad.includes("£1150.00 a year") && ad.includes("Risen to about 650 W"));
   must("advice: appliance runs card", ad.includes("Washer") && ad.includes("Running: 0.2 kWh so far") && ad.includes("No run recorded yet."));
   must("insights view carries the advice", p._insightsView().includes("Battery losses"));
+  // more extras (#359-#366): each card only with its figures
+  const keepAdvice = p.live.advice;
+  p.live.advice = { ...keepAdvice, idle_year: { a: 36.5 },
+    cross: { days: [{ day: "2026-12-01", kwh: 1.2, lost_kwh: 0.18, cost: 0.05 }], today_kwh: 0.3, loss_share: 0.15 },
+    full_charge: { a: { name: "A", days: 9, last: "2026-11-28", overdue: true }, b: { name: "B", days: 2, last: null, overdue: false } }, full_charge_days: 7, full_charge_lift: true,
+    payback: { cost: 6000, saved: 1500, pct: 25, left: 4500, rate_day: 2, paid_back: false, date: "2033-02-03" },
+    carbon: { days: [{ day: "2026-12-01", kg: 1.4 }], month_kg: 9.2, year_kg: 120, source: true },
+    voltage: { days: [{ day: "2026-12-01", max_v: 258.4, min_v: 236, mins_high: 42, trips: 2 }], high: 253 }, quiet_held: 2 };
+  const ex = p._adviceCards();
+  must("extras: idle drain a year (#361)", ex.includes("(£36.50 a year)"));
+  must("extras: batteries charging from each other (#359)", ex.includes("Batteries charging from each other") && ex.includes("1.2 kWh") && ex.includes("About 15%"));
+  must("extras: full charges (#360)", ex.includes("Full charges") && ex.includes("2026-11-28") && ex.includes("overdue") && ex.includes("not since HomePower started watching") && ex.includes("no room kept for solar"));
+  must("extras: payback (#362)", ex.includes("Saved so far: £1500.00 of £6000.00 (25%)") && ex.includes("2033-02-03"));
+  must("extras: CO2 avoided (#364)", ex.includes("This month: about 9.2 kg") && ex.includes("12-01: 1.4 kg"));
+  must("extras: grid voltage (#366)", ex.includes("258.4 V") && ex.includes("Minutes at 253 V or more") && ex.includes(">2<"));
+  must("extras: quiet hours (#365)", ex.includes("2 phone message(s) held"));
+  p.live.advice = { ...p.live.advice, cross: { days: [], today_kwh: 0, loss_share: 0.15 }, full_charge_lift: false, voltage: { days: [], high: 253 },
+    payback: { cost: 6000, saved: 7000, pct: 116.7, left: 0, rate_day: 2, paid_back: true, date: null }, carbon: { days: [], month_kg: 0, year_kg: 0, source: false } };
+  const ex2 = p._adviceCards();
+  must("extras: nothing yet", ex2.includes("None seen yet.") && ex2.includes("No reading yet.") && ex2.includes("Paid back.") && ex2.includes("Needs a carbon intensity forecast") && ex2.includes("A reminder after 7 days without reaching 100%."));
+  p.live.advice = { ...p.live.advice, payback: { cost: 6000, saved: 10, pct: 0.2, left: 5990, rate_day: null, paid_back: false, date: null }, idle_year: { a: null } };
+  must("extras: payback with no rate yet", p._adviceCards().includes("needs a week of savings"));
+  p.live.advice = keepAdvice;
   p.live.advice.sized = { ...p.live.advice.sized, controlled: true, goal_follows: true, held_kwh: null };
   must("advice: sized, a goal follows usual use", p._adviceCards().includes("A goal follows your usual use"));
   p.live.advice.sized = { ...p.live.advice.sized, goal_follows: false, solar_kwh: null };

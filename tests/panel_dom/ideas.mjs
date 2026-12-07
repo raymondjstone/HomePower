@@ -104,6 +104,8 @@ el.live = { ...el.live, monthly: [{ month: "2026-12", days: 3, saved: 1.2, value
 el._render();
 const mc = card("Month by month");
 check(!!mc && mc.textContent.includes("2026-11") && mc.textContent.includes("£21.50") && mc.textContent.includes("(3 days)") && mc.querySelector("a[download]"), "Insights: month by month with a CSV, a month so far marked by its days");
+el.live = { ...el.live, monthly: [{ ...el.live.monthly[1], co2_kg: 14.2 }] }; el._render();
+check(card("Month by month").textContent.includes("14.2 kg CO2 avoided"), "Insights: CO2 avoided per month (#364)");
 el.live = { ...el.live, monthly: [] }; el._render();
 check(!card("Month by month"), "no months recorded: no card");
 

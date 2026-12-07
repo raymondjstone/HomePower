@@ -52,6 +52,7 @@ class AccountingMixin:
         _grid_charging: Any
         _house_load: Any
         _house_now: Callable[[dict[str, Any]], int | None]
+        _divert_power: Any
         power_eff: Any
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]
@@ -103,6 +104,7 @@ class AccountingMixin:
             self.manager.divert_on = s.divert_entity if act == "on" else ""
             self.hass.async_create_task(self.manager.save_runtime())
             self._log("divert", f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
+        await self._divert_power(now_s, self.diverter.on, grid)      # a diverter's power following the spare solar (#367)
 
     async def _switch(self, entity_id: str, on: bool) -> None:
         try:

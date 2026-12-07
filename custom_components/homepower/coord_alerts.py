@@ -44,6 +44,8 @@ if TYPE_CHECKING:
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         own_counters: Any
+        _phone: Any
+        carbon_month_kg: Any
         glow_local: Any
         set_override: Any
         _fetch_json: Any
@@ -119,14 +121,21 @@ class AlertsMixin:
 
         cap = sum(a.config.caps.capacity_wh for a in self.adapters)
         months = sorted({k[:7] for k in list(self.ledger.days) + list(self.daily.days)}, reverse=True)[:n]
-        return [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency))]
+        out = [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency))]
+        for r in out:                       # the CO2 the batteries and solar avoided, with that report on (#364)
+            if (kg := self.carbon_month_kg(r["month"])) is not None:
+                r["co2_kg"] = kg
+        return out
 
     def _monthly_text(self, now: datetime) -> str:
         from .core.monthly import month_report, previous_month
 
         cap = sum(a.config.caps.capacity_wh for a in self.adapters)
-        r = month_report(previous_month(now.strftime("%Y-%m-%d")), self.ledger.days, self.daily.days, cap, self.settings.currency)
-        return r["text"] if r else f"Nothing was recorded in {previous_month(now.strftime('%Y-%m-%d'))}."
+        month = previous_month(now.strftime("%Y-%m-%d"))
+        r = month_report(month, self.ledger.days, self.daily.days, cap, self.settings.currency)
+        kg = self.carbon_month_kg(month)
+        co2 = f" The batteries and solar avoided about {kg:g} kg of CO2." if kg else ""
+        return (r["text"] + co2) if r else f"Nothing was recorded in {month}."
 
     def _repair(self, key: str, message: str, raised: bool) -> bool:
         """A lasting problem goes to Settings > Repairs instead of a notification: it clears itself when the problem ends.
@@ -185,9 +194,15 @@ class AlertsMixin:
                 await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": nid})
         except Exception:  # noqa: BLE001
             _LOGGER.debug("in-app alert delivery failed", exc_info=True)
+        if message and not silenced:      # (a bare take-down has nothing to say on the phone)
+            await self._phone(key, message, raised)          # (held in quiet hours unless urgent: coord_extras.py, #365)
+
+    async def _phone_send(self, key: str, message: str, raised: bool) -> None:
+        """The phone's part of an alert: the notify service and Pushover, each tried on its own."""
+        nid = f"homepower_alert_{key}"
         try:
             svc = self.settings.notify_service
-            if svc and "." in svc and message and not silenced:      # (a bare take-down has nothing to say on the phone)
+            if svc and "." in svc:
                 domain, name = svc.split(".", 1)
                 note: dict[str, Any] = {"title": "HomePower", "message": message if raised else f"Resolved: {message}"}
                 if name.startswith("mobile_app_"):
@@ -199,7 +214,7 @@ class AlertsMixin:
                 await self._phone_ok()
         except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
             await self._phone_failed(str(self.settings.notify_service), err)
-        if self.settings.pushover_on and message and not silenced:      # Pushover (#294)
+        if self.settings.pushover_on:      # Pushover (#294)
             try:
                 if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1):
                     await self._phone_ok("Pushover")

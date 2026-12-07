@@ -183,6 +183,15 @@ async def main():
     coord._dispatching = real_dispatching
     assert coord.solar_room["charge_ends"] == "18:03", coord.solar_room
     print("between  : outside the cheap window charging ends with the coming one")
+    # --- a battery overdue a full charge (#360), with the room let off it: no room kept, so it gets to 100 %
+    capped = coord._solar_ceilings(evening, acts, night)
+    assert "a" in capped, (capped, coord.solar_room)
+    coord.apply_settings({**opts, "base_load_auto": False, "full_charge_days": 2, "full_charge_lift": True})
+    coord.full_charge.first["a"] = (evening.date() - dtm.timedelta(days=5)).isoformat()
+    coord.full_charge.last.pop("a", None)
+    assert "a" not in coord._solar_ceilings(evening, acts, night) and coord.solar_room["batteries"]["a"]["full_due"], coord.solar_room
+    coord.apply_settings({**opts, "base_load_auto": False})
+    print("full due : no room kept for solar on a battery overdue a full charge")
 
     # --- switched off: nothing capped
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": 14.0, "solar_room": False, "forecast_entity": "sensor.fc_tomorrow",

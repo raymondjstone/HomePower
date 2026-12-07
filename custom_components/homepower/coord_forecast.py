@@ -35,6 +35,7 @@ if TYPE_CHECKING:
 class ForecastMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _fc_at: Any
+        _full_due: Any
         _fc_cache: dict[str, list[str]]
         _solar_busy: Any
         _solar_at: Any
@@ -332,7 +333,9 @@ class ForecastMixin:
             pct = charge_ceiling_pct(cap_kwh, cfg.caps.min_soc, t0, SolarDay(sun[0], sun[1], solar_share[did]),
                                      base_share.get(did, 0.0), battery_pays)
             info["batteries"][did] = {"name": cfg.name, "solar_kwh": round(solar_share[did], 2), "ceiling": pct}
-            if pct < 100:
+            if pct < 100 and self._full_due(did, now):       # overdue a full charge (#360): no room kept, so it gets there
+                info["batteries"][did]["full_due"] = True
+            elif pct < 100:
                 out[did] = pct
         return out
 

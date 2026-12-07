@@ -1,0 +1,209 @@
+"""More optional extras (#359-#367) against real Home Assistant: each off by default and showing nothing, then switched on:
+batteries charging from each other and its message, the full-charge reminder (and the room for solar let off), a rising
+drain while idle, payback, CO2 avoided (and in the monthly report), quiet hours holding phone messages, the grid voltage
+watch, a diverter's power following the spare solar, and all of it kept over a restart."""
+import os, sys
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
+
+import asyncio, json, tempfile
+from datetime import datetime, time, timedelta
+from types import SimpleNamespace
+import conftest  # noqa: F401
+import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
+from test_drivers import FakeAnker
+from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.util import dt as dt_util
+from custom_components.homepower.manager import HomePowerManager
+from custom_components.homepower.coordinator import HomePowerCoordinator
+from custom_components.homepower.coord_base import MONEY_SAVED
+from custom_components.homepower.core.models import Actual
+from custom_components.homepower.core.rates import RateTable
+
+
+async def main():
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
+    tmp = tempfile.mkdtemp(); hass = HomeAssistant(tmp); hass.config.config_dir = tmp
+    dev = FakeAnker(); srv = await asyncio.start_server(dev.handle, "127.0.0.1", 0); port = srv.sockets[0].getsockname()[1]
+    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1, options={},
+                        pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
+                        title="HomePower", unique_id="homepower", version=1)
+    mgr = HomePowerManager(hass); await mgr.async_load()
+    coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
+    _harness.attach(hass, entry, mgr)
+    opts = {}
+
+    def save(**kw):
+        opts.update(kw)
+        coord.apply_settings(dict(opts))
+    await mgr.save_device({"device_id": "a", "name": "A", "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": port}}, new=True)
+    await coord.async_refresh()
+    now = dt_util.now()
+    today = now.strftime("%Y-%m-%d")
+    flat = RateTable(peak=0.30, offpeak=0.10, offpeak_start=time(23, 30), offpeak_end=time(7, 30))
+    coord._cheap_now = False
+
+    # ---- everything off: nothing shown
+    assert coord.extras_view(now, flat) == {} and coord.advice_view(now, flat) == {}
+    assert coord.carbon_month_kg(now.strftime("%Y-%m")) is None and not coord._full_due("a", now)
+    print("off      : nothing shown")
+
+    # ---- each cycle: batteries charging from each other, full charges, CO2, the grid voltage
+    hass.states.async_set("sensor.ci", "200", {})                     # the grid's carbon intensity now (gCO2/kWh)
+    hass.states.async_set("sensor.volts", "258", {})
+    save(cross_charge_watch=True, carbon_report=True, carbon_entity="sensor.ci", voltage_entity="sensor.volts", full_charge_days=3)
+    coord.last_grid, coord.grid_age_s, coord.solar_ext_w = 0.0, 5.0, None
+    t = coord.meter.totals
+    acts = {"a": Actual(online=True, soc=60, power_w=-900.0, pv_w=0.0), "b": Actual(online=True, soc=100, power_w=900.0, pv_w=2400.0)}
+    for i, wall in enumerate((1000.0, 1060.0, 1120.0)):
+        t["load_in"], t["grid_in"] = 0.5 * i, 0.1 * i
+        acts["b"] = Actual(online=True, soc=100, power_w=900.0, pv_w=2400.0 if i < 2 else 100.0)   # its panels drop out at 258 V
+        acts["c"] = Actual(online=True, soc=50, power_w=900.0, pv_w=0.0)   # charging from a's discharge
+        coord._watch_advice(now, wall, acts, flat)
+    coord._watch_advice(now, 1180.0, {"a": Actual(online=False)}, flat)
+    v = coord.extras_view(now, flat)
+    assert v["cross"]["today_kwh"] == 0.03 and v["cross"]["days"][0]["cost"] > 0, v["cross"]
+    assert v["full_charge"]["a"]["days"] == 0 and v["full_charge"]["a"]["last"] is None and not v["full_charge"]["a"]["overdue"]
+    assert coord.full_charge.last.get("b") == today
+    assert v["carbon"]["days"][0]["kg"] == 0.16 and v["carbon"]["source"] and coord.carbon_month_kg(today[:7]) == 0.2, v["carbon"]
+    vd = v["voltage"]["days"][0]
+    assert vd["max_v"] == 258 and vd["mins_high"] == 3 and vd["trips"] == 1 and v["voltage"]["high"] == 253, vd
+    assert any("dropped out" in e[2] for e in coord._snap.events), list(coord._snap.events)[-3:]
+    hass.states.async_set("sensor.volts", "junk", {})
+    coord._watch_advice(now, 1240.0, acts, flat)                      # a reading that is no number: skipped
+    assert coord.voltage_log.days[today]["max"] == 258
+    json.dumps(coord.view()["advice"])
+    print("cycle    : cross", v["cross"]["today_kwh"], "kWh, CO2", v["carbon"]["days"][0]["kg"], "kg, voltage", vd)
+
+    # ---- messages: batteries charging from each other (once a day), a battery overdue a full charge, idle drain risen
+    sent = []
+    hass.services.async_register("notify", "phone", lambda c: sent.append(dict(c.data)))
+    save(notify_service="notify.phone", losses_report=True, idle_drain_notify=True)
+    coord.cross.days[today]["kwh"] = 0.8
+    coord.full_charge.first["a"] = (now.date() - timedelta(days=5)).isoformat()
+    for i in range(7):
+        d = (now.date() - timedelta(days=7 - i)).isoformat()
+        coord.losses.days[d] = {"a": {"in": 1.0, "out": 0.9, "s0": 1.0, "s1": 1.0, "cost": 0.1, "priced": 1.0, "idle": 0.1 if i < 4 else 0.5}}
+    await coord._advice_messages(now)
+    await coord._advice_messages(now)                                 # once a day each
+    texts = [m["message"] for m in sent]
+    assert sum("between each other" in x for x in texts) == 1 and sum("not been full for 5 days" in x for x in texts) == 1, texts
+    assert sum("drain while idle has risen" in x for x in texts) == 1, texts
+    assert coord._full_due("a", now) is False                         # only with the room let off
+    v = coord.extras_view(now, flat)
+    assert v["full_charge"]["a"]["overdue"] and v["idle_year"]["a"] is not None and v["idle_year"]["a"] > 0, v
+    save(full_charge_lift=True)
+    assert coord._full_due("a", now)
+    coord.full_charge.observe("a", 100, today)                        # full again: the reminder is taken down
+    await coord._advice_messages(now)
+    assert "full_day:a" not in coord._event_state
+    await coord._advice_messages(now)
+    coord.losses.days.clear()
+    coord._event_state.pop("idle_day:a", None)
+    await coord._advice_messages(now)                                 # no whole days: nothing to say about idle drain
+    print("messages :", len(sent), "sent")
+
+    # ---- payback
+    save(payback_cost=6000.0, payback_before=500.0)
+    t[MONEY_SAVED] = 1000.0
+    assert coord.extras_view(now, flat)["payback"]["date"] is None    # under a week of savings: no date yet
+    for i in range(10):
+        coord.ledger.days[(now.date() - timedelta(days=i + 1)).isoformat()] = {"charged": 5, "discharged": 5, "cost": 0.5, "value": 2.5}
+    p = coord.extras_view(now, flat)["payback"]
+    assert p["saved"] == 1500 and p["pct"] == 25 and p["rate_day"] == 2.0 and p["date"], p
+    print("payback  :", p)
+
+    # ---- CO2 in the monthly report
+    coord.carbon_log.days[f"{(now.replace(day=1) - timedelta(days=1)):%Y-%m}-15"] = 12345.0
+    coord.ledger.days[f"{(now.replace(day=1) - timedelta(days=1)):%Y-%m}-15"] = {"charged": 5, "discharged": 5, "cost": 0.5, "value": 2.5}
+    assert "avoided about 12.3 kg of CO2" in coord._monthly_text(now), coord._monthly_text(now)
+    assert any(r.get("co2_kg") == 12.3 for r in coord.monthly_reports(now)), coord.monthly_reports(now)
+    save(carbon_report=False)
+    assert "CO2" not in coord._monthly_text(now) and not any("co2_kg" in r for r in coord.monthly_reports(now))
+    print("monthly  : CO2 in the report")
+
+    # ---- quiet hours: held unless urgent, a problem raised and resolved meanwhile never sent, the rest sent when they end
+    h = now.hour
+    save(quiet_start=f"{(h - 1) % 24:02d}:00", quiet_end=f"{(h + 1) % 24:02d}:59")
+    sent.clear()
+    await coord._notify("peak_import", "standard-rate import", True)
+    await coord._notify("base_load", "always-on load up", True)
+    await coord._notify("base_load", "always-on load up", False)      # resolved before it was sent: dropped
+    await coord._notify("offline:a", "A stopped answering", True)     # urgent: at once
+    assert [m["message"] for m in sent] == ["A stopped answering"], sent
+    assert coord.extras_view(now, flat)["quiet_held"] == 1
+    await coord._flush_quiet(now)                                     # still quiet: still held
+    assert len(sent) == 1
+    save(quiet_start="", quiet_end="")
+    await coord._flush_quiet(now)
+    assert [m["message"] for m in sent] == ["A stopped answering", "standard-rate import"] and not coord._quiet_held, sent
+    await coord._flush_quiet(now)                                     # nothing held: nothing more
+    save(quiet_start=f"{(h - 1) % 24:02d}:00", quiet_end=f"{(h + 1) % 24:02d}:59")
+    await coord._notify("peak_import", "standard-rate import", False)  # sent before, resolved while quiet: its "Resolved" is held
+    assert coord._quiet_held == {"peak_import": ("standard-rate import", False)}
+    save(quiet_start="", quiet_end="")
+    await coord._flush_quiet(now)
+    assert sent[-1]["message"] == "Resolved: standard-rate import" and "peak_import" not in coord._quiet_sent, sent
+    print("quiet    : held, dropped and sent as they should be")
+
+    # ---- a diverter's power following the spare solar
+    calls = []
+    hass.services.async_register("input_number", "set_value", lambda c: calls.append(dict(c.data)))
+    hass.services.async_register("homeassistant", "turn_on", lambda c: None)
+    hass.services.async_register("homeassistant", "turn_off", lambda c: None)
+    hass.states.async_set("switch.immersion", "off", {})
+    hass.states.async_set("input_number.diverter", "0", {"min": 0, "max": 3000, "step": 100})
+    save(divert_entity="switch.immersion", divert_power_entity="input_number.diverter", divert_export_w=500, divert_min_soc=50)
+    on = {"a": Actual(online=True, soc=99, power_w=0.0)}
+    await coord._divert(5000.0, on, -900.0); await coord._divert(5130.0, on, -900.0)
+    await hass.async_block_till_done()
+    assert coord.diverter.on and calls and calls[-1] == {"entity_id": "input_number.diverter", "value": 900.0}, (coord.diverter.on, calls)
+    n = len(calls)
+    await coord._divert(5135.0, on, -900.0)                           # within 10 s of the last: not again
+    await hass.async_block_till_done()
+    assert len(calls) == n
+    hass.states.async_set("input_number.diverter", "900", {"min": 0, "max": 3000, "step": 100})
+    await coord._divert(5150.0, on, -20.0)                            # about balanced: no change worth sending
+    await hass.async_block_till_done()
+    assert len(calls) == n
+    await coord._divert(5170.0, on, None)                             # no grid reading: left as it is
+    await hass.async_block_till_done()
+    assert len(calls) == n
+    await coord._divert(5190.0, on, 300.0)                            # importing: turned down
+    await hass.async_block_till_done()
+    assert calls[-1]["value"] == 600.0, calls
+    coord.diverter.on = False
+    await coord._divert_power(5300.0, False, None)                    # the load off: to the bottom of its range
+    await hass.async_block_till_done()
+    assert calls[-1]["value"] == 0.0, calls
+    hass.states.async_set("input_number.diverter", "0", {"min": 0, "max": 3000, "step": 100})
+    n = len(calls)
+    await coord._divert_power(5400.0, False, None)                    # already there
+    await hass.async_block_till_done()
+    hass.states.async_set("input_number.diverter", "unknown", {"min": "x", "max": 3000})
+    await coord._divert_power(5500.0, True, -500.0)                   # a range that does not read: left alone
+    await hass.async_block_till_done()
+    hass.states.async_set("input_number.diverter", "unknown", {"min": 0, "max": 3000})
+    await coord._divert_power(5600.0, True, -500.0)                   # its value unknown: from the bottom, no step
+    await hass.async_block_till_done()
+    assert len(calls) == n + 1 and calls[-1]["value"] == 500.0, calls
+    hass.states.async_set("number.gone", "100", {"min": 0, "max": 3000})
+    save(divert_power_entity="number.gone")                           # a number whose service is not there: logged, nothing breaks
+    await coord._divert_power(5700.0, True, -500.0)
+    await hass.async_block_till_done()
+    print("divert   : power set", [c["value"] for c in calls])
+
+    # ---- kept over a restart
+    await mgr.save_runtime()
+    mgr2 = HomePowerManager(hass); await mgr2.async_load()
+    assert {"cross", "full", "carbon", "voltage"} <= set(mgr2.advice_data) and mgr2.advice_data["voltage"]
+    coord2 = HomePowerCoordinator(hass, entry, mgr2, *mgr2.build())
+    assert coord2.voltage_log.days == coord.voltage_log.days and coord2.full_charge.last == coord.full_charge.last
+    coord.set_config([], [], [])
+    assert "a" not in coord.full_charge.first
+    srv.close()
+    print("E2E extras OK")
+
+
+asyncio.run(main())

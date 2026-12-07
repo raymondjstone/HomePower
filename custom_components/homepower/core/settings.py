@@ -33,26 +33,34 @@ DEFAULTS: dict[str, Any] = {
     "frost_below_c": None, "frost_entity": "", "frost_load_w": 0,
     "bad_data": "", "spread_charge": False, "power_eff_report": False, "power_eff_first": False, "temp_load": False,
     "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False, "remember_tab": False, "warranty": "", "voice": False, "outage_calendar": "", "outage_lead_h": 6,
+    # more optional extras (#359-#367): each off until switched on or filled in
+    "cross_charge_watch": False, "full_charge_days": 0, "full_charge_lift": False, "idle_drain_notify": False,
+    "payback_cost": None, "payback_before": None, "carbon_report": False, "quiet_start": "", "quiet_end": "",
+    "voltage_entity": "", "voltage_high": 253, "divert_power_entity": "",
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
-            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h")
-FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c")
+            "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h",
+            "full_charge_days", "voltage_high")
+FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c", "payback_cost", "payback_before")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
              "appliance_extras", "update_button", "update_betas", "spread_charge",
-             "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice")
+             "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice",
+             "cross_charge_watch", "full_charge_lift", "idle_drain_notify", "carbon_report")
 # settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
 ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "forecast_entity", "storm_entity", "away_entity",
                "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "divert_entity", "export_rates_entity", "event_entity",
-               "dispatch_entity", "carbon_entity", "storm_number_entity", "frost_entity", "outage_calendar")
+               "dispatch_entity", "carbon_entity", "storm_number_entity", "frost_entity", "outage_calendar", "voltage_entity",
+               "divert_power_entity")
 ENTITY_LIST_KEYS = ("event_entity",)
 _ENTITY_RX = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
             "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
-            "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar")
+            "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar",
+            "quiet_start", "quiet_end", "voltage_entity", "divert_power_entity")
 
 
 class SettingsError(ValueError):
@@ -139,6 +147,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 out[k] = 100                      # a cleared box means "as it is", not "ignore the solar"
             elif k == "update_check_min" and v in (None, ""):
                 out[k] = 15                       # a cleared box: the usual quarter of an hour
+            elif k == "voltage_high" and v in (None, ""):
+                out[k] = 253                      # a cleared box: the usual UK upper limit (230 V + 10 %)
             elif k == "sized_margin_pct" and v in (None, ""):
                 out[k] = 15                       # a cleared box: the usual margin, not none
             elif k == "forecast_use_pct" and float(v) < 0:
@@ -187,11 +197,26 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
             raise                                  # already says what is wrong (a tariff line, a rule): not "is not valid"
         except (TypeError, ValueError, OverflowError, AttributeError) as err:
             raise SettingsError(f"{k} is not valid") from err
-    for k in ("offpeak_start", "offpeak_end", "daily_summary_time"):
+    for k in ("offpeak_start", "offpeak_end", "daily_summary_time", "quiet_start", "quiet_end"):
         if k in out:
             _t(out[k])
     if out.get("offpeak_start") and out.get("offpeak_end") and _t(out["offpeak_start"]) == _t(out["offpeak_end"]):
         raise SettingsError("the cheap rate must start and end at different times")    # (it would read as cheap all day)
+    if bool(out.get("quiet_start")) != bool(out.get("quiet_end")) and "quiet_start" in out and "quiet_end" in out:
+        raise SettingsError("quiet hours need both a start and an end")
+    if out.get("quiet_start") and out.get("quiet_end") and _t(out["quiet_start"]) == _t(out["quiet_end"]):
+        raise SettingsError("quiet hours must start and end at different times")
+    if "full_charge_days" in out and out["full_charge_days"] > 365:
+        raise SettingsError("full_charge_days must be 0-365 days")
+    if "voltage_high" in out and not 200 <= out["voltage_high"] <= 300:
+        raise SettingsError("voltage_high must be 200-300 V")
+    if out.get("voltage_entity") and not out["voltage_entity"].startswith("sensor."):
+        raise SettingsError("the grid voltage comes from a sensor (sensor.*)")
+    if out.get("divert_power_entity") and out["divert_power_entity"].split(".", 1)[0] not in ("number", "input_number"):
+        raise SettingsError("the diverter's power must be a number entity (number.* or input_number.*)")
+    for k in ("payback_cost", "payback_before"):
+        if out.get(k) is not None and out[k] < 0:
+            raise SettingsError(f"{k} cannot be negative")
     if "grid_order" in out:
         out["grid_order"] = grid_order_text(out["grid_order"])
     if "offpeak_extra" in out:
@@ -394,6 +419,18 @@ class AppSettings:
     temp_load: bool = False           # the usual use goals charge for follows tomorrow's temperature (#288)
     power_eff_report: bool = False    # Insights: each battery's efficiency at each power level (#287)
     power_eff_first: bool = False     # a shared discharge leans towards the battery most efficient at the power it would give
+    cross_charge_watch: bool = False  # Insights + a message: batteries charging from each other (#359)
+    full_charge_days: int = 0         # a battery not at 100 % for this many days: a reminder (0: off, #360)
+    full_charge_lift: bool = False    # ... and the room-for-solar cap is let off it until it gets there
+    idle_drain_notify: bool = False   # a message when a battery's drain while idle rises (#361)
+    payback_cost: float | None = None     # what the system cost, for the payback tracker (#362)
+    payback_before: float | None = None   # savings before HomePower counted them
+    carbon_report: bool = False       # Insights: CO2 avoided per day and month (#364)
+    quiet_start: time | None = None   # phone messages that are not urgent are held from here ... (#365)
+    quiet_end: time | None = None     # ... to here, then sent together
+    voltage_entity: str = ""          # the grid voltage watch (#366)
+    voltage_high: int = 253
+    divert_power_entity: str = ""     # solar surplus: also set this number to the spare power (#367)
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -437,7 +474,20 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         pushover_priority=_int_or(c["pushover_priority"], 0) if str(c["pushover_priority"] or "0") in ("-1", "0", "1") else 0,
         phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]), voice=bool(c["voice"]), outage_calendar=str(c["outage_calendar"] or ""), outage_lead_h=_int_or(c["outage_lead_h"], 6), warranty=_warranty(c["warranty"]),
         temp_load=bool(c["temp_load"]), power_eff_report=bool(c["power_eff_report"]), power_eff_first=bool(c["power_eff_first"]),
+        cross_charge_watch=bool(c["cross_charge_watch"]), full_charge_days=int(c["full_charge_days"] or 0), full_charge_lift=bool(c["full_charge_lift"]),
+        idle_drain_notify=bool(c["idle_drain_notify"]), payback_cost=c["payback_cost"], payback_before=c["payback_before"],
+        carbon_report=bool(c["carbon_report"]), quiet_start=_quiet(c, "quiet_start"), quiet_end=_quiet(c, "quiet_end"),
+        voltage_entity=str(c["voltage_entity"] or ""), voltage_high=_int_or(c["voltage_high"], 253), divert_power_entity=str(c["divert_power_entity"] or ""),
     )
+
+
+def _quiet(c: dict[str, Any], key: str) -> time | None:
+    """Quiet hours: both ends or neither (one end alone, from a hand-edited save, is no quiet hours)."""
+    try:
+        a, b = _t(c["quiet_start"]), _t(c["quiet_end"])
+    except SettingsError:
+        return None
+    return (a if key == "quiet_start" else b) if a is not None and b is not None and a != b else None
 
 
 def _bad_periods(text: Any) -> list[Any]:
