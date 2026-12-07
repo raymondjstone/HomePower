@@ -158,7 +158,7 @@ class ExtrasMixin:
                 risen = idle_risen(v["days"]) if v else None
                 if risen is not None:
                     self._event_state[f"idle_day:{did}"] = today
-                    msg = (f"{name}'s drain while idle has risen to about {risen[0]:g} kWh a day (it was about {risen[1]:g}): "
+                    msg = (f"{name}'s drain while idle has risen to about {risen[0]:g} W (it was about {risen[1]:g} W): "
                            "something new may be drawing from it, or a setting changed.")
                     self._log(did, msg)
                     await self._notify(f"idledrain:{did}", msg, True)

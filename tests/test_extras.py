@@ -66,11 +66,15 @@ def test_full_charge_days_since_and_overdue():
 
 
 def test_idle_drain_risen():
-    rows = [{"idle_kwh": 0.1}] * 4 + [{"idle_kwh": 0.4}] * 3
-    assert idle_risen(rows) == (0.4, 0.1)
+    rows = [{"idle_kwh": 0.1, "idle_h": 10}] * 4 + [{"idle_kwh": 0.4, "idle_h": 10}] * 3
+    assert idle_risen(rows) == (40, 10)                                   # watts while idle
     assert idle_risen(rows[:5]) is None                                   # too few days
-    assert idle_risen([{"idle_kwh": 0.1}] * 7) is None                    # steady
-    assert idle_risen([{"idle_kwh": 0.01}] * 4 + [{"idle_kwh": 0.05}] * 3) is None    # five times, but only 0.04 kWh more
+    assert idle_risen([{"idle_kwh": 0.1, "idle_h": 10}] * 7) is None      # steady
+    assert idle_risen([{"idle_kwh": 0.01, "idle_h": 10}] * 4 + [{"idle_kwh": 0.05, "idle_h": 10}] * 3) is None    # five times, only 4 W more
+    # idle four times as long (held full for a few days), at the same drain per hour: nothing has changed
+    assert idle_risen([{"idle_kwh": 0.1, "idle_h": 5}] * 4 + [{"idle_kwh": 0.4, "idle_h": 20}] * 3) is None
+    assert idle_risen([{"idle_kwh": 0.1}] * 4 + [{"idle_kwh": 0.4}] * 3) is None             # hours not recorded (older days): no figure
+    assert idle_risen([{"idle_kwh": 0.1, "idle_h": 10}] * 4 + [{"idle_kwh": 0.4, "idle_h": 1}] * 3) is None   # too little idle lately
     assert yearly(0.2, 0.25) == 18.25 and yearly(None, 0.25) is None and yearly(0.2, None) is None
 
 

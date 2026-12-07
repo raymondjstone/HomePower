@@ -117,13 +117,20 @@ class FullCharge:
 
 
 def idle_risen(rows: list[dict[str, Any]]) -> tuple[float, float] | None:
-    """From the losses view's whole days (oldest first, each with idle_kwh): the last 3 days' average idle drain against the
-    days before them, when it is clearly higher (half as much again, and 0.1 kWh a day more). Needs 3 days before."""
-    vals = [finite(r.get("idle_kwh")) for r in rows]
-    if len(vals) < 6:
+    """From the losses view's whole days (oldest first, each with idle_kwh and idle_h, the hours it sat idle): the drain per
+    hour idle over the last 3 days against the days before them, in watts, when it is clearly higher (half as much again,
+    and 5 W more). Per hour idle, not per day: a battery that simply sat idle for longer (held full for a few days) drains
+    more in a day without anything having changed. Needs 3 days before, and 6 hours idle in each part."""
+    if len(rows) < 6:
         return None
-    recent, before = sum(vals[-3:]) / 3, sum(vals[:-3]) / len(vals[:-3])
-    return (round(recent, 2), round(before, 2)) if recent >= before * 1.5 and recent - before >= 0.1 else None
+
+    def watts(part: list[dict[str, Any]]) -> float | None:
+        hours = sum(max(0.0, finite(r.get("idle_h"))) for r in part)
+        return 1000 * sum(finite(r.get("idle_kwh")) for r in part) / hours if hours >= 6 else None
+    recent, before = watts(rows[-3:]), watts(rows[:-3])
+    if recent is None or before is None:
+        return None
+    return (round(recent), round(before)) if recent >= before * 1.5 and recent - before >= 5 else None
 
 
 def yearly(kwh_day: float | None, price: float | None) -> float | None:

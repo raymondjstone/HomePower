@@ -31,6 +31,7 @@ def test_losses_day_and_view():
     v = log.view("a", "2026-12-02")
     d = v["days"][0]
     assert d["in_kwh"] == 2.0 and d["out_kwh"] == 1.5 and d["loss_kwh"] == pytest.approx(0.3) and d["cost"] == pytest.approx(0.03)
+    assert d["idle_h"] == pytest.approx(round(250 / 3600, 2))           # idle from 180 s to 430 s
     assert d["idle_kwh"] == pytest.approx(0.3) and v["share"] == pytest.approx(15.0) and v["cost_day"] == pytest.approx(0.03)
     vb = log.view("b", "2026-12-02")
     assert vb["loss_kwh_day"] is None and vb["cost_day"] is None and vb["share"] is None and vb["days"][0]["cost"] is None

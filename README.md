@@ -1112,8 +1112,8 @@ small), so a card has something to show the day it is switched on.
   set (LFP batteries' charge readings drift unless they are full now and then), and in Insights the day each was last
   full. A battery capped below 100 % in its own app (a Solarbank's or an EcoFlow's charge limit) counts as full at its cap. Optionally the room kept for solar is let off an overdue battery until it gets there.
 - **Idle drain** (with Battery losses on): the drain while idle as a cost per year at the day's average price, and
-  optionally a message when a battery's idle drain over the last 3 days is half as much again as the days before (and
-  0.1 kWh a day more).
+  optionally a message when a battery's drain per hour idle over the last 3 days is half as much again as the days before
+  (and 5 W more). Per hour idle, so a battery that simply sat idle longer (held full for a few days) is not flagged.
 - **Payback** (Settings > Advice and extras): type what the batteries and panels cost (and any savings from before
   HomePower). Insights shows what they have saved so far against it (HomePower's *Battery savings*), and the date they
   would be paid back at the last 30 days' rate, once a week of savings is recorded.

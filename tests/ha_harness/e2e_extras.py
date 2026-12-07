@@ -84,7 +84,7 @@ async def main():
     coord.full_charge.first["a"] = (now.date() - timedelta(days=5)).isoformat()
     for i in range(7):
         d = (now.date() - timedelta(days=7 - i)).isoformat()
-        coord.losses.days[d] = {"a": {"in": 1.0, "out": 0.9, "s0": 1.0, "s1": 1.0, "cost": 0.1, "priced": 1.0, "idle": 0.1 if i < 4 else 0.5}}
+        coord.losses.days[d] = {"a": {"in": 1.0, "out": 0.9, "s0": 1.0, "s1": 1.0, "cost": 0.1, "priced": 1.0, "idle": 0.1 if i < 4 else 0.5, "idle_s": 36000.0}}
     await coord._advice_messages(now)
     await coord._advice_messages(now)                                 # once a day each
     texts = [m["message"] for m in sent]

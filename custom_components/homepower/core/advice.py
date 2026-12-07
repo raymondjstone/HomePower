@@ -56,7 +56,7 @@ class LossLog:
             for did, r in devs.items():
                 if isinstance(r, dict):
                     self.days.setdefault(day, {})[str(did)] = {k: (_num(r.get(k)) if k in ("s0", "s1") else finite(r.get(k)))
-                                                              for k in ("in", "out", "s0", "s1", "cost", "priced", "idle")}
+                                                              for k in ("in", "out", "s0", "s1", "cost", "priced", "idle", "idle_s")}
         self._idle: dict[str, tuple[float, float]] = {}      # battery -> (stored kWh, wall time) at the last idle reading
         self._seen: dict[str, tuple[float, float]] = {}      # battery -> (stored kWh, wall time) at its last reading with a level
         from .baddata import NONE
@@ -76,7 +76,7 @@ class LossLog:
         """One step for one battery: energy in and out since the last reading, the energy it holds now (None unknown), its
         power now and the price now (main units per kWh, None unknown)."""
         r = self.days.setdefault(day, {}).setdefault(did, {"in": 0.0, "out": 0.0, "s0": None, "s1": None, "cost": 0.0,
-                                                            "priced": 0.0, "idle": 0.0})
+                                                            "priced": 0.0, "idle": 0.0, "idle_s": 0.0})
         r["in"] = (r["in"] or 0.0) + max(0.0, in_kwh)
         r["out"] = (r["out"] or 0.0) + max(0.0, out_kwh)
         if price is not None and in_kwh > 0:
@@ -94,8 +94,10 @@ class LossLog:
             self._seen[did] = (stored_kwh, wall)
         last = self._idle.pop(did, None)
         if stored_kwh is not None and power_w is not None and abs(power_w) < IDLE_W:
-            if last is not None and 0 < wall - last[1] <= MAX_STEP_S and stored_kwh < last[0]:
-                r["idle"] = (r["idle"] or 0.0) + last[0] - stored_kwh
+            if last is not None and 0 < wall - last[1] <= MAX_STEP_S:
+                r["idle_s"] = (r.get("idle_s") or 0.0) + wall - last[1]       # how long it sat idle: its drain is per hour of that
+                if stored_kwh < last[0]:
+                    r["idle"] = (r["idle"] or 0.0) + last[0] - stored_kwh
             self._idle[did] = (stored_kwh, wall)
         _trim(self.days, self.KEEP_DAYS)
 
@@ -121,7 +123,7 @@ class LossLog:
             rows.append({"day": day, "in_kwh": round(r["in"] or 0.0, 2), "out_kwh": round(r["out"] or 0.0, 2),
                          "loss_kwh": None if loss is None else round(loss, 2),
                          "cost": None if loss is None or price is None else round(loss * price, 3),
-                         "idle_kwh": round(r["idle"] or 0.0, 2)})
+                         "idle_kwh": round(r["idle"] or 0.0, 2), "idle_h": round((r.get("idle_s") or 0.0) / 3600, 2)})
         if not rows:
             return {"days": [], "loss_kwh_day": None, "cost_day": None, "idle_kwh_day": None, "share": None,
                     "left_out": left_out} if left_out else None
