@@ -726,6 +726,15 @@ def test_a_goal_aims_no_higher_than_the_batterys_own_charge_limit():
     r = compute(world([d], goals=[g], rates=cheap_night_rates(), now=night))
     assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, "already at its own limit: nothing to charge"
     assert compute(world([dev(soc=90.0)], goals=[g], rates=cheap_night_rates(), now=night)).wants["a"].mode is Mode.CHARGE
+    # solar only (and the solar part of 'both'): neither asks it to charge past its own limit
+    for src in ("solar", "both"):
+        r = compute(world([d], goals=[Goal("s", frozenset(), 100, time(7), source=src)], rates=cheap_night_rates(),
+                          now=datetime(2026, 11, 11, 12, 30, tzinfo=UTC), grid_w=-2000.0))
+        assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, (src, r.wants)
+    d85 = DevIn(d.config, _replace(d.actual, soc=85.0), controllable=True)
+    r = compute(world([d85], goals=[Goal("s", frozenset(), 100, time(7), source="solar")], rates=cheap_night_rates(),
+                      now=datetime(2026, 11, 11, 12, 30, tzinfo=UTC), grid_w=-2000.0))
+    assert r.wants["a"].mode is Mode.CHARGE and r.wants["a"].target_soc == 90, r.wants
     assert own_charge_limit(Actual(True, limits=(95, 5, 5, False))) == 95
     assert own_charge_limit(Actual(True, limits=(True, 5))) is None and own_charge_limit(Actual(True, limits=(0, 5))) is None and own_charge_limit(Actual(True)) is None
 
