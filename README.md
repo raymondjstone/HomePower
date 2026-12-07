@@ -355,7 +355,8 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
 - **Your tariff, guessed from your import:** with batteries on a time-of-use tariff most of the grid import falls in the
   cheap hours. After a few days HomePower matches the half-hours it recorded against common UK tariffs (Octopus Go,
   Intelligent Octopus Go, Economy 7 at 00:30 or 23:30, Octopus Flux, Cosy Octopus) or, failing those, the window where the
-  import is most concentrated, and Settings > Tariff offers it with a *Use these hours* button. It is never applied by itself.
+  import is most concentrated, and Settings > Tariff offers it with a *Use these hours* button (not when those are already
+  the cheap-rate hours set). It is never applied by itself.
 - **Compare tariffs:** Settings > Compare tariffs has *Add common UK tariffs*, which fills in your own tariff (from the
   prices in use) and the common time-of-use ones at typical prices, keeping lines already there. Put in the prices each
   supplier quotes you before relying on the result.
@@ -983,7 +984,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 ## Messages and alerts
 
 Alerts appear under **Settings > Repairs** while the problem lasts; heads-ups and summaries appear as Home Assistant
-notifications. Both optionally go to a `notify.*` service as well.
+notifications. Both optionally go to a `notify.*` service as well. An alert still standing after Home Assistant restarts
+(an update, say) is not sent to the phone again; one that cleared meanwhile is sent the next time it comes.
 
 - **Pushover (optional, Settings > Pushover):** tick *Also send alerts to Pushover*. With Home Assistant's Pushover
   integration set up, messages go through its notify service and its own keys; without it, type your user key and an
