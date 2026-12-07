@@ -37,6 +37,12 @@ click(use); await tick();
 check($("#st-offpeak_start").value === "04:00" && $("#st-offpeak_end").value === "07:00" && $("#st-offpeak_extra").value === "13:00-16:00, 22:00-00:00", "Use these hours fills all three periods");
 el.live = { ...el.live, tariff_guess: { name: "", windows: [["10:00", "14:00"]], share: 70, days: 4 } }; el._render();
 check(el.shadowRoot.textContent.includes("Most of your grid import falls in 10:00-14:00"), "an unnamed window is offered as plain hours");
+const savedSt = el.data.settings;
+el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00", offpeak_end: "14:00", offpeak_extra: " " } }; el._render();
+check(!el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "the guess is not offered when those are already the cheap-rate hours set (#405)");
+el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00", offpeak_end: "15:00" } }; el._render();
+check(el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "... but is when they differ");
+el.data = { ...el.data, settings: savedSt };
 el.live = { ...el.live, tariff_guess: null }; el._render();
 check(!el.shadowRoot.textContent.includes("Use these hours"), "no guess: no line");
 // the comparison lines: added after what is there, never twice, 8 at most
