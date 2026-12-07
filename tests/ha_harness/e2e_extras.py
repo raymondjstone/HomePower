@@ -163,6 +163,21 @@ async def main():
     await coord._flush_quiet(now)
     assert len(sent) == n, sent[n:]                                   # nothing about either in the morning
     await coord.alert_suppressed("peak_import", False)
+    # a message step that fails does not stop what quiet hours held being sent when they end
+    coord._quiet_held = {"base_load": ("always-on load up", True)}
+
+    def broken(*_a, **_k):
+        raise RuntimeError("boom")
+    pv, cv = coord.peak_import.view, coord.cross.view
+    coord.peak_import.view, coord.cross.view = broken, broken
+    try:
+        await coord._advice_messages(now)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("the failure should still be raised (the cycle logs it)")
+    coord.peak_import.view, coord.cross.view = pv, cv
+    assert sent[-1]["message"] == "always-on load up" and not coord._quiet_held, sent[-1]
     print("quiet    : held, dropped and sent as they should be")
 
     # ---- a diverter's power following the spare solar

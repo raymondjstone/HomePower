@@ -119,6 +119,12 @@ class ExtrasMixin:
     async def _extras_messages(self, now: datetime) -> None:
         """Once a day each: batteries charging from each other (#359), a battery overdue a full charge (#360), a rising
         drain while idle (#361); and the phone messages held in quiet hours, once they end (#365)."""
+        try:
+            await self._extras_messages_own(now)
+        finally:      # what quiet hours held is sent when they end, whatever happened above
+            await self._flush_quiet(now)
+
+    async def _extras_messages_own(self, now: datetime) -> None:
         s, today = self.settings, now.strftime("%Y-%m-%d")
         names = {a.config.device_id: a.config.name for a in self.adapters}
         kwh = self.cross.view(today)["today_kwh"]
@@ -150,7 +156,6 @@ class ExtrasMixin:
                            "something new may be drawing from it, or a setting changed.")
                     self._log(did, msg)
                     await self._notify(f"idledrain:{did}", msg, True)
-        await self._flush_quiet(now)
 
     # ------------------------------------------------------------------ quiet hours (#365)
 

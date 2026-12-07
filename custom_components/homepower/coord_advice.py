@@ -200,6 +200,12 @@ class AdviceMixin:
 
     async def _advice_messages(self, now: datetime) -> None:
         """Standard-rate import with charge stored (#257) and a risen always-on load (#259): one message each, when switched on."""
+        try:
+            await self._advice_messages_own(now)
+        finally:      # one that fails must not stop the extras' messages, nor what quiet hours held being sent
+            await self._extras_messages(now)
+
+    async def _advice_messages_own(self, now: datetime) -> None:
         s, today = self.settings, now.strftime("%Y-%m-%d")
         rows = {r["day"]: r for r in self.peak_import.view(1)}
         r = rows.get(today)
@@ -218,7 +224,6 @@ class AdviceMixin:
             await self._notify("base_load", msg, True)
         elif risen is None and self._event_state.pop("baseload_day", None) is not None:
             await self._notify("base_load", "", False)
-        await self._extras_messages(now)
 
     # ------------------------------------------------------------------ backup mode from a number (#261)
 

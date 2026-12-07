@@ -16,8 +16,10 @@ ENTITY_SETTINGS = (
     ("divert_entity", "Solar surplus switch"), ("carbon_entity", "Carbon intensity sensor"), ("weather_entity", "Weather entity"),
     ("temp_sensor_entity", "Outdoor temperature sensor"), ("forecast_temp_entity", "Tomorrow's temperature sensor"),
     ("storm_number_entity", "Backup mode number"), ("frost_entity", "Frost heater"), ("outage_calendar", "Planned power cuts calendar"),
+    ("voltage_entity", "Grid voltage sensor"), ("divert_power_entity", "Diverter power number"),
+    ("appliance_energy_entities", "Appliance sensors"),
 )
-LIST_SETTINGS = ("event_entity",)      # a comma-separated list of entities: each is looked for on its own
+LIST_SETTINGS = ("event_entity",)      # a comma-separated list of entities: each is looked for on its own (as is a list)
 
 
 @dataclass(frozen=True)
@@ -82,8 +84,12 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
                         f"'{svc}' is not a service in Home Assistant, so no alert reaches the phone (they still show in Home "
                         "Assistant). Pick another in Settings > Alerts."))
     for attr, label in ENTITY_SETTINGS:
-        raw = str(getattr(s, attr, "") or "")
-        names = [e.strip() for e in raw.split(",") if e.strip()] if attr in LIST_SETTINGS else [raw] if raw else []
+        val = getattr(s, attr, "") or ""
+        if isinstance(val, (list, tuple)):
+            names = [str(e).strip() for e in val if str(e).strip()]
+        else:
+            raw = str(val)
+            names = [e.strip() for e in raw.split(",") if e.strip()] if attr in LIST_SETTINGS else [raw] if raw else []
         if ent := ", ".join(e for e in names if not exists(e)):
             out.append(Idle(f"idle_entity:{attr}", f"{label} not found",
                             f"'{ent}' is not in Home Assistant (renamed or removed), so this setting does nothing. Pick it "

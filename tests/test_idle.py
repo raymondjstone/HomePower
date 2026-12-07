@@ -55,3 +55,12 @@ def test_storm_number_frost_and_outage_entities_are_checked():
     out = run({"storm_number_entity": "sensor.strikes", "frost_entity": "switch.heater", "outage_calendar": "calendar.cuts"},
               missing=("sensor.strikes", "switch.heater", "calendar.cuts"))
     assert set(out) == {"idle_entity:storm_number_entity", "idle_entity:frost_entity", "idle_entity:outage_calendar"}
+
+
+def test_voltage_diverter_and_appliance_entities_are_checked():
+    """The grid voltage sensor, the diverter's number and the appliance sensors (a list) are looked for like the others."""
+    out = run({"voltage_entity": "sensor.volts", "divert_power_entity": "number.diverter",
+               "appliance_energy_entities": "sensor.dishwasher, sensor.washer"}, missing=("sensor.volts", "number.diverter", "sensor.washer"))
+    assert set(out) == {"idle_entity:voltage_entity", "idle_entity:divert_power_entity", "idle_entity:appliance_energy_entities"}
+    assert "'sensor.washer'" in out["idle_entity:appliance_energy_entities"].detail and "dishwasher" not in out["idle_entity:appliance_energy_entities"].detail
+    assert run({"appliance_energy_entities": "sensor.dishwasher"}) == {}
