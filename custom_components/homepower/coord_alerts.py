@@ -375,7 +375,7 @@ class AlertsMixin:
         fig = self._combined(self.shown_actuals())    # a battery whose read failed a moment ago still counts (no false "low")
         soc = fig["soc"]
 
-        async def edge(key: str, active: bool, clear: bool, msg: str) -> None:
+        async def edge(key: str, active: bool, clear: bool, msg: str, done: str | None = None) -> None:
             # A dated heads-up (daily summary, weekly digest, cheap rate soon) replaces the last one of its kind: with the
             # date in the notification's id, a new one would be added every day and they would pile up.
             nid = "event_" + (key.split("_")[0] if key.startswith(("summary_", "digest_", "cheap_", "monthly_")) else key)
@@ -386,7 +386,7 @@ class AlertsMixin:
                 await self._notify(nid, msg, True)
             elif was and clear:
                 self._event_state[key] = False
-                await self._notify(nid, msg, False)
+                await self._notify(nid, msg if done is None else done, False)      # (the phone gets "Resolved: <done>"; "": nothing)
 
         today = f"{now:%Y%m%d}"
         for k in [k for k in self._event_state if k.startswith(("cheap_", "summary_", "tariff_", "digest_", "monthly_")) and today not in k and not k.startswith("tariff_m")]:
@@ -420,9 +420,11 @@ class AlertsMixin:
         if soc is None:
             return
         # "Full" is 95%: many batteries stop at their own charge ceiling below 100. Switching a heads-up off clears it.
-        await edge("full", s.notify_full and soc >= 95, not s.notify_full or soc < 88, f"The home battery is full ({soc:g}%).")
+        await edge("full", s.notify_full and soc >= 95, not s.notify_full or soc < 88, f"The home battery is full ({soc:g}%).",
+                   f"The home battery is no longer full ({soc:g}%)." if s.notify_full else "")    # (switched off: just taken down)
         await edge("low", bool(s.notify_low_pct) and soc <= s.notify_low_pct, not s.notify_low_pct or soc > s.notify_low_pct + 5,
-                   f"The home battery is low ({soc:g}%).")
+                   f"The home battery is low ({soc:g}%).",
+                   f"The home battery is no longer low ({soc:g}%)." if s.notify_low_pct else "")
         nxt = rates.minutes_to_cheap(now.time()) if rates is not None else None
         if s.notify_cheap_soon and nxt is not None:
             await edge(f"cheap_{now:%Y%m%d}_{nxt[1]:%H%M}", 0 < nxt[0] <= 30 and soc < s.cheap_soon_below_pct, False,

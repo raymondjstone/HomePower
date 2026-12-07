@@ -87,9 +87,25 @@ async def main():
     await coord._async_update_data(); await coord._async_update_data(); await asyncio.sleep(0.2)
     print("events   :", sent)
     assert sent.count(("create", "homepower_alert_event_low")) == 1, "raised exactly once"
+    said, real_notify = [], coord._notify
+
+    async def spy(key, message, raised):
+        said.append((key, message, raised))
+        await real_notify(key, message, raised)
+    coord._notify = spy
     coord.apply_settings({"notify_low_pct": max(1, int(soc) - 20)})
     await coord._async_update_data(); await asyncio.sleep(0.2)
+    coord._notify = real_notify
     assert ("dismiss", "homepower_alert_event_low") in sent
+    assert ("event_low", f"The home battery is no longer low ({soc:g}%).", False) in said, said     # not "Resolved: ... is low"
+    coord.apply_settings({"notify_low_pct": int(soc) + 5})
+    await coord._async_update_data(); await asyncio.sleep(0.2)
+    said.clear()
+    coord._notify = spy
+    coord.apply_settings({"notify_low_pct": 0})                       # switched off: taken down, nothing said on the phone
+    await coord._async_update_data(); await asyncio.sleep(0.2)
+    coord._notify = real_notify
+    assert ("event_low", "", False) in said, said
 
     # --- learned usage feeds an auto goal (until learned it falls back to the target)
     now = dt_util.now()
