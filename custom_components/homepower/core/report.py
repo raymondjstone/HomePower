@@ -68,6 +68,11 @@ def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]]) -> list[
     by_id = {d["device_id"]: d for d in devices}
     picked = [by_id[i] for i in (s.get("device_ids") or []) if i in by_id] or list(by_id.values())
     mode, out = s.get("mode"), _monitor_only(s, by_id)
+    if (mode in ("charge", "discharge") and s.get("power_w") == 0 and not s.get("total_power_w")
+            and (mode == "discharge" or s.get("source", "grid") != "both")):
+        # (grid + solar charging still takes the spare solar on top of its 0 W)
+        out.append(f"The power is 0 W, so this schedule holds the batteries instead of making them {mode}. Choose a power above 0, "
+                   "or the Hold mode if holding is what you want.")
     for d in picked:
         if d.get("control_enabled") is False:
             continue
