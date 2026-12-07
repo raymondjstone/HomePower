@@ -63,6 +63,8 @@ ok("readiness unknown", p._readinessCard().includes("not worked out yet"));
 p._whatif = { in: { br: 10, bc: 0, ar: 10, ac: 80 }, result: { days: 30, base: { cost: 50, import_kwh: 300, export_kwh: 10 }, alt: { cost: 42.5, import_kwh: 320, export_kwh: 8 }, tariff: "Go", capacity_kwh: 10, max_kw: 3.6 } };
 p.live = { currency: "£" };
 ok("what-if shows the saving", p._whatifCard().includes("would have saved £7.50") && p._whatifCard().includes("Go"));
+p._whatif = { in: { br: 10, bc: 0, ar: 10, ac: 80, ak: 5, as: 150 }, result: { days: 30, base: { cost: 50, import_kwh: 300, export_kwh: 10 }, alt: { cost: 40, import_kwh: 280, export_kwh: 8 }, tariff: "Go", capacity_kwh: 10, max_kw: 3.6 } };
+ok("what-if names the battery and solar added (#363)", p._whatifCard().includes("+5 kWh") && p._whatifCard().includes("solar at 150%") && p._whatifCard().includes('id="wi-ak"'));
 p._whatif = { in: { br: 10, bc: 0, ar: 10, ac: 80 }, error: "needs at least 3 days" };
 ok("what-if shows the error", p._whatifCard().includes("needs at least 3 days"));
 els["watch-res-x1"] = { innerHTML: "" };

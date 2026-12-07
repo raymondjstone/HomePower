@@ -551,6 +551,22 @@ def test_whatif_battery_model_saves_with_cheap_top_up_and_never_goes_below_reser
     assert simulate(days, t, 10, 5, reserve_pct=100, cheap_pct=0)["import_kwh"] == round(19.2 * 5, 1)   # a full reserve: the battery is never used
 
 
+def test_whatif_more_battery_and_more_solar():
+    """#363: capacity added (with power in proportion) and the solar scaled."""
+    from core.tariffs import parse_tariffs
+    from core.whatif import simulate
+    t = parse_tariffs("Go; peak=0.30; cheap=0.10; window=00:30-05:30; export=0.05")[0]
+    day = {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.4] * 48, "pv": [0.2] * 48}
+    days = {f"2026-11-0{i}": day for i in range(1, 4)}
+    base = simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=100)
+    bigger = simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=100, extra_kwh=10)
+    assert bigger["cost"] < base["cost"]                                  # more cheap energy carried into the day
+    sunnier = simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=0, solar_pct=200)
+    assert sunnier["import_kwh"] < simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=0)["import_kwh"]
+    assert simulate(days, t, 5, 2.5, solar_pct=0)["export_kwh"] == 0
+    assert simulate(days, t, 0, 2.5, extra_kwh=5) == simulate(days, t, 0, 2.5)    # no battery to grow from: nothing changes
+
+
 def test_whatif_battery_never_moves_more_than_its_power_in_a_half_hour():
     from core.tariffs import parse_tariffs
     from core.whatif import simulate

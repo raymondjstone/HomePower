@@ -431,7 +431,10 @@ async def ws_register_notes(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 
 
 _PCT = vol.All(vol.Coerce(float), vol.Range(min=0, max=100))
-_SCENARIO = {vol.Required("reserve"): _PCT, vol.Required("cheap"): _PCT}
+_SCENARIO = {vol.Required("reserve"): _PCT, vol.Required("cheap"): _PCT,
+             # (#363) more battery and more solar: kWh added, and the solar as a share of what was recorded
+             vol.Optional("add_kwh", default=0): vol.All(vol.Coerce(float), vol.Range(min=0, max=500)),
+             vol.Optional("solar_pct", default=100): vol.All(vol.Coerce(float), vol.Range(min=0, max=1000))}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/whatif", vol.Optional("days", default=30): vol.All(int, vol.Range(min=3, max=200)),
@@ -442,8 +445,8 @@ _SCENARIO = {vol.Required("reserve"): _PCT, vol.Required("cheap"): _PCT}
 async def ws_whatif(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     c = _coord(hass)
     try:
-        return c.whatif(msg["days"], {"reserve_pct": msg["base"]["reserve"], "cheap_pct": msg["base"]["cheap"]},
-                        {"reserve_pct": msg["alt"]["reserve"], "cheap_pct": msg["alt"]["cheap"]})
+        return c.whatif(msg["days"], *({"reserve_pct": x["reserve"], "cheap_pct": x["cheap"], "extra_kwh": x["add_kwh"], "solar_pct": x["solar_pct"]}
+                                        for x in (msg["base"], msg["alt"])))
     except ValueError as err:
         raise ValidationError(str(err)) from err
 

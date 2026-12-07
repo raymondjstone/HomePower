@@ -243,6 +243,9 @@ async def main():
         coord.usage.days[f"2026-11-0{i}"] = {"imp": [0.1] * 48, "exp": [0.0] * 48, "load": [0.4] * 48, "pv": [0.0] * 48}
     wi = await must("homepower/whatif", days=30, base={"reserve": 10, "cheap": 0}, alt={"reserve": 10, "cheap": 100})
     assert wi["days"] == 5 and wi["alt"]["cost"] < wi["base"]["cost"] and wi["tariff"] == "Go", wi
+    # more battery (#363): the same settings with 10 kWh added cost no more
+    big = await must("homepower/whatif", days=30, base={"reserve": 10, "cheap": 100}, alt={"reserve": 10, "cheap": 100, "add_kwh": 10, "solar_pct": 150})
+    assert big["alt"]["cost"] <= big["base"]["cost"] and big["base"]["cost"] == wi["alt"]["cost"], big
     json.dumps(wi)
     coord.grid_events.observe("a", "A", True, dt_util.now(), 80); coord.grid_events.observe("a", "A", False, dt_util.now(), 70)
     dig = coord._weekly_digest(dt_util.now())

@@ -289,19 +289,20 @@ export default (U) => {
 
   _whatifCard() {
     const w = this._whatif || {}, cur = esc(this.live.currency || "£"), v = (k, d) => (w.in ? w.in[k] : d);
-    const box = (id, label, val) => `<div class="f"><label>${label}</label><input type="number" id="wi-${id}" min="0" max="100" value="${val}"></div>`;
+    const box = (id, label, val, max = 100) => `<div class="f"><label>${label}</label><input type="number" id="wi-${id}" min="0" max="${max}" value="${val}"></div>`;
     let res = "";
     if (w.error) res = `<div class="err">${esc(w.error)}</div>`;
     else if (w.result) {
       const r = w.result, d = r.alt.cost - r.base.cost, row = (l, x) => `<tr><td>${l}</td><td>${cur}${x.cost.toFixed(2)}</td><td>${x.import_kwh} kWh</td><td>${x.export_kwh} kWh</td></tr>`;
       res = `<div class="tblw"><table class="tbl"><tr><th></th><th>${_t("insights.cost_over_days", { days: r.days })}</th><th>${_t("insights.imported")}</th><th>${_t("insights.exported")}</th></tr>
-        ${row(_t("insights.now_reserve_cheap_top_up", { br: w.in.br, bc: w.in.bc }), r.base)}${row(_t("insights.what_if_reserve_cheap_top_up", { ar: w.in.ar, ac: w.in.ac }), r.alt)}</table></div>
+        ${row(_t("insights.now_reserve_cheap_top_up", { br: w.in.br, bc: w.in.bc }), r.base)}${row(_t("insights.what_if_reserve_cheap_top_up", { ar: w.in.ar, ac: w.in.ac }) + (w.in.ak ? `, ${_t("insights.whatif_plus_kwh", { kwh: w.in.ak })}` : "") + ((w.in.as ?? 100) !== 100 ? `, ${_t("insights.whatif_solar_pct", { pct: w.in.as })}` : ""), r.alt)}</table></div>
         <p style="margin:8px 0"><b>${d < -0.004 ? _t("insights.the_what_if_would_have_saved", { cur, p0: (-d).toFixed(2) }) : d > 0.004 ? _t("insights.the_what_if_would_have_cost", { cur, p0: d.toFixed(2) }) : _t("insights.no_difference")}</b> ${_t("insights.over_those_days_on_for_kwh", { days: r.days, p0: esc(r.tariff), capacity_kwh: r.capacity_kwh, max_kw: r.max_kw })}</p>`;
     }
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:flask-outline"></ha-icon>${_t("insights.what_if_i_changed_the_battery")}</h2>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("insights.replays_your_recorded_house_load_and")}</p>
       <div class="two">${box("br", _t("insights.now_reserve"), v("br", 10))}${box("bc", _t("insights.now_cheap_top_up_to"), v("bc", 0))}</div>
       <div class="two">${box("ar", _t("insights.what_if_reserve"), v("ar", 10))}${box("ac", _t("insights.what_if_cheap_top_up_to"), v("ac", 80))}</div>
+      <div class="two">${box("ak", _t("insights.whatif_add_kwh"), v("ak", 0), 500)}${box("as", _t("insights.whatif_solar"), v("as", 100), 1000)}</div>
       <button class="btn pri" data-act="whatif-run">${_t("insights.compare")}</button>${res ? `<div style="margin-top:10px">${res}</div>` : ""}
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.an_estimate_95_one_way_efficiency")}</p></div>`;
   },
