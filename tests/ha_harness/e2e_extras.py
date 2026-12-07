@@ -113,7 +113,9 @@ async def main():
         downs.append((key, message, raised))
         await real_notify(key, message, raised)
     coord._notify = spy
+    coord._quiet_sent |= {"health:a", "fwchg:a:1.2", "health:ab", "peak_import"}
     coord._forget_extras("a")                                         # the battery removed: its full-charge reminder is taken down
+    assert {"health:a", "fwchg:a:1.2"}.isdisjoint(coord._quiet_sent) and {"health:ab", "peak_import"} <= coord._quiet_sent, coord._quiet_sent
     await hass.async_block_till_done()
     assert "a" not in coord._idle_checked and "full_day:a" not in coord._event_state and "idle_day:a" not in coord._event_state
     assert downs == [("fullcharge:a", "", False)], downs
