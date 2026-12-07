@@ -95,6 +95,7 @@ class AccountingMixin:
             self.diverter = Diverter()
         self._divert_entity = s.divert_entity
         if not s.divert_entity:
+            await self._divert_power(now_s, False, grid)       # no surplus load any more: its diverter back to its lowest (#367)
             return
         # While paused HomePower switches nothing on, and lets go of the load if it is running.
         soc = None if self.paused else self._combined(self.shown_actuals())["soc"]   # a short read failure does not flip the load

@@ -49,10 +49,14 @@ def test_full_charge_days_since_and_overdue():
     f.observe("a", None, "2026-12-09")
     assert f.days_since("a", "2026-12-10") == 2 and not f.overdue("a", "2026-12-10", 7)
     assert not f.overdue("a", "2026-12-30", 0)                                           # 0: off
+    f.observe("b", 89.5, "2026-12-10", 90)                                               # capped at 90 % in its own app: full there
+    f.observe("c", 99.2, "2026-12-10", 100)
+    f.observe("d", 95, "2026-12-10", None)
+    assert f.last.get("b") == "2026-12-10" and f.last.get("c") == "2026-12-10" and "d" not in f.last
     back = FullCharge(f.dump() | {"last": {"a": "2026-12-08", "b": "nope"}})
-    assert back.last == {"a": "2026-12-08"} and back.first == {"a": "2026-12-01"}
+    assert back.last == {"a": "2026-12-08"} and back.first["a"] == "2026-12-01"
     back.forget("a")
-    assert back.dump() == {"last": {}, "first": {}}
+    assert "a" not in back.dump()["first"] and back.dump()["last"] == {}
     assert FullCharge("junk").dump() == {"last": {}, "first": {}}
 
 

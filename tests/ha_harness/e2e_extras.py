@@ -188,10 +188,26 @@ async def main():
     await coord._divert_power(5600.0, True, -500.0)                   # its value unknown: from the bottom, no step
     await hass.async_block_till_done()
     assert len(calls) == n + 1 and calls[-1]["value"] == 500.0, calls
+    hass.states.async_set("input_number.diverter", "1500", {"min": 0, "max": 3000, "step": 100})
     hass.states.async_set("number.gone", "100", {"min": 0, "max": 3000})
     save(divert_power_entity="number.gone")                           # a number whose service is not there: logged, nothing breaks
     await coord._divert_power(5700.0, True, -500.0)
     await hass.async_block_till_done()
+    assert calls[-1] == {"entity_id": "input_number.diverter", "value": 0.0}, calls      # the one no longer chosen: to its lowest
+    save(divert_power_entity="input_number.diverter")
+    await coord._divert_power(5710.0, True, -500.0)                   # (putting number.gone back fails: logged, nothing breaks)
+    hass.states.async_set("input_number.diverter", "1500", {"min": 0, "max": 3000, "step": 100})
+    save(divert_power_entity="number.not_there")                      # picked but not in Home Assistant (yet): nothing sent
+    n = len(calls)
+    await coord._divert_power(5750.0, True, -500.0)
+    await hass.async_block_till_done()
+    assert len(calls) == n + 1 and calls[-1]["entity_id"] == "input_number.diverter", calls     # (only the old one put back)
+    save(divert_power_entity="input_number.diverter")
+    hass.states.async_set("input_number.diverter", "1500", {"min": 0, "max": 3000, "step": 100})
+    save(divert_entity="")                                            # no surplus load any more: its diverter to its lowest
+    await coord._divert(5800.0, on, -900.0)
+    await hass.async_block_till_done()
+    assert calls[-1] == {"entity_id": "input_number.diverter", "value": 0.0} and not coord.diverter.on, calls
     print("divert   : power set", [c["value"] for c in calls])
 
     # ---- kept over a restart

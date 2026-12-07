@@ -576,8 +576,8 @@ ${esc(where)}</pre></div>`;
       case "scan-show": return this._showRegisters(id);
       case "scan-watch": return this._watchRegisters(id);
       case "whatif-run": {
-        const r = this.shadowRoot, g = (k) => +r.getElementById("wi-" + k).value;
-        const inn = { br: g("br"), bc: g("bc"), ar: g("ar"), ac: g("ac"), ak: g("ak"), as: g("as") };
+        const r = this.shadowRoot, g = (k, d = 0) => { const v = r.getElementById("wi-" + k).value; return v === "" ? d : +v; };
+        const inn = { br: g("br"), bc: g("bc"), ar: g("ar"), ac: g("ac"), ak: g("ak"), as: g("as", 100) };     // (an emptied solar box: no change)
         try {
           const res = await this._hass.callWS({ type: "homepower/whatif", days: 30, base: { reserve: inn.br, cheap: inn.bc },
             alt: { reserve: inn.ar, cheap: inn.ac, add_kwh: inn.ak, solar_pct: inn.as } });    // (#363: more battery, more solar)

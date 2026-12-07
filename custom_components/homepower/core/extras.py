@@ -91,9 +91,11 @@ class FullCharge:
         self.last.pop(did, None)
         self.first.pop(did, None)
 
-    def observe(self, did: str, soc: float | None, day: str) -> None:
+    def observe(self, did: str, soc: float | None, day: str, limit: float | None = None) -> None:
+        """A reading. `limit`: the charge limit the battery itself is set to, where it reports one: reaching it is as full
+        as that battery gets (one capped at 90 % in its own app would otherwise never count as full)."""
         self.first.setdefault(did, day)
-        if soc is not None and soc >= FULL_PCT:
+        if soc is not None and soc >= (FULL_PCT if not limit or limit >= 100 else limit - 1):
             self.last[did] = day
 
     def days_since(self, did: str, today: str) -> int | None:

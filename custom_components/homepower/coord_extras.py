@@ -16,6 +16,7 @@ from datetime import datetime
 from homeassistant.util import dt as dt_util
 
 from .core.extras import CarbonLog, CrossLog, FullCharge, VoltageLog, cross_w, divert_power, idle_risen, in_quiet, payback, yearly
+from .core.engine import own_charge_limit
 from .core.models import Actual
 from .core.rates import RateTable
 from .coord_base import _LOGGER, MONEY_SAVED, _real
@@ -87,7 +88,7 @@ class ExtrasMixin:
         self.cross.add(day, cross_w([(a.power_w, a.pv_w) for a in on], getattr(self, "solar_ext_w", None), self._live_grid()), step_s, price)
         for did, a in actuals.items():
             if a.online:
-                self.full_charge.observe(did, a.soc, day)
+                self.full_charge.observe(did, a.soc, day, own_charge_limit(a))
         look = self._carbon_lookup() if self.settings.carbon_report else None
         self.carbon_log.add(day, self._step("load_in"), grid_kwh, look(now) if look is not None else None)
         s = self.settings
@@ -176,10 +177,19 @@ class ExtrasMixin:
 
     async def _divert_power(self, wall: float, on: bool, grid: float | None) -> None:
         """While the surplus load is on, the number set in Settings follows the spare solar; when it goes off, it goes to the
-        bottom of its range. At most once every 10 seconds, and only when it would change by a step or more."""
+        bottom of its range. At most once every 10 seconds, and only when it would change by a step or more. One no longer
+        chosen (another picked, or none) is put back to its lowest first, so it is not left running at its last power."""
         ent = self.settings.divert_power_entity
-        st = self.hass.states.get(ent) if ent else None
-        if st is None or wall - self._divert_set_at < 10:
+        old = getattr(self, "_divert_power_ent", "")
+        if old and old != ent:
+            await self._divert_set(old, wall, False, None)
+        self._divert_power_ent = ent
+        if ent and wall - self._divert_set_at >= 10:
+            await self._divert_set(ent, wall, on, grid)
+
+    async def _divert_set(self, ent: str, wall: float, on: bool, grid: float | None) -> None:
+        st = self.hass.states.get(ent)
+        if st is None:
             return
         a = st.attributes
         try:
