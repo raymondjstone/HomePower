@@ -1033,7 +1033,8 @@ small), so a card has something to show the day it is switched on.
 
 - **Battery losses** (Insights): for each battery over the last 7 whole days, the energy lost a day (what went in, less
   what came out, less what it still holds more than at the start of the day), what that loss cost at the price the stored
-  energy cost, its share of what went in, and the drain while idle (the charge level falling while the battery moves
+  energy cost, its share of what went in (not shown when more was lost than went in: the rest was drain from what it
+  already held), and the drain while idle (the charge level falling while the battery moves
   less than 15 W). **Use the most efficient battery first** makes a shared discharge (peak shaving, paid export) lean
   hard towards the battery with the best measured round trip (its share weighted by its round trip against the best
   one's, to the fourth power, never below 5 %); without it the usual gentle nudge for wear applies. It changes only
