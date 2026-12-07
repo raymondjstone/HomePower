@@ -518,3 +518,10 @@ def test_a_circuit_that_reads_the_wrong_way_or_too_much_is_told_where_its_revers
     assert "more than a circuit can draw" in CoordSocketsMixin._read_circuit(host, s)["error"]
     host.meter_readings["m"] = MeterReading(online=True, channels={"a": 900.0})
     assert CoordSocketsMixin._read_circuit(host, s) == {"w": 900.0, "online": True, "stale": False, "age_s": 0, "error": None}
+
+
+def test_meter_label_does_not_say_meter_twice():
+    from core.meters import meter_label
+    assert meter_label("House") == "smart meter House"
+    assert meter_label("Anker X1 meter") == "Anker X1 meter"           # not "smart meter Anker X1 meter"
+    assert meter_label("Anker SOLIX Smart Meter Gen 2") == "Anker SOLIX Smart Meter Gen 2"

@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .adapters.base import DeviceAdapter
 from .const import DOMAIN
+from .core.meters import meter_label
 from .core.models import Actual
 from .core.anker_x1_map import X1_ALARMS
 from .core.rates import RateTable
@@ -357,7 +358,7 @@ class AlertsMixin:
                         else "your Glow display" if k == "glow" else "the grid reading in use")
             return f"{what}: " + " and ".join(one(k) for k in rest.split("|"))
         target, _, detail = rest.partition(":")
-        who = bats.get(target) or (f"smart meter {meters[target]}" if target in meters else target)
+        who = bats.get(target) or (meter_label(meters[target]) if target in meters else target)
         if kind == "pv" and detail:
             detail = f"PV{detail}"
         return " - ".join(x for x in (who, what, detail) if x)
@@ -651,7 +652,7 @@ class AlertsMixin:
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
             if (r is not None and r.online and r.grid_w is not None and not (r.error or "").startswith("last reading kept")
                     and not r.info.get("averaged")):      # worked out from a kWh counter: an average, not comparable with a moment
-                found[f"meter.{m['meter_id']}"] = (f"smart meter {m['name']}", r.grid_w)
+                found[f"meter.{m['meter_id']}"] = (meter_label(m["name"]), r.grid_w)
         using, key_used = str(getattr(self, "grid_source", "") or ""), str(getattr(self, "grid_source_key", "") or "")
         live = self.glow_local.reading() if getattr(self, "glow_local", None) is not None else None
         if live is not None:

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import logging
 
 from .core.insights import SceneError, clean_scene
-from .core.meters import meter_from_dict
+from .core.meters import meter_from_dict, meter_label
 from .core.sockets import clash, socket_from_dict
 from .core.serde import (
     ValidationError,
@@ -153,7 +153,7 @@ class BackupMixin:
                 self.meters[m["meter_id"]] = m
                 added["meters"] += 1
             except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
-                skipped.append(f"smart meter {self._row_name(raw, 'name', 'meter_id')}: {err}")
+                skipped.append(f"{meter_label(self._row_name(raw, 'name', 'meter_id'))}: {err}")
         self._drop_circuits(circuits - self._circuit_ids())
         for raw in data.get("sockets") or []:
             try:
