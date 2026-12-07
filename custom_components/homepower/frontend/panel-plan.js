@@ -11,7 +11,7 @@ export default (U) => {
       stuck: _t("plan.was_told_to_charge_but_is"),
       gridsign: _t("plan.its_grid_reading_points_the_opposite"),
       health: _t("plan.its_round_trip_efficiency_has_dropped"), countgap: _t("plan.homepower_is_missing_some_of_its"), trend: _t("plan.its_temperature_or_voltage_is_drifting"),
-      capacity: _t("plan.it_holds_clearly_less_than_it") };
+      capacity: _t("plan.it_holds_clearly_less_than_it"), unusable: _t("plan.its_saved_settings_cannot_be_used") };
     for (const a of this.live.alerts || []) {
       const before = out.length;
       this._alertBanner(a, out, nameOf, TEXT);
@@ -77,7 +77,12 @@ export default (U) => {
         return;
       }
       if (kind === "tariffdrift") { out.push(`<div class="banner warn">${_t("plan.your_cheap_rate_hours_no_longer")}</div>`); return; }
-      const what = kind === "alarm" ? _t("plan.reports", { p0: rest.join(":") }) : TEXT[kind] || kind;   // an alarm key carries the battery's own alarm text
+      if (kind === "unusable" && (this.live.alert_text || {})[a]) {   // not read, so not among the batteries: the alert names it and says why
+        out.push(`<div class="banner warn">${esc(this.live.alert_text[a])}</div>`);
+        return;
+      }
+      // an alarm key carries the battery's own alarm text; a solar string's, the string's number
+      const what = kind === "alarm" ? _t("plan.reports", { p0: rest.join(":") }) : kind === "pv" ? _t("plan.solar_string_is_giving_much_less", { p0: rest[0] || "" }) : TEXT[kind] || kind;
       out.push(`<div class="banner warn">${id ? esc(nameOf(id)) + ": " : ""}${esc(what)}</div>`);
     }
   },
