@@ -79,7 +79,7 @@ export default (U) => {
       value = typed === "" ? NaN : Number(typed);
       if (!Number.isFinite(value)) { msg[key] = { err: true, text: _t("details.enter_a_number") }; return this._paintDetails(); }
     }
-    const what = s.kind === "select" ? ((s.options.find((o) => o.value === value) || {}).label ?? value) : s.kind === "switch" ? (value ? "on" : "off") : `${value}${s.unit ? " " + s.unit : ""}`;
+    const what = s.kind === "select" ? ((s.options.find((o) => o.value === value) || {}).label ?? value) : s.kind === "switch" ? (value ? _t("details.on_2") : _t("details.off_2")) : `${value}${s.unit ? " " + s.unit : ""}`;
     if (!confirm(_t("details.change_on_to_this_is_sent", { label: s.label, name: x.d.name, what }))) return;
     msg[key] = { text: _t("details.sending") }; this._paintDetails();
     try {

@@ -258,6 +258,15 @@ try {
   const zzSheet = await sheet();
   must("translated: the battery sheet has the same structure, its settings in both groups", zzSheet.s === enSheet.s && /Operating mode/.test(zzSheet.text) && /Comms watchdog/.test(zzSheet.text),
     `${enSheet.s}\n  vs ${zzSheet.s}`);
+  { // the question before a battery's switch is changed: "on" / "off" in the language too
+    replyDetails = { ...DETAILS, settings: [{ key: "eps", label: "Backup output", kind: "switch", group: "Controls", value: false, unit: "", options: [], hint: "", locked: "" }] };
+    await el._batteryDetails(el.data.devices[0].device_id); await wait(20);
+    let asked = "";
+    globalThis.confirm = (q) => { asked = q; return false; };
+    await el._applySetting(el.data.devices[0].device_id, "eps", 1);
+    globalThis.confirm = () => true; el._closeModal(); replyDetails = null;
+    must("translated: the question before a switch is changed says on / off in the language", asked.includes("⟦on⟧"), asked);
+  }
   for (const tab of TABS) {
     el.tab = tab; el._modal = null; await el._tabLoad();
     try { el._render(); } catch (e) { must(`translated: tab ${tab} renders`, false, String(e.stack).split("\n").slice(0, 3).join(" | ")); continue; }
