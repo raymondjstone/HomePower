@@ -207,6 +207,39 @@ async def main():
     assert sent[-1]["message"] == "always-on load up" and not coord._quiet_held, sent[-1]
     print("quiet    : held, dropped and sent as they should be")
 
+    # ---- after a restart, an alert still standing is not sent to the phone again (#400)
+    from types import SimpleNamespace
+    from custom_components.homepower.coord_extras import ExtrasMixin, RESTORED_GRACE
+    fresh = SimpleNamespace()
+    ExtrasMixin._init_extras(fresh, {"quiet": {"sent": ["health:a", 7]}})
+    assert fresh._restored_sent == {"health:a"} == fresh._quiet_sent and fresh._restored_until is None
+    coord._quiet_sent |= {"health:x", "trend:x", "pv:x:1", "capacity:x"}
+    coord._restored_sent = {"health:x", "trend:x", "pv:x:1", "capacity:x"}
+    n = len(sent)
+    await coord._notify("health:x", "efficiency fell", True)          # raised again after the restart: already on the phone
+    assert len(sent) == n and "health:x" in coord._quiet_sent and "health:x" not in coord._restored_sent, sent[n:]
+    await coord._notify("health:x", "efficiency is back to usual", False)     # ... and its Resolved still goes
+    assert sent[-1]["message"] == "Resolved: efficiency is back to usual" and "health:x" not in coord._quiet_sent, sent[-1]
+    await coord._notify("health:x", "efficiency fell", True)          # raised again later: sent, like any new one
+    assert sent[-1]["message"] == "efficiency fell", sent[-1]
+    await coord._notify("pv:x:1", "", False)                          # taken down with nothing to say: not restored any more
+    assert "pv:x:1" not in coord._restored_sent
+    coord._forget_extras("zz")
+    assert coord._restored_sent == {"trend:x", "capacity:x"}, coord._restored_sent
+    coord._quiet_sent.discard("capacity:x")                          # (gone from what was sent: no longer restored either)
+    coord._forget_extras("zz")
+    assert coord._restored_sent == {"trend:x"}, coord._restored_sent
+    coord._expire_restored(now)                                       # the grace starts with the first look
+    coord._expire_restored(now + RESTORED_GRACE / 2)
+    assert coord._restored_sent == {"trend:x"} and "trend:x" in coord._quiet_sent
+    coord._expire_restored(now + RESTORED_GRACE)                      # never raised again: it cleared while Home Assistant was down
+    assert not coord._restored_sent and "trend:x" not in coord._quiet_sent
+    coord._expire_restored(now + 2 * RESTORED_GRACE)                  # (nothing restored: nothing to do)
+    await coord._notify("trend:x", "packs drifted", True)             # so the next time it comes, it is sent
+    assert sent[-1]["message"] == "packs drifted", sent[-1]
+    await coord._notify("trend:x", "packs back", False)
+    print("restart  : standing alerts not sent to the phone again")
+
     # ---- a diverter's power following the spare solar
     calls = []
     hass.services.async_register("input_number", "set_value", lambda c: calls.append(dict(c.data)))

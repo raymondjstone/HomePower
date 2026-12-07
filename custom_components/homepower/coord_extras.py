@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
@@ -34,6 +34,10 @@ if TYPE_CHECKING:
 URGENT_KINDS = ("offline", "unusable", "error", "stuck", "grid", "alarm", "protect", "trial", "unconfirmed")
 # ... and ones only of use within the next half-hour, dropped rather than held: "cheap rate starts at 23:30" is no use at 07:00
 TIMELY_KEYS = ("event_cheap",)
+# After a restart every standing alert is raised afresh. One whose message reached the phone before is not sent again (#400);
+# one not raised again within this long cleared meanwhile, and is sent the next time it comes (the slowest alert, the tariff
+# check, waits 6 hours before it is raised).
+RESTORED_GRACE = timedelta(hours=7)
 GRID_FRESH_S = 120.0            # the grid reading used for batteries charging from each other: no older than this
 PAYBACK_RATE_DAYS = 30          # payback's projected date: at the savings rate of the last this many days
 
@@ -74,6 +78,8 @@ class ExtrasMixin:
         self._quiet_held: dict[str, tuple[str, bool]] = {str(k): (str(v[0]), bool(v[1])) for k, v in held.items()
                                                          if isinstance(v, (list, tuple)) and len(v) == 2}
         self._quiet_sent: set[str] = {k for k in sent if isinstance(k, str)}
+        self._restored_sent: set[str] = set(self._quiet_sent)         # on the phone from before the restart (#400)
+        self._restored_until: datetime | None = None
         self._extras_wall: float | None = None
         self._idle_checked: dict[str, str] = {}               # battery -> the day its idle drain was last looked at (#361)
         self._divert_set_at = -1e18
@@ -87,6 +93,7 @@ class ExtrasMixin:
         self._idle_checked.pop(did, None)
         self._event_state.pop(f"idle_day:{did}", None)
         self._quiet_sent = {k for k in self._quiet_sent if k.split(":")[1:2] != [did]}     # (no "Resolved" will come for its alerts)
+        self._restored_sent &= self._quiet_sent
         for k in [k for k in self._quiet_held if k.split(":")[1:2] == [did]]:              # nor a held message about it in the morning
             del self._quiet_held[k]
         if self._event_state.pop(f"full_day:{did}", None) is not None:      # a battery removed: its reminder goes with it
@@ -128,7 +135,19 @@ class ExtrasMixin:
         try:
             await self._extras_messages_own(now)
         finally:      # what quiet hours held is sent when they end, whatever happened above
+            self._expire_restored(now)
             await self._flush_quiet(now)
+
+    def _expire_restored(self, now: datetime) -> None:
+        """An alert sent to the phone before a restart and not raised again since cleared while Home Assistant was down: once
+        RESTORED_GRACE has passed it is forgotten, so it is sent the next time it comes (#400)."""
+        if not self._restored_sent:
+            return
+        if self._restored_until is None:
+            self._restored_until = now + RESTORED_GRACE
+        elif now >= self._restored_until:
+            self._quiet_sent -= self._restored_sent
+            self._restored_sent = set()
 
     async def _extras_messages_own(self, now: datetime) -> None:
         s, today = self.settings, now.strftime("%Y-%m-%d")
@@ -172,6 +191,9 @@ class ExtrasMixin:
     async def _phone(self, key: str, message: str, raised: bool) -> None:
         """A message for the phone: sent now, or held while it is quiet (not an urgent one). A problem raised and resolved
         within the quiet hours is never sent; one resolved after it was sent gets its "Resolved"."""
+        if raised and key in self._restored_sent:
+            self._restored_sent.discard(key)   # still standing from before a restart: already on the phone (#400)
+            return
         if key.split(":", 1)[0] in URGENT_KINDS or not self._quiet_now():
             self._quiet_held.pop(key, None)
             await self._phone_send(key, message, raised)
@@ -190,9 +212,11 @@ class ExtrasMixin:
         phone is no longer due a "Resolved" (else the next one raised and resolved in quiet hours would be sent as resolved)."""
         self._quiet_held.pop(key, None)
         self._quiet_sent.discard(key)
+        self._restored_sent.discard(key)
 
     def _note_sent(self, key: str, raised: bool) -> None:
         (self._quiet_sent.add if raised else self._quiet_sent.discard)(key)
+        self._restored_sent.discard(key)
 
     async def _flush_quiet(self, now: datetime) -> None:
         if not self._quiet_held or self._quiet_now(now):
