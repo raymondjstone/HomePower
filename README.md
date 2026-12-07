@@ -1131,7 +1131,8 @@ small), so a card has something to show the day it is switched on.
   it was that high, each also in the log: the evidence a network operator asks for.
 - **Diverter power** (Settings > Solar surplus): besides switching the load on, a number entity (a diverter's or a
   dimmer's power) can follow the spare solar while it is on: raised by what is being exported, lowered when importing,
-  within the entity's own range and step, at most every 10 seconds; back to its lowest when the load goes off.
+  within the entity's own range and step, at most every 10 seconds; back to its lowest when the load goes off. While the
+  load runs for the cheap rate or paid import (not for spare solar), the number is set to the top of its range.
 
 ## The panel
 

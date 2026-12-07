@@ -56,8 +56,3 @@ def previous_month(day: str) -> str:
     y, m = int(day[:4]), int(day[5:7])
     return f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
 
-
-def csv_rows(reports: list[dict[str, Any]]) -> list[list[Any]]:
-    keys = ["month", "days", "saved", "value", "bought", "charged_kwh", "discharged_kwh", "cycles", "pv_kwh", "import_kwh",
-            "export_kwh", "self_use_pct", "cheap_pct"]
-    return [keys] + [[r.get(k) for k in keys] for r in reports]

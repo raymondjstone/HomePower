@@ -106,8 +106,21 @@ async def main():
     coord._idle_checked.clear()
     await coord._advice_messages(now)                                 # no whole days: nothing to say about idle drain
     assert coord._idle_checked == {"a": today} and "idle_day:a" not in coord._event_state
-    coord._forget_extras("a")
-    assert "a" not in coord._idle_checked
+    coord._event_state["full_day:a"], coord._event_state["idle_day:a"] = today, today
+    downs, real_notify = [], coord._notify
+
+    async def spy(key, message, raised):
+        downs.append((key, message, raised))
+        await real_notify(key, message, raised)
+    coord._notify = spy
+    coord._forget_extras("a")                                         # the battery removed: its full-charge reminder is taken down
+    await hass.async_block_till_done()
+    assert "a" not in coord._idle_checked and "full_day:a" not in coord._event_state and "idle_day:a" not in coord._event_state
+    assert downs == [("fullcharge:a", "", False)], downs
+    coord._forget_extras("a")                                         # (nothing raised: nothing taken down)
+    await hass.async_block_till_done()
+    assert len(downs) == 1, downs
+    coord._notify = real_notify
     print("messages :", len(sent), "sent")
 
     # ---- payback
@@ -125,6 +138,9 @@ async def main():
     coord.ledger.days[f"{(now.replace(day=1) - timedelta(days=1)):%Y-%m}-15"] = {"charged": 5, "discharged": 5, "cost": 0.5, "value": 2.5}
     assert "avoided about 12.3 kg of CO2" in coord._monthly_text(now), coord._monthly_text(now)
     assert any(r.get("co2_kg") == 12.3 for r in coord.monthly_reports(now)), coord.monthly_reports(now)
+    coord.carbon_log.days[f"{(now.replace(day=1) - timedelta(days=1)):%Y-%m}-15"] = -2100.0
+    assert "added about 2.1 kg of CO2" in coord._monthly_text(now) and "avoided about -" not in coord._monthly_text(now), coord._monthly_text(now)
+    coord.carbon_log.days[f"{(now.replace(day=1) - timedelta(days=1)):%Y-%m}-15"] = 12345.0
     save(carbon_report=False)
     assert "CO2" not in coord._monthly_text(now) and not any("co2_kg" in r for r in coord.monthly_reports(now))
     print("monthly  : CO2 in the report")
@@ -162,6 +178,13 @@ async def main():
     save(quiet_start="", quiet_end="")
     await coord._flush_quiet(now)
     assert len(sent) == n, sent[n:]                                   # nothing about either in the morning
+    coord._quiet_sent.add("base_load")                                # sent, then taken down with nothing to say ...
+    await coord._notify("base_load", "", False)
+    save(quiet_start=f"{(h - 1) % 24:02d}:00", quiet_end=f"{(h + 1) % 24:02d}:59")
+    await coord._notify("base_load", "always-on load up", True)       # ... so the next raised and resolved in quiet hours
+    await coord._notify("base_load", "always-on load up", False)      # is dropped, not sent in the morning as "Resolved"
+    assert "base_load" not in coord._quiet_held and "base_load" not in coord._quiet_sent, (coord._quiet_held, coord._quiet_sent)
+    save(quiet_start="", quiet_end="")
     await coord.alert_suppressed("peak_import", False)
     # a message step that fails does not stop what quiet hours held being sent when they end
     coord._quiet_held = {"base_load": ("always-on load up", True)}
@@ -206,6 +229,18 @@ async def main():
     await coord._divert(5190.0, on, 300.0)                            # importing: turned down
     await hass.async_block_till_done()
     assert calls[-1]["value"] == 600.0, calls
+    save(divert_cheap=True)
+    cheap_was, coord._cheap_now = coord._cheap_now, True
+    await coord._divert(5200.0, on, 2500.0)                           # running for the cheap rate: all it takes, though importing
+    await hass.async_block_till_done()
+    assert calls[-1]["value"] == 3000.0, calls
+    hass.states.async_set("input_number.diverter", "3000", {"min": 0, "max": 3000, "step": 100})
+    n = len(calls)
+    await coord._divert(5215.0, on, 2500.0)                           # already there
+    await hass.async_block_till_done()
+    assert len(calls) == n, calls
+    coord._cheap_now = cheap_was
+    save(divert_cheap=False)
     coord.diverter.on = False
     await coord._divert_power(5300.0, False, None)                    # the load off: to the bottom of its range
     await hass.async_block_till_done()

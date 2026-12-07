@@ -85,6 +85,9 @@ class ExtrasMixin:
     def _forget_extras(self, did: str) -> None:
         self.full_charge.forget(did)
         self._idle_checked.pop(did, None)
+        self._event_state.pop(f"idle_day:{did}", None)
+        if self._event_state.pop(f"full_day:{did}", None) is not None:      # a battery removed: its reminder goes with it
+            self.hass.async_create_task(self._notify(f"fullcharge:{did}", "", False))
 
     # ------------------------------------------------------------------ each cycle
 
@@ -180,8 +183,10 @@ class ExtrasMixin:
 
     def _phone_taken_down(self, key: str) -> None:
         """Taken down with nothing to say (a bare take-down, or silenced): a message still held for it in quiet hours is
-        dropped, so the phone is not told in the morning about a problem that has already gone."""
+        dropped, so the phone is not told in the morning about a problem that has already gone; and one that did reach the
+        phone is no longer due a "Resolved" (else the next one raised and resolved in quiet hours would be sent as resolved)."""
         self._quiet_held.pop(key, None)
+        self._quiet_sent.discard(key)
 
     def _note_sent(self, key: str, raised: bool) -> None:
         (self._quiet_sent.add if raised else self._quiet_sent.discard)(key)
@@ -202,9 +207,10 @@ class ExtrasMixin:
 
     # ------------------------------------------------------------------ a diverter's power (#367)
 
-    async def _divert_power(self, wall: float, on: bool, grid: float | None) -> None:
+    async def _divert_power(self, wall: float, on: bool, grid: float | None, full: bool = False) -> None:
         """While the surplus load is on, the number set in Settings follows the spare solar; when it goes off, it goes to the
-        bottom of its range. At most once every 10 seconds, and only when it would change by a step or more. One no longer
+        bottom of its range. `full`: the load runs for the cheap rate or paid import, not for spare solar: the top of its
+        range (following the spare solar would hold it at its lowest while importing). At most once every 10 seconds, and only when it would change by a step or more. One no longer
         chosen (another picked, or none) is put back to its lowest first, so it is not left running at its last power."""
         ent = self.settings.divert_power_entity
         old = getattr(self, "_divert_power_ent", "")
@@ -212,9 +218,9 @@ class ExtrasMixin:
             await self._divert_set(old, wall, False, None)
         self._divert_power_ent = ent
         if ent and wall - self._divert_set_at >= 10:
-            await self._divert_set(ent, wall, on, grid)
+            await self._divert_set(ent, wall, on, grid, full)
 
-    async def _divert_set(self, ent: str, wall: float, on: bool, grid: float | None) -> None:
+    async def _divert_set(self, ent: str, wall: float, on: bool, grid: float | None, full: bool = False) -> None:
         st = self.hass.states.get(ent)
         if st is None or st.state == "unavailable":       # not there, or its device offline: nothing to send it (not every 10 s)
             return
@@ -230,6 +236,8 @@ class ExtrasMixin:
             cur = None
         if not on:
             want = None if cur == lo else lo                 # the load is off: the diverter back to its lowest
+        elif full:
+            want = None if cur == hi or hi <= lo else hi     # running for the cheap rate or paid import: all it takes
         elif grid is None:
             return
         else:

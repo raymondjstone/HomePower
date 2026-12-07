@@ -14,7 +14,6 @@ def local(d):
 
 def test_units_and_windows():
     assert ihd.unit_key(" kWh ") == "kwh" and ihd.unit_key(None) == ""
-    assert ihd.reading_kind("Wh") == "energy" and ihd.reading_kind("m3") == "gas" and ihd.reading_kind("litres") is None
     assert ihd.should_update(datetime(2026, 1, 1, 10, 5)) and ihd.should_update(datetime(2026, 1, 1, 10, 33))
     assert not ihd.should_update(datetime(2026, 1, 1, 10, 6)) and not ihd.should_update(datetime(2026, 1, 1, 10, 36))
     assert ihd.current_window(datetime(2026, 1, 1, 10, 31)) == (date(2026, 1, 1), 10, 1)

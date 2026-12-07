@@ -49,12 +49,6 @@ def unit_key(units: Any) -> str:
     return units.strip().lower() if isinstance(units, str) else ""
 
 
-def reading_kind(units: Any) -> str | None:
-    """'energy' or 'gas' for a register in a known unit (the API reports some registers in Wh, some in kWh)."""
-    key = unit_key(units)
-    return "energy" if key in ENERGY_KWH else "gas" if key in VOLUME_M3 else None
-
-
 def should_update(now: datetime) -> bool:
     """0-5 or 30-35 minutes past the hour: the DCC data comes half-hourly, so only then can there be anything new."""
     return now.minute <= 5 or 30 <= now.minute <= 35

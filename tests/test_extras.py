@@ -59,6 +59,7 @@ def test_full_charge_days_since_and_overdue():
     back.forget("a")
     assert "a" not in back.dump()["first"] and back.dump()["last"] == {}
     assert FullCharge("junk").dump() == {"last": {}, "first": {}}
+    assert FullCharge({"last": ["x"], "first": 5}).dump() == {"last": {}, "first": {}}     # damaged parts: read as empty, no failure
 
 
 # ---------------------------------------------------------------- idle drain (#361)

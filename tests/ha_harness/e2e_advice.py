@@ -279,6 +279,11 @@ async def main():
     hass.services.async_register("notify", "mobile_app_phone", lambda c: None)
     coord._hints_cache = None
     assert {x["key"]: x for x in coord._setup_hints(now)}["hint:notify"]["value"] == "notify.mobile_app_phone"
+    for extra in ({"cross_charge_watch": True}, {"full_charge_days": 30}, {"idle_drain_notify": True}):    # the newer messages count too
+        save(weekly_digest=False, **extra)
+        coord._hints_cache = None
+        assert "hint:notify" in {x["key"] for x in coord._setup_hints(now)}, extra
+        save(weekly_digest=True, **{k: type(v)() for k, v in extra.items()})
     r = await call("homepower/settings/save", settings={"notify_service": "notify.mobile_app_phone"})        # "Use this"
     assert r[0] == "ok" and "hint:notify" not in {x["key"] for x in coord._setup_hints(now)}, r
     await call("homepower/setup/dismiss", key="hint:away", dismissed=True)

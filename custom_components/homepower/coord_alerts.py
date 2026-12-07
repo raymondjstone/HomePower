@@ -135,7 +135,8 @@ class AlertsMixin:
         month = previous_month(now.strftime("%Y-%m-%d"))
         r = month_report(month, self.ledger.days, self.daily.days, cap, self.settings.currency)
         kg = self.carbon_month_kg(month)
-        co2 = f" The batteries and solar avoided about {kg:g} kg of CO2." if kg else ""
+        co2 = (f" The batteries and solar avoided about {kg:g} kg of CO2." if kg and kg > 0 else
+               f" Charging from the grid added about {-kg:g} kg of CO2 more than the batteries and solar avoided." if kg else "")
         return (r["text"] + co2) if r else f"Nothing was recorded in {month}."
 
     def _repair(self, key: str, message: str, raised: bool) -> bool:

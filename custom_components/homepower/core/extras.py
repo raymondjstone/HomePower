@@ -84,8 +84,10 @@ class FullCharge:
 
     def __init__(self, data: Any = None) -> None:
         d = data if isinstance(data, dict) else {}
-        self.last: dict[str, str] = {k: v for k, v in (d.get("last") or {}).items() if isinstance(k, str) and is_day(v)}
-        self.first: dict[str, str] = {k: v for k, v in (d.get("first") or {}).items() if isinstance(k, str) and is_day(v)}
+
+        def days(x: Any) -> dict[str, str]:      # (a damaged file: what reads is kept, never a failure to start)
+            return {k: v for k, v in x.items() if isinstance(k, str) and is_day(v)} if isinstance(x, dict) else {}
+        self.last, self.first = days(d.get("last")), days(d.get("first"))
 
     def dump(self) -> dict[str, Any]:
         return {"last": self.last, "first": self.first}

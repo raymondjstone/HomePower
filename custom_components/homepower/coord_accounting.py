@@ -99,13 +99,15 @@ class AccountingMixin:
             return
         # While paused HomePower switches nothing on, and lets go of the load if it is running.
         soc = None if self.paused else self._combined(self.shown_actuals())["soc"]   # a short read failure does not flip the load
-        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=bool((s.divert_cheap and self._cheap_now or self._paid_now) and not self.paused))
+        cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not self.paused)
+        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=cheap)
         if act:
             await self._switch(s.divert_entity, act == "on")
             self.manager.divert_on = s.divert_entity if act == "on" else ""
             self.hass.async_create_task(self.manager.save_runtime())
             self._log("divert", f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
-        await self._divert_power(now_s, self.diverter.on, grid)      # a diverter's power following the spare solar (#367)
+        # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import
+        await self._divert_power(now_s, self.diverter.on, grid, cheap and soc is not None)
 
     async def _switch(self, entity_id: str, on: bool) -> None:
         try:

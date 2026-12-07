@@ -1,5 +1,5 @@
 """The monthly report (core/monthly.py)."""
-from core.monthly import csv_rows, month_report, previous_month
+from core.monthly import month_report, previous_month
 
 LEDGER = {"2026-11-01": {"charged": 10.0, "discharged": 9.0, "cost": 0.7, "value": 2.5, "bought": 0.7},
           "2026-11-02": {"charged": 5.0, "discharged": 4.0, "cost": 0.3, "value": 1.2},
@@ -24,5 +24,3 @@ def test_sparse_and_empty():
 
 def test_helpers():
     assert previous_month("2026-01-05") == "2025-12" and previous_month("2026-12-01") == "2026-11"
-    rows = csv_rows([month_report("2026-11", LEDGER, DAILY, 10000)])
-    assert rows[0][0] == "month" and rows[1][0] == "2026-11" and len(rows) == 2
