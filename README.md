@@ -1240,7 +1240,8 @@ sensors there.
 **Sensors:**
 
 - Whole system: battery power, stored energy, grid power, house power (what the house uses now), always-on load not on a
-  socket (with Settings > Advice and extras > always-on load on), electricity price now, savings today, savings this month, home
+  socket (with Settings > Advice and extras > always-on load on), electricity price now (in Home Assistant's own currency, e.g.
+  GBP/kWh, so the Energy dashboard can use it as the current price), savings today, savings this month, home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today (the share of the solar the
   inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy

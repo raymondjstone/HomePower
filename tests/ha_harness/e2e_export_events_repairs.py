@@ -186,6 +186,8 @@ async def main():
     m = MoneyTotal(coord, entry, "money:export", "export_earnings")
     assert m.native_value == round(coord.meter.totals["money:export"], 4) and m.native_unit_of_measurement == hass.config.currency
     assert m.state_class == "total" and m.device_class == "monetary"
+    from custom_components.homepower.sensor import PriceNow       # the Energy dashboard takes a price only in HA's currency (#398)
+    assert PriceNow(coord, entry).native_unit_of_measurement == f"{hass.config.currency}/kWh"
     print("money    :", m.native_value, m.native_unit_of_measurement)
 
     # ---- the Configure form for prices, export and events

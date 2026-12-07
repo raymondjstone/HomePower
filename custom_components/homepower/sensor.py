@@ -793,6 +793,9 @@ class MoneyTotal(_Base):
 
 
 class PriceNow(_Base):
+    """The import price now. Its unit is in Home Assistant's own currency (GBP/kWh, not the panel's £ symbol): the Energy
+    dashboard only takes a current-price entity in that unit (#398)."""
+
     _attr_translation_key = "price_now"
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry) -> None:
@@ -801,7 +804,7 @@ class PriceNow(_Base):
 
     @property
     def native_unit_of_measurement(self) -> str:
-        return f"{self.coordinator.settings.currency}/kWh"
+        return f"{getattr(self.coordinator.hass.config, 'currency', None) or 'GBP'}/kWh"
 
     @property
     def native_value(self) -> float | None:
