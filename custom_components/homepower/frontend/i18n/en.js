@@ -1225,6 +1225,7 @@ export default {
  "overview.today_s_plan": "Today's plan",
  "overview.tomorrow": "tomorrow {p0}",
  "overview.unknown": "unknown",
+ "overview.unchanged": "unchanged",
  "overview.until_full_at_this_rate": "until full at this rate",
  "overview.usable_above_the_minimum": "usable above the minimum",
  "overview.waiting_for_readings": "Waiting for readings",
