@@ -137,7 +137,7 @@ export default (U) => {
     }
     if (A.carbon) {        // CO2 avoided (#364)
       const C = A.carbon, rows = C.days.map((r) => `${esc(r.day.slice(5))}: ${r.kg} kg`).join(" · ");
-      out += card("mdi:molecule-co2", _t("insights.carbon_title"), C.source ? `<p>${_t("insights.carbon_month", { month: C.month_kg, year: C.year_kg })}</p>${rows ? `<p class="sub">${rows}</p>` : ""}` : `<p class="sub">${_t("insights.carbon_no_source")}</p>`,
+      out += card("mdi:molecule-co2", _t("insights.carbon_title"), C.source ? `<p>${_t("insights.carbon_month", { month: C.month_kg, year: C.year_kg })}</p>${rows ? `<p class="sub">${rows}</p>` : ""}${C.month_kg < 0 || C.year_kg < 0 || C.days.some((r) => r.kg < 0) ? `<p class="sub">${_t("insights.carbon_minus")}</p>` : ""}` : `<p class="sub">${_t("insights.carbon_no_source")}</p>`,
         _t("insights.carbon_foot"));
     }
     if (A.voltage) {       // the grid voltage watch (#366)
