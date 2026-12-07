@@ -73,6 +73,14 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_divert_power", "Diverter power has no surplus load",
                         "A number to follow the spare solar is chosen, but no surplus load switch, so it is only ever kept at its "
                         "lowest. Pick the load's switch in Settings > Solar surplus, or clear the number."))
+    if s.idle_drain_notify and not s.losses_report:
+        out.append(Idle("idle_drain", "The idle drain message has no losses report",
+                        "A message when a battery's drain while idle rises is on, but it is worked out from the battery losses "
+                        "report, which is off. Switch that on in Settings > Advice and extras."))
+    if s.full_charge_lift and not s.full_charge_days:
+        out.append(Idle("idle_full_lift", "Letting the room for solar off has no full-charge reminder",
+                        "It acts on a battery overdue a full charge, but no number of days is set for the reminder. Set one in "
+                        "Settings > Advice and extras."))
     zid = eng.zero_import_device
     if zid and zid not in controllable:
         out.append(Idle("idle_zero", "The zero-import battery cannot be controlled",
