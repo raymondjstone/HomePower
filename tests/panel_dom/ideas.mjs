@@ -108,7 +108,11 @@ check(!!mc && mc.textContent.includes("2026-11") && mc.textContent.includes("£2
 el._render();
 $("#wi-ak").value = "5"; $("#wi-as").value = "";
 sent.length = 0;
+const realWS = el._hass.callWS, res = { cost: 10, import_kwh: 50, export_kwh: 1 };
+el._hass.callWS = async (m) => { sent.push(m); return m.type === "homepower/whatif" ? { days: 30, base: res, alt: { ...res, cost: 8 }, tariff: "Go", capacity_kwh: 10, max_kw: 3 } : realWS(m); };
 click($("[data-act=whatif-run]")); await tick();
+el._hass.callWS = realWS;
+check(card("What if").textContent.includes("+5 kWh"), "What-if: the result names the battery added");
 const wi = sent.find((m) => m.type === "homepower/whatif");
 check(wi && wi.alt.add_kwh === 5 && wi.alt.solar_pct === 100 && wi.base.add_kwh === undefined, "What-if: battery added and an emptied solar box sent as no change");
 el.live = { ...el.live, monthly: [{ ...el.live.monthly[1], co2_kg: 14.2 }] }; el._render();
