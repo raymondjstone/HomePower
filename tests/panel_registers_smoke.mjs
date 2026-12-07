@@ -48,6 +48,12 @@ p.live = { forecast_reserve: { day: "2026-11-16", forecast_kwh: 3.2, below_kwh: 
 ok("reserve text", p._forecastReserveText().includes("kept above 60%"));
 const hold = p._blankSchedule("hold");
 ok("hold window template is a one-day hold", hold.mode === "hold" && /^\d{4}-\d\d-\d\d$/.test(hold.on_date) && hold.priority === 50);
+// its day is today on Home Assistant's clock: a zone where it is already tomorrow (or still yesterday) gives that date
+for (const tz of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+  p._hass = { ...p._hass, config: { time_zone: tz } };
+  const want = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  ok(`hold window template dated in ${tz}`, p._blankSchedule("hold").on_date === want);
+}
 
 // ---- readiness, what-if, decisions, labels
 p.live = { readiness: { usable_kwh: 8.2, hours: 11.5, capped: false, basis: "usual use at this time of day" }, currency: "£" };

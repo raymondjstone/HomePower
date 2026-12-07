@@ -404,7 +404,7 @@ ${esc(where)}</pre></div>`;
     const base = { id: "", device_ids: [], all_day: false, condition_entity: null, start: "23:30", end: "07:30", mode: "charge", power_w: 3000, target_soc: 100, reserve_soc: null, days: [0, 1, 2, 3, 4, 5, 6], priority: 0, season_start: null, season_end: null, on_date: null, enabled: true };
     if (tpl === "cheap") return { ...base, id: _t("panel.template_cheap_rate_overnight_charge") };
     if (tpl === "hold") {
-      const d = new Date();
+      const d = this._haNow();      // today on Home Assistant's clock (the schedule runs there), not the browser's
       return { ...base, id: _t("panel.template_hold_window"), mode: "hold", start: "17:00", end: "20:00", power_w: null, target_soc: null, priority: 50, on_date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` };
     }
     if (tpl === "evening") return { ...base, id: _t("panel.template_evening_discharge"), mode: "discharge", start: "17:00", end: "22:00", target_soc: null, reserve_soc: 20 };
