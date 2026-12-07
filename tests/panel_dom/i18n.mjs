@@ -266,6 +266,14 @@ try {
     await el._applySetting(el.data.devices[0].device_id, "eps", 1);
     globalThis.confirm = () => true; el._closeModal(); replyDetails = null;
     must("translated: the question before a switch is changed says on / off in the language", asked.includes("⟦on⟧"), asked);
+    // the name a schedule template starts with, and how the battery's Home Assistant device was found, in the language too
+    must("translated: a schedule template's name", ["cheap", "hold", "evening"].every((t) => /^⟦.+⟧$/.test(el._blankSchedule(t).id)),
+      ["cheap", "hold", "evening"].map((t) => el._blankSchedule(t).id).join(", "));
+    const keep = el._hass.devices;
+    el._hass.devices = { dv1: { id: "dv1", serial_number: "SN1", name: "Box" } };
+    const why = el._haDevicesFor({ ...el.data.devices[0], entities: {} }, "SN1").map((f) => f.why);
+    el._hass.devices = keep;
+    must("translated: how the Home Assistant device was found", why.length === 1 && /^⟦.+⟧$/.test(why[0]), why.join(", "));
   }
   for (const tab of TABS) {
     el.tab = tab; el._modal = null; await el._tabLoad();

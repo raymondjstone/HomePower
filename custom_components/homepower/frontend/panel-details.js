@@ -115,14 +115,14 @@ export default (U) => {
     const out = new Map();
     for (const eid of Object.values(d.entities || {})) {
       const e = en[eid];
-      if (e && e.device_id && hd[e.device_id]) out.set(e.device_id, "the entities you chose for this battery");
+      if (e && e.device_id && hd[e.device_id]) out.set(e.device_id, _t("details.found_by_its_entities"));
     }
     if (!out.size && serial) {
-      for (const x of Object.values(hd)) if (norm(x.serial_number) === norm(serial)) out.set(x.id, "its serial number");
+      for (const x of Object.values(hd)) if (norm(x.serial_number) === norm(serial)) out.set(x.id, _t("details.found_by_its_serial"));
     }
     if (!out.size) {
       const names = [norm(d.name), norm(this._profile(d.kind).label)].filter(Boolean);
-      for (const x of Object.values(hd)) if (names.includes(norm(x.name_by_user || x.name))) out.set(x.id, "its name");
+      for (const x of Object.values(hd)) if (names.includes(norm(x.name_by_user || x.name))) out.set(x.id, _t("details.found_by_its_name"));
     }
     return [...out].map(([id, why]) => ({ dev: hd[id], why }));
   },
