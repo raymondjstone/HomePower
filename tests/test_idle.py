@@ -41,3 +41,17 @@ def test_missing_entities_and_notify_service():
     assert set(out) == {"idle_entity:rates_entity", "idle_notify"}
     assert "sensor.gone" in out["idle_entity:rates_entity"].detail and "notify.old" in out["idle_notify"].detail
     assert run({"notify_service": "notify.phone"}) == {}
+
+
+def test_a_list_of_grid_event_entities_is_looked_for_one_by_one():
+    """event_entity is a comma-separated list: one that exists is never 'not found' as a whole, one gone is named."""
+    both = "binary_sensor.saving, calendar.octopus"
+    assert run({"event_entity": both}, missing=(both, "binary_sensor.saving,calendar.octopus")) == {}
+    out = run({"event_entity": both}, missing=("calendar.octopus",))
+    assert set(out) == {"idle_entity:event_entity"} and "'calendar.octopus'" in out["idle_entity:event_entity"].detail
+
+
+def test_storm_number_frost_and_outage_entities_are_checked():
+    out = run({"storm_number_entity": "sensor.strikes", "frost_entity": "switch.heater", "outage_calendar": "calendar.cuts"},
+              missing=("sensor.strikes", "switch.heater", "calendar.cuts"))
+    assert set(out) == {"idle_entity:storm_number_entity", "idle_entity:frost_entity", "idle_entity:outage_calendar"}

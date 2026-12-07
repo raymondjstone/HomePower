@@ -15,7 +15,9 @@ ENTITY_SETTINGS = (
     ("away_entity", "Away entity"), ("event_entity", "Grid event entity"), ("dispatch_entity", "Intelligent Octopus dispatch entity"),
     ("divert_entity", "Solar surplus switch"), ("carbon_entity", "Carbon intensity sensor"), ("weather_entity", "Weather entity"),
     ("temp_sensor_entity", "Outdoor temperature sensor"), ("forecast_temp_entity", "Tomorrow's temperature sensor"),
+    ("storm_number_entity", "Backup mode number"), ("frost_entity", "Frost heater"), ("outage_calendar", "Planned power cuts calendar"),
 )
+LIST_SETTINGS = ("event_entity",)      # a comma-separated list of entities: each is looked for on its own
 
 
 @dataclass(frozen=True)
@@ -80,8 +82,9 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
                         f"'{svc}' is not a service in Home Assistant, so no alert reaches the phone (they still show in Home "
                         "Assistant). Pick another in Settings > Alerts."))
     for attr, label in ENTITY_SETTINGS:
-        ent = getattr(s, attr, "") or ""
-        if ent and not exists(ent):
+        raw = str(getattr(s, attr, "") or "")
+        names = [e.strip() for e in raw.split(",") if e.strip()] if attr in LIST_SETTINGS else [raw] if raw else []
+        if ent := ", ".join(e for e in names if not exists(e)):
             out.append(Idle(f"idle_entity:{attr}", f"{label} not found",
                             f"'{ent}' is not in Home Assistant (renamed or removed), so this setting does nothing. Pick it "
                             "again in Settings."))
