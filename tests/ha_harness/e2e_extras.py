@@ -233,12 +233,20 @@ async def main():
     assert calls[-1] == {"entity_id": "input_number.diverter", "value": 0.0} and not coord.diverter.on, calls
     print("divert   : power set", [c["value"] for c in calls])
 
-    # ---- kept over a restart
+    # ---- kept over a restart (with a message held in quiet hours, and one whose "Resolved" is due)
+    coord._quiet_held, coord._quiet_sent = {"base_load": ("always-on load up", True)}, {"peak_import"}
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
     assert {"cross", "full", "carbon", "voltage"} <= set(mgr2.advice_data) and mgr2.advice_data["voltage"]
     coord2 = HomePowerCoordinator(hass, entry, mgr2, *mgr2.build())
     assert coord2.voltage_log.days == coord.voltage_log.days and coord2.full_charge.last == coord.full_charge.last
+    assert coord2._quiet_held == {"base_load": ("always-on load up", True)} and coord2._quiet_sent == {"peak_import"}, (coord2._quiet_held, coord2._quiet_sent)
+    coord2._init_extras({"quiet": {"held": {"a": "junk", "b": ["m", 1], "c": [1, 2, 3]}, "sent": [1, "k"]}})   # damaged: what reads is kept
+    assert coord2._quiet_held == {"b": ("m", True)} and coord2._quiet_sent == {"k"}
+    coord2._init_extras({"quiet": {"held": [], "sent": 5}})
+    assert coord2._quiet_held == {} and coord2._quiet_sent == set()
+    coord2._init_extras({"quiet": "junk"})
+    assert coord2._quiet_held == {} and coord2._quiet_sent == set()
     coord.set_config([], [], [])
     assert "a" not in coord.full_charge.first
     srv.close()

@@ -64,14 +64,23 @@ class ExtrasMixin:
         self.full_charge = FullCharge(d.get("full"))
         self.carbon_log = CarbonLog(d.get("carbon"))
         self.voltage_log = VoltageLog(d.get("voltage"))
-        self._quiet_held: dict[str, tuple[str, bool]] = {}     # phone messages held in quiet hours: key -> (message, raised)
-        self._quiet_sent: set[str] = set()                    # keys whose raised message went to the phone (so their "Resolved" is due)
+        # phone messages held in quiet hours: key -> (message, raised); and the keys whose raised message went to the phone
+        # (so their "Resolved" is due). Both kept over a restart: one overnight (an update) must not lose what was held.
+        q_raw = d.get("quiet")
+        q: dict[str, Any] = q_raw if isinstance(q_raw, dict) else {}
+        held_raw, sent_raw = q.get("held"), q.get("sent")
+        held: dict[Any, Any] = held_raw if isinstance(held_raw, dict) else {}
+        sent: list[Any] = sent_raw if isinstance(sent_raw, list) else []
+        self._quiet_held: dict[str, tuple[str, bool]] = {str(k): (str(v[0]), bool(v[1])) for k, v in held.items()
+                                                         if isinstance(v, (list, tuple)) and len(v) == 2}
+        self._quiet_sent: set[str] = {k for k in sent if isinstance(k, str)}
         self._extras_wall: float | None = None
         self._idle_checked: dict[str, str] = {}               # battery -> the day its idle drain was last looked at (#361)
         self._divert_set_at = -1e18
 
     def extras_dump(self) -> dict[str, Any]:
-        return {"cross": self.cross.dump(), "full": self.full_charge.dump(), "carbon": self.carbon_log.dump(), "voltage": self.voltage_log.dump()}
+        return {"cross": self.cross.dump(), "full": self.full_charge.dump(), "carbon": self.carbon_log.dump(), "voltage": self.voltage_log.dump(),
+                "quiet": {"held": {k: list(v) for k, v in self._quiet_held.items()}, "sent": sorted(self._quiet_sent)}}
 
     def _forget_extras(self, did: str) -> None:
         self.full_charge.forget(did)
