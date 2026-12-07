@@ -405,7 +405,7 @@ class ReportsMixin:
         from dataclasses import fields
 
         plain = {f.name: getattr(self.settings, f.name) for f in fields(self.settings)
-                 if isinstance(getattr(self.settings, f.name), (int, float, str, bool, type(None))) and not re.search(r"notify|entity|pushover", f.name)}
+                 if isinstance(getattr(self.settings, f.name), (int, float, str, bool, type(None))) and not re.search(r"notify|entit|pushover|calendar", f.name)}     # (entit: "entities" too, #406)
         return self.scrub({"made_at": now.isoformat(), "startup": self.startup_note, "settings": plain,
                 "batteries": diag, "command_traces": self.traces.dump(), "charge_rates": dict(self.rate_learner.rates),
                 "plan_against_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
@@ -418,8 +418,8 @@ class ReportsMixin:
                 # what a replay needs (tools/replay.py): the saved options (the settings above are only part of them), each
                 # battery's limits, and the last day of readings. Nothing naming an entity or a notify target goes in.
                 "options": {k: v for k, v in dict(getattr(getattr(self, "config_entry", None), "options", None) or {}).items()
-                            if not re.search(r"notify|entity|rules|service|pushover", k)
-                            and not (isinstance(v, str) and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", v))},
+                            if not re.search(r"notify|entit|rules|service|pushover|calendar", k)
+                            and not (isinstance(v, str) and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+(\s*[,;]\s*[a-z_]+\.[a-z0-9_]+)*", v.strip()))},
                 "battery_setup": {a.config.device_id: {"kind": a.config.kind, "capacity_wh": a.config.caps.capacity_wh,
                                                        "max_charge_w": a.config.caps.max_charge_w, "max_discharge_w": a.config.caps.max_discharge_w,
                                                        "min_soc": a.config.caps.min_soc, "grid_meter": a.config.extra.get("grid_meter", "auto"),

@@ -13,13 +13,15 @@ from homeassistant.util import dt as dt_util
 from custom_components.homepower.manager import HomePowerManager
 from custom_components.homepower.coordinator import HomePowerCoordinator
 
+ENTITIES = ["washer_secret", "dryer_secret", "cuts_secret"]   # entity ids: never in the debug file (#406)
 SECRETS = ["10.1.2.3", "AKSECRET9876", "SKSECRET5432", "BKSERIAL0001", "AZVSERIAL777"]   # the last: an Anker serial, kept since discovery
 
 
 async def main():
     dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
     tmp = tempfile.mkdtemp(); hass = HomeAssistant(tmp); hass.config.config_dir = tmp
-    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1, options={},
+    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1,
+                        options={"appliance_energy_entities": "sensor.washer_secret, sensor.dryer_secret", "outage_calendar": "calendar.cuts_secret"},
                         pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
                         title="HomePower", unique_id="homepower", version=1)
     mgr = HomePowerManager(hass); await mgr.async_load()
@@ -56,7 +58,7 @@ async def main():
     bundle = json.dumps(coord.debug_bundle(), default=str)
     assert not mgr.unusable and len(coord.adapters) == 2, mgr.unusable    # (both built: the cloud EcoFlow too)
     assert "\"bpSoc\": 50" in bundle, "the other raw readings are still there"
-    leaks = [s for s in SECRETS if s in bundle]
+    leaks = [s for s in SECRETS + ENTITIES if s in bundle]
     import re
     for sec in SECRETS:
         for m in re.finditer(re.escape(sec), bundle):
