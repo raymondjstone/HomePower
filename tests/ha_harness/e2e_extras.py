@@ -63,7 +63,8 @@ async def main():
         coord._watch_advice(now, wall, acts, flat)
     coord._watch_advice(now, 1180.0, {"a": Actual(online=False)}, flat)
     v = coord.extras_view(now, flat)
-    assert v["cross"]["today_kwh"] == 0.03 and v["cross"]["days"][0]["cost"] > 0, v["cross"]
+    # (the cost itself, not the view's rounding: inside the cheap hours, 0.03 kWh x 15% x 0.10 rounds to 0.000)
+    assert v["cross"]["today_kwh"] == 0.03 and coord.cross.days[today]["cost"] > 0, (v["cross"], coord.cross.days)
     assert v["full_charge"]["a"]["days"] == 0 and v["full_charge"]["a"]["last"] is None and not v["full_charge"]["a"]["overdue"]
     assert coord.full_charge.last.get("b") == today
     assert v["carbon"]["days"][0]["kg"] == 0.16 and v["carbon"]["source"] and coord.carbon_month_kg(today[:7]) == 0.2, v["carbon"]
