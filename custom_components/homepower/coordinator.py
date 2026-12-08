@@ -319,6 +319,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                         if device_ids and a.config.device_id in device_ids and desired.mode not in a.config.caps.supported_modes)
         if unable:       # it would be left to its own control instead: say so
             raise ValueError(f"{', '.join(unable)} cannot be told to {desired.mode.value}")
+        if not device_ids and not any(a.config.extra.get("control_enabled", True) and desired.mode in a.config.caps.supported_modes
+                                      for a in self.adapters):
+            # "all batteries" skips the ones that cannot act; when that is every one, the override would do nothing at all
+            raise ValueError(f"no battery can be told to {desired.mode.value} (each is monitor-only or cannot take that mode)")
         until = later(dt_util.now(), timedelta(minutes=minutes))           # real minutes, whatever the clocks do
         for a in self.adapters:
             if not device_ids or a.config.device_id in device_ids:

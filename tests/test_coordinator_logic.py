@@ -758,6 +758,14 @@ def test_an_override_naming_a_battery_that_cannot_take_that_mode_is_refused():
     c.set_override(["b"], Desired(Mode.HOLD), 10)              # one it can take
     c.set_override(None, Desired(Mode.DISCHARGE, 1000), 10)    # "all batteries": the one that cannot is left to its own control
     assert set(c.overrides) == {"a", "b"}
+    c.overrides = {}
+    c.adapters = c.adapters[1:]                                # only the one that cannot: "all batteries" would do nothing
+    with pytest.raises(ValueError, match="no battery can be told to discharge"):
+        c.set_override(None, Desired(Mode.DISCHARGE, 1000), 10)
+    c.adapters = []
+    with pytest.raises(ValueError, match="no battery can be told to hold"):
+        c.set_override(None, Desired(Mode.HOLD), 10)
+    assert c.overrides == {}
 
 
 def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
