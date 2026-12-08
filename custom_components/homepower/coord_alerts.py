@@ -738,7 +738,11 @@ class AlertsMixin:
                 self._log("events", "backup mode switched on from a notification button")
             elif action == ACTION_HOLD:
                 from .core.models import Desired, Mode
-                self.set_override(None, Desired(Mode.HOLD), 120)
+                try:
+                    self.set_override(None, Desired(Mode.HOLD), 120)
+                except ValueError as err:       # safe mode, or every battery monitor-only: said in the log, not a stack trace
+                    self._log("events", f"the notification button's hold did nothing: {err}")
+                    return
                 await self.async_request_refresh()
                 self._log("events", "every battery held for 2 hours from a notification button")
         except Exception:  # noqa: BLE001 - a button must never break the control loop
