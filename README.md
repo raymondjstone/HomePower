@@ -1302,7 +1302,8 @@ display. See [In-home displays](#in-home-displays-ihd).
 | `homepower.glow_clear_cache` | The IHD tab's Glow account: make Hildebrand drop its cached data, then read it again |
 
 Batteries are named by their ID, shown as *Battery ID (for actions)* in each battery's details in the panel; `device_ids`
-takes one ID or a list. A mistyped ID is refused with a message rather than ignored.
+takes one ID or a list. A mistyped ID is refused with a message rather than ignored, and so is an override that no battery
+could carry out (each one monitor-only, or unable to take that mode).
 
 **Dashboard card (optional):** `type: custom:homepower-card` shows the home battery. It finds the sensor by itself;
 `entity:`, `title:` and `show_batteries:` are optional. `battery: <name or id>` shows one battery instead (for a wall
