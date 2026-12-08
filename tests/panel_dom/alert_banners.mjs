@@ -49,6 +49,15 @@ const showT = (alerts, mirror) => { el.data = { ...clone(payload.get), meters: t
 check(/Untick Reverse on its grid part/.test(showT(["meterreversed:m1"], [])), "night alert, Reverse already ticked: untick it");
 check(/Untick Reverse on its grid part/.test(showT(["griddisagree:meter.m1"], ["griddisagree:meter.m1"])), "odd one out turned round, Reverse already ticked: untick it");
 check(/Main meter: Untick Reverse/.test(showT([key], [key])), "mirror pair: the meter's own fix named");
+// a solar string and a battery whose settings cannot be used: their own words, never the bare alert kind
+t = show([`pv:${payload.get.devices[0].device_id}:2`], []);
+check(t.includes(`${payload.get.devices[0].name}: solar string PV2 is giving nothing`) && !/: pv/.test(t), "a solar string's alert names the string");
+t = show(["unusable:gone1"], []);
+check(t.includes("gone1: its saved settings cannot be used") && !/: unusable/.test(t), "an unusable battery's alert says what is wrong");
+el.live = { ...el.live, alert_text: { "unusable:gone1": "Garage battery cannot be used: capacity must be more than 0." } }; el._render();
+t = el.shadowRoot.textContent;
+check(t.includes("Garage battery cannot be used: capacity must be more than 0.") && !t.includes("gone1:"), "...by its name and why, when the alert says");
+el.live = { ...el.live, alert_text: {} };
 // Suppress: a button on each banner, for that alert only; the Settings list brings it back
 const sent = [];
 el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Promise.resolve(() => {}) },

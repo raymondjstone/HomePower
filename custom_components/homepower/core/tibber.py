@@ -23,8 +23,10 @@ _END = b"\x1b\x1b\x1b\x1b\x1a"
 
 POWER, IMPORT, EXPORT = "0100100700ff", "0100010800ff", "0100020800ff"
 PHASES = {1: "0100240700ff", 2: "0100380700ff", 3: "01004c0700ff"}
-# other names meters use for the power now (as the community integration takes them)
-POWER_ALIASES = ("0100010700ff", "01000107ffff", "01000f0700ff")
+# other names meters use for the power now (as the community integration takes them): 1.7.0 is the power drawn (none while
+# exporting: the power fed in is 2.7.0, taken off it here), 15.7.0 the power either way (its size only, so it is the last)
+IMPORT_W, EXPORT_W = ("0100010700ff", "01000107ffff"), ("0100020700ff", "01000207ffff")
+POWER_ALIASES = (*IMPORT_W, "01000f0700ff")
 
 
 class TibberError(ValueError):
@@ -123,7 +125,10 @@ def reading(values: dict[str, tuple[float, int | None]]) -> TibberReading:
         return next((values[k][0] for k in keys if k in values), None)
 
     imp, exp = get(IMPORT), get(EXPORT)
-    r = TibberReading(power_w=get(POWER, *POWER_ALIASES), import_kwh=imp / 1000.0 if imp is not None else None,
+    power = get(POWER)
+    if power is None and (drawn := get(*IMPORT_W)) is not None:
+        power = drawn - (get(*EXPORT_W) or 0.0)       # a meter giving the two directions apart: fed in reads below 0
+    r = TibberReading(power_w=power if power is not None else get(*POWER_ALIASES), import_kwh=imp / 1000.0 if imp is not None else None,
                       export_kwh=exp / 1000.0 if exp is not None else None,
                       phases_w={n: v for n, k in PHASES.items() if (v := get(k)) is not None})
     if r.power_w is None and r.import_kwh is None:

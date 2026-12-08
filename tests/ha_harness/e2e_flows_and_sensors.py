@@ -136,6 +136,8 @@ async def main():
         "solar": S.BatterySolarPower(coord, entry, "a", "A").native_value,
     }
     print("sensors  :", vals)
+    tgt = S.BatteryTarget(coord, entry, "a", "A")                      # an enum: every state it can take is one of its options (#403)
+    assert tgt.device_class == "enum" and vals["target"] in tgt.options and {"monitor_only", "paused", "unmanaged", "hold"} <= set(tgt.options)
     panel_pv = coord.view()["devices"]["a"]["pv_w"]   # the side panel's "Solar" chip
     assert vals["solar"] == (None if panel_pv is None else round(panel_pv)), (vals["solar"], panel_pv)
     assert vals["soc"] == 62 and vals["bat_in_kwh"] > 0 and vals["stored_kwh"] > 0 and vals["target"] in ("unmanaged", "auto", "charge", "discharge", "hold")

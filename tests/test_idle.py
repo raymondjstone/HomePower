@@ -29,11 +29,16 @@ def test_goal_and_schedule_on_monitor_only_batteries():
 
 def test_switched_on_features_without_inputs():
     out = run({"export_discharge": True, "peak_shaving": True, "import_limit_w": 0, "event_charge_pct": 80,
-               "divert_cheap": True, "zero_import_device": "b", "weather_boost": True})
-    assert set(out) == {"idle_export", "idle_peak", "idle_event", "idle_divert", "idle_zero", "idle_weather"}
+               "divert_cheap": True, "zero_import_device": "b", "weather_boost": True, "divert_power_entity": "number.d",
+               "idle_drain_notify": True, "full_charge_lift": True, "quiet_start": "22:00", "quiet_end": "07:00", "payback_before": 300})
+    assert set(out) == {"idle_export", "idle_peak", "idle_event", "idle_divert", "idle_zero", "idle_weather", "idle_divert_power",
+                        "idle_drain", "idle_full_lift", "idle_quiet", "idle_payback"}
     ok = run({"export_discharge": True, "peak_shaving": True, "import_limit_w": 5000, "event_charge_pct": 80, "event_entity": "binary_sensor.e",
-              "divert_cheap": True, "divert_entity": "switch.x", "zero_import_device": "a", "weather_boost": True, "weather_online": True}, export=True)
+              "divert_cheap": True, "divert_entity": "switch.x", "divert_power_entity": "number.d", "zero_import_device": "a",
+              "idle_drain_notify": True, "losses_report": True, "full_charge_lift": True, "full_charge_days": 30, "weather_boost": True, "weather_online": True,
+              "quiet_start": "22:00", "quiet_end": "07:00", "notify_service": "notify.phone", "payback_before": 300, "payback_cost": 6000}, export=True)
     assert ok == {}
+    assert run({"quiet_start": "22:00", "quiet_end": "07:00", "pushover_on": True}) == {}       # Pushover alone is a phone too
 
 
 def test_missing_entities_and_notify_service():
@@ -41,3 +46,26 @@ def test_missing_entities_and_notify_service():
     assert set(out) == {"idle_entity:rates_entity", "idle_notify"}
     assert "sensor.gone" in out["idle_entity:rates_entity"].detail and "notify.old" in out["idle_notify"].detail
     assert run({"notify_service": "notify.phone"}) == {}
+
+
+def test_a_list_of_grid_event_entities_is_looked_for_one_by_one():
+    """event_entity is a comma-separated list: one that exists is never 'not found' as a whole, one gone is named."""
+    both = "binary_sensor.saving, calendar.octopus"
+    assert run({"event_entity": both}, missing=(both, "binary_sensor.saving,calendar.octopus")) == {}
+    out = run({"event_entity": both}, missing=("calendar.octopus",))
+    assert set(out) == {"idle_entity:event_entity"} and "'calendar.octopus'" in out["idle_entity:event_entity"].detail
+
+
+def test_storm_number_frost_and_outage_entities_are_checked():
+    out = run({"storm_number_entity": "sensor.strikes", "frost_entity": "switch.heater", "outage_calendar": "calendar.cuts"},
+              missing=("sensor.strikes", "switch.heater", "calendar.cuts"))
+    assert set(out) == {"idle_entity:storm_number_entity", "idle_entity:frost_entity", "idle_entity:outage_calendar"}
+
+
+def test_voltage_diverter_and_appliance_entities_are_checked():
+    """The grid voltage sensor, the diverter's number and the appliance sensors (a list) are looked for like the others."""
+    out = run({"voltage_entity": "sensor.volts", "divert_power_entity": "number.diverter", "divert_entity": "switch.load",
+               "appliance_energy_entities": "sensor.dishwasher, sensor.washer"}, missing=("sensor.volts", "number.diverter", "sensor.washer"))
+    assert set(out) == {"idle_entity:voltage_entity", "idle_entity:divert_power_entity", "idle_entity:appliance_energy_entities"}
+    assert "'sensor.washer'" in out["idle_entity:appliance_energy_entities"].detail and "dishwasher" not in out["idle_entity:appliance_energy_entities"].detail
+    assert run({"appliance_energy_entities": "sensor.dishwasher"}) == {}

@@ -455,13 +455,15 @@ class HealthTrend:
         d = self.days.get(did, {})
         return [[k, d[k]["tmax"], d[k]["spread"]] for k in sorted(d)[-n:]]
 
-    def warning(self, did: str) -> str | None:
+    def warning(self, did: str, today: str | None = None) -> str | None:
+        """`today`: the heat is only spoken of for today's readings (a battery that went quiet on a hot day is not still
+        "at 66 °C today" a week later)."""
         d = self.days.get(did, {})
         keys = sorted(d)
         if not keys:
             return None
         last = d[keys[-1]]
-        if last["tmax"] is not None and last["tmax"] >= self.HOT_C:
+        if last["tmax"] is not None and last["tmax"] >= self.HOT_C and (today is None or keys[-1] == today):
             return f"it reached {last['tmax']:g} °C today"
         before = [d[k]["spread"] for k in keys[:-1] if d[k]["spread"] is not None]
         # "usual" is judged on the days at least SETTLED_DAYS back where there are enough: a pack drifting a little more each

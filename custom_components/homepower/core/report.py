@@ -32,13 +32,17 @@ def hw_report_due(batteries: list[dict[str, Any]], asked: set[str], never: bool,
     return out
 
 
-def ecoflow_report(results: list[dict[str, Any]], match_pct: int | None, rate_w: int | None, verdict: str) -> dict[str, Any]:
-    """A one-glance summary of how well control of a battery that picks its own rate has worked (from the command log)."""
+def ecoflow_report(results: list[dict[str, Any]], match_pct: int | None, rate_w: int | None, verdict: str,
+                   control_on: bool = True) -> dict[str, Any]:
+    """A one-glance summary of how well control of a battery that picks its own rate has worked (from the command log).
+    `control_on`: False for a monitor-only battery, which is sent no commands at all."""
     sent = len(results)
     worked = sum(1 for r in results if r.get("ok"))
     times = [r["reaction_s"] for r in results if r.get("ok") and isinstance(r.get("reaction_s"), (int, float))]
     avg = round(mean(times)) if times else None
-    if sent < 3:
+    if sent < 3 and not control_on:    # (#402)
+        advice = "Monitor only: control is off for this battery, so HomePower sends it no commands. Turn control on to see how well it follows them."
+    elif sent < 3:
         advice = "Not enough commands yet: leave control on for a few days, then check back."
     elif verdict == "unreliable":
         advice = ("Charge is not working on this battery, so HomePower no longer sends it Charge (schedules that ask for it leave the battery on its own control). Check its app (operating mode, backup reserve), "
@@ -68,6 +72,11 @@ def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]]) -> list[
     by_id = {d["device_id"]: d for d in devices}
     picked = [by_id[i] for i in (s.get("device_ids") or []) if i in by_id] or list(by_id.values())
     mode, out = s.get("mode"), _monitor_only(s, by_id)
+    if (mode in ("charge", "discharge") and s.get("power_w") == 0 and not s.get("total_power_w")
+            and (mode == "discharge" or s.get("source", "grid") != "both")):
+        # (grid + solar charging still takes the spare solar on top of its 0 W)
+        out.append(f"The power is 0 W, so this schedule holds the batteries instead of making them {mode}. Choose a power above 0, "
+                   "or the Hold mode if holding is what you want.")
     for d in picked:
         if d.get("control_enabled") is False:
             continue

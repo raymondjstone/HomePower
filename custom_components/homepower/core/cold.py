@@ -25,9 +25,11 @@ def cold_limit(want: Desired, act: Actual, caps: Capabilities) -> tuple[Desired,
     t = act.temp_c if act.temp_c != 0 or act.packs else None
     if t is not None and t < COLD_STOP_C and Mode.HOLD in caps.supported_modes:
         return Desired(Mode.HOLD), f"too cold to charge ({t:.0f} °C): held until it is warmer"
-    pw = want.power_w
-    if pw is None or not caps.power_control:
+    # no power named (a charge schedule may leave it out): the battery charges as fast as it can, so that is what is limited
+    full = want.power_w if want.power_w is not None else caps.max_charge_w
+    if not caps.power_control or full <= 0:
         return want, ""
+    pw = full
     note = ""
     if t is not None and t < COLD_SLOW_C:
         pw, note = max(1, pw // 2), f"cold ({t:.0f} °C): charging at half power"
@@ -35,6 +37,6 @@ def cold_limit(want: Desired, act: Actual, caps: Capabilities) -> tuple[Desired,
     if avail is not None and 0 < avail < pw:
         pw = int(avail)
         note = note or f"charging at {pw} W, all the battery offers now"
-    if pw == want.power_w:
+    if pw == full:
         return want, ""
     return Desired(Mode.CHARGE, pw, want.target_soc, want.reserve_soc), note

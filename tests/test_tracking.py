@@ -16,6 +16,17 @@ def test_readings_missed_are_found_from_the_batterys_own_counters():
     assert OwnCounters(oc.dump()).rows("x1") == rows              # kept over a restart
 
 
+def test_charging_alone_short_is_a_gap_even_with_most_of_the_energy_counted():
+    oc = OwnCounters()
+    # the battery: 10 kWh in, 9 out a day; HomePower: 6.5 in (an X1 under-reporting charging), 9 out: 82 % in all
+    for day, b in (("2026-11-28", 0.0), ("2026-11-29", 20.0)):
+        oc.update(day, "x1", (100 + b, 90 + b), (b, b))
+        oc.update(day, "x1", (110 + b, 99 + b), (6.5 + b, 9 + b))
+    assert oc.rows("x1")[-1]["counted_pct"] == 82 and oc.rows("x1")[-1]["in_pct"] == 65
+    msg = oc.gap("x1", "2026-11-30")
+    assert msg and "power reading shows less charging" in msg and "only 65% of the charging" in msg and "6.5 of 10.0 kWh in" in msg
+
+
 def test_matching_counters_a_quiet_day_and_a_counter_reset_are_not_a_gap():
     oc = OwnCounters()
     for day in ("2026-11-28", "2026-11-29"):

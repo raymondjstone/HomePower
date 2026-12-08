@@ -292,10 +292,12 @@ def _plan_goals(w: World, res: Result, show_watched: bool = False) -> dict[str, 
             # a grid slot always beats another goal's solar-only entry: that one may draw nothing at all, and the deadline would be missed
             if p > 0 and (did not in out or out[did][2] == "solar" or p > (out[did][0].power_w or 0)):
                 out[did] = (Desired(Mode.CHARGE, p, target_soc=tgt(d)), f"goal '{g.id}'", "both" if g.source == "both" else "grid")
-            elif (p <= 0 and g.source != "grid" and not w.export_better and did not in out and _soc(d) < target
+            elif (p <= 0 and g.source != "grid" and not w.export_better and did not in out
+                  and _soc(d) < (top := target if (own := own_charge_limit(d.actual)) is None else min(target, own))
                   and d.config.caps.power_control):
-                # no grid slot right now: take whatever solar would otherwise be exported (and nothing from the grid)
-                out[did] = (Desired(Mode.CHARGE, g.max_power_w, target_soc=target), f"goal '{g.id}'", "solar")
+                # no grid slot right now: take whatever solar would otherwise be exported (and nothing from the grid), up to the
+                # battery's own charge limit (at it, the battery takes nothing more, and asking would keep it from its own control)
+                out[did] = (Desired(Mode.CHARGE, g.max_power_w, target_soc=top), f"goal '{g.id}'", "solar")
     return out
 
 

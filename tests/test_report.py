@@ -19,6 +19,8 @@ def test_ecoflow_report_gives_a_plain_verdict():
     assert "overriding" in ecoflow_report(ok, 30, 2800, "works")["advice"]
     assert "not working" in ecoflow_report([{"ok": False, "reaction_s": None}] * 4, None, None, "unreliable")["advice"]
     assert "Not enough" in ecoflow_report(ok[:2], None, None, "works")["advice"]
+    assert "Monitor only" in ecoflow_report([], None, None, "unknown", control_on=False)["advice"]       # (#402)
+    assert "Control looks reliable" in ecoflow_report(ok, 90, 2800, "works", control_on=False)["advice"]  # (commands from before)
 
 
 DEVS = [{"device_id": "a", "name": "Anker", "supported_modes": ["auto", "charge", "discharge", "hold"], "min_soc": 10, "power_control": True},
@@ -31,6 +33,13 @@ def test_schedule_warnings_name_what_will_not_work():
     w = schedule_warnings({"device_ids": ["e"], "mode": "charge", "power_w": 1000, "target_soc": 5}, DEVS)
     assert any("own charge rate" in x for x in w) and any("minimum charge" in x for x in w)
     assert schedule_warnings({"device_ids": ["a"], "mode": "charge", "power_w": 1000, "target_soc": 80}, DEVS) == []
+    # 0 W: it would only hold (not with a total shared out, nor grid + solar charging, which adds the spare solar)
+    for mode in ("charge", "discharge"):
+        assert any("0 W" in x for x in schedule_warnings({"device_ids": ["a"], "mode": mode, "power_w": 0}, DEVS)), mode
+    assert any("0 W" in x for x in schedule_warnings({"device_ids": ["a"], "mode": "charge", "power_w": 0, "source": "solar"}, DEVS))
+    assert schedule_warnings({"device_ids": ["a"], "mode": "charge", "power_w": 0, "source": "both"}, DEVS) == []
+    assert schedule_warnings({"device_ids": ["a"], "mode": "charge", "power_w": 0, "total_power_w": 4000}, DEVS) == []
+    assert schedule_warnings({"device_ids": ["a"], "mode": "hold", "power_w": 0}, DEVS) == []
 
 
 def test_goal_warnings():

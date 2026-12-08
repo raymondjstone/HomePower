@@ -15,7 +15,11 @@ ENTITY_SETTINGS = (
     ("away_entity", "Away entity"), ("event_entity", "Grid event entity"), ("dispatch_entity", "Intelligent Octopus dispatch entity"),
     ("divert_entity", "Solar surplus switch"), ("carbon_entity", "Carbon intensity sensor"), ("weather_entity", "Weather entity"),
     ("temp_sensor_entity", "Outdoor temperature sensor"), ("forecast_temp_entity", "Tomorrow's temperature sensor"),
+    ("storm_number_entity", "Backup mode number"), ("frost_entity", "Frost heater"), ("outage_calendar", "Planned power cuts calendar"),
+    ("voltage_entity", "Grid voltage sensor"), ("divert_power_entity", "Diverter power number"),
+    ("appliance_energy_entities", "Appliance sensors"),
 )
+LIST_SETTINGS = ("event_entity",)      # a comma-separated list of entities: each is looked for on its own (as is a list)
 
 
 @dataclass(frozen=True)
@@ -65,6 +69,26 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
     if s.divert_cheap and not s.divert_entity:
         out.append(Idle("idle_divert", "Solar surplus load has no switch",
                         "Running the surplus load in cheap hours is on, but no switch is chosen. Pick one in Settings > Solar surplus."))
+    if s.divert_power_entity and not s.divert_entity:
+        out.append(Idle("idle_divert_power", "Diverter power has no surplus load",
+                        "A number to follow the spare solar is chosen, but no surplus load switch, so it is only ever kept at its "
+                        "lowest. Pick the load's switch in Settings > Solar surplus, or clear the number."))
+    if s.idle_drain_notify and not s.losses_report:
+        out.append(Idle("idle_drain", "The idle drain message has no losses report",
+                        "A message when a battery's drain while idle rises is on, but it is worked out from the battery losses "
+                        "report, which is off. Switch that on in Settings > Advice and extras."))
+    if s.full_charge_lift and not s.full_charge_days:
+        out.append(Idle("idle_full_lift", "Letting the room for solar off has no full-charge reminder",
+                        "It acts on a battery overdue a full charge, but no number of days is set for the reminder. Set one in "
+                        "Settings > Advice and extras."))
+    if s.quiet_start and s.quiet_end and not s.notify_service and not s.pushover_on:
+        out.append(Idle("idle_quiet", "Quiet hours have no phone to hold messages for",
+                        "Quiet hours hold phone messages overnight, but alerts go to no phone (alerts in Home Assistant are "
+                        "never held). Pick one in Settings > Alerts, or set up Pushover."))
+    if s.payback_before and not s.payback_cost:
+        out.append(Idle("idle_payback", "Savings from before have no system cost",
+                        "Payback weighs savings against what the system cost, which is not set. Type it in Settings > Advice "
+                        "and extras."))
     zid = eng.zero_import_device
     if zid and zid not in controllable:
         out.append(Idle("idle_zero", "The zero-import battery cannot be controlled",
@@ -80,8 +104,13 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
                         f"'{svc}' is not a service in Home Assistant, so no alert reaches the phone (they still show in Home "
                         "Assistant). Pick another in Settings > Alerts."))
     for attr, label in ENTITY_SETTINGS:
-        ent = getattr(s, attr, "") or ""
-        if ent and not exists(ent):
+        val = getattr(s, attr, "") or ""
+        if isinstance(val, (list, tuple)):
+            names = [str(e).strip() for e in val if str(e).strip()]
+        else:
+            raw = str(val)
+            names = [e.strip() for e in raw.split(",") if e.strip()] if attr in LIST_SETTINGS else [raw] if raw else []
+        if ent := ", ".join(e for e in names if not exists(e)):
             out.append(Idle(f"idle_entity:{attr}", f"{label} not found",
                             f"'{ent}' is not in Home Assistant (renamed or removed), so this setting does nothing. Pick it "
                             "again in Settings."))

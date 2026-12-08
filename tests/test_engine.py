@@ -551,6 +551,22 @@ def test_whatif_battery_model_saves_with_cheap_top_up_and_never_goes_below_reser
     assert simulate(days, t, 10, 5, reserve_pct=100, cheap_pct=0)["import_kwh"] == round(19.2 * 5, 1)   # a full reserve: the battery is never used
 
 
+def test_whatif_more_battery_and_more_solar():
+    """#363: capacity added (with power in proportion) and the solar scaled."""
+    from core.tariffs import parse_tariffs
+    from core.whatif import simulate
+    t = parse_tariffs("Go; peak=0.30; cheap=0.10; window=00:30-05:30; export=0.05")[0]
+    day = {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.4] * 48, "pv": [0.2] * 48}
+    days = {f"2026-11-0{i}": day for i in range(1, 4)}
+    base = simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=100)
+    bigger = simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=100, extra_kwh=10)
+    assert bigger["cost"] < base["cost"]                                  # more cheap energy carried into the day
+    sunnier = simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=0, solar_pct=200)
+    assert sunnier["import_kwh"] < simulate(days, t, 5, 2.5, reserve_pct=10, cheap_pct=0)["import_kwh"]
+    assert simulate(days, t, 5, 2.5, solar_pct=0)["export_kwh"] == 0
+    assert simulate(days, t, 0, 2.5, extra_kwh=5) == simulate(days, t, 0, 2.5)    # no battery to grow from: nothing changes
+
+
 def test_whatif_battery_never_moves_more_than_its_power_in_a_half_hour():
     from core.tariffs import parse_tariffs
     from core.whatif import simulate
@@ -558,6 +574,19 @@ def test_whatif_battery_never_moves_more_than_its_power_in_a_half_hour():
     day = {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [1.0] * 48, "pv": [0.0] * 48}
     r = simulate({"2026-11-01": day}, t, 10, 2, reserve_pct=0, cheap_pct=100)          # 2 kW = at most 1 kWh per half-hour, house wants 1 kWh
     assert r["import_kwh"] >= 48 * 1.0 - 1e-6 + 0.0 - 10 / 0.95          # imports ~ the whole load; the battery cannot beat its power limit by discharging and recharging at once
+
+
+def test_whatif_battery_holds_in_cheap_hours_with_a_top_up_rather_than_cycling():
+    """In a cheap period with a top-up level the house runs from the grid: the battery is not emptied into the house and
+    bought back the same half-hour (a tenth lost each time)."""
+    from core.tariffs import parse_tariffs
+    from core.whatif import simulate
+    t = parse_tariffs("Go; peak=0.30; cheap=0.10; window=00:00-23:30")[0]
+    day = {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.4] * 48, "pv": [0.0] * 48}           # 19.2 kWh a day
+    r = simulate({"2026-11-01": day}, t, 10, 5, reserve_pct=10, cheap_pct=100)
+    assert r["import_kwh"] <= 19.2 + 9 / 0.95 + 0.05                    # the house's own use, and filling the battery once
+    no_top_up = simulate({"2026-11-01": day}, t, 10, 5, reserve_pct=10, cheap_pct=0)
+    assert no_top_up["import_kwh"] == 19.2                              # no top-up level: the battery (at its reserve) has nothing to give
 
 
 def test_charge_without_power_control_never_follows_solar_or_meter():
@@ -713,6 +742,15 @@ def test_a_goal_aims_no_higher_than_the_batterys_own_charge_limit():
     r = compute(world([d], goals=[g], rates=cheap_night_rates(), now=night))
     assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, "already at its own limit: nothing to charge"
     assert compute(world([dev(soc=90.0)], goals=[g], rates=cheap_night_rates(), now=night)).wants["a"].mode is Mode.CHARGE
+    # solar only (and the solar part of 'both'): neither asks it to charge past its own limit
+    for src in ("solar", "both"):
+        r = compute(world([d], goals=[Goal("s", frozenset(), 100, time(7), source=src)], rates=cheap_night_rates(),
+                          now=datetime(2026, 11, 11, 12, 30, tzinfo=UTC), grid_w=-2000.0))
+        assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, (src, r.wants)
+    d85 = DevIn(d.config, _replace(d.actual, soc=85.0), controllable=True)
+    r = compute(world([d85], goals=[Goal("s", frozenset(), 100, time(7), source="solar")], rates=cheap_night_rates(),
+                      now=datetime(2026, 11, 11, 12, 30, tzinfo=UTC), grid_w=-2000.0))
+    assert r.wants["a"].mode is Mode.CHARGE and r.wants["a"].target_soc == 90, r.wants
     assert own_charge_limit(Actual(True, limits=(95, 5, 5, False))) == 95
     assert own_charge_limit(Actual(True, limits=(True, 5))) is None and own_charge_limit(Actual(True, limits=(0, 5))) is None and own_charge_limit(Actual(True)) is None
 

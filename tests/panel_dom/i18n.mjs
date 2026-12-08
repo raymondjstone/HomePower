@@ -46,6 +46,11 @@ must("every text in en.js is used (run tools/i18n_extract.mjs after removing tex
     for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/\}[ (]+([a-z]{3,}(?: [a-z]+)*)\)?["<`]/g)) {
       if (!/^(tbody|tr|td)$/.test(m[1])) shown.push(`${f}: \${...} ${m[1]}`);       // (a selector: "#reg-t-${id} tbody")
     }
+    // ... or a lowercase word alone as a shown attribute (placeholder="unchanged"): the tool takes it for a key ("glow" is
+    // an MQTT topic to type, the same in every language)
+    for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/\b(?:title|aria-label|placeholder|alt)="([a-z][a-z ]*)"/g)) {
+      if (m[1] !== "glow") shown.push(`${f}: ="${m[1]}"`);
+    }
     // ... or just before a value in an inline tag ("lowest <b>${n}</b>": the tag round the value hid the word from the tool)
     for (const m of fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/[`>]([a-z]{3,}(?: [a-z]+)*):? <(?:b|strong|i|em|span)>\$\{/g)) {
       shown.push(`${f}: ${m[1]} <b>\${...}`);
@@ -253,6 +258,23 @@ try {
   const zzSheet = await sheet();
   must("translated: the battery sheet has the same structure, its settings in both groups", zzSheet.s === enSheet.s && /Operating mode/.test(zzSheet.text) && /Comms watchdog/.test(zzSheet.text),
     `${enSheet.s}\n  vs ${zzSheet.s}`);
+  { // the question before a battery's switch is changed: "on" / "off" in the language too
+    replyDetails = { ...DETAILS, settings: [{ key: "eps", label: "Backup output", kind: "switch", group: "Controls", value: false, unit: "", options: [], hint: "", locked: "" }] };
+    await el._batteryDetails(el.data.devices[0].device_id); await wait(20);
+    let asked = "";
+    globalThis.confirm = (q) => { asked = q; return false; };
+    await el._applySetting(el.data.devices[0].device_id, "eps", 1);
+    globalThis.confirm = () => true; el._closeModal(); replyDetails = null;
+    must("translated: the question before a switch is changed says on / off in the language", asked.includes("⟦on⟧"), asked);
+    // the name a schedule template starts with, and how the battery's Home Assistant device was found, in the language too
+    must("translated: a schedule template's name", ["cheap", "hold", "evening"].every((t) => /^⟦.+⟧$/.test(el._blankSchedule(t).id)),
+      ["cheap", "hold", "evening"].map((t) => el._blankSchedule(t).id).join(", "));
+    const keep = el._hass.devices;
+    el._hass.devices = { dv1: { id: "dv1", serial_number: "SN1", name: "Box" } };
+    const why = el._haDevicesFor({ ...el.data.devices[0], entities: {} }, "SN1").map((f) => f.why);
+    el._hass.devices = keep;
+    must("translated: how the Home Assistant device was found", why.length === 1 && /^⟦.+⟧$/.test(why[0]), why.join(", "));
+  }
   for (const tab of TABS) {
     el.tab = tab; el._modal = null; await el._tabLoad();
     try { el._render(); } catch (e) { must(`translated: tab ${tab} renders`, false, String(e.stack).split("\n").slice(0, 3).join(" | ")); continue; }

@@ -3,8 +3,12 @@ through a simple battery model, and prices the grid import and export on a tarif
 
 The model: solar feeds the house first, any surplus charges the battery (then is exported), any shortfall is met from the
 battery down to the reserve (then imported). In cheap-rate periods the battery is also topped up from the grid to
-`cheap_pct`. It is an estimate: a fixed 95% one-way efficiency, one battery made of all of yours, and none of HomePower's
-other rules (limits, forecast, goals)."""
+`cheap_pct`, and the house runs from the grid then (the battery holds, as HomePower's does: emptying it into the house only to
+buy the same energy back the same half-hour would lose a tenth of it). It is an estimate: a fixed 95% one-way efficiency, one battery made of all of yours, and none of HomePower's
+other rules (limits, forecast, goals).
+
+A scenario can also add battery capacity (`extra_kwh`, with power in proportion: another battery like the ones there) and
+scale the solar (`solar_pct`: 150 = half as much solar again), to see what an expansion would have saved (#363)."""
 from __future__ import annotations
 from typing import Any
 
@@ -14,8 +18,10 @@ ONE_WAY = 0.95
 
 
 def simulate(days: dict[str, dict[str, list[float]]], tariff: dict[str, Any], capacity_kwh: float, max_kw: float,
-             reserve_pct: float = 10, cheap_pct: float = 0) -> dict[str, Any]:
-    cap, step = float(capacity_kwh), float(max_kw) * 0.5          # kWh the battery can move in a half-hour
+             reserve_pct: float = 10, cheap_pct: float = 0, extra_kwh: float = 0, solar_pct: float = 100) -> dict[str, Any]:
+    grow = (capacity_kwh + max(0.0, extra_kwh)) / capacity_kwh if capacity_kwh > 0 else 1.0
+    cap, step = float(capacity_kwh) * grow, float(max_kw) * grow * 0.5          # kWh the battery can move in a half-hour
+    sun = max(0.0, solar_pct) / 100
     floor = cap * max(0.0, min(100.0, reserve_pct)) / 100
     target = cap * max(0.0, min(100.0, cheap_pct)) / 100
     soc = floor
@@ -23,7 +29,7 @@ def simulate(days: dict[str, dict[str, list[float]]], tariff: dict[str, Any], ca
     for k in sorted(days):
         d = days[k]
         for i in range(48):
-            load, pv = d["load"][i], d["pv"][i]
+            load, pv = d["load"][i], d["pv"][i] * sun
             cheap = tariff["cheap"] is not None and _in_window(i, tariff["windows"])
             rate = tariff["cheap"] if cheap else tariff["peak"]
             net = load - pv
@@ -33,7 +39,7 @@ def simulate(days: dict[str, dict[str, list[float]]], tariff: dict[str, Any], ca
                 soc += put * ONE_WAY
                 exp, moved = -net - put, put
             else:                                                    # shortfall: battery down to the reserve, then the grid
-                take = min(net, step, max(0.0, soc - floor) * ONE_WAY)
+                take = 0.0 if cheap and target > floor else min(net, step, max(0.0, soc - floor) * ONE_WAY)
                 soc -= take / ONE_WAY
                 imp, moved = net - take, take
             if cheap and soc < target:                               # cheap-rate top-up from the grid

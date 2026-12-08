@@ -37,6 +37,14 @@ click(use); await tick();
 check($("#st-offpeak_start").value === "04:00" && $("#st-offpeak_end").value === "07:00" && $("#st-offpeak_extra").value === "13:00-16:00, 22:00-00:00", "Use these hours fills all three periods");
 el.live = { ...el.live, tariff_guess: { name: "", windows: [["10:00", "14:00"]], share: 70, days: 4 } }; el._render();
 check(el.shadowRoot.textContent.includes("Most of your grid import falls in 10:00-14:00"), "an unnamed window is offered as plain hours");
+const savedSt = el.data.settings;
+el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00", offpeak_end: "14:00", offpeak_extra: " " } }; el._render();
+check(!el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "the guess is not offered when those are already the cheap-rate hours set (#405)");
+el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00:00", offpeak_end: "14:00:00", offpeak_extra: "" } }; el._render();
+check(!el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "... nor when they were saved with seconds");
+el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00", offpeak_end: "15:00" } }; el._render();
+check(el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "... but is when they differ");
+el.data = { ...el.data, settings: savedSt };
 el.live = { ...el.live, tariff_guess: null }; el._render();
 check(!el.shadowRoot.textContent.includes("Use these hours"), "no guess: no line");
 // the comparison lines: added after what is there, never twice, 8 at most
@@ -104,6 +112,19 @@ el.live = { ...el.live, monthly: [{ month: "2026-12", days: 3, saved: 1.2, value
 el._render();
 const mc = card("Month by month");
 check(!!mc && mc.textContent.includes("2026-11") && mc.textContent.includes("£21.50") && mc.textContent.includes("(3 days)") && mc.querySelector("a[download]"), "Insights: month by month with a CSV, a month so far marked by its days");
+// ---- the what-if with more battery and solar (#363): the boxes go in the request; an emptied solar box is no change
+el._render();
+$("#wi-ak").value = "5"; $("#wi-as").value = "";
+sent.length = 0;
+const realWS = el._hass.callWS, res = { cost: 10, import_kwh: 50, export_kwh: 1 };
+el._hass.callWS = async (m) => { sent.push(m); return m.type === "homepower/whatif" ? { days: 30, base: res, alt: { ...res, cost: 8 }, tariff: "Go", capacity_kwh: 10, max_kw: 3 } : realWS(m); };
+click($("[data-act=whatif-run]")); await tick();
+el._hass.callWS = realWS;
+check(card("What if").textContent.includes("+5 kWh"), "What-if: the result names the battery added");
+const wi = sent.find((m) => m.type === "homepower/whatif");
+check(wi && wi.alt.add_kwh === 5 && wi.alt.solar_pct === 100 && wi.base.add_kwh === undefined, "What-if: battery added and an emptied solar box sent as no change");
+el.live = { ...el.live, monthly: [{ ...el.live.monthly[1], co2_kg: 14.2 }] }; el._render();
+check(card("Month by month").textContent.includes("14.2 kg CO2 avoided"), "Insights: CO2 avoided per month (#364)");
 el.live = { ...el.live, monthly: [] }; el._render();
 check(!card("Month by month"), "no months recorded: no card");
 

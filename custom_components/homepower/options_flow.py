@@ -91,6 +91,20 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
     def _done(self) -> config_entries.ConfigFlowResult:
         return self.async_create_entry(data=dict(self.config_entry.options))
 
+    async def _saved(self, kind: str, row: dict[str, Any]) -> config_entries.ConfigFlowResult:
+        """A schedule or goal saved: the heads-ups the panel shows on saving (#368), on one last page, else done."""
+        warn = self._mgr().warnings_for(kind, row)
+        if not warn:
+            return self._done()
+        self._warnings = "\n".join(f"- {w}" for w in warn)
+        return await self.async_step_saved_warnings()
+
+    async def async_step_saved_warnings(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
+        if user_input is not None:
+            return self._done()
+        return self.async_show_form(step_id="saved_warnings", data_schema=vol.Schema({}),
+                                    description_placeholders={"warnings": getattr(self, "_warnings", "")})
+
     def _driver(self) -> str:
         return str(PROFILE_BY_ID[self._d["kind"]]["driver"])
 
@@ -324,10 +338,10 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             if raw["id"] in mgr.schedules:
                 return self.async_abort(reason="invalid", description_placeholders={"error": f"a schedule called '{raw['id']}' already exists"})
             try:
-                await mgr.save_schedule(raw)
+                row = await mgr.save_schedule(raw)
             except ValidationError as err:
                 return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
-            return self._done()
+            return await self._saved("schedule", row)
         devices: list[sel.SelectOptionDict] = [{"value": d["device_id"], "label": d["name"]} for d in mgr.devices.values()]
         fields: dict[str, Any] = {
             vol.Required("name"): vol.All(str, vol.Length(min=1, max=120)),
@@ -358,10 +372,10 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             if raw["id"] in mgr.goals:
                 return self.async_abort(reason="invalid", description_placeholders={"error": f"a goal called '{raw['id']}' already exists"})
             try:
-                await mgr.save_goal(raw)
+                row = await mgr.save_goal(raw)
             except ValidationError as err:
                 return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
-            return self._done()
+            return await self._saved("goal", row)
         devices: list[sel.SelectOptionDict] = [{"value": d["device_id"], "label": d["name"]} for d in mgr.devices.values()]
         return self.async_show_form(step_id="add_goal", data_schema=vol.Schema({
             vol.Required("name"): vol.All(str, vol.Length(min=1, max=120)),
@@ -498,10 +512,10 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                 "source": user_input.get("source", "grid"), "enabled": bool(user_input.get("enabled", True)),
             }
             try:
-                await mgr.save_schedule(raw)
+                row = await mgr.save_schedule(raw)
             except ValidationError as err:
                 return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
-            return self._done()
+            return await self._saved("schedule", row)
 
         def opt(key: str) -> Any:   # optional field pre-filled with the current value, which the user can still clear
             v = cur.get(key)

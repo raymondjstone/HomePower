@@ -77,7 +77,7 @@ class Actual:
     ac_w: float | None = None
     ac_port_apart: bool = False     # its ac_w is its grid side only, its backup port not in it (a STREAM 5000's onGridPwr: #318)
     load_w: float | None = None
-    limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank
+    limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank; EcoFlow (charge, discharge, None, False)
     firmware: str | None = None     # software version the device reports (X1)
     temp_c: float | None = None     # battery temperature: an X1's coldest pack (its inverter's own is not the battery's)
     alarms: tuple[str, ...] = ()              # active alarms the device reports, as plain text (X1)

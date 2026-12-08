@@ -675,6 +675,19 @@ def test_generic_driver_clamps_to_limits():
     asyncio.run(go())
 
 
+def test_ecoflow_reports_the_charge_limits_set_in_its_app():
+    """cmsMaxChgSoc / cmsMinDsgSoc come through as the battery's own limits, as a Solarbank's do, so a battery capped below
+    100 % in the EcoFlow app counts as full at its cap and is never planned past it."""
+    from core.engine import own_charge_limit
+    dec = lambda q: EcoFlowStreamDriver._decode({"soc": 50, "backupReverseSoc": 10, **q})
+    a = dec({"cmsMaxChgSoc": 90, "cmsMinDsgSoc": 10})
+    assert a.limits == (90, 10, None, False) and own_charge_limit(a) == 90
+    for bad in ({}, {"cmsMaxChgSoc": 90}, {"cmsMaxChgSoc": 0, "cmsMinDsgSoc": 10}, {"cmsMaxChgSoc": 150, "cmsMinDsgSoc": 10},
+                {"cmsMaxChgSoc": 50, "cmsMinDsgSoc": 60}, {"cmsMaxChgSoc": "n/a", "cmsMinDsgSoc": 5}):
+        assert dec(bad).limits is None, bad
+    assert "cmsMaxChgSoc" in __import__("hp.drivers.ecoflow", fromlist=["QUOTAS"]).QUOTAS
+
+
 def test_ecoflow_prefixed_and_string_readings_still_decode():
     from hp.drivers.ecoflow import EcoFlowStreamDriver, normalise
     q = normalise({"20_1.cmsBattSoc": "0", "20_1.f32ShowSoc": "64.5", "20_1.powGetBpCms": "-1200", "20_1.backupReverseSoc": 10})
@@ -683,6 +696,9 @@ def test_ecoflow_prefixed_and_string_readings_still_decode():
     odd = normalise({"data": {"bpSoc": 70, "bpPowerWatts": 300, "socMax": 100}})
     b = EcoFlowStreamDriver._decode(odd)
     assert b.soc == 70 and b.power_w == 300
+    # how far apart its packs are, or a level asked for, is not its charge
+    c = EcoFlowStreamDriver._decode(normalise({"diffSoc": 3, "targetSoc": 100, "bpSoc": 55}))
+    assert c.soc == 55
 
 
 def test_ecoflow_says_which_of_its_own_sockets_are_on():
@@ -911,6 +927,15 @@ def test_setting_changes_ignore_live_figures():
     assert [c["key"] for c in setting_changes(old, new)] == ["feedGridMode"]
     # a serial is no setting, and is kept out of what may go into a report
     assert setting_changes({"packSn": "A1", "bmsSn": "B1"}, {"packSn": "A2", "bmsSn": "B2"}) == []
+    # ...but a bypass setting is one (pass, of password, matched bypass)
+    assert [c["key"] for c in setting_changes({"banBypassEn": False, "passByModeEn": 0, "wifiPassword": "a"},
+                                              {"banBypassEn": True, "passByModeEn": 1, "wifiPassword": "b"})] == ["banBypassEn", "passByModeEn"]
+    # the app's charge limits, and a cfg setting named like a figure (a time, watts, a current), are settings too
+    keys = ("cmsMaxChgSoc", "cmsMinDsgSoc", "cfgAcStandbyTime", "mppt.cfgChgWatts", "mppt.cfgDcChgCurrent", "cmsBattSoc", "bmsMaxCellTemp")
+    assert [c["key"] for c in setting_changes({k: 10 for k in keys}, {k: 20 for k in keys})] == sorted(keys[:5])
+    from hp.coord_base import _PRIVATE_KEY
+    assert not _PRIVATE_KEY.search("cfgBypassOutDisable") and not _PRIVATE_KEY.search("latestQuotas")
+    assert all(_PRIVATE_KEY.search(k) for k in ("wifiPassword", "pwd", "gpsLat", "longitude", "bmsSn", "ipAddr"))
 
 
 def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():

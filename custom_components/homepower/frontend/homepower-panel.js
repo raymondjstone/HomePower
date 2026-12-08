@@ -402,12 +402,12 @@ ${esc(where)}</pre></div>`;
 
   _blankSchedule(tpl) {
     const base = { id: "", device_ids: [], all_day: false, condition_entity: null, start: "23:30", end: "07:30", mode: "charge", power_w: 3000, target_soc: 100, reserve_soc: null, days: [0, 1, 2, 3, 4, 5, 6], priority: 0, season_start: null, season_end: null, on_date: null, enabled: true };
-    if (tpl === "cheap") return { ...base, id: "Cheap-rate overnight charge" };
+    if (tpl === "cheap") return { ...base, id: _t("panel.template_cheap_rate_overnight_charge") };
     if (tpl === "hold") {
-      const d = new Date();
-      return { ...base, id: "Hold window", mode: "hold", start: "17:00", end: "20:00", power_w: null, target_soc: null, priority: 50, on_date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` };
+      const d = this._haNow();      // today on Home Assistant's clock (the schedule runs there), not the browser's
+      return { ...base, id: _t("panel.template_hold_window"), mode: "hold", start: "17:00", end: "20:00", power_w: null, target_soc: null, priority: 50, on_date: `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}` };
     }
-    if (tpl === "evening") return { ...base, id: "Evening discharge", mode: "discharge", start: "17:00", end: "22:00", target_soc: null, reserve_soc: 20 };
+    if (tpl === "evening") return { ...base, id: _t("panel.template_evening_discharge"), mode: "discharge", start: "17:00", end: "22:00", target_soc: null, reserve_soc: 20 };
     return base;
   }
 
@@ -576,10 +576,11 @@ ${esc(where)}</pre></div>`;
       case "scan-show": return this._showRegisters(id);
       case "scan-watch": return this._watchRegisters(id);
       case "whatif-run": {
-        const r = this.shadowRoot, g = (k) => +r.getElementById("wi-" + k).value;
-        const inn = { br: g("br"), bc: g("bc"), ar: g("ar"), ac: g("ac") };
+        const r = this.shadowRoot, g = (k, d = 0) => { const v = r.getElementById("wi-" + k).value; return v === "" ? d : +v; };
+        const inn = { br: g("br"), bc: g("bc"), ar: g("ar"), ac: g("ac"), ak: g("ak"), as: g("as", 100) };     // (an emptied solar box: no change)
         try {
-          const res = await this._hass.callWS({ type: "homepower/whatif", days: 30, base: { reserve: inn.br, cheap: inn.bc }, alt: { reserve: inn.ar, cheap: inn.ac } });
+          const res = await this._hass.callWS({ type: "homepower/whatif", days: 30, base: { reserve: inn.br, cheap: inn.bc },
+            alt: { reserve: inn.ar, cheap: inn.ac, add_kwh: inn.ak, solar_pct: inn.as } });    // (#363: more battery, more solar)
           this._whatif = { in: inn, result: res };
         } catch (e) { this._whatif = { in: inn, error: e.message || String(e) }; }
         return this._render();
@@ -839,8 +840,8 @@ ${esc(where)}</pre></div>`;
     if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();
     if (e.target.id === "ps-host") this._ports = { ...(this._ports || {}), host: e.target.value };   // kept across the tab's refresh
-    const m = /^wi-(br|bc|ar|ac)$/.exec(e.target.id || "");
-    if (m) this._whatif = { ...(this._whatif || {}), in: { br: 10, bc: 0, ar: 10, ac: 80, ...((this._whatif || {}).in || {}), [m[1]]: +e.target.value } };   // kept across the tab's periodic reload
+    const m = /^wi-(br|bc|ar|ac|ak|as)$/.exec(e.target.id || "");
+    if (m) this._whatif = { ...(this._whatif || {}), in: { br: 10, bc: 0, ar: 10, ac: 80, ak: 0, as: 100, ...((this._whatif || {}).in || {}), [m[1]]: +e.target.value } };   // kept across the tab's periodic reload
   }
 
 }

@@ -307,7 +307,13 @@ async def main():
     await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_BACKUP"}))
     assert mgr.backup
     await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_HOLD"}))
+    assert not coord.overrides          # the battery is monitor-only: nothing to hold (#407), said in the log
+    assert any("hold did nothing" in str(e) for e in coord._snap.events), list(coord._snap.events)[-3:]
+    ctl = coord.adapters[0].config.extra.get("control_enabled")
+    coord.adapters[0].config.extra["control_enabled"] = True
+    await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_HOLD"}))
     assert coord.overrides and all(v[0].mode.value == "hold" for v in coord.overrides.values())
+    coord.adapters[0].config.extra["control_enabled"] = ctl
     await coord._on_action(Event("mobile_app_notification_action", {"action": 5}))
     await coord._on_action(Event("mobile_app_notification_action", {"action": "SOMETHING_ELSE"}))
     await mgr.set_backup(False); coord.overrides.clear()

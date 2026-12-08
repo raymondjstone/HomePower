@@ -52,6 +52,7 @@ class AccountingMixin:
         _grid_charging: Any
         _house_load: Any
         _house_now: Callable[[dict[str, Any]], int | None]
+        _divert_power: Any
         power_eff: Any
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]
@@ -94,15 +95,19 @@ class AccountingMixin:
             self.diverter = Diverter()
         self._divert_entity = s.divert_entity
         if not s.divert_entity:
+            await self._divert_power(now_s, False, grid)       # no surplus load any more: its diverter back to its lowest (#367)
             return
         # While paused HomePower switches nothing on, and lets go of the load if it is running.
         soc = None if self.paused else self._combined(self.shown_actuals())["soc"]   # a short read failure does not flip the load
-        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=bool((s.divert_cheap and self._cheap_now or self._paid_now) and not self.paused))
+        cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not self.paused)
+        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=cheap)
         if act:
             await self._switch(s.divert_entity, act == "on")
             self.manager.divert_on = s.divert_entity if act == "on" else ""
             self.hass.async_create_task(self.manager.save_runtime())
             self._log("divert", f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
+        # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import
+        await self._divert_power(now_s, self.diverter.on, grid, cheap and soc is not None)
 
     async def _switch(self, entity_id: str, on: bool) -> None:
         try:
@@ -203,8 +208,11 @@ class AccountingMixin:
             # they count at the cells, so their round trip reads near 100 % where the house sees 80-90 % (#341)
             if self._own_for_efficiency(did, day):
                 return (own[did][0][0], own[did][0][1], stored(did, act), True)
-            if (self.health.base.get(did) or {}).get("own") and mono_now - waiting.setdefault(did, mono_now) <= OWN_COUNTERS_WAIT_S:
+            if (did not in own and (self.health.base.get(did) or {}).get("own")
+                    and mono_now - waiting.setdefault(did, mono_now) <= OWN_COUNTERS_WAIT_S):
                 return None          # its week runs on its own counters, not reported yet since a restart: wait for them a while
+            # (while it does report them but HomePower's counting no longer misses energy, its week moves back to that
+            # counting now: waiting would never end, as the wait restarts at every reading of them)
             return (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out"), stored(did, act), False)
         totals = {did: lifetime(did, act) for did, act in actuals.items()}
         self.health.update(now.strftime("%G-W%V"), {did: v for did, v in totals.items() if v is not None})

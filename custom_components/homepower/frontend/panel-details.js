@@ -79,7 +79,7 @@ export default (U) => {
       value = typed === "" ? NaN : Number(typed);
       if (!Number.isFinite(value)) { msg[key] = { err: true, text: _t("details.enter_a_number") }; return this._paintDetails(); }
     }
-    const what = s.kind === "select" ? ((s.options.find((o) => o.value === value) || {}).label ?? value) : s.kind === "switch" ? (value ? "on" : "off") : `${value}${s.unit ? " " + s.unit : ""}`;
+    const what = s.kind === "select" ? ((s.options.find((o) => o.value === value) || {}).label ?? value) : s.kind === "switch" ? (value ? _t("details.on_2") : _t("details.off_2")) : `${value}${s.unit ? " " + s.unit : ""}`;
     if (!confirm(_t("details.change_on_to_this_is_sent", { label: s.label, name: x.d.name, what }))) return;
     msg[key] = { text: _t("details.sending") }; this._paintDetails();
     try {
@@ -115,14 +115,14 @@ export default (U) => {
     const out = new Map();
     for (const eid of Object.values(d.entities || {})) {
       const e = en[eid];
-      if (e && e.device_id && hd[e.device_id]) out.set(e.device_id, "the entities you chose for this battery");
+      if (e && e.device_id && hd[e.device_id]) out.set(e.device_id, _t("details.found_by_its_entities"));
     }
     if (!out.size && serial) {
-      for (const x of Object.values(hd)) if (norm(x.serial_number) === norm(serial)) out.set(x.id, "its serial number");
+      for (const x of Object.values(hd)) if (norm(x.serial_number) === norm(serial)) out.set(x.id, _t("details.found_by_its_serial"));
     }
     if (!out.size) {
       const names = [norm(d.name), norm(this._profile(d.kind).label)].filter(Boolean);
-      for (const x of Object.values(hd)) if (names.includes(norm(x.name_by_user || x.name))) out.set(x.id, "its name");
+      for (const x of Object.values(hd)) if (names.includes(norm(x.name_by_user || x.name))) out.set(x.id, _t("details.found_by_its_name"));
     }
     return [...out].map(([id, why]) => ({ dev: hd[id], why }));
   },

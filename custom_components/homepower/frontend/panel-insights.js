@@ -60,8 +60,8 @@ export default (U) => {
     const ms = this.live.monthly || [], cur = esc(this.live.currency || "");
     if (!ms.length) return "";
     const pct = (v) => (v == null ? "–" : `${v}%`);
-    const rows = ms.map((m) => `<tr><td>${esc(m.month)}${m.days < 28 ? ` <span class="sub">(${_t("insights.days_n", { p0: m.days })})</span>` : ""}</td><td>${cur}${m.saved.toFixed(2)}</td><td>${m.charged_kwh} / ${m.discharged_kwh}</td><td>${m.cycles == null ? "–" : m.cycles}</td><td>${m.import_kwh} / ${m.export_kwh}</td><td>${pct(m.cheap_pct)}</td><td>${m.pv_kwh}</td><td>${pct(m.self_use_pct)}</td></tr>`).join("");
-    const keys = ["month", "days", "saved", "value", "bought", "charged_kwh", "discharged_kwh", "cycles", "pv_kwh", "import_kwh", "export_kwh", "self_use_pct", "cheap_pct"];
+    const rows = ms.map((m) => `<tr><td>${esc(m.month)}${m.days < 28 ? ` <span class="sub">(${_t("insights.days_n", { p0: m.days })})</span>` : ""}</td><td>${cur}${m.saved.toFixed(2)}${m.co2_kg != null ? ` <span class="sub">${_t("insights.month_co2", { kg: m.co2_kg })}</span>` : ""}</td><td>${m.charged_kwh} / ${m.discharged_kwh}</td><td>${m.cycles == null ? "–" : m.cycles}</td><td>${m.import_kwh} / ${m.export_kwh}</td><td>${pct(m.cheap_pct)}</td><td>${m.pv_kwh}</td><td>${pct(m.self_use_pct)}</td></tr>`).join("");
+    const keys = ["month", "days", "saved", "value", "bought", "charged_kwh", "discharged_kwh", "cycles", "pv_kwh", "import_kwh", "export_kwh", "self_use_pct", "cheap_pct", ...(ms.some((m) => m.co2_kg != null) ? ["co2_kg"] : [])];
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:calendar-month"></ha-icon>${_t("insights.month_by_month")}</h2>
       <div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.battery_in_out_kwh")}</th><th>${_t("insights.full_cycles")}</th><th>${_t("insights.grid_in_out_kwh")}</th><th>${_t("insights.at_the_cheap_rate")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.solar_used_at_home")}</th></tr>${rows}</table></div>
       <div style="margin:6px 0">${this._csvLink("homepower-months.csv", [keys, ...ms.map((m) => keys.map((k) => m[k]))])}</div></div>`;
@@ -88,7 +88,7 @@ export default (U) => {
         _t("insights.charging_discharging_one_way_from_the", { p0: A.power_eff_first ? _t("insights.a_shared_discharge_leans_towards_the") : "" }));
     }
     if (A.losses) {
-      const rows = Object.entries(A.losses).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.loss_kwh_day == null ? "–" : `${x.loss_kwh_day} kWh`}${x.share != null ? ` <span class="sub">${_t("insights.of_what_went_in", { share: x.share })}</span>` : ""}</td><td>${money(x.cost_day)}</td><td>${x.idle_kwh_day == null ? "–" : `${x.idle_kwh_day} kWh`}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${x.days.map((r) => `${r.day.slice(5)}: ${r.loss_kwh == null ? "–" : r.loss_kwh}`).join(" · ")}${x.left_out ? ` (${x.left_out === 1 ? _t("insights.1_day_left_out_as_bad") : _t("insights.days_left_out_as_bad_data", { left_out: x.left_out })})` : ""}</td></tr>`).join("");
+      const rows = Object.entries(A.losses).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.loss_kwh_day == null ? "–" : `${x.loss_kwh_day} kWh`}${x.share != null ? ` <span class="sub">${_t("insights.of_what_went_in", { share: x.share })}</span>` : ""}</td><td>${money(x.cost_day)}</td><td>${x.idle_kwh_day == null ? "–" : `${x.idle_kwh_day} kWh`}${A.idle_year && A.idle_year[did] != null ? ` <span class="sub">${_t("insights.idle_a_year", { p0: money(A.idle_year[did]) })}</span>` : ""}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${x.days.map((r) => `${r.day.slice(5)}: ${r.loss_kwh == null ? "–" : r.loss_kwh}`).join(" · ")}${x.left_out ? ` (${x.left_out === 1 ? _t("insights.1_day_left_out_as_bad") : _t("insights.days_left_out_as_bad_data", { left_out: x.left_out })})` : ""}</td></tr>`).join("");
       out += card("mdi:battery-minus-variant", _t("insights.battery_losses"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.lost_a_day")}</th><th>${_t("insights.its_cost_a_day")}</th><th>${_t("insights.drain_while_idle_a_day")}</th><th>${_t("insights.by_day_kwh")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.no_whole_day_recorded_yet")}</p>`,
         _t("insights.what_went_in_less_what_came", { p0: A.efficient_first ? _t("insights.the_most_efficient_battery_is_used") : _t("insights.settings_advice_and_extras_can_use") }));
     }
@@ -119,6 +119,33 @@ export default (U) => {
       const rows = Object.values(A.runs).map((r) => `<tr><td>${esc(r.name)}</td><td>${r.now ? _t("insights.running_kwh_so_far", { kwh: r.now.kwh }) : ""}${r.runs.map((x) => _t("insights.kwh_2", { p0: t(x.start), kwh: x.kwh, p1: money(x.cost) })).join("<br>") || (r.now ? "" : _t("insights.no_run_recorded_yet"))}</td></tr>`).join("");
       out += card("mdi:washing-machine", _t("insights.appliance_runs"), `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.appliance")}</th><th>${_t("insights.runs_energy_cost_at_the_time")}</th></tr>${rows}</table></div>`, "");
     }
+    if (A.cross) {         // batteries charging from each other (#359)
+      const rows = A.cross.days.map((r) => `<tr><td>${esc(r.day)}</td><td>${r.kwh} kWh</td><td>${r.lost_kwh} kWh</td><td>${money(r.cost)}</td></tr>`).join("");
+      out += card("mdi:battery-sync-outline", _t("insights.cross_title"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.cross_moved")}</th><th>${_t("insights.cross_lost")}</th><th>${_t("insights.its_cost")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.cross_none")}</p>`,
+        _t("insights.cross_foot", { pct: Math.round(A.cross.loss_share * 100) }));
+    }
+    if (A.full_charge) {   // the full-charge reminder (#360)
+      const rows = Object.entries(A.full_charge).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.last ? esc(x.last) : _t("insights.full_not_yet")}</td><td>${x.days == null ? "–" : x.days}${x.overdue ? ` <span style="color:var(--hp-warn)">${_t("insights.full_overdue")}</span>` : ""}</td></tr>`).join("");
+      out += card("mdi:battery-check-outline", _t("insights.full_title"), `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.full_last")}</th><th>${_t("insights.full_days")}</th></tr>${rows}</table></div>`,
+        A.full_charge_lift ? _t("insights.full_foot_lift", { n: A.full_charge_days }) : _t("insights.full_foot", { n: A.full_charge_days }));
+    }
+    if (A.payback) {       // payback (#362)
+      const P = A.payback;
+      out += card("mdi:cash-check", _t("insights.payback_title"), `<p>${_t("insights.payback_saved", { saved: money(P.saved), cost: money(P.cost), pct: P.pct })}</p>
+        <p class="sub">${P.paid_back ? _t("insights.payback_done") : P.date ? _t("insights.payback_date", { date: esc(P.date), left: money(P.left), rate: money(P.rate_day) }) : P.rate_day != null ? _t("insights.payback_too_slow", { left: money(P.left), rate: money(P.rate_day) }) : _t("insights.payback_no_rate", { left: money(P.left) })}</p>`,
+        _t("insights.payback_foot"));
+    }
+    if (A.carbon) {        // CO2 avoided (#364)
+      const C = A.carbon, rows = C.days.map((r) => `${esc(r.day.slice(5))}: ${r.kg} kg`).join(" · ");
+      out += card("mdi:molecule-co2", _t("insights.carbon_title"), C.source ? `<p>${_t("insights.carbon_month", { month: C.month_kg, year: C.year_kg })}</p>${rows ? `<p class="sub">${rows}</p>` : ""}${C.month_kg < 0 || C.year_kg < 0 || C.days.some((r) => r.kg < 0) ? `<p class="sub">${_t("insights.carbon_minus")}</p>` : ""}` : `<p class="sub">${_t("insights.carbon_no_source")}</p>`,
+        _t("insights.carbon_foot"));
+    }
+    if (A.voltage) {       // the grid voltage watch (#366)
+      const rows = A.voltage.days.map((r) => `<tr><td>${esc(r.day)}</td><td>${r.max_v} V</td><td>${r.min_v} V</td><td>${r.mins_high}</td><td>${r.trips}</td></tr>`).join("");
+      out += card("mdi:sine-wave", _t("insights.voltage_title"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.voltage_max")}</th><th>${_t("insights.voltage_min")}</th><th>${_t("insights.voltage_mins", { v: A.voltage.high })}</th><th>${_t("insights.voltage_trips")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.voltage_none")}</p>`,
+        _t("insights.voltage_foot"));
+    }
+    if (A.quiet_held) out += card("mdi:bell-sleep-outline", _t("insights.quiet_title"), `<p class="sub">${_t("insights.quiet_held", { n: A.quiet_held })}</p>`);
     return out;
   },
 
@@ -145,7 +172,8 @@ export default (U) => {
     const rows = this.data.devices.filter((d) => oc[d.device_id]).map((d) => {
       const x = oc[d.device_id], days = x.days.slice(-3).reverse();
       return days.map((r, i) => {
-        const cls = r.counted_pct == null ? "" : r.counted_pct >= 80 && r.counted_pct <= 120 ? "ok" : "bad";
+        // (charging alone short is energy missed too: AC-side charging reads more than at the cells, never less)
+        const cls = r.counted_pct == null ? "" : r.counted_pct >= 80 && r.counted_pct <= 120 && !(r.in_pct != null && r.in_pct < 80) ? "ok" : "bad";
         return `<tr><td>${i ? "" : esc(d.name)}</td><td>${esc(r.day)}</td><td>${_t("insights.kwh", { p0: r.own_in.toFixed(1), p1: r.own_out.toFixed(1) })}</td><td>${_t("insights.kwh", { p0: r.hp_in.toFixed(1), p1: r.hp_out.toFixed(1) })}</td><td class="${cls}">${r.counted_pct == null ? _t("insights.too_little_to_judge") : r.counted_pct + "%"}</td><td>${i || x.round_trip == null ? "" : x.round_trip + "%"}</td></tr>`;
       }).join("");
     }).join("");
@@ -288,19 +316,20 @@ export default (U) => {
 
   _whatifCard() {
     const w = this._whatif || {}, cur = esc(this.live.currency || "£"), v = (k, d) => (w.in ? w.in[k] : d);
-    const box = (id, label, val) => `<div class="f"><label>${label}</label><input type="number" id="wi-${id}" min="0" max="100" value="${val}"></div>`;
+    const box = (id, label, val, max = 100) => `<div class="f"><label>${label}</label><input type="number" id="wi-${id}" min="0" max="${max}" value="${val}"></div>`;
     let res = "";
     if (w.error) res = `<div class="err">${esc(w.error)}</div>`;
     else if (w.result) {
       const r = w.result, d = r.alt.cost - r.base.cost, row = (l, x) => `<tr><td>${l}</td><td>${cur}${x.cost.toFixed(2)}</td><td>${x.import_kwh} kWh</td><td>${x.export_kwh} kWh</td></tr>`;
       res = `<div class="tblw"><table class="tbl"><tr><th></th><th>${_t("insights.cost_over_days", { days: r.days })}</th><th>${_t("insights.imported")}</th><th>${_t("insights.exported")}</th></tr>
-        ${row(_t("insights.now_reserve_cheap_top_up", { br: w.in.br, bc: w.in.bc }), r.base)}${row(_t("insights.what_if_reserve_cheap_top_up", { ar: w.in.ar, ac: w.in.ac }), r.alt)}</table></div>
+        ${row(_t("insights.now_reserve_cheap_top_up", { br: w.in.br, bc: w.in.bc }), r.base)}${row(_t("insights.what_if_reserve_cheap_top_up", { ar: w.in.ar, ac: w.in.ac }) + (w.in.ak ? `, ${_t("insights.whatif_plus_kwh", { kwh: w.in.ak })}` : "") + ((w.in.as ?? 100) !== 100 ? `, ${_t("insights.whatif_solar_pct", { pct: w.in.as })}` : ""), r.alt)}</table></div>
         <p style="margin:8px 0"><b>${d < -0.004 ? _t("insights.the_what_if_would_have_saved", { cur, p0: (-d).toFixed(2) }) : d > 0.004 ? _t("insights.the_what_if_would_have_cost", { cur, p0: d.toFixed(2) }) : _t("insights.no_difference")}</b> ${_t("insights.over_those_days_on_for_kwh", { days: r.days, p0: esc(r.tariff), capacity_kwh: r.capacity_kwh, max_kw: r.max_kw })}</p>`;
     }
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:flask-outline"></ha-icon>${_t("insights.what_if_i_changed_the_battery")}</h2>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("insights.replays_your_recorded_house_load_and")}</p>
       <div class="two">${box("br", _t("insights.now_reserve"), v("br", 10))}${box("bc", _t("insights.now_cheap_top_up_to"), v("bc", 0))}</div>
       <div class="two">${box("ar", _t("insights.what_if_reserve"), v("ar", 10))}${box("ac", _t("insights.what_if_cheap_top_up_to"), v("ac", 80))}</div>
+      <div class="two">${box("ak", _t("insights.whatif_add_kwh"), v("ak", 0), 500)}${box("as", _t("insights.whatif_solar"), v("as", 100), 1000)}</div>
       <button class="btn pri" data-act="whatif-run">${_t("insights.compare")}</button>${res ? `<div style="margin-top:10px">${res}</div>` : ""}
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.an_estimate_95_one_way_efficiency")}</p></div>`;
   },

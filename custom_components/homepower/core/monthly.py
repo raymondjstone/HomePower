@@ -8,6 +8,13 @@ from __future__ import annotations
 from typing import Any
 
 
+def saved_text(amount: float, currency: str) -> str:
+    """'saved about £1.20', or for a loss 'cost about £0.50 more than they saved' (never 'saved about £-0.50')."""
+    if amount > -0.005:
+        return f"saved about {currency}{max(0.0, amount):.2f}"
+    return f"cost about {currency}{-amount:.2f} more than they saved"
+
+
 def month_keys(days: dict[str, Any], month: str) -> list[str]:
     return sorted(k for k in days if k.startswith(month + "-"))
 
@@ -38,7 +45,7 @@ def month_report(month: str, ledger_days: dict[str, dict[str, float]], daily_day
         "export_kwh": round(exp, 1), "self_use_pct": round(100 * (1 - min(exp, used) / used)) if used >= 0.2 else None,
         "cheap_pct": round(100 * ds("import_cheap") / known) if known >= 0.2 else None,
     }
-    parts = [f"{month}: the batteries saved about {currency}{saved:.2f}"
+    parts = [f"{month}: the batteries {saved_text(saved, currency)}"
              + (f" (they cost {currency}{r['bought']:.2f} to charge from the grid)" if r["bought"] else "") + "."]
     parts.append(f"In {r['charged_kwh']:g} kWh, out {r['discharged_kwh']:g} kWh"
                  + (f", about {r['cycles']:g} full cycles" if r["cycles"] is not None else "") + ".")
@@ -56,8 +63,3 @@ def previous_month(day: str) -> str:
     y, m = int(day[:4]), int(day[5:7])
     return f"{y - 1}-12" if m == 1 else f"{y}-{m - 1:02d}"
 
-
-def csv_rows(reports: list[dict[str, Any]]) -> list[list[Any]]:
-    keys = ["month", "days", "saved", "value", "bought", "charged_kwh", "discharged_kwh", "cycles", "pv_kwh", "import_kwh",
-            "export_kwh", "self_use_pct", "cheap_pct"]
-    return [keys] + [[r.get(k) for k in keys] for r in reports]

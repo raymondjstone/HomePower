@@ -33,8 +33,8 @@ This model uses EcoFlow's "STREAM 5000 Series" settings (reserve switch + level 
 | `sockets_on` | `relay2Onoff` (AC 1), `relay3Onoff` (AC 2), `acSocketOnoff` (AC socket) | () all off; None when none are sent. | Battery card shows which of its own outlets are on (#312). |
 | `set_power_w`, `target_soc`, `reserve_soc`, `temp_c`, `limits`, `alarms`, `packs`, `firmware`, `status`, `avail_*`, `eps_w`, `totals` | — | Not decoded from the cloud API. | Raw values are still on the battery sheet. |
 
-Setting changes made in the EcoFlow app are noticed between readings (booleans, text and keys named like settings; live
-figures, timestamps and serials are ignored) and listed on the battery card and in Diagnostics.
+Setting changes made in the EcoFlow app are noticed between readings (booleans, text, keys named like settings, every `cfg…` key and
+the charge limits; live figures, timestamps and serials are ignored) and listed on the battery card and in Diagnostics.
 
 ## Identity
 

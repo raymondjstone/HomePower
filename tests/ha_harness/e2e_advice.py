@@ -279,8 +279,23 @@ async def main():
     hass.services.async_register("notify", "mobile_app_phone", lambda c: None)
     coord._hints_cache = None
     assert {x["key"]: x for x in coord._setup_hints(now)}["hint:notify"]["value"] == "notify.mobile_app_phone"
+    for extra in ({"cross_charge_watch": True}, {"full_charge_days": 30}, {"idle_drain_notify": True}):    # the newer messages count too
+        save(weekly_digest=False, **extra)
+        coord._hints_cache = None
+        assert "hint:notify" in {x["key"] for x in coord._setup_hints(now)}, extra
+        save(weekly_digest=True, **{k: type(v)() for k, v in extra.items()})
     r = await call("homepower/settings/save", settings={"notify_service": "notify.mobile_app_phone"})        # "Use this"
     assert r[0] == "ok" and "hint:notify" not in {x["key"] for x in coord._setup_hints(now)}, r
+    r = await call("homepower/settings/save", settings={"quiet_start": "22:00"})     # one end alone, the other not saved: refused
+    assert r[0] == "err" and "both a start and an end" in str(r), r
+    real_entries = hass.config_entries.async_entries          # (this harness's entry keeps no options: one that has them saved)
+    hass.config_entries.async_entries = lambda d=None: [SimpleNamespace(data={}, options={"quiet_start": "22:00", "quiet_end": "07:00"})]
+    r = await call("homepower/settings/save", settings={"quiet_end": "06:30"})          # read with the saved start
+    assert r[0] == "ok", r
+    r = await call("homepower/settings/save", settings={"quiet_end": "22:00"})
+    assert r[0] == "err" and "different times" in str(r), r
+    hass.config_entries.async_entries = real_entries
+    save(quiet_start="", quiet_end="")
     await call("homepower/setup/dismiss", key="hint:away", dismissed=True)
     assert next(x for x in coord.setup_check() if x["key"] == "hint:away")["dismissed"]
     real_hints = coord._setup_hints
@@ -369,7 +384,7 @@ async def main():
     # ---- kept over a restart, and forgotten with the battery
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
-    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log"} and mgr2.advice_data["losses"]
+    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "cross", "full", "carbon", "voltage", "quiet"} and mgr2.advice_data["losses"]
     coord.set_config([], [], [])
     assert all("a" not in d for d in coord.losses.days.values())
     srv.close()

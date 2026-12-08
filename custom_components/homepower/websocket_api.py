@@ -98,12 +98,16 @@ def async_register(hass: HomeAssistant) -> None:
 @callback
 def ws_get(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
     try:
-        connection.send_result(msg["id"], _payload(hass))
-        # the panel opened: HomePower's releases looked at again unless that was within Settings > check every (shown with
-        # the next push, #284)
-        hass.async_create_task(_coord(hass)._refresh_updates(), "homepower update check")
+        payload = _payload(hass)
     except ValidationError as err:   # e.g. still starting
         connection.send_error(msg["id"], "invalid", str(err))
+        return
+    connection.send_result(msg["id"], payload)
+    # the panel opened: HomePower's releases looked at again unless that was within Settings > check every (shown with the
+    # next push, #284). Not while the control loop is still starting: the answer above was already sent, so a second one
+    # (an error for the same request) must not follow it
+    if (mgr := running_manager(hass)) is not None and mgr.coordinator is not None:
+        hass.async_create_task(mgr.coordinator._refresh_updates(), "homepower update check")
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/subscribe"})
@@ -427,7 +431,10 @@ async def ws_register_notes(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 
 
 _PCT = vol.All(vol.Coerce(float), vol.Range(min=0, max=100))
-_SCENARIO = {vol.Required("reserve"): _PCT, vol.Required("cheap"): _PCT}
+_SCENARIO = {vol.Required("reserve"): _PCT, vol.Required("cheap"): _PCT,
+             # (#363) more battery and more solar: kWh added, and the solar as a share of what was recorded
+             vol.Optional("add_kwh", default=0): vol.All(vol.Coerce(float), vol.Range(min=0, max=500)),
+             vol.Optional("solar_pct", default=100): vol.All(vol.Coerce(float), vol.Range(min=0, max=1000))}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/whatif", vol.Optional("days", default=30): vol.All(int, vol.Range(min=3, max=200)),
@@ -438,8 +445,8 @@ _SCENARIO = {vol.Required("reserve"): _PCT, vol.Required("cheap"): _PCT}
 async def ws_whatif(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     c = _coord(hass)
     try:
-        return c.whatif(msg["days"], {"reserve_pct": msg["base"]["reserve"], "cheap_pct": msg["base"]["cheap"]},
-                        {"reserve_pct": msg["alt"]["reserve"], "cheap_pct": msg["alt"]["cheap"]})
+        return c.whatif(msg["days"], *({"reserve_pct": x["reserve"], "cheap_pct": x["cheap"], "extra_kwh": x["add_kwh"], "solar_pct": x["solar_pct"]}
+                                        for x in (msg["base"], msg["alt"])))
     except ValueError as err:
         raise ValidationError(str(err)) from err
 
@@ -526,6 +533,9 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     raw = {k: v for k, v in msg["settings"].items() if not (k in SECRET_SETTINGS and v == MASK)}
     try:
         new = clean(raw)
+        for pair in (("offpeak_start", "offpeak_end"), ("quiet_start", "quiet_end")):
+            if any(k in new for k in pair):   # one end saved alone is read with the other end already saved (a window of one end does nothing)
+                clean({k: new[k] if k in new else entry.options.get(k) or "" for k in pair})
     except SettingsError as err:
         raise ValidationError(str(err)) from err
     if (mgr := running_manager(hass)) is not None:     # a newly picked grid sensor may not be one a socket measures

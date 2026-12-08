@@ -268,6 +268,12 @@ def measures(meter: dict[str, Any], role: str) -> bool:
     return any(c.get("role") == role for c in meter.get("channels", []))
 
 
+def meter_label(name: str) -> str:
+    """How a message names a meter: "smart meter House", but a name that already says it is a meter as it is ("Anker X1 meter",
+    not "smart meter Anker X1 meter")."""
+    return name if "meter" in name.lower() else f"smart meter {name}"
+
+
 def meter_house_key(meter_id: str) -> str:
     """HomePower's own lifetime total of the house's use a meter measures ("<key>_in")."""
     return f"mhouse:{meter_id}"

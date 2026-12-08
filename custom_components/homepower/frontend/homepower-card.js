@@ -81,8 +81,8 @@ class HomePowerCard extends HTMLElement {
     if (EN === null) { TEXTS.then(() => this._render()); return; }      // drawn once its texts have arrived
     const st = this._entity();
     const stamp = st ? `${st.last_updated}|${st.state}` : "";
-    if (this._drawn && this._drawn.st === st && this._drawn.stamp === stamp && this._drawn.cfg === this._config) return;   // Home Assistant calls hass for every state change anywhere: only redraw when ours changed
-    this._drawn = { st, stamp, cfg: this._config };
+    if (this._drawn && this._drawn.st === st && this._drawn.stamp === stamp && this._drawn.cfg === this._config && this._drawn.loc === LOCAL) return;   // Home Assistant calls hass for every state change anywhere: only redraw when ours changed
+    this._drawn = { st, stamp, cfg: this._config, loc: LOCAL };   // (loc: a second card on the page redraws in the language another card loaded)
     let body;
     const want = this._config.battery, one = st && want ? (st.attributes.batteries || []).find((b) => b.id === want || b.name === want) : null;
     const title = this._config.title || (one ? one.name : want) || _t("card.home_battery");

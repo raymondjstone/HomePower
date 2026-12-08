@@ -3,7 +3,8 @@
 Two checks, both comparing a string with the other strings on the same inverter, so the weather cancels out:
   * dead: a string that normally produces gives (almost) nothing for half an hour while the others produce well
     (a blown fuse, a pulled connector, a failed optimiser or MPPT input);
-  * weak: over two whole days in a row, a string's share of the day's solar is well below its usual share
+  * weak: on the last two whole days with enough sun to judge (dull days are passed over), a string's share of the day's
+    solar is well below its usual share
     (new shading, soiling, a failing panel). Daily shares are used because strings facing different ways share the
     output differently through the day; over a whole day the share is steady.
 """
@@ -157,7 +158,7 @@ class PvHealth:
                   and all(r is not None and r[i] < WEAK_RATIO * cast(float, base[i]) for r in recent)):
                 item["state"] = "weak"
                 r0, r1 = cast("list[list[float]]", recent)          # both there: checked just above
-                item["note"] = (f"PV{i + 1} gave {r0[i] * 100:.0f}% and {r1[i] * 100:.0f}% of the solar on the last two days, "
+                item["note"] = (f"PV{i + 1} gave {r0[i] * 100:.0f}% and {r1[i] * 100:.0f}% of the solar on the last two days with enough sun to judge, "
                                 f"against its usual {cast(float, base[i]) * 100:.0f}% (new shading, dirt or a failing panel?)")
             out.append(item)
         return out

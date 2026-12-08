@@ -13,6 +13,7 @@ from homeassistant.util import dt as dt_util
 
 from .adapters.base import DeviceAdapter
 from .const import DOMAIN
+from .core.meters import meter_label
 from .core.models import Actual
 from .core.anker_x1_map import X1_ALARMS
 from .core.rates import RateTable
@@ -44,6 +45,9 @@ if TYPE_CHECKING:
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         own_counters: Any
+        _phone: Any
+        _phone_taken_down: Any
+        carbon_month_kg: Any
         glow_local: Any
         set_override: Any
         _fetch_json: Any
@@ -90,7 +94,9 @@ class AlertsMixin:
         """One message a week: savings, grid use, outages and how the batteries are doing."""
         cur = self.settings.currency
         days = [(now - timedelta(days=i)).strftime("%Y-%m-%d") for i in range(1, 8)]
-        parts = [f"Last 7 days: saved about {cur}{sum(self.ledger.saved(d) for d in days):.2f}."]
+        from .core.monthly import saved_text
+
+        parts = [f"Last 7 days: the batteries {saved_text(sum(self.ledger.saved(d) for d in days), cur)}."]
         imp = sum(sum(self.usage.days[d]["imp"]) for d in days if d in self.usage.days)
         exp = sum(sum(self.usage.days[d]["exp"]) for d in days if d in self.usage.days)
         if imp or exp:
@@ -103,7 +109,7 @@ class AlertsMixin:
             eff = self.health.efficiency(a.config.device_id)
             if eff:
                 parts.append(f"{a.config.name}: round-trip efficiency {eff[-1][1]:g}%.")
-            if (w := self.trend.warning(a.config.device_id)):
+            if (w := self.trend.warning(a.config.device_id, now.strftime("%Y-%m-%d"))):
                 parts.append(f"{a.config.name}: {w}.")
         try:
             flag = self.tariff_comparison(30)["monthly"]["cheaper_than_current"]
@@ -119,14 +125,22 @@ class AlertsMixin:
 
         cap = sum(a.config.caps.capacity_wh for a in self.adapters)
         months = sorted({k[:7] for k in list(self.ledger.days) + list(self.daily.days)}, reverse=True)[:n]
-        return [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency))]
+        out = [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency))]
+        for r in out:                       # the CO2 the batteries and solar avoided, with that report on (#364)
+            if (kg := self.carbon_month_kg(r["month"])) is not None:
+                r["co2_kg"] = kg
+        return out
 
     def _monthly_text(self, now: datetime) -> str:
         from .core.monthly import month_report, previous_month
 
         cap = sum(a.config.caps.capacity_wh for a in self.adapters)
-        r = month_report(previous_month(now.strftime("%Y-%m-%d")), self.ledger.days, self.daily.days, cap, self.settings.currency)
-        return r["text"] if r else f"Nothing was recorded in {previous_month(now.strftime('%Y-%m-%d'))}."
+        month = previous_month(now.strftime("%Y-%m-%d"))
+        r = month_report(month, self.ledger.days, self.daily.days, cap, self.settings.currency)
+        kg = self.carbon_month_kg(month)
+        co2 = (f" The batteries and solar avoided about {kg:g} kg of CO2." if kg and kg > 0 else
+               f" Charging from the grid added about {-kg:g} kg of CO2 more than the batteries and solar avoided." if kg else "")
+        return (r["text"] + co2) if r else f"Nothing was recorded in {month}."
 
     def _repair(self, key: str, message: str, raised: bool) -> bool:
         """A lasting problem goes to Settings > Repairs instead of a notification: it clears itself when the problem ends.
@@ -185,9 +199,17 @@ class AlertsMixin:
                 await self.hass.services.async_call("persistent_notification", "dismiss", {"notification_id": nid})
         except Exception:  # noqa: BLE001
             _LOGGER.debug("in-app alert delivery failed", exc_info=True)
+        if message and not silenced:      # (a bare take-down has nothing to say on the phone)
+            await self._phone(key, message, raised)          # (held in quiet hours unless urgent: coord_extras.py, #365)
+        elif not raised:
+            self._phone_taken_down(key)                      # ... and one held meanwhile is not sent later
+
+    async def _phone_send(self, key: str, message: str, raised: bool) -> None:
+        """The phone's part of an alert: the notify service and Pushover, each tried on its own."""
+        nid = f"homepower_alert_{key}"
         try:
             svc = self.settings.notify_service
-            if svc and "." in svc and message and not silenced:      # (a bare take-down has nothing to say on the phone)
+            if svc and "." in svc:
                 domain, name = svc.split(".", 1)
                 note: dict[str, Any] = {"title": "HomePower", "message": message if raised else f"Resolved: {message}"}
                 if name.startswith("mobile_app_"):
@@ -199,7 +221,7 @@ class AlertsMixin:
                 await self._phone_ok()
         except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
             await self._phone_failed(str(self.settings.notify_service), err)
-        if self.settings.pushover_on and message and not silenced:      # Pushover (#294)
+        if self.settings.pushover_on:      # Pushover (#294)
             try:
                 if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1):
                     await self._phone_ok("Pushover")
@@ -336,7 +358,7 @@ class AlertsMixin:
                         else "your Glow display" if k == "glow" else "the grid reading in use")
             return f"{what}: " + " and ".join(one(k) for k in rest.split("|"))
         target, _, detail = rest.partition(":")
-        who = bats.get(target) or (f"smart meter {meters[target]}" if target in meters else target)
+        who = bats.get(target) or (meter_label(meters[target]) if target in meters else target)
         if kind == "pv" and detail:
             detail = f"PV{detail}"
         return " - ".join(x for x in (who, what, detail) if x)
@@ -354,7 +376,7 @@ class AlertsMixin:
         fig = self._combined(self.shown_actuals())    # a battery whose read failed a moment ago still counts (no false "low")
         soc = fig["soc"]
 
-        async def edge(key: str, active: bool, clear: bool, msg: str) -> None:
+        async def edge(key: str, active: bool, clear: bool, msg: str, done: str | None = None) -> None:
             # A dated heads-up (daily summary, weekly digest, cheap rate soon) replaces the last one of its kind: with the
             # date in the notification's id, a new one would be added every day and they would pile up.
             nid = "event_" + (key.split("_")[0] if key.startswith(("summary_", "digest_", "cheap_", "monthly_")) else key)
@@ -365,7 +387,7 @@ class AlertsMixin:
                 await self._notify(nid, msg, True)
             elif was and clear:
                 self._event_state[key] = False
-                await self._notify(nid, msg, False)
+                await self._notify(nid, msg if done is None else done, False)      # (the phone gets "Resolved: <done>"; "": nothing)
 
         today = f"{now:%Y%m%d}"
         for k in [k for k in self._event_state if k.startswith(("cheap_", "summary_", "tariff_", "digest_", "monthly_")) and today not in k and not k.startswith("tariff_m")]:
@@ -399,9 +421,11 @@ class AlertsMixin:
         if soc is None:
             return
         # "Full" is 95%: many batteries stop at their own charge ceiling below 100. Switching a heads-up off clears it.
-        await edge("full", s.notify_full and soc >= 95, not s.notify_full or soc < 88, f"The home battery is full ({soc:g}%).")
+        await edge("full", s.notify_full and soc >= 95, not s.notify_full or soc < 88, f"The home battery is full ({soc:g}%).",
+                   f"The home battery is no longer full ({soc:g}%)." if s.notify_full else "")    # (switched off: just taken down)
         await edge("low", bool(s.notify_low_pct) and soc <= s.notify_low_pct, not s.notify_low_pct or soc > s.notify_low_pct + 5,
-                   f"The home battery is low ({soc:g}%).")
+                   f"The home battery is low ({soc:g}%).",
+                   f"The home battery is no longer low ({soc:g}%)." if s.notify_low_pct else "")
         nxt = rates.minutes_to_cheap(now.time()) if rates is not None else None
         if s.notify_cheap_soon and nxt is not None:
             await edge(f"cheap_{now:%Y%m%d}_{nxt[1]:%H%M}", 0 < nxt[0] <= 30 and soc < s.cheap_soon_below_pct, False,
@@ -409,13 +433,15 @@ class AlertsMixin:
 
     def _daily_summary(self, now: datetime, fig: dict[str, Any]) -> str:
         """One message a day: where the battery is and how yesterday went."""
+        from .core.monthly import saved_text
+
         y = (now - timedelta(days=1)).strftime("%Y-%m-%d")
         led, cur = self.ledger.days.get(y), self.settings.currency
         parts = [f"Home battery {fig['soc']:g}% ({fig['stored_kwh']:g} kWh stored)." if fig.get("soc") is not None
                  else "Home battery: no reading just now."]
         if led:
             parts.append(f"Yesterday: charged {led['charged']:.1f} kWh, discharged {led['discharged']:.1f} kWh, "
-                         f"saved about {cur}{led['value'] - led['cost']:.2f}.")
+                         f"{saved_text(led['value'] - led['cost'], cur)}.")
         sc, ch = self.daily.self_consumption(y), self.daily.cheap_share(y)
         if sc is not None:
             parts.append(f"{sc:g}% of your solar was used at home.")
@@ -529,7 +555,7 @@ class AlertsMixin:
                     self.capacity.observe(did, dt_util.now().strftime("%Y-%m-%d"), now_s, act.soc, act.power_w, a.config.caps.capacity_wh)
                 low = self.capacity.warning(did, a.config.caps.capacity_wh, act.soh if act else None)
                 checks[f"capacity:{did}"] = (low is not None, f"{name}: {low}" if low else f"{name} holds what it should again.", 0)
-                drift = self.trend.warning(did)
+                drift = self.trend.warning(did, dt_util.now().strftime("%Y-%m-%d"))
                 checks[f"trend:{did}"] = (drift is not None, f"{name}: {drift}" if drift else f"{name}'s temperature and pack voltages are back to usual.", 0)
                 if a.config.extra.get("house_meter") or did in self.pv_health.used:   # X1 / EcoFlow: a solar string dead or clearly weaker than usual
                     pv = self.pv_health.warnings(did, dt_util.now().strftime("%Y-%m-%d"), now_s)
@@ -626,7 +652,7 @@ class AlertsMixin:
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
             if (r is not None and r.online and r.grid_w is not None and not (r.error or "").startswith("last reading kept")
                     and not r.info.get("averaged")):      # worked out from a kWh counter: an average, not comparable with a moment
-                found[f"meter.{m['meter_id']}"] = (f"smart meter {m['name']}", r.grid_w)
+                found[f"meter.{m['meter_id']}"] = (meter_label(m["name"]), r.grid_w)
         using, key_used = str(getattr(self, "grid_source", "") or ""), str(getattr(self, "grid_source_key", "") or "")
         live = self.glow_local.reading() if getattr(self, "glow_local", None) is not None else None
         if live is not None:
@@ -712,7 +738,11 @@ class AlertsMixin:
                 self._log("events", "backup mode switched on from a notification button")
             elif action == ACTION_HOLD:
                 from .core.models import Desired, Mode
-                self.set_override(None, Desired(Mode.HOLD), 120)
+                try:
+                    self.set_override(None, Desired(Mode.HOLD), 120)
+                except ValueError as err:       # safe mode, or every battery monitor-only: said in the log, not a stack trace
+                    self._log("events", f"the notification button's hold did nothing: {err}")
+                    return
                 await self.async_request_refresh()
                 self._log("events", "every battery held for 2 hours from a notification button")
         except Exception:  # noqa: BLE001 - a button must never break the control loop

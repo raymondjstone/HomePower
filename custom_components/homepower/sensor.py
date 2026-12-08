@@ -14,7 +14,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from .const import DOMAIN
 from .coord_base import MONEY_EXPORT, MONEY_SAVED
 from .coordinator import HomePowerCoordinator
-from .core.models import Actual, heating_w
+from .core.models import Actual, Mode, heating_w
 from .drivers.anker import EPS_MODELS, TOTALS_MODELS
 from .core.meters import KINDS as METER_KINDS, meter_energy_keys, meter_house_key
 from .entity import HomePowerEntity, battery_device_name, battery_identifier, find_device, meter_device, meter_identifier, meter_unique_id
@@ -256,6 +256,9 @@ class BatteryTarget(_Base):
 
     _attr_translation_key = "target"
     _unrecorded_attributes = frozenset({MATCH_ALL})   # they change every cycle and have sensors of their own: keep the database small
+    # an enum, so Home Assistant shows its states in words ("Monitor only", not monitor_only) and offers them in automations (#403)
+    _attr_device_class = SensorDeviceClass.ENUM
+    _attr_options = [m.value for m in Mode] + ["paused", "monitor_only", "unmanaged"]
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, device_id: str, name: str) -> None:
         super().__init__(coord, entry)
@@ -793,6 +796,9 @@ class MoneyTotal(_Base):
 
 
 class PriceNow(_Base):
+    """The import price now. Its unit is in Home Assistant's own currency (GBP/kWh, not the panel's £ symbol): the Energy
+    dashboard only takes a current-price entity in that unit (#398)."""
+
     _attr_translation_key = "price_now"
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry) -> None:
@@ -801,7 +807,7 @@ class PriceNow(_Base):
 
     @property
     def native_unit_of_measurement(self) -> str:
-        return f"{self.coordinator.settings.currency}/kWh"
+        return f"{getattr(self.coordinator.hass.config, 'currency', None) or 'GBP'}/kWh"
 
     @property
     def native_value(self) -> float | None:

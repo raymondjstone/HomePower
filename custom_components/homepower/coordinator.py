@@ -52,6 +52,7 @@ from .coord_trial import TrialMixin
 from .coord_appliance import ApplianceMixin
 from .coord_accounting import AccountingMixin
 from .coord_advice import AdviceMixin
+from .coord_extras import ExtrasMixin
 from .coord_updates import UpdatesMixin
 
 if TYPE_CHECKING:
@@ -66,7 +67,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, UpdatesMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, UpdatesMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -318,6 +319,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                         if device_ids and a.config.device_id in device_ids and desired.mode not in a.config.caps.supported_modes)
         if unable:       # it would be left to its own control instead: say so
             raise ValueError(f"{', '.join(unable)} cannot be told to {desired.mode.value}")
+        if not device_ids and not any(a.config.extra.get("control_enabled", True) and desired.mode in a.config.caps.supported_modes
+                                      for a in self.adapters):
+            # "all batteries" skips the ones that cannot act; when that is every one, the override would do nothing at all
+            raise ValueError(f"no battery can be told to {desired.mode.value} (each is monitor-only or cannot take that mode)")
         until = later(dt_util.now(), timedelta(minutes=minutes))           # real minutes, whatever the clocks do
         for a in self.adapters:
             if not device_ids or a.config.device_id in device_ids:
@@ -1005,6 +1010,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                                    HANDBACK_TIMEOUT_S)
             self.diverter.on, self.manager.divert_on = False, ""
             self._log("divert", f"{ent} switched off (HomePower stopping)")
+            if power := self.settings.divert_power_entity:      # its diverter's power to its lowest, as when the load goes off (#367)
+                await self._divert_set(power, 0.0, False, None)
         except Exception:  # noqa: BLE001 - stopping must still finish; remembered, so the next start switches it off
             _LOGGER.warning("could not switch %s off while stopping", ent, exc_info=True)
 

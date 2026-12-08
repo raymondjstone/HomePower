@@ -30,7 +30,6 @@ def test_left_alone():
     assert cold_limit(CH, Actual(online=True, temp_c=-5), no_hold)[0].power_w == 1000    # cannot hold: halved instead
     cloud = Capabilities(capacity_wh=1, max_charge_w=1, max_discharge_w=1, power_control=False)
     assert cold_limit(CH, Actual(online=True, temp_c=3), cloud) == (CH, "")                # picks its own rate
-    assert cold_limit(Desired(Mode.CHARGE), Actual(online=True, temp_c=3), CAPS)[1] == ""
 
 
 def test_zero_degrees_from_a_battery_s_packs_is_a_real_reading():
@@ -39,3 +38,15 @@ def test_zero_degrees_from_a_battery_s_packs_is_a_real_reading():
     want, note = cold_limit(CH, Actual(online=True, temp_c=0.0, packs=packs), CAPS)
     assert want.power_w == CH.power_w // 2 and "cold (0 °C)" in note
     assert cold_limit(CH, Actual(online=True, temp_c=0.0), CAPS)[0] == CH        # a register answering 0: no reading
+
+
+def test_a_charge_without_a_power_is_limited_too():
+    """A charge schedule may leave its power out: the battery then charges flat out, so a cold one is still slowed down."""
+    no_power = Desired(Mode.CHARGE, None, 90)
+    want, note = cold_limit(no_power, Actual(online=True, temp_c=3), CAPS)
+    assert want == Desired(Mode.CHARGE, 1500, 90) and "half power" in note
+    want, note = cold_limit(no_power, Actual(online=True, temp_c=20, avail_charge_w=800), CAPS)
+    assert want.power_w == 800 and "800 W" in note
+    assert cold_limit(no_power, Actual(online=True, temp_c=20), CAPS) == (no_power, "")
+    no_rate = Capabilities(capacity_wh=1, max_charge_w=0, max_discharge_w=1)
+    assert cold_limit(no_power, Actual(online=True, temp_c=3), no_rate) == (no_power, "")

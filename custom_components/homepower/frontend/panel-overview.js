@@ -63,7 +63,7 @@ export default (U) => {
   },
 
   _sceneModal(x, isNew) {
-    const st = x.settings || {}, num = (k, l) => `<div class="f"><label>${l}</label><input type="number" id="sc-${k}" min="0" step="100" value="${st[k] ?? ""}" placeholder="unchanged"></div>`;
+    const st = x.settings || {}, num = (k, l) => `<div class="f"><label>${l}</label><input type="number" id="sc-${k}" min="0" step="100" value="${st[k] ?? ""}" placeholder="${_t("overview.unchanged")}"></div>`;
     this._openModal(`<div class="overlay" data-close-bg><div class="modal" role="dialog" aria-label="${_t("overview.scene")}">
       <h2>${isNew ? _t("overview.new_scene") : _t("overview.edit_scene")}</h2>
       <div class="f"><label>${_t("overview.name")}</label><input type="text" id="sc-name" maxlength="40" value="${esc(x.name || "")}" placeholder="${_t("overview.e_g_ev_charging_night")}"></div>

@@ -87,9 +87,25 @@ async def main():
     await coord._async_update_data(); await coord._async_update_data(); await asyncio.sleep(0.2)
     print("events   :", sent)
     assert sent.count(("create", "homepower_alert_event_low")) == 1, "raised exactly once"
+    said, real_notify = [], coord._notify
+
+    async def spy(key, message, raised):
+        said.append((key, message, raised))
+        await real_notify(key, message, raised)
+    coord._notify = spy
     coord.apply_settings({"notify_low_pct": max(1, int(soc) - 20)})
     await coord._async_update_data(); await asyncio.sleep(0.2)
+    coord._notify = real_notify
     assert ("dismiss", "homepower_alert_event_low") in sent
+    assert ("event_low", f"The home battery is no longer low ({soc:g}%).", False) in said, said     # not "Resolved: ... is low"
+    coord.apply_settings({"notify_low_pct": int(soc) + 5})
+    await coord._async_update_data(); await asyncio.sleep(0.2)
+    said.clear()
+    coord._notify = spy
+    coord.apply_settings({"notify_low_pct": 0})                       # switched off: taken down, nothing said on the phone
+    await coord._async_update_data(); await asyncio.sleep(0.2)
+    coord._notify = real_notify
+    assert ("event_low", "", False) in said, said
 
     # --- learned usage feeds an auto goal (until learned it falls back to the target)
     now = dt_util.now()
@@ -210,8 +226,15 @@ async def main():
     await coord._divert(2500.0, acts, -900.0); await coord._divert(2630.0, acts, -900.0)
     assert coord.diverter.on and mgr.divert_on == "switch.immersion"
     c3.diverter.on = False                                                        # (the restart's copy above: not switching here)
+    powers = []
+    hass.services.async_register("input_number", "set_value", lambda c: powers.append(c.data["value"]))
+    hass.states.async_set("input_number.diverter", "2400", {"min": 0, "max": 3000, "step": 100})
+    divert = {"divert_entity": "switch.immersion", "divert_export_w": 500, "divert_min_soc": 50}      # (the whole settings)
+    coord.apply_settings({**divert, "divert_power_entity": "input_number.diverter"})
     await coord.release_all(closing=True); await asyncio.sleep(0.2)               # unloaded or removed: nothing would switch it off
     assert calls[-1] == ("off", "switch.immersion") and not coord.diverter.on and mgr.divert_on == "", calls
+    assert powers == [0.0], powers                                                # ... and its diverter's power back to its lowest
+    coord.apply_settings(divert)
     coord._closing = False                                                        # (the test goes on with this control loop)
     await coord._divert(3000.0, acts, -900.0); await coord._divert(3130.0, acts, -900.0)
     coord.apply_settings({"divert_entity": ""})                                   # cleared while on: the load is released

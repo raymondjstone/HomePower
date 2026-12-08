@@ -31,10 +31,17 @@ def test_losses_day_and_view():
     v = log.view("a", "2026-12-02")
     d = v["days"][0]
     assert d["in_kwh"] == 2.0 and d["out_kwh"] == 1.5 and d["loss_kwh"] == pytest.approx(0.3) and d["cost"] == pytest.approx(0.03)
+    assert d["idle_h"] == pytest.approx(round(250 / 3600, 2))           # idle from 180 s to 430 s
     assert d["idle_kwh"] == pytest.approx(0.3) and v["share"] == pytest.approx(15.0) and v["cost_day"] == pytest.approx(0.03)
     vb = log.view("b", "2026-12-02")
     assert vb["loss_kwh_day"] is None and vb["cost_day"] is None and vb["share"] is None and vb["days"][0]["cost"] is None
     assert log.view("c", "2026-12-02") is None and log.view("a", "2026-12-01") is None     # today is not over
+    drain = LossLog()                                                     # 0.6 kWh in, 1 kWh lost: mostly standby drain (#399)
+    drain.add("2026-12-01", "a", 0.0, 0.0, 0.0, 5.0, 0, 0.1)
+    drain.add("2026-12-01", "a", 60.0, 0.6, 0.0, 4.6, 600, 0.1)
+    drain.add("2026-12-02", "a", 120.0, 0.0, 0.0, 4.6, 0, None)
+    dv = drain.view("a", "2026-12-02")
+    assert dv["loss_kwh_day"] == pytest.approx(1.0) and dv["share"] is None
     gap = LossLog()                                                       # not read for an hour (#269)
     gap.add("2026-12-01", "a", 0.0, 0.0, 0.0, 8.0, 0, None)
     gap.add("2026-12-01", "a", 3600.0, 0.0, 0.0, 6.0, 0, None)            # it fell 2 kWh unseen: not a loss

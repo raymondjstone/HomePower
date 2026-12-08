@@ -405,7 +405,7 @@ class ReportsMixin:
         from dataclasses import fields
 
         plain = {f.name: getattr(self.settings, f.name) for f in fields(self.settings)
-                 if isinstance(getattr(self.settings, f.name), (int, float, str, bool, type(None))) and not re.search(r"notify|entity|pushover", f.name)}
+                 if isinstance(getattr(self.settings, f.name), (int, float, str, bool, type(None))) and not re.search(r"notify|entit|pushover|calendar", f.name)}     # (entit: "entities" too, #406)
         return self.scrub({"made_at": now.isoformat(), "startup": self.startup_note, "settings": plain,
                 "batteries": diag, "command_traces": self.traces.dump(), "charge_rates": dict(self.rate_learner.rates),
                 "plan_against_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},
@@ -418,8 +418,8 @@ class ReportsMixin:
                 # what a replay needs (tools/replay.py): the saved options (the settings above are only part of them), each
                 # battery's limits, and the last day of readings. Nothing naming an entity or a notify target goes in.
                 "options": {k: v for k, v in dict(getattr(getattr(self, "config_entry", None), "options", None) or {}).items()
-                            if not re.search(r"notify|entity|rules|service|pushover", k)
-                            and not (isinstance(v, str) and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+", v))},
+                            if not re.search(r"notify|entit|rules|service|pushover|calendar", k)
+                            and not (isinstance(v, str) and re.fullmatch(r"[a-z_]+\.[a-z0-9_]+(\s*[,;]\s*[a-z_]+\.[a-z0-9_]+)*", v.strip()))},
                 "battery_setup": {a.config.device_id: {"kind": a.config.kind, "capacity_wh": a.config.caps.capacity_wh,
                                                        "max_charge_w": a.config.caps.max_charge_w, "max_discharge_w": a.config.caps.max_discharge_w,
                                                        "min_soc": a.config.caps.min_soc, "grid_meter": a.config.extra.get("grid_meter", "auto"),
@@ -575,7 +575,8 @@ class ReportsMixin:
                     "charge_verdict": self.traces.verdict(did) if not a.config.caps.power_control else None,
                     "traces": self.traces.recent(did) if not a.config.caps.power_control else [],
                     "report": (ecoflow_report(self.traces.results.get(did, []), self.plan_log.view(did, now)["match_pct"],
-                                              self.rate_learner.rates.get(did), self.traces.verdict(did))
+                                              self.rate_learner.rates.get(did), self.traces.verdict(did),
+                                              bool(a.config.extra.get("control_enabled", True)))
                                if not a.config.caps.power_control else None),
                     "measured_charge_w": self.rate_learner.rates.get(did) if not a.config.caps.power_control else None,
                     "last_read_ok": datetime.fromtimestamp(st.last_read_ok, dt_util.UTC).isoformat() if st.last_read_ok else None,
@@ -659,7 +660,7 @@ class ReportsMixin:
                                                 "round_trip": self.own_counters.round_trip(a.config.device_id)}
                           for a in self.adapters if self.own_counters.rows(a.config.device_id)},
             "availability": {a.config.device_id: self.availability.view(a.config.device_id, _time.monotonic()) for a in self.adapters},
-            "trend": {a.config.device_id: {"days": self.trend.series(a.config.device_id, 60), "warning": self.trend.warning(a.config.device_id)} for a in self.adapters},
+            "trend": {a.config.device_id: {"days": self.trend.series(a.config.device_id, 60), "warning": self.trend.warning(a.config.device_id, dt_util.now().strftime("%Y-%m-%d"))} for a in self.adapters},
             "forecast_reserve": self.forecast_floor, "readiness": self.readiness(), "startup": self.startup_note, "weather": self.weather,
             "learning": {"known_slots": sum(1 for n in self.profile.n["wd"] if n >= self.profile.MIN_VISITS)},
             "tariff_inferred": ({"start": self._tariff.start.strftime("%H:%M"), "end": self._tariff.end.strftime("%H:%M"),

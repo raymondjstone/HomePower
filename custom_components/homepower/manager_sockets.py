@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import logging
 import re
 
+from .core.meters import meter_label
 from .core.serde import ValidationError
 from .coord_base import GLOW_DOMAIN
 from .core.sockets import clash, socket_from_dict
@@ -62,7 +63,7 @@ class SocketsMixin:
         for m in self.meters.values():
             for c in m.get("channels", []):
                 if c.get("entity"):
-                    used[c["entity"]] = f"smart meter {m['name']}"
+                    used[c["entity"]] = meter_label(m["name"])
         for d in self.devices.values():
             for ent in (d.get("entities") or {}).values():
                 if isinstance(ent, str) and ent:

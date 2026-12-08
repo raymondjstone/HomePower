@@ -15,6 +15,9 @@ export default (U) => {
     const g = this.live.tariff_guess;
     if (!g || !(g.windows || []).length) return "";
     const [a, b] = g.windows[0], x = g.windows.slice(1).map(([p, q]) => `${p}-${q}`).join(", ");
+    const st = this.data.settings || {}, bare = (v) => String(v || "").replace(/\s/g, "");
+    const hm = (v) => String(v || "").slice(0, 5);        // (a time saved with seconds, 23:30:00, is the same hours as 23:30)
+    if (hm(st.offpeak_start) === a && hm(st.offpeak_end) === b && bare(st.offpeak_extra) === bare(x)) return "";   // already the hours set (#405)
     const hours = g.windows.map(([p, q]) => `${p}-${q}`).join(", ");
     const msg = g.name ? _t("settings.your_import_looks_like", { p0: esc(g.name), p1: hours, share: g.share, days: g.days })
       : _t("settings.most_of_your_import_falls_in", { p1: hours, share: g.share, days: g.days });
@@ -164,7 +167,16 @@ export default (U) => {
         { k: "base_load_watch", t: "bool", label: _t("settings.insights_the_always_on_load_split") },
         { k: "setup_hints", t: "bool", label: _t("settings.setup_check_offer_what_is_installed") },
         { k: "appliance_extras", t: "bool", label: _t("settings.appliances_energy_and_cost_of_each") },
-        { k: "appliance_energy_entities", t: "text", label: _t("settings.appliance_sensors_for_the_cost_of"), hint: _t("settings.sensors_separated_by_commas_a_per") }]],
+        { k: "appliance_energy_entities", t: "text", label: _t("settings.appliance_sensors_for_the_cost_of"), hint: _t("settings.sensors_separated_by_commas_a_per") },
+        { k: "cross_charge_watch", t: "bool", label: _t("settings.cross_charge_watch") },
+        num("full_charge_days", _t("settings.full_charge_days"), _t("settings.full_charge_days_hint")),
+        { k: "full_charge_lift", t: "bool", label: _t("settings.full_charge_lift") },
+        { k: "idle_drain_notify", t: "bool", label: _t("settings.idle_drain_notify") },
+        { k: "carbon_report", t: "bool", label: _t("settings.carbon_report") },
+        num("payback_cost", _t("settings.payback_cost"), _t("settings.payback_cost_hint"), "any"),
+        num("payback_before", _t("settings.payback_before"), "", "any"),
+        { k: "voltage_entity", t: "entity", dom: ["sensor"], label: _t("settings.voltage_entity") },
+        num("voltage_high", _t("settings.voltage_high"), _t("settings.voltage_high_hint"))]],
       [_t("settings.protect_loads"), "mdi:ev-station", [{ k: "load_rules", t: "rules", label: _t("settings.don_t_charge_discharge_the_battery") },
         { k: "ev_protect", t: "bool", label: _t("settings.ev_protect_label") + (this.live.big_loads && this.live.big_loads.length ? ` ${_t("settings.ev_protect_found", { p0: this.live.big_loads.map(esc).join(", ") })}` : "") }]],
       [_t("settings.alerts_heads_ups"), "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: _t("settings.also_send_alerts_to_e_g"), hint: _t("settings.alerts_always_appear_as_home_assistant") },
@@ -175,12 +187,15 @@ export default (U) => {
         num("cheap_soon_below_pct", _t("settings.this_charge")),
         { k: "daily_summary_time", t: "time", label: _t("settings.send_a_daily_summary_at"), hint: _t("settings.battery_level_yesterday_s_charging_savings") },
         { k: "weekly_digest", t: "bool", label: _t("settings.also_send_a_weekly_digest_every") },
-        { k: "monthly_report", t: "bool", label: _t("settings.monthly_report_label") }]],
+        { k: "monthly_report", t: "bool", label: _t("settings.monthly_report_label") },
+        { k: "quiet_start", t: "time", label: _t("settings.quiet_start"), hint: _t("settings.quiet_hint") },
+        { k: "quiet_end", t: "time", label: _t("settings.quiet_end") }]],
       [_t("settings.solar_surplus"), "mdi:water-boiler", [
         { k: "divert_entity", t: "entity", dom: ["switch", "input_boolean"], label: _t("settings.switch_this_on_when_the_batteries"), hint: (this.live.divert ? `${_t("settings.currently", { p0: this.live.divert.on ? _t("settings.on") : _t("settings.off") })} ` : "") + _t("settings.for_example_an_immersion_heater_switched") },
         num("divert_export_w", _t("settings.export_needed_to_switch_it_on"), _t("settings.roughly_the_power_the_device_uses")),
         num("divert_min_soc", _t("settings.only_when_the_home_battery_is")),
-        { k: "divert_cheap", t: "bool", label: _t("settings.also_switch_it_on_during_cheap") }]],
+        { k: "divert_cheap", t: "bool", label: _t("settings.also_switch_it_on_during_cheap") },
+        { k: "divert_power_entity", t: "entity", dom: ["number", "input_number"], label: _t("settings.divert_power_entity"), hint: _t("settings.divert_power_hint") }]],
       [_t("settings.anker_x1_limits"), "mdi:transmission-tower", [
         { k: "x1_grid_limits", t: "bool", label: _t("settings.also_set_the_x1_s_own") },
         { k: "x1_grid_limits_note", t: "note", label: _t("settings.writes_the_limit_into_the_x1") }]],

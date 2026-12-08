@@ -48,6 +48,12 @@ p.live = { forecast_reserve: { day: "2026-11-16", forecast_kwh: 3.2, below_kwh: 
 ok("reserve text", p._forecastReserveText().includes("kept above 60%"));
 const hold = p._blankSchedule("hold");
 ok("hold window template is a one-day hold", hold.mode === "hold" && /^\d{4}-\d\d-\d\d$/.test(hold.on_date) && hold.priority === 50);
+// its day is today on Home Assistant's clock: a zone where it is already tomorrow (or still yesterday) gives that date
+for (const tz of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
+  p._hass = { ...p._hass, config: { time_zone: tz } };
+  const want = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  ok(`hold window template dated in ${tz}`, p._blankSchedule("hold").on_date === want);
+}
 
 // ---- readiness, what-if, decisions, labels
 p.live = { readiness: { usable_kwh: 8.2, hours: 11.5, capped: false, basis: "usual use at this time of day" }, currency: "£" };
@@ -57,6 +63,8 @@ ok("readiness unknown", p._readinessCard().includes("not worked out yet"));
 p._whatif = { in: { br: 10, bc: 0, ar: 10, ac: 80 }, result: { days: 30, base: { cost: 50, import_kwh: 300, export_kwh: 10 }, alt: { cost: 42.5, import_kwh: 320, export_kwh: 8 }, tariff: "Go", capacity_kwh: 10, max_kw: 3.6 } };
 p.live = { currency: "£" };
 ok("what-if shows the saving", p._whatifCard().includes("would have saved £7.50") && p._whatifCard().includes("Go"));
+p._whatif = { in: { br: 10, bc: 0, ar: 10, ac: 80, ak: 5, as: 150 }, result: { days: 30, base: { cost: 50, import_kwh: 300, export_kwh: 10 }, alt: { cost: 40, import_kwh: 280, export_kwh: 8 }, tariff: "Go", capacity_kwh: 10, max_kw: 3.6 } };
+ok("what-if names the battery and solar added (#363)", p._whatifCard().includes("+5 kWh") && p._whatifCard().includes("solar at 150%") && p._whatifCard().includes('id="wi-ak"'));
 p._whatif = { in: { br: 10, bc: 0, ar: 10, ac: 80 }, error: "needs at least 3 days" };
 ok("what-if shows the error", p._whatifCard().includes("needs at least 3 days"));
 els["watch-res-x1"] = { innerHTML: "" };
