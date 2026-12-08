@@ -432,7 +432,7 @@
           }
         },
         "abort": {
-          "not_ready": "HomePower is not set up."
+          "not_ready": "HomePower is not set up or still starting, or it has not found the cheap hours in the price history yet. Try again later."
         }
       }
     }

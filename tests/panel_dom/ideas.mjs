@@ -40,6 +40,8 @@ check(el.shadowRoot.textContent.includes("Most of your grid import falls in 10:0
 const savedSt = el.data.settings;
 el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00", offpeak_end: "14:00", offpeak_extra: " " } }; el._render();
 check(!el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "the guess is not offered when those are already the cheap-rate hours set (#405)");
+el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00:00", offpeak_end: "14:00:00", offpeak_extra: "" } }; el._render();
+check(!el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "... nor when they were saved with seconds");
 el.data = { ...el.data, settings: { ...savedSt, offpeak_start: "10:00", offpeak_end: "15:00" } }; el._render();
 check(el.shadowRoot.textContent.includes("falls in 10:00-14:00"), "... but is when they differ");
 el.data = { ...el.data, settings: savedSt };

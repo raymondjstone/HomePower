@@ -16,7 +16,8 @@ export default (U) => {
     if (!g || !(g.windows || []).length) return "";
     const [a, b] = g.windows[0], x = g.windows.slice(1).map(([p, q]) => `${p}-${q}`).join(", ");
     const st = this.data.settings || {}, bare = (v) => String(v || "").replace(/\s/g, "");
-    if (st.offpeak_start === a && st.offpeak_end === b && bare(st.offpeak_extra) === bare(x)) return "";   // already the hours set (#405)
+    const hm = (v) => String(v || "").slice(0, 5);        // (a time saved with seconds, 23:30:00, is the same hours as 23:30)
+    if (hm(st.offpeak_start) === a && hm(st.offpeak_end) === b && bare(st.offpeak_extra) === bare(x)) return "";   // already the hours set (#405)
     const hours = g.windows.map(([p, q]) => `${p}-${q}`).join(", ");
     const msg = g.name ? _t("settings.your_import_looks_like", { p0: esc(g.name), p1: hours, share: g.share, days: g.days })
       : _t("settings.most_of_your_import_falls_in", { p1: hours, share: g.share, days: g.days });
