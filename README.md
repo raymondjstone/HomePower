@@ -360,6 +360,10 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
 - **Compare tariffs:** Settings > Compare tariffs has *Add common UK tariffs*, which fills in your own tariff (from the
   prices in use) and the common time-of-use ones at typical prices, keeping lines already there. Put in the prices each
   supplier quotes you before relying on the result.
+- **Live Octopus prices** (optional, Settings > Compare tariffs, #411): choose your region (the letter on your bill or
+  in your MPAN's distributor) and *Add common UK tariffs* fills in Octopus Go, Cosy Octopus, Octopus Flux and Flexible
+  Octopus at today's unit rates and standing charge for that region, read from Octopus's public price list a few
+  times a day (no account; only the region letter is sent). Tariffs it has no price for keep their typical prices.
 
 Rates in pence/cents or pounds/euros are detected automatically, or you can say which: from the price sensor's own unit where it gives one (p/kWh, c/kWh or ct/kWh are pence/cents; GBP/kWh, EUR/kWh or £/kWh are pounds/euros), else from the whole price table (if any price is 5 or more it is pence/cents, so a 3.5p slot or a 4.1p export rate is read correctly). A sensor giving prices per MWh (Nord Pool can) is read per kWh. A sensor listing the same half-hours twice (in `rates` and in `today`/`tomorrow`) has each priced once. Clock-change days (23 and 25 hours) are planned in real time, so a fixed cheap window keeps its true length.
 
@@ -1022,6 +1026,13 @@ notifications. Both optionally go to a `notify.*` service as well. An alert stil
   list its firmware changes.
 - **Heads-ups (optional):** the home battery is full, the charge has fallen to a level you choose, or the cheap rate starts
   in 30 minutes and the battery is below a level you choose.
+- **Evening preview (optional, Settings > Alerts, #412):** at a time you choose, one message with what is planned for
+  the next day: the cheap-rate hours, each battery's charging or holding, grid events, the solar forecast and about
+  what the planned charging will cost.
+- **Who gets which messages (optional, Settings > Alerts, #418):** one line per group, such as
+  `urgent: notify.mobile_app_anna, notify.mobile_app_ben` or `reports: pushover`. The groups are *urgent* (offline,
+  alarms, a power cut), *headsups* (full, low, cheap rate soon), *reports* (summary, digest, monthly, preview, year),
+  *tariff* (tariff and bill check) and *other*. A group with no line goes where it always did.
 - **Daily summary (optional):** one message at a time you choose with the battery level, yesterday's charging and
   discharging, estimated savings, solar self-consumption and cheap-rate share, the alerts happening now (not suppressed
   or snoozed ones), and anything unusual about each battery's day: hard to read (with its dropouts), charged but never
@@ -1139,6 +1150,35 @@ small), so a card has something to show the day it is switched on.
   dimmer's power) can follow the spare solar while it is on: raised by what is being exported, lowered when importing,
   within the entity's own range and step, at most every 10 seconds; back to its lowest when the load goes off. While the
   load runs for the cheap rate or paid import (not for spare solar), the number is set to the top of its range.
+- **Bill check** (Settings > Advice and extras, #410): pick your supplier's daily import sensor (an Octopus, Glow or
+  n3rgy one, in kWh or Wh) and optionally its daily cost sensor. HomePower adds up what it counts and what the sensor
+  rises by each day (a total starting again at midnight counts from 0), and Insights shows the last days side by side.
+  Over 7 whole days (at least 5; a day HomePower was not running all through is left out) it says how far apart they
+  are, and when that is further than the limit you set (10 % by default) sends one message a day, taken down when
+  they agree again. Add your standing charge so the cost comparison includes it.
+- **Dirty or shaded panels** (Settings > Advice and extras, #415): with a solar forecast, the solar each day against
+  what was forecast that morning. When the good days of the last two weeks give at least 15 % less of the forecast than
+  the six weeks before, Insights says so and one message is sent (taken down when it recovers). Dull days (under 2 kWh
+  forecast) are left out; it needs a few weeks first.
+- **Charge readings that jump or stick** (Settings > Advice and extras, #416): a battery's charge level that changes
+  by 8 % or more within two minutes while almost no energy flowed, or stays the same while 10 % of its capacity flowed
+  in or out (not at the top, where batteries balance), is listed on Insights and messaged once a day: a sign its gauge
+  needs a full charge to recalibrate.
+- **Alarms in plain words** (Settings > Alerts, #417): an Anker X1 system alarm comes with what it means and what to
+  do, in the message and on the battery's card, and a battery whose own status is *Fault* raises an alert of its own.
+  Only the X1's system alarms and the Fault status are documented by Anker; EcoFlow publishes no alarm codes, so those
+  stay as the battery gives them.
+- **Year in review** (Settings > Alerts, #419): HomePower keeps each month's totals (saved, energy in and out, solar,
+  grid, CO2) for three years, Insights shows each year, and on 1 January one message sums up the year before.
+- **Heating and hot water as storage** (Settings > Heating and hot water as storage, #413): pick water heaters and
+  thermostats (water_heater or climate entities). In cheap or paid hours HomePower raises their target by the degrees
+  you set (5 by default), in the dearest hours of a day with varying prices it lowers it (2 by default), and otherwise
+  puts back your own. A target you change yourself while it is raised is left as you set it until the next period, and
+  every target is put back when HomePower stops. Within each entity's own range.
+- **Good time to use power** (Settings > Advice and extras, #414): three binary sensors, *Cheap rate now*, *Low-carbon
+  power now* (the lowest third of the coming day, with a carbon intensity forecast) and *Solar surplus now* (exporting
+  at least 300 W), and a *Next cheap rate* timestamp sensor, for your own automations (a dishwasher, an EV charger).
+  They are unavailable while the setting is off.
 
 ## The panel
 
@@ -1165,6 +1205,11 @@ sessions).
 
 **Backup & restore** (panel > Settings) saves batteries, schedules, goals, scenes and settings to a file and restores them.
 EcoFlow keys are only included if you tick the box.
+
+**Setup copy** (panel > Settings, #420): a file with your schedules, goals, scenes and settings but no addresses, keys
+or Pushover details, to set up another house or start again. Restored on another Home Assistant, its batteries are
+matched to that one's by name (else by model, where it has only one of that model); schedules and goals for batteries
+not found there are left out and listed. Batteries, meters and sockets are not copied.
 
 ## Settings reference
 
@@ -1280,6 +1325,9 @@ sensors there.
   heating power (while it takes power in: what goes in, its own solar included, beyond what charges the battery; its
   backup port is fed past it then), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
   lifetime totals: charged, discharged, house use, grid import and export.
+
+**Binary sensors (optional, #414):** Cheap rate now, Low-carbon power now, Solar surplus now, with the *Next cheap
+rate* sensor, while Settings > Advice and extras > *Good time to use power* is on.
 
 **Switches:** Pause control, Backup mode, Away mode.
 

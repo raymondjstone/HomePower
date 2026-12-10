@@ -1,0 +1,149 @@
+"""Live prices for the ready-made UK tariff lines (#411), from Octopus Energy's public products API: no account, no key,
+nothing about the house sent (only the region letter). HA-free: the coordinator fetches, this reads.
+
+For each tariff compared, the current product (the newest one by that name still on sale) is looked up, then its unit
+rates and standing charge for the day in the chosen region. A tariff with several rates is put in the comparison's
+two-rate form: the cheapest rate in its windows, the rest as one peak price weighted by its hours."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone, tzinfo
+from typing import Any
+from urllib.parse import urlencode
+
+BASE = "https://api.octopus.energy/v1/products/"
+REGIONS = "ABCDEFGHJKLMNP"          # the 14 GSP regions (I and O are not used)
+REGION_NAMES = {"A": "Eastern England", "B": "East Midlands", "C": "London", "D": "Merseyside and North Wales",
+                "E": "West Midlands", "F": "North Eastern England", "G": "North Western England", "H": "Southern England",
+                "J": "South Eastern England", "K": "Southern Wales", "L": "South Western England", "M": "Yorkshire",
+                "N": "Southern Scotland", "P": "Northern Scotland"}
+# the names in the comparison (core/tariff_guess.KNOWN, plus a flat one) -> the product's display name at Octopus
+PRODUCTS = {"Octopus Go": "Octopus Go", "Intelligent Octopus Go": "Intelligent Octopus Go", "Octopus Flux": "Octopus Flux Import",
+            "Cosy Octopus": "Cosy Octopus", "Flexible Octopus": "Flexible Octopus"}
+REFRESH_S = 6 * 3600                # prices change at most daily; asked for four times a day at most
+
+
+def products_url() -> str:
+    return BASE + "?" + urlencode({"brand": "OCTOPUS_ENERGY", "is_business": "false"})
+
+
+def _when(v: Any) -> datetime | None:
+    try:
+        t = datetime.fromisoformat(str(v).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo is not None else t.replace(tzinfo=timezone.utc)
+
+
+def pick_products(body: Any, now: datetime) -> dict[str, str]:
+    """{comparison name: product code} for each product found: the newest one with that display name that is on sale
+    now, for import, not prepay and not a fixed-term version."""
+    results = body.get("results") if isinstance(body, dict) else None
+    best: dict[str, tuple[datetime, str]] = {}
+    wanted = {v: k for k, v in PRODUCTS.items()}
+    for p in results if isinstance(results, list) else []:
+        if not isinstance(p, dict) or p.get("direction") != "IMPORT" or p.get("is_prepay") or p.get("is_business"):
+            continue
+        name = wanted.get(str(p.get("display_name") or ""))
+        code = str(p.get("code") or "")
+        start, end = _when(p.get("available_from")), _when(p.get("available_to")) if p.get("available_to") else None
+        if name is None or not code or start is None or start > now or (end is not None and end <= now):
+            continue
+        if name not in best or start > best[name][0]:
+            best[name] = (start, code)
+    return {k: v[1] for k, v in best.items()}
+
+
+def tariff_code(product: str, region: str) -> str:
+    return f"E-1R-{product}-{region}"
+
+
+def rates_url(product: str, region: str, kind: str, start: datetime, end: datetime) -> str:
+    """kind: "standard-unit-rates" or "standing-charges"."""
+    q = urlencode({"period_from": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                   "period_to": end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    return f"{BASE}{product}/electricity-tariffs/{tariff_code(product, region)}/{kind}/?{q}"
+
+
+def _rows(body: Any) -> list[dict[str, Any]]:
+    """The rates that apply to a direct-debit customer (those with no payment method apply to everyone)."""
+    res = body.get("results") if isinstance(body, dict) else None
+    rows = [r for r in res if isinstance(r, dict)] if isinstance(res, list) else []
+    dd = [r for r in rows if r.get("payment_method") in (None, "DIRECT_DEBIT")]
+    return dd
+
+
+def _pence(r: dict[str, Any]) -> float | None:
+    try:
+        v = float(r["value_inc_vat"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return v if v == v and 0 <= abs(v) <= 1000 else None
+
+
+def day_rates(body: Any, start: datetime, end: datetime, tz: tzinfo) -> dict[str, Any] | None:
+    """The day's unit rates in the comparison's form: {"peak": main units, "cheap": main units or None, "windows": [(HH:MM,
+    HH:MM), ...] local}. None when the reply holds no rate for the day."""
+    spans: list[tuple[datetime, datetime, float]] = []
+    for r in _rows(body):
+        p = _pence(r)
+        a = _when(r.get("valid_from"))
+        b = _when(r.get("valid_to")) if r.get("valid_to") else end
+        if p is None or a is None or b is None:
+            continue
+        a, b = max(a, start), min(b, end)
+        if b > a:
+            spans.append((a, b, p))
+    if not spans:
+        return None
+    prices = sorted({p for _, _, p in spans})
+    if len(prices) == 1:
+        return {"peak": round(prices[0] / 100, 4), "cheap": None, "windows": []}
+    low = prices[0]
+    rest = [(b - a).total_seconds() * p for a, b, p in spans if p != low]
+    secs = sum((b - a).total_seconds() for a, b, p in spans if p != low)
+    peak = sum(rest) / secs
+    windows: list[tuple[str, str]] = []
+    for a, b, _p in sorted((s for s in spans if s[2] == low), key=lambda s: s[0]):
+        la, lb = a.astimezone(tz), b.astimezone(tz)
+        sa, sb = la.strftime("%H:%M"), lb.strftime("%H:%M")
+        if windows and windows[-1][1] == sa:
+            windows[-1] = (windows[-1][0], sb)         # back to back: one window
+        else:
+            windows.append((sa, sb))
+    if len(windows) > 1 and windows[-1][1] == windows[0][0]:
+        windows[0] = (windows[-1][0], windows[0][1])  # one running over midnight was cut at the day's edges
+        windows.pop()
+    windows = [(a, b) for a, b in windows if a != b]
+    if not windows:
+        return {"peak": round(peak / 100, 4), "cheap": None, "windows": []}
+    return {"peak": round(peak / 100, 4), "cheap": round(low / 100, 4), "windows": windows}
+
+
+def standing(body: Any) -> float | None:
+    """The standing charge a day, main units (the newest that applies)."""
+    rows = sorted(_rows(body), key=lambda r: str(r.get("valid_from") or ""))
+    vals = [p for r in rows if (p := _pence(r)) is not None]
+    return round(vals[-1] / 100, 4) if vals else None
+
+
+def day_span(now: datetime) -> tuple[datetime, datetime]:
+    """Today, local midnight to midnight."""
+    a = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    b = (a + timedelta(days=1, hours=2)).replace(hour=0)     # (the next midnight, also across a clock change)
+    return a, b
+
+
+def lines(live: dict[str, dict[str, Any]]) -> list[str]:
+    """Comparison lines (core/tariffs.py's form) from the live prices, in PRODUCTS' order."""
+    out = []
+    for name in PRODUCTS:
+        t = live.get(name)
+        if not t or t.get("peak") is None:
+            continue
+        line = f"{name}; peak={t['peak']:g}"
+        if t.get("cheap") is not None and t.get("windows"):
+            line += f"; cheap={t['cheap']:g}; window={', '.join(f'{a}-{b}' for a, b in t['windows'])}"
+        if t.get("standing") is not None:
+            line += f"; standing={t['standing']:g}"
+        out.append(line)
+    return out

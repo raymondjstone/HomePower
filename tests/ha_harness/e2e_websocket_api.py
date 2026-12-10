@@ -217,6 +217,16 @@ async def main():
     res = await must("homepower/import", data=dump)
     assert "WS scene" in mgr.scenes and res["skipped"] == [], res
     r = await call("homepower/import", data={"nope": 1}); assert r[0] == "err", r
+    # a setup copy for another Home Assistant (#420): no addresses or keys; restored here, its schedules keep this battery
+    setup = await must("homepower/export_setup")
+    assert setup["kind"] == "homepower_setup" and setup["batteries"] and "connection" not in json.dumps(setup) and "127.0.0.1" not in json.dumps(setup)
+    setup["batteries"] = [{**b, "device_id": "elsewhere"} for b in setup["batteries"]]           # (that house's own ids)
+    setup["schedules"] = [{"id": "Copied", "start": "01:00", "end": "02:00", "mode": "hold", "device_ids": ["elsewhere"]},
+                          {"id": "lost", "start": "01:00", "end": "02:00", "mode": "hold", "device_ids": ["gone"]}]
+    res = await must("homepower/import", data=setup)
+    assert res["added"]["devices"] == 0 and res["added"]["schedules"] == 1 and any("lost" in n for n in res["skipped"]), res
+    assert mgr.schedules["Copied"]["device_ids"] == ["a"] and "lost" not in mgr.schedules, mgr.schedules
+    await must("homepower/schedule/delete", schedule_id="Copied")
     # ---- the register watch, labels, what-if, readiness, decisions and the saved copies
     rr = await must("homepower/device/registers", device_id="a", addresses=[10014, 10015, 10064], names=True)
     assert rr["values"]["10014"] == 62 and "names" in rr, rr

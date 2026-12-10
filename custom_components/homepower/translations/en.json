@@ -738,6 +738,9 @@
       },
       "hw_export_tariff": {
         "name": "Energy exported tariff {tariff}"
+      },
+      "next_cheap": {
+        "name": "Next cheap period"
       }
     },
     "switch": {
@@ -754,6 +757,17 @@
     "calendar": {
       "plan": {
         "name": "Plan"
+      }
+    },
+    "binary_sensor": {
+      "good_time_cheap": {
+        "name": "Good time to use power: cheap"
+      },
+      "good_time_green": {
+        "name": "Good time to use power: greener grid"
+      },
+      "good_time_surplus": {
+        "name": "Good time to use power: spare solar"
       }
     }
   },

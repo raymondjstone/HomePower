@@ -123,6 +123,9 @@
       },
       "glow_meter_point": {
         "default": "mdi:meter-electric-outline"
+      },
+      "next_cheap": {
+        "default": "mdi:clock-start"
       }
     },
     "switch": {
@@ -139,6 +142,17 @@
     "calendar": {
       "plan": {
         "default": "mdi:calendar-clock"
+      }
+    },
+    "binary_sensor": {
+      "good_time_cheap": {
+        "default": "mdi:cash-clock"
+      },
+      "good_time_green": {
+        "default": "mdi:leaf"
+      },
+      "good_time_surplus": {
+        "default": "mdi:solar-power-variant"
       }
     }
   },

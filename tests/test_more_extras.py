@@ -1,0 +1,431 @@
+"""The extras of #410-#420, HA-free: the bill check, live Octopus prices, the evening preview, heating as storage, the
+good-time sensors, dirty panels, charge readings that jump or stick, alarm help, who gets which messages, the year in review
+and the setup copy."""
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from core import billcheck, evening, gauge, goodtime, heatstore, octopus_live, routes, setup_copy, soiling, yearly
+from core.alarm_help import FAULT, HELP, explain, with_help
+from core.anker_x1_map import X1_ALARMS
+from core.plan_calendar import CHEAP, EVENT, PlanEvent
+from core.settings import SettingsError, build, clean
+from core.tariff_guess import KNOWN, comparison_lines
+from core.tariffs import parse_tariffs
+
+LON = ZoneInfo("Europe/London")
+
+
+# ---------------------------------------------------------------- bill check (#410)
+
+
+def test_units():
+    assert billcheck.kwh_from("1500", "Wh") == 1.5 and billcheck.kwh_from("2", None) == 2.0 and billcheck.kwh_from("0.5", "MWh") == 500
+    assert billcheck.kwh_from("x", "kWh") is None and billcheck.kwh_from("nan", "kWh") is None and billcheck.kwh_from("-1", "kWh") is None
+    assert billcheck.kwh_from("3", "W") is None
+    assert billcheck.money_from("250", "p") == 2.5 and billcheck.money_from("2.5", "GBP") == 2.5
+    assert billcheck.money_from(None, "GBP") is None and billcheck.money_from("inf", "") is None and billcheck.money_from("-2", "") is None
+
+
+def test_bill_log_counts_rises_and_resets():
+    b = billcheck.BillLog()
+    b.add_supplier("2026-12-01", "kwh", 10.0)          # first reading: where counting starts
+    assert "2026-12-01" not in b.days
+    b.add_supplier("2026-12-01", "kwh", 12.0)
+    b.add_supplier("2026-12-01", "kwh", None)          # no reading: nothing
+    b.add_supplier("2026-12-01", "kwh", 500.0)         # a jump no house makes: left out (but taken as the new count)
+    b.add_supplier("2026-12-02", "kwh", 0.5)           # a daily total starting again: all of it counts
+    b.add_supplier("2026-12-02", "cost", 1.0)
+    b.add_supplier("2026-12-02", "cost", 1.6)
+    assert b.days["2026-12-01"]["sup_kwh"] == 2.0 and b.days["2026-12-02"]["sup_kwh"] == 0.5
+    assert b.days["2026-12-02"]["sup_cost"] == pytest.approx(0.6) and b.days["2026-12-01"]["sup_whole"] == 1.0
+    b.add_own("2026-12-02", 0.4, 0.3, True)
+    b.add_own("2026-12-02", 0.1, None, False)          # no price: counted, not costed
+    assert b.days["2026-12-02"]["own_kwh"] == pytest.approx(0.5) and b.days["2026-12-02"]["own_cost"] == pytest.approx(0.12)
+    assert b.days["2026-12-02"]["own_whole"] == 1.0
+    again = billcheck.BillLog(b.dump())                # kept over a restart, the last readings too
+    assert again.days == b.days and again.last == b.last
+    assert billcheck.BillLog({"days": {"junk": {}, "2026-12-03": "x"}, "last": {"kwh": None, "other": 1}}).days == {}
+    assert billcheck.BillLog("junk").days == {} and billcheck.BillLog({"days": []}).last == {}
+    rows = b.rows("2026-12-03")
+    assert [r["day"] for r in rows] == ["2026-12-02"] and rows[0]["whole"] and rows[0]["sup_cost"] == 0.6
+    assert b.rows("2026-12-02") == []                  # today is never a whole day yet
+    for i in range(70):
+        b.add_own(f"2027-01-{1 + i % 28:02d}" if i < 28 else f"2027-02-{1 + i % 28:02d}" if i < 56 else f"2027-03-{1 + i % 28:02d}", 1, 0.1, True)
+    assert len(b.days) <= billcheck.KEEP_DAYS
+
+
+def _rows(n, own, sup, own_cost=None, sup_cost=None, whole=True):
+    return [{"day": f"2026-12-{i + 1:02d}", "own_kwh": own, "sup_kwh": sup, "own_cost": own_cost or 0.0, "sup_cost": sup_cost, "whole": whole}
+            for i in range(n)]
+
+
+def test_drift():
+    assert billcheck.drift(_rows(4, 10, 10), None) is None                     # too few whole days
+    assert billcheck.drift(_rows(9, 10, 10, whole=False), None) is None
+    d = billcheck.drift(_rows(9, 11, 10, 2.0, 2.5), 0.5)
+    assert d["days"] == 7 and d["kwh_pct"] == 10.0 and d["own_cost"] == 17.5 and d["sup_cost"] == 17.5 and d["cost_pct"] == 0.0
+    assert billcheck.drift(_rows(7, 1, 0.1), None)["kwh_pct"] is None              # next to no import: no percentage
+    assert "cost_pct" not in billcheck.drift(_rows(7, 10, 10), None)                # no supplier cost
+    assert billcheck.drift(_rows(7, 10, 10, 0.01, 0.01), None)["cost_pct"] is None
+    assert billcheck.drift_text(d, 15, "£") is None
+    t = billcheck.drift_text({**d, "kwh_pct": 20.0, "cost_pct": -30.0}, 15, "£")
+    assert "grid sensor" in t and "+20%" in t and "-30%" in t and "£17.50" in t
+    assert billcheck.drift_text({"kwh_pct": None, "days": 7}, 10, "£") is None
+
+
+# ---------------------------------------------------------------- live Octopus prices (#411)
+
+
+NOW = datetime(2026, 12, 10, 12, tzinfo=timezone.utc)
+
+
+def test_pick_products():
+    body = {"results": [
+        {"code": "GO-VAR-22-10-14", "display_name": "Octopus Go", "direction": "IMPORT", "available_from": "2022-10-14T00:00:00+01:00", "available_to": None},
+        {"code": "GO-OLD", "display_name": "Octopus Go", "direction": "IMPORT", "available_from": "2020-01-01T00:00:00Z"},
+        {"code": "GO-SOON", "display_name": "Octopus Go", "direction": "IMPORT", "available_from": "2027-01-01T00:00:00Z"},
+        {"code": "GO-ENDED", "display_name": "Octopus Go", "direction": "IMPORT", "available_from": "2023-01-01T00:00:00Z", "available_to": "2024-01-01T00:00:00Z"},
+        {"code": "FLUX-IMPORT-23-02-14", "display_name": "Octopus Flux Import", "direction": "IMPORT", "available_from": "2023-02-14T00:00:00Z"},
+        {"code": "FLUX-EXPORT", "display_name": "Octopus Flux Import", "direction": "EXPORT", "available_from": "2023-02-14T00:00:00Z"},
+        {"code": "PREPAY", "display_name": "Flexible Octopus", "direction": "IMPORT", "is_prepay": True, "available_from": "2023-02-14T00:00:00Z"},
+        {"code": "VAR-22-11-01", "display_name": "Flexible Octopus", "direction": "IMPORT", "available_from": "2023-03-28T10:35:00"},
+        {"code": "", "display_name": "Cosy Octopus", "direction": "IMPORT", "available_from": "2023-02-14T00:00:00Z"},
+        {"code": "COSY-X", "display_name": "Cosy Octopus", "direction": "IMPORT", "available_from": "junk"},
+        {"code": "AGILE", "display_name": "Agile Octopus", "direction": "IMPORT", "available_from": "2023-02-14T00:00:00Z"},
+        "junk"]}
+    got = octopus_live.pick_products(body, NOW)
+    assert got == {"Octopus Go": "GO-VAR-22-10-14", "Octopus Flux": "FLUX-IMPORT-23-02-14", "Flexible Octopus": "VAR-22-11-01"}
+    assert octopus_live.pick_products(None, NOW) == {} and octopus_live.pick_products({"results": "x"}, NOW) == {}
+
+
+def test_urls():
+    assert octopus_live.products_url().startswith("https://api.octopus.energy/v1/products/?brand=OCTOPUS_ENERGY")
+    u = octopus_live.rates_url("GO-VAR-22-10-14", "C", "standard-unit-rates", NOW, NOW + timedelta(days=1))
+    assert u == ("https://api.octopus.energy/v1/products/GO-VAR-22-10-14/electricity-tariffs/E-1R-GO-VAR-22-10-14-C/standard-unit-rates/"
+                 "?period_from=2026-12-10T12%3A00%3A00Z&period_to=2026-12-11T12%3A00%3A00Z")
+
+
+def _r(v, a, b, pm=None):
+    return {"value_inc_vat": v, "valid_from": a, "valid_to": b, "payment_method": pm}
+
+
+def test_day_rates():
+    start, end = octopus_live.day_span(datetime(2026, 12, 10, 15, tzinfo=LON))
+    assert (start.hour, end.date().day, end.hour) == (0, 11, 0)
+    go = {"results": [_r(34.53, "2026-12-10T05:30:00Z", "2026-12-11T00:30:00Z"), _r(9.4, "2026-12-10T00:30:00Z", "2026-12-10T05:30:00Z"),
+                      _r(34.53, "2026-12-09T05:30:00Z", "2026-12-10T00:30:00Z")]}
+    assert octopus_live.day_rates(go, start, end, LON) == {"peak": 0.3453, "cheap": 0.094, "windows": [("00:30", "05:30")]}
+    cosy = {"results": [_r(14.12, "2026-12-10T22:00:00Z", "2026-12-11T00:00:00Z"), _r(28.8, "2026-12-10T19:00:00Z", "2026-12-10T22:00:00Z"),
+                        _r(43.19, "2026-12-10T16:00:00Z", "2026-12-10T19:00:00Z"), _r(14.12, "2026-12-10T13:00:00Z", "2026-12-10T16:00:00Z"),
+                        _r(28.8, "2026-12-10T07:00:00Z", "2026-12-10T13:00:00Z"), _r(14.12, "2026-12-10T04:00:00Z", "2026-12-10T07:00:00Z"),
+                        _r(28.8, "2026-12-10T00:00:00Z", "2026-12-10T04:00:00Z")]}
+    c = octopus_live.day_rates(cosy, start, end, LON)
+    assert c["cheap"] == 0.1412 and c["windows"] == [("04:00", "07:00"), ("13:00", "16:00"), ("22:00", "00:00")]
+    assert c["peak"] == pytest.approx(round((28.8 * 13 + 43.19 * 3) / 16 / 100, 4))
+    flex = {"results": [_r(26.6, "2026-09-30T23:00:00Z", None, "DIRECT_DEBIT"), _r(28.1, "2026-09-30T23:00:00Z", None, "NON_DIRECT_DEBIT")]}
+    assert octopus_live.day_rates(flex, start, end, LON) == {"peak": 0.266, "cheap": None, "windows": []}
+    over = {"results": [_r(10.0, "2026-12-10T23:00:00Z", "2026-12-11T00:00:00Z"), _r(10.0, "2026-12-10T00:00:00Z", "2026-12-10T02:00:00Z"),
+                        _r(30.0, "2026-12-10T02:00:00Z", "2026-12-10T23:00:00Z")]}
+    assert octopus_live.day_rates(over, start, end, LON)["windows"] == [("23:00", "02:00")]      # one window over midnight
+    back = {"results": [_r(10.0, "2026-12-10T01:00:00Z", "2026-12-10T02:00:00Z"), _r(10.0, "2026-12-10T00:00:00Z", "2026-12-10T01:00:00Z"),
+                        _r(30.0, "2026-12-10T02:00:00Z", "2026-12-11T00:00:00Z")]}
+    assert octopus_live.day_rates(back, start, end, LON)["windows"] == [("00:00", "02:00")]      # back to back: one window
+    whole = {"results": [_r(10.0, "2026-12-09T00:00:00Z", "2026-12-12T00:00:00Z"), _r(20.0, "2026-12-11T00:00:00Z", "2026-12-12T00:00:00Z")]}
+    assert octopus_live.day_rates(whole, start, end, LON) == {"peak": 0.1, "cheap": None, "windows": []}     # (the second is outside the day)
+    assert octopus_live.day_rates({"results": [_r("x", "2026-12-10T00:00:00Z", None), _r(5, "junk", None), {"x": 1}, "junk"]}, start, end, LON) is None
+    assert octopus_live.day_rates({"results": [_r(5000, "2026-12-10T00:00:00Z", None)]}, start, end, LON) is None
+    assert octopus_live.day_rates(None, start, end, LON) is None
+    cut = {"results": [_r(10.0, "2026-12-10T00:00:00Z", "2026-12-10T00:00:00Z"), _r(20.0, "2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z")]}
+    assert octopus_live.day_rates(cut, start, end, LON) == {"peak": 0.2, "cheap": None, "windows": []}
+    tiny = {"results": [_r(10.0, "2026-12-10T05:00:00.000001Z", "2026-12-10T05:00:00.000002Z"), _r(20.0, "2026-12-10T00:00:00Z", "2026-12-11T00:00:00Z")]}
+    assert octopus_live.day_rates(tiny, start, end, LON)["cheap"] is None                            # a window shorter than a minute
+
+
+def test_standing_and_lines():
+    assert octopus_live.standing({"results": [_r(41.0, "2026-01-01T00:00:00Z", None), _r(42.29, "2026-10-20T23:00:00Z", None)]}) == 0.4229
+    assert octopus_live.standing({"results": []}) is None
+    live = {"Octopus Go": {"peak": 0.3453, "cheap": 0.094, "windows": [("00:30", "05:30")], "standing": 0.4229},
+            "Flexible Octopus": {"peak": 0.266, "cheap": None, "windows": [], "standing": None}, "Cosy Octopus": {"peak": None}}
+    ls = octopus_live.lines(live)
+    assert ls == ["Octopus Go; peak=0.3453; cheap=0.094; window=00:30-05:30; standing=0.4229", "Flexible Octopus; peak=0.266"]
+    assert len(parse_tariffs("\n".join(ls))) == 2
+    text = comparison_lines(0.3, 0.1, [("23:30", "05:30")], live=live)
+    out = parse_tariffs(text)
+    assert [t["name"] for t in out] == ["My tariff", *[k.name for k in KNOWN], "Flexible Octopus"]
+    assert out[1]["peak"] == 0.3453 and out[1]["standing"] == 0.4229          # Octopus Go at today's prices
+    assert out[2]["peak"] == next(k.peak for k in KNOWN if k.name == "Intelligent Octopus Go")     # the rest at typical prices
+    assert comparison_lines(None, live=None).splitlines()[0].startswith("Octopus Go")
+
+
+# ---------------------------------------------------------------- the evening preview (#412)
+
+
+def test_preview_text():
+    now = datetime(2026, 12, 10, 20, tzinfo=LON)
+    ev = [PlanEvent(now + timedelta(hours=3, minutes=30), now + timedelta(hours=9, minutes=30), CHEAP),
+          PlanEvent(now + timedelta(hours=4), now + timedelta(hours=8), "X1: charge"),
+          PlanEvent(now + timedelta(hours=21), now + timedelta(hours=22), EVENT),
+          PlanEvent(now - timedelta(hours=3), now - timedelta(hours=2), "old: charge"),
+          PlanEvent(now + timedelta(hours=30), now + timedelta(hours=31), "far: charge")]
+    t = evening.preview_text(ev, now, now + timedelta(hours=24), soc=45, solar_kwh=9.24, cost=1.1, currency="£")
+    assert "at 45% now" in t and "Cheap rate 23:30-Fri 05:30" in t and "X1: charge Fri 00:00-Fri 04:00" in t
+    assert "Grid event Fri 17:00-Fri 18:00" in t and "about £1.10" in t and "about 9.2 kWh" in t and "old" not in t and "far" not in t
+    many = [PlanEvent(now + timedelta(minutes=10 * i), now + timedelta(minutes=10 * i + 5), f"B{i}: hold") for i in range(10)]
+    t = evening.preview_text(many, now, now + timedelta(hours=24), soc=None, solar_kwh=None, cost=0, currency="£")
+    assert "(and 2 more on the Plan tab)" in t and "B9" not in t and "£" not in t and "% now" not in t
+    assert "Nothing planned" in evening.preview_text([], now, now + timedelta(hours=24), soc=None, solar_kwh=None, cost=None, currency="£")
+
+
+def test_plan_cost():
+    a = [{"start": "2026-12-11T00:30:00+00:00", "end": "2026-12-11T01:00:00+00:00", "power_w": 2000, "price": 7.0},
+         {"start": "2026-12-11T01:00:00+00:00", "end": "2026-12-11T01:30:00+00:00", "power_w": 2000, "price": None},
+         {"start": "junk", "end": "x", "power_w": 1, "price": 1}, {"power_w": 1},
+         {"start": "2026-12-11T01:00:00+00:00", "end": "2026-12-11T01:00:00+00:00", "power_w": 2000, "price": 9.0}]
+    assert evening.plan_cost(a, lambda p: p / 100) == 0.07
+    assert evening.plan_cost([], lambda p: p) is None
+
+
+# ---------------------------------------------------------------- heating as storage (#413)
+
+
+def test_heat_phase():
+    assert heatstore.phase(0.3, [], True, False) == heatstore.BOOST
+    assert heatstore.phase(-0.01, [], False, True) == heatstore.BOOST
+    assert heatstore.phase(None, [0.1] * 10, False, False) is None
+    assert heatstore.phase(0.3, [0.3, 0.3], False, False) is None                  # too few prices ahead
+    two_rate = [0.07] * 14 + [0.3] * 34
+    assert heatstore.phase(0.3, two_rate, False, False) is None                     # a two-rate day has no dearest hours
+    agile = [0.2] * 40 + [0.45] * 6 + [0.05] * 2
+    assert heatstore.phase(0.45, agile, False, False) == heatstore.CUT
+    assert heatstore.phase(0.22, agile, False, False) is None
+
+
+def test_heat_step():
+    B, C = heatstore.BOOST, heatstore.CUT
+    want, held, skip = heatstore.step(50.0, None, B, None, 5, 2, 30, 53)
+    assert want == 53 and held == heatstore.Held(50.0, 53, B) and skip is None        # raised, within its range
+    assert heatstore.step(53.0, held, B, None, 5, 2, 30, 53) == (None, held, None)   # already there
+    want, held2, _ = heatstore.step(53.0, held, C, None, 5, 2, 49, None)
+    assert want == 49 and held2.base == 50.0 and held2.phase == C                     # straight to the dear hours: from the user's own
+    assert heatstore.step(49.0, held2, None, None, 5, 2, None, None) == (50.0, None, None)    # put back
+    assert heatstore.step(50.0, None, None, None, 5, 2, None, None) == (None, None, None)     # nothing held, nothing to do
+    assert heatstore.step(55.0, held, B, None, 5, 2, None, None) == (None, None, B)   # changed by the user: theirs
+    assert heatstore.step(55.0, None, B, B, 5, 2, None, None) == (None, None, B)      # ... until the period changes
+    assert heatstore.step(55.0, None, None, B, 5, 2, None, None) == (None, None, None)
+    assert heatstore.step(None, held, B, None, 5, 2, None, None) == (None, held, None)
+    assert heatstore.step(50.0, None, C, None, 5, 0, None, None) == (None, None, None)     # lowering switched off
+    assert heatstore.step(53.0, held, B, None, 0, 2, None, None) == (50.0, None, None)    # raising switched off: put back
+
+
+def test_held_and_entities():
+    assert heatstore.held_from({"base": 50, "set_to": 55, "phase": "boost"}) == heatstore.Held(50.0, 55.0, "boost")
+    assert heatstore.held_from({"base": 50, "set_to": 55, "phase": "x"}) is None
+    assert heatstore.held_from({"base": "nan", "set_to": 55, "phase": "cut"}) is None
+    assert heatstore.held_from(None) is None
+    assert heatstore.parse_entities(" water_heater.tank, ,climate.hall ") == ["water_heater.tank", "climate.hall"]
+
+
+# ---------------------------------------------------------------- good time to use power (#414)
+
+
+def test_next_cheap():
+    now = datetime(2026, 12, 10, 20, 10, tzinfo=LON)
+
+    def night(t):
+        return t.hour >= 23 or t.hour < 5
+    assert goodtime.next_cheap(now, night) == datetime(2026, 12, 10, 23, 0, tzinfo=LON)
+    assert goodtime.next_cheap(now.replace(hour=23, minute=40), night) == datetime(2026, 12, 11, 23, 0, tzinfo=LON) \
+        or goodtime.next_cheap(now.replace(hour=23, minute=40), night) is None
+    assert goodtime.next_cheap(now, lambda t: None) is None
+
+
+def test_green_and_surplus():
+    now = datetime(2026, 12, 10, 12, tzinfo=LON)
+
+    def inten(t):
+        return 100 + ((t - now).total_seconds() / 1800) * 5
+    assert goodtime.green_now(inten, now) is True
+    assert goodtime.green_now(lambda t: 300 - ((t - now).total_seconds() / 1800) * 5, now) is False
+    assert goodtime.green_now(lambda t: None, now) is None
+    assert goodtime.green_now(lambda t: 100 if t == now else None, now) is None      # too little of a forecast
+    assert goodtime.surplus(-500, None, None) is True and goodtime.surplus(100, 2000, 100) is False
+    assert goodtime.surplus(None, 2000, 500) is True and goodtime.surplus(None, None, 500) is None
+
+
+# ---------------------------------------------------------------- dirty or shaded panels (#415)
+
+
+def test_soiling():
+    today = "2026-12-10"
+    end = datetime(2026, 12, 9)
+    rows = {}
+    for i in range(56):
+        d = (end - timedelta(days=i)).strftime("%Y-%m-%d")
+        ratio = 0.7 if i < 14 else 0.9
+        rows[d] = (10.0, 10.0 * ratio)
+    rows[(end - timedelta(days=3)).strftime("%Y-%m-%d")] = (1.0, 0.5)               # a dull day: left out
+    rows[(end - timedelta(days=4)).strftime("%Y-%m-%d")] = (None, 5.0)
+    v = soiling.check(rows, today)
+    assert v["recent"] == 0.7 and v["usual"] == 0.9 and v["drop_pct"] == 22.2 and v["flagged"] and len(v["weeks"]) == 8
+    assert "22.2% less" in soiling.message(v)
+    v = soiling.check({}, today)
+    assert v["recent"] is None and v["drop_pct"] is None and not v["flagged"] and v["weeks"] == []
+
+
+# ---------------------------------------------------------------- a charge reading that jumps or sticks (#416)
+
+
+def test_gauge():
+    g = gauge.GaugeWatch()
+    assert g.observe("a", "2026-12-10", "10:00", 0.0, 31, 0, 10000) is None
+    e = g.observe("a", "2026-12-10", "10:01", 10.0, 22, 50, 10000)
+    assert e["kind"] == "jump" and e["from"] == 31 and e["to"] == 22
+    assert g.observe("a", "2026-12-10", "10:02", 20.0, 20, 0, 10000) is None          # a step too small to be a jump
+    assert g.observe("a", "2026-12-10", "10:10", 500.0, 10, 0, 10000) is None         # after a gap: not judged
+    assert g.observe("a", "2026-12-10", "10:10", 600.0, None, 0, 10000) is None       # no reading: starts afresh
+    assert g.observe("a", "2026-12-10", "10:10", 600.0, 5, -2000, 0) is None
+    assert g.observe("a", "2026-12-10", "10:10", 610.0, 5, -2000, 10000) is None
+    got = None
+    for i in range(1, 70):                      # 2 kW out at a steady 5%: 1 kWh (10% of 10 kWh) after 30 minutes
+        got = g.observe("a", "2026-12-10", "10:20", 610.0 + 30 * i, 5, -2000, 10000) or got
+    assert got and got["kind"] == "stuck" and got["kwh"] >= 1.0
+    assert g.observe("a", "2026-12-10", "10:50", 610.0 + 30 * 70, 5, -2000, 10000) is None     # said once per spell
+    assert g.observe("a", "2026-12-10", "10:51", 610.0 + 30 * 71, 4, -2000, 10000) is None     # moving again
+    for i in range(40):                          # at the top a battery balances for hours at one level: not stuck
+        assert g.observe("b", "2026-12-10", "11:00", 30.0 * i, 100, 150, 10000) is None
+    for i in range(40):                          # a standby trickle is no flow
+        assert g.observe("c", "2026-12-10", "11:00", 30.0 * i, 50, 40, 10000) is None
+    assert [x["kind"] for x in g.view("a")] == ["jump", "stuck"]
+    again = gauge.GaugeWatch(g.dump())
+    assert again.events == g.events
+    assert gauge.GaugeWatch({"events": [{"day": "junk", "kind": "jump"}, {"day": "2026-12-10", "kind": "x"}, "junk"]}).events == []
+    assert gauge.GaugeWatch("junk").events == []
+    g.forget("a")
+    assert g.view("a") == []
+    many = gauge.GaugeWatch()
+    for i in range(100):
+        many._add({"did": "a", "day": f"2026-{1 + i // 28:02d}-{1 + i % 28:02d}", "kind": "jump"})
+    assert len(many.events) <= gauge.MAX_EVENTS and len({e["day"] for e in many.events}) <= gauge.KEEP_DAYS
+    assert "jumped from 31% to 22% at 10:01" in gauge.message("A", e) and "sat at 5%" in gauge.message("A", got)
+    assert "about 0 kWh" in gauge.message("A", {"kind": "stuck", "from": 5})
+
+
+# ---------------------------------------------------------------- alarm help (#417)
+
+
+def test_alarm_help():
+    assert set(X1_ALARMS.values()) <= set(HELP)           # every documented alarm has words
+    assert explain("grid CT failure").startswith("This means a current clamp")
+    assert explain("unknown") is None
+    assert with_help("X1", "grid CT failure", False) == "X1 reports: grid CT failure."
+    assert "What to do:" in with_help("X1", "grid CT failure", True)
+    assert with_help("X1", "unknown", True) == "X1 reports: unknown."
+    assert with_help("X1", FAULT, True).startswith("X1 reports a fault (its own status). This means")
+
+
+# ---------------------------------------------------------------- who gets which messages (#418)
+
+
+def test_routes():
+    r = routes.parse("urgent: notify.mobile_app_a, notify.mobile_app_b, notify.mobile_app_a\n\nReports: pushover\n")
+    assert r == {"urgent": ["notify.mobile_app_a", "notify.mobile_app_b"], "reports": ["pushover"]}
+    for bad, words in (("urgent notify.x", "write it as"), ("loud: notify.x", "not a group"), ("urgent: notify.x\nurgent: notify.y", "twice"),
+                       ("urgent: ", "at least one"), ("urgent: email.me", "not a notify service"),
+                       ("urgent: " + ", ".join(f"notify.p{i}" for i in range(11)), "at most")):
+        with pytest.raises(ValueError, match=words):
+            routes.parse(bad)
+    assert routes.group_of("offline:a") == "urgent" and routes.group_of("alarm:a:x") == "urgent"
+    assert routes.group_of("event_low") == "headsups" and routes.group_of("event_preview") == "reports"
+    assert routes.group_of("tariff_Go") == "tariff" and routes.group_of("billcheck") == "tariff" and routes.group_of("soiling") == "other"
+    assert routes.targets(r, "offline:a", "notify.main", True) == (["notify.mobile_app_a", "notify.mobile_app_b"], False)
+    assert routes.targets(r, "event_summary", "notify.main", False) == ([], True)
+    assert routes.targets(r, "soiling", "notify.main", True) == (["notify.main"], True)
+    assert routes.targets({}, "soiling", "", False) == ([], False)
+
+
+# ---------------------------------------------------------------- the year in review (#419)
+
+
+def test_year():
+    led = {"2026-01-05": {"charged": 10, "discharged": 9, "cost": 1, "value": 4, "bought": 1},
+           "2026-02-05": {"charged": 5, "discharged": 4, "cost": 1, "value": 2, "bought": 1},
+           "2026-03-05": {"charged": 5, "discharged": 4, "cost": 1, "value": 5, "bought": 1}}
+    daily = {"2026-01-05": {"pv": 5, "export": 1, "import": 3, "import_cheap": 2, "import_known": 3},
+             "2026-02-05": {"pv": 2, "export": 0, "import": 4, "import_cheap": 1, "import_known": 4}}
+    a = yearly.MonthArchive()
+    a.update(["2026-01", "2026-02", "2026-03", "2026-04"], led, daily, 10000, lambda m: 2.5 if m == "2026-01" else None)
+    assert set(a.months) == {"2026-01", "2026-02", "2026-03"} and "text" not in a.months["2026-01"] and a.months["2026-01"]["co2_kg"] == 2.5
+    a.months["2026-02"]["days"] = 25                      # a month whose days aged out keeps what was kept
+    a.update(["2026-02"], led, daily, 10000)
+    assert a.months["2026-02"]["days"] == 25
+    for k in ("2026-01", "2026-03"):
+        a.months[k]["days"] = 30
+    r = a.year("2026", "£")
+    assert r["saved"] == 8.0 and r["months"] == 3 and r["co2_kg"] == 2.5 and r["cycles"] == 1.7 and r["self_use_pct"] == 86
+    assert r["best"] == {"month": "2026-03", "saved": 4.0} and r["worst"] == {"month": "2026-02", "saved": 1.0}
+    assert "Best month 2026-03" in r["text"] and "kg of CO2" in r["text"] and "Solar: 7 kWh" in r["text"]
+    assert a.year("2025", "£") is None
+    b = yearly.MonthArchive({"2026-05": {"month": "2026-05", "days": 3, "saved": 1}, "junk": {}, "2026-06": "x"})
+    assert list(b.months) == ["2026-05"]
+    r = b.year("2026", "£")
+    assert r["best"] is None and r["worst"] is None and r["co2_kg"] is None and r["cycles"] is None and "Solar" not in r["text"]
+    c = yearly.MonthArchive({f"{2020 + i // 12}-{1 + i % 12:02d}": {"days": 1} for i in range(40)})
+    c.update(["2026-01"], led, daily, 0)
+    assert len(c.months) == yearly.KEEP_MONTHS
+    assert yearly.MonthArchive("junk").months == {}
+
+
+# ---------------------------------------------------------------- the setup copy (#420)
+
+
+def test_setup_copy():
+    devs = [{"device_id": "a1", "name": "Garage", "kind": "anker_x1", "connection": {"host": "10.0.0.9", "secret_key": "s"}},
+            {"device_id": "b1", "name": "Loft", "kind": "ecoflow_stream"}, {"device_id": "c1", "name": "Shed", "kind": "anker_e5000_pro"}, "junk"]
+    out = setup_copy.export_setup(devs, [{"id": "s", "device_ids": ["a1"]}], [{"id": "g", "device_ids": ["a1", "b1"]}], [{"name": "x"}],
+                                  {"pushover_user": "u", "pushover_token": "t", "currency": "£", "zero_import_device": "b1"})
+    assert setup_copy.is_setup(out) and not setup_copy.is_setup({"homepower_export": 1})
+    assert "10.0.0.9" not in str(out) and "secret_key" not in str(out) and "pushover_user" not in out["settings"]
+    assert out["batteries"][0] == {"device_id": "a1", "name": "Garage", "kind": "anker_x1"}
+    ours = [{"device_id": "x9", "name": "garage ", "kind": "anker_x1"}, {"device_id": "y9", "name": "Main", "kind": "ecoflow_stream"}, {"name": "no id"}]
+    assert setup_copy.match(out["batteries"] + ["junk"], ours) == {"a1": "x9", "b1": "y9"}       # by name, then the only one of a kind
+    data, notes = setup_copy.remap({**out, "schedules": [*out["schedules"], {"id": "lost", "device_ids": ["c1"]}, {"id": "all", "device_ids": []}, "junk"]}, ours)
+    assert data["devices"] == [] and data["settings"]["zero_import_device"] == "y9"
+    assert [s["device_ids"] for s in data["schedules"]] == [["x9"], []] and data["goals"][0]["device_ids"] == ["x9", "y9"]
+    assert any("lost" in n and "Shed" in n for n in notes) and any("batteries not found here" in n and "Shed" in n for n in notes)
+    data, notes = setup_copy.remap({**out, "goals": [{"id": "g", "device_ids": ["a1", "c1"]}], "settings": {"zero_import_device": "c1"}}, ours)
+    assert data["goals"][0]["device_ids"] == ["x9"] and any("Shed left out" in n for n in notes) and "zero_import_device" not in data["settings"]
+    data, _ = setup_copy.remap({"homepower_export": 1, "kind": "homepower_setup", "settings": "junk"}, [])
+    assert data["settings"] == {} and data["schedules"] == [] and data["goals"] == []
+    two = [{"device_id": "p", "name": "P", "kind": "k"}, {"device_id": "q", "name": "Q", "kind": "k"}]
+    assert setup_copy.match(two, [{"device_id": "z", "name": "Z", "kind": "k"}]) == {}            # two of a kind: no guess
+
+
+# ---------------------------------------------------------------- the settings
+
+
+def test_settings():
+    ok = clean({"bill_kwh_entity": "sensor.import_today", "bill_cost_entity": "sensor.cost", "bill_standing": "0.45", "bill_drift_pct": "",
+                "octopus_region": "c", "preview_time": "20:00", "heat_entities": "water_heater.tank, climate.hall", "heat_boost_c": "",
+                "heat_cut_c": "1.5", "good_time_sensors": "on", "soiling_watch": True, "gauge_watch": True, "alarm_help": True,
+                "notify_routes": "urgent: notify.mobile_app_a", "year_report": True})
+    assert ok["octopus_region"] == "C" and ok["bill_drift_pct"] == 10 and ok["heat_boost_c"] == 5.0 and ok["bill_standing"] == 0.45
+    s = build(ok)
+    assert s.octopus_region == "C" and s.preview_time.hour == 20 and s.heat_entities == ("water_heater.tank", "climate.hall")
+    assert s.heat_cut_c == 1.5 and s.notify_routes == {"urgent": ["notify.mobile_app_a"]} and s.good_time_sensors and s.year_report
+    assert s.bill_drift_pct == 10 and s.alarm_help and s.soiling_watch and s.gauge_watch
+    for bad, words in (({"bill_kwh_entity": "switch.x"}, "reads a sensor"), ({"bill_drift_pct": 0}, "1-100"), ({"bill_standing": -1}, "negative"),
+                       ({"octopus_region": "I"}, "one letter"), ({"octopus_region": "AB"}, "one letter"), ({"preview_time": "25:00"}, "not a time"),
+                       ({"heat_entities": "switch.boiler"}, "water_heater"), ({"heat_entities": ",".join(f"climate.r{i}" for i in range(11))}, "at most 10"),
+                       ({"heat_boost_c": 25}, "0-20"), ({"notify_routes": "loud: notify.x"}, "who gets which"),
+                       ({"heat_entities": "Boiler"}, "is not a Home Assistant entity")):
+        with pytest.raises(SettingsError, match=words):
+            clean(bad)
+    s = build({"preview_time": "junk", "notify_routes": "junk", "heat_boost_c": "junk", "octopus_region": "c"})
+    assert s.preview_time is None and s.notify_routes == {} and s.heat_boost_c == 5.0 and s.octopus_region == "C"
+    s = build({"heat_boost_c": 0, "heat_cut_c": 0, "bill_drift_pct": 0})
+    assert s.heat_boost_c == 0.0 and s.heat_cut_c == 0.0 and s.bill_drift_pct == 10
+    assert clean({"load_rules": "[]"})["load_rules"] == []                       # (rules given as text)
+    off = build({})
+    assert not off.bill_kwh_entity and off.preview_time is None and off.heat_entities == () and not off.good_time_sensors and off.notify_routes == {}

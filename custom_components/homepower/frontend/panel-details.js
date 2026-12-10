@@ -202,7 +202,7 @@ export default (U) => {
       [_t("details.battery_s_own_limits"), L ? _t("details.charges_to_stops_discharging_at", { p0: L[0], p1: L[1], p2: L[3] ? _t("details.backup_reserve", { p0: L[2] }) : "" }) : null],
       [_t("details.charges_at_measured"), lv.measured_charge_w ? fmtW(lv.measured_charge_w) : null],
       [_t("details.grid_down"), lv.off_grid ? _t("details.yes") : null], [_t("details.protection_active"), lv.protected ? _t("details.yes") : null], [_t("details.soc_limit_reached"), lv.guard_held ? _t("details.yes") : null],
-      [_t("details.alarms"), (lv.alarms || []).length ? esc(lv.alarms.join(", ")) : null],
+      [_t("details.alarms"), (lv.alarms || []).length ? lv.alarms.map((x) => esc(x) + ((lv.alarm_help || {})[x] ? ` <span class="sub">${esc(lv.alarm_help[x])}</span>` : "")).join("<br>") : null],
       [_t("details.active_schedules"), (lv.active_schedules || []).length ? esc(lv.active_schedules.join(", ")) : null],
       [_t("details.manual_override"), lv.override ? _t("details.until", { p0: esc((MODES[lv.override.mode] || {}).label || lv.override.mode), p1: when(lv.override.until) }) : null],
       [_t("details.last_write_failed"), t(lv.last_error)],

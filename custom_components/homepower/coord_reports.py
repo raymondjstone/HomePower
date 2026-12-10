@@ -12,6 +12,8 @@ from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
+from .core.alarm_help import explain
+from .core.octopus_live import REGION_NAMES as OCTOPUS_REGIONS
 from .core.device_details import pack_fields
 from .core.models import Actual, battery_pv_used
 from .core.preview import find_conflicts, preview as build_preview
@@ -87,6 +89,7 @@ class ReportsMixin:
         _price_now: Any
         _price_slots: Any
         _rates: Any
+        octopus_lines: Any
         _unit: Any
         _rates_entity: Any
         _snap: Snapshot
@@ -561,6 +564,8 @@ class ReportsMixin:
                     "temp_c": act.temp_c if act else None, "firmware": act.firmware if act else None,
                     **pack_fields(act),          # its battery packs (an X1's modules) and rated capacity: the Batteries tab
                     "alarms": list(act.alarms) if act else [],
+                    # each alarm in plain words with what to do, with Settings > alarm help on (#417)
+                    "alarm_help": {x: h for x in act.alarms if (h := explain(x))} if act and getattr(self.settings, "alarm_help", False) else {},
                     "desired_mode": want.mode.value if want else None,
                     "desired_power_w": want.power_w if want else None,
                     "reason": st.reason,
@@ -667,6 +672,7 @@ class ReportsMixin:
                                  "offpeak": self._tariff.offpeak, "peak": self._tariff.peak, "days": round(self._tariff.days, 1)}
                                 if self._tariff else None), "currency": self.settings.currency,
             "tariff_guess": self._tariff_guess(), "tariff_lines": self._tariff_lines(rates), "tariff_bands": self.tariff_bands,
+            "octopus_regions": OCTOPUS_REGIONS,       # Settings > Compare tariffs: the regions for today's Octopus prices (#411)
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
             "energy": {**{k: round(max(0.0, v - self.meter.totals.get("pv_wrong", 0.0)) if k == "pv_in" else v, 3)
                           for k, v in self.meter.totals.items() if not k.startswith("mcount:")},     # (a meter's last raw counts)
@@ -731,10 +737,11 @@ class ReportsMixin:
                 top = (sum(x["price"] * float(x.get("hours") or 0) for x in dear) / hours if hours > 0
                        else max(x["price"] for x in dear))
                 wins = wins or [(w[0], w[1]) for w in low.get("windows") or [] if len(w) == 2]
-                return comparison_lines(round(top, 4), main(cheap) if cheap is not None else round(low["price"], 4), wins)
+                return comparison_lines(round(top, 4), main(cheap) if cheap is not None else round(low["price"], 4), wins,
+                                        live=self.octopus_lines())
             peak = rates.price_at(dt_util.now())                         # one level seen (or not yet known): a flat tariff
 
-        return comparison_lines(main(peak), main(cheap), wins)
+        return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines())    # (today's Octopus prices, #411)
 
     def _pv_since_used(self) -> float:
         """What the panels gave since solar energy used started being counted, the figure that is compared with it."""

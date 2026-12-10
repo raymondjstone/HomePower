@@ -211,7 +211,7 @@ async def main():
     # ---- after a restart, an alert still standing is not sent to the phone again (#400)
     from types import SimpleNamespace
     from custom_components.homepower.coord_extras import ExtrasMixin, RESTORED_GRACE
-    fresh = SimpleNamespace()
+    fresh = SimpleNamespace(_init_more=lambda d: None)      # (the extras of coord_more.py: tested in e2e_more)
     ExtrasMixin._init_extras(fresh, {"quiet": {"sent": ["health:a", 7]}})
     assert fresh._restored_sent == {"health:a"} == fresh._quiet_sent and fresh._restored_until is None
     coord._quiet_sent |= {"health:x", "trend:x", "pv:x:1", "capacity:x"}

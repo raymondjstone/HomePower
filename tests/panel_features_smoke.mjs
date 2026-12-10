@@ -367,6 +367,34 @@ p.live.alerts = [];
   must("extras: CO2 below 0 is said to be added", p._adviceCards().includes("A figure below 0 is CO2 added"));
   p.live.advice = { ...p.live.advice, payback: { cost: 6000, saved: 10, pct: 0.2, left: 5990, rate_day: -0.4, paid_back: false, date: null } };
   must("extras: payback losing money: no 'needs a week'", p._adviceCards().includes("too little to project") && !p._adviceCards().includes("needs a week of savings"));
+  // the extras of #410-#420: each card only with its figures
+  p.live.advice = { ...keepAdvice,
+    bill: { rows: [{ day: "2026-12-08", own_kwh: 12.5, sup_kwh: 10, own_cost: 2, sup_cost: 2.5, whole: true }, { day: "2026-12-09", own_kwh: 3, sup_kwh: 4, own_cost: 1, sup_cost: null, whole: false }],
+      drift: { days: 7, own_kwh: 87.5, sup_kwh: 70, kwh_pct: 25, own_cost: 17.5, sup_cost: 17.5, cost_pct: 0 }, limit_pct: 10 },
+    soiling: { recent: 0.7, usual: 0.9, drop_pct: 22.2, flagged: true, weeks: [{ week: "2026-11-01", ratio: 0.9, days: 5 }] },
+    gauge: [{ did: "a", name: "Garage <b>", day: "2026-12-09", at: "10:01", kind: "jump", from: 31, to: 22 }, { did: "a", name: "Garage", day: "2026-12-09", at: "11:00", kind: "stuck", from: 5, to: 5, kwh: 1.2 }],
+    year: { 2026: { text: "2026 (3 months recorded): saved", by_month: [{ month: "2026-01", saved: 3, pv_kwh: 5, import_kwh: 3 }] } },
+    heat: { entities: ["water_heater.tank"], held: { "water_heater.tank": { base: 50, set_to: 55, phase: "boost" } }, boost: 5, cut: 2 },
+    octopus: { region: "C", region_name: "London", at: "2026-12-10T08:00:00+00:00", tariffs: ["Octopus Go"] } };
+  const mx = p._adviceCards();
+  must("more: bill check (#410)", mx.includes("Bill check") && mx.includes("12.5 / 10") && mx.includes("(+25%)") && mx.includes("Further apart than 10%") && mx.includes("(not counted whole)"));
+  must("more: panels against the forecast (#415)", mx.includes("Panels against the forecast") && mx.includes("0.7 of the forecast") && mx.includes("worth a look") && mx.includes("11-01: 0.9"));
+  must("more: charge readings (#416)", mx.includes("Charge readings") && mx.includes("jumped 31% to 22%") && mx.includes("sat at 5% while 1.2 kWh flowed") && mx.includes("Garage &lt;b&gt;"));
+  must("more: year in review (#419)", mx.includes("Year in review") && mx.includes("2026 (3 months recorded)") && mx.includes("2026-01"));
+  const stx = p._settingsView();
+  must("more: settings fields (#410-#419)", ["st-bill_kwh_entity", "st-heat_entities", "st-preview_time", "st-notify_routes", "st-octopus_region", "st-good_time_sensors", "do-export-setup"].every((k) => stx.includes(k)));
+  must("more: heating now (#413)", stx.includes("water_heater.tank raised to 55 (your own 50)"));
+  must("more: Octopus prices read (#411)", stx.includes("prices read") && stx.includes("Octopus Go"));
+  p.live.advice = { ...p.live.advice, bill: { rows: [], drift: null, limit_pct: 10 }, soiling: { recent: null, usual: null, drop_pct: null, flagged: false, weeks: [] }, gauge: [], year: {},
+    heat: { entities: ["climate.hall"], held: { "climate.hall": { base: 20, set_to: 18, phase: "cut" } } }, octopus: { region: "C", at: null, tariffs: [] } };
+  const mx2 = p._adviceCards();
+  must("more: nothing yet", mx2.includes("Needs at least 5 whole days") && mx2.includes("Needs a few weeks") && mx2.includes("No jump or stuck reading") && mx2.includes("Nothing recorded yet."));
+  const stx2 = p._settingsView();
+  must("more: heating lowered, Octopus waiting", stx2.includes("climate.hall lowered to 18") && stx2.includes("Reading today"));
+  p.live.advice = { ...p.live.advice, bill: { rows: [], drift: { days: 7, own_kwh: 70, sup_kwh: 70, kwh_pct: 0, cost_pct: null }, limit_pct: 10 }, heat: { entities: [], held: {} } };
+  must("more: bill within the limit", p._adviceCards().includes("Within 10%."));
+  p.live.advice = { ...p.live.advice, octopus: undefined, heat: undefined };
+  must("more: Octopus off", p._settingsView().includes("public price list"));
   p.live.advice = keepAdvice;
   p.live.advice.sized = { ...p.live.advice.sized, controlled: true, goal_follows: true, held_kwh: null };
   must("advice: sized, a goal follows usual use", p._adviceCards().includes("A goal follows your usual use"));

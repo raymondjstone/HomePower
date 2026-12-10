@@ -1,0 +1,72 @@
+"""The year in review (#419). HA-free.
+
+The daily energy figures are kept for 120 days, so each month's report (core/monthly.py) is kept here as it is built,
+for three years: a year can then be reported whole. The year adds the months up and names the best and worst month."""
+from __future__ import annotations
+
+from typing import Any
+
+from .monthly import month_report, saved_text
+
+KEEP_MONTHS = 36
+SUMS = ("saved", "value", "bought", "charged_kwh", "discharged_kwh", "pv_kwh", "import_kwh", "export_kwh")
+
+
+class MonthArchive:
+    def __init__(self, data: Any = None) -> None:
+        d = data if isinstance(data, dict) else {}
+        self.months: dict[str, dict[str, Any]] = {k: v for k, v in d.items()
+                                                   if isinstance(k, str) and len(k) == 7 and k[4] == "-" and isinstance(v, dict)}
+
+    def dump(self) -> dict[str, Any]:
+        return self.months
+
+    def update(self, months: list[str], ledger_days: dict[str, Any], daily_days: dict[str, Any], capacity_wh: float,
+               co2: Any = None) -> None:
+        """Keep each month's report as it stands now (the current and the last month, called once a day). A month whose
+        days have aged out of the daily figures keeps what was kept before."""
+        for m in months:
+            r = month_report(m, ledger_days, daily_days, capacity_wh)
+            if r is None:
+                continue
+            r.pop("text", None)
+            if co2 is not None and (kg := co2(m)) is not None:
+                r["co2_kg"] = kg
+            old = self.months.get(m)
+            if old is None or r["days"] >= old.get("days", 0):
+                self.months[m] = r
+        for gone in sorted(self.months)[:-KEEP_MONTHS]:
+            del self.months[gone]
+
+    def year(self, year: str, currency: str) -> dict[str, Any] | None:
+        """The year's figures and a few lines of text; None for a year with nothing kept."""
+        ms = [self.months[k] for k in sorted(self.months) if k.startswith(year + "-")]
+        if not ms:
+            return None
+        r: dict[str, Any] = {"year": year, "months": len(ms), "days": sum(int(m.get("days") or 0) for m in ms)}
+        for k in SUMS:
+            r[k] = round(sum(float(m.get(k) or 0.0) for m in ms), 2 if k in ("saved", "value", "bought") else 1)
+        co2 = [float(m["co2_kg"]) for m in ms if m.get("co2_kg") is not None]
+        r["co2_kg"] = round(sum(co2), 1) if co2 else None
+        cyc = [float(m["cycles"]) for m in ms if m.get("cycles") is not None]
+        r["cycles"] = round(sum(cyc), 1) if cyc else None
+        used = r["pv_kwh"]
+        r["self_use_pct"] = round(100 * (1 - min(r["export_kwh"], used) / used)) if used >= 1 else None
+        full = [m for m in ms if int(m.get("days") or 0) >= 20]
+        best = max(full, key=lambda m: m.get("saved") or 0.0) if full else None
+        worst = min(full, key=lambda m: m.get("saved") or 0.0) if len(full) > 1 else None
+        r["best"] = None if best is None else {"month": best["month"], "saved": best["saved"]}
+        r["worst"] = None if worst is None else {"month": worst["month"], "saved": worst["saved"]}
+        r["by_month"] = [{"month": m["month"], "saved": m.get("saved"), "pv_kwh": m.get("pv_kwh"), "import_kwh": m.get("import_kwh")} for m in ms]
+        parts = [f"{year} ({r['months']} months recorded): the batteries {saved_text(r['saved'], currency)}."]
+        parts.append(f"In {r['charged_kwh']:g} kWh, out {r['discharged_kwh']:g} kWh"
+                     + (f", about {r['cycles']:g} full cycles" if r["cycles"] is not None else "") + ".")
+        if r["pv_kwh"] >= 1:
+            parts.append(f"Solar: {r['pv_kwh']:.0f} kWh" + (f", {r['self_use_pct']}% used at home" if r["self_use_pct"] is not None else "") + ".")
+        parts.append(f"Grid: {r['import_kwh']:.0f} kWh in, {r['export_kwh']:.0f} kWh out.")
+        if r["co2_kg"]:
+            parts.append(f"About {r['co2_kg']:g} kg of CO2 avoided.")
+        if best is not None and worst is not None and best is not worst:
+            parts.append(f"Best month {best['month']} ({currency}{best['saved']:.2f}), weakest {worst['month']} ({currency}{worst['saved']:.2f}).")
+        r["text"] = " ".join(parts)
+        return r

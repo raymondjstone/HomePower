@@ -66,6 +66,21 @@ export default (U) => {
     return `${low} ${res}${f.active ? ` ${_t("settings.keeping_now", { pct: f.pct })}` : ""}`;
   },
 
+  // Heating as storage (#413): what HomePower has raised or lowered just now.
+  _heatText() {
+    const h = (this.live.advice || {}).heat;
+    if (!h || !Object.keys(h.held || {}).length) return "";
+    return " " + Object.entries(h.held).map(([e, x]) => (x.phase === "boost" ? _t("settings.heat_now_boost", { entity: e, set_to: x.set_to, base: x.base }) : _t("settings.heat_now_cut", { entity: e, set_to: x.set_to, base: x.base }))).join(" ");
+  },
+
+  // Live Octopus prices (#411): when they were last read and for which tariffs.
+  _octopusText() {
+    const o = (this.live.advice || {}).octopus;
+    if (!o) return _t("settings.octopus_note_off");
+    return o.at ? _t("settings.octopus_note_read", { at: new Date(o.at).toLocaleString([], this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })), tariffs: o.tariffs.join(", ") })
+      : _t("settings.octopus_note_waiting");
+  },
+
   _settingsView() {
     const s = this.data.settings || {};
     const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step });
@@ -176,7 +191,21 @@ export default (U) => {
         num("payback_cost", _t("settings.payback_cost"), _t("settings.payback_cost_hint"), "any"),
         num("payback_before", _t("settings.payback_before"), "", "any"),
         { k: "voltage_entity", t: "entity", dom: ["sensor"], label: _t("settings.voltage_entity") },
-        num("voltage_high", _t("settings.voltage_high"), _t("settings.voltage_high_hint"))]],
+        num("voltage_high", _t("settings.voltage_high"), _t("settings.voltage_high_hint")),
+        { k: "good_time_sensors", t: "bool", label: _t("settings.good_time_sensors") },
+        { k: "soiling_watch", t: "bool", label: _t("settings.soiling_watch") },
+        { k: "gauge_watch", t: "bool", label: _t("settings.gauge_watch") },
+        { k: "alarm_help", t: "bool", label: _t("settings.alarm_help") },
+        { k: "year_report", t: "bool", label: _t("settings.year_report") },
+        { k: "bill_kwh_entity", t: "entity", dom: ["sensor"], label: _t("settings.bill_kwh_entity"), hint: _t("settings.bill_kwh_hint") },
+        { k: "bill_cost_entity", t: "entity", dom: ["sensor"], label: _t("settings.bill_cost_entity"), hint: _t("settings.bill_cost_hint") },
+        num("bill_standing", _t("settings.bill_standing"), _t("settings.bill_standing_hint"), "any"),
+        num("bill_drift_pct", _t("settings.bill_drift_pct"))]],
+      [_t("settings.heat_storage"), "mdi:radiator", [
+        { k: "heat_note", t: "note", label: _t("settings.heat_note") },
+        { k: "heat_entities", t: "text", label: _t("settings.heat_entities"), hint: _t("settings.heat_entities_hint") + this._heatText() },
+        num("heat_boost_c", _t("settings.heat_boost_c"), "", "0.5"),
+        num("heat_cut_c", _t("settings.heat_cut_c"), _t("settings.heat_cut_hint"), "0.5")]],
       [_t("settings.protect_loads"), "mdi:ev-station", [{ k: "load_rules", t: "rules", label: _t("settings.don_t_charge_discharge_the_battery") },
         { k: "ev_protect", t: "bool", label: _t("settings.ev_protect_label") + (this.live.big_loads && this.live.big_loads.length ? ` ${_t("settings.ev_protect_found", { p0: this.live.big_loads.map(esc).join(", ") })}` : "") }]],
       [_t("settings.alerts_heads_ups"), "mdi:bell", [{ k: "suppressed_list", t: "suppressed" }, { k: "notify_service", t: "text", label: _t("settings.also_send_alerts_to_e_g"), hint: _t("settings.alerts_always_appear_as_home_assistant") },
@@ -189,7 +218,10 @@ export default (U) => {
         { k: "weekly_digest", t: "bool", label: _t("settings.also_send_a_weekly_digest_every") },
         { k: "monthly_report", t: "bool", label: _t("settings.monthly_report_label") },
         { k: "quiet_start", t: "time", label: _t("settings.quiet_start"), hint: _t("settings.quiet_hint") },
-        { k: "quiet_end", t: "time", label: _t("settings.quiet_end") }]],
+        { k: "quiet_end", t: "time", label: _t("settings.quiet_end") },
+        { k: "preview_time", t: "time", label: _t("settings.preview_time"), hint: _t("settings.preview_hint") },
+        { k: "notify_routes", t: "area", label: _t("settings.notify_routes") },
+        { k: "notify_routes_note", t: "note", label: _t("settings.notify_routes_hint") }]],
       [_t("settings.solar_surplus"), "mdi:water-boiler", [
         { k: "divert_entity", t: "entity", dom: ["switch", "input_boolean"], label: _t("settings.switch_this_on_when_the_batteries"), hint: (this.live.divert ? `${_t("settings.currently", { p0: this.live.divert.on ? _t("settings.on") : _t("settings.off") })} ` : "") + _t("settings.for_example_an_immersion_heater_switched") },
         num("divert_export_w", _t("settings.export_needed_to_switch_it_on"), _t("settings.roughly_the_power_the_device_uses")),
@@ -202,7 +234,9 @@ export default (U) => {
       [_t("settings.compare_tariffs"), "mdi:scale-balance", [
         { k: "compare_tariffs_note", t: "note", label: _t("settings.homepower_records_your_grid_import_and") },
         { k: "compare_tariffs", t: "area", label: _t("settings.tariffs_one_per_line") },
-        { k: "compare_tariffs_lines", t: "lines", label: "" }]],
+        { k: "compare_tariffs_lines", t: "lines", label: "" },
+        { k: "octopus_region", t: "select", label: _t("settings.octopus_region"), options: [["", _t("settings.octopus_region_off")], ...Object.entries(this.live.octopus_regions || {}).map(([r, n]) => [esc(r), `${esc(r)}: ${esc(n)}`])] },
+        { k: "octopus_note", t: "note", label: this._octopusText() }]],
       [_t("settings.ecoflow"), "mdi:flash", [{ k: "ecoflow_live", t: "bool", label: _t("settings.use_ecoflow_s_live_feed_for") },
         { k: "ecoflow_live_note", t: "note", label: _t("settings.off_by_default_it_opens_a") + this._liveText() }]],
       [_t("settings.finding_batteries"), "mdi:lan-pending", [{ k: "auto_discover", t: "bool", label: _t("settings.find_batteries_automatically") },
@@ -264,7 +298,8 @@ export default (U) => {
         .map(([n, a, b, x]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${[esc(n), x ? "" : `${a}-${b}`].filter(Boolean).join(" ")}</button>`).join("")}</div><span class="hint">${_t("settings.fills_the_two_time_boxes_below")}</span>`;
       if (f.t === "backup") return `<p class="hint" style="margin-top:0">${_t("settings.save_everything_batteries_schedules_goals_scenes")}</p>
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="bk-secrets">${_t("settings.include_ecoflow_access_keys_in_the")}</label>
-        <div class="presets"><button class="btn sm" data-act="do-export"><ha-icon icon="mdi:download"></ha-icon>${_t("settings.download_backup")}</button></div>
+        <div class="presets"><button class="btn sm" data-act="do-export"><ha-icon icon="mdi:download"></ha-icon>${_t("settings.download_backup")}</button><button class="btn sm" data-act="do-export-setup"><ha-icon icon="mdi:content-copy"></ha-icon>${_t("settings.download_setup_copy")}</button></div>
+        <span class="hint">${_t("settings.setup_copy_hint")}</span>
         <div class="f"><label>${_t("settings.restore_from_a_backup_file")}</label><input type="file" id="imp-file" accept=".json,application/json"></div>
         <div class="presets"><button class="btn sm" data-act="do-import"><ha-icon icon="mdi:upload"></ha-icon>${_t("settings.restore")}</button></div><div class="err" id="bk-msg"></div>
         <div class="f" style="margin-top:12px"><label>${_t("settings.automatic_daily_copies_kept_in_home")}</label>${(this._backups || []).length ? this._backups.map((b) => `<div style="display:flex;gap:10px;align-items:center;margin:4px 0"><span>${esc(b.name.replace(/^homepower-|\.json$/g, ""))}</span><span class="sub">${_t("settings.kb", { p0: Math.max(1, Math.round(b.size / 1024)) })}</span><button class="btn sm" data-act="restore-backup" data-id="${esc(b.name)}">${_t("settings.restore")}</button></div>`).join("") : `<span class="hint">${_t("settings.none_yet_the_first_is_written")}</span>`}</div>

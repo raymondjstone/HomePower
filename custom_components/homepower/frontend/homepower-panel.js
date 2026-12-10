@@ -776,6 +776,16 @@ ${esc(where)}</pre></div>`;
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         return;
       }
+      case "do-export-setup": {      // a setup copy for another Home Assistant (#420): no keys, addresses or serial numbers
+        const msg = this.shadowRoot.getElementById("bk-msg");
+        const dump = await this._call({ type: "homepower/export_setup" }, (m) => { msg.textContent = m; }, true);
+        if (!dump) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(dump, null, 2)], { type: "application/json" }));
+        a.download = `homepower-setup-${this._today()}.json`; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        return;
+      }
       case "do-import": {
         const f = this.shadowRoot.getElementById("imp-file").files[0], msg = this.shadowRoot.getElementById("bk-msg");
         if (!f) { msg.textContent = _t("panel.choose_a_backup_file_first"); return; }
