@@ -1154,27 +1154,27 @@ small), so a card has something to show the day it is switched on.
   n3rgy one, in kWh or Wh) and optionally its daily cost sensor. HomePower adds up what it counts and what the sensor
   rises by each day (a total starting again at midnight counts from 0), and Insights shows the last days side by side.
   Over 7 whole days (at least 5; a day HomePower was not running all through is left out) it says how far apart they
-  are, and when that is further than the limit you set (10 % by default) sends one message a day, taken down when
+  are, and when that is further than the limit you set (10 % by default) sends one message a day (from 08:00), taken down when
   they agree again. Add your standing charge so the cost comparison includes it.
 - **Dirty or shaded panels** (Settings > Advice and extras, #415): with a solar forecast, the solar each day against
   what was forecast that morning. When the good days of the last two weeks give at least 15 % less of the forecast than
   the six weeks before, Insights says so and one message is sent (taken down when it recovers). Dull days (under 2 kWh
   forecast) are left out; it needs a few weeks first.
 - **Charge readings that jump or stick** (Settings > Advice and extras, #416): a battery's charge level that changes
-  by 8 % or more within two minutes while almost no energy flowed, or stays the same while 10 % of its capacity flowed
+  by 8 % or more while far less energy flowed than that change stands for, or stays the same while 20 % of its capacity flowed
   in or out (not at the top, where batteries balance), is listed on Insights and messaged once a day: a sign its gauge
   needs a full charge to recalibrate.
-- **Alarms in plain words** (Settings > Alerts, #417): an Anker X1 system alarm comes with what it means and what to
+- **Alarms in plain words** (Settings > Advice and extras, #417): an Anker X1 system alarm comes with what it means and what to
   do, in the message and on the battery's card, and a battery whose own status is *Fault* raises an alert of its own.
   Only the X1's system alarms and the Fault status are documented by Anker; EcoFlow publishes no alarm codes, so those
   stay as the battery gives them.
-- **Year in review** (Settings > Alerts, #419): HomePower keeps each month's totals (saved, energy in and out, solar,
+- **Year in review** (Settings > Advice and extras, #419): HomePower keeps each month's totals (saved, energy in and out, solar,
   grid, CO2) for three years, Insights shows each year, and on 1 January one message sums up the year before.
 - **Heating and hot water as storage** (Settings > Heating and hot water as storage, #413): pick water heaters and
   thermostats (water_heater or climate entities). In cheap or paid hours HomePower raises their target by the degrees
   you set (5 by default), in the dearest hours of a day with varying prices it lowers it (2 by default), and otherwise
   puts back your own. A target you change yourself while it is raised is left as you set it until the next period, and
-  every target is put back when HomePower stops. Within each entity's own range.
+  every target is put back when HomePower stops. Within each entity's own range and step; one switched off is left alone.
 - **Good time to use power** (Settings > Advice and extras, #414): three binary sensors, *Cheap rate now*, *Low-carbon
   power now* (the lowest third of the coming day, with a carbon intensity forecast) and *Solar surplus now* (exporting
   at least 300 W), and a *Next cheap rate* timestamp sensor, for your own automations (a dishwasher, an EV charger).
@@ -1209,7 +1209,8 @@ EcoFlow keys are only included if you tick the box.
 **Setup copy** (panel > Settings, #420): a file with your schedules, goals, scenes and settings but no addresses, keys
 or Pushover details, to set up another house or start again. Restored on another Home Assistant, its batteries are
 matched to that one's by name (else by model, where it has only one of that model); schedules and goals for batteries
-not found there are left out and listed. Batteries, meters and sockets are not copied.
+not found there are left out and listed, and so are settings naming an entity or notify service that Home Assistant does
+not have (its own choice is kept). Batteries, meters and sockets are not copied.
 
 ## Settings reference
 

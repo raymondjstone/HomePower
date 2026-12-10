@@ -223,8 +223,12 @@ async def main():
     setup["batteries"] = [{**b, "device_id": "elsewhere"} for b in setup["batteries"]]           # (that house's own ids)
     setup["schedules"] = [{"id": "Copied", "start": "01:00", "end": "02:00", "mode": "hold", "device_ids": ["elsewhere"]},
                           {"id": "lost", "start": "01:00", "end": "02:00", "mode": "hold", "device_ids": ["gone"]}]
+    setup["settings"] = {**setup["settings"], "grid_import_entity": "sensor.elsewhere", "notify_service": "notify.elsewhere"}
+    grid_before = entry.options.get("grid_import_entity")
     res = await must("homepower/import", data=setup)
     assert res["added"]["devices"] == 0 and res["added"]["schedules"] == 1 and any("lost" in n for n in res["skipped"]), res
+    assert any("sensor.elsewhere" in n for n in res["skipped"]) and any("notify.elsewhere" in n for n in res["skipped"]), res
+    assert store["options"].get("grid_import_entity") == grid_before and store["options"].get("notify_service") != "notify.elsewhere"   # that house's: not used here
     assert mgr.schedules["Copied"]["device_ids"] == ["a"] and "lost" not in mgr.schedules, mgr.schedules
     await must("homepower/schedule/delete", schedule_id="Copied")
     # ---- the register watch, labels, what-if, readiness, decisions and the saved copies

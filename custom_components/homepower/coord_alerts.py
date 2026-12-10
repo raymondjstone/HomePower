@@ -227,7 +227,7 @@ class AlertsMixin:
                 await self._phone_failed(svc, err)
         if pushover:      # Pushover (#294)
             try:
-                if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1):
+                if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1, sent_to=services):
                     await self._phone_ok("Pushover")
             except Exception as err:  # noqa: BLE001 - as above
                 await self._phone_failed("Pushover", err)
@@ -277,10 +277,10 @@ class AlertsMixin:
         snooze = [{"action": f"{ACTION_SNOOZE}{key}", "title": "Snooze a day"}] if ":" in key or key == "tariffdrift" else []
         return [*snooze, {"action": ACTION_BACKUP, "title": "Backup now"}, {"action": ACTION_HOLD, "title": "Hold 2 h"}, *safe]
 
-    async def _pushover(self, message: str, priority: int | None = None, title: str = "HomePower") -> bool:
+    async def _pushover(self, message: str, priority: int | None = None, title: str = "HomePower", sent_to: list[str] | None = None) -> bool:
         """Send one message to Pushover: through its Home Assistant integration when that is set up, else straight to its API
         with the keys typed in Settings. False when there is nothing to send it with (or it already goes there as the notify
-        service); RuntimeError with Pushover's words if it was not taken."""
+        service, or `sent_to`, where this message already went); RuntimeError with Pushover's words if it was not taken."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
         from aiohttp import ClientTimeout
@@ -291,8 +291,8 @@ class AlertsMixin:
         prio = s.pushover_priority if priority is None else priority
         svc = self.pushover_service()
         if svc is not None:
-            if svc == s.notify_service:
-                return False                     # alerts already go to it as the notify service: not twice
+            if svc in ([s.notify_service] if sent_to is None else sent_to):
+                return False                     # this message already goes to it as a notify service: not twice
             data: dict[str, Any] = {"priority": prio}
             if s.pushover_sound:
                 data["sound"] = s.pushover_sound

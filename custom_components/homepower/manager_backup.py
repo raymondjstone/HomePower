@@ -115,7 +115,14 @@ class BackupMixin:
 
         notes: list[str] = []
         if is_setup(data):
+            from .core.settings import ENTITY_KEYS
+            from .core.setup_copy import drop_missing
+
             data, notes = remap(data, list(self.devices.values()))
+            data["settings"], more = drop_missing(
+                data["settings"], ENTITY_KEYS, lambda e: self.hass.states.get(e) is not None,
+                lambda svc: "." in svc and self.hass.services.has_service(*svc.split(".", 1)))
+            notes += more
         if not isinstance(data, dict) or data.get("homepower_export") != 1:
             raise ValidationError("this is not a HomePower export file")
         before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes), dict(self.meters), dict(self.sockets))

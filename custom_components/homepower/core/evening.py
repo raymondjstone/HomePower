@@ -41,7 +41,7 @@ def preview_text(events: list[PlanEvent], now: datetime, until: datetime, *, soc
     own = [e for e in ahead if e.summary not in (CHEAP, EVENT)]
     parts = ["Tonight and tomorrow:"]
     if soc is not None:
-        parts.append(f"the batteries are at {soc:g}% now.")
+        parts.append(f"the batteries are at {soc:.0f}% now.")
     if cheap:
         parts.append("Cheap rate " + ", ".join(f"{_hm(e.start, now)}-{_hm(e.end, now)}" for e in cheap[:3]) + ".")
     for e in grid[:2]:

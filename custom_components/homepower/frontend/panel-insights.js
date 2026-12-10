@@ -167,7 +167,7 @@ export default (U) => {
     }
     if (A.year) {          // the year in review (#419)
       const years = Object.keys(A.year).sort().reverse();
-      const body = years.map((y) => { const Y = A.year[y]; return `<h3 style="margin:8px 0 4px">${esc(y)}</h3><p>${esc(Y.text)}</p><div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.year_import")}</th></tr>${Y.by_month.map((m) => `<tr><td>${esc(m.month)}</td><td>${money(m.saved)}</td><td>${m.pv_kwh}</td><td>${m.import_kwh}</td></tr>`).join("")}</table></div>`; }).join("");
+      const body = years.map((y) => { const Y = A.year[y]; return `<h3 style="margin:8px 0 4px">${esc(y)}</h3><p>${esc(Y.text)}</p><div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.year_import")}</th></tr>${Y.by_month.map((m) => `<tr><td>${esc(m.month)}</td><td>${m.saved == null ? "–" : money(m.saved)}</td><td>${m.pv_kwh ?? "–"}</td><td>${m.import_kwh ?? "–"}</td></tr>`).join("")}</table></div>`; }).join("");
       out += card("mdi:calendar-star", _t("insights.year_title"), body || `<p class="sub">${_t("insights.year_none")}</p>`, _t("insights.year_foot"));
     }
     return out;

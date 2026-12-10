@@ -58,14 +58,16 @@ class MonthArchive:
         r["best"] = None if best is None else {"month": best["month"], "saved": best["saved"]}
         r["worst"] = None if worst is None else {"month": worst["month"], "saved": worst["saved"]}
         r["by_month"] = [{"month": m["month"], "saved": m.get("saved"), "pv_kwh": m.get("pv_kwh"), "import_kwh": m.get("import_kwh")} for m in ms]
-        parts = [f"{year} ({r['months']} months recorded): the batteries {saved_text(r['saved'], currency)}."]
+        parts = [f"{year} ({r['months']} month{'' if r['months'] == 1 else 's'} recorded): the batteries {saved_text(r['saved'], currency)}."]
         parts.append(f"In {r['charged_kwh']:g} kWh, out {r['discharged_kwh']:g} kWh"
                      + (f", about {r['cycles']:g} full cycles" if r["cycles"] is not None else "") + ".")
         if r["pv_kwh"] >= 1:
             parts.append(f"Solar: {r['pv_kwh']:.0f} kWh" + (f", {r['self_use_pct']}% used at home" if r["self_use_pct"] is not None else "") + ".")
         parts.append(f"Grid: {r['import_kwh']:.0f} kWh in, {r['export_kwh']:.0f} kWh out.")
-        if r["co2_kg"]:
-            parts.append(f"About {r['co2_kg']:g} kg of CO2 avoided.")
+        if r["co2_kg"] and r["co2_kg"] > 0:
+            parts.append(f"The batteries and solar avoided about {r['co2_kg']:g} kg of CO2.")
+        elif r["co2_kg"]:
+            parts.append(f"Charging from the grid added about {-r['co2_kg']:g} kg of CO2 more than the batteries and solar avoided.")
         if best is not None and worst is not None and best is not worst:
             parts.append(f"Best month {best['month']} ({currency}{best['saved']:.2f}), weakest {worst['month']} ({currency}{worst['saved']:.2f}).")
         r["text"] = " ".join(parts)

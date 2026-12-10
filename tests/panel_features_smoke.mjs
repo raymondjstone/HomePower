@@ -373,14 +373,14 @@ p.live.alerts = [];
       drift: { days: 7, own_kwh: 87.5, sup_kwh: 70, kwh_pct: 25, own_cost: 17.5, sup_cost: 17.5, cost_pct: 0 }, limit_pct: 10 },
     soiling: { recent: 0.7, usual: 0.9, drop_pct: 22.2, flagged: true, weeks: [{ week: "2026-11-01", ratio: 0.9, days: 5 }] },
     gauge: [{ did: "a", name: "Garage <b>", day: "2026-12-09", at: "10:01", kind: "jump", from: 31, to: 22 }, { did: "a", name: "Garage", day: "2026-12-09", at: "11:00", kind: "stuck", from: 5, to: 5, kwh: 1.2 }],
-    year: { 2026: { text: "2026 (3 months recorded): saved", by_month: [{ month: "2026-01", saved: 3, pv_kwh: 5, import_kwh: 3 }] } },
+    year: { 2026: { text: "2026 (3 months recorded): saved", by_month: [{ month: "2026-01", saved: 3, pv_kwh: 5, import_kwh: 3 }, { month: "2026-02", saved: null }] } },
     heat: { entities: ["water_heater.tank"], held: { "water_heater.tank": { base: 50, set_to: 55, phase: "boost" } }, boost: 5, cut: 2 },
     octopus: { region: "C", region_name: "London", at: "2026-12-10T08:00:00+00:00", tariffs: ["Octopus Go"] } };
   const mx = p._adviceCards();
   must("more: bill check (#410)", mx.includes("Bill check") && mx.includes("12.5 / 10") && mx.includes("(+25%)") && mx.includes("Further apart than 10%") && mx.includes("(not counted whole)"));
   must("more: panels against the forecast (#415)", mx.includes("Panels against the forecast") && mx.includes("0.7 of the forecast") && mx.includes("worth a look") && mx.includes("11-01: 0.9"));
   must("more: charge readings (#416)", mx.includes("Charge readings") && mx.includes("jumped 31% to 22%") && mx.includes("sat at 5% while 1.2 kWh flowed") && mx.includes("Garage &lt;b&gt;"));
-  must("more: year in review (#419)", mx.includes("Year in review") && mx.includes("2026 (3 months recorded)") && mx.includes("2026-01"));
+  must("more: year in review (#419)", mx.includes("Year in review") && mx.includes("2026 (3 months recorded)") && mx.includes("2026-01") && !mx.includes("null") && mx.includes("<td>2026-02</td><td>–</td><td>–</td><td>–</td>"));
   const stx = p._settingsView();
   must("more: settings fields (#410-#419)", ["st-bill_kwh_entity", "st-heat_entities", "st-preview_time", "st-notify_routes", "st-octopus_region", "st-good_time_sensors", "do-export-setup"].every((k) => stx.includes(k)));
   must("more: heating now (#413)", stx.includes("water_heater.tank raised to 55 (your own 50)"));

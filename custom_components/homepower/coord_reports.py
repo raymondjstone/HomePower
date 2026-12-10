@@ -738,10 +738,10 @@ class ReportsMixin:
                        else max(x["price"] for x in dear))
                 wins = wins or [(w[0], w[1]) for w in low.get("windows") or [] if len(w) == 2]
                 return comparison_lines(round(top, 4), main(cheap) if cheap is not None else round(low["price"], 4), wins,
-                                        live=self.octopus_lines())
+                                        live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None))
             peak = rates.price_at(dt_util.now())                         # one level seen (or not yet known): a flat tariff
 
-        return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines())    # (today's Octopus prices, #411)
+        return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None))    # (today's Octopus prices, #411)
 
     def _pv_since_used(self) -> float:
         """What the panels gave since solar energy used started being counted, the figure that is compared with it."""

@@ -10,9 +10,10 @@ from typing import Any
 
 from .energy import finite, is_day
 
-JUMP_PCT = 8.0               # a step this large in one reading ...
-JUMP_MAX_FLOW = 0.02         # ... while less than this share of the capacity flowed (a real charge cannot move it so fast)
-STUCK_FLOW = 0.10            # the level unchanged while this share of the capacity flowed in or out
+JUMP_PCT = 8.0               # a change this large ...
+JUMP_FLOW_SHARE = 0.25       # ... while less than this share of the energy it stands for flowed since the level last changed
+                             # (a level that refreshes slowly catches up in one step, with the energy flowed meanwhile)
+STUCK_FLOW = 0.20            # the level unchanged while this share of the capacity flowed in or out
 STUCK_MIN_W = 100.0          # (a trickle under this is standby noise, not flow)
 STUCK_TOP = 98.0             # at the top a battery balances its cells for hours at a steady level: not stuck
 MAX_STEP_S = 120.0
@@ -29,6 +30,7 @@ class GaugeWatch:
         self._last: dict[str, tuple[float, float]] = {}        # device -> (level, wall time)
         self._flow: dict[str, tuple[float, float]] = {}        # device -> (level it has sat at, kWh moved since)
         self._stuck: set[str] = set()                           # stuck now (said once per spell)
+        self._since: dict[str, float] = {}                      # device -> kWh moved since its level last changed
 
     def dump(self) -> dict[str, Any]:
         return {"events": self.events}
@@ -37,6 +39,7 @@ class GaugeWatch:
         self.events = [e for e in self.events if e.get("did") != did]
         self._last.pop(did, None)
         self._flow.pop(did, None)
+        self._since.pop(did, None)
         self._stuck.discard(did)
 
     def _add(self, e: dict[str, Any]) -> dict[str, Any]:
@@ -51,6 +54,7 @@ class GaugeWatch:
         if soc is None or capacity_wh <= 0:
             self._last.pop(did, None)
             self._flow.pop(did, None)
+            self._since.pop(did, None)
             return None
         soc = finite(soc)
         last = self._last.get(did)
@@ -58,10 +62,14 @@ class GaugeWatch:
         step = wall - last[1] if last is not None else None
         if last is None or step is None or not 0 < step <= MAX_STEP_S:
             self._flow[did] = (soc, 0.0)
+            self._since[did] = 0.0
             return None
         moved = abs(finite(power_w)) * step / 3_600_000                     # kWh this step
         cap = capacity_wh / 1000
-        if abs(soc - last[0]) >= JUMP_PCT and moved < JUMP_MAX_FLOW * cap:
+        since = self._since.get(did, 0.0) + moved
+        self._since[did] = 0.0 if soc != last[0] else since
+        change = abs(soc - last[0])
+        if change >= JUMP_PCT and since < JUMP_FLOW_SHARE * change / 100 * cap:
             self._flow[did] = (soc, 0.0)
             self._stuck.discard(did)
             return self._add({"did": did, "day": day, "at": at, "kind": "jump", "from": round(last[0], 1), "to": round(soc, 1)})

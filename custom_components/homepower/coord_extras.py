@@ -19,6 +19,7 @@ from .core.extras import CarbonLog, CrossLog, FullCharge, VoltageLog, cross_w, d
 from .core.engine import own_charge_limit
 from .core.models import Actual
 from .core.rates import RateTable
+from .core.routes import URGENT_KINDS
 from .coord_base import _LOGGER, MONEY_SAVED, _real
 
 if TYPE_CHECKING:
@@ -29,9 +30,7 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
     from .manager import HomePowerManager
 
-# phone messages that are sent at once even in quiet hours (#365): a battery that stopped answering, failing or stuck, the
-# grid down, a battery alarm or its protection, and a trial handing control back
-URGENT_KINDS = ("offline", "unusable", "error", "stuck", "grid", "alarm", "protect", "trial", "unconfirmed")
+# phone messages sent at once even in quiet hours (#365) are core/routes.py's URGENT_KINDS, Settings > Alerts' "urgent" group (#418)
 # ... and ones only of use within the next half-hour, dropped rather than held: "cheap rate starts at 23:30" is no use at 07:00
 TIMELY_KEYS = ("event_cheap", "event_preview")     # (the evening preview, #412: held till morning it is about the past)
 # After a restart every standing alert is raised afresh. One whose message reached the phone before is not sent again (#400);

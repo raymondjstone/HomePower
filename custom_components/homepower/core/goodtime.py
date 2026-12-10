@@ -41,9 +41,11 @@ def green_now(intensity_at: Callable[[datetime], float | None], now: datetime) -
 
 
 def surplus(grid_w: float | None, solar_w: float | None, house_w: float | None) -> bool | None:
-    """Spare solar: exporting, or (with no grid reading) the solar above the house's use. None when nothing tells."""
+    """Spare solar: exporting, or solar above the house's use (going into the batteries, which a load could use instead:
+    with batteries that keep the grid at 0, nothing is ever exported). None when nothing tells."""
+    known = []
     if grid_w is not None:
-        return grid_w <= -SURPLUS_W
+        known.append(grid_w <= -SURPLUS_W)
     if solar_w is not None and house_w is not None:
-        return solar_w - house_w >= SURPLUS_W
-    return None
+        known.append(solar_w - house_w >= SURPLUS_W)
+    return any(known) if known else None

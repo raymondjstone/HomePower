@@ -103,23 +103,26 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str,
 
 
 def comparison_lines(current_peak: float | None = None, current_cheap: float | None = None,
-                     current_windows: list[tuple[str, str]] | None = None, live: dict[str, dict[str, Any]] | None = None) -> str:
+                     current_windows: list[tuple[str, str]] | None = None, live: dict[str, dict[str, Any]] | None = None,
+                     current_standing: float | None = None) -> str:
     """Ready-made lines for the tariff comparison: what you are on now (from your own prices) first, then the common ones
     at typical prices, or at today's prices for your region where `live` has them (core/octopus_live.py, #411). The format
-    is core/tariffs.py's."""
+    is core/tariffs.py's. Standing charges only with your own known (`current_standing`): one side alone would be unfair."""
     from .octopus_live import lines as live_lines
 
     lines = []
     if current_peak is not None:
         w = ", ".join(f"{a}-{b}" for a, b in (current_windows or []))
         cheap = f"; cheap={current_cheap:g}; window={w}" if current_cheap is not None and w else ""
-        lines.append(f"My tariff; peak={current_peak:g}{cheap}")
+        own = f"; standing={current_standing:g}" if current_standing is not None else ""
+        lines.append(f"My tariff; peak={current_peak:g}{cheap}{own}")
     live = live or {}
+    fair = current_standing is not None
     for k in KNOWN:
-        if k.name in live and (got := live_lines({k.name: live[k.name]})):
+        if k.name in live and (got := live_lines({k.name: live[k.name]}, fair)):
             lines.append(got[0])
         else:
             lines.append(f"{k.name}; peak={k.peak:g}; cheap={k.cheap:g}; window={', '.join(f'{a}-{b}' for a, b in k.windows)}")
     known = {k.name for k in KNOWN}
-    lines += live_lines({n: t for n, t in live.items() if n not in known})     # (a flat one: Flexible Octopus)
+    lines += live_lines({n: t for n, t in live.items() if n not in known}, fair)     # (a flat one: Flexible Octopus)
     return "\n".join(lines)

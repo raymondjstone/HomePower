@@ -6,6 +6,7 @@ the settings (no keys, passwords or user keys), schedules, goals and scenes, and
 schedules and goals can be pointed at the batteries there. No addresses, serial numbers or keys are in it."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 SECRET_SETTINGS = ("pushover_user", "pushover_token")
@@ -76,4 +77,30 @@ def remap(data: dict[str, Any], ours: list[dict[str, Any]]) -> tuple[dict[str, A
     missing = [names.get(b, b) for b in names if b not in ids]
     if missing:
         notes.append("batteries not found here (add them, then import again): " + ", ".join(missing))
+    return out, notes
+
+
+def drop_missing(settings: dict[str, Any], entity_keys: tuple[str, ...], exists: Callable[[str], bool],
+                 service_exists: Callable[[str], bool]) -> tuple[dict[str, Any], list[str]]:
+    """Settings naming an entity (or a notify service) that is not in this Home Assistant are left out, so a copy from
+    another house does not point the grid reading, say, at a sensor that is not here. The rest is kept; each left out is
+    said."""
+    out, notes = dict(settings), []
+    for k in entity_keys:
+        v = out.get(k)
+        names = [p.strip() for p in str(v or "").split(",") if p.strip()]
+        gone = [n for n in names if not exists(n)]
+        if gone:
+            del out[k]
+            notes.append(f"settings: {k} left as it is here ({', '.join(gone)} is not in this Home Assistant)")
+    svc = str(out.get("notify_service") or "").strip()
+    if svc and not service_exists(svc):
+        del out["notify_service"]
+        notes.append(f"settings: notify_service left as it is here ({svc} is not in this Home Assistant)")
+    routes = str(out.get("notify_routes") or "")
+    gone = sorted({t for line in routes.splitlines() if ":" in line for t in (x.strip() for x in line.split(":", 1)[1].split(","))
+                   if t.startswith("notify.") and not service_exists(t)})
+    if gone:
+        del out["notify_routes"]
+        notes.append(f"settings: notify_routes left as it is here ({', '.join(gone)} is not in this Home Assistant)")
     return out, notes

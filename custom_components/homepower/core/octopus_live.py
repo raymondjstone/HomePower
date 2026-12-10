@@ -133,8 +133,9 @@ def day_span(now: datetime) -> tuple[datetime, datetime]:
     return a, b
 
 
-def lines(live: dict[str, dict[str, Any]]) -> list[str]:
-    """Comparison lines (core/tariffs.py's form) from the live prices, in PRODUCTS' order."""
+def lines(live: dict[str, dict[str, Any]], standing: bool = True) -> list[str]:
+    """Comparison lines (core/tariffs.py's form) from the live prices, in PRODUCTS' order. `standing` False: without the
+    standing charge (compared with a tariff whose own is not known, it would count against these alone)."""
     out = []
     for name in PRODUCTS:
         t = live.get(name)
@@ -143,7 +144,7 @@ def lines(live: dict[str, dict[str, Any]]) -> list[str]:
         line = f"{name}; peak={t['peak']:g}"
         if t.get("cheap") is not None and t.get("windows"):
             line += f"; cheap={t['cheap']:g}; window={', '.join(f'{a}-{b}' for a, b in t['windows'])}"
-        if t.get("standing") is not None:
+        if standing and t.get("standing") is not None:
             line += f"; standing={t['standing']:g}"
         out.append(line)
     return out

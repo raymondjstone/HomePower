@@ -15,6 +15,7 @@ MAX_RISE_KWH = 100.0        # more than this between two readings is a misread (
 MAX_RISE_COST = 100.0
 WINDOW_DAYS = 7             # the drift is judged over this many whole days ...
 MIN_DAYS = 5                # ... once at least this many of them have both figures
+RESET_BY_H = 3              # a daily total may start again this late after midnight (its supplier's data arriving late)
 KWH_UNITS = {"kwh": 1.0, "wh": 0.001, "mwh": 1000.0}
 PENCE_UNITS = ("p", "gbx", "pence", "c", "cent", "cents")
 
@@ -55,9 +56,13 @@ class BillLog:
         last: dict[Any, Any] = raw_last if isinstance(raw_last, dict) else {}
         # each supplier sensor's last reading, kept over a restart so the rise while Home Assistant was stopped still counts
         self.last: dict[str, float] = {k: finite(v) for k, v in last.items() if k in ("kwh", "cost") and v is not None}
+        raw_at = d.get("last_day")
+        self.last_day: dict[str, str] = {k: v for k, v in raw_at.items() if k in self.last and is_day(v)} if isinstance(raw_at, dict) else {}
+        raw_reset = d.get("reset_day")
+        self.reset_day: dict[str, str] = {k: v for k, v in raw_reset.items() if k in self.last and is_day(v)} if isinstance(raw_reset, dict) else {}
 
     def dump(self) -> dict[str, Any]:
-        return {"days": self.days, "last": self.last}
+        return {"days": self.days, "last": self.last, "last_day": self.last_day, "reset_day": self.reset_day}
 
     def _day(self, day: str) -> dict[str, float]:
         d = self.days.setdefault(day, {})
@@ -76,13 +81,20 @@ class BillLog:
         if price is not None:
             d["own_cost"] += max(0.0, kwh) * price
 
-    def add_supplier(self, day: str, key: str, value: float | None) -> None:
+    def add_supplier(self, day: str, key: str, value: float | None, hour: int = 12) -> None:
         """A supplier sensor's reading ("kwh" or "cost"): its rise since the last reading is the day's. A reading lower than
-        the last is the counter starting again (a daily total at midnight): the new reading is all rise."""
+        the last is the counter starting again (a daily total), once a day: at the first reading of a new day, or in the
+        small hours (a total that starts again a little after midnight). Lower at any other time it is a glitch (an
+        integration restarting reads 0 for a moment): ignored, or the day would be counted twice when it comes back."""
         if value is None:
             return
         last = self.last.get(key)
-        self.last[key] = value
+        if last is not None and value < last:
+            new_day = self.last_day.get(key) != day
+            if not new_day and not (hour < RESET_BY_H and self.reset_day.get(key) != day):
+                return
+            self.reset_day[key] = day
+        self.last[key], self.last_day[key] = value, day
         top = MAX_RISE_KWH if key == "kwh" else MAX_RISE_COST
         if last is None:
             return                                     # the first reading: only where counting starts from

@@ -244,6 +244,29 @@ async def main():
     coord.heat_held["water_heater.tank"] = coord.heat_held.get("water_heater.tank") or __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
     await coord._release_heat()                          # gone from Home Assistant: forgotten
     assert not coord.heat_held
+    # a thermostat taking whole degrees, then switched off while lowered: left alone, and not put back
+    hass.services.async_register("climate", "set_temperature", set_temp)
+    hass.states.async_set("climate.lounge", "heat", {"temperature": 20.5, "target_temp_step": 1, "min_temp": 7, "max_temp": 30})
+    save(heat_entities="climate.lounge")
+    coord._cheap_now = False
+    coord._rates = lambda: agile
+    n = len(calls)
+    await coord._heat_storage(now, 4000.0, agile)
+    await hass.async_block_till_done()
+    assert calls[n:] == [{"entity_id": "climate.lounge", "temperature": 19.0}], calls[n:]
+    hass.states.async_set("climate.lounge", "off", {"temperature": 19.0, "target_temp_step": 1})
+    await coord._heat_storage(now, 4100.0, agile)
+    assert "climate.lounge" not in coord.heat_held and len(calls) == n + 1
+    await coord._heat_storage(now, 4200.0, agile)       # (off: nothing)
+    hass.states.async_set("climate.lounge", "heat", {"temperature": 19.0, "target_temp_step": 1})
+    coord.heat_held["climate.lounge"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(19.0, 19.0, "cut")
+    await coord._release_heat()                          # (already at the user's own: nothing to send)
+    hass.states.async_set("climate.lounge", "off", {"temperature": 18.0})
+    coord.heat_held["climate.lounge"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(20.0, 18.0, "cut")
+    await coord._release_heat()                          # (switched off: not switched on to put it back)
+    await hass.async_block_till_done()
+    assert len(calls) == n + 1 and not coord.heat_held, calls[n:]
+    coord._rates = lambda: flat
     save(heat_entities="")
     print("heat     :", [c["temperature"] for c in calls])
 
@@ -255,13 +278,19 @@ async def main():
     assert g["cheap"] is False and g["next_cheap"].hour == 23 and g["green"] is True and g["surplus"] is True, g
     assert gt.available and gt.is_on is False and nc.available and nc.native_value.hour == 23
     assert GoodTime(coord, entry, "surplus").is_on is True
+    first = coord.good_time()
+    assert coord.good_time() is first                    # (the entities updating together share one look)
+    coord._good_cache = (coord._good_cache[0] - 10, first)
+    assert coord.good_time() is not first
     coord._rates = lambda: None
     coord._carbon_lookup = lambda: None
     coord.grid_age_s = 1000.0
     g = coord.good_time(now)
     assert g == {"cheap": None, "green": None, "surplus": g["surplus"], "next_cheap": None}, g
+    coord._good_cache = None                             # (inputs changed within the cache's few seconds)
     assert GoodTime(coord, entry, "green").is_on is None
     broken = coord.good_time
+    coord._good_cache = None
     coord.good_time = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
     assert gt.is_on is None and nc.native_value is None     # a failure: unknown, nothing breaks
     coord.good_time = broken
@@ -277,6 +306,8 @@ async def main():
         coord.solar_log.days[k] = {"first": 10.0, "hours": None}
     save(soiling_watch=True)
     coord._event_state["more_day"] = "x"
+    await coord._more_messages(now.replace(hour=2))      # (at night: not yet)
+    assert coord._event_state["more_day"] == "x"
     n = len(sent)
     await coord._more_messages(now)
     soil = [m for _w, m in sent[n:] if "less of the solar forecast" in m["message"]]
@@ -343,7 +374,20 @@ async def main():
     who = [(w, m["message"]) for w, m in sent[n:]]
     assert who == [("anna", "A is offline"), ("ben", "A is offline"), ("ben", "Daily summary"), ("phone", "low")], who
     assert sent[n][1]["data"]["tag"] == "homepower_alert_offline:a"
-    save(notify_routes="urgent: notify.not_there")
+    # Pushover set up as the notify service, an urgent route to a phone and Pushover: Pushover still gets it (not taken as sent)
+    ps, coord.pushover_service = coord.pushover_service, lambda: "notify.phone"
+    save(notify_routes="urgent: notify.mobile_app_anna, pushover", pushover_on=True)
+    n = len(sent)
+    await coord._notify("offline:a", "A is offline", False)
+    await coord._notify("offline:a", "A is offline", True)
+    who = [w for w, _m in sent[n:]]
+    assert who == ["anna", "phone", "anna", "phone"] and sent[-1][1]["data"]["priority"] == 0, sent[n:]
+    save(notify_routes="", pushover_on=True)
+    n = len(sent)
+    await coord._notify("offline:a", "A is offline", False)   # no route: to the notify service, which is Pushover: once
+    assert [w for w, _m in sent[n:]] == ["phone"], sent[n:]
+    coord.pushover_service = ps
+    save(pushover_on=False, notify_routes="urgent: notify.not_there")
     await coord._notify("offline:a", "A is offline again", True)              # a service that fails: said once on screen
     assert coord._event_state.get("phone_failed") == "notify.not_there"
     save(notify_routes="")

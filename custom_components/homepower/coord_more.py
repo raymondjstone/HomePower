@@ -39,6 +39,8 @@ if TYPE_CHECKING:
 HEAT_EVERY_S = 60.0            # heating targets looked at at most once a minute
 HEAT_TIMEOUT_S = 10.0
 BILL_FROM_START_MIN = 15       # HomePower's day counts as whole when its first step came within this many minutes of midnight
+MORNING_H = 8                  # the once-a-day judgements (bill, panels) and the year's report are sent from this hour
+GOOD_CACHE_S = 5.0             # the good-time figures, shared by the entities that update together
 PREVIEW_WINDOW_S = 1800        # the evening preview goes out within half an hour of its time (not later in the night)
 
 
@@ -89,6 +91,7 @@ class MoreMixin:
         self._bill_day: str | None = None
         self._gauge_new: list[dict[str, Any]] = []
         self._archive_day: str | None = None
+        self._good_cache: tuple[float, dict[str, Any]] | None = None
 
     def more_dump(self) -> dict[str, Any]:
         return {"bill": self.bill.dump(), "gauge": self.gauge.dump(), "months": self.month_archive.dump(),
@@ -115,7 +118,7 @@ class MoreMixin:
             st = self.hass.states.get(ent) if ent else None
             if st is not None:
                 unit = st.attributes.get("unit_of_measurement")
-                self.bill.add_supplier(day, key, kwh_from(st.state, unit) if key == "kwh" else money_from(st.state, unit))
+                self.bill.add_supplier(day, key, kwh_from(st.state, unit) if key == "kwh" else money_from(st.state, unit), now.hour)
         caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
         at = now.strftime("%H:%M")
         for did, a in actuals.items():
@@ -141,7 +144,7 @@ class MoreMixin:
         (#416); the evening preview at its time (#412); the year in review on 1 January (#419)."""
         s, today = self.settings, now.strftime("%Y-%m-%d")
         names = {a.config.device_id: a.config.name for a in self.adapters}
-        if self._event_state.get("more_day") != today:
+        if now.hour >= MORNING_H and self._event_state.get("more_day") != today:    # (whole days judged: in the morning, not at midnight)
             self._event_state["more_day"] = today
             if s.bill_kwh_entity:
                 d = drift(self.bill.rows(today), s.bill_standing)
@@ -182,7 +185,7 @@ class MoreMixin:
                 text = self.preview_message(now)
                 self._log("events", text)
                 await self._notify("event_preview", text, True)
-        if s.year_report and now.month == 1 and now.day == 1 and now.hour >= 8 and self._event_state.get("year_sent") != now.year:
+        if s.year_report and now.month == 1 and now.day == 1 and now.hour >= MORNING_H and self._event_state.get("year_sent") != now.year:
             self._event_state["year_sent"] = now.year
             self._update_archive(now)
             r = self.month_archive.year(str(now.year - 1), s.currency)
@@ -222,13 +225,18 @@ class MoreMixin:
             st = self.hass.states.get(ent)
             if st is None:
                 continue
+            if st.state == "off":                     # switched off by the user: not switched on by a new target, and theirs
+                if self.heat_held.pop(ent, None) is not None:
+                    self._log("heat", f"{ent} switched off: left as it is")
+                continue
             try:
                 cur = _real(st.attributes.get("temperature"))
             except (TypeError, ValueError):
                 cur = None
             lo, hi = _num(st.attributes.get("min_temp")), _num(st.attributes.get("max_temp"))
+            inc = _num(st.attributes.get("target_temp_step"))
             want, held, skip = heatstore.step(cur, self.heat_held.get(ent), ph if mine else None, self._heat_skip.get(ent),
-                                              s.heat_boost_c, s.heat_cut_c, lo, hi)
+                                              s.heat_boost_c, s.heat_cut_c, lo, hi, inc)
             if skip is None:
                 self._heat_skip.pop(ent, None)
             else:
@@ -258,7 +266,9 @@ class MoreMixin:
                 cur = _real(st.attributes.get("temperature")) if st is not None else None
             except (TypeError, ValueError):
                 cur = None
-            if cur is not None and abs(cur - h.set_to) <= heatstore.EPS and await self._set_heat(ent, h.base):
+            inc = _num(st.attributes.get("target_temp_step")) if st is not None else None
+            if cur is not None and st is not None and st.state != "off" and heatstore.is_ours(cur, h, inc) \
+                    and abs(cur - h.base) > heatstore.EPS and await self._set_heat(ent, h.base):
                 self._log("heat", f"{ent} target put back: {h.base:g} (HomePower stopping)")
             self.heat_held.pop(ent, None)
 
@@ -310,8 +320,18 @@ class MoreMixin:
     # ------------------------------------------------------------------ the good-time sensors (#414)
 
     def good_time(self, now: datetime | None = None) -> dict[str, Any]:
-        """{"cheap", "green", "surplus": bool or None, "next_cheap": datetime or None}."""
-        now = now or dt_util.now()
+        """{"cheap", "green", "surplus": bool or None, "next_cheap": datetime or None}. Asked for by four entities at each
+        update: worked out once for them all (a few seconds)."""
+        if now is None:
+            mono = _time.monotonic()
+            if self._good_cache is not None and mono - self._good_cache[0] < GOOD_CACHE_S:
+                return self._good_cache[1]
+            out = self._good_time(dt_util.now())
+            self._good_cache = (mono, out)
+            return out
+        return self._good_time(now)
+
+    def _good_time(self, now: datetime) -> dict[str, Any]:
         rates = self._rates()
         out: dict[str, Any] = {"cheap": None, "green": None, "surplus": None, "next_cheap": None}
         if rates is not None:

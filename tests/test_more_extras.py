@@ -38,14 +38,27 @@ def test_bill_log_counts_rises_and_resets():
     b.add_supplier("2026-12-02", "kwh", 0.5)           # a daily total starting again: all of it counts
     b.add_supplier("2026-12-02", "cost", 1.0)
     b.add_supplier("2026-12-02", "cost", 1.6)
+    b.add_supplier("2026-12-02", "kwh", 0.0)           # a sensor reading 0 for a moment on the same day: ignored ...
+    b.add_supplier("2026-12-02", "kwh", 0.5)           # ... so its return is no rise (not the whole day again)
     assert b.days["2026-12-01"]["sup_kwh"] == 2.0 and b.days["2026-12-02"]["sup_kwh"] == 0.5
+    late = billcheck.BillLog()
+    late.add_supplier("2026-12-01", "kwh", 11.0, 23)
+    late.add_supplier("2026-12-01", "kwh", 12.0, 23)
+    late.add_supplier("2026-12-02", "kwh", 12.0, 0)    # yesterday's total still shown after midnight ...
+    late.add_supplier("2026-12-02", "kwh", 0.1, 0)     # ... then starting again: the reset, though the day changed before
+    late.add_supplier("2026-12-02", "kwh", 0.4, 1)
+    late.add_supplier("2026-12-02", "kwh", 0.0, 2)     # a glitch later in the small hours (already reset today): ignored
+    late.add_supplier("2026-12-02", "kwh", 0.6, 9)
+    assert late.days["2026-12-02"]["sup_kwh"] == pytest.approx(0.6) and late.reset_day == {"kwh": "2026-12-02"}
+    assert billcheck.BillLog(late.dump()).reset_day == late.reset_day
     assert b.days["2026-12-02"]["sup_cost"] == pytest.approx(0.6) and b.days["2026-12-01"]["sup_whole"] == 1.0
     b.add_own("2026-12-02", 0.4, 0.3, True)
     b.add_own("2026-12-02", 0.1, None, False)          # no price: counted, not costed
     assert b.days["2026-12-02"]["own_kwh"] == pytest.approx(0.5) and b.days["2026-12-02"]["own_cost"] == pytest.approx(0.12)
     assert b.days["2026-12-02"]["own_whole"] == 1.0
     again = billcheck.BillLog(b.dump())                # kept over a restart, the last readings too
-    assert again.days == b.days and again.last == b.last
+    assert again.days == b.days and again.last == b.last and again.last_day == {"kwh": "2026-12-02", "cost": "2026-12-02"}
+    assert billcheck.BillLog({"last": {"kwh": 1}, "last_day": {"kwh": "junk", "cost": "2026-12-02"}}).last_day == {}
     assert billcheck.BillLog({"days": {"junk": {}, "2026-12-03": "x"}, "last": {"kwh": None, "other": 1}}).days == {}
     assert billcheck.BillLog("junk").days == {} and billcheck.BillLog({"days": []}).last == {}
     rows = b.rows("2026-12-03")
@@ -151,10 +164,12 @@ def test_standing_and_lines():
     ls = octopus_live.lines(live)
     assert ls == ["Octopus Go; peak=0.3453; cheap=0.094; window=00:30-05:30; standing=0.4229", "Flexible Octopus; peak=0.266"]
     assert len(parse_tariffs("\n".join(ls))) == 2
-    text = comparison_lines(0.3, 0.1, [("23:30", "05:30")], live=live)
+    assert octopus_live.lines(live, standing=False)[0] == "Octopus Go; peak=0.3453; cheap=0.094; window=00:30-05:30"
+    text = comparison_lines(0.3, 0.1, [("23:30", "05:30")], live=live, current_standing=0.5)
     out = parse_tariffs(text)
     assert [t["name"] for t in out] == ["My tariff", *[k.name for k in KNOWN], "Flexible Octopus"]
-    assert out[1]["peak"] == 0.3453 and out[1]["standing"] == 0.4229          # Octopus Go at today's prices
+    assert out[0]["standing"] == 0.5 and out[1]["peak"] == 0.3453 and out[1]["standing"] == 0.4229     # Octopus Go at today's prices
+    assert "standing" not in comparison_lines(0.3, 0.1, [("23:30", "05:30")], live=live)     # (own unknown: none, to be fair)
     assert out[2]["peak"] == next(k.peak for k in KNOWN if k.name == "Intelligent Octopus Go")     # the rest at typical prices
     assert comparison_lines(None, live=None).splitlines()[0].startswith("Octopus Go")
 
@@ -169,7 +184,7 @@ def test_preview_text():
           PlanEvent(now + timedelta(hours=21), now + timedelta(hours=22), EVENT),
           PlanEvent(now - timedelta(hours=3), now - timedelta(hours=2), "old: charge"),
           PlanEvent(now + timedelta(hours=30), now + timedelta(hours=31), "far: charge")]
-    t = evening.preview_text(ev, now, now + timedelta(hours=24), soc=45, solar_kwh=9.24, cost=1.1, currency="£")
+    t = evening.preview_text(ev, now, now + timedelta(hours=24), soc=45.33, solar_kwh=9.24, cost=1.1, currency="£")
     assert "at 45% now" in t and "Cheap rate 23:30-Fri 05:30" in t and "X1: charge Fri 00:00-Fri 04:00" in t
     assert "Grid event Fri 17:00-Fri 18:00" in t and "about £1.10" in t and "about 9.2 kWh" in t and "old" not in t and "far" not in t
     many = [PlanEvent(now + timedelta(minutes=10 * i), now + timedelta(minutes=10 * i + 5), f"B{i}: hold") for i in range(10)]
@@ -219,6 +234,19 @@ def test_heat_step():
     assert heatstore.step(53.0, held, B, None, 0, 2, None, None) == (50.0, None, None)    # raising switched off: put back
 
 
+def test_heat_device_rounding():
+    B, C = heatstore.BOOST, heatstore.CUT
+    want, held, _ = heatstore.step(20.5, None, C, None, 5, 2, 7, 30, 1.0)
+    assert want == 19.0 and held.set_to == 19.0                                   # 18.5 to the thermostat's whole degrees
+    assert heatstore.step(19.0, held, C, None, 5, 2, 7, 30, 1.0) == (None, held, None)
+    h = heatstore.Held(20.5, 18.5, C)
+    assert heatstore.step(18.33, h, C, None, 5, 2, None, None) == (None, h, None)  # 18.5 C through a F thermostat: still ours
+    assert heatstore.step(18.33, h, None, None, 5, 2, None, None)[0] == 20.5     # ... and put back
+    assert heatstore.step(17.5, h, C, None, 5, 2, None, None) == (None, None, C)  # a whole degree off: the user's
+    assert heatstore.is_ours(19.4, heatstore.Held(20, 19, C), 1.0) and not heatstore.is_ours(19.6, heatstore.Held(20, 19, C), 1.0)
+    assert heatstore.tolerance(None) == heatstore.OURS_TOL
+
+
 def test_held_and_entities():
     assert heatstore.held_from({"base": 50, "set_to": 55, "phase": "boost"}) == heatstore.Held(50.0, 55.0, "boost")
     assert heatstore.held_from({"base": 50, "set_to": 55, "phase": "x"}) is None
@@ -250,7 +278,7 @@ def test_green_and_surplus():
     assert goodtime.green_now(lambda t: 300 - ((t - now).total_seconds() / 1800) * 5, now) is False
     assert goodtime.green_now(lambda t: None, now) is None
     assert goodtime.green_now(lambda t: 100 if t == now else None, now) is None      # too little of a forecast
-    assert goodtime.surplus(-500, None, None) is True and goodtime.surplus(100, 2000, 100) is False
+    assert goodtime.surplus(-500, None, None) is True and goodtime.surplus(100, 200, 100) is False and goodtime.surplus(0, 2000, 500) is True
     assert goodtime.surplus(None, 2000, 500) is True and goodtime.surplus(None, None, 500) is None
 
 
@@ -288,15 +316,18 @@ def test_gauge():
     assert g.observe("a", "2026-12-10", "10:10", 600.0, 5, -2000, 0) is None
     assert g.observe("a", "2026-12-10", "10:10", 610.0, 5, -2000, 10000) is None
     got = None
-    for i in range(1, 70):                      # 2 kW out at a steady 5%: 1 kWh (10% of 10 kWh) after 30 minutes
+    for i in range(1, 130):                     # 2 kW out at a steady 5%: 2 kWh (20% of 10 kWh) after an hour
         got = g.observe("a", "2026-12-10", "10:20", 610.0 + 30 * i, 5, -2000, 10000) or got
-    assert got and got["kind"] == "stuck" and got["kwh"] >= 1.0
-    assert g.observe("a", "2026-12-10", "10:50", 610.0 + 30 * 70, 5, -2000, 10000) is None     # said once per spell
-    assert g.observe("a", "2026-12-10", "10:51", 610.0 + 30 * 71, 4, -2000, 10000) is None     # moving again
+    assert got and got["kind"] == "stuck" and got["kwh"] >= 2.0
+    assert g.observe("a", "2026-12-10", "10:50", 610.0 + 30 * 130, 5, -2000, 10000) is None     # said once per spell
+    assert g.observe("a", "2026-12-10", "10:51", 610.0 + 30 * 131, 4, -2000, 10000) is None     # moving again
     for i in range(40):                          # at the top a battery balances for hours at one level: not stuck
         assert g.observe("b", "2026-12-10", "11:00", 30.0 * i, 100, 150, 10000) is None
     for i in range(40):                          # a standby trickle is no flow
         assert g.observe("c", "2026-12-10", "11:00", 30.0 * i, 50, 40, 10000) is None
+    for i in range(20):                          # a level refreshed slowly, catching up with what flowed meanwhile: no jump
+        assert g.observe("d", "2026-12-10", "12:00", 30.0 * i, 50, 5000, 10000) is None
+    assert g.observe("d", "2026-12-10", "12:10", 600.0, 58, 5000, 10000) is None
     assert [x["kind"] for x in g.view("a")] == ["jump", "stuck"]
     again = gauge.GaugeWatch(g.dump())
     assert again.events == g.events
@@ -365,10 +396,13 @@ def test_year():
     r = a.year("2026", "£")
     assert r["saved"] == 8.0 and r["months"] == 3 and r["co2_kg"] == 2.5 and r["cycles"] == 1.7 and r["self_use_pct"] == 86
     assert r["best"] == {"month": "2026-03", "saved": 4.0} and r["worst"] == {"month": "2026-02", "saved": 1.0}
-    assert "Best month 2026-03" in r["text"] and "kg of CO2" in r["text"] and "Solar: 7 kWh" in r["text"]
+    assert "Best month 2026-03" in r["text"] and "avoided about 2.5 kg of CO2" in r["text"] and "Solar: 7 kWh" in r["text"]
     assert a.year("2025", "£") is None
     b = yearly.MonthArchive({"2026-05": {"month": "2026-05", "days": 3, "saved": 1}, "junk": {}, "2026-06": "x"})
-    assert list(b.months) == ["2026-05"]
+    assert list(b.months) == ["2026-05"] and "(1 month recorded)" in b.year("2026", "£")["text"]
+    b.months["2026-05"]["co2_kg"] = -3
+    assert "added about 3 kg of CO2" in b.year("2026", "£")["text"]
+    del b.months["2026-05"]["co2_kg"]
     r = b.year("2026", "£")
     assert r["best"] is None and r["worst"] is None and r["co2_kg"] is None and r["cycles"] is None and "Solar" not in r["text"]
     c = yearly.MonthArchive({f"{2020 + i // 12}-{1 + i % 12:02d}": {"days": 1} for i in range(40)})
@@ -398,6 +432,15 @@ def test_setup_copy():
     assert data["goals"][0]["device_ids"] == ["x9"] and any("Shed left out" in n for n in notes) and "zero_import_device" not in data["settings"]
     data, _ = setup_copy.remap({"homepower_export": 1, "kind": "homepower_setup", "settings": "junk"}, [])
     assert data["settings"] == {} and data["schedules"] == [] and data["goals"] == []
+    here = {"sensor.grid", "notify.anna"}
+    kept, notes = setup_copy.drop_missing({"grid_import_entity": "sensor.grid", "rates_entity": "sensor.gone", "event_entity": "event.a, sensor.grid",
+                                           "notify_service": "notify.ben", "notify_routes": "urgent: notify.anna, pushover\nreports: notify.carl",
+                                           "currency": "£"}, ("grid_import_entity", "rates_entity", "event_entity", "forecast_entity"),
+                                          here.__contains__, here.__contains__)
+    assert kept == {"grid_import_entity": "sensor.grid", "currency": "£"}, kept
+    assert len(notes) == 4 and "sensor.gone" in notes[0] and "event.a" in notes[1] and "notify.ben" in notes[2] and "notify.carl" in notes[3]
+    kept, notes = setup_copy.drop_missing({"notify_routes": "urgent: pushover", "notify_service": "notify.anna"}, (), here.__contains__, here.__contains__)
+    assert notes == [] and kept["notify_routes"] == "urgent: pushover"
     two = [{"device_id": "p", "name": "P", "kind": "k"}, {"device_id": "q", "name": "Q", "kind": "k"}]
     assert setup_copy.match(two, [{"device_id": "z", "name": "Z", "kind": "k"}]) == {}            # two of a kind: no guess
 
