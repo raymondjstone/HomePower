@@ -16,6 +16,7 @@ from .const import DOMAIN
 from .core.meters import meter_label
 from .core.models import Actual
 from .core.anker_x1_map import X1_ALARMS
+from .core.alarm_help import FAULT, with_help
 from .core.rates import RateTable
 from .core.sanity import grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree, reverse_fix
 from .core.reconcile import Decision
@@ -206,10 +207,13 @@ class AlertsMixin:
 
     async def _phone_send(self, key: str, message: str, raised: bool) -> None:
         """The phone's part of an alert: the notify service and Pushover, each tried on its own."""
+        from .core.routes import targets
+
         nid = f"homepower_alert_{key}"
-        try:
-            svc = self.settings.notify_service
-            if svc and "." in svc:
+        # who gets it (#418): the notify service (and Pushover when on), or the targets Settings names for this kind of message
+        services, pushover = targets(getattr(self.settings, "notify_routes", {}), key, self.settings.notify_service, self.settings.pushover_on)
+        for svc in services:
+            try:
                 domain, name = svc.split(".", 1)
                 note: dict[str, Any] = {"title": "HomePower", "message": message if raised else f"Resolved: {message}"}
                 if name.startswith("mobile_app_"):
@@ -218,12 +222,12 @@ class AlertsMixin:
                     if raised:                                     # the phone app shows these as buttons on the notification
                         note["data"]["actions"] = self._phone_buttons(key)
                 await asyncio.wait_for(self.hass.services.async_call(domain, name, note, blocking=True), PHONE_TIMEOUT_S)
-                await self._phone_ok()
-        except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
-            await self._phone_failed(str(self.settings.notify_service), err)
-        if self.settings.pushover_on:      # Pushover (#294)
+                await self._phone_ok(svc)
+            except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
+                await self._phone_failed(svc, err)
+        if pushover:      # Pushover (#294)
             try:
-                if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1):
+                if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1, sent_to=services):
                     await self._phone_ok("Pushover")
             except Exception as err:  # noqa: BLE001 - as above
                 await self._phone_failed("Pushover", err)
@@ -273,10 +277,10 @@ class AlertsMixin:
         snooze = [{"action": f"{ACTION_SNOOZE}{key}", "title": "Snooze a day"}] if ":" in key or key == "tariffdrift" else []
         return [*snooze, {"action": ACTION_BACKUP, "title": "Backup now"}, {"action": ACTION_HOLD, "title": "Hold 2 h"}, *safe]
 
-    async def _pushover(self, message: str, priority: int | None = None, title: str = "HomePower") -> bool:
+    async def _pushover(self, message: str, priority: int | None = None, title: str = "HomePower", sent_to: list[str] | None = None) -> bool:
         """Send one message to Pushover: through its Home Assistant integration when that is set up, else straight to its API
         with the keys typed in Settings. False when there is nothing to send it with (or it already goes there as the notify
-        service); RuntimeError with Pushover's words if it was not taken."""
+        service, or `sent_to`, where this message already went); RuntimeError with Pushover's words if it was not taken."""
         from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
         from aiohttp import ClientTimeout
@@ -287,8 +291,8 @@ class AlertsMixin:
         prio = s.pushover_priority if priority is None else priority
         svc = self.pushover_service()
         if svc is not None:
-            if svc == s.notify_service:
-                return False                     # alerts already go to it as the notify service: not twice
+            if svc in ([s.notify_service] if sent_to is None else sent_to):
+                return False                     # this message already goes to it as a notify service: not twice
             data: dict[str, Any] = {"priority": prio}
             if s.pushover_sound:
                 data["sound"] = s.pushover_sound
@@ -534,8 +538,14 @@ class AlertsMixin:
                                                  f"{name}'s grid reading ({act.grid_w:g} W) points the opposite way to your grid meter ({self.last_grid:g} W). "
                                                  "One of them is reversed or measures a different point: check Settings > grid sensor and its 'invert' option."
                                                  if self.last_grid is not None and act and act.grid_w is not None else "", 600)
+                helpful = bool(getattr(self.settings, "alarm_help", False))
                 for text in X1_ALARMS.values():     # alarms the X1 itself reports (a failed meter or inverter link, ...)
-                    checks[f"alarm:{did}:{text}"] = (bool(act and text in act.alarms), f"{name} reports: {text}.", 0)
+                    # (in plain words, with what to do, with Settings > alarm help on: #417)
+                    checks[f"alarm:{did}:{text}"] = (bool(act and text in act.alarms), with_help(name, text, helpful), 0)
+                # a battery's own status reading Fault (every Anker model reports it), with alarm help on (#417): switched off, the
+                # alert clears rather than standing for good
+                checks[f"alarm:{did}:{FAULT}"] = (bool(helpful and act and act.online and act.status == FAULT),
+                                                  with_help(name, FAULT, True), 60)
                 fw, fw_key = act.firmware if act else None, f"fw:{did}"
                 if fw:
                     before = self._event_state.get(fw_key)

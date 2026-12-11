@@ -203,6 +203,13 @@ async def main():
     assert res["data"]["wear_cost"] == 4.5 and res["data"]["hold_for_dearer"] is False and res["data"]["export_price"] is None
     bad = await f.async_step_money({"event_charge_pct": 150})
     assert bad["type"] == "abort", bad
+    bad = await f.async_step_money({"export_price_dear": 0.3})       # an export peak price, no peak hours stored (#421)
+    assert bad["type"] == "abort" and "peak hours" in bad["description_placeholders"]["error"], bad
+    real = hass.config_entries.async_get_known_entry
+    hass.config_entries.async_get_known_entry = lambda i: SimpleNamespace(options={**entry.options, "dear_windows": "16:00-19:00"})
+    res = await f.async_step_money({"export_price_dear": 0.3})
+    hass.config_entries.async_get_known_entry = real
+    assert res["type"] == "create_entry" and res["data"]["export_price_dear"] == 0.3 and res["data"]["dear_windows"] == "16:00-19:00", res
     print("configure: prices, export and events form saves")
 
     # ---- a fix from Repairs: 'not following commands' -> switch the battery to monitor-only

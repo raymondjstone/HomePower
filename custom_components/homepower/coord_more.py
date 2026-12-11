@@ -1,0 +1,385 @@
+"""More optional extras (#410-#420), each behind its own setting in Settings: the bill check (#410), live Octopus prices for
+the tariff comparison (#411), the evening preview (#412), heating and hot water as storage (#413), the good-time sensors
+(#414), dirty or shaded panels (#415), a charge level that jumps or sticks (#416) and the year in review (#419). (Alarm help,
+#417, is in coord_alerts / coord_reports; who gets which messages, #418, in coord_alerts._phone_send; the setup copy, #420,
+in manager_backup.)
+
+As with the other extras (coord_extras.py), the figures are recorded whatever the settings and only shown, sent or acted
+on with the setting on. Part of HomePowerCoordinator (coordinator.py): the methods run on the coordinator itself."""
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, cast
+
+import asyncio
+import time as _time
+from datetime import datetime, timedelta
+
+from homeassistant.util import dt as dt_util
+
+from .core import heatstore, octopus_live
+from .core.billcheck import BillLog, drift, drift_text, kwh_from, money_from
+from .core.evening import plan_cost, preview_text
+from .core.gauge import GaugeWatch, message as gauge_message
+from .core.goodtime import green_now, next_cheap, surplus
+from .core.models import Actual
+from .core.rates import RateTable, to_main_units
+from .core.soiling import check as soiling_check, message as soiling_message
+from .core.yearly import MonthArchive
+from .coord_base import _LOGGER, _real
+
+if TYPE_CHECKING:
+    from homeassistant.core import HomeAssistant
+
+    from .adapters.base import DeviceAdapter
+    from .core.energy import Ledger
+    from .core.insights import DailyStats
+    from .core.settings import AppSettings
+    from .manager import HomePowerManager
+
+HEAT_EVERY_S = 60.0            # heating targets looked at at most once a minute
+HEAT_TIMEOUT_S = 10.0
+BILL_FROM_START_MIN = 15       # HomePower's day counts as whole when its first step came within this many minutes of midnight
+MORNING_H = 8                  # the once-a-day judgements (bill, panels) and the year's report are sent from this hour
+GOOD_CACHE_S = 5.0             # the good-time figures, shared by the entities that update together
+PREVIEW_WINDOW_S = 1800        # the evening preview goes out within half an hour of its time (not later in the night)
+
+
+class MoreMixin:
+    if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        hass: HomeAssistant
+        manager: HomePowerManager
+        settings: AppSettings
+        adapters: list[DeviceAdapter]
+        ledger: Ledger
+        daily: DailyStats
+        solar_log: Any
+        last_grid: float | None
+        grid_age_s: float | None
+        _cheap_now: bool | None
+        _paid_now: bool
+        _event_state: dict[str, Any]
+        _price_now: Any
+        _is_cheap: Any
+        _unit: Any
+        _carbon_lookup: Any
+        _solar_total: Any
+        _house_now: Any
+        _combined: Any
+        shown_actuals: Any
+        _forecast_by_day: Any
+        _fetch_json: Any
+        _rates: Any
+        _log: Any
+        _notify: Any
+        plan_calendar: Any
+        preview_view: Any
+        carbon_month_kg: Any
+
+    def _init_more(self, d: dict[str, Any]) -> None:
+        self.bill = BillLog(d.get("bill"))
+        self.gauge = GaugeWatch(d.get("gauge"))
+        self.month_archive = MonthArchive(d.get("months"))
+        heat_raw = d.get("heat")
+        heat: dict[Any, Any] = heat_raw if isinstance(heat_raw, dict) else {}
+        self.heat_held: dict[str, heatstore.Held] = {k: h for k, v in heat.items() if isinstance(k, str) and (h := heatstore.held_from(v))}
+        self._heat_skip: dict[str, str] = {}
+        self._heat_at = -1e18
+        octo = d.get("octopus")
+        self.octopus_live: dict[str, Any] = octo if isinstance(octo, dict) and isinstance(octo.get("tariffs"), dict) else {}
+        self._octo_busy = False
+        self._octo_checked = -1e18
+        self._bill_day: str | None = None
+        self._gauge_new: list[dict[str, Any]] = []
+        self._archive_day: str | None = None
+        self._good_cache: tuple[float, dict[str, Any]] | None = None
+
+    def more_dump(self) -> dict[str, Any]:
+        return {"bill": self.bill.dump(), "gauge": self.gauge.dump(), "months": self.month_archive.dump(),
+                "heat": {k: {"base": h.base, "set_to": h.set_to, "phase": h.phase} for k, h in self.heat_held.items()},
+                "octopus": self.octopus_live}
+
+    def _forget_more(self, did: str) -> None:
+        self.gauge.forget(did)
+
+    # ------------------------------------------------------------------ each cycle: recording
+
+    def _watch_more(self, now: datetime, wall: float, actuals: dict[str, Actual], price: float | None, grid_kwh: float) -> None:
+        """Record what these extras need: HomePower's import and the supplier's readings (#410), each battery's charge level
+        (#416) and, once a day, the month's figures for the year in review (#419)."""
+        day = now.strftime("%Y-%m-%d")
+        from_start = self._bill_day != day and now.hour == 0 and now.minute < BILL_FROM_START_MIN
+        if self._bill_day is None and not from_start and day in self.bill.days:
+            self.bill.days[day]["own_whole"] = 0.0     # started again part-way through the day: the hours it was not running are missing
+        if self._bill_day != day:
+            self._bill_day = day
+        self.bill.add_own(day, grid_kwh, price, from_start)
+        s = self.settings
+        for key, ent in (("kwh", s.bill_kwh_entity), ("cost", s.bill_cost_entity)):
+            st = self.hass.states.get(ent) if ent else None
+            if st is not None:
+                unit = st.attributes.get("unit_of_measurement")
+                self.bill.add_supplier(day, key, kwh_from(st.state, unit) if key == "kwh" else money_from(st.state, unit), now.hour)
+        caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
+        at = now.strftime("%H:%M")
+        for did, a in actuals.items():
+            e = self.gauge.observe(did, day, at, wall, a.soc if a.online else None, a.power_w, caps.get(did, 0.0))
+            if e is not None:
+                self._gauge_new.append(e)
+                self._log(did, f"charge reading {'jumped' if e['kind'] == 'jump' else 'stuck'}: {e['from']:g}% -> {e['to']:g}%")
+        if self._archive_day != day:
+            self._archive_day = day
+            self._update_archive(now)
+
+    def _update_archive(self, now: datetime) -> None:
+        from .core.monthly import previous_month
+
+        cap = sum(a.config.caps.capacity_wh for a in self.adapters)
+        day = now.strftime("%Y-%m-%d")
+        self.month_archive.update([previous_month(day), day[:7]], self.ledger.days, self.daily.days, cap, self.carbon_month_kg)
+
+    # ------------------------------------------------------------------ messages
+
+    async def _more_messages(self, now: datetime) -> None:
+        """Once a day each, with the setting on: the bill check (#410), dirty panels (#415), a charge reading that jumped
+        (#416); the evening preview at its time (#412); the year in review on 1 January (#419)."""
+        s, today = self.settings, now.strftime("%Y-%m-%d")
+        names = {a.config.device_id: a.config.name for a in self.adapters}
+        if now.hour >= MORNING_H and self._event_state.get("more_day") != today:    # (whole days judged: in the morning, not at midnight)
+            self._event_state["more_day"] = today
+            if s.bill_kwh_entity:
+                d = drift(self.bill.rows(today), s.bill_standing)
+                text = drift_text(d, s.bill_drift_pct, s.currency) if d else None
+                if text and self._event_state.get("billcheck") != text:
+                    self._event_state["billcheck"] = text
+                    self._log("events", text)
+                    await self._notify("billcheck", text, True)
+                elif not text and self._event_state.pop("billcheck", None) is not None:
+                    await self._notify("billcheck", "HomePower's grid import and its cost match the supplier's figures again.", False)
+            elif self._event_state.pop("billcheck", None) is not None:
+                await self._notify("billcheck", "", False)       # switched off: taken down
+            v = self.soiling_view(now) if s.soiling_watch else None
+            if v is not None and v["flagged"]:
+                if not self._event_state.get("soiling"):
+                    self._event_state["soiling"] = True
+                    msg = soiling_message(v)
+                    self._log("events", msg)
+                    await self._notify("soiling", msg, True)
+            elif self._event_state.pop("soiling", None):
+                await self._notify("soiling", "The panels give their usual share of the solar forecast again." if s.soiling_watch else "", False)
+        new, self._gauge_new = self._gauge_new, []
+        if s.gauge_watch:
+            for e in new:
+                did = e["did"]
+                if self._event_state.get(f"gauge_day:{did}") == today:
+                    continue                  # one message a day per battery
+                self._event_state[f"gauge_day:{did}"] = today
+                await self._notify(f"gauge:{did}", gauge_message(names.get(did, did), e), True)
+        if s.preview_time is not None:
+            from .core.clock import since
+
+            key = f"preview_{now:%Y%m%d}"
+            if 0 <= since(now, s.preview_time) < PREVIEW_WINDOW_S and not self._event_state.get(key):
+                for k in [k for k in self._event_state if k.startswith("preview_")]:
+                    del self._event_state[k]
+                self._event_state[key] = True
+                text = self.preview_message(now)
+                self._log("events", text)
+                await self._notify("event_preview", text, True)
+        if s.year_report and now.month == 1 and now.day == 1 and now.hour >= MORNING_H and self._event_state.get("year_sent") != now.year:
+            self._event_state["year_sent"] = now.year
+            self._update_archive(now)
+            r = self.month_archive.year(str(now.year - 1), s.currency)
+            text = r["text"] if r else f"Nothing was recorded in {now.year - 1}."
+            self._log("events", text)
+            await self._notify("event_year", text, True)
+
+    def preview_message(self, now: datetime) -> str:
+        """The evening preview's text (#412): the next 24 hours of the plan."""
+        rates = self._rates()
+        unit = self._unit(rates)
+        pv = self.preview_view(24)
+        cost = plan_cost(pv.get("plan") or [], lambda p: to_main_units(p, unit))
+        tomorrow = (now.date() + timedelta(days=1)).isoformat()
+        fc = self._forecast_by_day(now).get(tomorrow)
+        soc = self._combined(self.shown_actuals()).get("soc")
+        return preview_text(self.plan_calendar(), now, now + timedelta(hours=24), soc=soc, solar_kwh=fc, cost=cost,
+                            currency=self.settings.currency)
+
+    # ------------------------------------------------------------------ heating and hot water as storage (#413)
+
+    async def _heat_storage(self, now: datetime, wall: float, rates: RateTable | None) -> None:
+        """Each chosen water heater or thermostat: its target raised in the cheap half-hours (or while paid to import),
+        lowered in the dearest ones, and put back otherwise."""
+        s = self.settings
+        if not s.heat_entities and not self.heat_held:
+            return
+        if wall - self._heat_at < HEAT_EVERY_S:
+            return
+        self._heat_at = wall
+        price = self._price_now(rates, now)
+        unit = self._unit(rates)
+        ahead = [to_main_units(x.price, unit) for x in rates.slots_between(now, now + timedelta(hours=24))] if rates is not None else []
+        ph = heatstore.phase(price, ahead, self._cheap_now, self._paid_now)
+        for ent in list(dict.fromkeys([*s.heat_entities, *self.heat_held])):
+            mine = ent in s.heat_entities
+            st = self.hass.states.get(ent)
+            if st is None:
+                continue
+            if st.state == "off":                     # switched off by the user: not switched on by a new target, and theirs
+                if self.heat_held.pop(ent, None) is not None:
+                    self._log("heat", f"{ent} switched off: left as it is")
+                continue
+            try:
+                cur = _real(st.attributes.get("temperature"))
+            except (TypeError, ValueError):
+                cur = None
+            lo, hi = _num(st.attributes.get("min_temp")), _num(st.attributes.get("max_temp"))
+            inc = _num(st.attributes.get("target_temp_step"))
+            want, held, skip = heatstore.step(cur, self.heat_held.get(ent), ph if mine else None, self._heat_skip.get(ent),
+                                              s.heat_boost_c, s.heat_cut_c, lo, hi, inc)
+            if skip is None:
+                self._heat_skip.pop(ent, None)
+            else:
+                self._heat_skip[ent] = skip
+            if held is None:
+                self.heat_held.pop(ent, None)
+            else:
+                self.heat_held[ent] = held
+            if want is not None and await self._set_heat(ent, want):
+                what = {heatstore.BOOST: "raised (cheap)", heatstore.CUT: "lowered (dearest hours)"}.get(held.phase if held else "", "put back")
+                self._log("heat", f"{ent} target {what}: {want:g}")
+
+    async def _set_heat(self, ent: str, temp: float) -> bool:
+        try:
+            await asyncio.wait_for(self.hass.services.async_call(ent.split(".", 1)[0], "set_temperature",
+                                                                 {"entity_id": ent, "temperature": temp}, blocking=True), HEAT_TIMEOUT_S)
+            return True
+        except Exception:  # noqa: BLE001 - a heater that refuses must never affect battery control
+            _LOGGER.debug("could not set %s to %s", ent, temp, exc_info=True)
+            return False
+
+    async def _release_heat(self) -> None:
+        """Stopping: every target HomePower raised or lowered is put back to the user's own."""
+        for ent, h in list(self.heat_held.items()):
+            st = self.hass.states.get(ent)
+            try:
+                cur = _real(st.attributes.get("temperature")) if st is not None else None
+            except (TypeError, ValueError):
+                cur = None
+            inc = _num(st.attributes.get("target_temp_step")) if st is not None else None
+            if cur is not None and st is not None and st.state != "off" and heatstore.is_ours(cur, h, inc) \
+                    and abs(cur - h.base) > heatstore.EPS and await self._set_heat(ent, h.base):
+                self._log("heat", f"{ent} target put back: {h.base:g} (HomePower stopping)")
+            self.heat_held.pop(ent, None)
+
+    # ------------------------------------------------------------------ live Octopus prices (#411)
+
+    async def _refresh_octopus(self) -> None:
+        """With a region set: today's prices of the common Octopus tariffs, a few times a day (no account, no key)."""
+        region = self.settings.octopus_region
+        if not region or self._octo_busy:
+            return
+        now = dt_util.now()
+        live = self.octopus_live
+        fresh = live.get("region") == region and live.get("day") == now.date().isoformat()
+        if fresh and _time.monotonic() - self._octo_checked < octopus_live.REFRESH_S:
+            return
+        if _time.monotonic() - self._octo_checked < 600:      # (a failed fetch is tried again after ten minutes, not every cycle)
+            return
+        self._octo_busy, self._octo_checked = True, _time.monotonic()
+        try:
+            products = octopus_live.pick_products(await self._fetch_json(octopus_live.products_url()), now)
+            start, end = octopus_live.day_span(now)
+            tariffs: dict[str, Any] = {}
+            for name, code in products.items():
+                try:
+                    rates = octopus_live.day_rates(await self._fetch_json(octopus_live.rates_url(code, region, "standard-unit-rates", start, end)),
+                                                   start, end, dt_util.DEFAULT_TIME_ZONE)
+                    if rates is None:
+                        continue
+                    rates["standing"] = octopus_live.standing(await self._fetch_json(octopus_live.rates_url(code, region, "standing-charges", start, end)))
+                    rates["product"] = code
+                    rates["windows"] = [list(w) for w in rates["windows"]]
+                    tariffs[name] = rates
+                except Exception as err:  # noqa: BLE001 - one tariff that cannot be read: the others still come
+                    _LOGGER.debug("Octopus prices for %s unavailable: %s", code, err)
+            if tariffs:
+                self.octopus_live = {"region": region, "day": now.date().isoformat(), "at": now.isoformat(timespec="minutes"), "tariffs": tariffs}
+        except Exception as err:  # noqa: BLE001 - an extra: the typical prices are used meanwhile
+            _LOGGER.debug("Octopus products unavailable: %s", err)
+        finally:
+            self._octo_busy = False
+
+    def octopus_lines(self) -> dict[str, dict[str, Any]] | None:
+        """The live prices for the comparison lines, for the region set now (None: none, the typical prices are used)."""
+        live = self.octopus_live
+        if not self.settings.octopus_region or live.get("region") != self.settings.octopus_region:
+            return None
+        return {k: {**v, "windows": [tuple(w) for w in v.get("windows") or []]} for k, v in (live.get("tariffs") or {}).items()}
+
+    # ------------------------------------------------------------------ the good-time sensors (#414)
+
+    def good_time(self, now: datetime | None = None) -> dict[str, Any]:
+        """{"cheap", "green", "surplus": bool or None, "next_cheap": datetime or None}. Asked for by four entities at each
+        update: worked out once for them all (a few seconds)."""
+        if now is None:
+            mono = _time.monotonic()
+            if self._good_cache is not None and mono - self._good_cache[0] < GOOD_CACHE_S:
+                return self._good_cache[1]
+            out = self._good_time(dt_util.now())
+            self._good_cache = (mono, out)
+            return out
+        return self._good_time(now)
+
+    def _good_time(self, now: datetime) -> dict[str, Any]:
+        rates = self._rates()
+        out: dict[str, Any] = {"cheap": None, "green": None, "surplus": None, "next_cheap": None}
+        if rates is not None:
+            def cheap_at(t: datetime) -> bool | None:
+                return cast("bool | None", self._is_cheap(rates, t, self._price_now(rates, t)))
+            out["cheap"] = cheap_at(now)
+            out["next_cheap"] = next_cheap(now, cheap_at)
+        look = self._carbon_lookup()
+        if look is not None:
+            out["green"] = green_now(look, now)
+        acts = self.shown_actuals()
+        age = self.grid_age_s
+        grid = self.last_grid if age is None or age <= 120 else None
+        out["surplus"] = surplus(grid, self._solar_total(acts), self._house_now(acts))
+        return out
+
+    # ------------------------------------------------------------------ the Insights view
+
+    def soiling_view(self, now: datetime) -> dict[str, Any]:
+        rows = {d: (self.solar_log.forecast_total(d), (v or {}).get("pv")) for d, v in self.daily.days.items()} if self.manager.pv_seen else {}
+        return soiling_check(rows, now.strftime("%Y-%m-%d"))
+
+    def more_view(self, now: datetime) -> dict[str, Any]:
+        s, out = self.settings, cast("dict[str, Any]", {})
+        today = now.strftime("%Y-%m-%d")
+        names = {a.config.device_id: a.config.name for a in self.adapters}
+        if s.bill_kwh_entity:
+            rows = self.bill.rows(today)
+            out["bill"] = {"rows": rows[-14:], "drift": drift(rows, s.bill_standing), "limit_pct": s.bill_drift_pct,
+                           "entity": s.bill_kwh_entity, "cost_entity": s.bill_cost_entity, "standing": s.bill_standing}
+        if s.soiling_watch:
+            out["soiling"] = self.soiling_view(now)
+        if s.gauge_watch:
+            out["gauge"] = [{**e, "name": names.get(e["did"], e["did"])} for e in self.gauge.events[-10:] if e["did"] in names]
+        if s.year_report:
+            out["year"] = {y: r for y in (str(now.year), str(now.year - 1)) if (r := self.month_archive.year(y, s.currency))}
+        if s.heat_entities:
+            out["heat"] = {"entities": list(s.heat_entities), "held": {k: {"base": h.base, "set_to": h.set_to, "phase": h.phase} for k, h in self.heat_held.items()},
+                           "boost": s.heat_boost_c, "cut": s.heat_cut_c}
+        if s.octopus_region:
+            live = self.octopus_live if self.octopus_live.get("region") == s.octopus_region else {}
+            out["octopus"] = {"region": s.octopus_region, "region_name": octopus_live.REGION_NAMES.get(s.octopus_region, ""),
+                              "at": live.get("at"), "tariffs": sorted((live.get("tariffs") or {}))}
+        return out
+
+
+def _num(v: Any) -> float | None:
+    try:
+        return _real(v)
+    except (TypeError, ValueError):
+        return None

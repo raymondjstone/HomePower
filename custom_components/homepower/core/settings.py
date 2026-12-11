@@ -37,30 +37,39 @@ DEFAULTS: dict[str, Any] = {
     "cross_charge_watch": False, "full_charge_days": 0, "full_charge_lift": False, "idle_drain_notify": False,
     "payback_cost": None, "payback_before": None, "carbon_report": False, "quiet_start": "", "quiet_end": "",
     "voltage_entity": "", "voltage_high": 253, "divert_power_entity": "",
+    # more optional extras (#410-#420): each off until switched on or filled in
+    "bill_kwh_entity": "", "bill_cost_entity": "", "bill_standing": None, "bill_drift_pct": 10, "octopus_region": "",
+    "preview_time": "", "heat_entities": "", "heat_boost_c": 5.0, "heat_cut_c": 2.0, "good_time_sensors": False,
+    "soiling_watch": False, "gauge_watch": False, "alarm_help": False, "notify_routes": "", "year_report": False,
+    # a third, peak rate and its hours (#421: Flux, Cosy, 100Green...), and export prices that follow the same hours
+    "price_dear": None, "dear_windows": "", "export_price_dear": None, "export_price_cheap": None,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
             "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h",
-            "full_charge_days", "voltage_high")
-FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c", "payback_cost", "payback_before")
+            "full_charge_days", "voltage_high", "bill_drift_pct")
+FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c", "payback_cost", "payback_before",
+              "bill_standing", "heat_boost_c", "heat_cut_c", "price_dear", "export_price_dear", "export_price_cheap")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
              "appliance_extras", "update_button", "update_betas", "spread_charge",
              "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice",
-             "cross_charge_watch", "full_charge_lift", "idle_drain_notify", "carbon_report")
+             "cross_charge_watch", "full_charge_lift", "idle_drain_notify", "carbon_report",
+             "good_time_sensors", "soiling_watch", "gauge_watch", "alarm_help", "year_report")
 # settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
 ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "forecast_entity", "storm_entity", "away_entity",
                "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "divert_entity", "export_rates_entity", "event_entity",
                "dispatch_entity", "carbon_entity", "storm_number_entity", "frost_entity", "outage_calendar", "voltage_entity",
-               "divert_power_entity")
-ENTITY_LIST_KEYS = ("event_entity",)
+               "divert_power_entity", "bill_kwh_entity", "bill_cost_entity", "heat_entities")
+ENTITY_LIST_KEYS = ("event_entity", "heat_entities")
 _ENTITY_RX = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
             "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
             "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar",
-            "quiet_start", "quiet_end", "voltage_entity", "divert_power_entity")
+            "quiet_start", "quiet_end", "voltage_entity", "divert_power_entity",
+            "bill_kwh_entity", "bill_cost_entity", "octopus_region", "preview_time", "heat_entities", "notify_routes", "dear_windows")
 
 
 class SettingsError(ValueError):
@@ -149,6 +158,10 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                 out[k] = 15                       # a cleared box: the usual quarter of an hour
             elif k == "voltage_high" and v in (None, ""):
                 out[k] = 253                      # a cleared box: the usual UK upper limit (230 V + 10 %)
+            elif k == "bill_drift_pct" and v in (None, ""):
+                out[k] = 10                       # a cleared box: the usual tolerance
+            elif k in ("heat_boost_c", "heat_cut_c") and v in (None, ""):
+                out[k] = DEFAULTS[k]              # a cleared box: the usual step
             elif k == "sized_margin_pct" and v in (None, ""):
                 out[k] = 15                       # a cleared box: the usual margin, not none
             elif k == "forecast_use_pct" and float(v) < 0:
@@ -185,6 +198,17 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                         parse_bad(out[k])
                     except ValueError as err:
                         raise SettingsError(str(err)) from err
+                if k == "notify_routes":
+                    from .routes import parse as parse_routes
+                    try:
+                        parse_routes(out[k])
+                    except ValueError as err:
+                        raise SettingsError(f"who gets which messages: {err}") from err
+                if k == "octopus_region":
+                    from .octopus_live import REGIONS
+                    out[k] = out[k].upper()
+                    if out[k] and (len(out[k]) != 1 or out[k] not in REGIONS):
+                        raise SettingsError(f"octopus_region must be one letter of {REGIONS} (or empty)")
                 if k == "compare_tariffs":
                     from .tariffs import parse_tariffs
                     try:
@@ -197,7 +221,7 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
             raise                                  # already says what is wrong (a tariff line, a rule): not "is not valid"
         except (TypeError, ValueError, OverflowError, AttributeError) as err:
             raise SettingsError(f"{k} is not valid") from err
-    for k in ("offpeak_start", "offpeak_end", "daily_summary_time", "quiet_start", "quiet_end"):
+    for k in ("offpeak_start", "offpeak_end", "daily_summary_time", "quiet_start", "quiet_end", "preview_time"):
         if k in out:
             _t(out[k])
     if out.get("offpeak_start") and out.get("offpeak_end") and _t(out["offpeak_start"]) == _t(out["offpeak_end"]):
@@ -214,13 +238,33 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("the grid voltage comes from a sensor (sensor.*)")
     if out.get("divert_power_entity") and out["divert_power_entity"].split(".", 1)[0] not in ("number", "input_number"):
         raise SettingsError("the diverter's power must be a number entity (number.* or input_number.*)")
-    for k in ("payback_cost", "payback_before"):
+    for k in ("payback_cost", "payback_before", "bill_standing"):
         if out.get(k) is not None and out[k] < 0:
             raise SettingsError(f"{k} cannot be negative")
+    for k in ("bill_kwh_entity", "bill_cost_entity"):
+        if out.get(k) and not out[k].startswith("sensor."):
+            raise SettingsError("the bill check reads a sensor (sensor.*)")
+    if "bill_drift_pct" in out and not 1 <= out["bill_drift_pct"] <= 100:
+        raise SettingsError("bill_drift_pct must be 1-100 %")
+    if out.get("heat_entities"):
+        parts = [p.strip() for p in out["heat_entities"].split(",") if p.strip()]
+        if any(p.split(".", 1)[0] not in ("water_heater", "climate") for p in parts):
+            raise SettingsError("heating as storage drives water heaters and thermostats (water_heater.* or climate.*)")
+        if len(parts) > 10:
+            raise SettingsError("heating as storage: at most 10 entities")
+    for k in ("heat_boost_c", "heat_cut_c"):
+        if out.get(k) is not None and not 0 <= out[k] <= 20:
+            raise SettingsError(f"{k} must be 0-20 degrees")
     if "grid_order" in out:
         out["grid_order"] = grid_order_text(out["grid_order"])
     if "offpeak_extra" in out:
         parse_windows(out["offpeak_extra"])
+    if "dear_windows" in out:
+        parse_windows(out["dear_windows"])
+        # (both sent, as the panel and the Configure form do): a peak price with no hours to charge it in would do nothing
+        for k in ("price_dear", "export_price_dear"):
+            if k in out and out[k] is not None and not out["dear_windows"]:
+                raise SettingsError("a peak-rate price needs the peak hours too (e.g. 16:00-19:00)")
     if "offline_after_min" in out and not 1 <= out["offline_after_min"] <= 1440:
         raise SettingsError("offline_after_min must be 1-1440 minutes")
     if "forecast_use_pct" in out and not 0 <= out["forecast_use_pct"] <= 200:
@@ -431,6 +475,25 @@ class AppSettings:
     voltage_entity: str = ""          # the grid voltage watch (#366)
     voltage_high: int = 253
     divert_power_entity: str = ""     # solar surplus: also set this number to the spare power (#367)
+    bill_kwh_entity: str = ""         # the bill check: the supplier's import (#410) ...
+    bill_cost_entity: str = ""        # ... and cost (optional)
+    bill_standing: float | None = None    # a day's standing charge, added to HomePower's cost for the comparison
+    bill_drift_pct: int = 10          # further apart than this: a message
+    octopus_region: str = ""          # Compare tariffs: live Octopus prices for this region (#411)
+    preview_time: time | None = None  # the evening preview of tonight's plan (#412)
+    heat_entities: tuple[str, ...] = ()   # heating and hot water as storage (#413)
+    heat_boost_c: float = 5.0
+    heat_cut_c: float = 2.0
+    good_time_sensors: bool = False   # sensors: a good time to use power (#414)
+    soiling_watch: bool = False       # dirty or shaded panels (#415)
+    gauge_watch: bool = False         # a charge level that jumps or sticks (#416)
+    alarm_help: bool = False          # battery alarms in plain words (#417)
+    notify_routes: dict[str, list[str]] = field(default_factory=dict)    # who gets which messages (#418)
+    year_report: bool = False         # the year in review (#419)
+    price_dear: float | None = None   # the peak rate (#421), in its hours; the standard rate the rest of the day
+    dear_windows: list[Any] = field(default_factory=list)   # the peak hours [(start, end)]
+    export_price_dear: float | None = None    # what export pays in the peak hours (Flux), else export_price
+    export_price_cheap: float | None = None   # ... and in the cheap hours
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -478,7 +541,40 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         idle_drain_notify=bool(c["idle_drain_notify"]), payback_cost=c["payback_cost"], payback_before=c["payback_before"],
         carbon_report=bool(c["carbon_report"]), quiet_start=_quiet(c, "quiet_start"), quiet_end=_quiet(c, "quiet_end"),
         voltage_entity=str(c["voltage_entity"] or ""), voltage_high=_int_or(c["voltage_high"], 253), divert_power_entity=str(c["divert_power_entity"] or ""),
+        bill_kwh_entity=str(c["bill_kwh_entity"] or ""), bill_cost_entity=str(c["bill_cost_entity"] or ""),
+        bill_standing=_float_or(c["bill_standing"], None), bill_drift_pct=_int_or(c["bill_drift_pct"], 10) or 10,
+        octopus_region=str(c["octopus_region"] or "").upper()[:1], preview_time=_time_or(c["preview_time"]),
+        heat_entities=tuple(p.strip() for p in str(c["heat_entities"] or "").split(",") if p.strip()),
+        heat_boost_c=_float_or(c["heat_boost_c"], 5.0) or 0.0, heat_cut_c=_float_or(c["heat_cut_c"], 2.0) or 0.0,
+        good_time_sensors=bool(c["good_time_sensors"]), soiling_watch=bool(c["soiling_watch"]), gauge_watch=bool(c["gauge_watch"]),
+        alarm_help=bool(c["alarm_help"]), notify_routes=_routes(c["notify_routes"]), year_report=bool(c["year_report"]),
+        price_dear=c["price_dear"], dear_windows=parse_windows(c["dear_windows"]), export_price_dear=c["export_price_dear"],
+        export_price_cheap=c["export_price_cheap"],
     )
+
+
+def _float_or(v: Any, default: float | None) -> float | None:
+    try:
+        return default if v in (None, "") else _finite(v)
+    except (TypeError, ValueError):
+        return default
+
+
+def _time_or(v: Any) -> time | None:
+    """A time setting; one that no longer reads (edited by hand) is off rather than a failed start."""
+    try:
+        return _t(v)
+    except SettingsError:
+        return None
+
+
+def _routes(text: Any) -> dict[str, list[str]]:
+    """Who gets which messages (#418); a stored text that no longer reads is none (every message goes everywhere)."""
+    from .routes import parse
+    try:
+        return parse(str(text or ""))
+    except ValueError:
+        return {}
 
 
 def _quiet(c: dict[str, Any], key: str) -> time | None:

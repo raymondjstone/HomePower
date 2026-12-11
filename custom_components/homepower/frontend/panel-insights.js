@@ -146,6 +146,30 @@ export default (U) => {
         _t("insights.voltage_foot"));
     }
     if (A.quiet_held) out += card("mdi:bell-sleep-outline", _t("insights.quiet_title"), `<p class="sub">${_t("insights.quiet_held", { n: A.quiet_held })}</p>`);
+    if (A.bill) {          // the bill check (#410)
+      const B = A.bill, D = B.drift, pct = (v) => (v == null ? "–" : `${v > 0 ? "+" : ""}${v}%`);
+      const rows = B.rows.slice().reverse().map((r) => `<tr><td>${esc(r.day)}${r.whole ? "" : ` <span class="sub">${_t("insights.bill_part_day")}</span>`}</td><td>${r.own_kwh} / ${r.sup_kwh}</td><td>${money(r.own_cost)} / ${r.sup_cost == null ? "–" : money(r.sup_cost)}</td></tr>`).join("");
+      const verdict = !D ? _t("insights.bill_waiting") : _t("insights.bill_drift", { days: D.days, own: D.own_kwh, sup: D.sup_kwh, pct: pct(D.kwh_pct) })
+        + (D.cost_pct != null ? ` ${_t("insights.bill_drift_cost", { own: money(D.own_cost), sup: money(D.sup_cost), pct: pct(D.cost_pct) })}` : "")
+        + ((D.kwh_pct != null && Math.abs(D.kwh_pct) > B.limit_pct) || (D.cost_pct != null && Math.abs(D.cost_pct) > B.limit_pct) ? ` <span style="color:var(--hp-warn)">${_t("insights.bill_apart", { limit: B.limit_pct })}</span>` : ` ${_t("insights.bill_close", { limit: B.limit_pct })}`);
+      out += card("mdi:receipt-text-check-outline", _t("insights.bill_title"), `<p>${verdict}</p>${rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.bill_kwh")}</th><th>${_t("insights.bill_cost")}</th></tr>${rows}</table></div>` : ""}`,
+        _t("insights.bill_foot"));
+    }
+    if (A.soiling) {       // dirty or shaded panels (#415)
+      const S = A.soiling, wk = S.weeks.map((w) => `${esc(w.week.slice(5))}: ${w.ratio}`).join(" · ");
+      out += card("mdi:solar-panel", _t("insights.soiling_title"), `<p>${S.recent == null || S.usual == null ? _t("insights.soiling_waiting") : _t("insights.soiling_now", { recent: S.recent, usual: S.usual, drop: S.drop_pct })}${S.flagged ? ` <span style="color:var(--hp-warn)">${_t("insights.soiling_flagged")}</span>` : ""}</p>${wk ? `<p class="sub">${wk}</p>` : ""}`,
+        _t("insights.soiling_foot"));
+    }
+    if (A.gauge) {         // a charge reading that jumped or stuck (#416)
+      const rows = A.gauge.slice().reverse().map((e) => `<tr><td>${esc(e.name)}</td><td>${esc(e.day)} ${esc(e.at)}</td><td>${e.kind === "jump" ? _t("insights.gauge_jump", { from: e.from, to: e.to }) : _t("insights.gauge_stuck", { at: e.from, kwh: e.kwh })}</td></tr>`).join("");
+      out += card("mdi:gauge", _t("insights.gauge_title"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.gauge_when")}</th><th>${_t("insights.gauge_what")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.gauge_none")}</p>`,
+        _t("insights.gauge_foot"));
+    }
+    if (A.year) {          // the year in review (#419)
+      const years = Object.keys(A.year).sort().reverse();
+      const body = years.map((y) => { const Y = A.year[y]; return `<h3 style="margin:8px 0 4px">${esc(y)}</h3><p>${esc(Y.text)}</p><div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.year_import")}</th></tr>${Y.by_month.map((m) => `<tr><td>${esc(m.month)}</td><td>${m.saved == null ? "–" : money(m.saved)}</td><td>${m.pv_kwh ?? "–"}</td><td>${m.import_kwh ?? "–"}</td></tr>`).join("")}</table></div>`; }).join("");
+      out += card("mdi:calendar-star", _t("insights.year_title"), body || `<p class="sub">${_t("insights.year_none")}</p>`, _t("insights.year_foot"));
+    }
     return out;
   },
 

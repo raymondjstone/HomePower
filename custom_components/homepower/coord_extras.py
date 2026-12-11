@@ -19,6 +19,7 @@ from .core.extras import CarbonLog, CrossLog, FullCharge, VoltageLog, cross_w, d
 from .core.engine import own_charge_limit
 from .core.models import Actual
 from .core.rates import RateTable
+from .core.routes import URGENT_KINDS
 from .coord_base import _LOGGER, MONEY_SAVED, _real
 
 if TYPE_CHECKING:
@@ -29,11 +30,9 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
     from .manager import HomePowerManager
 
-# phone messages that are sent at once even in quiet hours (#365): a battery that stopped answering, failing or stuck, the
-# grid down, a battery alarm or its protection, and a trial handing control back
-URGENT_KINDS = ("offline", "unusable", "error", "stuck", "grid", "alarm", "protect", "trial", "unconfirmed")
+# phone messages sent at once even in quiet hours (#365) are core/routes.py's URGENT_KINDS, Settings > Alerts' "urgent" group (#418)
 # ... and ones only of use within the next half-hour, dropped rather than held: "cheap rate starts at 23:30" is no use at 07:00
-TIMELY_KEYS = ("event_cheap",)
+TIMELY_KEYS = ("event_cheap", "event_preview")     # (the evening preview, #412: held till morning it is about the past)
 # After a restart every standing alert is raised afresh. One whose message reached the phone before is not sent again (#400);
 # one not raised again within this long cleared meanwhile, and is sent the next time it comes (the slowest alert, the tariff
 # check, waits 6 hours before it is raised).
@@ -61,6 +60,12 @@ class ExtrasMixin:
         _solar_total: Any
         _log: Any
         _notify: Any
+        _init_more: Any
+        more_dump: Any
+        _forget_more: Any
+        _watch_more: Any
+        _more_messages: Any
+        more_view: Any
         _phone_send: Any
 
     def _init_extras(self, d: dict[str, Any]) -> None:
@@ -83,13 +88,15 @@ class ExtrasMixin:
         self._extras_wall: float | None = None
         self._idle_checked: dict[str, str] = {}               # battery -> the day its idle drain was last looked at (#361)
         self._divert_set_at = -1e18
+        self._init_more(d)                                   # the extras of coord_more.py (#410-#420)
 
     def extras_dump(self) -> dict[str, Any]:
         return {"cross": self.cross.dump(), "full": self.full_charge.dump(), "carbon": self.carbon_log.dump(), "voltage": self.voltage_log.dump(),
-                "quiet": {"held": {k: list(v) for k, v in self._quiet_held.items()}, "sent": sorted(self._quiet_sent)}}
+                "quiet": {"held": {k: list(v) for k, v in self._quiet_held.items()}, "sent": sorted(self._quiet_sent)}, **self.more_dump()}
 
     def _forget_extras(self, did: str) -> None:
         self.full_charge.forget(did)
+        self._forget_more(did)
         self._idle_checked.pop(did, None)
         self._event_state.pop(f"idle_day:{did}", None)
         self._quiet_sent = {k for k in self._quiet_sent if k.split(":")[1:2] != [did]}     # (no "Resolved" will come for its alerts)
@@ -126,6 +133,7 @@ class ExtrasMixin:
                 volts = None
             if self.voltage_log.add(day, volts, step_s, s.voltage_high, self._solar_total(actuals), wall):
                 self._log("grid", f"The solar dropped out while the grid voltage was {volts:g} V (above {s.voltage_high} V).")
+        self._watch_more(now, wall, actuals, price, grid_kwh)          # the bill check, charge readings, the year (coord_more.py)
 
     # ------------------------------------------------------------------ messages
 
@@ -133,7 +141,10 @@ class ExtrasMixin:
         """Once a day each: batteries charging from each other (#359), a battery overdue a full charge (#360), a rising
         drain while idle (#361); and the phone messages held in quiet hours, once they end (#365)."""
         try:
-            await self._extras_messages_own(now)
+            try:
+                await self._extras_messages_own(now)
+            finally:          # one that fails must not stop the others (coord_more.py, #410-#419)
+                await self._more_messages(now)
         finally:      # what quiet hours held is sent when they end, whatever happened above
             self._expire_restored(now)
             await self._flush_quiet(now)
@@ -302,6 +313,7 @@ class ExtrasMixin:
             out["voltage"] = {"days": self.voltage_log.view(today), "high": s.voltage_high}
         if self._quiet_held:
             out["quiet_held"] = len(self._quiet_held)
+        out.update(self.more_view(now))
         return out
 
     def carbon_month_kg(self, month: str) -> float | None:

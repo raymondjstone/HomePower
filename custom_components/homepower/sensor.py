@@ -32,7 +32,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
          Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
          HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
-         ExtSolarPower(coord, entry), HousePower(coord, entry), UnmeteredLoad(coord, entry)])
+         ExtSolarPower(coord, entry), HousePower(coord, entry), UnmeteredLoad(coord, entry), NextCheap(coord, entry)])
     known: set[str] = set()
     known_meters: dict[str, tuple[str, frozenset[str]]] = {}     # meter id -> (name, what it has sensors for)
     names: dict[str, str] = {}              # each battery's name when its sensors were made, to follow a rename
@@ -815,6 +815,31 @@ class PriceNow(_Base):
 
         p = self.coordinator._price_now(self.coordinator._rates(), dt_util.now())
         return None if p is None else round(p, 4)
+
+
+class NextCheap(_Base):
+    """When the next cheap period starts (#414: with Settings > good time to use power on; unavailable otherwise)."""
+
+    _attr_translation_key = "next_cheap"
+    _attr_device_class = SensorDeviceClass.TIMESTAMP
+
+    def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry) -> None:
+        super().__init__(coord, entry)
+        self._attr_unique_id = f"{entry.entry_id}_next_cheap"
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.settings.good_time_sensors
+
+    @property
+    def native_value(self) -> Any:
+        if not self.coordinator.settings.good_time_sensors:
+            return None
+        try:
+            return self.coordinator.good_time()["next_cheap"]
+        except Exception:  # noqa: BLE001 - only a hint for automations
+            _LOGGER.debug("next cheap period failed", exc_info=True)
+            return None
 
 
 class Efficiency(_BatteryBase):

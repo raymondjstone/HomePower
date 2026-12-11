@@ -53,6 +53,7 @@ from .coord_appliance import ApplianceMixin
 from .coord_accounting import AccountingMixin
 from .coord_advice import AdviceMixin
 from .coord_extras import ExtrasMixin
+from .coord_more import MoreMixin
 from .coord_updates import UpdatesMixin
 
 if TYPE_CHECKING:
@@ -67,7 +68,7 @@ if TYPE_CHECKING:
 _NO_EFFICIENCY: list[tuple[str | None, float | None]] = [(None, None)]     # not measured yet: the default efficiency is used
 
 
-class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, UpdatesMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, MoreMixin, UpdatesMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -236,10 +237,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def apply_settings(self, cfg: dict[str, Any]) -> None:
         """Apply changed global settings in place (no integration reload)."""
-        was, cal = self.settings.voice, self.settings.outage_calendar
+        was, cal, region = self.settings.voice, self.settings.outage_calendar, self.settings.octopus_region
         self.settings = build_settings(cfg)
         if self.settings.outage_calendar != cal:
             self._advice_weather_at = -1e18          # another calendar of power cuts: read at the next cycle, not in an hour
+        if self.settings.octopus_region != region:
+            self._octo_checked = -1e18               # another region's Octopus prices: read at the next cycle (#411)
         self.manager.set_live(self.settings.ecoflow_live)
         self._apply_bad_data()
         if self.settings.voice != was:
@@ -512,7 +515,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
                           ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
-                          ("updates", self._refresh_updates)):
+                          ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         self.solar_ext_w = self._ext_solar(actuals)
@@ -641,7 +644,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, live, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, live), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
                      lambda: self._divert(mono, actuals, live), lambda: self._sync_x1_limits(mono, adapters),
-                     lambda: self._note_solar(now))
+                     lambda: self._note_solar(now), lambda: self._heat_storage(now, wall, rates))
         for i, step in enumerate(steps):
             try:   # accounting / alerts are secondary: a bug there must not stop control
                 r = step()
@@ -994,6 +997,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         try:
             if closing:
                 await self._release_diverter()
+                try:
+                    await asyncio.wait_for(self._release_heat(), HANDBACK_TIMEOUT_S)    # heating targets put back (#413)
+                except Exception:  # noqa: BLE001 - stopping must still finish
+                    _LOGGER.warning("could not put the heating targets back while stopping", exc_info=True)
             await self._release_all(force)
         finally:
             if got:

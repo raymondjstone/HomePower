@@ -85,12 +85,23 @@ def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[
     return kept
 
 
+def _inside(tt: time, windows: list[tuple[time, time]]) -> bool:
+    return any((a <= tt < b) if a < b else (tt >= a or tt < b) for a, b in windows)
+
+
+def _next_edge(t: datetime, at: time) -> datetime:
+    """The first `at` (local time of day) after `t`."""
+    edge = local_at(t.date(), at, t.tzinfo)
+    return edge if edge > t else local_at(t.date() + timedelta(days=1), at, t.tzinfo)
+
+
 class RateTable:
     """Prices from parsed slots, with an optional fixed two-rate tariff as the fallback."""
 
     def __init__(self, slots: list[Slot] | None = None, peak: float | None = None, offpeak: float | None = None,
                  offpeak_start: time | None = None, offpeak_end: time | None = None,
-                 extra_windows: list[tuple[time, time]] | None = None) -> None:
+                 extra_windows: list[tuple[time, time]] | None = None, dear: float | None = None,
+                 dear_windows: list[tuple[time, time]] | None = None) -> None:
         self.slots = slots or []
         self.peak, self.offpeak = peak, offpeak
         self.offpeak_start, self.offpeak_end = offpeak_start, offpeak_end
@@ -98,9 +109,30 @@ class RateTable:
         # (a window that starts where it ends would read as cheap all day: none)
         self.windows: list[tuple[time, time]] = [(a, b) for a, b in ([(offpeak_start, offpeak_end)] if offpeak_start and offpeak_end else [])
                                                  + list(extra_windows or []) if a != b]
+        # a third rate (#421): the peak hours to keep off the grid (Flux, Cosy, 100Green and the like, 16:00-19:00 say), dearer
+        # than the standard rate. The hours alone still mark them (the prices may come from a sensor); the price fills them in
+        self.dear = dear
+        self.dear_windows: list[tuple[time, time]] = [(a, b) for a, b in (dear_windows or []) if a != b]
 
     def in_cheap_window(self, tt: time) -> bool:
-        return any((a <= tt < b) if a < b else (tt >= a or tt < b) for a, b in self.windows)
+        # (peak hours priced at the peak rate win over cheap ones typed across them, here as in the price: #421)
+        return _inside(tt, self.windows) and not (self.dear is not None and _inside(tt, self.dear_windows))
+
+    def in_dear_window(self, tt: time) -> bool:
+        return _inside(tt, self.dear_windows)
+
+    def dear_view(self, now: datetime) -> dict[str, Any] | None:
+        """The peak hours for the panel: whether `now` is in one, when it ends (or the next one starts) and the hours."""
+        if not self.dear_windows:
+            return None
+        hours = [f"{a:%H:%M}-{b:%H:%M}" for a, b in sorted(self.dear_windows)]
+        t, guard = now, now + timedelta(hours=24)
+        if self.in_dear_window(now.time()):
+            while t < guard and self.in_dear_window(t.time()):        # back-to-back peak hours count as one
+                t = min(_next_edge(t, b) for a, b in self.dear_windows if _inside(t.time(), [(a, b)]))
+            return {"now": True, "until": t.isoformat(), "hours": hours, "price": self.dear}
+        start = min(_next_edge(now, a) for a, _ in self.dear_windows)
+        return {"now": False, "next": start.isoformat(), "hours": hours, "price": self.dear}
 
     def cheap_window_end(self, now: datetime) -> datetime | None:
         """When the cheap window `now` is in ends (None when `now` is not in one). Back-to-back windows count as one."""
@@ -108,14 +140,11 @@ class RateTable:
         if not self.in_cheap_window(t.time()):
             return None
         while t < guard:
-            ends = []
-            for a, b in self.windows:
-                inside = (a <= t.time() < b) if a < b else (t.time() >= a or t.time() < b)
-                if inside:
-                    end = local_at(t.date(), b, t.tzinfo)
-                    ends.append(end if end > t else local_at(t.date() + timedelta(days=1), b, t.tzinfo))
-            if not ends:
+            if not self.in_cheap_window(t.time()):
                 return t
+            ends = [_next_edge(t, b) for a, b in self.windows if _inside(t.time(), [(a, b)])]
+            if self.dear is not None:              # a priced peak beginning inside it ends it there (#421)
+                ends = [min([e] + [d for d in (_next_edge(t, a) for a, _ in self.dear_windows) if d < e]) for e in ends]
             t = max(ends)
         return t
 
@@ -138,6 +167,10 @@ class RateTable:
         return best
 
     def _fixed(self, t: datetime) -> float | None:
+        if self.peak is None and self.offpeak is None and self.dear is None:
+            return None
+        if self.dear is not None and self.in_dear_window(t.time()):
+            return self.dear                               # (peak hours win over cheap ones typed across them)
         if self.peak is None and self.offpeak is None:
             return None
         if self.offpeak is not None and self.in_cheap_window(t.time()):
@@ -156,7 +189,7 @@ class RateTable:
         tz = lo.tzinfo
         lo_u, hi_u = lo.astimezone(timezone.utc), hi.astimezone(timezone.utc)      # real instants: a 23- or 25-hour day is stepped correctly
         out = [c for s in self.slots if (c := s.clipped(lo_u, hi_u))]
-        if self.peak is None and self.offpeak is None:
+        if self.peak is None and self.offpeak is None and self.dear is None:
             return sorted(out, key=lambda x: x.start)
         covered = sorted((s.start, s.end) for s in out)
         t = lo_u

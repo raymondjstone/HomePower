@@ -740,6 +740,8 @@ ${esc(where)}</pre></div>`;
         const r = this.shadowRoot;
         r.getElementById("st-offpeak_start").value = t.dataset.a; r.getElementById("st-offpeak_end").value = t.dataset.b;
         r.getElementById("st-offpeak_extra").value = t.dataset.x || "";
+        const dear = r.getElementById("st-dear_windows");
+        if (dear && t.dataset.d !== undefined) dear.value = t.dataset.d;     // a preset's peak hours (#421); the guess knows none: kept
         const auto = r.getElementById("st-offpeak_auto"); if (auto) auto.checked = false;
         return;
       }
@@ -773,6 +775,16 @@ ${esc(where)}</pre></div>`;
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([JSON.stringify(dump, null, 2)], { type: "application/json" }));
         a.download = `homepower-backup-${this._today()}.json`; a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+        return;
+      }
+      case "do-export-setup": {      // a setup copy for another Home Assistant (#420): no keys, addresses or serial numbers
+        const msg = this.shadowRoot.getElementById("bk-msg");
+        const dump = await this._call({ type: "homepower/export_setup" }, (m) => { msg.textContent = m; }, true);
+        if (!dump) return;
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([JSON.stringify(dump, null, 2)], { type: "application/json" }));
+        a.download = `homepower-setup-${this._today()}.json`; a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 5000);
         return;
       }

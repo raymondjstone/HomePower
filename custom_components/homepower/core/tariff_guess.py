@@ -25,6 +25,8 @@ class Known:
     windows: tuple[tuple[str, str], ...]
     peak: float                # typical price per kWh (main units): a starting point for the comparison, not a quote
     cheap: float
+    dear: float | None = None  # a third, peak rate in its own hours (#421)
+    dear_windows: tuple[tuple[str, str], ...] = ()
 
 
 KNOWN: tuple[Known, ...] = (
@@ -32,8 +34,8 @@ KNOWN: tuple[Known, ...] = (
     Known("Intelligent Octopus Go", (("23:30", "05:30"),), 0.27, 0.07),
     Known("Economy 7", (("00:30", "07:30"),), 0.30, 0.15),
     Known("Economy 7 (23:30-07:30)", (("23:30", "07:30"),), 0.30, 0.15),
-    Known("Octopus Flux", (("02:00", "05:00"),), 0.30, 0.18),
-    Known("Cosy Octopus", (("04:00", "07:00"), ("13:00", "16:00"), ("22:00", "00:00")), 0.30, 0.15),
+    Known("Octopus Flux", (("02:00", "05:00"),), 0.30, 0.18, 0.42, (("16:00", "19:00"),)),
+    Known("Cosy Octopus", (("04:00", "07:00"), ("13:00", "16:00"), ("22:00", "00:00")), 0.30, 0.15, 0.40, (("16:00", "19:00"),)),
 )
 
 
@@ -103,14 +105,30 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str,
 
 
 def comparison_lines(current_peak: float | None = None, current_cheap: float | None = None,
-                     current_windows: list[tuple[str, str]] | None = None) -> str:
+                     current_windows: list[tuple[str, str]] | None = None, live: dict[str, dict[str, Any]] | None = None,
+                     current_standing: float | None = None, current_dear: float | None = None,
+                     current_dear_windows: list[tuple[str, str]] | None = None) -> str:
     """Ready-made lines for the tariff comparison: what you are on now (from your own prices) first, then the common ones
-    at typical prices. The format is core/tariffs.py's."""
+    at typical prices, or at today's prices for your region where `live` has them (core/octopus_live.py, #411). The format
+    is core/tariffs.py's. Standing charges only with your own known (`current_standing`): one side alone would be unfair."""
+    from .octopus_live import lines as live_lines
+
     lines = []
     if current_peak is not None:
         w = ", ".join(f"{a}-{b}" for a, b in (current_windows or []))
         cheap = f"; cheap={current_cheap:g}; window={w}" if current_cheap is not None and w else ""
-        lines.append(f"My tariff; peak={current_peak:g}{cheap}")
+        dw = ", ".join(f"{a}-{b}" for a, b in (current_dear_windows or []))
+        dear = f"; dear={current_dear:g}; dear_window={dw}" if current_dear is not None and dw else ""
+        own = f"; standing={current_standing:g}" if current_standing is not None else ""
+        lines.append(f"My tariff; peak={current_peak:g}{cheap}{dear}{own}")
+    live = live or {}
+    fair = current_standing is not None
     for k in KNOWN:
-        lines.append(f"{k.name}; peak={k.peak:g}; cheap={k.cheap:g}; window={', '.join(f'{a}-{b}' for a, b in k.windows)}")
+        if k.name in live and (got := live_lines({k.name: live[k.name]}, fair)):
+            lines.append(got[0])
+        else:
+            dear = f"; dear={k.dear:g}; dear_window={', '.join(f'{a}-{b}' for a, b in k.dear_windows)}" if k.dear is not None else ""
+            lines.append(f"{k.name}; peak={k.peak:g}; cheap={k.cheap:g}; window={', '.join(f'{a}-{b}' for a, b in k.windows)}{dear}")
+    known = {k.name for k in KNOWN}
+    lines += live_lines({n: t for n, t in live.items() if n not in known}, fair)     # (a flat one: Flexible Octopus)
     return "\n".join(lines)

@@ -86,7 +86,7 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
                 ws_save_goal, ws_delete_goal, ws_trial_start, ws_trial_stop, ws_appliance_plan, ws_appliance_cancel, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
-                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert, ws_dismiss_setup, ws_update_install, ws_pushover_test, ws_pushover_sounds,
+                ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_export_setup, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert, ws_dismiss_setup, ws_update_install, ws_pushover_test, ws_pushover_sounds,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
                 ws_save_socket, ws_delete_socket, ws_socket_candidates,
                 ws_ihd, ws_glow_save, ws_glow_remove, ws_glow_action, ws_glow_takeover, ws_hw_save, ws_hw_pair, ws_hw_remove, ws_octo_save, ws_octo_remove, ws_n3_save, ws_n3_remove, ws_tibber_save, ws_tibber_remove, ws_geo_save, ws_geo_remove):
@@ -928,6 +928,16 @@ async def ws_apply_scene(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 async def ws_export(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     entry = _entry(hass)
     return _mgr(hass).export_all(_settings(entry, secrets=True) if entry else {}, bool(msg.get("include_secrets")))
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/export_setup"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_export_setup(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """A setup copy for another Home Assistant (#420): no keys, addresses or serial numbers."""
+    entry = _entry(hass)
+    return _mgr(hass).export_setup(_settings(entry, secrets=False) if entry else {})
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/import", vol.Required("data"): dict})

@@ -99,16 +99,39 @@ class BackupMixin:
                 "suppressed": {k: dict(v) for k, v in getattr(self, "suppressed", {}).items()},
                 "setup_dismissed": sorted(getattr(self, "setup_dismissed", set()))}
 
+    def export_setup(self, settings: dict[str, Any]) -> dict[str, Any]:
+        """A setup copy for another Home Assistant (#420): settings, schedules, goals and scenes, and each battery's name and
+        kind only (no addresses, keys or serial numbers, no meters or sockets)."""
+        from .core.setup_copy import export_setup
+
+        return export_setup(list(self.devices.values()), list(self.schedules.values()), list(self.goals.values()),
+                            list(self.scenes.values()), settings)
+
     async def import_all(self, data: dict[str, Any], entry: ConfigEntry[Any] | None) -> dict[str, Any]:
-        """Restore from export_all(). Every row is validated on its own; bad ones are reported, never half-applied: if anything
-        unexpected goes wrong the stored batteries, schedules, goals and scenes are put back as they were."""
+        """Restore from export_all(), or bring in a setup copy (export_setup, #420: its schedules and goals pointed at the
+        batteries here, matched by name). Every row is validated on its own; bad ones are reported, never half-applied: if
+        anything unexpected goes wrong the stored batteries, schedules, goals and scenes are put back as they were."""
+        from .core.setup_copy import is_setup, remap
+
+        notes: list[str] = []
+        if is_setup(data):
+            from .core.settings import ENTITY_KEYS
+            from .core.setup_copy import drop_missing
+
+            data, notes = remap(data, list(self.devices.values()))
+            data["settings"], more = drop_missing(
+                data["settings"], ENTITY_KEYS, lambda e: self.hass.states.get(e) is not None,
+                lambda svc: "." in svc and self.hass.services.has_service(*svc.split(".", 1)))
+            notes += more
         if not isinstance(data, dict) or data.get("homepower_export") != 1:
             raise ValidationError("this is not a HomePower export file")
         before = (dict(self.devices), dict(self.schedules), dict(self.goals), dict(self.scenes), dict(self.meters), dict(self.sockets))
         suppressed_before, dismissed_before = dict(self.suppressed), set(self.setup_dismissed)
         options_before = dict(entry.options) if entry is not None else None
         try:
-            return await self._import_rows(data, entry)
+            res = await self._import_rows(data, entry)
+            res["skipped"] = notes + res["skipped"]
+            return res
         except Exception as err:  # noqa: BLE001 - nothing may stay half restored
             self.devices, self.schedules, self.goals, self.scenes, self.meters, self.sockets = before
             self.suppressed, self.setup_dismissed = suppressed_before, dismissed_before

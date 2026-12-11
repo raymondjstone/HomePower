@@ -12,7 +12,7 @@ scale the solar (`solar_pct`: 150 = half as much solar again), to see what an ex
 from __future__ import annotations
 from typing import Any
 
-from .tariffs import _in_window
+from .tariffs import _in_window, _rate
 
 ONE_WAY = 0.95
 
@@ -30,8 +30,9 @@ def simulate(days: dict[str, dict[str, list[float]]], tariff: dict[str, Any], ca
         d = days[k]
         for i in range(48):
             load, pv = d["load"][i], d["pv"][i] * sun
-            cheap = tariff["cheap"] is not None and _in_window(i, tariff["windows"])
-            rate = tariff["cheap"] if cheap else tariff["peak"]
+            rate = _rate(tariff, i)                                  # (the peak rate in its hours, #421)
+            dear = tariff.get("dear") is not None and _in_window(i, tariff.get("dear_windows") or [])
+            cheap = not dear and tariff["cheap"] is not None and _in_window(i, tariff["windows"])
             net = load - pv
             imp = exp = moved = 0.0                                  # `moved`: what the battery has already charged or discharged this half-hour
             if net < 0:                                              # surplus solar: battery first, then the grid

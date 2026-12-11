@@ -1,0 +1,439 @@
+"""More optional extras (#410-#420) against real Home Assistant: each off by default and showing nothing, then switched on:
+the bill check and its message, live Octopus prices in the comparison lines, the evening preview, heating and hot water as
+storage (and put back when HomePower stops), the good-time sensors, dirty panels, a charge reading that jumps, alarm help,
+who gets which messages, the year in review, and all of it kept over a restart."""
+import os, sys
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
+
+import asyncio, json, tempfile
+from datetime import datetime, time, timedelta
+import conftest  # noqa: F401
+import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
+from test_drivers import FakeAnker
+from homeassistant.core import HomeAssistant
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.util import dt as dt_util
+from custom_components.homepower.manager import HomePowerManager
+from custom_components.homepower.coordinator import HomePowerCoordinator
+from custom_components.homepower.core.models import Actual
+from custom_components.homepower.core.rates import RateTable, Slot
+from custom_components.homepower.binary_sensor import GoodTime
+from custom_components.homepower.sensor import NextCheap
+
+
+async def main():
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
+    tmp = tempfile.mkdtemp(); hass = HomeAssistant(tmp); hass.config.config_dir = tmp
+    dev = FakeAnker(); srv = await asyncio.start_server(dev.handle, "127.0.0.1", 0); port = srv.sockets[0].getsockname()[1]
+    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1, options={},
+                        pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
+                        title="HomePower", unique_id="homepower", version=1)
+    mgr = HomePowerManager(hass); await mgr.async_load()
+    coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
+    _harness.attach(hass, entry, mgr)
+    opts = {}
+
+    def save(**kw):
+        opts.update(kw)
+        coord.apply_settings(dict(opts))
+    await mgr.save_device({"device_id": "a", "name": "A", "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": port}}, new=True)
+    await coord.async_refresh()
+    now = dt_util.now().replace(hour=20, minute=5, second=0, microsecond=0)
+    today = now.strftime("%Y-%m-%d")
+    flat = RateTable(peak=0.30, offpeak=0.10, offpeak_start=time(23, 30), offpeak_end=time(5, 30))
+    coord._rates = lambda: flat
+    sent = []
+    hass.services.async_register("notify", "phone", lambda c: sent.append(("phone", dict(c.data))))
+    hass.services.async_register("notify", "mobile_app_anna", lambda c: sent.append(("anna", dict(c.data))))
+    hass.services.async_register("notify", "mobile_app_ben", lambda c: sent.append(("ben", dict(c.data))))
+    save(notify_service="notify.phone")
+
+    # ---- everything off: nothing shown, the sensors unavailable, no heating touched
+    assert coord.more_view(now) == {}, coord.more_view(now)
+    gt = GoodTime(coord, entry, "cheap"); nc = NextCheap(coord, entry)
+    assert not gt.available and gt.is_on is None and not nc.available and nc.native_value is None
+    await coord._heat_storage(now, 1000.0, flat)
+    await coord._refresh_octopus()
+    assert coord.octopus_lines() is None and "today" not in coord._tariff_lines(flat)
+    print("off      : nothing shown")
+
+    # ---- the bill check (#410): each cycle records HomePower's import and the supplier's readings
+    hass.states.async_set("sensor.import_today", "10.0", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.cost_today", "250", {"unit_of_measurement": "p"})
+    save(bill_kwh_entity="sensor.import_today", bill_cost_entity="sensor.cost_today", bill_standing=0.5, bill_drift_pct=10)
+    t = coord.meter.totals
+    t["grid_in"] = 0.0
+    acts = {"a": Actual(online=True, soc=60, power_w=0.0)}
+    coord._watch_advice(now, 1000.0, acts, flat)
+    t["grid_in"] = 1.0
+    hass.states.async_set("sensor.import_today", "11.2", {"unit_of_measurement": "kWh"})
+    hass.states.async_set("sensor.cost_today", "286", {"unit_of_measurement": "p"})
+    coord._watch_advice(now, 1060.0, acts, flat)
+    d = coord.bill.days[today]
+    assert round(d["own_kwh"], 2) == 1.0 and round(d["own_cost"], 2) == 0.3 and round(d["sup_kwh"], 2) == 1.2 and round(d["sup_cost"], 2) == 0.36, d
+    for i in range(1, 8):                                # a week of whole days, HomePower 25 % over the meter
+        k = (now.date() - timedelta(days=i)).isoformat()
+        coord.bill.days[k] = {"own_kwh": 12.5, "own_cost": 2.0, "sup_kwh": 10.0, "sup_cost": 2.5, "own_whole": 1.0, "sup_whole": 1.0}
+    v = coord.more_view(now)["bill"]
+    assert v["drift"]["kwh_pct"] == 25.0 and v["drift"]["cost_pct"] == 0.0 and v["entity"] == "sensor.import_today", v
+    coord._event_state["more_day"] = "x"                 # (the refresh above already looked today, with the check off)
+    await coord._advice_messages(now)
+    await coord._advice_messages(now)                    # once a day
+    bills = [m for _w, m in sent if "grid sensor" in m["message"]]
+    assert len(bills) == 1 and "+25%" in bills[0]["message"], sent
+    for i in range(1, 8):
+        coord.bill.days[(now.date() - timedelta(days=i)).isoformat()]["own_kwh"] = 10.2
+    coord._event_state["more_day"] = "x"
+    await coord._advice_messages(now)
+    assert "billcheck" not in coord._event_state and sent[-1][1]["message"].startswith("Resolved: HomePower's grid import"), sent[-1]
+    coord._event_state["billcheck"] = "old"
+    save(bill_kwh_entity="")
+    coord._event_state["more_day"] = "x"
+    await coord._advice_messages(now)                    # switched off with a message up: taken down
+    assert "billcheck" not in coord._event_state and "bill" not in coord.more_view(now)
+    print("bill     :", v["drift"])
+
+    # ---- live Octopus prices (#411)
+    pages = {
+        "products": {"results": [{"code": "GO-VAR-22-10-14", "display_name": "Octopus Go", "direction": "IMPORT", "available_from": "2022-10-14T00:00:00Z"},
+                                 {"code": "VAR-22-11-01", "display_name": "Flexible Octopus", "direction": "IMPORT", "available_from": "2023-03-28T00:00:00Z"},
+                                 {"code": "COSY-22-12-08", "display_name": "Cosy Octopus", "direction": "IMPORT", "available_from": "2022-12-13T00:00:00Z"},
+                                 {"code": "FLUX-IMPORT-23-02-14", "display_name": "Octopus Flux Import", "direction": "IMPORT", "available_from": "2023-02-14T00:00:00Z"}]},
+        "GO-VAR-22-10-14/standard-unit-rates": {"results": [{"value_inc_vat": 9.4, "valid_from": "2020-01-01T00:30:00Z", "valid_to": None}]},
+        "GO-VAR-22-10-14/standing-charges": {"results": [{"value_inc_vat": 42.29, "valid_from": "2026-01-01T00:00:00Z", "valid_to": None}]},
+        "VAR-22-11-01/standard-unit-rates": {"results": [{"value_inc_vat": 26.6, "valid_from": "2026-01-01T00:00:00Z", "valid_to": None, "payment_method": "DIRECT_DEBIT"}]},
+        "VAR-22-11-01/standing-charges": {"results": []},
+        "COSY-22-12-08/standard-unit-rates": {"results": []},
+    }
+    asked = []
+
+    async def fetch(url):
+        asked.append(url)
+        if "electricity-tariffs" not in url:
+            return pages["products"]
+        code = url.split("/products/")[1].split("/")[0]
+        kind = url.split("/")[-2]
+        if code == "FLUX-IMPORT-23-02-14":
+            raise RuntimeError("down")
+        return pages.get(f"{code}/{kind}", {})
+    coord._fetch_json = fetch
+    save(octopus_region="C")
+    await coord._refresh_octopus()
+    assert "/E-1R-GO-VAR-22-10-14-C/" in "".join(asked)
+    lines = coord.octopus_lines()
+    assert set(lines) == {"Octopus Go", "Flexible Octopus"} and lines["Octopus Go"]["standing"] == 0.4229, lines
+    tl = coord._tariff_lines(flat)
+    assert "Octopus Go; peak=0.094" in tl and "Flexible Octopus; peak=0.266" in tl, tl
+    n = len(asked)
+    await coord._refresh_octopus()                       # fresh: not asked again
+    assert len(asked) == n
+    ov = coord.more_view(now)["octopus"]
+    assert ov["region"] == "C" and ov["region_name"] == "London" and ov["tariffs"] == ["Flexible Octopus", "Octopus Go"] and ov["at"], ov
+    save(octopus_region="M")                             # another region: asked at once
+    assert coord.octopus_lines() is None and coord.more_view(now)["octopus"]["at"] is None
+
+    async def down(url):
+        raise RuntimeError("no network")
+    coord._fetch_json = down
+    await coord._refresh_octopus()                       # a failed fetch: nothing changes, tried again in ten minutes
+    assert coord.octopus_live["region"] == "C"
+    coord._fetch_json = fetch
+    await coord._refresh_octopus()
+    assert coord.octopus_live["region"] == "C"           # (within the ten minutes: not asked)
+    coord._octo_checked = -1e18
+    pages["GO-VAR-22-10-14/standard-unit-rates"] = {"results": []}
+    pages["VAR-22-11-01/standard-unit-rates"] = {"results": []}
+    await coord._refresh_octopus()                       # no rate for the day anywhere: what was read before stays
+    assert coord.octopus_live["region"] == "C"
+    coord._octo_busy = True
+    coord._octo_checked = -1e18
+    await coord._refresh_octopus()                       # (one already running: not twice)
+    coord._octo_busy = False
+    save(octopus_region="")
+    assert "octopus" not in coord.more_view(now)
+    print("octopus  :", sorted(lines))
+
+    # ---- the evening preview (#412)
+    coord.plan_calendar = lambda: []
+    save(preview_time=(now - timedelta(minutes=2)).strftime("%H:%M"))
+    coord._event_state["preview_20000101"] = True         # (an earlier day's marker: cleared)
+    n = len(sent)
+    await coord._more_messages(now)
+    await coord._more_messages(now)                      # once a day
+    assert "preview_20000101" not in coord._event_state
+    pre = [m for _w, m in sent[n:] if m["message"].startswith("Tonight and tomorrow")]
+    assert len(pre) == 1 and "Nothing planned" in pre[0]["message"], sent[n:]
+    assert "Tonight and tomorrow" in coord.preview_message(now)
+    save(preview_time=(now + timedelta(hours=2)).strftime("%H:%M"))
+    n = len(sent)
+    await coord._more_messages(now + timedelta(days=1))  # not its time yet
+    assert len(sent) == n
+    save(preview_time="")
+    print("preview  :", pre[0]["message"][:60])
+
+    # ---- heating and hot water as storage (#413)
+    calls = []
+
+    def set_temp(c):
+        calls.append(dict(c.data))
+        hass.states.async_set(c.data["entity_id"], "heat", {**hass.states.get(c.data["entity_id"]).attributes, "temperature": c.data["temperature"]})
+    hass.services.async_register("water_heater", "set_temperature", set_temp)
+    hass.states.async_set("water_heater.tank", "eco", {"temperature": 50, "min_temp": 40, "max_temp": 60})
+    hass.states.async_set("climate.hall", "heat", {"temperature": None})          # (a heat/cool thermostat: no single target)
+    save(heat_entities="water_heater.tank, climate.hall, climate.gone", heat_boost_c=5, heat_cut_c=2)
+    coord._cheap_now, coord._paid_now = True, False
+    await coord._heat_storage(now, 2000.0, flat)
+    await hass.async_block_till_done()
+    assert calls == [{"entity_id": "water_heater.tank", "temperature": 55.0}], calls
+    hv = coord.more_view(now)["heat"]
+    assert hv["held"]["water_heater.tank"] == {"base": 50.0, "set_to": 55.0, "phase": "boost"}, hv
+    await coord._heat_storage(now, 2010.0, flat)         # at most once a minute
+    coord._cheap_now = False
+    agile = RateTable(slots=[Slot(now - timedelta(minutes=30) + timedelta(minutes=30 * i), now + timedelta(minutes=30 * i), 0.45 if i < 6 else 0.2 if i < 44 else 0.05)
+                             for i in range(48)])
+    coord._rates = lambda: agile
+    await coord._heat_storage(now, 2100.0, agile)        # the dearest hours: lowered from the user's own
+    await hass.async_block_till_done()
+    assert calls[-1] == {"entity_id": "water_heater.tank", "temperature": 48.0}, calls
+    coord._rates = lambda: flat
+    await coord._heat_storage(now, 2200.0, flat)         # neither: put back
+    await hass.async_block_till_done()
+    assert calls[-1] == {"entity_id": "water_heater.tank", "temperature": 50.0} and not coord.heat_held, calls
+    coord._cheap_now = True
+    await coord._heat_storage(now, 2300.0, flat)
+    hass.states.async_set("water_heater.tank", "eco", {"temperature": 58, "min_temp": 40, "max_temp": 60})    # the user's own change
+    await coord._heat_storage(now, 2400.0, flat)
+    await hass.async_block_till_done()
+    assert not coord.heat_held and coord._heat_skip["water_heater.tank"] == "boost" and calls[-1]["temperature"] == 55.0, calls
+    await coord._heat_storage(now, 2500.0, flat)         # left alone until the period changes
+    coord._cheap_now = False
+    await coord._heat_storage(now, 2600.0, flat)
+    assert "water_heater.tank" not in coord._heat_skip
+    coord._cheap_now = True
+    await coord._heat_storage(now, 2700.0, flat)
+    await hass.async_block_till_done()
+    assert calls[-1] == {"entity_id": "water_heater.tank", "temperature": 60.0}, calls     # (within its range)
+    save(heat_entities="climate.hall")                   # no longer chosen: put back
+    await coord._heat_storage(now, 2800.0, flat)
+    await hass.async_block_till_done()
+    assert calls[-1]["temperature"] == 58.0 and not coord.heat_held, calls
+    save(heat_entities="water_heater.tank")
+    await coord._heat_storage(now, 2900.0, flat)
+    await hass.async_block_till_done()
+    hass.states.async_set("water_heater.tank", "eco", {"temperature": "junk"})
+    await coord._heat_storage(now, 3000.0, flat)         # a target that does not read: nothing done
+    hass.states.async_set("water_heater.tank", "eco", {"temperature": 60, "min_temp": 40, "max_temp": 60})
+    hass.services.async_register("climate", "set_temperature", lambda c: (_ for _ in ()).throw(RuntimeError("refused")))
+    hass.states.async_set("climate.hall", "heat", {"temperature": 20})
+    save(heat_entities="water_heater.tank, climate.hall")
+    await coord._heat_storage(now, 3100.0, flat)         # a thermostat that refuses: logged, nothing breaks
+    assert "climate.hall" in coord.heat_held
+    await coord.release_all(closing=True)                # stopping: every target put back
+    await hass.async_block_till_done()
+    assert calls[-1] == {"entity_id": "water_heater.tank", "temperature": 58.0} and not coord.heat_held, calls
+    coord._closing = False
+    coord.heat_held["water_heater.tank"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 99.0, "boost")
+    hass.states.async_set("water_heater.tank", "eco", {"temperature": 52})
+    await coord._release_heat()                          # changed by the user since: left as they set it
+    coord.heat_held["water_heater.tank"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
+    hass.states.async_set("water_heater.tank", "eco", {"temperature": "junk"})
+    await coord._release_heat()                          # a target that does not read: not touched, forgotten
+    assert not coord.heat_held
+    hass.states.async_remove("water_heater.tank")
+    coord.heat_held["water_heater.tank"] = coord.heat_held.get("water_heater.tank") or __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
+    await coord._release_heat()                          # gone from Home Assistant: forgotten
+    assert not coord.heat_held
+    # a thermostat taking whole degrees, then switched off while lowered: left alone, and not put back
+    hass.services.async_register("climate", "set_temperature", set_temp)
+    hass.states.async_set("climate.lounge", "heat", {"temperature": 20.5, "target_temp_step": 1, "min_temp": 7, "max_temp": 30})
+    save(heat_entities="climate.lounge")
+    coord._cheap_now = False
+    coord._rates = lambda: agile
+    n = len(calls)
+    await coord._heat_storage(now, 4000.0, agile)
+    await hass.async_block_till_done()
+    assert calls[n:] == [{"entity_id": "climate.lounge", "temperature": 19.0}], calls[n:]
+    hass.states.async_set("climate.lounge", "off", {"temperature": 19.0, "target_temp_step": 1})
+    await coord._heat_storage(now, 4100.0, agile)
+    assert "climate.lounge" not in coord.heat_held and len(calls) == n + 1
+    await coord._heat_storage(now, 4200.0, agile)       # (off: nothing)
+    hass.states.async_set("climate.lounge", "heat", {"temperature": 19.0, "target_temp_step": 1})
+    coord.heat_held["climate.lounge"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(19.0, 19.0, "cut")
+    await coord._release_heat()                          # (already at the user's own: nothing to send)
+    hass.states.async_set("climate.lounge", "off", {"temperature": 18.0})
+    coord.heat_held["climate.lounge"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(20.0, 18.0, "cut")
+    await coord._release_heat()                          # (switched off: not switched on to put it back)
+    await hass.async_block_till_done()
+    assert len(calls) == n + 1 and not coord.heat_held, calls[n:]
+    coord._rates = lambda: flat
+    save(heat_entities="")
+    print("heat     :", [c["temperature"] for c in calls])
+
+    # ---- the good-time sensors (#414)
+    save(good_time_sensors=True)
+    coord._carbon_lookup = lambda: (lambda t: 100 + (t - now).total_seconds() / 1800)
+    coord.last_grid, coord.grid_age_s = -800.0, 5.0
+    g = coord.good_time(now)
+    assert g["cheap"] is False and g["next_cheap"].hour == 23 and g["green"] is True and g["surplus"] is True, g
+    assert gt.available and gt.is_on is False and nc.available and nc.native_value.hour == 23
+    assert GoodTime(coord, entry, "surplus").is_on is True
+    first = coord.good_time()
+    assert coord.good_time() is first                    # (the entities updating together share one look)
+    coord._good_cache = (coord._good_cache[0] - 10, first)
+    assert coord.good_time() is not first
+    coord._rates = lambda: None
+    coord._carbon_lookup = lambda: None
+    coord.grid_age_s = 1000.0
+    g = coord.good_time(now)
+    assert g == {"cheap": None, "green": None, "surplus": g["surplus"], "next_cheap": None}, g
+    coord._good_cache = None                             # (inputs changed within the cache's few seconds)
+    assert GoodTime(coord, entry, "green").is_on is None
+    broken = coord.good_time
+    coord._good_cache = None
+    coord.good_time = lambda *a: (_ for _ in ()).throw(RuntimeError("boom"))
+    assert gt.is_on is None and nc.native_value is None     # a failure: unknown, nothing breaks
+    coord.good_time = broken
+    coord._rates = lambda: flat
+    save(good_time_sensors=False)
+    print("goodtime : cheap at", g)
+
+    # ---- dirty or shaded panels (#415)
+    mgr.pv_seen.add("a")
+    for i in range(1, 57):
+        k = (now.date() - timedelta(days=i)).isoformat()
+        coord.daily.days[k] = {"pv": 7.0 if i <= 14 else 9.0, "export": 0.0, "import": 0.0, "import_cheap": 0.0, "import_known": 0.0}
+        coord.solar_log.days[k] = {"first": 10.0, "hours": None}
+    save(soiling_watch=True)
+    coord._event_state["more_day"] = "x"
+    await coord._more_messages(now.replace(hour=2))      # (at night: not yet)
+    assert coord._event_state["more_day"] == "x"
+    n = len(sent)
+    await coord._more_messages(now)
+    soil = [m for _w, m in sent[n:] if "less of the solar forecast" in m["message"]]
+    assert len(soil) == 1 and coord.more_view(now)["soiling"]["flagged"], sent[n:]
+    for i in range(1, 15):
+        coord.daily.days[(now.date() - timedelta(days=i)).isoformat()]["pv"] = 9.0
+    coord._event_state["more_day"] = "x"
+    await coord._more_messages(now)
+    assert sent[-1][1]["message"].startswith("Resolved: The panels give their usual share"), sent[-1]
+    print("soiling  : flagged and cleared")
+
+    # ---- a charge reading that jumps (#416), with the message once a day
+    save(gauge_watch=True)
+    coord._watch_more(now, 5000.0, {"a": Actual(online=True, soc=40, power_w=0.0)}, 0.3, 0.0)
+    coord._watch_more(now, 5010.0, {"a": Actual(online=True, soc=28, power_w=0.0)}, 0.3, 0.0)
+    coord._watch_more(now, 5020.0, {"a": Actual(online=True, soc=40, power_w=0.0)}, 0.3, 0.0)
+    n = len(sent)
+    await coord._more_messages(now)
+    jumps = [m for _w, m in sent[n:] if "charge level jumped" in m["message"]]
+    assert len(jumps) == 1 and "A's charge level jumped from 40% to 28%" in jumps[0]["message"], sent[n:]
+    gv = coord.more_view(now)["gauge"]
+    assert gv[-1]["name"] == "A" and gv[-1]["kind"] == "jump", gv
+    save(gauge_watch=False)
+    coord._watch_more(now, 5030.0, {"a": Actual(online=True, soc=20, power_w=0.0)}, 0.3, 0.0)
+    n = len(sent)
+    await coord._more_messages(now)                      # off: recorded, not sent
+    assert not [m for _w, m in sent[n:] if "jumped" in m["message"]] and "gauge" not in coord.more_view(now)
+    print("gauge    :", len(coord.gauge.events), "events")
+
+    # ---- alarm help (#417): the alarm in plain words, and a battery's own Fault status
+    st = coord._snap.devices["a"]
+    st.actual = Actual(online=True, soc=50, power_w=0.0, alarms=("grid CT failure",), status="fault")
+    n = len(sent)
+    await coord._check_alerts(10_000.0, coord.adapters)
+    msgs = [m["message"] for _w, m in sent[n:]]
+    assert "A reports: grid CT failure." in msgs and not any("fault (its own status)" in x for x in msgs), msgs
+    await coord._check_alerts(10_001.0, coord.adapters)
+    assert coord.devices_view()["a"]["alarm_help"] == {}                          # (alarm help off: the alarm's name only)
+    st.actual = Actual(online=True, soc=50, power_w=0.0, status="on_grid")
+    await coord._check_alerts(10_002.0, coord.adapters)
+    save(alarm_help=True)
+    st.actual = Actual(online=True, soc=50, power_w=0.0, alarms=("grid CT failure",), status="fault")
+    n = len(sent)
+    await coord._check_alerts(20_000.0, coord.adapters)
+    await coord._check_alerts(20_100.0, coord.adapters)
+    msgs = [m["message"] for _w, m in sent[n:]]
+    assert any(x.startswith("A reports: grid CT failure. This means a current clamp") for x in msgs), msgs
+    assert any(x.startswith("A reports a fault (its own status).") for x in msgs), msgs
+    assert coord.devices_view()["a"]["alarm_help"]["grid CT failure"].startswith("This means"), coord.devices_view()["a"]
+    save(alarm_help=False)                               # switched off: the Fault alert clears
+    await coord._check_alerts(20_200.0, coord.adapters)
+    assert sent[-1][1]["message"].startswith("Resolved: A reports a fault"), sent[-1]
+    st.actual = Actual(online=True, soc=50, power_w=0.0)
+    await coord._check_alerts(20_300.0, coord.adapters)
+    print("alarms   : in plain words")
+
+    # ---- who gets which messages (#418)
+    save(notify_routes="urgent: notify.mobile_app_anna, notify.mobile_app_ben\nreports: notify.mobile_app_ben\nother: pushover")
+    n = len(sent)
+    await coord._notify("offline:a", "A is offline", True)
+    await coord._notify("event_summary", "Daily summary", True)
+    await coord._notify("peak_import", "standard-rate import", True)          # to Pushover only (none set up: nowhere)
+    await coord._notify("event_low", "low", True)                             # no line for heads-ups: the usual service
+    who = [(w, m["message"]) for w, m in sent[n:]]
+    assert who == [("anna", "A is offline"), ("ben", "A is offline"), ("ben", "Daily summary"), ("phone", "low")], who
+    assert sent[n][1]["data"]["tag"] == "homepower_alert_offline:a"
+    # Pushover set up as the notify service, an urgent route to a phone and Pushover: Pushover still gets it (not taken as sent)
+    ps, coord.pushover_service = coord.pushover_service, lambda: "notify.phone"
+    save(notify_routes="urgent: notify.mobile_app_anna, pushover", pushover_on=True)
+    n = len(sent)
+    await coord._notify("offline:a", "A is offline", False)
+    await coord._notify("offline:a", "A is offline", True)
+    who = [w for w, _m in sent[n:]]
+    assert who == ["anna", "phone", "anna", "phone"] and sent[-1][1]["data"]["priority"] == 0, sent[n:]
+    save(notify_routes="", pushover_on=True)
+    n = len(sent)
+    await coord._notify("offline:a", "A is offline", False)   # no route: to the notify service, which is Pushover: once
+    assert [w for w, _m in sent[n:]] == ["phone"], sent[n:]
+    coord.pushover_service = ps
+    save(pushover_on=False, notify_routes="urgent: notify.not_there")
+    await coord._notify("offline:a", "A is offline again", True)              # a service that fails: said once on screen
+    assert coord._event_state.get("phone_failed") == "notify.not_there"
+    save(notify_routes="")
+    await coord._notify("offline:a", "A is offline", False)
+    print("routes   :", who)
+
+    # ---- the year in review (#419)
+    save(year_report=True)
+    coord.ledger.days["2026-03-05"] = {"charged": 5, "discharged": 4, "cost": 1, "value": 5, "bought": 1}
+    coord._update_archive(datetime(2026, 3, 20, 9, tzinfo=now.tzinfo))
+    jan1 = datetime(2027, 1, 1, 9, tzinfo=now.tzinfo)
+    coord._event_state["more_day"] = "x"
+    n = len(sent)
+    await coord._more_messages(jan1)
+    await coord._more_messages(jan1)                     # once
+    years = [m for _w, m in sent[n:] if m["message"].startswith("2026 (")]
+    assert len(years) == 1, sent[n:]
+    assert "2026" in coord.more_view(jan1)["year"], coord.more_view(jan1)
+    coord._event_state.pop("year_sent")
+    coord.month_archive.months.clear()
+    coord.ledger.days.pop("2026-03-05")
+    await coord._more_messages(datetime(2031, 1, 1, 9, tzinfo=now.tzinfo))     # (nothing kept for the year)
+    assert sent[-1][1]["message"] == "Nothing was recorded in 2030.", sent[-1]
+    save(year_report=False)
+    print("year     :", years[0]["message"][:60])
+
+    # ---- the live view carries the region names and the panel's settings data; all of it JSON
+    json.dumps(coord.view()["advice"])
+    # ---- kept over a restart
+    coord.heat_held["water_heater.x"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
+    await mgr.save_runtime()
+    mgr2 = HomePowerManager(hass); await mgr2.async_load()
+    coord2 = HomePowerCoordinator(hass, entry, mgr2, *mgr2.build())
+    assert coord2.bill.days == coord.bill.days and coord2.gauge.events == coord.gauge.events
+    assert coord2.month_archive.months == coord.month_archive.months and coord2.heat_held == coord.heat_held
+    assert coord2.octopus_live == coord.octopus_live
+    coord2.bill.days[today]["own_whole"] = 1.0
+    coord2._watch_more(now, 1.0, {}, 0.3, 0.1)          # started again part-way through the day: not a whole day
+    assert coord2.bill.days[today]["own_whole"] == 0.0
+    coord2._watch_more(now, 2.0, {}, 0.3, 0.1)
+    coord2._init_more({"heat": "junk", "octopus": {"tariffs": "x"}})
+    assert coord2.heat_held == {} and coord2.octopus_live == {}
+    coord.set_config([], [], [])
+    assert not any(e["did"] == "a" for e in coord.gauge.events)
+    srv.close()
+    print("E2E more OK")
+
+
+asyncio.run(main())

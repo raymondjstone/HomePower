@@ -32,7 +32,8 @@ def test_comparison_lines_parse():
     text = comparison_lines(0.2886, 0.07, [("23:30", "07:30")])
     rows = parse_tariffs(text)
     assert rows[0]["name"] == "My tariff" and rows[0]["cheap"] == 0.07 and len(rows) == len(KNOWN) + 1
-    assert parse_tariffs(comparison_lines(0.25))[0] == {"name": "My tariff", "peak": 0.25, "cheap": None, "windows": [], "export": 0.0, "standing": 0.0}
+    assert parse_tariffs(comparison_lines(0.25))[0] == {"name": "My tariff", "peak": 0.25, "cheap": None, "windows": [], "dear": None, "dear_windows": [],
+                                                     "export": 0.0, "standing": 0.0}
     assert len(parse_tariffs(comparison_lines())) == len(KNOWN)
 
 

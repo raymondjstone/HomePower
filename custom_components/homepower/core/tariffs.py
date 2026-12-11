@@ -1,8 +1,9 @@
 """'What would the same usage have cost on another tariff?' (HA-free).
 
 Tariffs are typed one per line in Settings, in main currency units per kWh:
-    Name; peak=0.28; cheap=0.07; window=00:30-05:30, 13:00-16:00; export=0.15; standing=0.45
-`cheap` and `window` are optional (a flat tariff), `export` and `standing` (per day) default to 0."""
+    Name; peak=0.28; cheap=0.07; window=00:30-05:30, 13:00-16:00; dear=0.40; dear_window=16:00-19:00; export=0.15; standing=0.45
+`cheap` and `window` are optional (a flat tariff), and so are `dear` and `dear_window` (a third, peak rate in its hours:
+Flux, Cosy, #421); `export` and `standing` (per day) default to 0. `peak` is the standard rate, the one the rest of the day."""
 from __future__ import annotations
 from typing import Any
 
@@ -37,39 +38,58 @@ def parse_tariffs(text: str) -> list[dict[str, Any]]:
                 raise ValueError(f"'{name}': '{p}' should look like peak=0.28")
             k, v = p.split("=", 1)
             kv[k.strip().lower()] = v.strip()
-        unknown = set(kv) - {"peak", "cheap", "window", "export", "standing"}
+        unknown = set(kv) - {"peak", "cheap", "window", "dear", "dear_window", "export", "standing"}
         if unknown:
-            raise ValueError(f"'{name}': unknown field {sorted(unknown)[0]} (use peak, cheap, window, export, standing)")
+            raise ValueError(f"'{name}': unknown field {sorted(unknown)[0]} (use peak, cheap, window, dear, dear_window, export, standing)")
         if "peak" not in kv:
             raise ValueError(f"'{name}': peak=... is required")
         try:
             peak = float(kv["peak"])
             cheap = float(kv["cheap"]) if "cheap" in kv else None
-            windows = []
-            for w in kv.get("window", "").replace("–", "-").split(","):
-                if w.strip():
-                    a, b = w.split("-")
-                    windows.append((_t(a), _t(b)))
+            dear = float(kv["dear"]) if "dear" in kv else None
+            windows, dear_windows = _windows(kv.get("window", "")), _windows(kv.get("dear_window", ""))
             export, standing = float(kv.get("export", 0)), float(kv.get("standing", 0))
         except (ValueError, TypeError) as err:
             raise ValueError(f"'{name}': a number or a time (HH:MM-HH:MM) is not valid") from err
-        if any(a == b for a, b in windows):                 # it would read as cheap round the clock
-            raise ValueError(f"'{name}': a cheap window must start and end at different times")
-        if not all(isfinite(x) for x in (peak, export, standing) + ((cheap,) if cheap is not None else ())):
+        if any(a == b for a, b in windows + dear_windows):  # it would read as cheap (or dear) round the clock
+            raise ValueError(f"'{name}': a window must start and end at different times")
+        rates = (peak, export) + tuple(x for x in (cheap, dear) if x is not None)
+        if not all(isfinite(x) for x in rates + (standing,)):
             raise ValueError(f"'{name}': a price must be a number")       # 'nan' or 'inf' parse as floats
-        if any(abs(x) > MAX_PRICE for x in (peak, export) + ((cheap,) if cheap is not None else ())) or not 0 <= standing <= MAX_PRICE:
+        if any(abs(x) > MAX_PRICE for x in rates) or not 0 <= standing <= MAX_PRICE:
             raise ValueError(f"'{name}': a price must be within ±{MAX_PRICE:.0f} a kWh, and the standing charge 0-{MAX_PRICE:.0f} a day")   # (a typo, not a tariff)
         if (cheap is None) != (not windows):
             raise ValueError(f"'{name}': give both cheap=... and window=..., or neither")
-        out.append({"name": name, "peak": peak, "cheap": cheap, "windows": windows, "export": export, "standing": standing})
+        if (dear is None) != (not dear_windows):
+            raise ValueError(f"'{name}': give both dear=... and dear_window=..., or neither")
+        out.append({"name": name, "peak": peak, "cheap": cheap, "windows": windows, "dear": dear, "dear_windows": dear_windows,
+                    "export": export, "standing": standing})
     if len(out) > MAX_TARIFFS:
         raise ValueError(f"at most {MAX_TARIFFS} tariffs")
+    return out
+
+
+def _windows(text: str) -> list[tuple[time, time]]:
+    out = []
+    for w in text.replace("–", "-").split(","):
+        if w.strip():
+            a, b = w.split("-")
+            out.append((_t(a), _t(b)))
     return out
 
 
 def _in_window(slot: int, windows: list[tuple[time, time]]) -> bool:
     t = time(slot // 2, 30 * (slot % 2))
     return any((a <= t < b) if a < b else (t >= a or t < b) for a, b in windows)
+
+
+def _rate(t: dict[str, Any], slot: int) -> float:
+    """The tariff's import price in this half-hour of the day: the peak rate in its hours, the cheap one in its, else the standard."""
+    if t.get("dear") is not None and _in_window(slot, t.get("dear_windows") or []):
+        return float(t["dear"])
+    if t["cheap"] is not None and _in_window(slot, t["windows"]):
+        return float(t["cheap"])
+    return float(t["peak"])
 
 
 def compare(usage: dict[str, dict[str, list[float]]], tariffs: list[dict[str, Any]], days: int = 30) -> dict[str, Any]:
@@ -80,8 +100,7 @@ def compare(usage: dict[str, dict[str, list[float]]], tariffs: list[dict[str, An
         buy = earn = 0.0
         for k in keys:
             for i in range(48):
-                rate = t["cheap"] if t["cheap"] is not None and _in_window(i, t["windows"]) else t["peak"]
-                buy += usage[k]["imp"][i] * rate
+                buy += usage[k]["imp"][i] * _rate(t, i)
                 earn += usage[k]["exp"][i] * t["export"]
         standing = t["standing"] * len(keys)
         res.append({"name": t["name"], "import_cost": round(buy, 2), "export_earned": round(earn, 2),
@@ -109,8 +128,7 @@ def monthly(usage: dict[str, dict[str, list[float]]], tariffs: list[dict[str, An
             buy = earn = 0.0
             for k in months[m]:
                 for i in range(48):
-                    rate = t["cheap"] if t["cheap"] is not None and _in_window(i, t["windows"]) else t["peak"]
-                    buy += usage[k]["imp"][i] * rate
+                    buy += usage[k]["imp"][i] * _rate(t, i)
                     earn += usage[k]["exp"][i] * t["export"]
             row.append(round(buy - earn + t["standing"] * len(months[m]), 2))
         totals[t["name"]] = row

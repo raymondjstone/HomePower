@@ -70,6 +70,12 @@ async def main():
     assert r2["data"]["price_peak"] is None and r2["data"]["offpeak_start"] == "" and r2["data"]["peak_shaving"] is False
     r3 = await flow().async_step_settings({"forecast_use_pct": 500})          # past the form's own checks: refused, not saved
     assert r3["type"] == "abort" and r3["reason"] == "invalid" and "0-200" in r3["description_placeholders"]["error"], r3
+    # the peak rate and its hours (#421): both kept; the hours cleared while an export peak price is stored: refused
+    r4 = await flow().async_step_settings({"price_dear": 42.0, "dear_windows": "16:00-19:00"})
+    assert r4["type"] == "create_entry" and r4["data"]["price_dear"] == 42.0 and r4["data"]["dear_windows"] == "16:00-19:00", r4
+    entry_opts = {**entry_opts, "export_price_dear": 30.0}
+    r5 = await flow().async_step_settings({"import_limit_w": 6000})
+    assert r5["type"] == "abort" and "peak hours" in r5["description_placeholders"]["error"], r5
     hass.config_entries = SimpleNamespace(async_get_known_entry=lambda i: entry)
 
     # generic Modbus map through the flow
