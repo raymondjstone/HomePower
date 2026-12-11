@@ -123,6 +123,12 @@ async def main():
     assert "/E-1R-GO-VAR-22-10-14-C/" in "".join(asked)
     lines = coord.octopus_lines()
     assert set(lines) == {"Octopus Go", "Flexible Octopus"} and lines["Octopus Go"]["standing"] == 0.4229, lines
+    coord.octopus_live["tariffs"]["Damaged"] = "x"           # a damaged saved entry, and a window that is no pair: left out
+    coord.octopus_live["tariffs"]["Octopus Go"]["windows"].append("junk")
+    lines = coord.octopus_lines()
+    assert "Damaged" not in lines and all(len(w) == 2 for w in lines["Octopus Go"]["windows"]), lines
+    del coord.octopus_live["tariffs"]["Damaged"]
+    coord.octopus_live["tariffs"]["Octopus Go"]["windows"].pop()
     tl = coord._tariff_lines(flat)
     assert "Octopus Go; peak=0.094" in tl and "Flexible Octopus; peak=0.266" in tl, tl
     n = len(asked)
@@ -200,7 +206,33 @@ async def main():
     await coord._heat_storage(now, 2200.0, flat)         # neither: put back
     await hass.async_block_till_done()
     assert calls[-1] == {"entity_id": "water_heater.tank", "temperature": 50.0} and not coord.heat_held, calls
-    coord._cheap_now = True
+    peak = RateTable(peak=0.29, dear=0.42, dear_windows=[(time(0, 0), time(23, 59))])
+    coord._rates, coord._heat_at = (lambda: peak), -1e18
+    await coord._heat_storage(now, 2200.0, peak)         # peak hours typed in Settings (#421): lowered there, however close the prices
+    await hass.async_block_till_done()
+    assert coord.heat_held["water_heater.tank"].phase == "cut" and calls[-1]["temperature"] == 48.0, calls
+    coord._rates, coord._heat_at = (lambda: flat), -1e18
+    await coord._heat_storage(now, 2200.0, flat)
+    await hass.async_block_till_done()
+    assert calls[-1]["temperature"] == 50.0 and not coord.heat_held, calls
+    coord._cheap_now, n = True, len(calls)
+    for paused, dry in ((True, False), (False, True)):   # paused (or safe mode) or a test run: nothing set ...
+        coord.manager.paused = paused
+        save(dry_run=dry)
+        coord._heat_at = -1e18
+        await coord._heat_storage(now, 2250.0, flat)
+        await hass.async_block_till_done()
+        assert len(calls) == n and not coord.heat_held, calls
+    save(dry_run=False)
+    coord._heat_at = -1e18
+    await coord._heat_storage(now, 2250.0, flat)
+    await hass.async_block_till_done()
+    assert calls[-1]["temperature"] == 55.0, calls
+    coord.manager.paused, coord._heat_at = True, -1e18          # ... and what was raised is put back
+    await coord._heat_storage(now, 2250.0, flat)
+    await hass.async_block_till_done()
+    assert calls[-1]["temperature"] == 50.0 and not coord.heat_held, calls
+    coord.manager.paused, coord._heat_at = False, -1e18
     await coord._heat_storage(now, 2300.0, flat)
     hass.states.async_set("water_heater.tank", "eco", {"temperature": 58, "min_temp": 40, "max_temp": 60})    # the user's own change
     await coord._heat_storage(now, 2400.0, flat)
@@ -228,6 +260,17 @@ async def main():
     hass.states.async_set("climate.hall", "heat", {"temperature": 20})
     save(heat_entities="water_heater.tank, climate.hall")
     await coord._heat_storage(now, 3100.0, flat)         # a thermostat that refuses: logged, nothing breaks
+    assert "climate.hall" in coord.heat_held
+    hass.states.async_set("climate.ac", "cool", {"temperature": 24})            # cooling (#433): left alone, not raised while cheap
+    hass.states.async_set("climate.hall", "cool", {"temperature": coord.heat_held["climate.hall"].set_to})   # (switched to cooling: put back)
+    save(heat_entities="water_heater.tank, climate.hall, climate.ac")
+    coord._heat_at = -1e18
+    await coord._heat_storage(now, 3150.0, flat)
+    await hass.async_block_till_done()
+    assert "climate.ac" not in coord.heat_held and "climate.hall" not in coord.heat_held, coord.heat_held
+    hass.states.async_set("climate.hall", "heat", {"temperature": 20})
+    coord._heat_at = -1e18
+    await coord._heat_storage(now, 3160.0, flat)
     assert "climate.hall" in coord.heat_held
     await coord.release_all(closing=True)                # stopping: every target put back
     await hass.async_block_till_done()
@@ -390,6 +433,22 @@ async def main():
     save(pushover_on=False, notify_routes="urgent: notify.not_there")
     await coord._notify("offline:a", "A is offline again", True)              # a service that fails: said once on screen
     assert coord._event_state.get("phone_failed") == "notify.not_there"
+    save(notify_routes="urgent: notify.not_there, notify.mobile_app_anna")
+    await coord._notify("offline:a", "A is offline", False)                   # (#431) another one working: the notice stays
+    await coord._notify("offline:a", "A is offline", True)
+    assert coord._event_state.get("phone_failed") == "notify.not_there"
+    save(notify_routes="")
+    await coord._notify("offline:a", "A is offline", False)                   # no longer used anywhere: the notice goes
+    assert "phone_failed" not in coord._event_state, coord._event_state.get("phone_failed")
+
+    async def slow(c):                                   # phones slow to answer: sent together, not one after another
+        await asyncio.sleep(1.5)
+    for svc in ("slow_1", "slow_2", "slow_3"):
+        hass.services.async_register("notify", svc, slow)
+    save(notify_routes="urgent: notify.slow_1, notify.slow_2, notify.slow_3")
+    t0 = asyncio.get_running_loop().time()
+    await coord._notify("offline:a", "A is offline", True)
+    assert asyncio.get_running_loop().time() - t0 < 3.0      # (one after another: 4.5 s)
     save(notify_routes="")
     await coord._notify("offline:a", "A is offline", False)
     print("routes   :", who)

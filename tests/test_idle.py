@@ -39,6 +39,7 @@ def test_switched_on_features_without_inputs():
               "quiet_start": "22:00", "quiet_end": "07:00", "notify_service": "notify.phone", "payback_before": 300, "payback_cost": 6000}, export=True)
     assert ok == {}
     assert run({"quiet_start": "22:00", "quiet_end": "07:00", "pushover_on": True}) == {}       # Pushover alone is a phone too
+    assert run({"quiet_start": "22:00", "quiet_end": "07:00", "notify_routes": "urgent: notify.phone"}) == {}   # routes too (#432)
 
 
 def test_missing_entities_and_notify_service():
@@ -69,3 +70,11 @@ def test_voltage_diverter_and_appliance_entities_are_checked():
     assert set(out) == {"idle_entity:voltage_entity", "idle_entity:divert_power_entity", "idle_entity:appliance_energy_entities"}
     assert "'sensor.washer'" in out["idle_entity:appliance_energy_entities"].detail and "dishwasher" not in out["idle_entity:appliance_energy_entities"].detail
     assert run({"appliance_energy_entities": "sensor.dishwasher"}) == {}
+
+
+def test_routed_notify_services_are_looked_for():
+    """Who gets which messages (#418, #432): a routed notify service that is not in Home Assistant is named; Pushover is not one."""
+    out = run({"notify_routes": "urgent: notify.phone, notify.old\nreports: notify.gone, pushover"})
+    assert set(out) == {"idle_routes"} and "notify.gone, notify.old are not" in out["idle_routes"].detail
+    assert "notify.old is not" in run({"notify_routes": "urgent: notify.old"})["idle_routes"].detail
+    assert run({"notify_routes": "urgent: notify.phone, pushover"}) == {}

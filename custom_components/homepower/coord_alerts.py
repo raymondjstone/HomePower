@@ -212,7 +212,7 @@ class AlertsMixin:
         nid = f"homepower_alert_{key}"
         # who gets it (#418): the notify service (and Pushover when on), or the targets Settings names for this kind of message
         services, pushover = targets(getattr(self.settings, "notify_routes", {}), key, self.settings.notify_service, self.settings.pushover_on)
-        for svc in services:
+        async def one(svc: str) -> None:
             try:
                 domain, name = svc.split(".", 1)
                 note: dict[str, Any] = {"title": "HomePower", "message": message if raised else f"Resolved: {message}"}
@@ -225,12 +225,15 @@ class AlertsMixin:
                 await self._phone_ok(svc)
             except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
                 await self._phone_failed(svc, err)
-        if pushover:      # Pushover (#294)
+
+        async def by_pushover() -> None:      # Pushover (#294)
             try:
                 if await self._pushover(message if raised else f"Resolved: {message}", None if raised else -1, sent_to=services):
                     await self._phone_ok("Pushover")
             except Exception as err:  # noqa: BLE001 - as above
                 await self._phone_failed("Pushover", err)
+        # sent together (#418 may name several): one phone slow to answer holds the cycle up once, not once per phone
+        await asyncio.gather(*(one(svc) for svc in services), *((by_pushover(),) if pushover else ()))
 
     async def pushover_test(self) -> dict[str, Any]:
         """Settings > Pushover > Test: one message, and which way it went."""
@@ -335,13 +338,16 @@ class AlertsMixin:
             _LOGGER.debug("could not say that phone alerts fail", exc_info=True)
 
     async def _phone_ok(self, svc: str | None = None) -> None:
-        """Messages reach `svc` again (None: the notify service): its failure notice goes. Another channel's stays, unless that
-        channel is no longer used (#294)."""
+        """Messages reach `svc` again (None: the notify service): its failure notice goes. Another service's stays while it is
+        still used: as the notify service, or in who gets which messages (#294, #418)."""
         s = self.settings
         svc = str(s.notify_service) if svc is None else svc
-        for (key, nid), used in zip(self._FAILED, (str(s.notify_service), "Pushover" if s.pushover_on else None), strict=True):
+        routed = {t for ts in (getattr(s, "notify_routes", None) or {}).values() for t in ts}
+        notify_used = {str(s.notify_service)} | (routed - {"pushover"})
+        push_used = {"Pushover"} if s.pushover_on or "pushover" in routed else set()
+        for (key, nid), used in zip(self._FAILED, (notify_used, push_used), strict=True):
             failed = self._event_state.get(key)
-            if failed is None or (failed != svc and failed == used):
+            if failed is None or (failed != svc and failed in used):
                 continue
             self._event_state.pop(key, None)
             try:

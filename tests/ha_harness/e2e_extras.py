@@ -107,7 +107,7 @@ async def main():
     coord._idle_checked.clear()
     await coord._advice_messages(now)                                 # no whole days: nothing to say about idle drain
     assert coord._idle_checked == {"a": today} and "idle_day:a" not in coord._event_state
-    coord._event_state["full_day:a"], coord._event_state["idle_day:a"] = today, today
+    coord._event_state["full_day:a"], coord._event_state["idle_day:a"], coord._event_state["gauge_day:a"] = today, today, today
     downs, real_notify = [], coord._notify
 
     async def spy(key, message, raised):
@@ -121,10 +121,11 @@ async def main():
     assert "idledrain:a" not in coord._quiet_held and coord._quiet_held.pop("idledrain:ab"), coord._quiet_held   # (not sent in the morning)
     await hass.async_block_till_done()
     assert "a" not in coord._idle_checked and "full_day:a" not in coord._event_state and "idle_day:a" not in coord._event_state
-    assert downs == [("fullcharge:a", "", False)], downs
+    assert "gauge_day:a" not in coord._event_state                    # (its drain and charge-reading messages go too)
+    assert sorted(downs) == [("fullcharge:a", "", False), ("gauge:a", "", False), ("idledrain:a", "", False)], downs
     coord._forget_extras("a")                                         # (nothing raised: nothing taken down)
     await hass.async_block_till_done()
-    assert len(downs) == 1, downs
+    assert len(downs) == 3, downs
     coord._notify = real_notify
     print("messages :", len(sent), "sent")
 

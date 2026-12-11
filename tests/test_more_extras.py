@@ -107,6 +107,7 @@ def test_pick_products():
         {"code": "", "display_name": "Cosy Octopus", "direction": "IMPORT", "available_from": "2023-02-14T00:00:00Z"},
         {"code": "COSY-X", "display_name": "Cosy Octopus", "direction": "IMPORT", "available_from": "junk"},
         {"code": "AGILE", "display_name": "Agile Octopus", "direction": "IMPORT", "available_from": "2023-02-14T00:00:00Z"},
+        {"code": "GO-FIX-26-12-01", "display_name": "Octopus Go", "direction": "IMPORT", "is_variable": False, "available_from": "2026-12-01T00:00:00Z"},
         "junk"]}
     got = octopus_live.pick_products(body, NOW)
     assert got == {"Octopus Go": "GO-VAR-22-10-14", "Octopus Flux": "FLUX-IMPORT-23-02-14", "Flexible Octopus": "VAR-22-11-01"}
@@ -115,6 +116,7 @@ def test_pick_products():
 
 def test_urls():
     assert octopus_live.products_url().startswith("https://api.octopus.energy/v1/products/?brand=OCTOPUS_ENERGY")
+    assert "is_variable=true" in octopus_live.products_url()
     u = octopus_live.rates_url("GO-VAR-22-10-14", "C", "standard-unit-rates", NOW, NOW + timedelta(days=1))
     assert u == ("https://api.octopus.energy/v1/products/GO-VAR-22-10-14/electricity-tariffs/E-1R-GO-VAR-22-10-14-C/standard-unit-rates/"
                  "?period_from=2026-12-10T12%3A00%3A00Z&period_to=2026-12-11T12%3A00%3A00Z")
@@ -220,6 +222,9 @@ def test_heat_phase():
     agile = [0.2] * 40 + [0.45] * 6 + [0.05] * 2
     assert heatstore.phase(0.45, agile, False, False) == heatstore.CUT
     assert heatstore.phase(0.22, agile, False, False) is None
+    assert heatstore.phase(0.42, [0.29] * 42 + [0.42] * 6, False, False) is None    # a peak only a little over the rest ...
+    assert heatstore.phase(0.42, [0.29] * 42 + [0.42] * 6, False, False, True) == heatstore.CUT    # ... typed as peak hours: cut
+    assert heatstore.phase(-0.01, [], False, True, True) == heatstore.BOOST         # (paid to import wins)
 
 
 def test_heat_step():
@@ -403,7 +408,10 @@ def test_year():
     assert r["best"] == {"month": "2026-03", "saved": 4.0} and r["worst"] == {"month": "2026-02", "saved": 1.0}
     assert "Best month 2026-03" in r["text"] and "avoided about 2.5 kg of CO2" in r["text"] and "Solar: 7 kWh" in r["text"]
     assert a.year("2025", "£") is None
-    b = yearly.MonthArchive({"2026-05": {"month": "2026-05", "days": 3, "saved": 1}, "junk": {}, "2026-06": "x"})
+    a.months["2026-01"]["pv_used_kwh"] = 4                 # clipped solar left out, as each month's own share is
+    del a.months["2026-02"]["pv_used_kwh"]                 # (a month kept before it was recorded: all its solar)
+    assert a.year("2026", "£")["self_use_pct"] == 83
+    b =yearly.MonthArchive({"2026-05": {"month": "2026-05", "days": 3, "saved": 1}, "junk": {}, "2026-06": "x"})
     assert list(b.months) == ["2026-05"] and "(1 month recorded)" in b.year("2026", "£")["text"]
     b.months["2026-05"]["co2_kg"] = -3
     assert "added about 3 kg of CO2" in b.year("2026", "£")["text"]

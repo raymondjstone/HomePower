@@ -28,10 +28,13 @@ def is_ours(current: float, held: Held, inc: float | None = None) -> bool:
     return abs(current - held.set_to) <= tolerance(inc)
 
 
-def phase(price: float | None, ahead: list[float], cheap: bool | None, paid: bool) -> str | None:
-    """boost (cheap or paid to import), cut (one of the dearest half-hours of the coming day) or None (neither)."""
+def phase(price: float | None, ahead: list[float], cheap: bool | None, paid: bool, dear: bool = False) -> str | None:
+    """boost (cheap or paid to import), cut (one of the dearest half-hours of the coming day, or the peak-rate hours typed
+    in Settings, `dear`) or None (neither)."""
     if paid or cheap:
         return BOOST
+    if dear:
+        return CUT
     if price is None or len(ahead) < 4:
         return None
     mid, low = median(ahead), min(ahead)

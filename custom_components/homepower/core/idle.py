@@ -81,7 +81,8 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_full_lift", "Letting the room for solar off has no full-charge reminder",
                         "It acts on a battery overdue a full charge, but no number of days is set for the reminder. Set one in "
                         "Settings > Advice and extras."))
-    if s.quiet_start and s.quiet_end and not s.notify_service and not s.pushover_on:
+    routes = getattr(s, "notify_routes", None) or {}          # who gets which messages (#418): phones too
+    if s.quiet_start and s.quiet_end and not s.notify_service and not s.pushover_on and not routes:
         out.append(Idle("idle_quiet", "Quiet hours have no phone to hold messages for",
                         "Quiet hours hold phone messages overnight, but alerts go to no phone (alerts in Home Assistant are "
                         "never held). Pick one in Settings > Alerts, or set up Pushover."))
@@ -103,6 +104,11 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_notify", "The notify service does not exist",
                         f"'{svc}' is not a service in Home Assistant, so no alert reaches the phone (they still show in Home "
                         "Assistant). Pick another in Settings > Alerts."))
+    gone = sorted({t for ts in routes.values() for t in ts if t != "pushover" and not service_exists(t)})
+    if gone:
+        out.append(Idle("idle_routes", "A notify service in who gets which messages does not exist",
+                        f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not a service in Home Assistant, so those messages do "
+                        "not reach that phone (they still show in Home Assistant). Correct it in Settings > Alerts."))
     for attr, label in ENTITY_SETTINGS:
         val = getattr(s, attr, "") or ""
         if isinstance(val, (list, tuple)):

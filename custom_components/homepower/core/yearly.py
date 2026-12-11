@@ -50,7 +50,9 @@ class MonthArchive:
         r["co2_kg"] = round(sum(co2), 1) if co2 else None
         cyc = [float(m["cycles"]) for m in ms if m.get("cycles") is not None]
         r["cycles"] = round(sum(cyc), 1) if cyc else None
-        used = r["pv_kwh"]
+        # the solar the inverters passed on (no clipped solar), as each month's own share is worked out; a month kept before
+        # that was recorded counts all its solar
+        used = round(sum(float(m.get("pv_used_kwh", m.get("pv_kwh")) or 0.0) for m in ms), 1)
         r["self_use_pct"] = round(100 * (1 - min(r["export_kwh"], used) / used)) if used >= 1 else None
         full = [m for m in ms if int(m.get("days") or 0) >= 20]
         best = max(full, key=lambda m: m.get("saved") or 0.0) if full else None

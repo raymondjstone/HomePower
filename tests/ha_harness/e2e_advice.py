@@ -284,6 +284,10 @@ async def main():
         coord._hints_cache = None
         assert "hint:notify" in {x["key"] for x in coord._setup_hints(now)}, extra
         save(weekly_digest=True, **{k: type(v)() for k, v in extra.items()})
+    save(notify_routes="urgent: notify.mobile_app_phone")                    # sent to a phone by who gets which messages (#432)
+    coord._hints_cache = None
+    assert "hint:notify" not in {x["key"] for x in coord._setup_hints(now)}
+    save(notify_routes="")
     r = await call("homepower/settings/save", settings={"notify_service": "notify.mobile_app_phone"})        # "Use this"
     assert r[0] == "ok" and "hint:notify" not in {x["key"] for x in coord._setup_hints(now)}, r
     r = await call("homepower/settings/save", settings={"quiet_start": "22:00"})     # one end alone, the other not saved: refused

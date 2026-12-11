@@ -23,7 +23,7 @@ REFRESH_S = 6 * 3600                # prices change at most daily; asked for fou
 
 
 def products_url() -> str:
-    return BASE + "?" + urlencode({"brand": "OCTOPUS_ENERGY", "is_business": "false"})
+    return BASE + "?" + urlencode({"brand": "OCTOPUS_ENERGY", "is_business": "false", "is_variable": "true"})
 
 
 def _when(v: Any) -> datetime | None:
@@ -41,7 +41,8 @@ def pick_products(body: Any, now: datetime) -> dict[str, str]:
     best: dict[str, tuple[datetime, str]] = {}
     wanted = {v: k for k, v in PRODUCTS.items()}
     for p in results if isinstance(results, list) else []:
-        if not isinstance(p, dict) or p.get("direction") != "IMPORT" or p.get("is_prepay") or p.get("is_business"):
+        if not isinstance(p, dict) or p.get("direction") != "IMPORT" or p.get("is_prepay") or p.get("is_business") \
+                or p.get("is_variable") is False:      # (a fixed-term version may share the name)
             continue
         name = wanted.get(str(p.get("display_name") or ""))
         code = str(p.get("code") or "")

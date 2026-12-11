@@ -98,7 +98,8 @@ class ExtrasMixin:
         self.full_charge.forget(did)
         self._forget_more(did)
         self._idle_checked.pop(did, None)
-        self._event_state.pop(f"idle_day:{did}", None)
+        if self._event_state.pop(f"idle_day:{did}", None) is not None:
+            self.hass.async_create_task(self._notify(f"idledrain:{did}", "", False))
         self._quiet_sent = {k for k in self._quiet_sent if k.split(":")[1:2] != [did]}     # (no "Resolved" will come for its alerts)
         self._restored_sent &= self._quiet_sent
         for k in [k for k in self._quiet_held if k.split(":")[1:2] == [did]]:              # nor a held message about it in the morning

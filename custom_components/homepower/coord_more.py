@@ -57,6 +57,7 @@ class MoreMixin:
         grid_age_s: float | None
         _cheap_now: bool | None
         _paid_now: bool
+        paused: Any
         _event_state: dict[str, Any]
         _price_now: Any
         _is_cheap: Any
@@ -100,6 +101,8 @@ class MoreMixin:
 
     def _forget_more(self, did: str) -> None:
         self.gauge.forget(did)
+        if self._event_state.pop(f"gauge_day:{did}", None) is not None:     # a battery removed: its message goes with it
+            self.hass.async_create_task(self._notify(f"gauge:{did}", "", False))
 
     # ------------------------------------------------------------------ each cycle: recording
 
@@ -219,7 +222,11 @@ class MoreMixin:
         price = self._price_now(rates, now)
         unit = self._unit(rates)
         ahead = [to_main_units(x.price, unit) for x in rates.slots_between(now, now + timedelta(hours=24))] if rates is not None else []
-        ph = heatstore.phase(price, ahead, self._cheap_now, self._paid_now)
+        # paused (or safe mode) or a test run: nothing new is set, and what HomePower raised or lowered is put back
+        hold_off = bool(self.paused or s.dry_run)
+        dear = rates is not None and rates.dear is not None and rates.in_dear_window(now.astimezone(dt_util.DEFAULT_TIME_ZONE).time())
+        ph = None if hold_off else heatstore.phase(price, ahead, self._cheap_now, self._paid_now, dear)
+        jobs: list[tuple[str, float, str]] = []
         for ent in list(dict.fromkeys([*s.heat_entities, *self.heat_held])):
             mine = ent in s.heat_entities
             st = self.hass.states.get(ent)
@@ -235,7 +242,10 @@ class MoreMixin:
                 cur = None
             lo, hi = _num(st.attributes.get("min_temp")), _num(st.attributes.get("max_temp"))
             inc = _num(st.attributes.get("target_temp_step"))
-            want, held, skip = heatstore.step(cur, self.heat_held.get(ent), ph if mine else None, self._heat_skip.get(ent),
+            # a thermostat only while it heats: raised in a cool (or auto) mode it would cool less while cheap, and lowered
+            # more in the dearest hours (#433); a target HomePower changed is put back
+            heating = not ent.startswith("climate.") or st.state == "heat"
+            want, held, skip = heatstore.step(cur, self.heat_held.get(ent), ph if mine and heating else None, self._heat_skip.get(ent),
                                               s.heat_boost_c, s.heat_cut_c, lo, hi, inc)
             if skip is None:
                 self._heat_skip.pop(ent, None)
@@ -245,8 +255,12 @@ class MoreMixin:
                 self.heat_held.pop(ent, None)
             else:
                 self.heat_held[ent] = held
-            if want is not None and await self._set_heat(ent, want):
-                what = {heatstore.BOOST: "raised (cheap)", heatstore.CUT: "lowered (dearest hours)"}.get(held.phase if held else "", "put back")
+            if want is not None:
+                jobs.append((ent, want, {heatstore.BOOST: "raised (cheap)", heatstore.CUT: "lowered (dearest hours)"}.get(held.phase if held else "", "put back")))
+        # sent together: a heater slow to answer holds the cycle (and the batteries' control) up once, not once per heater
+        done = await asyncio.gather(*(self._set_heat(ent, want) for ent, want, _ in jobs))
+        for (ent, want, what), ok in zip(jobs, done):
+            if ok:
                 self._log("heat", f"{ent} target {what}: {want:g}")
 
     async def _set_heat(self, ent: str, temp: float) -> bool:
@@ -260,6 +274,7 @@ class MoreMixin:
 
     async def _release_heat(self) -> None:
         """Stopping: every target HomePower raised or lowered is put back to the user's own."""
+        back: list[tuple[str, float]] = []
         for ent, h in list(self.heat_held.items()):
             st = self.hass.states.get(ent)
             try:
@@ -268,9 +283,13 @@ class MoreMixin:
                 cur = None
             inc = _num(st.attributes.get("target_temp_step")) if st is not None else None
             if cur is not None and st is not None and st.state != "off" and heatstore.is_ours(cur, h, inc) \
-                    and abs(cur - h.base) > heatstore.EPS and await self._set_heat(ent, h.base):
-                self._log("heat", f"{ent} target put back: {h.base:g} (HomePower stopping)")
+                    and abs(cur - h.base) > heatstore.EPS:
+                back.append((ent, h.base))
             self.heat_held.pop(ent, None)
+        done = await asyncio.gather(*(self._set_heat(ent, base) for ent, base in back))    # (together: stopping is not held up per heater)
+        for (ent, base), ok in zip(back, done):
+            if ok:
+                self._log("heat", f"{ent} target put back: {base:g} (HomePower stopping)")
 
     # ------------------------------------------------------------------ live Octopus prices (#411)
 
@@ -315,7 +334,8 @@ class MoreMixin:
         live = self.octopus_live
         if not self.settings.octopus_region or live.get("region") != self.settings.octopus_region:
             return None
-        return {k: {**v, "windows": [tuple(w) for w in v.get("windows") or []]} for k, v in (live.get("tariffs") or {}).items()}
+        return {k: {**v, "windows": [tuple(w) for w in v.get("windows") or [] if isinstance(w, (list, tuple)) and len(w) == 2]}
+                for k, v in (live.get("tariffs") or {}).items() if isinstance(v, dict)}       # (a damaged saved entry: left out)
 
     # ------------------------------------------------------------------ the good-time sensors (#414)
 

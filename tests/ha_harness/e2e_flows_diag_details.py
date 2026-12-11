@@ -56,7 +56,7 @@ async def main():
 
     dev = FakeAnker(); srv = await asyncio.start_server(dev.handle, "127.0.0.1", 0); port = srv.sockets[0].getsockname()[1]
     entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1,
-                        options={"notify_service": "notify.somebody"}, pref_disable_new_entities=False, pref_disable_polling=False,
+                        options={"notify_service": "notify.somebody", "notify_routes": "urgent: notify.mobile_app_anna"}, pref_disable_new_entities=False, pref_disable_polling=False,
                         source="user", subentries_data=[], title="HomePower", unique_id="homepower", version=1)
     assert await diagnostics.async_get_config_entry_diagnostics(hass, entry) == {"loaded": False}
     for fix in ({"fix": "battery", "device_id": "a"}, {"fix": "tariff"}):        # nothing running yet: the fixes say so
@@ -82,7 +82,7 @@ async def main():
     # ---- the diagnostics download has no address in it
     diag = await diagnostics.async_get_config_entry_diagnostics(hass, entry)
     text = json.dumps(diag, default=str)
-    assert diag["devices"] and "127.0.0.1" not in text and "notify.somebody" not in text, text[:500]
+    assert diag["devices"] and "127.0.0.1" not in text and "notify.somebody" not in text and "anna" not in text, text[:500]
     print("download : redacted,", len(text), "characters")
 
     # ---- registers: read-only tools, and their refusals

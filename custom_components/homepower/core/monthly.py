@@ -42,7 +42,7 @@ def month_report(month: str, ledger_days: dict[str, dict[str, float]], daily_day
         "month": month, "days": len(set(lk) | set(dk)), "saved": round(saved, 2), "value": round(ls("value"), 2),
         "bought": round(ls("bought"), 2), "charged_kwh": round(ls("charged"), 1), "discharged_kwh": round(dis, 1),
         "cycles": None if cycles is None else round(cycles, 1), "pv_kwh": round(pv, 1), "import_kwh": round(imp, 1),
-        "export_kwh": round(exp, 1), "self_use_pct": round(100 * (1 - min(exp, used) / used)) if used >= 0.2 else None,
+        "export_kwh": round(exp, 1), "pv_used_kwh": round(used, 1), "self_use_pct": round(100 * (1 - min(exp, used) / used)) if used >= 0.2 else None,
         "cheap_pct": round(100 * ds("import_cheap") / known) if known >= 0.2 else None,
     }
     parts = [f"{month}: the batteries {saved_text(saved, currency)}"
