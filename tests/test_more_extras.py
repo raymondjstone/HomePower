@@ -136,7 +136,8 @@ def test_day_rates():
                         _r(28.8, "2026-12-10T00:00:00Z", "2026-12-10T04:00:00Z")]}
     c = octopus_live.day_rates(cosy, start, end, LON)
     assert c["cheap"] == 0.1412 and c["windows"] == [("04:00", "07:00"), ("13:00", "16:00"), ("22:00", "00:00")]
-    assert c["peak"] == pytest.approx(round((28.8 * 13 + 43.19 * 3) / 16 / 100, 4))
+    # three rates (#421): the dearest is the peak rate in its own hours, the standard rate the one between
+    assert c["peak"] == 0.288 and c["dear"] == 0.4319 and c["dear_windows"] == [("16:00", "19:00")]
     flex = {"results": [_r(26.6, "2026-09-30T23:00:00Z", None, "DIRECT_DEBIT"), _r(28.1, "2026-09-30T23:00:00Z", None, "NON_DIRECT_DEBIT")]}
     assert octopus_live.day_rates(flex, start, end, LON) == {"peak": 0.266, "cheap": None, "windows": []}
     over = {"results": [_r(10.0, "2026-12-10T23:00:00Z", "2026-12-11T00:00:00Z"), _r(10.0, "2026-12-10T00:00:00Z", "2026-12-10T02:00:00Z"),
@@ -164,6 +165,10 @@ def test_standing_and_lines():
     ls = octopus_live.lines(live)
     assert ls == ["Octopus Go; peak=0.3453; cheap=0.094; window=00:30-05:30; standing=0.4229", "Flexible Octopus; peak=0.266"]
     assert len(parse_tariffs("\n".join(ls))) == 2
+    flux = octopus_live.lines({"Octopus Flux": {"peak": 0.29, "cheap": 0.17, "windows": [("02:00", "05:00")], "dear": 0.41,
+                                                "dear_windows": [("16:00", "19:00")], "standing": None}})
+    assert flux == ["Octopus Flux; peak=0.29; cheap=0.17; window=02:00-05:00; dear=0.41; dear_window=16:00-19:00"]
+    assert parse_tariffs(flux[0])[0]["dear"] == 0.41
     assert octopus_live.lines(live, standing=False)[0] == "Octopus Go; peak=0.3453; cheap=0.094; window=00:30-05:30"
     text = comparison_lines(0.3, 0.1, [("23:30", "05:30")], live=live, current_standing=0.5)
     out = parse_tariffs(text)

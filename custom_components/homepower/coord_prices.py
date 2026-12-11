@@ -487,9 +487,11 @@ class PricesMixin:
         found = rates.slots_between(lo, lo + timedelta(hours=hours))
         mean = sum(x.price for x in found) / len(found) if found else 0.0   # per-slot tariffs: 'cheap' = well below average
         # the peak hours (#421): the ones typed in; else, with prices of three levels or more (Flux, Agile), the dearest of them,
-        # those nearer the top price than the middle one (a two-rate tariff has none: its day rate is the standard one)
+        # those nearer the top price than the middle one (a two-rate tariff has none: its day rate is the standard one), and
+        # only when the top is clearly dearer than the middle (a price-now sensor a penny over the typed standard rate is not)
         ps = sorted(x.price for x in found)
-        top = (ps[len(ps) // 2] + ps[-1]) / 2 if len(set(ps)) >= 3 else None
+        med = ps[len(ps) // 2] if ps else 0.0
+        top = (med + ps[-1]) / 2 if len(set(ps)) >= 3 and ps[-1] - med > 0.15 * abs(med) else None
 
         def dear(x: Slot) -> bool:
             if rates.dear_windows:

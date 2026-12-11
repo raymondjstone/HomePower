@@ -76,6 +76,10 @@ def test_the_settings_take_a_peak_rate_its_hours_and_export_prices_for_the_peak_
         with pytest.raises(SettingsError):
             clean({"dear_windows": bad})
     assert build({}).dear_windows == [] and build({}).price_dear is None
+    for k in ("price_dear", "export_price_dear"):
+        with pytest.raises(SettingsError, match="needs the peak hours"):
+            clean({k: "0.42", "dear_windows": ""})
+    assert clean({"price_dear": "", "dear_windows": ""}) == {"price_dear": None, "dear_windows": ""}
 
 
 def test_compared_tariffs_can_have_a_peak_rate_in_its_hours():
@@ -106,3 +110,13 @@ def test_the_ready_made_lines_carry_the_peak_rate_yours_and_flux_s():
     assert fl["dear"] is not None and fl["dear_windows"] == [(time(16), time(19))]
     assert any(k.dear is None for k in KNOWN)
     assert "dear" not in comparison_lines(0.30, current_dear=0.42).split("\n")[0]      # a price without its hours: left out
+
+
+def test_the_what_if_prices_the_peak_hours_at_the_peak_rate_and_never_tops_up_in_them():
+    from core.whatif import simulate
+    load = [0.0] * 48
+    load[33] = 1.0                                   # 16:30: 1 kWh, the battery empty
+    days = {"2026-12-10": {"load": load, "pv": [0.0] * 48}}
+    flux_t = parse_tariffs("F; peak=0.30; cheap=0.10; window=16:00-17:00; dear=0.50; dear_window=16:00-19:00")[0]
+    r = simulate(days, flux_t, 10, 5, reserve_pct=0, cheap_pct=100)
+    assert r == {"cost": 0.5, "import_kwh": 1.0, "export_kwh": 0.0}     # peak, not cheap: no top-up, the peak rate

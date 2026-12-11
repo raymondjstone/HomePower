@@ -261,6 +261,10 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         parse_windows(out["offpeak_extra"])
     if "dear_windows" in out:
         parse_windows(out["dear_windows"])
+        # (both sent, as the panel and the Configure form do): a peak price with no hours to charge it in would do nothing
+        for k in ("price_dear", "export_price_dear"):
+            if k in out and out[k] is not None and not out["dear_windows"]:
+                raise SettingsError("a peak-rate price needs the peak hours too (e.g. 16:00-19:00)")
     if "offline_after_min" in out and not 1 <= out["offline_after_min"] <= 1440:
         raise SettingsError("offline_after_min must be 1-1440 minutes")
     if "forecast_use_pct" in out and not 0 <= out["forecast_use_pct"] <= 200:

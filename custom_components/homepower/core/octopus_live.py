@@ -7,7 +7,7 @@ two-rate form: the cheapest rate in its windows, the rest as one peak price weig
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone, tzinfo
-from typing import Any
+from typing import Any, cast
 from urllib.parse import urlencode
 
 BASE = "https://api.octopus.energy/v1/products/"
@@ -82,7 +82,8 @@ def _pence(r: dict[str, Any]) -> float | None:
 
 def day_rates(body: Any, start: datetime, end: datetime, tz: tzinfo) -> dict[str, Any] | None:
     """The day's unit rates in the comparison's form: {"peak": main units, "cheap": main units or None, "windows": [(HH:MM,
-    HH:MM), ...] local}. None when the reply holds no rate for the day."""
+    HH:MM), ...] local}, and with three rates or more (Flux, Cosy) the dearest as "dear" in its "dear_windows" (#421), the
+    ones between weighted by their hours as "peak". None when the reply holds no rate for the day."""
     spans: list[tuple[datetime, datetime, float]] = []
     for r in _rows(body):
         p = _pence(r)
@@ -99,13 +100,22 @@ def day_rates(body: Any, start: datetime, end: datetime, tz: tzinfo) -> dict[str
     if len(prices) == 1:
         return {"peak": round(prices[0] / 100, 4), "cheap": None, "windows": []}
     low = prices[0]
-    rest = [(b - a).total_seconds() * p for a, b, p in spans if p != low]
-    secs = sum((b - a).total_seconds() for a, b, p in spans if p != low)
-    peak = sum(rest) / secs
+    top = prices[-1] if len(prices) >= 3 else None
+    mid = [s for s in spans if s[2] not in (low, top)]
+    peak = sum((b - a).total_seconds() * p for a, b, p in mid) / sum((b - a).total_seconds() for a, b, _ in mid)
+    windows = _windows_at(spans, low, tz)
+    dear_w = _windows_at(spans, top, tz) if top is not None else []
+    out: dict[str, Any] = {"peak": round(peak / 100, 4), "cheap": round(low / 100, 4) if windows else None, "windows": windows}
+    if dear_w:
+        out.update(dear=round(cast(float, top) / 100, 4), dear_windows=dear_w)
+    return out
+
+
+def _windows_at(spans: list[tuple[datetime, datetime, float]], price: float, tz: tzinfo) -> list[tuple[str, str]]:
+    """The local times of day the spans at `price` cover, back-to-back ones joined, one over midnight made whole."""
     windows: list[tuple[str, str]] = []
-    for a, b, _p in sorted((s for s in spans if s[2] == low), key=lambda s: s[0]):
-        la, lb = a.astimezone(tz), b.astimezone(tz)
-        sa, sb = la.strftime("%H:%M"), lb.strftime("%H:%M")
+    for a, b, _p in sorted((s for s in spans if s[2] == price), key=lambda s: s[0]):
+        sa, sb = a.astimezone(tz).strftime("%H:%M"), b.astimezone(tz).strftime("%H:%M")
         if windows and windows[-1][1] == sa:
             windows[-1] = (windows[-1][0], sb)         # back to back: one window
         else:
@@ -113,10 +123,7 @@ def day_rates(body: Any, start: datetime, end: datetime, tz: tzinfo) -> dict[str
     if len(windows) > 1 and windows[-1][1] == windows[0][0]:
         windows[0] = (windows[-1][0], windows[0][1])  # one running over midnight was cut at the day's edges
         windows.pop()
-    windows = [(a, b) for a, b in windows if a != b]
-    if not windows:
-        return {"peak": round(peak / 100, 4), "cheap": None, "windows": []}
-    return {"peak": round(peak / 100, 4), "cheap": round(low / 100, 4), "windows": windows}
+    return [(a, b) for a, b in windows if a != b]
 
 
 def standing(body: Any) -> float | None:
@@ -144,6 +151,8 @@ def lines(live: dict[str, dict[str, Any]], standing: bool = True) -> list[str]:
         line = f"{name}; peak={t['peak']:g}"
         if t.get("cheap") is not None and t.get("windows"):
             line += f"; cheap={t['cheap']:g}; window={', '.join(f'{a}-{b}' for a, b in t['windows'])}"
+        if t.get("dear") is not None and t.get("dear_windows"):
+            line += f"; dear={t['dear']:g}; dear_window={', '.join(f'{a}-{b}' for a, b in t['dear_windows'])}"
         if standing and t.get("standing") is not None:
             line += f"; standing={t['standing']:g}"
         out.append(line)

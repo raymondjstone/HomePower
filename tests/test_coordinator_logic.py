@@ -381,6 +381,8 @@ def test_the_price_chart_marks_the_peak_hours():
     assert [x["price"] for x in c._price_slots(now, 8) if x["dear"]] == [0.42] * 4
     c._rates = lambda: table([0.07] * 6 + [0.28] * 10)
     assert not any(x["dear"] for x in c._price_slots(now, 8))
+    c._rates = lambda: table([0.07] * 6 + [0.28] * 9 + [0.29])            # (a price-now reading a penny over the standard rate)
+    assert not any(x["dear"] for x in c._price_slots(now, 8))
 
 
 def test_export_keep_level_covers_the_usual_use_until_the_cheapest_price():
