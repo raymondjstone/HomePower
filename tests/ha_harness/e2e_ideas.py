@@ -63,7 +63,15 @@ async def tariff_guess(h):
              {"price": 0.25, "windows": [["06:00", "16:00"], ["19:00", "00:00"]], "hours": 15.0}]
     coord.tariff_bands = {"levels": three, "varies": False, "entity": "sensor.rate_now"}
     first = coord.view()["tariff_lines"].splitlines()[0]
-    assert first == "My tariff; peak=0.275; cheap=0.1; window=00:00-06:00", first      # day and peak weighted by their hours
+    # three levels (#421): the dearest is the peak rate in its own hours, the day rate the standard one
+    assert first == "My tariff; peak=0.25; cheap=0.1; window=00:00-06:00; dear=0.4; dear_window=16:00-19:00", first
+    coord.apply_settings({**coord.config_entry.options, "rates_entity": "sensor.rate_now", "price_dear": 0.45, "dear_windows": "16:00-20:00"})
+    first = coord.view()["tariff_lines"].splitlines()[0]
+    assert first == "My tariff; peak=0.25; cheap=0.1; window=00:00-06:00; dear=0.45; dear_window=16:00-20:00", first   # typed in: wins
+    coord.apply_settings({**coord.config_entry.options, "rates_entity": "sensor.rate_now", "price_dear": None, "dear_windows": ""})
+    coord.tariff_bands = {"levels": [*three[:2], {**three[2], "price": 0.5, "windows": []}], "varies": False, "entity": "sensor.rate_now"}
+    first = coord.view()["tariff_lines"].splitlines()[0]
+    assert first.startswith("My tariff; peak=") and "dear" not in first, first    # the dearest with no times: weighted in, as before
     coord.tariff_bands = {"levels": [{"price": 0.1, "windows": [], "hours": 0}, {"price": 0.3, "windows": [], "hours": 0}],
                           "varies": False, "entity": "sensor.rate_now"}
     assert coord.view()["tariff_lines"].splitlines()[0] == "My tariff; peak=0.3", coord.view()["tariff_lines"][:60]   # (no times: no cheap rate to price)

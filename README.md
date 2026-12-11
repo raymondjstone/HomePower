@@ -357,7 +357,10 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
   Without typed hours, a sensor whose prices have three levels or more (Flux, Agile) has its dearest half-hours drawn as
   peak. Export can follow the same hours: an export price for the peak hours and one for the cheap hours (Flux pays more
   at the peak), each falling back to the export price when left empty. *Compare tariffs* lines take `dear=` and
-  `dear_window=` too, and the ready-made Flux and Cosy lines include their peak.
+  `dear_window=` too, and the ready-made Flux and Cosy lines include their peak (with live Octopus prices, today's peak
+  rate; with a "price now" sensor such as a Glow's, the dearest of the price levels it recorded, in its hours). Where
+  peak hours overlap cheap ones, the peak wins: those half-hours are not cheap. A peak price without peak hours is
+  refused, since it would do nothing.
 - **Worked out from history:** if you leave the times empty, HomePower estimates the cheap period from two weeks of the
   rates sensor's history. Such sensors can run up to an hour late, so this is an estimate (the end is pulled back half an
   hour to be safe). Times you type always win.

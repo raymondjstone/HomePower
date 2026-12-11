@@ -725,6 +725,8 @@ class ReportsMixin:
         def main(p: float | None) -> float | None:
             return None if p is None else round(to_main_units(p, unit), 4)
 
+        dear_p = getattr(s, "price_dear", None)                     # the peak rate in its hours (#421)
+        dear_w = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.dear_windows if rates is not None else [])]
         if peak is None and rates is not None and len(rates.slots) <= 1:   # a plain "price now" sensor (a Glow's rate)
             # (with a table of half-hourly prices, Agile say, one half-hour's price is no flat tariff: no line of your own)
             b = self.tariff_bands or {}
@@ -732,19 +734,27 @@ class ReportsMixin:
                       if not b.get("varies") and b.get("entity") == self._rates_entity() else [])     # (this sensor's)
             if len(levels) > 1:
                 # its recorded levels (#339): the price now alone made the night rate "peak" at night and left the cheap rate
-                # out. Main units already. Dearer levels than the cheapest are one peak, weighted by their hours.
+                # out. Main units already. Dearer levels than the cheapest are one peak, weighted by their hours; with three levels
+                # or more (Flux, Cosy) the dearest is the peak rate in its own hours (#421), unless one is typed in
                 low = min(levels, key=lambda x: x["price"])
                 dear = [x for x in levels if x is not low]
+                own_dear = main(dear_p) if dear_p is not None and dear_w else None
+                if len(dear) >= 2:
+                    hi = max(dear, key=lambda x: x["price"])
+                    hi_w = [(w[0], w[1]) for w in hi.get("windows") or [] if len(w) == 2]
+                    if hi_w:                         # (out of the standard rate either way; the typed peak rate wins)
+                        dear = [x for x in dear if x is not hi]
+                        if own_dear is None:
+                            own_dear, dear_w = round(hi["price"], 4), hi_w
                 hours = sum(float(x.get("hours") or 0) for x in dear)
                 top = (sum(x["price"] * float(x.get("hours") or 0) for x in dear) / hours if hours > 0
                        else max(x["price"] for x in dear))
                 wins = wins or [(w[0], w[1]) for w in low.get("windows") or [] if len(w) == 2]
                 return comparison_lines(round(top, 4), main(cheap) if cheap is not None else round(low["price"], 4), wins,
-                                        live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None))
+                                        live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None),
+                                        current_dear=own_dear, current_dear_windows=dear_w)
             peak = rates.price_at(dt_util.now())                         # one level seen (or not yet known): a flat tariff
 
-        dear_p = getattr(s, "price_dear", None)                     # the peak rate in its hours (#421)
-        dear_w = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.dear_windows if rates is not None else [])]
         return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None),
                                 current_dear=main(dear_p), current_dear_windows=dear_w)    # (today's Octopus prices, #411)
 

@@ -120,3 +120,19 @@ def test_the_what_if_prices_the_peak_hours_at_the_peak_rate_and_never_tops_up_in
     flux_t = parse_tariffs("F; peak=0.30; cheap=0.10; window=16:00-17:00; dear=0.50; dear_window=16:00-19:00")[0]
     r = simulate(days, flux_t, 10, 5, reserve_pct=0, cheap_pct=100)
     assert r == {"cost": 0.5, "import_kwh": 1.0, "export_kwh": 0.0}     # peak, not cheap: no top-up, the peak rate
+
+
+def test_cheap_hours_typed_across_priced_peak_hours_are_not_cheap_there_and_end_where_the_peak_begins():
+    day = datetime(2026, 12, 11, tzinfo=UK)
+    r = RateTable(peak=0.30, offpeak=0.10, offpeak_start=time(13), offpeak_end=time(17), dear=0.45, dear_windows=[(time(16), time(19))])
+    assert r.in_cheap_window(time(15)) and not r.in_cheap_window(time(16, 30))
+    assert r.cheap_window_end(day.replace(hour=14)) == day.replace(hour=16)
+    assert r.cheap_window_end(day.replace(hour=16, minute=30)) is None
+    assert r.next_cheap_end(day.replace(hour=12)) == day.replace(hour=16)
+    # peak hours with no price (a rates sensor prices them): the cheap hours typed stand as they are
+    r = RateTable(peak=0.30, offpeak=0.10, offpeak_start=time(13), offpeak_end=time(17), dear_windows=[(time(16), time(19))])
+    assert r.in_cheap_window(time(16, 30)) and r.cheap_window_end(day.replace(hour=14)) == day.replace(hour=17)
+    # back-to-back cheap windows still count as one
+    r = RateTable(peak=0.30, offpeak=0.10, offpeak_start=time(1), offpeak_end=time(3), extra_windows=[(time(3), time(5))], dear=0.4,
+                  dear_windows=[(time(16), time(19))])
+    assert r.cheap_window_end(day.replace(hour=2)) == day.replace(hour=5)

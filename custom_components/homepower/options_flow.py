@@ -401,7 +401,8 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             try:
                 # Home Assistant leaves a cleared field out of the submission: that means "clear it", not "keep it".
                 full = {k: user_input.get(k, False if isinstance(DEFAULTS[k], bool) else "") for k in FLOW_SETTING_KEYS}
-                new = clean({k: ("" if v is None else v) for k, v in full.items()})
+                # the export peak price is set on the other page: checked with the hours, so clearing them is not silently half done (#421)
+                new = clean({**{k: ("" if v is None else v) for k, v in full.items()}, "export_price_dear": cur.get("export_price_dear")})
                 for k in ("offpeak_start", "offpeak_end"):
                     if new.get(k):
                         new[k] = new[k][:5]
@@ -447,7 +448,8 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                 ev = full.get("event_entity")
                 if isinstance(ev, list):                  # the entity picker gives a list; HomePower keeps them comma-separated
                     full["event_entity"] = ", ".join(str(e) for e in ev if e)
-                new = clean({k: ("" if v is None else v) for k, v in full.items()})
+                # the peak hours are set on the other page: checked with them, so an export peak price is not kept with none (#421)
+                new = clean({**{k: ("" if v is None else v) for k, v in full.items()}, "dear_windows": cur.get("dear_windows") or ""})
             except SettingsError as err:
                 return self.async_abort(reason="invalid", description_placeholders={"error": _plain(err)})
             return self.async_create_entry(data={**self.config_entry.options, **new})

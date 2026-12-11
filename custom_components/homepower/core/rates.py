@@ -115,7 +115,8 @@ class RateTable:
         self.dear_windows: list[tuple[time, time]] = [(a, b) for a, b in (dear_windows or []) if a != b]
 
     def in_cheap_window(self, tt: time) -> bool:
-        return _inside(tt, self.windows)
+        # (peak hours priced at the peak rate win over cheap ones typed across them, here as in the price: #421)
+        return _inside(tt, self.windows) and not (self.dear is not None and _inside(tt, self.dear_windows))
 
     def in_dear_window(self, tt: time) -> bool:
         return _inside(tt, self.dear_windows)
@@ -139,14 +140,11 @@ class RateTable:
         if not self.in_cheap_window(t.time()):
             return None
         while t < guard:
-            ends = []
-            for a, b in self.windows:
-                inside = (a <= t.time() < b) if a < b else (t.time() >= a or t.time() < b)
-                if inside:
-                    end = local_at(t.date(), b, t.tzinfo)
-                    ends.append(end if end > t else local_at(t.date() + timedelta(days=1), b, t.tzinfo))
-            if not ends:
+            if not self.in_cheap_window(t.time()):
                 return t
+            ends = [_next_edge(t, b) for a, b in self.windows if _inside(t.time(), [(a, b)])]
+            if self.dear is not None:              # a priced peak beginning inside it ends it there (#421)
+                ends = [min([e] + [d for d in (_next_edge(t, a) for a, _ in self.dear_windows) if d < e]) for e in ends]
             t = max(ends)
         return t
 
