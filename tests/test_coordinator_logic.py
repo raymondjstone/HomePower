@@ -341,6 +341,48 @@ def test_export_price_comes_from_the_export_sensor_then_the_fixed_price_and_coun
     assert c._wear(imp) == 0.0
 
 
+def test_export_pays_its_own_price_in_the_peak_and_the_cheap_hours_when_they_are_set(monkeypatch):
+    # Flux pays more for export at the evening peak and less at night (#421); a price left empty falls back to the export price
+    from datetime import datetime, time
+    from zoneinfo import ZoneInfo
+    from hp.core.rates import RateTable
+    uk = ZoneInfo("Europe/London")
+    day = datetime(2026, 12, 11, tzinfo=uk)
+    monkeypatch.setattr(sys.modules["homeassistant.util.dt"], "DEFAULT_TIME_ZONE", uk)
+    c = bare()
+    c._exp_table = None
+    c.settings = types.SimpleNamespace(rates_unit="main", export_price=0.15, export_price_dear=0.30, export_price_cheap=0.08)
+    r = RateTable(peak=0.30, offpeak=0.18, offpeak_start=time(2), offpeak_end=time(5), dear=0.42, dear_windows=[(time(16), time(19))])
+    assert c._export_price_now(r, day.replace(hour=17)) == 0.30
+    assert c._export_price_now(r, day.replace(hour=3)) == 0.08
+    assert c._export_price_now(r, day.replace(hour=12)) == 0.15
+    assert c._export_price_now(None, day.replace(hour=17)) == 0.15                 # (no table: no hours to go by)
+    c.settings.export_price_dear = c.settings.export_price_cheap = None
+    assert c._export_price_now(r, day.replace(hour=17)) == 0.15 and c._export_price_now(r, day.replace(hour=3)) == 0.15
+
+
+def test_the_price_chart_marks_the_peak_hours():
+    from datetime import datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    from hp.core.rates import RateTable, Slot
+    uk = ZoneInfo("Europe/London")
+    now = datetime(2026, 12, 11, 12, 10, tzinfo=uk)
+    c = bare()
+    c._rates = lambda: RateTable(peak=0.30, offpeak=0.18, offpeak_start=time(2), offpeak_end=time(5), dear=0.42, dear_windows=[(time(16), time(19))])
+    got = c._price_slots(now, 24)
+    dear = [datetime.fromisoformat(x["start"]).astimezone(uk).strftime("%H:%M") for x in got if x["dear"]]
+    assert dear == ["16:00", "16:30", "17:00", "17:30", "18:00", "18:30"] and not any(x["dear"] and x["cheap"] for x in got)
+    # no hours typed: a sensor's prices of three levels or more mark their dearest; a two-rate tariff has no peak
+    t0 = now.replace(minute=0).astimezone(timezone.utc)
+
+    def table(prices):
+        return RateTable([Slot(t0 + timedelta(minutes=30 * i), t0 + timedelta(minutes=30 * (i + 1)), p) for i, p in enumerate(prices)])
+    c._rates = lambda: table([0.18] * 4 + [0.30] * 8 + [0.42] * 4)
+    assert [x["price"] for x in c._price_slots(now, 8) if x["dear"]] == [0.42] * 4
+    c._rates = lambda: table([0.07] * 6 + [0.28] * 10)
+    assert not any(x["dear"] for x in c._price_slots(now, 8))
+
+
 def test_export_keep_level_covers_the_usual_use_until_the_cheapest_price():
     from datetime import datetime, timedelta, timezone
     from hp.core.rates import RateTable, Slot

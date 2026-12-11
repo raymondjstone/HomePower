@@ -24,6 +24,14 @@ export default (U) => {
     return `<p class="hint" style="margin:0 0 6px">${msg} <button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${_t("settings.use_these_hours")}</button></p>`;
   },
 
+  // The peak hours (#421): whether now is one, or when the next begins.
+  _dearText() {
+    const d = this.live.dear;
+    if (!d) return "";
+    const hm = (v) => new Date(v).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }));
+    return d.now ? ` ${_t("settings.dear_now_until", { until: hm(d.until) })}` : ` ${_t("settings.dear_next_at", { next: hm(d.next) })}`;
+  },
+
   // The usual use following the temperature (#288): what it does to tomorrow.
   _tempLoadText() {
     const w = this.live.weather || {}, d = w.day_delta_wh;
@@ -107,9 +115,13 @@ export default (U) => {
         { k: "rates_unit", t: "select", label: _t("settings.rates_are_in"), options: [["auto", _t("settings.detect_automatically")], ["pence", _t("settings.pence_or_cents")], ["main", _t("settings.pounds_or_euros")]] },
         num("price_peak", _t("settings.standard_rate"), _t("settings.used_when_there_is_no_rates"), "any"), num("price_offpeak", _t("settings.cheap_rate"), "", "any"),
         num("export_price", _t("settings.export_price_what_you_are_paid"), _t("settings.same_unit_as_the_prices_above") + (this.live.export_better ? _t("settings.right_now_exporting_pays_more") : ""), "any"),
+        num("export_price_dear", _t("settings.export_price_in_the_peak_hours"), _t("settings.flux_and_the_like_pay_more"), "any"),
+        num("export_price_cheap", _t("settings.export_price_in_the_cheap_hours"), _t("settings.left_empty_the_export_price_above"), "any"),
         { k: "offpeak_auto", t: "bool", label: _t("settings.work_out_the_night_cheap_period") + (this.live.tariff_inferred ? ` ${_t("settings.estimated_from_days_of_readings_which", { start: this.live.tariff_inferred.start, end: this.live.tariff_inferred.end, days: this.live.tariff_inferred.days })}` : "") },
         { k: "offpeak_start", t: "time", label: _t("settings.cheap_rate_starts"), hint: _t("settings.leave_both_times_empty_to_use") }, { k: "offpeak_end", t: "time", label: _t("settings.cheap_rate_ends") },
         { k: "offpeak_extra", t: "text", label: _t("settings.more_cheap_periods_optional"), hint: _t("settings.for_tariffs_with_several_cheap_periods") },
+        num("price_dear", _t("settings.peak_rate_optional"), _t("settings.for_tariffs_with_a_third_dearer"), "any"),
+        { k: "dear_windows", t: "text", label: _t("settings.peak_hours_optional"), hint: _t("settings.when_the_peak_rate_applies_e") + this._dearText() },
         { k: "dispatch_entity", t: "entity", dom: ["binary_sensor"], label: _t("settings.intelligent_octopus_dispatching_sensor_optional"), hint: (this.live.dispatch_found ? `${_t("settings.found_pick_it_to_use_it", { dispatch_found: this.live.dispatch_found })} ` : "") + (this.live.dispatching ? _t("settings.a_dispatch_is_running_now") : "") + _t("settings.the_octopus_energy_integration_s_intelligent") },
         { k: "save_for_peak", t: "bool", label: _t("settings.save_the_battery_for_peak_hours") },
         { k: "hold_for_dearer", t: "bool", label: _t("settings.keep_stored_energy_for_dearer_hours") },
@@ -294,8 +306,8 @@ export default (U) => {
       }
       if (f.t === "note") return `<p class="hint" style="margin:0 0 8px">${esc(f.label)}</p>`;
       if (f.t === "lines") return `<div class="presets"><button class="btn sm" data-act="tariff-lines"><ha-icon icon="mdi:playlist-plus"></ha-icon>${_t("settings.add_common_uk_tariffs")}</button></div><span class="hint">${_t("settings.adds_your_own_tariff_from_the")}</span>`;
-      if (f.t === "presets") return `${this._guessLine()}<div class="presets">${[[_t("settings.octopus_go"), "00:30", "05:30", ""], [_t("settings.intelligent_octopus_go"), "23:30", "05:30", ""], [_t("settings.economy_7_check_your_bill"), "00:30", "07:30", ""], ["", "23:30", "07:30", ""], [_t("settings.cosy_octopus_3_periods"), "04:00", "07:00", "13:00-16:00, 22:00-00:00"]]
-        .map(([n, a, b, x]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}">${[esc(n), x ? "" : `${a}-${b}`].filter(Boolean).join(" ")}</button>`).join("")}</div><span class="hint">${_t("settings.fills_the_two_time_boxes_below")}</span>`;
+      if (f.t === "presets") return `${this._guessLine()}<div class="presets">${[[_t("settings.octopus_go"), "00:30", "05:30", ""], [_t("settings.intelligent_octopus_go"), "23:30", "05:30", ""], [_t("settings.economy_7_check_your_bill"), "00:30", "07:30", ""], ["", "23:30", "07:30", ""], [_t("settings.cosy_octopus_3_periods"), "04:00", "07:00", "13:00-16:00, 22:00-00:00", "16:00-19:00"], [_t("settings.octopus_flux_peak_16_00_19"), "02:00", "05:00", "", "16:00-19:00"]]
+        .map(([n, a, b, x, d]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}" data-d="${d || ""}">${[esc(n), x || d ? "" : `${a}-${b}`].filter(Boolean).join(" ")}</button>`).join("")}</div><span class="hint">${_t("settings.fills_the_two_time_boxes_below")}</span>`;
       if (f.t === "backup") return `<p class="hint" style="margin-top:0">${_t("settings.save_everything_batteries_schedules_goals_scenes")}</p>
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="bk-secrets">${_t("settings.include_ecoflow_access_keys_in_the")}</label>
         <div class="presets"><button class="btn sm" data-act="do-export"><ha-icon icon="mdi:download"></ha-icon>${_t("settings.download_backup")}</button><button class="btn sm" data-act="do-export-setup"><ha-icon icon="mdi:content-copy"></ha-icon>${_t("settings.download_setup_copy")}</button></div>

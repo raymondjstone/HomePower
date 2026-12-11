@@ -293,7 +293,8 @@ class ReportsMixin:
         return idle_settings(s, all_ids=ids, controllable=ctl, goals=list(self.manager.goals.values()),
                              schedules=list(self.manager.schedules.values()),
                              exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists,
-                             has_export_price=s.export_price is not None or bool(s.export_rates_entity))
+                             has_export_price=any(getattr(s, k, None) is not None for k in ("export_price", "export_price_dear", "export_price_cheap"))
+                             or bool(s.export_rates_entity))
 
     def _big_loads(self) -> list[str]:
         """EV-charger / heat-pump power sensors no load rule covers (looked for at most every 5 minutes)."""
@@ -640,6 +641,7 @@ class ReportsMixin:
             "suppressed": self._suppressed_view(),
             "alert_text": {k: v for k in self.alerts.active() if (v := self._alert_msgs.get(k))},   # each alert in full (the Copy button)
             "price_now": self._price_now(rates, now),
+            "dear": rates.dear_view(now.astimezone(dt_util.DEFAULT_TIME_ZONE)) if rates is not None else None,     # the peak hours (#421)
             "meter_entity": self.grid_source, "rates_entity": self._rates_entity(),
             "hw_report_ask": self._hw_report_ask(now), "grid_mirror": sorted(getattr(self, "grid_mirror", ())),
             "combined": self._combined(actuals), "solar_forecast": self.solar_view(now), "ecoflow_live": self.manager.live_status(), "setup": self.setup_check(), "solar_room": self.solar_room, "export_better": self._export_better(rates, now), "paid_now": bool(getattr(self, "_paid_now", False)), "dispatch_found": self._dispatch_found(), "dispatching": self._dispatching(), "carbon": self._carbon_view(now),
@@ -741,7 +743,10 @@ class ReportsMixin:
                                         live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None))
             peak = rates.price_at(dt_util.now())                         # one level seen (or not yet known): a flat tariff
 
-        return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None))    # (today's Octopus prices, #411)
+        dear_p = getattr(s, "price_dear", None)                     # the peak rate in its hours (#421)
+        dear_w = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.dear_windows if rates is not None else [])]
+        return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None),
+                                current_dear=main(dear_p), current_dear_windows=dear_w)    # (today's Octopus prices, #411)
 
     def _pv_since_used(self) -> float:
         """What the panels gave since solar energy used started being counted, the figure that is compared with it."""

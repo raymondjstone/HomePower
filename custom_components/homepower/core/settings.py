@@ -41,13 +41,15 @@ DEFAULTS: dict[str, Any] = {
     "bill_kwh_entity": "", "bill_cost_entity": "", "bill_standing": None, "bill_drift_pct": 10, "octopus_region": "",
     "preview_time": "", "heat_entities": "", "heat_boost_c": 5.0, "heat_cut_c": 2.0, "good_time_sensors": False,
     "soiling_watch": False, "gauge_watch": False, "alarm_help": False, "notify_routes": "", "year_report": False,
+    # a third, peak rate and its hours (#421: Flux, Cosy, 100Green...), and export prices that follow the same hours
+    "price_dear": None, "dear_windows": "", "export_price_dear": None, "export_price_cheap": None,
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
             "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h",
             "full_charge_days", "voltage_high", "bill_drift_pct")
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c", "payback_cost", "payback_before",
-              "bill_standing", "heat_boost_c", "heat_cut_c")
+              "bill_standing", "heat_boost_c", "heat_cut_c", "price_dear", "export_price_dear", "export_price_cheap")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
              "appliance_extras", "update_button", "update_betas", "spread_charge",
@@ -67,7 +69,7 @@ STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_impo
             "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
             "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar",
             "quiet_start", "quiet_end", "voltage_entity", "divert_power_entity",
-            "bill_kwh_entity", "bill_cost_entity", "octopus_region", "preview_time", "heat_entities", "notify_routes")
+            "bill_kwh_entity", "bill_cost_entity", "octopus_region", "preview_time", "heat_entities", "notify_routes", "dear_windows")
 
 
 class SettingsError(ValueError):
@@ -257,6 +259,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         out["grid_order"] = grid_order_text(out["grid_order"])
     if "offpeak_extra" in out:
         parse_windows(out["offpeak_extra"])
+    if "dear_windows" in out:
+        parse_windows(out["dear_windows"])
     if "offline_after_min" in out and not 1 <= out["offline_after_min"] <= 1440:
         raise SettingsError("offline_after_min must be 1-1440 minutes")
     if "forecast_use_pct" in out and not 0 <= out["forecast_use_pct"] <= 200:
@@ -482,6 +486,10 @@ class AppSettings:
     alarm_help: bool = False          # battery alarms in plain words (#417)
     notify_routes: dict[str, list[str]] = field(default_factory=dict)    # who gets which messages (#418)
     year_report: bool = False         # the year in review (#419)
+    price_dear: float | None = None   # the peak rate (#421), in its hours; the standard rate the rest of the day
+    dear_windows: list[Any] = field(default_factory=list)   # the peak hours [(start, end)]
+    export_price_dear: float | None = None    # what export pays in the peak hours (Flux), else export_price
+    export_price_cheap: float | None = None   # ... and in the cheap hours
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -536,6 +544,8 @@ def build(cfg: dict[str, Any]) -> AppSettings:
         heat_boost_c=_float_or(c["heat_boost_c"], 5.0) or 0.0, heat_cut_c=_float_or(c["heat_cut_c"], 2.0) or 0.0,
         good_time_sensors=bool(c["good_time_sensors"]), soiling_watch=bool(c["soiling_watch"]), gauge_watch=bool(c["gauge_watch"]),
         alarm_help=bool(c["alarm_help"]), notify_routes=_routes(c["notify_routes"]), year_report=bool(c["year_report"]),
+        price_dear=c["price_dear"], dear_windows=parse_windows(c["dear_windows"]), export_price_dear=c["export_price_dear"],
+        export_price_cheap=c["export_price_cheap"],
     )
 
 

@@ -31,6 +31,14 @@ export default (U) => {
   },
 
   // Cheap-rate hours are the single most important setting for planning: nudge until they are entered.
+  // The price tile's line (#421): in the peak hours, that it is one and until when; else when the next one begins.
+  _dearSub() {
+    const d = this.live.dear;
+    if (!d) return _t("overview.from_your_rates");
+    const hm = (v) => new Date(v).toLocaleTimeString([], this._tzOpt({ hour: "2-digit", minute: "2-digit" }));
+    return d.now ? _t("overview.peak_rate_until_avoid", { until: hm(d.until) }) : _t("overview.next_peak_rate_at", { next: hm(d.next) });
+  },
+
   _tariffBanner() {
     const s = this.data.settings || {};
     if ((s.offpeak_start && s.offpeak_end) || s.offpeak_extra || (this.live.setup || []).length) return "";   // the setup check covers it
@@ -113,7 +121,7 @@ export default (U) => {
       ${tile(_t("overview.batteries_online"), `${online} / ${ds.length}`, _t("overview.reading_directly_from_the_batteries"), "", "mdi:server", online < ds.length ? U.INK.warn : U.INK.ok)}
       ${this.live.savings ? tile(_t("overview.saved_today"), `${esc(this.live.currency || "£")}${(+this.live.savings.today || 0).toFixed(2)}`, _t("overview.this_month_estimate", { p0: esc(this.live.currency || "£"), p1: (+this.live.savings.month || 0).toFixed(2) }), this.live.savings.today >= 0 ? U.INK.charge : U.INK.err, "mdi:piggy-bank-outline", "", "savings") : ""}
       ${this._solarTile(tile)}
-      ${this.live.price_now != null ? tile(_t("overview.price_now"), `${esc(this.live.currency || "£")}${this.live.price_now.toFixed(3)}<small>${_t("overview.kwh")}</small>`, _t("overview.from_your_rates"), "", "mdi:tag-outline", "", "price") : ""}
+      ${this.live.price_now != null ? tile(_t("overview.price_now"), `${esc(this.live.currency || "£")}${this.live.price_now.toFixed(3)}<small>${_t("overview.kwh")}</small>`, this._dearSub(), this.live.dear && this.live.dear.now ? U.INK.err : "", "mdi:tag-outline", "", "price") : ""}
     </div>`;
     const cards = ds.map((d, i) => this._batCard(d, rd[i], i)).join("");
     return `${this._alertsBanner()}${this._setupCard(false)}${this._tariffBanner()}${this._hwReportBanner()}${this._homeBattery()}${this._readinessCard()}${tiles}

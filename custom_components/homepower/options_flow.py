@@ -23,9 +23,9 @@ if TYPE_CHECKING:
     from .manager import HomePowerManager
 
 FLOW_SETTING_KEYS = ("import_limit_w", "peak_shaving", "export_limit_w", "grid_import_entity", "grid_export_entity", "rates_entity", "price_peak",
-                     "price_offpeak", "offpeak_start", "offpeak_end", "offpeak_auto", "forecast_entity", "forecast_use_pct", "backup_reserve_pct", "storm_entity",
+                     "price_offpeak", "offpeak_start", "offpeak_end", "offpeak_auto", "price_dear", "dear_windows", "forecast_entity", "forecast_use_pct", "backup_reserve_pct", "storm_entity",
                      "away_entity", "notify_service")
-MONEY_SETTING_KEYS = ("export_price", "export_rates_entity", "export_discharge", "export_keep_pct", "hold_for_dearer", "wear_cost",
+MONEY_SETTING_KEYS = ("export_price", "export_price_dear", "export_price_cheap", "export_rates_entity", "export_discharge", "export_keep_pct", "hold_for_dearer", "wear_cost",
                       "event_entity", "event_charge_pct", "paid_import", "dispatch_entity", "carbon_weight", "carbon_entity", "carbon_online")
 DAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 MODE_OPTIONS = [
@@ -428,6 +428,8 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             opt("price_offpeak", _num(0, 1000, None, 0.01)): _num(0, 1000, None, 0.01),
             opt("offpeak_start", sel.TimeSelector()): sel.TimeSelector(),
             opt("offpeak_end", sel.TimeSelector()): sel.TimeSelector(),
+            opt("price_dear", _num(0, 1000, None, 0.01)): _num(0, 1000, None, 0.01),
+            opt("dear_windows", sel.TextSelector()): sel.TextSelector(),
             opt("forecast_entity", ent(["sensor"])): ent(["sensor"]),
             opt("forecast_use_pct", _num(0, 200, "%"), 100): _num(0, 200, "%"),
             opt("backup_reserve_pct", _num(0, 100, "%")): _num(0, 100, "%"),
@@ -459,6 +461,8 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
         events = sel.EntitySelector(sel.EntitySelectorConfig(domain=["binary_sensor", "calendar", "event", "input_boolean"], multiple=True))
         return self.async_show_form(step_id="money", data_schema=vol.Schema({
             opt("export_price"): _num(0, 1000, None, 0.01),
+            opt("export_price_dear"): _num(0, 1000, None, 0.01),
+            opt("export_price_cheap"): _num(0, 1000, None, 0.01),
             opt("export_rates_entity"): sel.EntitySelector(sel.EntitySelectorConfig(domain=["sensor", "event"])),
             opt("export_discharge"): bool,
             opt("export_keep_pct"): _num(0, 100, "%"),

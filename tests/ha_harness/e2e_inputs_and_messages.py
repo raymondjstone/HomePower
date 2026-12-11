@@ -22,6 +22,20 @@ async def prices(h):
     assert coord._rates() is None
     coord.apply_settings({"offpeak_extra": "13:00-15:00, 22:00-23:00", "price_peak": 0.3, "price_offpeak": 0.1})
     assert coord._rates().windows[0] == (time(13), time(15)) and len(coord._rates().windows) == 2
+
+    # a third, peak rate in its hours (#421): priced, shown, in the ready-made comparison line; export follows the same hours
+    coord.apply_settings({"price_peak": 0.3, "price_offpeak": 0.18, "offpeak_start": "02:00", "offpeak_end": "05:00", "offpeak_auto": False,
+                          "price_dear": 0.42, "dear_windows": "16:00-19:00", "export_price": 0.15, "export_price_dear": 0.3})
+    t, local = coord._rates(), dt_util.now().astimezone(dt_util.DEFAULT_TIME_ZONE)
+    at5 = local.replace(hour=17, minute=0, second=0, microsecond=0)
+    assert t.price_at(at5) == 0.42 and t.dear_windows == [(time(16), time(19))] and coord._export_price_now(t, at5) == 0.3
+    v = coord.view()["dear"]
+    assert v["hours"] == ["16:00-19:00"] and v["price"] == 0.42 and ("until" in v) == v["now"], v
+    assert "dear=0.42; dear_window=16:00-19:00" in coord._tariff_lines(t).split("\n")[0], coord._tariff_lines(t)
+    coord.apply_settings({"price_dear": 0.42, "dear_windows": "16:00-19:00"})         # the peak rate on its own: a table still
+    assert coord._rates().price_at(at5) == 0.42 and coord._rates().price_at(at5.replace(hour=12)) is None
+    coord.apply_settings({"dear_windows": "16:00-19:00"})                             # the hours alone, nothing to price: no table
+    assert coord._rates() is None and coord.view()["dear"] is None
     coord.apply_settings({"rates_entity": "sensor.price", "offpeak_auto": True})
     coord._tariff = InferredTariff(time(0, 30), time(5, 30), 0.07, 0.28, 3.0)
     t = coord._rates()

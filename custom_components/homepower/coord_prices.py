@@ -188,12 +188,13 @@ class PricesMixin:
                 a, b = cast("tuple[Any, Any]", self.history_window())     # there is one: inf is the history's window
             peak = inf.peak if peak is None else peak
             off = inf.offpeak if off is None else off
-        if not slots and peak is None and off is None:
+        dear, dear_w = getattr(s, "price_dear", None), getattr(s, "dear_windows", None) or []      # the peak rate (#421)
+        if not slots and peak is None and off is None and (dear is None or not dear_w):
             return None
         if (a is None or b is None) and s.offpeak_extra:      # only the extra windows were entered: the first is the main one
             (a, b), rest = s.offpeak_extra[0], s.offpeak_extra[1:]
-            return RateTable(slots, peak, off, a, b, rest)
-        return RateTable(slots, peak, off, a, b, s.offpeak_extra)
+            return RateTable(slots, peak, off, a, b, rest, dear=dear, dear_windows=dear_w)
+        return RateTable(slots, peak, off, a, b, s.offpeak_extra, dear=dear, dear_windows=dear_w)
 
     async def _refresh_tariff(self) -> None:
         """Learn the cheap (night) window from the rates sensor's recorded price history (every few hours)."""
@@ -298,11 +299,19 @@ class PricesMixin:
         return RateTable(scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement"))))
 
     def _export_price_now(self, rates: RateTable | None, now: datetime) -> float | None:
-        """What exporting a kWh pays right now (main units): the export sensor's slot, else the fixed export price."""
+        """What exporting a kWh pays right now (main units): the export sensor's slot, else the fixed export price, or the one
+        for the peak or the cheap hours when it is one of those and that price is set (Flux pays more at the peak, #421)."""
         t = getattr(self, "_exp_table", None)
         p = t.price_at(now) if t is not None else None
         if p is None:
-            p = self.settings.export_price
+            s, tt = self.settings, now.astimezone(dt_util.DEFAULT_TIME_ZONE).time()
+            dear, cheap = getattr(s, "export_price_dear", None), getattr(s, "export_price_cheap", None)
+            if dear is not None and rates is not None and rates.in_dear_window(tt):
+                p = dear
+            elif cheap is not None and rates is not None and rates.in_cheap_window(tt):
+                p = cheap
+            else:
+                p = s.export_price
         return None if p is None else to_main_units(p, self._unit(rates))
 
     def _wear(self, rates: RateTable | None) -> float:
@@ -418,9 +427,9 @@ class PricesMixin:
                 return kind
         vals = [x.price for x in rates.slots] if rates is not None else []
         if rates is not None:
-            vals += [v for v in (rates.peak, rates.offpeak) if v is not None]
-        if self.settings.export_price:
-            vals.append(self.settings.export_price)
+            vals += [v for v in (rates.peak, rates.offpeak, rates.dear) if v is not None]
+        vals += [v for v in (self.settings.export_price, getattr(self.settings, "export_price_dear", None),
+                             getattr(self.settings, "export_price_cheap", None)) if v]
         exp = getattr(self, "_exp_table", None)
         if exp is not None:
             vals += [x.price for x in exp.slots]
@@ -477,8 +486,18 @@ class PricesMixin:
         lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
         found = rates.slots_between(lo, lo + timedelta(hours=hours))
         mean = sum(x.price for x in found) / len(found) if found else 0.0   # per-slot tariffs: 'cheap' = well below average
+        # the peak hours (#421): the ones typed in; else, with prices of three levels or more (Flux, Agile), the dearest of them,
+        # those nearer the top price than the middle one (a two-rate tariff has none: its day rate is the standard one)
+        ps = sorted(x.price for x in found)
+        top = (ps[len(ps) // 2] + ps[-1]) / 2 if len(set(ps)) >= 3 else None
+
+        def dear(x: Slot) -> bool:
+            if rates.dear_windows:
+                return rates.in_dear_window(x.start.astimezone(now.tzinfo).time())
+            return top is not None and x.price > top
         return [{"start": x.start.isoformat(), "end": x.end.isoformat(), "price": round(to_main_units(x.price, self._unit(rates)), 4),
-                 "cheap": rates.in_cheap_window(x.start.astimezone(now.tzinfo).time()) if rates.windows else (x.price < mean - 0.1 * abs(mean))}
+                 "cheap": rates.in_cheap_window(x.start.astimezone(now.tzinfo).time()) if rates.windows else (x.price < mean - 0.1 * abs(mean)),
+                 "dear": dear(x)}
                 for x in found]
 
     def _export_view(self, rates: RateTable | None, now: datetime) -> dict[str, Any]:

@@ -227,6 +227,8 @@
           "price_offpeak": "Cheap rate",
           "offpeak_start": "Cheap rate starts",
           "offpeak_end": "Cheap rate ends",
+          "price_dear": "Peak rate (optional: tariffs with a dear evening peak, such as Flux)",
+          "dear_windows": "Peak hours, e.g. 16:00-19:00 (optional)",
           "forecast_entity": "Tomorrow's solar forecast (kWh)",
           "forecast_use_pct": "Use this much of the solar forecast (%)",
           "backup_reserve_pct": "Backup reserve (%)",
@@ -263,6 +265,8 @@
         "description": "Paid export and the day plan, battery wear, and saving sessions. Prices are in the same unit as your tariff. The HomePower panel's Plan tab shows what is planned.",
         "data": {
           "export_price": "Export price (what you are paid per kWh, used when there is no export price sensor)",
+          "export_price_dear": "Export price in the peak hours (optional, e.g. Flux)",
+          "export_price_cheap": "Export price in the cheap hours (optional)",
           "export_rates_entity": "Export price sensor (Agile Outgoing, Flux, Nord Pool...)",
           "export_discharge": "Discharge to the grid in the best-paid half-hours when exporting pays more than buying the energy back",
           "export_keep_pct": "...but never below (%)",

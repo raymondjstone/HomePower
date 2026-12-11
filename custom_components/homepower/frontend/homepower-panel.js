@@ -740,6 +740,8 @@ ${esc(where)}</pre></div>`;
         const r = this.shadowRoot;
         r.getElementById("st-offpeak_start").value = t.dataset.a; r.getElementById("st-offpeak_end").value = t.dataset.b;
         r.getElementById("st-offpeak_extra").value = t.dataset.x || "";
+        const dear = r.getElementById("st-dear_windows");
+        if (dear && t.dataset.d !== undefined) dear.value = t.dataset.d;     // a preset's peak hours (#421); the guess knows none: kept
         const auto = r.getElementById("st-offpeak_auto"); if (auto) auto.checked = false;
         return;
       }
