@@ -347,7 +347,7 @@ class MoreMixin:
             if self._good_cache is not None and mono - self._good_cache[0] < GOOD_CACHE_S:
                 return self._good_cache[1]
             out = self._good_time(dt_util.now())
-            self._good_cache = (mono, out)
+            self._good_cache = (_time.monotonic(), out)    # (from when it is ready: a slow look-up is still shared, #434)
             return out
         return self._good_time(now)
 

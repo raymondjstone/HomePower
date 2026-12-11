@@ -415,8 +415,9 @@ async def main():
     await coord._notify("peak_import", "standard-rate import", True)          # to Pushover only (none set up: nowhere)
     await coord._notify("event_low", "low", True)                             # no line for heads-ups: the usual service
     who = [(w, m["message"]) for w, m in sent[n:]]
-    assert who == [("anna", "A is offline"), ("ben", "A is offline"), ("ben", "Daily summary"), ("phone", "low")], who
-    assert sent[n][1]["data"]["tag"] == "homepower_alert_offline:a"
+    # (one message's services are sent together, #430: in any order)
+    assert sorted(who[:2]) == [("anna", "A is offline"), ("ben", "A is offline")] and who[2:] == [("ben", "Daily summary"), ("phone", "low")], who
+    assert all(m["data"]["tag"] == "homepower_alert_offline:a" for _w, m in sent[n:n + 2])
     # Pushover set up as the notify service, an urgent route to a phone and Pushover: Pushover still gets it (not taken as sent)
     ps, coord.pushover_service = coord.pushover_service, lambda: "notify.phone"
     save(notify_routes="urgent: notify.mobile_app_anna, pushover", pushover_on=True)
@@ -424,7 +425,8 @@ async def main():
     await coord._notify("offline:a", "A is offline", False)
     await coord._notify("offline:a", "A is offline", True)
     who = [w for w, _m in sent[n:]]
-    assert who == ["anna", "phone", "anna", "phone"] and sent[-1][1]["data"]["priority"] == 0, sent[n:]
+    assert sorted(who[:2]) == sorted(who[2:]) == ["anna", "phone"], sent[n:]
+    assert [m["data"]["priority"] for w, m in sent[n + 2:] if w == "phone"] == [0], sent[n:]
     save(notify_routes="", pushover_on=True)
     n = len(sent)
     await coord._notify("offline:a", "A is offline", False)   # no route: to the notify service, which is Pushover: once
