@@ -176,6 +176,10 @@ class MoreMixin:
                     continue                  # one message a day per battery
                 self._event_state[f"gauge_day:{did}"] = today
                 await self._notify(f"gauge:{did}", gauge_message(names.get(did, did), e), True)
+        else:
+            for k in [k for k in self._event_state if k.startswith("gauge_day:")]:
+                del self._event_state[k]
+                await self._notify(f"gauge:{k.split(':', 1)[1]}", "", False)    # switched off: taken down (#448)
         if s.preview_time is not None:
             from .core.clock import since
 

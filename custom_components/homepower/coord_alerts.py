@@ -553,13 +553,7 @@ class AlertsMixin:
                 # alert clears rather than standing for good
                 checks[f"alarm:{did}:{FAULT}"] = (bool(helpful and act and act.online and act.status == FAULT),
                                                   with_help(name, FAULT, True), 60)
-                fw, fw_key = act.firmware if act else None, f"fw:{did}"
-                if fw:
-                    before = self._event_state.get(fw_key)
-                    if before and before != fw:
-                        await self._notify(f"fwchg:{did}:{fw}", f"{name}'s software changed from {before} to {fw}. If something stops working, "
-                                           "run Diagnostics > Registers: compare: register addresses can differ between versions.", True)
-                    self._event_state[fw_key] = fw
+                # (a new firmware version is said once, by the firmware log: coord_accounting._watch_firmware, #449)
                 oc = getattr(self, "own_counters", None)
                 gap = oc.gap(did, dt_util.now().strftime("%Y-%m-%d")) if oc is not None else None
                 checks[f"countgap:{did}"] = (gap is not None, f"{name}: {gap}" if gap else f"{name}'s own energy counters add up again.", 0)

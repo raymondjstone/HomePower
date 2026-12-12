@@ -321,9 +321,9 @@ async def main():
     await coord._advice_messages(now)
     assert mgr.coordinator._event_state.get("peakimp_day") == day and coord._event_state.get("baseload_day") == day
     await coord._advice_messages(now)                                     # said once
-    save(base_load_watch=False)
+    save(base_load_watch=False, peak_import_notify=False)
     await coord._advice_messages(now)
-    assert "baseload_day" not in coord._event_state
+    assert "baseload_day" not in coord._event_state and "peakimp_day" not in coord._event_state    # (switched off: taken down, #448)
     print("messages : standard-rate import, always-on load risen")
 
     # ---- the Insights view with everything on

@@ -215,6 +215,8 @@ class AdviceMixin:
             msg = peak_text(r, names, s.currency)
             self._log("events", msg)
             await self._notify("peak_import", msg, True)
+        elif not s.peak_import_notify and self._event_state.pop("peakimp_day", None) is not None:
+            await self._notify("peak_import", "", False)        # switched off: taken down (#448)
         risen = self.nights.risen(today, now.hour) if s.base_load_watch else None
         if risen is not None and self._event_state.get("baseload_day") is None:
             self._event_state["baseload_day"] = today

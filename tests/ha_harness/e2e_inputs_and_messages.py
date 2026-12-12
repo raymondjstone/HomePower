@@ -295,13 +295,13 @@ async def messages(h):
     await coord._check_events(monday, 0.0, {}, None)
     assert "Last 7 days" in coord._weekly_digest(monday)
 
-    # a battery that reports new software
+    # a battery that reports new software: not a second message from the alerts (#449)
     st = coord._snap.devices["a"]
     sent.clear()
     for version in ("1.0", "1.1"):
         st.actual, st.link = Actual(online=True, soc=50, firmware=version), "online"
         await coord._check_alerts(0.0, coord.adapters)
-    assert any("changed from 1.0 to 1.1" in m for _, m, _ in sent), sent
+    assert not any("1.1" in m for _, m, _ in sent), sent           # (said once, by the firmware log: e2e_ideas, #449)
     coord._notify = real_notify
 
     # delivery that fails is swallowed: alerts never stop the control loop

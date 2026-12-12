@@ -172,6 +172,8 @@ class ExtrasMixin:
                    "schedule that runs while another battery is charging.")
             self._log("events", msg)
             await self._notify("cross_charge", msg, True)
+        elif not s.cross_charge_watch and self._event_state.pop("cross_day", None) is not None:
+            await self._notify("cross_charge", "", False)        # switched off: taken down (#448)
         for did, name in names.items():
             if s.full_charge_days and self.full_charge.overdue(did, today, s.full_charge_days) and self._event_state.get(f"full_day:{did}") != today:
                 self._event_state[f"full_day:{did}"] = today
@@ -193,6 +195,10 @@ class ExtrasMixin:
                            "something new may be drawing from it, or a setting changed.")
                     self._log(did, msg)
                     await self._notify(f"idledrain:{did}", msg, True)
+                elif self._event_state.pop(f"idle_day:{did}", None) is not None:
+                    await self._notify(f"idledrain:{did}", "", False)       # the drain settled: taken down (#447)
+            elif not (s.idle_drain_notify and s.losses_report) and self._event_state.pop(f"idle_day:{did}", None) is not None:
+                await self._notify(f"idledrain:{did}", "", False)           # switched off: taken down (#447)
 
     # ------------------------------------------------------------------ quiet hours (#365)
 

@@ -126,6 +126,22 @@ async def main():
     coord._forget_extras("a")                                         # (nothing raised: nothing taken down)
     await hass.async_block_till_done()
     assert len(downs) == 3, downs
+    # the drain settled (no rise found the next day), or its message switched off: taken down (#447)
+    coord._event_state["idle_day:a"] = "2000-01-01"
+    await coord._advice_messages(now)
+    assert downs[3:] == [("idledrain:a", "", False)] and "idle_day:a" not in coord._event_state, downs
+    coord._event_state["idle_day:a"] = today
+    save(idle_drain_notify=False)
+    await coord._advice_messages(now)
+    assert downs[4:] == [("idledrain:a", "", False)] and "idle_day:a" not in coord._event_state, downs
+    # batteries charging from each other and a charge reading that jumped: switched off, their messages go (#448)
+    coord._event_state["cross_day"], coord._event_state["gauge_day:a"] = today, today
+    save(cross_charge_watch=False, gauge_watch=False)
+    await coord._advice_messages(now)
+    assert sorted(downs[5:]) == [("cross_charge", "", False), ("gauge:a", "", False)], downs
+    assert "cross_day" not in coord._event_state and "gauge_day:a" not in coord._event_state
+    await coord._advice_messages(now)                                 # (once)
+    assert len(downs) == 7, downs
     coord._notify = real_notify
     print("messages :", len(sent), "sent")
 

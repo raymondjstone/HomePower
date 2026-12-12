@@ -173,7 +173,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.forecast_floor: dict[str, Any] = {}                      # the forecast-based reserve working, shown in the panel
         self.why: deque[dict[str, Any]] = deque(maxlen=80)                  # what each battery was told to do and the inputs behind it
         self._why_sig: dict[str, tuple[Any, ...]] = {}
-        self._event_state: dict[str, Any] = dict(manager.event_state)   # which heads-up messages are showing (survives restarts)
+        self._event_state: dict[str, Any] = {k: v for k, v in manager.event_state.items()     # which heads-up messages are showing
+                                             if not k.startswith("fw:")}     # (survives restarts; "fw:" was the second firmware notice, #449)
         self.diverter = Diverter()                           # solar-surplus load
         self._divert_entity = manager.divert_on or ""        # the entity we switched on, to switch the same one off
         self.diverter.on = bool(manager.divert_on)           # still on from before a restart: we must be able to switch it off
@@ -292,7 +293,6 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 self.hass.async_create_task(self._notify(k, "", False))
             for key in (f"bat:{gone}_in", f"bat:{gone}_out"):      # exactly its own: a prefix would also catch "garage_2" for "garage"
                 self.meter.totals.pop(key, None)                      # its lifetime energy: a new battery with the same name starts from zero
-            self._event_state.pop(f"fw:{gone}", None)
             for k in [k for k in self._event_state if k.startswith(f"x1lim:{gone}:")]:
                 del self._event_state[k]
             self.grid_events.forget(gone, dt_util.now())
