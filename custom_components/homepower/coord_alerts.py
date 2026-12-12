@@ -329,7 +329,8 @@ class AlertsMixin:
             return
         self._event_state[key] = svc
         _LOGGER.warning("HomePower could not send an alert to %s: %s", svc, why)
-        where = "Settings > Pushover" if svc == "Pushover" else "Settings > Alerts > 'Also send alerts to'"
+        where = ("Settings > Pushover" if svc == "Pushover" else "Settings > Alerts > 'Also send alerts to'" if svc == str(self.settings.notify_service)
+                 else "Settings > Alerts > 'Who gets which messages'")         # (a phone named only there, #418)
         try:
             await self.hass.services.async_call("persistent_notification", "create", {
                 "title": "HomePower", "notification_id": nid,

@@ -211,7 +211,8 @@ whose batteries are all monitor-only (or removed), paid export with no export pr
 charging before a grid event with no event entity, a surplus load with no switch, a diverter power number with no surplus
 load, a zero-import battery that cannot be controlled, a cold-weather target with no forecast, the idle drain message with
 the losses report off, letting the room for solar off with no full-charge reminder period, quiet hours with no phone to
-send alerts to, savings from before with no system cost for payback, and a notify service or chosen
+send alerts to, savings from before with no system cost for payback, the bill check's cost sensor with no import sensor,
+heating and hot water as storage with both its rise and its drop at 0 degrees, and a notify service or chosen
 entity that no longer exists (judged once Home Assistant has finished starting).
 
 ### Batteries found automatically
@@ -1186,11 +1187,13 @@ small), so a card has something to show the day it is switched on.
   thermostats (water_heater or climate entities). In cheap or paid hours HomePower raises their target by the degrees
   you set (5 by default), in the dearest hours of a day with varying prices and in the peak-rate hours you set it lowers
   it (2 by default), and otherwise puts back your own. A target you change yourself while it is raised is left as you set
-  it until the next period, and every target is put back when HomePower stops, is paused or is in a test run. Within each
+  it until the next period, and every target is put back when HomePower stops, is paused or is in a test run (one a heater
+does not take in time is tried again: the next minute, or at the next start). Within each
   entity's own range and step; one switched off is left alone, and so is a thermostat while it cools (or is in auto).
 - **Good time to use power** (Settings > Advice and extras, #414): three binary sensors, *Cheap rate now*, *Low-carbon
   power now* (the lowest third of the coming day, with a carbon intensity forecast) and *Solar surplus now* (exporting
-  at least 300 W), and a *Next cheap rate* timestamp sensor, for your own automations (a dishwasher, an EV charger).
+  at least 300 W, or solar at least 300 W above what the house uses: with batteries holding the grid at 0, the spare
+  solar goes into them rather than out), and a *Next cheap rate* timestamp sensor, for your own automations (a dishwasher, an EV charger).
   They are unavailable while the setting is off.
 
 ## The panel

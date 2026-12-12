@@ -223,11 +223,14 @@ async def main():
     setup["batteries"] = [{**b, "device_id": "elsewhere"} for b in setup["batteries"]]           # (that house's own ids)
     setup["schedules"] = [{"id": "Copied", "start": "01:00", "end": "02:00", "mode": "hold", "device_ids": ["elsewhere"]},
                           {"id": "lost", "start": "01:00", "end": "02:00", "mode": "hold", "device_ids": ["gone"]}]
-    setup["settings"] = {**setup["settings"], "grid_import_entity": "sensor.elsewhere", "notify_service": "notify.elsewhere"}
+    setup["settings"] = {**setup["settings"], "grid_import_entity": "sensor.elsewhere", "notify_service": "notify.elsewhere",
+                         "appliance_energy_entities": "sensor.elsewhere_washer", "load_rules": [{"entity": "sensor.elsewhere_ev", "block": "both"}]}
     grid_before = entry.options.get("grid_import_entity")
     res = await must("homepower/import", data=setup)
     assert res["added"]["devices"] == 0 and res["added"]["schedules"] == 1 and any("lost" in n for n in res["skipped"]), res
     assert any("sensor.elsewhere" in n for n in res["skipped"]) and any("notify.elsewhere" in n for n in res["skipped"]), res
+    assert any("sensor.elsewhere_washer" in n for n in res["skipped"]) and any("sensor.elsewhere_ev" in n for n in res["skipped"]), res   # (#441)
+    assert "elsewhere" not in str(store["options"].get("appliance_energy_entities")) and "elsewhere" not in str(store["options"].get("load_rules")), store["options"]
     assert store["options"].get("grid_import_entity") == grid_before and store["options"].get("notify_service") != "notify.elsewhere"   # that house's: not used here
     assert mgr.schedules["Copied"]["device_ids"] == ["a"] and "lost" not in mgr.schedules, mgr.schedules
     await must("homepower/schedule/delete", schedule_id="Copied")

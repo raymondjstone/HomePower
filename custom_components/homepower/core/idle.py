@@ -17,9 +17,10 @@ ENTITY_SETTINGS = (
     ("temp_sensor_entity", "Outdoor temperature sensor"), ("forecast_temp_entity", "Tomorrow's temperature sensor"),
     ("storm_number_entity", "Backup mode number"), ("frost_entity", "Frost heater"), ("outage_calendar", "Planned power cuts calendar"),
     ("voltage_entity", "Grid voltage sensor"), ("divert_power_entity", "Diverter power number"),
-    ("appliance_energy_entities", "Appliance sensors"),
+    ("appliance_energy_entities", "Appliance sensors"), ("bill_kwh_entity", "Bill check import sensor"),
+    ("bill_cost_entity", "Bill check cost sensor"), ("heat_entities", "Heating and hot water entities"),
 )
-LIST_SETTINGS = ("event_entity",)      # a comma-separated list of entities: each is looked for on its own (as is a list)
+LIST_SETTINGS = ("event_entity", "heat_entities")      # a comma-separated list of entities: each is looked for on its own (as is a list)
 
 
 @dataclass(frozen=True)
@@ -90,6 +91,14 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_payback", "Savings from before have no system cost",
                         "Payback weighs savings against what the system cost, which is not set. Type it in Settings > Advice "
                         "and extras."))
+    if getattr(s, "bill_cost_entity", "") and not getattr(s, "bill_kwh_entity", ""):
+        out.append(Idle("idle_bill", "The bill check's cost sensor has no import sensor",
+                        "The bill check compares the supplier's cost day by day with the import it measured, so the cost sensor "
+                        "alone is never used. Pick the supplier's import sensor too in Settings > Advice and extras."))
+    if getattr(s, "heat_entities", None) and not getattr(s, "heat_boost_c", 0) and not getattr(s, "heat_cut_c", 0):
+        out.append(Idle("idle_heat", "Heating and hot water as storage changes nothing",
+                        "Water heaters or thermostats are chosen, but both the rise in cheap hours and the drop in the dearest "
+                        "hours are 0 degrees. Set either in Settings > Heating and hot water as storage."))
     zid = eng.zero_import_device
     if zid and zid not in controllable:
         out.append(Idle("idle_zero", "The zero-import battery cannot be controlled",

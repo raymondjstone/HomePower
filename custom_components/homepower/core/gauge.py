@@ -26,7 +26,11 @@ class GaugeWatch:
         d = data if isinstance(data, dict) else {}
         raw = d.get("events")
         ev: list[Any] = raw if isinstance(raw, list) else []
-        self.events: list[dict[str, Any]] = [e for e in ev if isinstance(e, dict) and is_day(e.get("day")) and e.get("kind") in ("jump", "stuck")]
+        # (a damaged or hand-edited save: an event without its battery, time or levels is dropped, #440)
+        self.events: list[dict[str, Any]] = [{**e, "from": finite(e["from"]), "to": finite(e["to"]),
+                                              **({"kwh": finite(e.get("kwh"))} if e["kind"] == "stuck" else {})} for e in ev
+                                             if isinstance(e, dict) and is_day(e.get("day")) and e.get("kind") in ("jump", "stuck")
+                                             and isinstance(e.get("did"), str) and isinstance(e.get("at"), str) and "from" in e and "to" in e]
         self._last: dict[str, tuple[float, float]] = {}        # device -> (level, wall time)
         self._flow: dict[str, tuple[float, float]] = {}        # device -> (level it has sat at, kWh moved since)
         self._stuck: set[str] = set()                           # stuck now (said once per spell)

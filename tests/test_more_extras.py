@@ -25,6 +25,7 @@ def test_units():
     assert billcheck.kwh_from("x", "kWh") is None and billcheck.kwh_from("nan", "kWh") is None and billcheck.kwh_from("-1", "kWh") is None
     assert billcheck.kwh_from("3", "W") is None
     assert billcheck.money_from("250", "p") == 2.5 and billcheck.money_from("2.5", "GBP") == 2.5
+    assert billcheck.money_from("250", "ct") == 2.5 and billcheck.money_from("250", "öre") == 2.5 and billcheck.money_from("250", "¢") == 2.5   # (#446)
     assert billcheck.money_from(None, "GBP") is None and billcheck.money_from("inf", "") is None and billcheck.money_from("-2", "") is None
 
 
@@ -51,7 +52,8 @@ def test_bill_log_counts_rises_and_resets():
     late.add_supplier("2026-12-02", "kwh", 0.6, 9)
     assert late.days["2026-12-02"]["sup_kwh"] == pytest.approx(0.6) and late.reset_day == {"kwh": "2026-12-02"}
     assert billcheck.BillLog(late.dump()).reset_day == late.reset_day
-    assert b.days["2026-12-02"]["sup_cost"] == pytest.approx(0.6) and b.days["2026-12-01"]["sup_whole"] == 1.0
+    assert b.days["2026-12-02"]["sup_cost"] == pytest.approx(0.6) and b.days["2026-12-01"]["sup_whole"] == 0.0 \
+        and b.days["2026-12-02"]["sup_whole"] == 1.0          # (the first day began before the first reading: not whole, #436)
     b.add_own("2026-12-02", 0.4, 0.3, True)
     b.add_own("2026-12-02", 0.1, None, False)          # no price: counted, not costed
     assert b.days["2026-12-02"]["own_kwh"] == pytest.approx(0.5) and b.days["2026-12-02"]["own_cost"] == pytest.approx(0.12)
@@ -424,6 +426,34 @@ def test_year():
     assert yearly.MonthArchive("junk").months == {}
 
 
+def test_damaged_saves_load_without_breaking_the_views():
+    """A damaged or hand-edited save (#440): the year, charge-reading events and Octopus prices load what reads, and the
+    views built from them do not fail."""
+    a = yearly.MonthArchive({"2026-05": {"days": "x", "saved": "bad", "pv_kwh": None, "cycles": "z", "co2_kg": None},
+                             "2026-06": {"days": 25, "saved": 2, "cycles": 1.5}, "2026-13": {"days": 1}, "abcd-ef": {}})
+    assert set(a.months) == {"2026-05", "2026-06"} and a.months["2026-05"]["month"] == "2026-05"
+    assert a.months["2026-05"]["days"] == 0 and a.months["2026-05"]["saved"] == 0.0 and "cycles" not in a.months["2026-05"]
+    r = a.year("2026", "£")
+    assert r["saved"] == 2.0 and r["cycles"] == 1.5 and r["co2_kg"] is None and r["best"] == {"month": "2026-06", "saved": 2.0}
+    g = gauge.GaugeWatch({"events": [{"day": "2026-01-01", "kind": "jump"},                       # no battery, time or levels
+                                     {"did": "a", "day": "2026-01-02", "at": "10:00", "kind": "stuck", "from": "x", "to": 50},
+                                     {"did": "a", "day": "2026-01-03", "at": "11:00", "kind": "jump", "from": 30, "to": 20}]})
+    assert [e["day"] for e in g.events] == ["2026-01-02", "2026-01-03"] and g.events[0]["kwh"] == 0.0 and "kwh" not in g.events[1]
+    assert "sat at 0%" in gauge.message("A", g.events[0]) and "from 30% to 20%" in gauge.message("A", g.events[1])
+    live = octopus_live.clean({"region": "C", "day": "2026-12-01", "at": 5, "tariffs": {
+        "Octopus Go": {"peak": "0.27", "cheap": 0.085, "windows": [["00:30", "05:30"], ["x"]], "standing": "junk", "product": "GO-1"},
+        "Octopus Flux": {"peak": 0.3, "cheap": 0.18, "windows": [["02:00", "05:00"]], "dear": 0.42, "dear_windows": "x"},
+        "Cosy Octopus": {"peak": "x"}, "Made Up": {"peak": 0.1}, "Flexible Octopus": "x"}})
+    assert set(live) == {"region", "day", "tariffs"} and set(live["tariffs"]) == {"Octopus Go", "Octopus Flux"}
+    assert live["tariffs"]["Octopus Go"] == {"peak": 0.27, "cheap": 0.085, "windows": [["00:30", "05:30"]], "standing": None, "product": "GO-1"}
+    assert "dear" not in live["tariffs"]["Octopus Flux"]
+    assert octopus_live.lines(live["tariffs"]) == ["Octopus Go; peak=0.27; cheap=0.085; window=00:30-05:30",
+                                                   "Octopus Flux; peak=0.3; cheap=0.18; window=02:00-05:00"]
+    full = {"peak": 0.3, "cheap": 0.18, "windows": [["02:00", "05:00"]], "dear": 0.42, "dear_windows": [["16:00", "19:00"]], "standing": 0.5}
+    assert octopus_live.clean({"tariffs": {"Octopus Flux": full}})["tariffs"]["Octopus Flux"] == full
+    assert octopus_live.clean(None) == {} and octopus_live.clean({"tariffs": "x"}) == {}
+
+
 # ---------------------------------------------------------------- the setup copy (#420)
 
 
@@ -454,6 +484,13 @@ def test_setup_copy():
     assert len(notes) == 4 and "sensor.gone" in notes[0] and "event.a" in notes[1] and "notify.ben" in notes[2] and "notify.carl" in notes[3]
     kept, notes = setup_copy.drop_missing({"notify_routes": "urgent: pushover", "notify_service": "notify.anna"}, (), here.__contains__, here.__contains__)
     assert notes == [] and kept["notify_routes"] == "urgent: pushover"
+    rules = [{"entity": "sensor.grid", "block": "charge"}, {"entity": "sensor.ev", "block": "both"}, {"entity": ""}]
+    for given in (rules, __import__("json").dumps(rules)):         # load rules name entities too (#441): as a list, or JSON text
+        kept, notes = setup_copy.drop_missing({"load_rules": given}, (), here.__contains__, here.__contains__)
+        assert kept["load_rules"] == [rules[0], rules[2]] and notes == ["settings: load_rules for sensor.ev left out (not in this Home Assistant)"]
+    for given in (rules[:1], "", "not json", 5):
+        kept, notes = setup_copy.drop_missing({"load_rules": given}, (), here.__contains__, here.__contains__)
+        assert kept["load_rules"] == given and notes == []
     two = [{"device_id": "p", "name": "P", "kind": "k"}, {"device_id": "q", "name": "Q", "kind": "k"}]
     assert setup_copy.match(two, [{"device_id": "z", "name": "Z", "kind": "k"}]) == {}            # two of a kind: no guess
 

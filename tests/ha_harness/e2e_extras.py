@@ -231,6 +231,9 @@ async def main():
     coord._quiet_sent.discard("capacity:x")                          # (gone from what was sent: no longer restored either)
     coord._forget_extras("zz")
     assert coord._restored_sent == {"trend:x"}, coord._restored_sent
+    coord._quiet_held["health:gone"] = ("efficiency fell", True)      # a message held in quiet hours for a battery then removed:
+    coord._forget_extras("gone")                                      # not sent in the morning
+    assert "health:gone" not in coord._quiet_held, coord._quiet_held
     coord._expire_restored(now)                                       # the grace starts with the first look
     coord._expire_restored(now + RESTORED_GRACE / 2)
     assert coord._restored_sent == {"trend:x"} and "trend:x" in coord._quiet_sent

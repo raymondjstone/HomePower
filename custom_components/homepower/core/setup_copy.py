@@ -6,6 +6,7 @@ the settings (no keys, passwords or user keys), schedules, goals and scenes, and
 schedules and goals can be pointed at the batteries there. No addresses, serial numbers or keys are in it."""
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 from typing import Any
 
@@ -93,6 +94,18 @@ def drop_missing(settings: dict[str, Any], entity_keys: tuple[str, ...], exists:
         if gone:
             del out[k]
             notes.append(f"settings: {k} left as it is here ({', '.join(gone)} is not in this Home Assistant)")
+    rules = out.get("load_rules")
+    if isinstance(rules, str):                 # (as the Configure form keeps them: JSON text)
+        try:
+            rules = json.loads(rules) if rules.strip() else []
+        except ValueError:
+            rules = None
+    if isinstance(rules, list):                # each load rule names an entity too (#441): one whose entity is not here is left out
+        keep = [r for r in rules if not isinstance(r, dict) or not str(r.get("entity") or "").strip() or exists(str(r["entity"]).strip())]
+        if len(keep) < len(rules):
+            gone_rules = [str(r.get("entity")).strip() for r in rules if r not in keep]
+            out["load_rules"] = keep
+            notes.append(f"settings: load_rules for {', '.join(gone_rules)} left out (not in this Home Assistant)")
     svc = str(out.get("notify_service") or "").strip()
     if svc and not service_exists(svc):
         del out["notify_service"]

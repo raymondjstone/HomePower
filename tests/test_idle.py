@@ -72,6 +72,23 @@ def test_voltage_diverter_and_appliance_entities_are_checked():
     assert run({"appliance_energy_entities": "sensor.dishwasher"}) == {}
 
 
+def test_bill_check_and_heating_entities_are_checked():
+    """The bill check's sensors and the heating entities (a list) are looked for like the others (#437)."""
+    out = run({"bill_kwh_entity": "sensor.import_today", "bill_cost_entity": "sensor.cost_today",
+               "heat_entities": "water_heater.tank, climate.hall"}, missing=("sensor.import_today", "sensor.cost_today", "climate.hall"))
+    assert set(out) == {"idle_entity:bill_kwh_entity", "idle_entity:bill_cost_entity", "idle_entity:heat_entities"}
+    assert "'climate.hall'" in out["idle_entity:heat_entities"].detail and "tank" not in out["idle_entity:heat_entities"].detail
+
+
+def test_bill_cost_alone_and_heating_that_changes_nothing():
+    """The bill check's cost sensor without its import sensor, and heating chosen with both changes at 0 degrees (#442)."""
+    out = run({"bill_cost_entity": "sensor.cost_today", "heat_entities": "water_heater.tank", "heat_boost_c": 0, "heat_cut_c": 0})
+    assert set(out) == {"idle_bill", "idle_heat"}
+    assert run({"bill_cost_entity": "sensor.cost_today", "bill_kwh_entity": "sensor.import_today",
+                "heat_entities": "water_heater.tank", "heat_boost_c": 0, "heat_cut_c": 2}) == {}
+    assert run({"heat_boost_c": 0, "heat_cut_c": 0}) == {}
+
+
 def test_routed_notify_services_are_looked_for():
     """Who gets which messages (#418, #432): a routed notify service that is not in Home Assistant is named; Pushover is not one."""
     out = run({"notify_routes": "urgent: notify.phone, notify.old\nreports: notify.gone, pushover"})

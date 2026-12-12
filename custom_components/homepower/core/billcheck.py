@@ -17,7 +17,7 @@ WINDOW_DAYS = 7             # the drift is judged over this many whole days ...
 MIN_DAYS = 5                # ... once at least this many of them have both figures
 RESET_BY_H = 3              # a daily total may start again this late after midnight (its supplier's data arriving late)
 KWH_UNITS = {"kwh": 1.0, "wh": 0.001, "mwh": 1000.0}
-PENCE_UNITS = ("p", "gbx", "pence", "c", "cent", "cents")
+PENCE_UNITS = ("p", "gbx", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre")   # (as price sensors' units are read, core/rates.unit_kind, #446)
 
 
 def kwh_from(value: Any, unit: Any) -> float | None:
@@ -88,9 +88,9 @@ class BillLog:
         integration restarting reads 0 for a moment): ignored, or the day would be counted twice when it comes back."""
         if value is None:
             return
-        last = self.last.get(key)
+        last, last_day = self.last.get(key), self.last_day.get(key)
         if last is not None and value < last:
-            new_day = self.last_day.get(key) != day
+            new_day = last_day != day
             if not new_day and not (hour < RESET_BY_H and self.reset_day.get(key) != day):
                 return
             self.reset_day[key] = day
@@ -101,8 +101,8 @@ class BillLog:
         d = self._day(day)
         if f"sup_{key}" not in d:
             d[f"sup_{key}"] = 0.0
-            if key == "kwh":
-                d["sup_whole"] = 1.0                   # counted from a reading taken before the day began
+            if key == "kwh":                           # whole when counted from a reading taken before the day began (#436)
+                d["sup_whole"] = 1.0 if last_day is not None and last_day < day else 0.0
         rise = value - last if value >= last else value
         if 0 < rise <= top:
             d[f"sup_{key}"] += rise
