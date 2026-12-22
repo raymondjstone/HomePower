@@ -128,6 +128,14 @@ async def main():
     assert cmp["days"][-1] == {"day": today.isoformat(), "forecast": 4.0, "actual": 1.25} and cmp["measured"]
     assert cmp["hours"][9]["forecast"] == 0.4 and cmp["hours"][now.hour]["actual"] == 0.65
     assert all(r["actual"] is None for r in cmp["hours"][now.hour + 1:])          # hours still to come: nothing measured yet
+    # at 10:20 whatever the time is now (the line above looks at no hour at all after 23:00)
+    real_now = dt_util.now
+    dt_util.now = lambda *a: now.replace(hour=10, minute=20)
+    try:
+        got = [r["actual"] is None for r in coord.solar_comparison(30)["hours"]]
+    finally:
+        dt_util.now = real_now
+    assert got == [False] * 11 + [True] * 13, got
 
     # kept across a restart
     await mgr._save()
