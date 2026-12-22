@@ -252,6 +252,9 @@ class UsageHistory:
 RECENT_WEEKS = 4      # the planning and the advice take a battery's round trip over its last few judged weeks
 
 
+MORE_LOST = 1.15       # a week's losses (kWh) must be this many times the usual for its lower round trip to be a fault
+
+
 class Health:
     """Weekly charged/discharged energy per battery (from the lifetime counters) -> round-trip efficiency trend.
 
@@ -389,6 +392,11 @@ class Health:
             return None
         eff = [(w, v) for w, v, own in weeks if own == weeks[-1][2] and v < 100]
         if len(eff) < 3:
+            return None
+        # what it draws standing by is lost whatever goes through it: in a week less used that is a bigger share, and the round
+        # trip falls with nothing wrong. A battery wearing out loses more energy, not just a bigger share (#736)
+        lost = {w: cin - gave for w, cin, gave, _own in self._judged(did)}
+        if lost[eff[-1][0]] < MORE_LOST * median(lost[w] for w, _v in eff[-5:-1]):
             return None
         *before, (week, latest) = eff[-5:]
         base = median(v for _, v in before)

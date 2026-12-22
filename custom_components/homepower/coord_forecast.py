@@ -158,7 +158,7 @@ class ForecastMixin:
         self.solar_log.note_total(today, total)
         for day, hours in self.solar_hours.items():
             if day >= today:          # today's hours already started stay as last forecast before they began
-                self.solar_log.note_hours(day, hours, now.hour if day == today else 0)
+                self.solar_log.note_hours(day, hours, now.hour + 1 if day == today else 0)      # (this hour has begun, #735)
         if self._solar_pruned != today:
             self.solar_log.prune(today)
             self._solar_pruned = today

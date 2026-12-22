@@ -556,3 +556,13 @@ def test_settings():
     assert clean({"load_rules": "[]"})["load_rules"] == []                       # (rules given as text)
     off = build({})
     assert not off.bill_kwh_entity and off.preview_time is None and off.heat_entities == () and not off.good_time_sensors and off.notify_routes == {}
+
+
+def test_a_battery_hovering_at_one_level_is_not_a_stuck_gauge():
+    """Charging and discharging by turns: energy flows, but on balance none that the level should show (#735)."""
+    g = gauge.GaugeWatch()
+    for i in range(3 * 1440):                                          # twelve hours at +/-600 W, four minutes each way
+        assert g.observe("a", "2026-05-01", "12:00", i * 10.0, 50, 600.0 if (i // 24) % 2 else -600.0, 10_000) is None
+    out = [g.observe("a", "2026-05-01", "12:00", 43_200 + i * 10.0, 50, -1000.0, 10_000) for i in range(900)]
+    found = [e for e in out if e]
+    assert len(found) == 1 and found[0]["kind"] == "stuck" and 1.9 < found[0]["kwh"] < 2.1

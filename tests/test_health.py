@@ -130,3 +130,38 @@ def test_week_words():
     from core.insights import week_words
     assert week_words("2026-W50") == "the week of 07-12-2026" and week_words("2027-W01") == "the week of 04-01-2027"
     assert week_words("junk") == "week junk" and week_words("2026-W60") == "week 2026-W60"
+
+
+def test_healthy_batteries_raise_no_alarm_after_a_quiet_week_or_time_away():
+    """A week away loses no more energy, only a bigger share; whole-percent steps while idle are luck; and coming home is not a
+    load newly staying on. Real faults are still found (#736)."""
+    from datetime import datetime, timedelta, timezone
+
+    from hp.core.advice import HouseNights
+    from hp.core.extras import idle_risen
+    from hp.core.insights import Health
+
+    def health(last):
+        h, i, o = Health(), 0.0, 0.0
+        for n, (gone_in, out) in enumerate([(50, 42), (52, 44), (48, 40), last, (0, 0)]):
+            h.update(f"2026-W{20 + n}", {"b": (i, o)})
+            i, o = i + gone_in, o + out
+        return h.degraded("b")
+    assert health((14, 7)) is None                      # 50 %, but 7 kWh lost as in any week: away from home
+    assert "fell to 60%" in (health((50, 30)) or "")
+
+    def days(before, recent, h=6):
+        return [{"idle_kwh": k, "idle_h": h} for k in before + recent]
+    assert idle_risen(days([0.0, 0.1, 0.0, 0.1], [0.1, 0.2, 0.1]), 0.1) is None          # a step or two more, by luck
+    assert idle_risen(days([0.0, 0.1, 0.0, 0.1], [0.1, 0.2, 0.1])) is not None           # (without the step's size it looked risen)
+    assert idle_risen(days([0.1, 0.1, 0.1, 0.1], [0.6, 0.7, 0.6]), 0.1) == (106, 17)
+
+    def risen(watts):
+        n, t, out = HouseNights(), datetime(2026, 5, 1, 2, tzinfo=timezone.utc), False
+        for d, w in enumerate(watts):
+            for k in range(120):
+                n.add(t + timedelta(days=d, minutes=k), 50, float(w), {})
+            out = n.risen((t + timedelta(days=d)).strftime("%Y-%m-%d"), 9) or out
+        return out
+    assert not risen([300] * 10 + [90] * 9 + [300] * 4)                 # home again after nine nights away
+    assert risen([300] * 10 + [90] * 9 + [300] * 4 + [450] * 4) and risen([200] * 14 + [320] * 4) == (320, 200)

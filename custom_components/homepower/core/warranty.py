@@ -178,6 +178,8 @@ class OutLog:
     def add(self, day: str, did: str, out_kwh: float | None) -> None:
         if out_kwh is None or out_kwh < 0:
             return
+        if out_kwh == 0 and any(d.get(did) for d in self.days.values()):
+            return              # a lifetime counter does not go back to nothing: a misread, which would inflate the rate (#734)
         self.days.setdefault(day, {})[did] = out_kwh
         for old in sorted(self.days)[:-KEEP_DAYS]:
             del self.days[old]

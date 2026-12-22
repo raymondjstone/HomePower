@@ -142,7 +142,8 @@ class Availability:
                 self.days[str(did)] = {str(d): {k: _num(r.get(k)) or 0.0 for k in ("ok_s", "off_s", "drops", "longest_s", "in_kwh", "out_kwh")}
                                        for d, r in days.items() if isinstance(r, dict) and is_day(d)}
         self._last: dict[str, float] = {}           # when each battery was last seen (monotonic)
-        self._gap: dict[str, float] = {}            # when its current dropout began
+        self._gap: dict[str, float] = {}            # when its current dropout began (today's part of it)
+        self._day: dict[str, str] = {}              # the day of its last cycle
 
     def update(self, day: str, did: str, online: bool, now_s: float, d_in: float = 0.0, d_out: float = 0.0) -> None:
         """One cycle: whether it could be read, and the energy HomePower counted into and out of it this step."""
@@ -154,6 +155,12 @@ class Availability:
         for old in sorted(self.days[did])[:-KEEP_DAYS]:
             del self.days[did][old]
         step = 0.0 if last is None else min(max(0.0, now_s - last), self.STEP_MAX_S)
+        was, self._day[did] = self._day.get(did, day), day
+        if was != day and last is not None and (began := self._gap.get(did)) is not None:
+            # a dropout running over midnight is part of both days: yesterday's ends there, today's (if it goes on) begins (#734)
+            if (y := self.days[did].get(was)) is not None:
+                y["longest_s"] = max(y["longest_s"], last - began)
+            del self._gap[did]
         if online:
             rec["ok_s"] += step
             began = self._gap.pop(did, None)
@@ -169,6 +176,7 @@ class Availability:
         self.days.pop(did, None)
         self._last.pop(did, None)
         self._gap.pop(did, None)
+        self._day.pop(did, None)
 
     def view(self, did: str, now_s: float, n: int = 7) -> list[dict[str, Any]]:
         out = []

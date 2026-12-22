@@ -404,6 +404,12 @@ class HouseNights:
             return None
         now_w = median(x["house_w"] for _, x in rows[-3:])
         before = median(x["house_w"] for _, x in rows[:-3])
+        # a lower spell among those nights is time away, not the usual: where it stood as high as now before that spell, coming
+        # home is not something new staying on (#736)
+        older = [x["house_w"] for _, x in self.nights(self._done(today, now_hour), self.KEEP_DAYS)[:-3]]
+        low = next((i for i in range(len(older) - 1, -1, -1) if older[i] < now_w - RISE_W / 2), 0)
+        if sum(1 for w in older[:low] if w >= now_w - RISE_W / 2) >= 3:
+            return None
         if now_w - before >= RISE_W and now_w >= before * (1 + RISE_SHARE) and min(x["house_w"] for _, x in rows[-3:]) > before + RISE_W / 2:
             return round(now_w), round(before)
         return None

@@ -117,13 +117,22 @@ class FullCharge:
 # ---------------------------------------------------------------- idle drain rising (#361)
 
 
-def idle_risen(rows: list[dict[str, Any]]) -> tuple[float, float] | None:
+def idle_risen(rows: list[dict[str, Any]], step_kwh: float = 0.0) -> tuple[float, float] | None:
     """From the losses view's whole days (oldest first, each with idle_kwh and idle_h, the hours it sat idle): the drain per
     hour idle over the last 3 days against the days before them, in watts, when it is clearly higher (half as much again,
     and 5 W more). Per hour idle, not per day: a battery that simply sat idle for longer (held full for a few days) drains
-    more in a day without anything having changed. Needs 3 days before, and 6 hours idle in each part."""
+    more in a day without anything having changed. Needs 3 days before, and 6 hours idle in each part.
+    `step_kwh`: what one step of its charge reading is (a whole percent): the drain is only seen as such steps, so with few
+    hours idle it is a matter of luck how many fall in them. The rise must be well beyond that luck (#736)."""
     if len(rows) < 6:
         return None
+    if step_kwh > 0:
+        def part(p: list[dict[str, Any]], k: str) -> float:
+            return sum(max(0.0, finite(r.get(k))) for r in p)
+        ratio = part(rows[-3:], "idle_h") / max(part(rows[:-3], "idle_h"), 0.1)
+        steps, usual = part(rows[-3:], "idle_kwh") / step_kwh, part(rows[:-3], "idle_kwh") / step_kwh * ratio
+        if steps - usual < 3 * (steps + usual * ratio + 1) ** 0.5:
+            return None
 
     def watts(part: list[dict[str, Any]]) -> float | None:
         hours = sum(max(0.0, finite(r.get("idle_h"))) for r in part)
