@@ -54,6 +54,7 @@ class AlertsMixin:
         _phone: Any
         _phone_taken_down: Any
         carbon_month_kg: Any
+        month_archive: Any
         glow_local: Any
         set_override: Any
         _fetch_json: Any
@@ -150,7 +151,8 @@ class AlertsMixin:
 
         cap = sum(a.config.caps.capacity_wh for a in self.adapters)
         months = sorted({k[:7] for k in list(self.ledger.days) + list(self.daily.days)}, reverse=True)[:n]
-        out = [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency))]
+        out = [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency,
+                                                       self.month_archive.months.get(m)))]
         for r in out:                       # the CO2 the batteries and solar avoided, with that report on (#364)
             if (kg := self.carbon_month_kg(r["month"])) is not None:
                 r["co2_kg"] = kg

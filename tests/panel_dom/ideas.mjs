@@ -129,6 +129,8 @@ check(card("What if").textContent.includes("+5 kWh") && $("#wi-ak").value === "9
 check(wi && wi.alt.add_kwh === 5 && wi.alt.solar_pct === 100 && wi.base.add_kwh === undefined, "What-if: battery added and an emptied solar box sent as no change");
 el.live = { ...el.live, monthly: [{ ...el.live.monthly[1], co2_kg: 14.2 }] }; el._render();
 check(card("Month by month").textContent.includes("14.2 kg CO2 avoided"), "Insights: CO2 avoided per month (#364)");
+el.live = { ...el.live, monthly: [{ ...el.live.monthly[0], pv_kwh: null, import_kwh: null, export_kwh: null, self_use_pct: null, cheap_pct: null }] }; el._render();
+check(!/null|undefined|NaN/.test(card("Month by month").textContent) && card("Month by month").textContent.includes("180–––––"), "a month whose grid and solar figures were never kept: a dash each (#743)");
 el.live = { ...el.live, monthly: [] }; el._render();
 check(!card("Month by month"), "no months recorded: no card");
 

@@ -40,3 +40,29 @@ def test_saved_text_never_says_a_negative_saving():
 def test_month_name():
     assert month_name("2026-01") == "January 2026" and month_name("2025-12") == "December 2025"
     assert month_name("junk") == "junk" and month_name("2026-13") == "2026-13"
+
+
+def test_a_month_whose_daily_figures_have_aged_out():
+    """The daily solar and grid figures are kept for less time than the savings (#743)."""
+    from datetime import date, timedelta
+
+    from core.insights import DailyStats
+    from core.yearly import MonthArchive
+
+    end = date(2026, 12, 22)
+    led = {str(end - timedelta(i)): {"charged": 5.0, "discharged": 4.0, "cost": 0.3, "value": 1.2} for i in range(200)}
+    full = {d: {"pv": 6.0, "pv_used": 6.0, "export": 1.0, "import": 10.0, "import_known": 10.0, "import_cheap": 6.0} for d in led}
+    left = {d: full[d] for d in sorted(full)[-DailyStats.KEEP_DAYS:]}
+    archive = MonthArchive()
+    archive.update(["2026-07", "2026-08"], led, full, 10000)
+    for month in ("2026-07", "2026-08"):                 # all of its days gone; some of them gone
+        r = month_report(month, led, left, 10000, "£", archive.months[month])
+        assert r["import_kwh"] == 310 and r["export_kwh"] == 31 and r["pv_kwh"] == 186 and r["cheap_pct"] == 60 and r["self_use_pct"] == 83
+        assert r["saved"] == 27.9 and "Grid: 310 kWh in (60% at the cheap rate), 31 kWh out." in r["text"] and "Solar: 186 kWh" in r["text"]
+        r = month_report(month, led, left, 10000)        # never kept: no figure, rather than a part of it or 0
+        assert r["import_kwh"] is r["export_kwh"] is r["pv_kwh"] is r["cheap_pct"] is None
+        assert r["saved"] == 27.9 and "Grid" not in r["text"] and "Solar" not in r["text"]
+    r = month_report("2026-09", led, left, 10000, "£", {"import_kwh": 1.0})      # every day still there: as recorded
+    assert r["import_kwh"] == 300
+    few = {d: full[d] for d in sorted(full)[-20:]}       # a meter added part-way through the month: what it read
+    assert month_report("2026-12", led, few, 10000)["import_kwh"] == 200

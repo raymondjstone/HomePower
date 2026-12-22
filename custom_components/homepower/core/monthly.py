@@ -8,6 +8,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from .insights import DailyStats
+
 
 def saved_text(amount: float, currency: str) -> str:
     """'saved about £1.20', or for a loss 'cost about £0.50 more than they saved' (never 'saved about £-0.50')."""
@@ -38,10 +40,16 @@ def month_name(month: str) -> str:
 _MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December")
 
 
+DAILY_FIGURES = ("pv_kwh", "import_kwh", "export_kwh", "pv_used_kwh", "self_use_pct", "cheap_pct")      # from the daily energy figures
+
+
 def month_report(month: str, ledger_days: dict[str, dict[str, float]], daily_days: dict[str, dict[str, float]],
-                 capacity_wh: float, currency: str = "£") -> dict[str, Any] | None:
+                 capacity_wh: float, currency: str = "£", kept: dict[str, Any] | None = None) -> dict[str, Any] | None:
     """{"month", "days", "saved", "value", "bought", "charged_kwh", "discharged_kwh", "cycles", "pv_kwh", "import_kwh",
-    "export_kwh", "self_use_pct", "cheap_pct", "text"}; None for a month with nothing recorded."""
+    "export_kwh", "self_use_pct", "cheap_pct", "text"}; None for a month with nothing recorded.
+
+    The daily solar and grid figures are kept for less time than the savings: once some of the month's days have aged out,
+    those figures are `kept`'s (the month as core/yearly.py kept it), or None when it was never kept, not what is left (#743)."""
     lk, dk = month_keys(ledger_days, month), month_keys(daily_days, month)
     if not lk and not dk:
         return None
@@ -64,17 +72,19 @@ def month_report(month: str, ledger_days: dict[str, dict[str, float]], daily_day
         "export_kwh": round(exp, 1), "pv_used_kwh": round(used, 1), "self_use_pct": round(100 * (1 - min(exp, used) / used)) if used >= 0.2 else None,
         "cheap_pct": round(100 * ds("import_cheap") / known) if known >= 0.2 else None,
     }
+    if len(daily_days) >= DailyStats.KEEP_DAYS and lk and lk[0] < min(daily_days):
+        r.update({k: (kept or {}).get(k) for k in DAILY_FIGURES})
     parts = [f"{month_name(month)}: the batteries {saved_text(saved, currency)}"
              + (f" (they cost {currency}{r['bought']:.2f} to charge from the grid)" if r["bought"] > 0
                 else f" (they were paid {currency}{-r['bought']:.2f} to charge from the grid, at prices below zero)" if r["bought"] < 0
                 else "") + "."]
     parts.append(f"In {r['charged_kwh']:g} kWh, out {r['discharged_kwh']:g} kWh"
                  + (f", about {r['cycles']:g} full cycles" if r["cycles"] is not None else "") + ".")
-    if imp or exp:
-        parts.append(f"Grid: {imp:.0f} kWh in" + (f" ({r['cheap_pct']}% at the cheap rate)" if r["cheap_pct"] is not None else "")
-                     + f", {exp:.0f} kWh out.")
-    if pv >= 0.2:
-        parts.append(f"Solar: {pv:.0f} kWh" + (f", {r['self_use_pct']}% used at home" if r["self_use_pct"] is not None else "") + ".")
+    if r["import_kwh"] or r["export_kwh"]:
+        parts.append(f"Grid: {r['import_kwh'] or 0:.0f} kWh in" + (f" ({r['cheap_pct']}% at the cheap rate)" if r["cheap_pct"] is not None else "")
+                     + f", {r['export_kwh'] or 0:.0f} kWh out.")
+    if (r["pv_kwh"] or 0) >= 0.2:
+        parts.append(f"Solar: {r['pv_kwh']:.0f} kWh" + (f", {r['self_use_pct']}% used at home" if r["self_use_pct"] is not None else "") + ".")
     r["text"] = " ".join(parts)
     return r
 
