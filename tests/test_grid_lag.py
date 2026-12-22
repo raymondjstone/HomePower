@@ -3,8 +3,10 @@ import random
 
 import pytest
 
-from hp.core.grid_lag import GridLag, meter_net_w
+from hp.core.grid_lag import KEEP_S, GridLag, meter_net_w
+from hp.core.energy import EnergyMeter
 from hp.core.meter import MeterReader
+from hp.core.meters import combine
 from hp.core.models import Actual
 from hp.core.zero_import import setpoint
 
@@ -78,6 +80,14 @@ def swing(every, counter=False):
     return imp + exp
 
 
+def test_a_battery_that_has_reported_nothing_new_for_long():
+    """An idle battery's power entity may not report for hours: its last reading still stands (#741)."""
+    g = GridLag()
+    for now in (1000.0, 1000.0 + KEEP_S * 2, 1000.0 + KEEP_S * 9):
+        g.note(now, {"a": on(-300.0)}, {"a": now - 990.0})
+        assert g.now_w(500.0, 30.0, now) == 500.0
+
+
 @pytest.mark.parametrize("every,counter,most", [(10, False, 0.12), (30, False, 0.12), (60, False, 0.15), (60, True, 0.9), (30, True, 0.9)])
 def test_a_slow_meter_does_not_make_the_battery_swing(every, counter, most):
     assert swing(every, counter) < most                                  # (30 s: 1.0 kWh before, 60 s: 1.6)
@@ -91,3 +101,18 @@ def test_counter_window():
     r.read("imp", "10.1", "kWh", 90)
     assert r.window("imp", 100) == (10, 90)
     assert r.window("imp", 90 + 181) is None                             # still for two steps: 0 W, said of now
+
+
+def test_a_reading_no_home_could_have_is_no_reading():
+    """Counted once, it would stay in the lifetime totals for good (#744)."""
+    r = MeterReader()
+    assert r.read("g", "-1e12", "W", 0) is None and r.read("g", "250", "kW", 1) is None and r.read("g", "3000", "W", 2) == 3000
+    r.read("c", "10", "kWh", 0)
+    assert r.read("c", "9000010", "kWh", 10) is None and round(r.read("c", "9000010.01", "kWh", 20)) == 3600        # a counter that leapt
+    m = {"meter_id": "m", "name": "M", "channels": [{"key": "a", "role": "grid"}, {"key": "b", "role": "solar"}]}
+    got = combine(m, {"a": 2.0**31, "b": 500.0})
+    assert got.grid_w is None and got.solar_w == 500 and got.missing == ("grid",)
+    e = EnergyMeter()
+    e.add("grid", 0, 1000.0)
+    assert e.add("grid", 60, 1e12) == (0.0, 0.0) and e.add("grid", 120, 1000.0) == (0.0, 0.0)
+    assert round(e.add("grid", 180, 1000.0)[0], 4) == round(1 / 60, 4)

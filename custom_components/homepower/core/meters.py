@@ -43,6 +43,7 @@ from typing import Any
 import re
 from dataclasses import dataclass, field
 
+from .meter import possible
 from .serde import ValidationError, _flag, _int
 
 
@@ -337,6 +338,7 @@ class MeterReading:
 def combine(meter: dict[str, Any], raw: dict[str, float | None], info: dict[str, Any] | None = None) -> MeterReading:
     """A meter's grid, solar and house figures from its channels' readings. A role is None when a channel with it could not be
     read (half a sum would be a wrong figure, not a smaller one). A circuit is not summed: each is a socket of its own."""
+    raw = {k: possible(v) for k, v in raw.items()}      # (a glitch is no reading: #744)
     sums: dict[str, float | None] = {}
     for c in meter.get("channels", []):
         role = c["role"]

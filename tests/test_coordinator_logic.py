@@ -351,6 +351,13 @@ def test_a_device_reading_with_nan_is_cleaned_before_the_engine_sees_it():
     assert a.soc == 50.0 and a.power_w is None and a.grid_w is None and a.pv_w == 100.0
 
 
+def test_a_power_no_home_could_have_is_no_reading():
+    for bad in (-1e12, 2**31 - 1, 200_001.0):                 # a sensor's glitch, a misread register (#744)
+        a = coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=bad, grid_w=bad, pv_w=bad, load_w=0.0))
+        assert a.power_w is None and a.grid_w is None and a.pv_w is None and a.load_w == 0.0 and a.online
+    assert coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=-50_000)).power_w == -50_000
+
+
 def test_a_charge_level_outside_0_to_100_is_no_reading():
     # an Anker register's 65535 or a wrong scale on a generic map: read as full, it would let a discharge pass the floor
     for bad in (65535.0, 100.5, -1.0, 650.0):

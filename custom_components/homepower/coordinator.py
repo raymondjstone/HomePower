@@ -23,7 +23,7 @@ from .core.energy import EnergyMeter, Ledger
 from .core.engine import DevIn, Result, World, compute
 from .core.goals import Goal
 from .core.models import Actual, Desired, Mode, heating_w
-from .core.meter import MeterReader
+from .core.meter import MeterReader, possible
 from .core.pv_health import PvHealth
 from .core.capacity import CapacityLog
 from .core.insights import RECENT_WEEKS, BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
@@ -560,9 +560,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @staticmethod
     def _finite(act: Actual) -> Actual:
-        """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved totals."""
-        bad: dict[str, Any] = {f: None for f in ("soc", "power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "temp_c", "pv_total_w", "ac_w")
+        """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved
+        totals. Nor is a power no home could have (a misread register, a sensor's glitch: #744)."""
+        bad: dict[str, Any] = {f: None for f in ("soc", "temp_c")
                if isinstance(getattr(act, f), float) and (getattr(act, f) != getattr(act, f) or abs(getattr(act, f)) == float("inf"))}
+        bad.update({f: None for f in ("power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "pv_total_w", "ac_w")
+                    if getattr(act, f) is not None and possible(getattr(act, f)) is None})
         if act.soc is not None and "soc" not in bad and not 0 <= act.soc <= 100:
             bad["soc"] = None        # no charge level (a register's 65535, a wrong scale): read as full it would pass the floor
         return _replace(act, **bad) if bad else act

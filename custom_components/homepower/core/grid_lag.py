@@ -39,7 +39,7 @@ class GridLag:
             while rows and rows[-1][0] >= at - 0.5:         # the same reading again (its age is worked out anew each time)
                 rows.pop()
             rows.append((at, meter_net_w(a)))
-            while rows[0][0] < now_s - KEEP_S:
+            while len(rows) > 1 and rows[0][0] < now_s - KEEP_S:      # (the newest stays, however old: an idle battery reports nothing new)
                 rows.popleft()
 
     @staticmethod
