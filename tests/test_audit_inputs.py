@@ -211,6 +211,25 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     calls.clear()
     asyncio.run(a.apply(Desired(Mode.CHARGE, 300)))                 # ...and the min is not used
     assert ("number", "set_value", {"entity_id": "number.w", "value": 0.3}) in calls, calls
+    # what is asked is brought within the entity's range before it is compared with what is read back, and the step a device
+    # may round to is allowed for: a power it cannot take is not sent again for ever (#738)
+    from hp.core.reconcile import diff
+    held = {"number.w": 0.1, "number.r": 10.0}
+    Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("0", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
+                                                       "number.w": St(str(held["number.w"]), "kW", min=0.1, max=2.4, step=0.2),
+                                                       "number.r": St(str(held["number.r"]), "%", min=10, max=90)}.get(e))
+    for asked, got in ((3000, 2400), (40, 100), (1500, 1500)):
+        want = a.fit(Desired(Mode.CHARGE, asked, reserve_soc=5))
+        assert want == Desired(Mode.CHARGE, got, reserve_soc=10), want
+        calls.clear()
+        asyncio.run(a.apply(want))
+        held.update({c[2]["entity_id"]: round(c[2]["value"] / 0.2) * 0.2 if c[2]["entity_id"] == "number.w" else c[2]["value"]
+                     for c in calls if c[1] == "set_value"})
+        assert diff(want, asyncio.run(a.read())) == [], (asked, held)
+    assert a.fit(Desired(Mode.HOLD, 0)) == Desired(Mode.HOLD, 0) and a.fit(Desired(Mode.AUTO)) == Desired(Mode.AUTO)
+    a.config.extra["strategy"] = "goodwe"                             # (its power entity is a percentage)
+    assert a.fit(Desired(Mode.CHARGE, 3000)).power_w == 3000
+    a.config.extra["strategy"] = "generic"
     del a.ent["reserve_soc"]
 
 

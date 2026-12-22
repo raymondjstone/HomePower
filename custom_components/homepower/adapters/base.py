@@ -20,6 +20,11 @@ class DeviceAdapter(ABC):
     async def close(self) -> None:
         """Release connections (default: nothing to release)."""
 
+    def fit(self, desired: Desired) -> Desired:
+        """The instruction as this battery can take it, so what it reads back is compared with what it could be told
+        (default: as it is)."""
+        return desired
+
     @abstractmethod
     async def read(self) -> Actual:
         """Read current state. Must never write."""

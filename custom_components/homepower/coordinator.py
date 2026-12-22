@@ -647,7 +647,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if next((x for x in self.adapters if x.config.device_id == did), None) is not a:
                 continue          # replaced while this cycle was reading (settings saved, control switched off): its next cycle decides with the new settings
             st.actual = actuals[did]
-            st.desired = res.wants.get(did)
+            want = res.wants.get(did)
+            st.desired = None if want is None else a.fit(want)
             st.reason = res.reasons.get(did, "")
             st.guard_held = res.guard_held.get(did, False)
             try:
@@ -1019,6 +1020,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 step("something to try", False, f"at {soc:.0f}% it is not charged or discharged in a test, and it has no Hold: "
                      "test again when its charge is between 20% and 95%")
                 return {"ok": False, "steps": steps}
+            want = a.fit(want)                      # (the least its number entity takes may be more than the test's power, #738)
             self._set_release(device_id, self._snap.devices[device_id], True)
             drv = getattr(a, "driver", None)
             slow = not caps.power_control          # cloud batteries (EcoFlow) take a while to show a change
@@ -1041,7 +1043,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
             def follows(x: Actual) -> tuple[bool, bool]:
                 return (x.mode is want.mode or want.mode in x.maybe,
-                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - want.power_w) <= 10)
+                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - want.power_w) <= max(10.0, (x.set_power_step_w or 0.0) / 2 + 1))
             while after is None or (waited < (45 if slow or by_entities else 0)
                                     and not (all(follows(after)) if by_entities else after.mode is want.mode)):
                 await asyncio.sleep(10 if slow else 6)
