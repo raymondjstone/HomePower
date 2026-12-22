@@ -50,6 +50,7 @@ class InputsMixin:
         _glow_at: Any
         _glow_cache: dict[str, str]
         _meter: MeterReader
+        _grid_window: tuple[float, float] | None
         adapters: list[DeviceAdapter]
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, MeterReading]
@@ -140,6 +141,7 @@ class InputsMixin:
         meter, a Tibber Pulse, a geo display, an Octopus Home Mini);
         "cloud" = a cloud-reported figure (EcoFlow)."""
         s = self.settings
+        self._grid_window = None
         cfgs = {x.config.device_id: x.config for x in self.adapters}
 
         def from_battery(local: bool) -> float | None:
@@ -160,6 +162,7 @@ class InputsMixin:
                 return None
             self.grid_source, self.grid_age_s = ent or s.grid_export_entity, self._entity_age(ent or s.grid_export_entity)
             self.grid_source_key = "sensor"
+            self._grid_window = self._counter_window()
             return -v if invert else v
 
         named = _named_meters(s.grid_order)
@@ -322,6 +325,19 @@ class InputsMixin:
             return None
         seen: datetime = getattr(st, "last_reported", None) or st.last_updated
         return max(0.0, (dt_util.utcnow() - seen).total_seconds())
+
+    def _grid_taken(self, clock: float) -> tuple[float | None, float, float]:
+        """The grid reading's age, the clock now, and how long it is an average over: as GridLag.now_w takes them."""
+        if self._grid_window is not None:
+            return self._grid_window[0], clock, self._grid_window[1]
+        return self.grid_age_s, clock, 0.0
+
+    def _counter_window(self) -> tuple[float, float] | None:
+        """When the grid sensors are energy counters: (how long ago it ended, how long it was), the stretch the reading is an
+        average of (the longer, with one for import and one for export)."""
+        now = _time.monotonic()
+        got = [w for k in ("imp", "exp") if (w := self._meter.window(k, now)) is not None]
+        return max(got, key=lambda w: w[1]) if got else None
 
     def _meter_w(self, imp_ent: str) -> float | None:
         """Smart-meter reading in W (+ importing): an import sensor, less an optional export sensor. Each may be

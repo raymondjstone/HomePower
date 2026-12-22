@@ -32,6 +32,7 @@ from .core.report import charge_efficiency, startup_summary
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
 from .core.sanity import ChargeWatch, CommandBudget, RateLearner, next_unconfirmed
+from .core.grid_lag import GridLag
 from .core.reconcile import Decision, decide, materially_different
 from .core.schedule import ScheduleEntry
 from .core.settings import AppSettings, build as build_settings, damaged as damaged_settings
@@ -197,6 +198,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._cheap_now: bool | None = None    # is it a cheap-rate period right now (None = unknown / flat tariff)
         self._paid_now = False                 # paid to import right now (a below-zero price, with Settings > paid_import on)
         self.grid_source = ""                  # where the grid reading comes from (shown in Settings / setup check)
+        self._grid_lag = GridLag()
+        self._grid_window: tuple[float, float] | None = None      # (a counter's: how long ago it ended, how long it was)
+        self.grid_shift = 0.0         # W: how far the batteries have moved the grid since its reading was taken (#739)
         self.grid_age_s: float | None = None   # how old that reading is; None = read directly just now
         self._forced_ids = set(manager.forced)                     # persisted: devices we put into forced control
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
@@ -590,6 +594,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                           ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
+        clock = _time.monotonic()
+        self._grid_lag.note(clock, actuals)
+        # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
+        steer = self._grid_lag.now_w(grid, *self._grid_taken(clock))
+        self.grid_shift = 0.0 if grid is None or steer is None else steer - grid
         self.solar_ext_w = self._ext_solar(actuals)
         rates = self._rates()
         self._exp_table = self._export_table()
@@ -611,7 +620,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             # with a day plan the house's own use is in the plan, so only the level the user set is kept back from paid export
             export_keep_pct=(0 if not self.settings.engine.export_discharge else int(self.settings.export_keep_pct or 0) if self.day_plan
                              else self._export_keep_pct(rates, now)), grid_event=event,
-            overrides=self._active_overrides(now), grid_w=grid, condition_ok=self._condition_ok, usage_wh=self._usage_wh,
+            overrides=self._active_overrides(now), grid_w=steer, condition_ok=self._condition_ok, usage_wh=self._usage_wh,
             backup_active=backup, away=self.away, away_long=self._away_long(now), load_blocks=self._load_blocks(), reserve_floor_pct=reserve_floor,
             grid_fresh=self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S,
             rates=rates, forecast_kwh=self._goal_forecast(now), forecast_by_day=self._forecast_by_day(now), sunsets=self._sunsets(now), cheap_now=self._is_cheap(rates, now, self._price_now(rates, now)),

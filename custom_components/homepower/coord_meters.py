@@ -49,6 +49,8 @@ class CoordMetersMixin:
         solar_ext_source: str
         _export_price_now: Any
         _live_grid: Any
+        _grid_taken: Any
+        grid_shift: float
 
     def set_meters(self, meters: list[tuple[dict[str, Any], Any]]) -> None:
         """The smart meters to read (manager.build_meters): readings of a removed meter are forgotten."""
@@ -304,6 +306,7 @@ class CoordMetersMixin:
         self.curtail_held: dict[str, curtail.Held] = {k: h for k, v in kept.items() if isinstance(k, str) and (h := curtail.held_from(v))}
         self._curtail_at = -1e18
         self._curtail_over = 0
+        self._curtail_set = -1e18           # (the clock when a limit was last changed)
         self._curtail_why = ""
         self._curtail_code = ""
 
@@ -318,6 +321,16 @@ class CoordMetersMixin:
 
         return {m["meter_id"]: src for m, src in self.meters
                 if measures(m, "solar") and getattr(src, "can_limit", None) is not None and src.can_limit()}
+
+    def _curtail_grid(self) -> float | None:
+        """The grid reading the solar limits go by: with what the batteries have done since it was taken, and none until there
+        is one from after the last change of a limit (else a slow meter's one reading would cut the solar twice, #739)."""
+        live: float | None = self._live_grid()
+        clock = _time.monotonic()
+        age, _clock, span = self._grid_taken(clock)
+        if live is None or clock - (age or 0.0) - span < self._curtail_set:
+            return None
+        return live + self.grid_shift
 
     async def _curtail_solar(self, now: Any, wall: float, rates: Any) -> None:
         """Every half minute: plug-in solar turned down while exporting does harm, and back up afterwards (core/curtail.py)."""
@@ -352,7 +365,7 @@ class CoordMetersMixin:
             invs.append(curtail.Inverter(mid, lim, lo, hi, r.solar_w if r is not None and r.online else None))
         for mid in [m for m in held if m not in srcs]:
             held.pop(mid)        # (removed, or no longer limited: delete_meter / save_meter put its limit back, or could not)
-        actions, new_held, self._curtail_over = curtail.decide(allow, self._live_grid(), invs, held, self._curtail_over)
+        actions, new_held, self._curtail_over = curtail.decide(allow, self._curtail_grid(), invs, held, self._curtail_over)
         names = {m["meter_id"]: m["name"] for m, _src in self.meters}
         for mid, watts in actions:
             try:
@@ -364,6 +377,7 @@ class CoordMetersMixin:
                 else:
                     new_held.pop(mid, None)                 # never set: nothing to put back
                 continue
+            self._curtail_set = _time.monotonic()
             what = f"limited to {watts:.0f} W ({self._curtail_why})" if mid in new_held else f"put back to {watts:.0f} W"
             self._log("solar", f"{names.get(mid, mid)} output {what}")
         self.curtail_held = new_held

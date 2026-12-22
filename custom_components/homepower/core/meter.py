@@ -40,6 +40,14 @@ class MeterReader:
         self._c.pop(key, None)
         return v * _POWER.get(u, 1.0)  # no unit: assume watts, as before
 
+    def window(self, key: str, now_s: float) -> tuple[float, float] | None:
+        """For a counter whose last power is held: (how long ago it last moved, over how long that power is the average), else
+        None (a power sensor, no power yet, or fallen to 0 for standing still, which is said of now)."""
+        c = self._c.get(key)
+        if c is None or not c["w"] or not c["step"] or now_s - c["t"] > min(MAX_WINDOW_S, 2 * max(c["step"], 60)):
+            return None
+        return max(0.0, now_s - c["t"]), float(c["step"])
+
     def _counter(self, key: str, kwh: float, now: float) -> float | None:
         c = self._c.get(key)
         if c is not None and kwh < c["kwh"]:
