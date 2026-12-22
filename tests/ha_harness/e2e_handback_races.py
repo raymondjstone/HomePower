@@ -77,6 +77,12 @@ async def main():
     assert await mgr._hand_back("a") and mode() == 0 and coord._send_lock().locked()
     coord._send_lock().release()
     print("stuck    : handed back anyway")
+
+    # a battery whose saved settings are too damaged to be set up has nothing to hand back: it can still be deleted
+    mgr.devices["x"] = {"device_id": "x", "name": "X", "kind": "gone"}
+    await mgr.delete_device("x")
+    assert "x" not in mgr.devices and "a" in mgr.devices and not coord.leaving
+    print("damaged  : deleted")
     srv.close(); await srv.wait_closed()
     print("HANDBACK RACES OK")
 
