@@ -139,6 +139,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # them can land after it. Once closing (unload, reload, shutdown) no cycle sends anything again.
         self._send_lock_obj: asyncio.Lock | None = None
         self._closing = False
+        self.leaving: set[str] = set()      # batteries being deleted, or whose control is being switched off: sent nothing (#742)
         self.solar_log = SolarForecastLog(getattr(manager, "solar_forecast_data", None))   # forecast per day, for forecast vs actual
         self.solar_hours: dict[str, list[float]] = {}    # latest hourly solar forecast (kWh per local hour) by day
         self.forecast_source: str | None = None          # which forecast integration is used
@@ -698,7 +699,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             for a, job in to_send:
                 st = self._snap.devices.get(a.config.device_id)
                 auto = st is not None and st.desired is not None and st.desired.mode is Mode.AUTO
-                if getattr(self, "_closing", False) or (self.paused and not auto):
+                current = next((x for x in self.adapters if x.config.device_id == a.config.device_id), None) is a
+                if getattr(self, "_closing", False) or (self.paused and not auto) or not current or a.config.device_id in self.leaving:
                     job.close()
                     if st is not None:
                         st.decision = None
@@ -1148,13 +1150,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         going out, so none of them lands after the hand-back."""
         if closing:
             self._closing = True               # at once: no cycle starts sending from here on
-        try:                                   # bounded: Home Assistant waits for this at shutdown
-            await asyncio.wait_for(self._send_lock().acquire(), HANDBACK_TIMEOUT_S if closing else APPLY_TIMEOUT_S + READ_TIMEOUT_S)
-            got = True
-        except TimeoutError:
-            got = False
-            _LOGGER.warning("a command was still going out after %s s; handing the batteries back anyway",
-                            HANDBACK_TIMEOUT_S if closing else APPLY_TIMEOUT_S + READ_TIMEOUT_S)
+        got = await self.hold_sending(HANDBACK_TIMEOUT_S if closing else None)     # (Home Assistant waits for this at shutdown)
         try:
             if closing:
                 await self._release_diverter()
@@ -1170,6 +1166,17 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         finally:
             if got:
                 self._send_lock().release()
+
+    async def hold_sending(self, limit: float | None = None) -> bool:
+        """Wait for the commands going out now and keep new ones from starting, for at most so long. True: the caller has the
+        send lock, and lets it go."""
+        limit = APPLY_TIMEOUT_S + READ_TIMEOUT_S if limit is None else limit
+        try:
+            await asyncio.wait_for(self._send_lock().acquire(), limit)
+            return True
+        except TimeoutError:
+            _LOGGER.warning("a command was still going out after %s s; handing the batteries back anyway", limit)
+            return False
 
     async def _release_diverter(self) -> None:
         """Unloaded, disabled or removed: a load switched on for spare solar is switched off, or nothing would ever switch it
@@ -1201,6 +1208,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             try:
                 self.traces.cancel(a.config.device_id)
                 await asyncio.wait_for(a.apply(Desired(Mode.AUTO)), HANDBACK_TIMEOUT_S)   # one hung battery must not hold up the rest
+                st.last_applied = None        # what is asked of it next is a new command: no cooldown (#742)
                 self._set_release(a.config.device_id, st, False)     # handed back: not "held from before" at the next start
                 self._log(a.config.device_id, "released to the device's own control on shutdown")
             except Exception as err:  # noqa: BLE001 - flag stays set; the control loop keeps retrying, and so does the next start

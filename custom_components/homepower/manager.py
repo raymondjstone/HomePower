@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import asyncio
+from collections.abc import Iterator
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta
 import logging
 from functools import partial
@@ -646,18 +648,40 @@ class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, I
         """Give a battery we are forcing back to its own control before we stop managing it. True when it is handed back (or was
         never forced); False when the command failed: the flag stays set and the control loop keeps retrying."""
         cached = self._adapters.get(device_id)
-        if cached is None or device_id not in self.forced:
+        c = self.coordinator
+        if cached is None or (device_id not in self.forced and c is None):
             return True
+        # commands going out now finish first, and none to this battery goes out after (the caller puts it in c.leaving): else
+        # one already decided could land after the hand-back and leave it forced with nothing managing it (#742)
+        got = c is not None and await c.hold_sending()
         try:
+            if device_id not in self.forced:
+                return True
             await asyncio.wait_for(cached[1].apply(Desired(Mode.AUTO)), 60)   # a hung battery must not hang the panel request
         except Exception:  # noqa: BLE001
             _LOGGER.warning("could not hand %s back before stopping control", device_id, exc_info=True)
             return False
+        finally:
+            if got and c is not None:
+                c._send_lock().release()
         self.forced.discard(device_id)
-        c = self.coordinator
         if c and device_id in c._snap.devices:
+            c._snap.devices[device_id].last_applied = None
             c._set_release(device_id, c._snap.devices[device_id], False)      # also clears the coordinator's own saved copy
         return True
+
+    @contextmanager
+    def _leaving(self, device_id: str) -> Iterator[None]:
+        """While a battery's control is being given up (deleted, control switched off): no cycle sends it anything."""
+        c = self.coordinator
+        if c is None or device_id in c.leaving:
+            yield
+            return
+        c.leaving.add(device_id)
+        try:
+            yield
+        finally:
+            c.leaving.discard(device_id)
 
     def _check_new_device(self, raw: dict[str, Any]) -> None:
         check_new_device(raw, self.devices)
@@ -688,8 +712,16 @@ class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, I
         had = set(((self.devices.get(d["device_id"]) or {}).get("entities") or {}).values())     # only a newly picked one
         self.check_not_a_socket([e for e in (d.get("entities") or {}).values() if e not in had], "a battery's sensor")
         old = self.devices.get(d["device_id"])
-        if old and old.get("control_enabled", True) and not d["control_enabled"]:
-            await self._hand_back(d["device_id"])   # control is being revoked: don't leave it forced
+        revoked = bool(old and old.get("control_enabled", True) and not d["control_enabled"])
+        with self._leaving(d["device_id"]) if revoked else nullcontext():
+            if revoked:
+                await self._hand_back(d["device_id"])   # control is being revoked: don't leave it forced
+            await self._store_device(d, old)
+        if new:                                    # (one added another way gets its sample when HomePower next starts)
+            await self.seed_warranty()
+        return d
+
+    async def _store_device(self, d: dict[str, Any], old: dict[str, Any] | None) -> None:
         self.devices[d["device_id"]] = d
         if old and str(old.get("name") or "") not in ("", d["name"]):   # its warranty line (or sample) follows the new name
             from .core.baddata import who_is
@@ -700,9 +732,6 @@ class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, I
                 self._set_warranty(renamed(self._warranty_text(key), self._warranty_who(str(old["name"]), did),
                                            self._warranty_who(d["name"], did), part), key)
         await self._apply()
-        if new:                                    # (one added another way gets its sample when HomePower next starts)
-            await self.seed_warranty()
-        return d
 
     # ------------------------------------------------------------------ warranty samples (Settings > Warranty)
     def _warranty_text(self, key: str = "warranty") -> str:
@@ -780,6 +809,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, I
         await self._apply()
 
     async def delete_device(self, device_id: str) -> None:
+        with self._leaving(device_id):
+            await self._delete_device(device_id)
+
+    async def _delete_device(self, device_id: str) -> None:
         if self.coordinator is not None:
             await self.coordinator.release_x1_limits(device_id)     # its own X1 limits first, back to what was there before
         if not await self._hand_back(device_id):
