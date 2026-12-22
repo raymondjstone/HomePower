@@ -131,7 +131,7 @@ def idle_risen(rows: list[dict[str, Any]], step_kwh: float = 0.0) -> tuple[float
             return sum(max(0.0, finite(r.get(k))) for r in p)
         ratio = part(rows[-3:], "idle_h") / max(part(rows[:-3], "idle_h"), 0.1)
         steps, usual = part(rows[-3:], "idle_kwh") / step_kwh, part(rows[:-3], "idle_kwh") / step_kwh * ratio
-        if steps - usual < 3 * (steps + usual * ratio + 1) ** 0.5:
+        if steps - usual < 2 * (steps + usual * ratio + 1) ** 0.5:
             return None
 
     def watts(part: list[dict[str, Any]]) -> float | None:
