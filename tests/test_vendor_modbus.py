@@ -722,3 +722,21 @@ def test_sunsynk_without_its_clock_goes_by_home_assistants(monkeypatch):
     monkeypatch.setattr(d, "optional", none)
     monkeypatch.setattr(sunsynk, "stamp", lambda: "2026-07-01 00:35:10")
     assert run(d._clock()) == 35
+
+
+@pytest.mark.parametrize("scale", [1, 10, 100, 250])
+def test_a_register_maps_coarse_set_point_reads_back_as_what_was_asked(scale):
+    """A set point in 100 W steps holds 1200 W for 1250 W asked: the command was followed, not to be sent again for ever (#737)."""
+    from hp.core.reconcile import diff
+    from hp.drivers.modbus_generic import GenericModbusDriver
+
+    m = {"soc": {"addr": 1}, "power": {"addr": 2, "type": "i16"}, "mode": {"addr": 20, "control_value": 3, "auto_value": 0},
+         "setpoint": {"addr": 10, "type": "i16", "scale": scale, "positive_is": "charge"}}
+    d = GenericModbusDriver(cfg("modbus", {"map": m}), client=FakeModbus())
+    for mode in (Mode.CHARGE, Mode.DISCHARGE):
+        for w in range(300, 3000, 37):
+            run(d.apply(Desired(mode, w)))
+            assert diff(Desired(mode, w), run(d.read())) == [], (mode, w)
+    assert diff(Desired(Mode.CHARGE, 2900), run(d.read()))              # (the other way, or another power, is still a difference)
+    run(d.apply(Desired(Mode.AUTO)))
+    assert run(d.read()).set_power_step_w is None

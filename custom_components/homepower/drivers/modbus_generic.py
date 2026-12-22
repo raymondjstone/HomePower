@@ -75,7 +75,9 @@ class GenericModbusDriver:
             s = await self._snapshot()
             mode, set_w = (await self._control_state()) if has_control(self.map) else (Mode.AUTO, None)
             self.last_error = None
-            return Actual(online=True, mode=mode, set_power_w=set_w, **s)
+            # (a set point in coarse steps reads back rounded to one: that is still the power asked for, #737)
+            step = abs(self.map["setpoint"]["scale"]) if set_w is not None else None
+            return Actual(online=True, mode=mode, set_power_w=set_w, set_power_step_w=step, **s)
         except (ModbusError, IndexError) as err:
             self.last_error = "its answer was shorter than asked for" if isinstance(err, IndexError) else describe_failure(err)
             _LOGGER.debug("%s read failed: %s", self.config.device_id, err)
