@@ -152,7 +152,10 @@ class InputsMixin:
                     self.grid_source_key = f"{'bat' if local else 'cloud'}.{did}"
                     # a cloud reading's real age: one kept while EcoFlow is being given a rest can be minutes old (#308)
                     at = getattr(next((getattr(x, "driver", None) for x in self.adapters if x.config.device_id == did), None), "data_at", None)
-                    self.grid_age_s = None if local else (max(30.0, _time.monotonic() - at) if isinstance(at, float) and at > 0 else 30.0)
+                    old = max(0.0, _time.monotonic() - at) if isinstance(at, float) and at > 0 else None
+                    self.grid_age_s = None if local else max(30.0, old or 0.0)
+                    if not local:       # (what it is steered by is compared with the powers of the same moment: its real age, #741)
+                        self._grid_window = (old or 0.0, 0.0)
                     return a.grid_w
             return None
 
@@ -325,6 +328,17 @@ class InputsMixin:
             return None
         seen: datetime = getattr(st, "last_reported", None) or st.last_updated
         return max(0.0, (dt_util.utcnow() - seen).total_seconds())
+
+    def _power_ages(self, adapters: Any, clock: float) -> dict[str, float]:
+        """How old each battery's own power reading is (s), where that is known: EcoFlow's cloud says when its reading was
+        taken, and for a battery read through entities it is when its power entity last reported."""
+        out: dict[str, float] = {}
+        for a in adapters:
+            at = getattr(getattr(a, "driver", None), "data_at", None)
+            age = clock - at if isinstance(at, float) and at > 0 else self._entity_age(str((a.config.extra.get("entities") or {}).get("power") or ""))
+            if age is not None and age > 0:
+                out[a.config.device_id] = age
+        return out
 
     def _grid_taken(self, clock: float) -> tuple[float | None, float, float]:
         """The grid reading's age, the clock now, and how long it is an average over: as GridLag.now_w takes them."""

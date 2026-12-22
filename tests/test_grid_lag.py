@@ -36,6 +36,18 @@ def test_reading_brought_up_to_date():
     assert len(lag._seen["a"]) == 1                                      # only the last minutes are kept
 
 
+def test_power_as_old_as_the_reading_is_from_the_same_moment():
+    """EcoFlow's cloud gives the grid and the battery's power in one message: nothing has changed between the two (#741)."""
+    lag = GridLag()
+    lag.note(0, {"a": on(0), "b": on(0)})
+    for t in (30, 40, 50):                                               # one message of 25 s, seen again each cycle
+        lag.note(t, {"a": on(-1000), "b": on(-10 * t)}, {"a": t - 25.0})
+        assert len(lag._seen["a"]) == 2
+    assert lag.now_w(200, 25, 50) == 200 - 250                           # only the other one's change since is added
+    lag.note(60, {"a": on(-1000), "b": on(-500)}, {"a": 35.0})
+    assert lag.now_w(200, 0, 60) == 200 and lag.now_w(200, 5, 60) == 200   # a meter newer than its power: nothing known to add
+
+
 def swing(every, counter=False):
     """An hour of a battery following a meter that reads every so often: the energy imported and exported (kWh)."""
     rnd = random.Random(1)

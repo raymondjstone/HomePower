@@ -595,7 +595,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         clock = _time.monotonic()
-        self._grid_lag.note(clock, actuals)
+        self._grid_lag.note(clock, actuals, self._power_ages(adapters, clock))
         # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
         steer = self._grid_lag.now_w(grid, *self._grid_taken(clock))
         self.grid_shift = 0.0 if grid is None or steer is None else steer - grid

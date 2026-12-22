@@ -24,8 +24,10 @@ class GridLag:
     def __init__(self) -> None:
         self._seen: dict[str, deque[tuple[float, float]]] = {}
 
-    def note(self, now_s: float, actuals: dict[str, Actual]) -> None:
-        """Each cycle, before the reading is used. A battery with no reading of its power starts again."""
+    def note(self, now_s: float, actuals: dict[str, Actual], ages: dict[str, float] | None = None) -> None:
+        """Each cycle, before the reading is used. A battery with no reading of its power starts again. ages: how old a
+        battery's own reading is (s), where that is known: one from a cloud can be as old as the grid reading, and is then
+        from the same moment, so there is nothing to add for it (#741)."""
         for did in [d for d in self._seen if d not in actuals]:
             del self._seen[did]
         for did, a in actuals.items():
@@ -33,7 +35,10 @@ class GridLag:
                 self._seen.pop(did, None)
                 continue
             rows = self._seen.setdefault(did, deque())
-            rows.append((now_s, meter_net_w(a)))
+            at = now_s - max(0.0, (ages or {}).get(did, 0.0))
+            while rows and rows[-1][0] >= at - 0.5:         # the same reading again (its age is worked out anew each time)
+                rows.pop()
+            rows.append((at, meter_net_w(a)))
             while rows[0][0] < now_s - KEEP_S:
                 rows.popleft()
 

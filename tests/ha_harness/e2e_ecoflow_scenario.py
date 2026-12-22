@@ -241,6 +241,9 @@ async def main():
     coord.apply_settings({"grid_order": "cloud"})
     ad["good"].driver.data_at = CLOCK.now - 400
     assert coord._grid_w({"good": Actual(online=True, grid_w=300.0)}) == 300.0 and coord.grid_age_s == 400, coord.grid_age_s
+    ad["good"].driver.data_at = CLOCK.now - 4                            # just pushed: steered by at its real age, from the same
+    assert coord._grid_w({"good": Actual(online=True, grid_w=300.0)}) == 300.0 and coord._grid_taken(CLOCK.now)[0] == 4   # moment as its power (#741)
+    assert coord._power_ages([ad["good"]], CLOCK.now) == {"good": 4}
     ad["good"].driver.data_at = 0.0                                      # (never read: the usual allowance)
     assert coord._grid_w({"good": Actual(online=True, grid_w=300.0)}) == 300.0 and coord.grid_age_s == 30.0
     print("11 age     : a cloud grid reading kept for 400 s is 400 s old, not live")
