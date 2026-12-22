@@ -44,6 +44,9 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
     from .manager import HomePowerManager
 
+# alerts of what a battery itself reports: only a reading of it can raise or end one (a power cut often takes the network with it)
+REPORTED_KINDS = frozenset({"grid", "protect", "alarm", "gridsign", "capacity"})
+
 
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
@@ -91,6 +94,7 @@ class AlertsMixin:
         shown_actuals: Any
         tariff_comparison: Any
         testing: set[str]
+        _measures_house: Any
         trend: HealthTrend
         capacity: CapacityLog
         usage: UsageHistory
@@ -620,12 +624,16 @@ class AlertsMixin:
                 low = self.capacity.warning(did, a.config.caps.capacity_wh, act.soh if act else None)
                 checks[f"capacity:{did}"] = (low is not None, f"{name}: {low}" if low else f"{name} holds what it should again.", 0)
                 drift = self.trend.warning(did, dt_util.now().strftime("%Y-%m-%d"))
-                checks[f"trend:{did}"] = (drift is not None, f"{name}: {drift}" if drift else f"{name}'s temperature and pack voltages are back to usual.", 0)
+                checks[f"trend:{did}"] = (drift is not None, f"{name}: {drift}" if drift else f"{name}'s temperature and pack voltages are no longer beyond what has been usual for it lately.", 0)
                 if a.config.extra.get("house_meter") or did in self.pv_health.used:   # X1 / EcoFlow: a solar string dead or clearly weaker than usual
                     pv = self.pv_health.warnings(did, dt_util.now().strftime("%Y-%m-%d"), now_s)
                     for n in range(1, 9):
                         checks[f"pv:{did}:{n}"] = (n in pv, f"{name}: {pv.get(n, f'PV{n} is producing normally again')}.", 0)
+                unread = act is None or not act.online
                 for key, (active, msg, after) in checks.items():
+                    kind = key.split(":", 1)[0]
+                    if (unread and kind in REPORTED_KINDS) or (kind == "grid" and act is not None and act.off_grid is None):
+                        continue      # what the battery itself reports, and it is not answering: no news is not "resolved" (#733)
                     ev = self.alerts.observe(key, active, now_s, after)
                     if ev:
                         self._log(did, self._alert_line(key, ev, msg))
@@ -774,12 +782,26 @@ class AlertsMixin:
                                                    f"have disagreed for 10 minutes: {why} {use_txt}" + ("" if "mirror" in why else f" {fix}")
                                                    + ("" if "mirror" in why or not (k1 + k2).count("meter.") else meter_fix))
         self.grid_mirror = mirror
+        # a reading missed for a moment is not one that agrees: the alert (or its 10 minutes so far) stands while a reading it was
+        # judged by is missing, for as long as it took to raise it; one no longer set up as the house's grid is not waited for (#733)
+        seen: dict[str, tuple[float, frozenset[str]]] = self.__dict__.setdefault("_disagree_seen", {})
+        seen.update({k: (now_s, frozenset(keys)) for k in want})
+        still = {f"bat.{x.config.device_id}" for x in getattr(self, "adapters", []) if self._measures_house(x.config)}
+        still |= {f"meter.{m['meter_id']}" for m, _src in getattr(self, "meters", []) if any(c.get("role") == "grid" for c in m.get("channels") or [])}
+        still |= {"glow", "inuse"}
         for key in sorted(set(want) | {k for k in self.alerts.keys() if k.startswith("griddisagree:")}):
             try:
                 active = key in want
+                at, judged = seen.get(key, (-1e18, frozenset()))
+                gone = judged - set(found)
+                if not active and gone & still and now_s - at < 600:
+                    continue
                 ev = self.alerts.observe(key, active, now_s, 600)
+                if not active:
+                    seen.pop(key, None)
                 if ev:
-                    msg = want[key] if active else "The house's grid readings agree again."
+                    msg = (want[key] if active else "The house's grid readings can no longer be compared: not all of them give a reading." if gone
+                           else "The house's grid readings agree again.")
                     self._log("grid", self._alert_line(key, ev, msg))
                     await self._notify(key, msg, ev == "raised")
             except Exception:  # noqa: BLE001 - one alert that cannot be sent must not stop the others

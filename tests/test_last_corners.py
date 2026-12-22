@@ -93,3 +93,19 @@ def test_every_day_record_drops_a_day_that_is_no_date():
                           "d": {k: ["x"] * 48 for k in ("ps", "pn", "as", "an")}}})
     assert list(plan.days[day]) == ["a"]
 
+
+
+def test_a_pack_drift_is_not_over_at_midnight():
+    """Each day's spread is its highest so far, small just after midnight: the drift found the day before stands until a whole
+    day is back to usual, not cleared and raised again every day (#732)."""
+    from core.insights import HealthTrend
+
+    h = HealthTrend()
+    for d in range(1, 11):
+        h.update(f"2026-05-{d:02d}", "x1", 20.0, (100.0, 101.0))
+    h.update("2026-05-11", "x1", 20.0, (100.0, 105.0))
+    assert "4.9% voltage spread, usually 1.0%" in h.warning("x1", "2026-05-11")
+    h.update("2026-05-12", "x1", 20.0, (100.0, 100.5))            # just after midnight
+    assert "4.9% voltage spread, usually 1.0%" in h.warning("x1", "2026-05-12")
+    h.update("2026-05-13", "x1", 20.0, (100.0, 100.5))            # a whole day back to usual
+    assert h.warning("x1", "2026-05-13") is None

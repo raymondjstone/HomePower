@@ -291,3 +291,22 @@ def test_offline_after_setting():
     for bad in ("0", "2000"):
         with pytest.raises(SettingsError):
             clean({"offline_after_min": bad})
+
+
+def test_a_string_left_dead_for_weeks_is_never_said_to_be_producing_again():
+    """Its own dead days are not its usual share, also after a restart; producing again clears it (#731)."""
+    from datetime import date, timedelta
+
+    pv, t = PvHealth(), 0.0
+    for d in range(40):
+        day = (date(2026, 5, 1) + timedelta(days=d)).isoformat()
+        if d % 4 == 0:
+            pv = PvHealth(pv.dump())
+        for _ in range(60 * 6):
+            t += 60
+            pv.observe("x1", day, [(300, 4), (300, 0 if 6 <= d < 38 else 3), *[(0, 0)] * 6], t)
+        assert (2 in pv.warnings("x1", day, t)) == (6 <= d < 39), day     # (cleared once it has given a whole good day)
+        t += 60000
+    assert PvHealth({"x1": {"known": ["nan"] * 8}}).known == {} and PvHealth({"x1": {"known": [1]}}).known == {}
+    pv.forget("x1")
+    assert pv.dump() == {}

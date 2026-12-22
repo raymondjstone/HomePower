@@ -337,7 +337,7 @@ async def main():
     await coord._check_alerts(time.monotonic(), list(coord.adapters))
     cleared = {k.split(":")[0]: m for k, r, m in said if not r}
     assert set(cleared) >= {"countgap", "health", "trend"} and not any("None" in m for m in cleared.values()), said
-    assert "back to usual" in cleared["trend"] and "efficiency" in cleared["health"] and "add up again" in cleared["countgap"], cleared
+    assert "no longer beyond what has been usual" in cleared["trend"] and "efficiency" in cleared["health"] and "add up again" in cleared["countgap"], cleared
     coord._notify = note
     print("cleared  : the efficiency, drift and readings-missed alerts say so in words")
 
