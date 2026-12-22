@@ -48,6 +48,10 @@ class PlanSlot:
     house_wh: float = 0.0      # stored energy planned to run the house here
     export_wh: float = 0.0     # stored energy planned to go out to the grid here
 
+    @property
+    def hours(self) -> float:
+        return (self.end - self.start).total_seconds() / 3600
+
     def as_dict(self) -> dict[str, Any]:
         return {"start": self.start.isoformat(), "end": self.end.isoformat(), "import": self.import_price, "export": self.export_price,
                 "load_wh": round(self.load_wh), "house_wh": round(self.house_wh), "export_wh": round(self.export_wh)}
@@ -71,6 +75,17 @@ class DayPlan:
         return {"until": self.until.isoformat() if self.until else None, "budget_wh": round(self.budget_wh), "used_wh": round(self.used_wh),
                 "threshold": round(self.threshold, 4), "export_now_w": self.export_now_w, "hold_now": self.hold_now, "horizon_h": self.horizon_h,
                 "slots": [s.as_dict() for s in self.slots]}
+
+
+def _export_value(p: PlanSlot, house_cap_w: float, export_max_w: float, out_cap_w: float) -> float:
+    """What a stored kWh earns by exporting in this half-hour. Exporting means running the house first: where buying is cheaper
+    than the export price, that part earns less, so a half-hour with little of it is better than one with much (#727)."""
+    price = p.export_price or 0.0
+    house = min(p.load_wh, house_cap_w * p.hours)
+    out = min(export_max_w * p.hours - house, out_cap_w * p.hours)
+    if out <= 0 or p.import_price >= price:
+        return price                    # (a dearer half-hour's house use is taken before its export, on its own)
+    return (house * p.import_price + out * price) / (house + out)
 
 
 def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[[datetime], float | None] | None,
@@ -110,14 +125,14 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
     for i, p in enumerate(plan.slots):
         uses.append((p.import_price, i, "house"))
         if p.export_price is not None and export_max_w > 0:
-            uses.append((p.export_price, i, "export"))
+            uses.append((_export_value(p, house_cap_w, export_max_w, out_cap_w), i, "export"))
     uses.sort(key=lambda u: (-u[0], u[1], u[2] != "house"))
     left = plan.budget_wh
     for value, i, kind in uses:
         if left < MIN_CHUNK_WH or value <= plan.threshold:
             break
         p = plan.slots[i]
-        hours = (p.end - p.start).total_seconds() / 3600
+        hours = p.hours
         house_room = max(0.0, min(p.load_wh, house_cap_w * hours) - p.house_wh)   # the batteries cannot run more than their power
         if kind == "house":
             take = min(left, house_room)
@@ -129,7 +144,7 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
                       max(0.0, out_cap_w * hours - p.export_wh))
             # only when something goes out, and the two together beat refilling: otherwise this would only run the house in a
             # half-hour where buying is cheaper than refilling (the batteries' power all taken by the house, or nothing left)
-            if out <= 1e-6 or house * p.import_price + out * value <= plan.threshold * (house + out):
+            if out <= 1e-6 or house * p.import_price + out * (p.export_price or 0.0) <= plan.threshold * (house + out):
                 continue
             p.house_wh += house
             p.export_wh += out
@@ -137,7 +152,7 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
     # What to do now is read as shares of the current half-hour, not amounts, so the last seconds of a half-hour (tiny amounts)
     # decide the same as the rest of it and nothing is switched off and on again at every half-hour.
     first = plan.slots[0]
-    hours = (first.end - first.start).total_seconds() / 3600
+    hours = first.hours
     if first.export_wh > 1e-6 and hours > 0:
         plan.export_now_w = int(round(min(export_max_w, (first.house_wh + first.export_wh) / hours)))
     coverable = min(first.load_wh, house_cap_w * hours)           # what the batteries could run here at most

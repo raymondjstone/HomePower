@@ -428,13 +428,10 @@ class AdviceMixin:
         """The overnight charge the next day needs (#258), against the levels the batteries have really reached lately."""
         today = now.strftime("%Y-%m-%d")
         levels = self.nights.levels(today)
-        if rates is None or not rates.windows:
+        after = rates.after_main_window(now) if rates is not None else None
+        if after is None:
             return {"needs": "cheap_hours", "levels": levels}
-        a, b = rates.windows[0]
-        end = datetime.combine(now.date(), b, now.tzinfo)
-        if end <= now:
-            end += timedelta(days=1)
-        hours = ((a.hour * 60 + a.minute) - (b.hour * 60 + b.minute)) % 1440 / 60 or 24.0
+        end, hours = after
         use = self._usage_wh(end, hours)
         cap = sum(a_.config.caps.capacity_wh for a_ in self.adapters) / 1000
         floor = round(sum(a_.config.caps.min_soc * a_.config.caps.capacity_wh for a_ in self.adapters) / (cap * 1000)) if cap else 0

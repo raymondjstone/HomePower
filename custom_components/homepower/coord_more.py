@@ -204,10 +204,8 @@ class MoreMixin:
 
     def preview_message(self, now: datetime) -> str:
         """The evening preview's text (#412): the next 24 hours of the plan."""
-        rates = self._rates()
-        unit = self._unit(rates)
         pv = self.preview_view(24)
-        cost = plan_cost(pv.get("plan") or [], lambda p: to_main_units(p, unit))
+        cost = plan_cost(pv.get("plan") or [])
         tomorrow = (now.date() + timedelta(days=1)).isoformat()
         fc = self._forecast_by_day(now).get(tomorrow)
         comb = self._combined(self.shown_actuals())

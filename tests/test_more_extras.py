@@ -71,6 +71,24 @@ def test_bill_log_counts_rises_and_resets():
     assert len(b.days) <= billcheck.KEEP_DAYS
 
 
+@pytest.mark.parametrize("lifetime", [True, False])
+def test_bill_log_leaves_out_days_whose_midnight_the_supplier_sensor_missed(lifetime):
+    """A sensor offline over a night made a false alarm: its rise was put on the wrong day, or lost (#729)."""
+    b, total = billcheck.BillLog(), 100.0
+    for d in range(1, 13):
+        day, today = f"2026-12-{d:02d}", 0.0
+        for h in range(24):
+            b.add_own(day, 0.5, 0.2, True)
+            total, today = total + 0.5, today + 0.5
+            off = (d == 5 and h >= 12) or d == 6 or (d == 7 and h < 9) or (d == 9 and h == 23)
+            b.add_supplier(day, "kwh", None if off else total if lifetime else today, h)
+            b.add_supplier(day, "cost", None if d == 11 and h > 20 else total if lifetime else today, h)
+        b = billcheck.BillLog(b.dump())
+    rows = b.rows("2026-12-13")
+    assert [r["day"][-2:] for r in rows if r["whole"]] == ["02", "03", "04", "08"]
+    assert all(r["own_kwh"] == r["sup_kwh"] for r in rows if r["whole"])
+
+
 def _rows(n, own, sup, own_cost=None, sup_cost=None, whole=True):
     return [{"day": f"2026-12-{i + 1:02d}", "own_kwh": own, "sup_kwh": sup, "own_cost": own_cost or 0.0, "sup_cost": sup_cost, "whole": whole}
             for i in range(n)]
@@ -211,12 +229,16 @@ def test_preview_text():
 
 
 def test_plan_cost():
-    a = [{"start": "2026-12-11T00:30:00+00:00", "end": "2026-12-11T01:00:00+00:00", "power_w": 2000, "price": 7.0},
+    a = [{"start": "2026-12-11T00:30:00+00:00", "end": "2026-12-11T01:00:00+00:00", "power_w": 2000, "price": 0.07},
          {"start": "2026-12-11T01:00:00+00:00", "end": "2026-12-11T01:30:00+00:00", "power_w": 2000, "price": None},
          {"start": "junk", "end": "x", "power_w": 1, "price": 1}, {"power_w": 1},
          {"start": "2026-12-11T01:00:00+00:00", "end": "2026-12-11T01:00:00+00:00", "power_w": 2000, "price": 9.0}]
-    assert evening.plan_cost(a, lambda p: p / 100) == 0.07
-    assert evening.plan_cost([], lambda p: p) is None
+    assert evening.plan_cost(a) == 0.07
+    # two goals planning one battery's half-hour are one charge, at the larger power (#728); another battery's is its own
+    both = [{**a[0], "device_id": "x"}, {**a[0], "device_id": "x", "power_w": 1000, "end": "2026-12-11T01:30:00+00:00"},
+            {**a[0], "device_id": "y"}, {**a[0], "device_id": "x", "start": "2026-12-11T03:00:00+00:00", "end": "2026-12-11T03:30:00+00:00"}]
+    assert evening.plan_cost(both) == pytest.approx(0.07 + 0.035 + 0.07 + 0.07, abs=0.006)
+    assert evening.plan_cost([]) is None
 
 
 # ---------------------------------------------------------------- heating as storage (#413)

@@ -6,6 +6,7 @@ The supplier bills from the smart meter, so when the two drift apart one of Home
 last week of whole days rather than day by day, so a meter reading that arrives half an hour late barely matters."""
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 from .energy import finite, is_day
@@ -15,6 +16,7 @@ MAX_RISE_KWH = 100.0        # more than this between two readings is a misread (
 MAX_RISE_COST = 100.0
 WINDOW_DAYS = 7             # the drift is judged over this many whole days ...
 MIN_DAYS = 5                # ... once at least this many of them have both figures
+LAST_H = 23                 # a day is whole only when its supplier's sensor was read in its last hour, and the next day's follows it
 RESET_BY_H = 3              # a daily total may start again this late after midnight (its supplier's data arriving late)
 KWH_UNITS = {"kwh": 1.0, "wh": 0.001, "mwh": 1000.0, "milliwh": 1e-6}     # (keys as core/meter.unit_key gives them)
 PENCE_UNITS = ("p", "gbx", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre")   # (as price sensors' units are read, core/rates.unit_kind, #446)
@@ -60,10 +62,12 @@ class BillLog:
         raw_at = d.get("last_day")
         self.last_day: dict[str, str] = {k: v for k, v in raw_at.items() if k in self.last and is_day(v)} if isinstance(raw_at, dict) else {}
         raw_reset = d.get("reset_day")
+        raw_hour = d.get("last_hour")           # the hour of day of that reading (absent in older saves: not judged by it)
+        self.last_hour: dict[str, int] = {k: int(finite(v)) for k, v in raw_hour.items() if k in self.last_day} if isinstance(raw_hour, dict) else {}
         self.reset_day: dict[str, str] = {k: v for k, v in raw_reset.items() if k in self.last and is_day(v)} if isinstance(raw_reset, dict) else {}
 
     def dump(self) -> dict[str, Any]:
-        return {"days": self.days, "last": self.last, "last_day": self.last_day, "reset_day": self.reset_day}
+        return {"days": self.days, "last": self.last, "last_day": self.last_day, "last_hour": self.last_hour, "reset_day": self.reset_day}
 
     def _day(self, day: str) -> dict[str, float]:
         d = self.days.setdefault(day, {})
@@ -82,20 +86,25 @@ class BillLog:
         if price is not None:
             d["own_cost"] += max(0.0, kwh) * price
 
-    def add_supplier(self, day: str, key: str, value: float | None, hour: int = 12) -> None:
+    def add_supplier(self, day: str, key: str, value: float | None, hour: int = 23) -> None:
         """A supplier sensor's reading ("kwh" or "cost"): its rise since the last reading is the day's. A reading lower than
         the last is the counter starting again (a daily total), once a day: at the first reading of a new day, or in the
         small hours (a total that starts again a little after midnight). Lower at any other time it is a glitch (an
-        integration restarting reads 0 for a moment): ignored, or the day would be counted twice when it comes back."""
+        integration restarting reads 0 for a moment): ignored, or the day would be counted twice when it comes back.
+        A sensor not read over a midnight (offline for hours, or days) leaves neither day whole: the rise since then is put on
+        the wrong day, or is lost with a daily total (#729)."""
         if value is None:
             return
-        last, last_day = self.last.get(key), self.last_day.get(key)
+        last, last_day, last_hour = self.last.get(key), self.last_day.get(key), self.last_hour.get(key, LAST_H)
         if last is not None and value < last:
             new_day = last_day != day
             if not new_day and not (hour < RESET_BY_H and self.reset_day.get(key) != day):
                 return
             self.reset_day[key] = day
-        self.last[key], self.last_day[key] = value, day
+        self.last[key], self.last_day[key], self.last_hour[key] = value, day, hour
+        followed = last_day is not None and last_day < day and last_hour >= LAST_H and (date.fromisoformat(day) - date.fromisoformat(last_day)).days == 1
+        if last_day is not None and last_day < day and not followed and last_day in self.days:
+            self.days[last_day]["sup_whole"] = 0.0
         top = MAX_RISE_KWH if key == "kwh" else MAX_RISE_COST
         if last is None:
             return                                     # the first reading: only where counting starts from
@@ -103,7 +112,9 @@ class BillLog:
         if f"sup_{key}" not in d:
             d[f"sup_{key}"] = 0.0
             if key == "kwh":                           # whole when counted from a reading taken before the day began (#436)
-                d["sup_whole"] = 1.0 if last_day is not None and last_day < day else 0.0
+                d["sup_whole"] = 1.0 if followed else 0.0
+            elif not followed and last_day is not None and last_day < day:
+                d["sup_whole"] = 0.0                   # (its cost missed a midnight, though its kWh did not)
         rise = value - last if value >= last else value
         if 0 < rise <= top:
             d[f"sup_{key}"] += rise

@@ -21,6 +21,7 @@ from .core.models import Actual, battery_pv_used
 # said with the cover figure while a battery counted is not marked as powering the house in a power cut (#609)
 ASSUMES_HOUSE = "assuming the batteries can power the house in a power cut (a plug-in battery powers only its backup sockets)"
 from .core.preview import find_conflicts, preview as build_preview
+from .core.rates import to_main_units
 from .core.report import ecoflow_report, hw_report_due
 from .core.sanity import explain_idle
 from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY
@@ -382,13 +383,14 @@ class ReportsMixin:
         ids = [a.config.device_id for a in self.adapters]
         kw = dict(condition_ok=self._condition_ok, away=self.away)
         segs = build_preview(self.schedules, ids, now, hours, allocs=self.last_result.allocs, **kw)
+        unit = self._unit(self._rates())
         return {
             "segments": {d: [{"start": s.start.isoformat(), "end": s.end.isoformat(), "mode": s.mode,
                               "power_w": s.power_w, "source": s.source, "shared_w": s.shared_w, "via": s.via} for s in lst] for d, lst in segs.items()},
             "conflicts": [{**c, "start": c["start"].isoformat(), "end": c["end"].isoformat()}
                           for c in find_conflicts(self.schedules, ids, now, hours * 2, **kw)],
             "plan": [{"device_id": p.device_id, "start": p.start.isoformat(), "end": p.end.isoformat(),
-                      "power_w": p.power_w, "price": p.price} for p in self.last_result.allocs],
+                      "power_w": p.power_w, "price": round(to_main_units(p.price, unit), 5)} for p in self.last_result.allocs],
             "notes": self.last_result.notes,
             "prices": self._price_slots(now, hours),
             "cheap": self._cheap_spans(now, hours),       # the cheap window's half-hours, priced or not (the plan calendar's)
@@ -751,7 +753,6 @@ class ReportsMixin:
 
     def _tariff_lines(self, rates: Any) -> str:
         """Ready-made lines for the tariff comparison: yours (from your prices, in main units) first, then common ones."""
-        from .core.rates import to_main_units
         from .core.tariff_guess import comparison_lines
 
         s, unit = self.settings, self._unit(rates)

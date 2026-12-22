@@ -157,6 +157,20 @@ class RateTable:
         # outside every window, a start not still to come today is tomorrow's
         return self.cheap_window_end(local_at(now.date() + timedelta(days=int(a <= now.time())), a, now.tzinfo))
 
+    def after_main_window(self, now: datetime) -> tuple[datetime, float] | None:
+        """When the main (first typed) cheap window next ends, with any that carry straight on from it, and the hours from then
+        until the next cheap one: with several a day (Cosy) the batteries only have to last to that, not a whole day (#730)."""
+        if not self.windows:
+            return None
+        a, b = self.windows[0]
+        ends = []
+        for add in (-1, 0, 1):
+            day = now.date() + timedelta(days=add)
+            ends.append(self.cheap_window_end(local_at(day, a, now.tzinfo)) or local_at(day + timedelta(days=int(b <= a)), b, now.tzinfo))
+        end = next(e for e in ends if e > now)
+        gap = cast(tuple[int, time], self.minutes_to_cheap(end.time()))[0]
+        return end, (gap or 1440) / 60
+
     def minutes_to_cheap(self, tt: time) -> tuple[int, time] | None:
         """Minutes from `tt` until the next cheap window starts (0 = it starts right now), and that start time."""
         best = None
