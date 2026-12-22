@@ -229,6 +229,9 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     assert a.fit(Desired(Mode.HOLD, 0)) == Desired(Mode.HOLD, 0) and a.fit(Desired(Mode.AUTO)) == Desired(Mode.AUTO)
     a.config.extra["strategy"] = "goodwe"                             # (its power entity is a percentage)
     assert a.fit(Desired(Mode.CHARGE, 3000)).power_w == 3000
+    held["number.w"] = 0.05                                           # 50 (%), whatever the entity's own step
+    act = asyncio.run(a.read())
+    assert (act.set_power_w, act.set_power_step_w) == (1500, 30.0), "GoodWe's own step (1 % in W) is kept"
     a.config.extra["strategy"] = "generic"
     del a.ent["reserve_soc"]
 

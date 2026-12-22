@@ -165,3 +165,9 @@ def test_healthy_batteries_raise_no_alarm_after_a_quiet_week_or_time_away():
         return out
     assert not risen([300] * 10 + [90] * 9 + [300] * 4)                 # home again after nine nights away
     assert risen([300] * 10 + [90] * 9 + [300] * 4 + [450] * 4) and risen([200] * 14 + [320] * 4) == (320, 200)
+
+
+def test_more_lost_in_a_much_busier_week_is_no_drop():
+    """More energy lost because more went through it: the share is what it was, so there is nothing to say."""
+    h = Health({"weeks": {f"2026-W4{i}": {"b": {"in": 10, "out": 9}} for i in range(3)} | {"2026-W43": {"b": {"in": 30, "out": 26.7}}}})
+    assert h.efficiency("b")[-1] == ("2026-W43", 89.0) and h.degraded("b") is None
