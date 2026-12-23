@@ -14,7 +14,7 @@ Victron's CCGX Modbus TCP register list (the dbus-modbustcp attribute list).
 | `power_w` | 842 (s16, W, + charging) | — | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
 | `grid_w` | 820–822 (s16, W per phase) | Summed. | Grid figure when the battery is the grid meter. |
 | `load_w` | 817–819 (W per phase) | Summed. | House load when no other meter gives it. |
-| `pv_w` | 808–810 (AC-coupled) + 850 (DC) | — | `… solar power` sensor, solar used. |
+| `pv_w` | 808–810 (on the AC output) + 811–813 (on the grid side) + 850 (DC) | — | `… solar power` sensor, solar used. |
 | `mode, set_power_w` | 2902 ESS mode (3 = external) and what HomePower set | — | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
@@ -31,8 +31,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 | Wanted | What HomePower sends |
 |---|---|
-| Charge / Discharge at P W | Saves the ESS mode, sets 2902 = 3 and the grid setpoint (VE.Bus 37 / 40 / 41) = battery power + load − solar, worked out again every 9 s. |
-| Hold | Setpoint = load − solar (battery at 0 W). |
+| Charge / Discharge at P W | Saves the ESS mode, sets 2902 = 3 and the grid setpoint (VE.Bus 37 / 40 / 41) = battery power + what the Multi's AC output gives (VE.Bus 23–25, 10 W) − DC solar, worked out again every 9 s. |
+| Hold | Setpoint = AC output − DC solar (battery at 0 W). |
 | Auto | Setpoints 0, ESS mode back as it was (1 if it is on external control and the mode it had is unknown; a mode HomePower never changed is left as it is). |
 
 After a restart while held, ESS mode 3 with HomePower's saved ESS mode reads as Hold, so it is handed back; ESS mode 3 set by another tool reads as unknown and is left alone.

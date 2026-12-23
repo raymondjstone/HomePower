@@ -441,6 +441,7 @@ def test_victron():
     fake.put("h", 842, [(-300) & 0xFFFF, 66])
     fake.put("h", 850, [200])
     fake.put("h", 2902, [1])
+    vebus.fail[("h", 23)] = 2                         # no output power from this Multi: every load taken as being on it
     a = run(d.read())
     assert a.soc == 66 and a.power_w == -300 and a.grid_w == -50 and a.pv_w == 500 and a.load_w == 1200 and a.mode is Mode.AUTO
     run(d.apply(Desired(Mode.CHARGE, 1500)))
@@ -475,6 +476,24 @@ def test_victron():
     assert vebus.closed and fake.closed
     v1 = VictronDriver(cfg("victron", {"vebus_unit": 228}))
     assert v1.phases == 1 and v1.vebus.unit == 228
+
+
+def test_victron_leaves_what_is_on_the_grid_side_out_of_the_setpoint():
+    """#753: loads and solar wired before the Multi do not go through it; solar there still counts as solar."""
+    fake, vebus = FakeModbus(), FakeModbus()
+    d = VictronDriver(cfg("victron", {}), client=fake, vebus=vebus)
+    fake.put("h", 811, [1000, 0, 0])
+    fake.put("h", 817, [1800, 0, 0, 500, 0, 0])       # 1500 W of it on the grid side, 300 W on the output
+    fake.put("h", 842, [0, 50])
+    fake.put("h", 850, [200])
+    fake.put("h", 2902, [1])
+    vebus.put("h", 23, [30, 0, 0])
+    assert run(d.read()).pv_w == 1200 and d.last_quota["pv_grid"] == 1000
+    run(d.apply(Desired(Mode.CHARGE, 2000)))
+    assert vebus.writes[-1] == (37, [2100])           # 2000 + 300 - 200
+    vebus.put("h", 23, [(-40) & 0xFFFF, 0, 0])        # solar on the output gives 400 W more than its loads take
+    run(d.apply(Desired(Mode.DISCHARGE, 1000)))
+    assert vebus.writes[-1] == (37, [(-1600) & 0xFFFF])
 
 
 # ---------------------------------------------------------------- SolarEdge
