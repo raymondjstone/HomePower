@@ -256,9 +256,10 @@ DRIVERS: dict[str, dict[str, Any]] = {
     },
     "goodwe_entities": {
         "modes": ALL_MODES, "form": "entities", "strategy": "goodwe", "connection": [],
+        "sign_flipped": True,     # its battery power is + discharging: the form's box for that starts ticked (#763)
         "entities": [
             _f("soc", "Battery state of charge (%)", ["sensor"], True, r"battery.?state.?of.?charge|soc"),
-            _f("power", "Battery power (W, + charging)", ["sensor"], True, r"battery.?power"),
+            _f("power", "Battery power (W)", ["sensor"], True, r"battery.?power"),
             _f("mode", "Inverter operation mode (select)", ["select"], True, r"operation.?mode|work.?mode"),
             _f("set_power", "Eco mode power (%)", ["number"], True, r"eco.?mode.?power"),
             _f("target_soc", "Eco mode SoC (%)", ["number"], False, r"eco.?mode.?soc"),
@@ -269,8 +270,9 @@ DRIVERS: dict[str, dict[str, Any]] = {
             _m("discharge", "Discharge (eco discharge)", "mode", r"eco.?discharge"),
             _m("hold", "Hold (eco discharge at 0 %)", "mode", r"eco.?discharge"),
         ],
-        "setup_help": ("Set up Home Assistant's own GoodWe integration first (it talks to the inverter on your network), then pick "
-                       "its operation mode and eco mode entities here. The eco mode power is a percentage of the inverter's power, "
+        "setup_help": ("Set up the community GoodWe integration first (mletenay/home-assistant-goodwe-inverter, from HACS; it talks to "
+                       "the inverter on your network), then pick its operation mode and eco mode entities here. The GoodWe "
+                       "integration that comes with Home Assistant does not have the eco mode power, so it is not enough. The eco mode power is a percentage of the inverter's power, "
                        "so set the battery's max charge and discharge power right."),
     },
     "modbus_generic": {
@@ -461,7 +463,7 @@ PROFILES: list[dict[str, Any]] = [
        _EFC + " The panel's batteries as one: their combined level and, on a Smart Home Panel 3, its Storage Output Power. "
        "The panel's grid power is offered on the Meters tab."),
     _p("goodwe", "GoodWe", "GoodWe ET / EH / BT / BH hybrid (through the GoodWe integration)", "goodwe_entities",
-       "Drives Home Assistant's own GoodWe integration: eco charge and eco discharge with the power as a percentage of the "
+       "Drives the community GoodWe integration (from HACS): eco charge and eco discharge with the power as a percentage of the "
        "inverter's, general mode on Auto. Not verified on hardware by HomePower yet: run Test control first."),
     _p("victron_gx_ess", "Victron", "Victron GX with ESS (control)", "victron",
        "Steers an ESS system through the GX device over Modbus TCP: ESS mode 3 (external control) with the grid setpoint per phase "

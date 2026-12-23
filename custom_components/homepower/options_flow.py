@@ -319,7 +319,7 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             marker = vol.Required if f["req"] else vol.Optional
             fields[marker(f"e_{f['k']}")] = sel.EntitySelector(sel.EntitySelectorConfig(domain=f["domains"]))
         if not spec.get("fixed_sign"):
-            fields[vol.Optional("invert_power", default=False)] = bool
+            fields[vol.Optional("invert_power", default=bool(spec.get("sign_flipped")))] = bool
         return self.async_show_form(step_id="entity_details", data_schema=vol.Schema(fields),
                                     description_placeholders={"help": str(spec.get("setup_help") or "")})
 

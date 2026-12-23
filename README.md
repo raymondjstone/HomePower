@@ -199,7 +199,7 @@ What people set HomePower up to do, and where each is described:
 | FoxESS H1 / H3 (and AC / AIO) | Local **Modbus TCP** (LAN port) | Auto, Hold, Charge and Discharge in watts (not yet verified on hardware) |
 | Sungrow SH hybrid | Local **Modbus TCP** (LAN port) | Auto, Hold, Charge and Discharge in watts (not yet verified on hardware) |
 | SolaX hybrid (Gen4 / Gen5) | Local **Modbus TCP** (LAN port or a gateway) | Auto, Hold, Charge and Discharge in watts (not yet verified on hardware) |
-| GoodWe ET / EH / BT / BH | Home Assistant's own **GoodWe** integration's entities (local) | Auto, Hold, Charge and Discharge (as a % of the inverter's power) (not yet verified on hardware) |
+| GoodWe ET / EH / BT / BH | the community **GoodWe** integration's entities (`mletenay/home-assistant-goodwe-inverter`, from HACS; local) | Auto, Hold, Charge and Discharge (as a % of the inverter's power) (not yet verified on hardware) |
 | Victron GX with ESS | Local **Modbus TCP** to the GX device (ESS mode 3) | Auto, Hold, Charge and Discharge in watts (not yet verified on hardware) |
 | Sigenergy SigenStor / Sigen hybrid | Local **Modbus TCP** (the plant, unit id 247; Remote EMS) | Auto, Hold, Charge and Discharge in watts (not yet verified on hardware) |
 | SolarEdge StorEdge / Home Battery | Local **Modbus TCP** (SetApp) | Auto, Hold, Charge and Discharge in watts (not yet verified on hardware) |

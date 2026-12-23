@@ -119,6 +119,7 @@ const pwc = el._collectBattery(null);
 must("Powerwall: entities collected, no connection", pwc.entities.soc === "sensor.pw_charge" && !pwc.connection && JSON.stringify(pwc.mode_map) === "{}", JSON.stringify(pwc));
 await pick("goodwe");
 must("GoodWe: its mode names", root.getElementById("mm-hold") && root.getElementById("b-invchk"));
+must("GoodWe: its power is + discharging, so the box for that starts ticked (#763)", root.getElementById("b-invchk").checked);
 
 // a power entity in kW is shown in W, and the grid figure only ever comes from the server (the meter may be a kWh counter)
 el.hass = { ...el._hass, states: { "sensor.p": { state: "-1.25", attributes: { unit_of_measurement: "kW" } }, "sensor.kwh": { state: "8123", attributes: { unit_of_measurement: "kWh" } } } };
