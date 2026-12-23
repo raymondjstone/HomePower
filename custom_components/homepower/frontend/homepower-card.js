@@ -10,13 +10,37 @@ const hours = (h) => (h == null ? "–" : h < 1 ? _t("card.min", { p0: Math.roun
 // with this file's own ?v= tag. A text a translation lacks is shown in English.
 const V = new URL(import.meta.url).search;
 let EN = null, LOCAL = {}, LANGS = [], LANG = null;
+// One of HomePower's files. A request that fails, or says nothing for a while (a stalled connection), is made again under a
+// new address (a browser may remember a failed one), and the first that arrives is used: one lost request must not leave the
+// page blank until somebody refreshes it. Given up, with the reason, when every try failed or nothing came for a minute.
+let retries = 0;
+const loadFile = (path, get = (url) => import(url), quiet = 8000, giveUp = 60000) => new Promise((resolve, reject) => {
+  let left = 3, open = 0, over = false;
+  const timers = [];
+  const end = (fn, v) => { over = true; timers.forEach(clearTimeout); fn(v); };
+  const go = () => {
+    if (over || !left) return;
+    const again = left-- < 3;
+    open++;
+    const next = setTimeout(go, quiet);
+    timers.push(next);
+    get(path + V + (again ? (V ? "&" : "?") + "retry=" + ++retries : "")).then((m) => { if (!over) end(resolve, m); }, (e) => {
+      if (over) return;
+      open--;
+      clearTimeout(next);
+      if (left) timers.push(setTimeout(go, quiet / 8)); else if (!open) end(reject, e);      // (a second later)
+    });
+  };
+  timers.push(setTimeout(() => end(reject, new Error(`no answer for ${path}`)), giveUp));
+  go();
+});
 const _t = (key, vars) => {
   let s = LOCAL[key] ?? (EN || {})[key];
   if (s == null) return key;
   if (vars) s = s.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.prototype.hasOwnProperty.call(vars, k) ? String(vars[k]) : m));
   return s;
 };
-const TEXTS = import(`./i18n/en.js${V}`).then((m) => { EN = m.default; LANGS = m.LANGS || []; }, () => { EN = {}; });
+const TEXTS = loadFile("./i18n/en.js").then((m) => { EN = m.default; LANGS = m.LANGS || []; }, () => { EN = {}; });
 // Text shown before the translations can have loaded: English.
 const pre = (s) => s;
 
@@ -144,6 +168,8 @@ class HomePowerPageCard extends HTMLElement {
 
   async _load() {
     this._loading = true;
+    // never a blank page while the file comes (what went wrong stays on show while it is tried again)
+    if (!this.firstChild) this._show(pre("Loading HomePower…"));
     try {
       await HomePowerPageCard.load();
     } catch (e) {
@@ -161,13 +187,18 @@ class HomePowerPageCard extends HTMLElement {
 
   async _say(why, detail) {
     await TEXTS;
-    const msg = why === "admin" ? _t("card.page_admin_only") : _t("card.page_could_not_load", { p0: detail });
+    if (this._page) return;             // it loaded meanwhile
+    this._show(why === "admin" ? _t("card.page_admin_only") : _t("card.page_could_not_load", { p0: detail }));
+  }
+
+  _show(msg) {
     this.innerHTML = `<ha-card><div style="padding:16px;color:var(--secondary-text-color)">${esc(msg)}</div></ha-card>`;
   }
 }
 // (The dashboard itself is not admin-only: Home Assistant refuses an admin-only dashboard as the default.)
 // The panel's own file, with the same ?v= tag as the panel loads it, so the page is the one module the sidebar uses (tests replace it).
-HomePowerPageCard.load = () => import(`./homepower-panel.js${V}`);
+HomePowerPageCard.load = () => loadFile("./homepower-panel.js");
+HomePowerPageCard.loadFile = loadFile;      // (for the tests)
 if (!customElements.get("homepower-page-card")) customElements.define("homepower-page-card", HomePowerPageCard);
 
 // A dashboard of the Home Power page alone: "strategy: {type: custom:homepower}" in a new dashboard's raw configuration.

@@ -6,13 +6,39 @@ const V = new URL(import.meta.url).search;
 // Assistant, an open page keeps running these older files (a custom element cannot be redefined): the server tells the
 // page its tag, and a page whose tag differs reloads itself (see _checkVersion).
 const MY_TAG = new URLSearchParams(V).get("v") || "";
+// A tag is the version and a hash of the files. The same files under another version label (a beta made a release) are not older.
+const filesOf = (tag) => String(tag).split("-").pop();
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
 const FILES = ["overview", "charts", "schedules", "inverters", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "help"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en;
+// One of HomePower's files. A request that fails, or says nothing for a while (a stalled connection), is made again under a
+// new address (a browser may remember a failed one), and the first that arrives is used: one lost request must not leave the
+// page blank until somebody refreshes it. Given up, with the reason, when every try failed or nothing came for a minute.
+let retries = 0;
+const loadFile = (path, get = (url) => import(url), quiet = 8000, giveUp = 60000) => new Promise((resolve, reject) => {
+  let left = 3, open = 0, over = false;
+  const timers = [];
+  const end = (fn, v) => { over = true; timers.forEach(clearTimeout); fn(v); };
+  const go = () => {
+    if (over || !left) return;
+    const again = left-- < 3;
+    open++;
+    const next = setTimeout(go, quiet);
+    timers.push(next);
+    get(path + V + (again ? (V ? "&" : "?") + "retry=" + ++retries : "")).then((m) => { if (!over) end(resolve, m); }, (e) => {
+      if (over) return;
+      open--;
+      clearTimeout(next);
+      if (left) timers.push(setTimeout(go, quiet / 8)); else if (!open) end(reject, e);      // (a second later)
+    });
+  };
+  timers.push(setTimeout(() => end(reject, new Error(`no answer for ${path}`)), giveUp));
+  go();
+});
 const READY = (async () => {
-  const [u, enTexts, ...parts] = await Promise.all([import(`./panel-util.js${V}`), import(`./i18n/en.js${V}`), ...FILES.map((f) => import(`./panel-${f}.js${V}`))]);
+  const [u, enTexts, ...parts] = await Promise.all([loadFile("./panel-util.js"), loadFile("./i18n/en.js"), ...FILES.map((f) => loadFile("./panel-" + f + ".js"))]);
   U = u;
   U.setTexts(enTexts.default, null, enTexts.LANGS);   // English; the user's language is laid over it once known (_useLang)
   ({ MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en } = U);
@@ -162,8 +188,11 @@ class HomePowerPanel extends HTMLElement {
   // closed, with a banner meanwhile), and only once for each version: if the browser still hands back the old files, the
   // banner asks for a reload instead of reloading over and over.
   _checkVersion(serverTag) {
-    if (!serverTag || !MY_TAG || serverTag === MY_TAG) { this._staleTag = null; return; }
+    if (!serverTag || !MY_TAG || filesOf(serverTag) === filesOf(MY_TAG)) { this._staleTag = null; return; }
     this._staleTag = serverTag;
+    // Home Assistant still starting: a reload now would leave the user on its launch screen. The next live update asks again.
+    const ha = ((this._hass && this._hass.config) || {}).state;
+    if (ha && ha !== "RUNNING") return;
     let tried = null;
     try { tried = sessionStorage.getItem("homepower.reloadedFor"); } catch (e) { /* storage unavailable */ }
     if (this._modal || tried === serverTag) return;       // shown as a banner (_render); a form open: tried again when it closes
