@@ -11,6 +11,8 @@ on older ones). Unit id 1. 32-bit values (floats and counters) are sent low word
   Battery 1: 57616 model (text), 57648 serial (text), 57666 rated energy (float, Wh), 57668 / 57670 max charge / discharge
   power (float, W), 57708 average temperature (float, degC), 57716 battery power (float, W, + charging), 57718 / 57722
   lifetime discharged / charged (u64, Wh), 57730 SOH (float, %), 57732 state of energy (float, %)
+  Battery 2 and 3: the same 256 and 768 registers on. Storage control steers them all together, so they are read as one
+  battery: powers, energies and capacities added up, the charge level by capacity (#755)
 
 Control is remote control (4): Hold = charge from excess solar only (it does not discharge), Charge = charge from solar and
 grid at a charge limit (AC charging allowed), Discharge = maximise export at a discharge limit. A command runs for its timeout
@@ -34,6 +36,7 @@ REMOTE = 4
 CMD_EXCESS_PV, CMD_PV_AND_AC, CMD_EXPORT, CMD_SELF = 1, 3, 4, 7
 TIMEOUT_S = 3600
 LO = "little"
+MORE = (256, 768)               # where battery 2 and 3 are, from battery 1
 
 
 def f32(regs: list[int], i: int = 0) -> float | None:
@@ -62,12 +65,49 @@ class SolarEdgeDriver(VendorModbusDriver):
         "command_mode": ("Storage command mode", "", "live"), "charge_limit": ("Storage charge limit", "W", "live"),
         "discharge_limit": ("Storage discharge limit", "W", "live")}
 
+    def __init__(self, *a: Any, **kw: Any) -> None:
+        super().__init__(*a, **kw)
+        self._units: dict[int, float] | None = None      # each battery there is: its offset -> its rated energy (Wh)
+
+    async def _found(self) -> dict[int, float]:
+        """The batteries connected, looked for once: the first always, another when it gives a rated energy."""
+        if self._units is None:
+            units = {}
+            for off in (0, *MORE):
+                r = await self.optional(self.holding, 57666 + off, 2)
+                wh = f32(r) if r else None
+                if off == 0 or (wh is not None and wh > 0):
+                    units[off] = wh or 0.0
+            self._units = units
+        return self._units
+
+    async def _batteries(self) -> dict[str, Any]:
+        """The batteries' readings as one battery's."""
+        units = await self._found()
+        got = {0: await self.holding(57708, 26)}                                 # 57708 temp ... 57732-33 SOE
+        for off in list(units)[1:]:
+            if (r := await self.optional(self.holding, 57708 + off, 26)) is not None:
+                got[off] = r
+
+        def each(i: int) -> list[float]:
+            return [v for b in got.values() if (v := f32(b, i)) is not None]
+        levels = [(pct(f32(b, 24)), units[off]) for off, b in got.items()]
+        size = sum(wh for _, wh in levels)
+        soe = levels[0][0]
+        if len(levels) > 1:
+            known = [(lv, wh if size else 1.0) for lv, wh in levels if lv is not None and (wh or not size)]
+            soe = round(sum(lv * wh for lv, wh in known) / sum(wh for _, wh in known), 1) if known else None
+        power, soh, temp = each(8), [v for v in each(22) if v > 0], each(0)
+        return {"soe": soe, "soh": min(soh) if soh else None, "battery_power": sum(power) if power else None,
+                "temp": min(temp) if temp else None, "discharged": sum(u64(b, 10) for b in got.values()) / 1000,
+                "charged": sum(u64(b, 14) for b in got.values()) / 1000, "all": len(got) == len(units)}
+
     async def _read(self) -> Actual:
-        b = await self.holding(57708, 26)                # 57708 temp ... 57732-33 SOE
+        b = await self._batteries()
+        complete = b.pop("all")
         s = await self.holding(CONTROL, 14)              # 57348 ... 57361
-        soe, soh = pct(f32(b, 24)), f32(b, 22)
-        q: dict[str, Any] = {"soe": soe, "soh": soh, "battery_power": f32(b, 8), "temp": f32(b, 0),
-                             "discharged": u64(b, 10) / 1000, "charged": u64(b, 14) / 1000, "control_mode": s[0],
+        soe, soh = b["soe"], b["soh"]
+        q: dict[str, Any] = {**b, "control_mode": s[0],
                              "ac_policy": s[1], "command_mode": s[9], "charge_limit": f32(s, 10), "discharge_limit": f32(s, 12)}
         mode: Mode = Mode.AUTO
         set_w: int | None = None
@@ -80,14 +120,20 @@ class SolarEdgeDriver(VendorModbusDriver):
                 mode, set_w = Mode.DISCHARGE, int(q["discharge_limit"] or 0)
         self.last_quota = q
         return Actual(online=True, soc=soe, power_w=q["battery_power"], mode=mode, set_power_w=set_w, temp_c=q["temp"],
-                      soh=soh if soh is not None and 0 < soh <= 100 else None, own_kwh=(q["charged"], q["discharged"]))
+                      soh=soh if soh is not None and 0 < soh <= 100 else None, own_kwh=(q["charged"], q["discharged"]) if complete else None)
 
     async def _probe(self) -> dict[str, Any]:
-        b = await self.holding(57708, 26)
+        self._units = None                                             # (looked for again: one may have been added)
+        b = await self._batteries()
         info = await self.optional(self.holding, 57616, 56)          # model, version, serial, address, rated energy, limits
-        out: dict[str, Any] = {"soc": pct(f32(b, 24)), "power_w": f32(b, 8), "model": "SolarEdge battery"}
+        out: dict[str, Any] = {"soc": b["soe"], "power_w": b["battery_power"], "model": "SolarEdge battery"}
         if info:
-            rated, mc, md = f32(info, 50), f32(info, 52), f32(info, 54)
+            rated, mc, md = f32(info, 50) or 0.0, f32(info, 52) or 0.0, f32(info, 54) or 0.0
+            for off, wh in list((await self._found()).items())[1:]:
+                more = await self.optional(self.holding, 57668 + off, 4)
+                rated += wh
+                mc += (f32(more, 0) or 0.0) if more else 0.0
+                md += (f32(more, 2) or 0.0) if more else 0.0
             out.update(model=text(info[:16]) or "SolarEdge battery", serial=text(info[32:48]),
                        capacity_wh=int(rated) if rated else None, max_charge_w=int(mc) if mc else None,
                        max_discharge_w=int(md) if md else None)

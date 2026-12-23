@@ -25,7 +25,7 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 |---|---|
 | Model | 57616, 16 registers (text) |
 | Serial | 57648, 16 registers (text) |
-| Capacity | 57666 (float, Wh) |
+| Capacity | 57666 (float, Wh); a second and third battery (256 and 768 registers on) are added, and read with the first as one battery |
 | Max charge / discharge | 57668 / 57670 (float, W) |
 
 ## Control

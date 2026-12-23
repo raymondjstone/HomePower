@@ -252,6 +252,16 @@ def test_huawei():
     assert fake.writes[-3:] == [(47100, [0]), (47249, [0, 0]), (47083, [0])]
     fake.fail[("h", 37113)] = 2
     assert run(d.read()).grid_w is None
+    # two LUNA2000 stacks: the two together, not the first alone (#755)
+    fake.put("h", 37760, [430, 0, 2, 0, 0, *words32(-4000)])
+    fake.put("h", 37780, [*words32(30000), *words32(20000)])
+    a = run(d.read())
+    assert a.soc == 43 and a.power_w == -4000 and a.own_kwh == (300, 200) and a.status == "running"
+    assert run(d.probe())["power_w"] == -4000
+    fake.fail[("h", 37780)] = 2
+    assert run(d.read()).own_kwh == (123.45, 100.0)
+    fake.fail[("h", 37760)] = 2
+    assert run(d.read()).soc == 51.2
     fake.put("h", 37758, words32(10000))
     fake.put("h", 30000, [0x5355, 0x4E32] + [0] * 13 + [0x4142] + [0] * 9)
     p = run(d.probe())
@@ -522,6 +532,28 @@ def _se_battery(fake, soe=55.0, power=-800.0):
     b[10:14] = [*words32(120000, "little"), 0, 0]
     b[14:18] = [*words32(150000, "little"), 0, 0]
     fake.put("h", 57708, b)
+
+
+def test_solaredge_two_batteries_are_one():
+    """#755: storage control steers every battery of the inverter, so all of them are read."""
+    d, fake, _ = make(SolarEdgeDriver)
+    fake.fail[("h", 57666 + 768)] = 2                    # no third
+    _se_battery(fake, soe=40.0, power=-1000.0)
+    first = [fake.h[57708 + k] for k in range(26)]
+    _se_battery(fake, soe=70.0, power=-500.0)
+    fake.put("h", 57708 + 256, [fake.h[57708 + k] for k in range(26)])
+    fake.put("h", 57708, first)
+    info = [0] * 56
+    info[50:52], info[52:54], info[54:56] = to_f32(10000.0), to_f32(5000.0), to_f32(5000.0)
+    fake.put("h", 57616, info)
+    fake.put("h", 57666 + 256, [*to_f32(5000.0), *to_f32(2500.0), *to_f32(2500.0)])
+    p = run(d.probe())
+    assert p["capacity_wh"] == 15000 and p["max_charge_w"] == 7500 and p["max_discharge_w"] == 7500 and p["power_w"] == -1500
+    a = run(d.read())
+    assert a.soc == 50 and a.power_w == -1500 and a.own_kwh == (300, 240)       # (40 % of 10 kWh + 70 % of 5 kWh) / 15
+    fake.fail[("h", 57708 + 256)] = 2                    # the second not answering for a moment
+    a = run(d.read())
+    assert a.soc == 40 and a.own_kwh is None
 
 
 def test_solaredge_float_helpers():
