@@ -621,12 +621,20 @@ class PricesMixin:
                 "x1_limit_w": self._x1_export_limit({k: v.actual for k, v in self._snap.devices.items()}),
                 "export_now_w": self.day_plan.export_now_w if getattr(self, "day_plan", None) else None}
 
-    def _cycling(self, did: str, rates: RateTable | None, now: datetime) -> dict[str, Any] | None:
+    def _day_ahead(self, rates: RateTable | None, now: datetime) -> list[float]:
+        """The import prices of the next 24 h, for _cycling: the same for every battery, so worked out once (#766)."""
+        if rates is None:
+            return []
+        unit = self._unit(rates)
+        return [to_main_units(x.price, unit) for x in rates.slots_between(now, now + timedelta(hours=24))]
+
+    def _cycling(self, did: str, rates: RateTable | None, now: datetime, ahead: list[float] | None = None) -> dict[str, Any] | None:
         """What storing a kWh in this battery is worth right now: the cheapest import in the next 24 h against the dearest
         price it could avoid, at this battery's own measured round-trip efficiency (or an 85 % estimate until it has one)."""
         if rates is None:
             return None
-        ahead = [to_main_units(x.price, self._unit(rates)) for x in rates.slots_between(now, now + timedelta(hours=24))]
+        if ahead is None:
+            ahead = self._day_ahead(rates, now)
         if len(ahead) < 2:
             return None
         eff = self.health.overall(did, RECENT_WEEKS)        # its last few judged weeks: one week alone can be off

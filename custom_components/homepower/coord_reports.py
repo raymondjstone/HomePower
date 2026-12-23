@@ -81,6 +81,7 @@ class ReportsMixin:
         _combined: Any
         _condition_ok: Any
         _cycling: Any
+        _day_ahead: Any
         _event_windows: Any
         _export_better: Any
         _dispatch_found: Any
@@ -665,6 +666,7 @@ class ReportsMixin:
         day, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
         rates = self._rates()
         house_w = self._house_now(actuals)
+        ahead = self._day_ahead(rates, now)
         return {
             "devices": out,
             "meters": self.meters_view(), "curtail": self.curtail_view(),
@@ -695,7 +697,7 @@ class ReportsMixin:
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "left_out_weeks": self.health.left_out(a.config.device_id),
                                              "warning": self.health.degraded(a.config.device_id),
-                                             "cycling": self._cycling(a.config.device_id, rates, now),
+                                             "cycling": self._cycling(a.config.device_id, rates, now, ahead),
                                              "capacity_wh": self.capacity.measured(a.config.device_id),
                                              "capacity_runs": len(self.capacity.est.get(a.config.device_id, [])),
                                              "set_wh": a.config.caps.capacity_wh,

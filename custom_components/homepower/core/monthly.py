@@ -25,7 +25,8 @@ def money(amount: float, currency: str) -> str:
 
 
 def month_keys(days: dict[str, Any], month: str) -> list[str]:
-    return sorted(k for k in days if k.startswith(month + "-"))
+    prefix = month + "-"
+    return sorted([k for k in days if k.startswith(prefix)])      # (twelve reports over years of days, at every live update: #766)
 
 
 def month_name(month: str) -> str:
