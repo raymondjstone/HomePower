@@ -167,10 +167,15 @@ def band_of(power_w: float) -> int:
 class PowerEff:
     """Each battery's one-way efficiency at each power level, per day: while charging, the stored energy gained (from its
     charge level) per kWh that went in; while discharging, the kWh that came out per kWh of stored energy it used. Their
-    product is the round trip for that pair of powers. The charge level moves in whole points, so a band needs a few kWh
-    through it before its figure means much; days marked as bad data (#285) are left out."""
+    product is the round trip for that pair of powers. Days marked as bad data (#285) are left out.
+
+    The charge level moves in steps (whole points, some batteries minutes late), so a step says nothing of the power at that
+    moment: it is set against all the energy since the step before (#751). A stretch between two steps counts when it all went
+    one way, nearly all of it at one power level, without standing idle for long in between; the others are left out."""
 
     KEEP_DAYS = 30
+    MOSTLY = 0.8             # this much of a stretch's energy at one power level: the stretch is that level's
+    IDLE_MAX_S = 600.0       # idle this long within a stretch: its own drain is in the step too
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[list[float]]]]] = {}
@@ -184,6 +189,8 @@ class PowerEff:
                         self.days.setdefault(day, {}).setdefault(str(did), {})[side] = [
                             [finite(x[0]), finite(x[1])] if isinstance(x, list) and len(x) == 2 else [0.0, 0.0] for x in rows]
         self._last: dict[str, tuple[float, float]] = {}     # battery -> (stored kWh, wall time) at its last reading
+        # battery -> the energy since its level last changed: (side, band) -> kWh, and the seconds idle ("" , 0). None until a first change
+        self._open: dict[str, dict[tuple[str, int], float] | None] = {}
         from .baddata import NONE
         self.bad = NONE
 
@@ -194,23 +201,36 @@ class PowerEff:
         for devs in self.days.values():
             devs.pop(did, None)
         self._last.pop(did, None)
+        self._open.pop(did, None)
 
     def add(self, day: str, did: str, wall: float, stored_kwh: float | None, power_w: float | None, in_kwh: float, out_kwh: float) -> None:
         last = self._last.pop(did, None)
         if stored_kwh is None:
             return
         self._last[did] = (stored_kwh, wall)
-        if last is None or power_w is None or not 0 < wall - last[1] <= MAX_STEP_S or abs(power_w) < IDLE_W:
+        if last is None or power_w is None or not 0 < wall - last[1] <= MAX_STEP_S:
+            self._open.pop(did, None)                    # energy missed: wait for the next change of level
             return
+        part = self._open.get(did)
+        if part is not None:
+            if abs(power_w) < IDLE_W:
+                part["", 0] = part.get(("", 0), 0.0) + wall - last[1]
+            else:
+                key = ("c" if power_w > 0 else "d", band_of(power_w))
+                part[key] = part.get(key, 0.0) + max(0.0, in_kwh if power_w > 0 else out_kwh)
         moved = stored_kwh - last[0]
-        side, energy, stored = ("c", in_kwh, moved) if power_w > 0 else ("d", out_kwh, -moved)
-        if energy <= 0:
+        if moved == 0:
+            return
+        self._open[did] = {}
+        if not part or part.pop(("", 0), 0.0) > self.IDLE_MAX_S or len({side for side, _b in part}) != 1:
+            return
+        energy, (side, b) = sum(part.values()), max(part, key=lambda k: part[k])
+        if energy <= 0 or part[side, b] < self.MOSTLY * energy:
             return
         r = self.days.setdefault(day, {}).setdefault(did, {})
         rows = r.setdefault(side, [[0.0, 0.0] for _ in BANDS])
-        b = band_of(power_w)
         rows[b][0] += energy
-        rows[b][1] += stored
+        rows[b][1] += moved if side == "c" else -moved
         _trim(self.days, self.KEEP_DAYS)
 
     def view(self, did: str) -> dict[str, Any] | None:
