@@ -432,6 +432,25 @@ def test_foxess(model):
     assert run(d.probe())["model"].startswith("FoxESS")
 
 
+def test_sungrow_no_value_and_rated_power():
+    """#754: 0x7FFFFFFF is no reading; a forced power above the inverter's rating would be refused."""
+    d, fake, _ = make(SungrowDriver, max_c=10600, max_d=10600)
+    none = [0xFFFF, 0x7FFF]
+    fake.put("i", 13022, [555, 990, 231])
+    fake.put("i", 5213, none)
+    fake.put("i", 13007, none + none)
+    a = run(d.read())
+    assert a.online and a.power_w is None and a.grid_w is None and a.load_w is None and a.soc == 55.5
+    fake.put("i", 5627, [100])
+    run(d.apply(Desired(Mode.CHARGE, 10600)))
+    assert (13051, [10000]) in fake.writes
+    assert run(d.read()).set_power_w == 10600         # as asked, so it is not sent again every cooldown
+    d2, fake2, _ = make(SungrowDriver, max_c=10600)
+    fake2.fail[("i", 5627)] = 2
+    run(d2.apply(Desired(Mode.CHARGE, 10600)))
+    assert (13051, [10600]) in fake2.writes
+
+
 # ---------------------------------------------------------------- Victron
 def test_victron():
     fake, vebus, saved = FakeModbus(), FakeModbus(), []

@@ -5,7 +5,7 @@ low word first. A WiNet-S takes few connections at a time and needs current firm
 
   Input: 13022 SOC (0.1 %), 13023 SOH (0.1 %), 13024 battery temperature (i16, 0.1 degC), 5213-14 battery power (i32, W,
   + discharging), 13009-10 export power (i32, W, + exporting), 13007-08 load power (i32, W), 5016-17 total DC (solar) power
-  (u32, W), 13040-41 / 13026-27 lifetime battery charge / discharge (u32, 0.1 kWh), 4989-98 serial (text), 4999 device type
+  (u32, W), 5627 rated battery power of the inverter (0.1 kW; a forced power above it is refused), 13040-41 / 13026-27 lifetime battery charge / discharge (u32, 0.1 kWh), 4989-98 serial (text), 4999 device type
   Holding: 13049 EMS mode (0 self-consumption, 2 forced, 3 external EMS), 13050 forced command (0xAA charge, 0xBB discharge,
   0xCC stop), 13051 forced power (W), 33046 / 33047 battery max charge / discharge power (10 W a step)
 
@@ -13,6 +13,9 @@ Charge / Discharge set the power and command first, then forced mode; Hold is fo
 still, the solar goes to the house and the grid). Auto puts back the EMS mode the inverter had before HomePower changed it
 (self-consumption if it never knew and the inverter is forced; an EMS mode HomePower never changed is left alone), kept
 across a restart.
+
+A signed 32-bit value it does not have now (battery power while the inverter restarts, load and export with its meter
+disconnected) reads 0x7FFFFFFF: unknown, not 2 GW (#754).
 
 The registers are from Sungrow's Modbus document as mkaiser's Sungrow SHx Modbus package defines them (read for the protocol
 only, no code taken). Check which of your model's registers answer in Diagnostics; not verified on hardware by HomePower.
@@ -26,6 +29,12 @@ from .vendor_modbus import VendorModbusDriver, pct, s16, s32, text, u32
 EMS_SELF, EMS_FORCED = 0, 2
 CMD_CHARGE, CMD_DISCHARGE, CMD_STOP = 0xAA, 0xBB, 0xCC
 LO = "little"
+NO_VALUE = 0x7FFFFFFF
+
+
+def _i32(regs: list[int], at: int = 0) -> int | None:
+    v = s32(regs, at, LO)
+    return None if v == NO_VALUE else v
 
 
 class SungrowDriver(VendorModbusDriver):
@@ -39,6 +48,10 @@ class SungrowDriver(VendorModbusDriver):
         "ems_mode": ("EMS mode selection", "", "live"), "command": ("Battery forced charge discharge cmd", "", "live"),
         "forced_power": ("Battery forced charge discharge power", "W", "live")}
 
+    def __init__(self, *a: Any, **kw: Any) -> None:
+        super().__init__(*a, **kw)
+        self._rated: int | None = None              # the most a forced charge or discharge takes (W; 0: it does not say)
+
     async def _read(self) -> Actual:
         b = await self.inputs(13022, 3)
         bp = await self.optional(self.inputs, 5213, 2)
@@ -48,23 +61,25 @@ class SungrowDriver(VendorModbusDriver):
         dis = await self.inputs(13026, 2)
         ctl = await self.holding(13049, 3)
         soc = pct(b[0] / 10)
-        q: dict[str, Any] = {"soc": soc, "soh": b[1] / 10, "temp": s16(b[2]) / 10, "load": s32(flow, 0, LO),
-                             "export": s32(flow, 2, LO), "dc": u32(dc, 0, LO), "charged": u32(chg, 0, LO) / 10,
+        q: dict[str, Any] = {"soc": soc, "soh": b[1] / 10, "temp": s16(b[2]) / 10, "load": _i32(flow),
+                             "export": _i32(flow, 2), "dc": u32(dc, 0, LO), "charged": u32(chg, 0, LO) / 10,
                              "discharged": u32(dis, 0, LO) / 10, "ems_mode": ctl[0],
                              "command": {CMD_CHARGE: "charge", CMD_DISCHARGE: "discharge", CMD_STOP: "stop"}.get(ctl[1], ctl[1]),
                              "forced_power": ctl[2]}
         power = None
         if bp is not None:
-            q["battery_power"] = s32(bp, 0, LO)
-            power = -float(q["battery_power"])
+            q["battery_power"] = _i32(bp)
+            power = None if q["battery_power"] is None else -float(q["battery_power"])
         if ctl[0] != EMS_FORCED:
             mode, set_w = Mode.AUTO, None
         elif ctl[1] in (CMD_CHARGE, CMD_DISCHARGE) and ctl[2]:
             mode, set_w = (Mode.CHARGE if ctl[1] == CMD_CHARGE else Mode.DISCHARGE), ctl[2]
         else:
             mode, set_w = Mode.HOLD, 0
+        if self._held is not None and self._rated and set_w == self._rated:
+            set_w = max(self._rated, self.watts(self._held))     # held at the inverter's own most: not a difference to send again
         self.last_quota = q
-        return Actual(online=True, soc=soc, power_w=power, grid_w=-q["export"], pv_w=q["dc"], load_w=q["load"], mode=mode,
+        return Actual(online=True, soc=soc, power_w=power, grid_w=None if q["export"] is None else -q["export"], pv_w=q["dc"], load_w=q["load"], mode=mode,
                       set_power_w=set_w, temp_c=q["temp"], soh=q["soh"] if 0 < q["soh"] <= 100 else None,
                       own_kwh=(q["charged"], q["discharged"]))
 
@@ -91,6 +106,9 @@ class SungrowDriver(VendorModbusDriver):
             if ems != EMS_FORCED:
                 self.remember({"ems": ems})                      # the inverter's own EMS mode, put back on Auto
         cmd = CMD_CHARGE if desired.mode is Mode.CHARGE else CMD_DISCHARGE if desired.mode is Mode.DISCHARGE else CMD_STOP
-        await w(13051, self.watts(desired, 65000))
+        if self._rated is None:
+            got = await self.optional(self.inputs, 5627, 1)
+            self._rated = got[0] * 100 if got and got[0] != 0xFFFF else 0
+        await w(13051, self.watts(desired, self._rated or 65000))
         await w(13050, cmd)
         await w(13049, EMS_FORCED)
