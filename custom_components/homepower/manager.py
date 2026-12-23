@@ -302,7 +302,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, I
         if needs == "http":
             return cls(cfg, async_get_clientsession(self.hass), **kept)
         if needs == "homewizard":
-            return cls(cfg, async_get_clientsession(self.hass), tokens=self._hw_token, on_token=self._keep_hw_token)
+            return cls(cfg, async_get_clientsession(self.hass), tokens=self._hw_token, on_token=self._keep_hw_token, **kept)
         if needs == "hass":
             return cls(cfg, self.hass)
         return cls(cfg, self.hass, **kept)                       # "hass+orig"

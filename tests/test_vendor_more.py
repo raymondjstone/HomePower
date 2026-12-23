@@ -10,7 +10,7 @@ import pytest
 from core import strategies
 from core.models import Capabilities, Desired, DeviceConfig, Mode
 from hp.drivers import hoymiles as hoy
-from hp.drivers.homewizard_battery import HomeWizardBatteryDriver
+from hp.drivers.homewizard_battery import BOTH, HomeWizardBatteryDriver
 from hp.drivers.hoymiles import HoymilesDriver, HoymilesError
 from hp.drivers.powerwall import PowerwallDriver, PowerwallError
 
@@ -88,6 +88,46 @@ def test_homewizard_battery_pairs_reads_and_steers():
     hw.fail["/api/batteries"] = Resp(200, {"nothing": 1})
     kept["10.0.0.2"] = "NEW"
     assert not run(d.read()).online and "no Plug-In Batteries" in d.last_error
+
+
+class FakeHw22(FakeHw):
+    """A group with permissions (API 2.2 on), as HomeWizard documents them: standby empties them, zero with none is standby."""
+    def __init__(self, mode="zero", permissions=("charge_allowed", "discharge_allowed")):
+        super().__init__()
+        self.mode, self.perm = mode, list(permissions)
+
+    def request(self, method, url, json=None, **kw):
+        if url.endswith("/api/batteries"):
+            self.asked.append((method, json))
+            if method == "PUT":
+                self.mode = json["mode"]
+                self.perm = json.get("permissions", [] if self.mode in ("standby", "to_full") else self.perm)
+                if self.mode == "zero" and not self.perm:
+                    self.mode = "standby"
+            return Resp(200, {"mode": self.mode, "permissions": self.perm, "power_w": 0, "battery_count": 1})
+        return super().request(method, url, json=json, **kw)
+
+
+def test_homewizard_battery_goes_back_to_its_own_mode():
+    """#759: Auto puts back the group's own mode and permissions; zero alone after standby would stay in standby."""
+    modes = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD})
+    conf = cfg("homewizard_battery", {"host": "10.0.0.2"}, modes)
+    for mode, perm in (("zero", BOTH), ("zero", ["charge_allowed"]), ("predictive", BOTH)):
+        hw, saved = FakeHw22(mode, perm), []
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, on_orig=saved.append)
+        assert run(d.read()).mode is Mode.AUTO
+        run(d.apply(Desired(Mode.AUTO)))
+        assert not [a for a in hw.asked if a[0] == "PUT"]            # already its own: left alone
+        run(d.apply(Desired(Mode.HOLD)))
+        assert saved == [{"mode": mode, "permissions": perm}] and hw.mode == "standby"
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, orig=saved[0], on_orig=saved.append)      # (restarted while held)
+        run(d.apply(Desired(Mode.CHARGE)))
+        run(d.apply(Desired(Mode.AUTO)))
+        assert hw.mode == mode and saved[-1] is None and (mode != "zero" or hw.perm == perm)
+    hw = FakeHw22("standby", [])
+    d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get)
+    run(d.apply(Desired(Mode.AUTO)))                                 # nothing known of what it had
+    assert hw.mode == "zero" and hw.perm == BOTH
 
 
 def test_homewizard_battery_without_a_battery_address_or_counters():
