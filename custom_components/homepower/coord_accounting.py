@@ -80,6 +80,7 @@ class AccountingMixin:
         trials: dict[str, Any]
         firmware: Any
         _notify: Any
+        _paid_per_kwh: dict[str, float]
         shadow_wants: dict[str, Desired]
         traces: CommandTrace
         usage: UsageHistory
@@ -160,6 +161,7 @@ class AccountingMixin:
 
     def _account(self, now: datetime, wall: float, actuals: dict[str, Actual], grid: float | None, rates: RateTable | None) -> None:
         """Energy counters and the savings ledger (an estimate: see core/energy.py)."""
+        self._paid_per_kwh = {}
         steps: dict[str, tuple[float, float]] = {}
         for did, act in actuals.items():
             steps[did] = self.meter.add(f"bat:{did}", wall, act.power_w if act.online else None)
@@ -266,7 +268,10 @@ class AccountingMixin:
         for did, act in actuals.items():
             d_in, d_out = steps.get(did, (0.0, 0.0))
             stored = act.soc / 100 * caps.get(did, 0) / 1000 if act.online and act.soc is not None and did in caps else None
-            saved += self.ledger.add(day, did, d_in, 1.0 if did in forced else shares.get(did, 0.0), d_out, exp_share, price, exp_price, stored, first,
+            share = 1.0 if did in forced else shares.get(did, 0.0)
+            if price is not None:
+                self._paid_per_kwh[did] = share * price      # (the battery losses' price, core/advice.py)
+            saved += self.ledger.add(day, did, d_in, share, d_out, exp_share, price, exp_price, stored, first,
                                      caps.get(did, 0) / 1000) or 0.0
         self.ledger.forget(set(caps))
         # lifetime money counters (kept with the energy counters) for the 'total' sensors that Home Assistant keeps statistics of

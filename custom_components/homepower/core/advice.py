@@ -45,7 +45,8 @@ def _trim(days: dict[str, Any], keep: int) -> None:
 
 class LossLog:
     """Each battery's energy in and out per day, its stored energy at the day's first and last reading, what the charging
-    cost, and the energy it lost while idle. A day's loss is what went in less what came out, less what it still holds more
+    cost (the price paid for each kWh put in, solar free: not the ledger's cost per stored kWh, which has the losses in it
+    already), and the energy it lost while idle. A day's loss is what went in less what came out, less what it still holds more
     than at the start: so a day that ends fuller is not counted as a loss."""
 
     KEEP_DAYS = 21
@@ -74,7 +75,7 @@ class LossLog:
     def add(self, day: str, did: str, wall: float, in_kwh: float, out_kwh: float, stored_kwh: float | None, power_w: float | None,
             price: float | None) -> None:
         """One step for one battery: energy in and out since the last reading, the energy it holds now (None unknown), its
-        power now and the price now (main units per kWh, None unknown)."""
+        power now and what a kWh of the energy going in costs now (main units, None unknown)."""
         r = self.days.setdefault(day, {}).setdefault(did, {"in": 0.0, "out": 0.0, "s0": None, "s1": None, "cost": 0.0,
                                                             "priced": 0.0, "idle": 0.0, "idle_s": 0.0})
         r["in"] = (r["in"] or 0.0) + max(0.0, in_kwh)

@@ -3,10 +3,14 @@ state of health the battery reports, has fallen well below what the battery shou
 
 A run is a stretch of charging (or of discharging) that moves the charge level a long way. The energy that went in (or out),
 divided by how far the charge level moved, is what the whole battery holds: 6 kWh moving it 60 points means 10 kWh. A pause of
-a few minutes does not end a run; a change of direction, a long pause or a gap in the readings does. Charging reads a little
-high and discharging a little low (losses inside the battery), so the median of several runs of both kinds is taken."""
+a few minutes does not end a run; a change of direction, a long pause or a gap in the readings does.
+
+Charging reads high and discharging low, by what is lost on the way in and on the way out (10 to 20% each on real batteries).
+Each kind has its own median, and the capacity is the geometric mean of the two, in which like losses cancel. One median over
+both followed whichever kind came last: the same battery read 15% too much after a week of night charges, or 17% too little."""
 from __future__ import annotations
 
+from math import sqrt
 from statistics import median
 from typing import Any
 
@@ -16,24 +20,38 @@ MIN_SWING = 30          # points of charge a run must move to give an estimate
 IDLE_W = 50             # below this the battery is neither charging nor discharging
 PAUSE_S = 900           # a pause inside a run is allowed this long
 GAP_S = 180             # readings further apart than this end the run (the energy between them is not known)
-KEEP = 12               # estimates kept per battery
+KEEP = 12               # estimates kept per battery, of each kind (charging, discharging)
+LATEST = 6              # the newest of each kind the figure is taken from
 NEED = 3                # estimates needed before a measured capacity is given
 LOW_SHARE = 0.8         # a measured capacity below this share of the one set is warned about
+OUT_ONLY = 0.8          # ... with only discharging runs to go by, below this part of that share: they read this low on a good battery
+CHARGING, DISCHARGING, UNKNOWN = 1, -1, 0      # an estimate's kind (unknown: saved before it was recorded)
 LOW_SOH = 70            # a reported state of health below this is warned about
 JUMP_PTS = 3            # charge-level points a step may move beyond what its energy could (whole-point steps, a late update)
 
 
 class CapacityLog:
     def __init__(self, data: dict[str, Any] | None = None) -> None:
-        self.est: dict[str, list[tuple[str, float]]] = {}
+        self.est: dict[str, list[tuple[str, float, int]]] = {}
         for did, rows in (data or {}).items() if isinstance(data, dict) else ():
-            good = [(r[0], finite(r[1])) for r in rows if isinstance(r, (list, tuple)) and len(r) == 2 and is_day(r[0])
-                    and finite(r[1], -1.0) > 0] if isinstance(rows, list) else []
+            good = [(r[0], finite(r[1]), r[2] if len(r) == 3 and r[2] in (CHARGING, DISCHARGING) else UNKNOWN) for r in rows
+                    if isinstance(r, (list, tuple)) and len(r) in (2, 3) and is_day(r[0]) and finite(r[1], -1.0) > 0] if isinstance(rows, list) else []
             if good:
-                self.est[str(did)] = good[-KEEP:]
+                self.est[str(did)] = self._newest(good)
         self._run: dict[str, dict[str, Any]] = {}
         from .baddata import NONE
         self.bad = NONE           # periods marked as bad data (#285): estimates from those days are left out (set by the coordinator)
+
+    @staticmethod
+    def _newest(rows: list[tuple[str, float, int]]) -> list[tuple[str, float, int]]:
+        """The newest KEEP of each kind, in order: daily charges must not push the rarer long discharges out."""
+        seen: dict[int, int] = {}
+        out = []
+        for r in reversed(rows):
+            seen[r[2]] = seen.get(r[2], 0) + 1
+            if seen[r[2]] <= KEEP:
+                out.append(r)
+        return out[::-1]
 
     def observe(self, did: str, day: str, now_s: float, soc: float | None, power_w: float | None, capacity_wh: float) -> float | None:
         """One reading (power + charging, - discharging). Returns the new estimate in Wh when this reading ended a run that gave one."""
@@ -86,18 +104,25 @@ class CapacityLog:
         cap = float(run["wh"] / (swing / 100))
         if not 0.3 * capacity_wh <= cap <= 1.5 * capacity_wh:
             return None              # far from anything this battery could be: a reading problem, not its capacity
-        self.est[did] = (self.est.get(did, []) + [(day, round(cap))])[-KEEP:]
+        self.est[did] = self._newest(self.est.get(did, []) + [(day, round(cap), run["dir"])])
         return cap
 
     def measured(self, did: str) -> float | None:
-        """The usable capacity (Wh): the median of the latest estimates, once there are enough of them."""
+        """The usable capacity (Wh), once there are enough estimates: between what charging and what discharging give. With one
+        kind only (or estimates from before the kind was recorded), the median of the latest."""
         rows = [r for r in self.est.get(did, []) if not self.bad.day(did, r[0])]
-        return float(median(v for _d, v in rows[-6:])) if len(rows) >= NEED else None
+        into, out = ([r[1] for r in rows if r[2] == kind][-LATEST:] for kind in (CHARGING, DISCHARGING))
+        if into and out and len(into) + len(out) >= NEED:
+            return round(sqrt(median(into) * median(out)), 1)
+        return float(median(r[1] for r in rows[-LATEST:])) if len(rows) >= NEED else None
+
+    def _out_only(self, did: str) -> bool:
+        return all(r[2] == DISCHARGING for r in self.est.get(did, []) if not self.bad.day(did, r[0]))
 
     def warning(self, did: str, capacity_wh: float, soh: float | None = None) -> str | None:
         """Plain words when the battery holds clearly less than it should, else None."""
         m = self.measured(did)
-        if m is not None and capacity_wh > 0 and m < LOW_SHARE * capacity_wh:
+        if m is not None and capacity_wh > 0 and m < LOW_SHARE * capacity_wh * (OUT_ONLY if self._out_only(did) else 1):
             return (f"its measured usable capacity is about {m / 1000:.1f} kWh, {round(100 * m / capacity_wh)}% of the "
                     f"{capacity_wh / 1000:.1f} kWh set for it. Check its state of health in the battery's own app, or set its capacity "
                     "to match so the plans use what it really holds")

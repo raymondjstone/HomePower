@@ -9,8 +9,9 @@ from collections.abc import Iterable
 from typing import Any
 
 # words in an entity id that name a big, shiftable load (EV chargers by brand, evcc, heat pumps, immersion diverters)
-_BIG = re.compile(r"(^|[._])(evcc|zappi|eddi|ohme|wallbox|easee|hypervolt|myenergi|pod_?point|go_?e|andersen|indra|"
-                  r"ev_?charger|charge_?point|wallbox|car_?charger|heat_?pump|heatpump|ashp|immersion)([._]|$)")
+_BIG = re.compile(r"(^|[._])(evcc|zappi|eddi|ohme|wallbox|easee|hypervolt|myenergi|pod_?point|go_?e|go_?e_?charger|andersen|indra|"
+                  r"zaptec|openevse|wall_connector|ev_?charger|charge_?point|car_?charger|heat_?pump|ashp|immersion)([._]|$)")
+_MODEL = re.compile(r"pulsar_(max|mini)(?=[._]|$)")       # a charger's own name (Wallbox Pulsar Max), not a limit
 _POWER_UNITS = ("W", "kW")
 _NOT = re.compile(r"(energy|kwh|total|today|session|cost|limit|max|min|setpoint|target)")
 
@@ -27,7 +28,7 @@ def big_load_sensors(entities: Iterable[tuple[Any, Any, Any]], rules: list[Any] 
         if dclass not in (None, "power") or unit not in _POWER_UNITS:
             continue
         name = eid.split(".", 1)[1].lower()
-        if not _BIG.search(name) or _NOT.search(name):
+        if not _BIG.search(name) or _NOT.search(_MODEL.sub("pulsar", name)):
             continue
         if any(p and name.startswith(p) for p in prefixes):
             continue                     # another sensor of the same charger already has a rule

@@ -84,6 +84,7 @@ async def main():
     await mgr.save_schedule({"id": "N", "start": hhmm(now - dtm.timedelta(minutes=5)), "end": hhmm(now + dtm.timedelta(hours=1)), "mode": "charge", "power_w": 2000})
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": None})
     cost_before = coord.ledger.stored_cost("a")      # the energy already in it was costed at the 7.5p cheap rate set earlier
+    lost0 = dict((coord.losses.days.get(dt_util.now().strftime("%Y-%m-%d")) or {}).get("a") or {})
     for _ in range(3):
         coord.meter._last = {k: (t - 120, w) for k, (t, w) in coord.meter._last.items()}
         await coord._async_update_data()
@@ -93,6 +94,10 @@ async def main():
     assert coord.ledger.days[day]["bought"] > 0 and coord.meter.get("bat:a_in") > 0 and coord.ledger.saved(day) == 0
     # topping up at 30p raises the cost of the stored energy, but stays a blend (and under the cap of price / 0.75)
     assert cost_before is not None and cost_before < coord.ledger.stored_cost("a") <= 0.40 + 1e-9, (cost_before, coord.ledger.stored_cost("a"))
+    # the battery losses are priced at what was paid for the energy put in, not at the (higher) cost per stored kWh
+    lost = coord.losses.days[day]["a"]
+    paid = (lost["cost"] - (lost0.get("cost") or 0)) / (lost["priced"] - (lost0.get("priced") or 0))
+    assert abs(paid - 0.30) < 1e-6, (paid, lost0, lost)
     await mgr.delete_schedule("N")
 
     # --- persistence: energy + ledger + flags survive a restart

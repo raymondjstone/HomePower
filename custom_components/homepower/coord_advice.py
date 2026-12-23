@@ -89,6 +89,7 @@ class AdviceMixin:
         self.out_log = OutLog(d.get("out_log"))             # each battery's lifetime energy out by day, for the warranty (#291)
         self._advice_last: dict[str, float] = {}          # meter totals at the last cycle (each step's energy is the difference)
         self._advice_wall: float | None = None
+        self._paid_per_kwh: dict[str, float] = {}         # what this cycle's charging cost each battery (0 for its share of solar)
         self._storm_until = -1e18
         self._advice_weather: dict[str, Any] = {}          # from the hourly forecast: gusts, the night's low, Energy's price sensor
         self._advice_weather_at = -1e18
@@ -135,7 +136,7 @@ class AdviceMixin:
             if act is None or not act.online:
                 continue
             stored = act.soc / 100 * c.capacity_wh / 1000 if act.soc is not None and c.capacity_wh > 0 else None
-            self.losses.add(day, did, wall, d_in, d_out, stored, act.power_w, self.ledger.stored_cost(did) if d_in > 0 else None)
+            self.losses.add(day, did, wall, d_in, d_out, stored, act.power_w, self._paid_per_kwh.get(did))
             self.power_eff.add(day, did, wall, stored, act.power_w, d_in, d_out)
             kwh, own = self._lifetime_out(did, act)
             self.out_log.add(day, did if own else f"{did}|hp", kwh)     # (the two counts kept apart: they are not comparable)

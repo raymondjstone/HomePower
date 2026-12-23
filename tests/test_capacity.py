@@ -43,6 +43,28 @@ def test_a_long_charge_then_a_long_discharge_measure_the_capacity():
     assert log.warning("a", 9000) is None                    # 8 of 9 kWh: fine
 
 
+def test_losses_in_and_out_cancel_whichever_kind_of_run_came_last():
+    """A 10 kWh battery losing 13% each way (as real ones do): charges read 11.5 kWh, discharges 8.7 kWh. The capacity is
+    about 10 whatever the mix, and a week of one kind never pushes the other out."""
+    day = lambda i: f"2026-03-{i:02d}"
+    rows = [[day(1), 8700, -1]] + [[day(i), 11500, 1] for i in range(2, 28)]
+    log = CapacityLog({"a": rows})
+    assert abs(log.measured("a") - 10000) < 50 and len(log.est["a"]) == KEEP + 1 and log.est["a"][0][2] == -1
+    log = CapacityLog({"a": [[day(1), 11500, 1]] + [[day(i), 8700, -1] for i in range(2, 9)]})
+    assert abs(log.measured("a") - 10000) < 50 and CapacityLog(log.dump()).est == log.est
+    # discharging runs only read low on a good battery: no warning until it is lower than that explains
+    assert CapacityLog({"a": [[day(i), 7800, -1] for i in range(1, 9)]}).warning("a", CAP) is None
+    assert "60% of the" in CapacityLog({"a": [[day(i), 6000, -1] for i in range(1, 9)]}).warning("a", CAP)
+    assert "78% of the" in CapacityLog({"a": [[day(i), 7800, 1] for i in range(1, 9)]}).warning("a", CAP)
+    # the runs HomePower measures say which kind they were
+    log = CapacityLog()
+    t, _ = run(log, "a", 20, 80, 2000)
+    log.observe("a", DAY, t, 80, -2000, CAP)
+    t, _ = run(log, "a", 80, 30, -2000, t0=t)
+    log.observe("a", DAY, t, None, None, CAP)
+    assert [r[2] for r in log.est["a"]] == [1, -1]
+
+
 def test_short_runs_gaps_and_impossible_figures_give_no_estimate():
     log = CapacityLog()
     t, _ = run(log, "a", 40, 60, 2000)                       # 20 points: too short
