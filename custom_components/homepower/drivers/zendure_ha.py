@@ -131,7 +131,8 @@ class ZendureHaDriver:
         return Actual(online=True, soc=soc if 0 <= soc <= 100 else None,
                       power_w=None if into is None or out is None else into - out,
                       ac_w=None if ac_in is None or ac_out is None else ac_out - ac_in, pv_w=self._watts("solar"),
-                      mode=mode, set_power_w=set_w)
+                      mode=mode, set_power_w=set_w,
+                      set_power_top_w=self._top("input_limit" if mode is Mode.CHARGE else "output_limit"))       # (#760)
 
     def _top(self, key: str) -> int | None:
         st = self._state(key)

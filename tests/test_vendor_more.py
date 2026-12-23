@@ -295,7 +295,7 @@ class FakeHass:
         self.calls.append((domain, service, data))
         eid = data["entity_id"]
         if service == "set_value":
-            self.st[eid] = NS(state=str(data["value"]), attributes={})
+            self.st[eid] = NS(state=str(data["value"]), attributes=getattr(self.st.get(eid), "attributes", {}))
         elif service == "select_option":
             self.st[eid] = NS(state=data["option"], attributes={})
         else:
@@ -491,7 +491,9 @@ def test_zendure_ha():
     assert hass.calls[-2:] == [("number", "set_value", {"entity_id": "number.hyper_input_limit", "value": 1200}),
                                ("select", "select_option", {"entity_id": "select.hyper_ac_mode", "option": "input"})]
     a = run(d.read())
-    assert a.mode is Mode.CHARGE and a.set_power_w == 1200
+    assert a.mode is Mode.CHARGE and a.set_power_w == a.set_power_top_w == 1200
+    from core.reconcile import diff
+    assert diff(Desired(Mode.CHARGE, 5000), a) == []                                  # (#760) not sent again every cooldown
     run(d.apply(Desired(Mode.DISCHARGE, 700)))
     a = run(d.read())
     assert a.mode is Mode.DISCHARGE and a.set_power_w == 700
