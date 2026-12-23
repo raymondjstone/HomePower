@@ -51,6 +51,16 @@ def test_export_goes_to_the_best_paid_half_hours_not_the_first_one_that_pays():
     assert p2.export_now_w == 3000                              # now it is the peak: full power (house + export)
 
 
+def test_at_one_export_price_the_half_hour_with_less_cheap_house_use_exports_first():
+    """Exporting runs the house first: where buying is cheap, that part of the energy earns less (#727)."""
+    load = {T0: 1500.0}
+    p = plan_day(T0, slots([0.09, 0.09, 0.09, 0.07]), lambda t: 0.15, lambda t, h: load.get(t, 200.0) * h, budget_wh=2400, export_max_w=2400)
+    assert [round(s.export_wh) for s in p.slots] == [0, 1100, 1100] and p.export_now_w == 0
+    # a dearer half-hour's house use comes first on its own; its export then earns the export price like any other's
+    p = plan_day(T0, slots([0.30, 0.09, 0.07]), lambda t: 0.15, flat_use(1000.0), budget_wh=1200, export_max_w=2400)
+    assert [round(s.house_wh) for s in p.slots] == [500, 0] and round(p.slots[0].export_wh) == 700
+
+
 def test_nothing_is_used_below_the_buy_back_cost_and_wear():
     p = plan_day(T0, slots([0.08] * 8 + [0.07] * 4), None, flat_use(), budget_wh=5000, export_max_w=0)
     assert p.used_wh == 0 and not p.hold_now                    # 0.08 < 0.07 / 0.85: run from the grid, keep the battery

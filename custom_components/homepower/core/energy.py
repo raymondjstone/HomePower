@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
+from .meter import MAX_HOME_W
+
 MAX_GAP_S = 300  # don't integrate across gaps longer than this (restart, outage)
 
 
@@ -35,7 +37,7 @@ class EnergyMeter:
 
     def add(self, key: str, now_s: float, watts: float | None) -> tuple[float, float]:
         """Record a reading; returns the (in, out) kWh added by this step."""
-        if watts is None or watts != watts or abs(watts) == float("inf"):      # no reading, or NaN / infinity: skipped, never integrated
+        if watts is None or watts != watts or abs(watts) > MAX_HOME_W:      # no reading, NaN, infinity or a glitch: skipped, never integrated
             self._last.pop(key, None)
             return 0.0, 0.0
         last = self._last.get(key)

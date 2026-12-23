@@ -41,6 +41,7 @@ class PvHealth:
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.used: dict[str, list[bool]] = {}
         self.days: dict[str, dict[str, list[float]]] = {}
+        self.known: dict[str, list[float]] = {}     # each string's usual share when it last produced: a dead one is judged by it (#731)
         d = data if isinstance(data, dict) else {}
         for did, row in d.items():           # a damaged save starts that battery afresh, it must never stop start-up
             if not isinstance(did, str) or not isinstance(row, dict):
@@ -48,6 +49,12 @@ class PvHealth:
             used = row.get("used")
             if isinstance(used, list) and len(used) == 8:
                 self.used[did] = [bool(u) for u in used]
+            known = row.get("known")
+            try:
+                if isinstance(known, list) and len(known) == 8:
+                    self.known[did] = [max(0.0, _num(v)) for v in known]
+            except (TypeError, ValueError):
+                pass
             days = row.get("days")
             if isinstance(days, dict):
                 good: dict[str, list[float]] = {}
@@ -64,12 +71,13 @@ class PvHealth:
         self._quiet: dict[tuple[str, int], list[float]] = {}
 
     def dump(self) -> dict[str, Any]:
-        return {did: {"used": self.used.get(did, [False] * 8), "days": self.days.get(did, {})}
+        return {did: {"used": self.used.get(did, [False] * 8), "days": self.days.get(did, {}), **({"known": self.known[did]} if did in self.known else {})}
                 for did in set(self.used) | set(self.days)}
 
     def forget(self, did: str) -> None:
         self.used.pop(did, None)
         self.days.pop(did, None)
+        self.known.pop(did, None)
         self._last.pop(did, None)
         for k in [k for k in self._quiet if k[0] == did]:
             del self._quiet[k]
@@ -98,6 +106,8 @@ class PvHealth:
             for old in sorted(days)[:-KEEP_DAYS]:
                 del days[old]
         usual = self.usual_shares(did, day)
+        if any(u is not None for u in usual):
+            self.known[did] = [round(u or 0.0, 4) for u in usual]
         for i in range(8):
             key = (did, i)
             judged = used[i] and (usual[i] or 0) >= MIN_SHARE
@@ -123,13 +133,20 @@ class PvHealth:
 
     def usual_shares(self, did: str, before: str, skip: int = 0) -> list[float | None]:
         """Each string's usual share of a day's solar: the median over the finished days before `before`, leaving out the
-        last `skip` of them. None for a string until BASELINE_DAYS good days are known."""
+        last `skip` of them. None for a string until BASELINE_DAYS good days are known. Days a string gave nothing do not
+        count towards its usual share: with them in, one left dead for a fortnight looked usual, and was said to be producing
+        again (#731). With too few days left on which it gave something, its share from when it did stands."""
         days = self.days.get(did, {})
         good = [s for d in sorted(days) if d < before and (s := self._shares(days[d])) is not None]
         good = good[:-skip] if skip else good
         if len(good) < BASELINE_DAYS:
             return [None] * 8
-        return [median(s[i] for s in good) for i in range(8)]
+        out: list[float | None] = []
+        for i in range(8):
+            gave = [s[i] for s in good if s[i] >= DEAD_SHARE]
+            known = self.known.get(did, [0.0] * 8)[i]
+            out.append(median(gave) if len(gave) >= BASELINE_DAYS else known or median(s[i] for s in good))
+        return out
 
     def status(self, did: str, today: str, now_s: float) -> list[dict[str, Any]]:
         """Per string: in use, today's energy and share, the usual share, and a state: ok / weak / dead / unused / learning."""

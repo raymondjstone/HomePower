@@ -6,6 +6,7 @@ HA-free and unit tested; this class only performs the I/O.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 from homeassistant.core import HomeAssistant
@@ -36,7 +37,31 @@ class HaEntityAdapter(DeviceAdapter):
         return out
 
     async def read(self) -> Actual:
-        return strategies.interpret(self.config.extra, self.config.caps, self._states())
+        a = strategies.interpret(self.config.extra, self.config.caps, self._states())
+        if a.set_power_w is None or a.set_power_step_w is not None:
+            return a
+        key = self._power_key(a.mode)
+        step = self._limit(self.hass.states.get(self.ent.get(key, "")), "step")       # (a device may round to it, #738)
+        return replace(a, set_power_step_w=step * (1000 if self._kw(key) else 1)) if step and step > 0 else a
+
+    def _power_key(self, mode: Mode | None) -> str:
+        return "set_power_discharge" if mode is Mode.DISCHARGE and self.ent.get("set_power_discharge") else "set_power"
+
+    def fit(self, desired: Desired) -> Desired:
+        """Its power, target and reserve within what their number entities take (as apply sends them): else a power above the
+        entity's max reads back as that max, never as what was asked, and is sent again for ever (#738)."""
+        def within(key: str, value: int | None, k: float = 1.0) -> int | None:
+            if value is None or not self.ent.get(key):
+                return value
+            got = self._in_range(self.ent[key], value / k, may_raise=True)
+            return value if got is None else int(round(got * k))
+
+        power = desired.power_w
+        if desired.mode in (Mode.CHARGE, Mode.DISCHARGE) and self.config.extra.get("strategy") != "goodwe":      # (GoodWe's is a percentage)
+            key = self._power_key(desired.mode)
+            power = within(key, power, 1000.0 if self._kw(key) else 1.0)
+        return replace(desired, power_w=power, target_soc=within("target_soc", desired.target_soc),
+                       reserve_soc=within("reserve_soc", desired.reserve_soc))
 
     async def apply(self, desired: Desired) -> None:
         for domain, service, data in strategies.plan(self.config.extra, self.config.caps, desired):

@@ -15,20 +15,26 @@ def _hm(t: datetime, now: datetime) -> str:
     return t.strftime("%H:%M") if t.date() == now.date() else t.strftime("%a %H:%M")
 
 
-def plan_cost(allocs: list[dict[str, Any]], to_main: Any) -> float | None:
-    """What the planned grid charging is expected to cost: each planned half-hour's power x its length x its price."""
-    total, any_priced = 0.0, False
+def plan_cost(allocs: list[dict[str, Any]]) -> float | None:
+    """What the planned grid charging is expected to cost: each planned half-hour's power x its length x its price (main units). Two goals
+    planning the same battery's half-hour are one charge, at the larger power: that is what the battery is sent (#728)."""
+    planned: dict[Any, list[tuple[datetime, datetime, float, Any]]] = {}
     for a in allocs:
         try:
             start, end = datetime.fromisoformat(str(a["start"])), datetime.fromisoformat(str(a["end"]))
-            kwh = float(a["power_w"]) / 1000 * (end - start).total_seconds() / 3600
-            price = a.get("price")
+            row = (start, end, float(a["power_w"]), None if a.get("price") is None else float(a["price"]))
         except (KeyError, TypeError, ValueError):
             continue
-        if price is None or kwh <= 0:
-            continue
-        total += kwh * to_main(float(price))
-        any_priced = True
+        if row[3] is not None and end > start and row[2] > 0:
+            planned.setdefault(a.get("device_id"), []).append(row)
+    total, any_priced = 0.0, bool(planned)
+    for rows in planned.values():
+        edges = sorted({t for r in rows for t in r[:2]})
+        for lo, hi in zip(edges, edges[1:]):
+            on = [r for r in rows if r[0] <= lo and r[1] >= hi]
+            if on:
+                top = max(on, key=lambda r: r[2])
+                total += top[2] / 1000 * (hi - lo).total_seconds() / 3600 * top[3]
     return round(total, 2) if any_priced else None
 
 

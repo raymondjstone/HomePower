@@ -158,12 +158,12 @@ class ModbusTcpClient:
             last: Exception | None = None
             reason = "closed"
             body: bytes | None = None
+            closes = self._closes
             for _ in range(2):  # one transparent reconnect
                 patient, phase = False, "connect"
                 try:
                     fresh = self._w is None
                     if fresh:
-                        closes = self._closes
                         r, w = await asyncio.wait_for(asyncio.open_connection(self.host, self.port), self.timeout)
                         if self._closes != closes:     # closed (an unload) while connecting: never left open behind it (a
                             w.close()                  # meter that takes one connection would refuse the next one)
@@ -176,15 +176,18 @@ class ModbusTcpClient:
                     wait = self.patience if (fresh or self._slow) else self.timeout
                     patient, phase = wait > self.timeout, "reply"
                     self._tid = (self._tid + 1) & 0xFFFF
-                    self._w.write(struct.pack(">HHHB", self._tid, 0, len(pdu) + 1, self.unit) + pdu)
-                    await self._w.drain()
+                    reader, writer = self._r, self._w      # (a close meanwhile lets go of both: the request then ends, below)
+                    if reader is None or writer is None:
+                        raise ModbusError(f"{self.host}:{self.port} closed while connecting", reason="closed")
+                    writer.write(struct.pack(">HHHB", self._tid, 0, len(pdu) + 1, self.unit) + pdu)
+                    await writer.drain()
                     sent = time.monotonic()
                     for _skip in range(STALE_SKIPS + 1):
                         tid, _proto, length, _unit = struct.unpack(
-                            ">HHHB", await asyncio.wait_for(self._r.readexactly(7), wait))
+                            ">HHHB", await asyncio.wait_for(reader.readexactly(7), wait))
                         if not 2 <= length <= 260 or _proto != 0:       # not a Modbus reply (another service on this port, or garbage)
                             raise _BadReply("not a Modbus TCP reply")
-                        body = await asyncio.wait_for(self._r.readexactly(length - 1), wait)
+                        body = await asyncio.wait_for(reader.readexactly(length - 1), wait)
                         if tid == self._tid:
                             break
                         # A late reply to an earlier request (a battery that answers twice, or one still busy with an earlier
@@ -204,6 +207,8 @@ class ModbusTcpClient:
                     self._r = self._w = None
                     raise
                 except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError) as err:
+                    if self._closes != closes:         # closed while asking (its settings saved, an unload): not opened again (#742)
+                        raise ModbusError(f"{self.host}:{self.port} closed while asking", reason="closed") from err
                     last, body = err, None
                     if isinstance(err, _BadReply):
                         reason = "out_of_step" if isinstance(err, _OutOfStep) else "garbage"
@@ -216,6 +221,7 @@ class ModbusTcpClient:
                     else:
                         reason = "closed"
                     await self.close()
+                    closes = self._closes
                     if patient and isinstance(err, asyncio.TimeoutError):
                         break      # it had the long wait on a fresh connection: asking again would only double the wait
             if body is None:

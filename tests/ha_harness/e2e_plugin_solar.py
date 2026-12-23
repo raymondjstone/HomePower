@@ -139,6 +139,15 @@ async def main():
     held = dict(coord.curtail_held)
     assert set(held) == {"balcony"} and ez["limit"] == 100, (held, ez)              # the biggest first: 600 - 500 W
     assert coord.view()["curtail"]["balcony"]["limit_w"] == 100 and coord.view()["curtail"]["balcony"]["why"] == "price"
+    # a slow meter: the reading from before the cut does not cut again; the next one, with what a battery has taken since, is used (#739)
+    coord.grid_age_s = 20.0
+    assert coord._curtail_grid() is None
+    coord._curtail_set -= 60
+    coord.grid_shift = 200.0
+    assert coord._curtail_grid() == -300.0
+    coord._grid_window = (1.0, 90.0)                                                # (an average that began before the cut)
+    assert coord._curtail_grid() is None
+    coord.grid_age_s, coord.grid_shift, coord._grid_window = None, 0.0, None
     print("cut      : the EZ1 turned down to 100 W while exporting costs money")
 
     # ---- a restore that changes that meter puts its limit back first (#714)

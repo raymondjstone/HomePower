@@ -13,8 +13,14 @@ def unit_key(unit: Any) -> str:
     if u in ("mW", "mWh"):
         return "milli" + u[1:].lower()
     return u.lower()
+MAX_HOME_W = 200_000.0      # more than any home's supply can carry: a glitch, not a reading (#744)
 MAX_WINDOW_S = 900  # a counter that has not moved for this long means "no power", not "stale"
 DIP_S = 600         # a counter read lower than before and not moving: a reset once it has stayed there this long
+
+
+def possible(watts: float | None) -> float | None:
+    """A power reading, or None where no home could have it: counted once, it would stay in the lifetime totals for good."""
+    return watts if watts is not None and abs(watts) <= MAX_HOME_W else None          # (NaN is neither)
 
 
 class MeterReader:
@@ -38,7 +44,15 @@ class MeterReader:
         if u in _ENERGY_KWH:
             return self._counter(key, v * _ENERGY_KWH[u], now_s)
         self._c.pop(key, None)
-        return v * _POWER.get(u, 1.0)  # no unit: assume watts, as before
+        return possible(v * _POWER.get(u, 1.0))  # no unit: assume watts, as before
+
+    def window(self, key: str, now_s: float) -> tuple[float, float] | None:
+        """For a counter whose last power is held: (how long ago it last moved, over how long that power is the average), else
+        None (a power sensor, no power yet, or fallen to 0 for standing still, which is said of now)."""
+        c = self._c.get(key)
+        if c is None or not c["w"] or not c["step"] or now_s - c["t"] > min(MAX_WINDOW_S, 2 * max(c["step"], 60)):
+            return None
+        return max(0.0, now_s - c["t"]), float(c["step"])
 
     def _counter(self, key: str, kwh: float, now: float) -> float | None:
         c = self._c.get(key)
@@ -60,7 +74,7 @@ class MeterReader:
         if kwh > c["kwh"]:
             dt = now - c["t"]
             if 0 < dt <= MAX_WINDOW_S * 4:
-                c["w"], c["step"] = (kwh - c["kwh"]) * 3.6e6 / dt, dt
+                c["w"], c["step"] = possible((kwh - c["kwh"]) * 3.6e6 / dt), dt
             else:
                 c["w"], c["step"] = None, None
             c["kwh"], c["t"] = kwh, now

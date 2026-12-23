@@ -2547,3 +2547,29 @@ def test_x1_reads_its_own_export_limit_with_its_packs():
             finally:
                 await s.close()
     asyncio.run(go())
+
+
+def test_a_client_closed_while_asking_ends_the_request_and_stays_closed():
+    """Its settings saved, or an unload, while a request is out: a plain failure, and no connection opened again (#742)."""
+    from hp.drivers.modbus import ModbusError, ModbusTcpClient
+
+    async def run():
+        opened = []
+
+        async def silent(r, w):
+            opened.append(1)
+            await r.read(-1)
+            w.close()
+        srv = await asyncio.start_server(silent, "127.0.0.1", 0)
+        port = srv.sockets[0].getsockname()[1]
+        for settle, wait in ((0.0, 0.1), (0.3, 0.1)):         # waiting for the reply; in the quiet time after connecting
+            m = ModbusTcpClient("127.0.0.1", port, timeout=2.0, settle=settle)
+            ask = asyncio.create_task(m.read_input(10014, 1))
+            await asyncio.sleep(wait)
+            await m.close()
+            with pytest.raises(ModbusError) as err:
+                await ask
+            assert err.value.reason == "closed" and m._w is None
+        assert len(opened) == 2
+        srv.close()
+    asyncio.run(run())

@@ -142,3 +142,28 @@ def test_the_reading_log_keeps_one_row_per_step_for_a_day():
     assert len(log.rows) == ReadingLog.KEEP and log.rows[-1]["t"] == f"t{ReadingLog.KEEP + 9}"
     d = log.dump()
     assert d["step_s"] == ReadingLog.STEP_S and d["columns"][0] == "online" and d["rows"] == log.rows and d["rows"] is not log.rows
+
+
+def test_a_dropout_over_midnight_is_part_of_both_days():
+    """20:00 to 06:00: four hours yesterday and six today, one dropout in each, not "0 min" and "0 dropouts" (#734)."""
+    from core.tracking import Availability
+
+    av, t = Availability(), 0.0
+    for i in range(36 * 360):
+        t = i * 10.0
+        av.update("2026-05-01" if t < 86400 else "2026-05-02", "x", not 20 <= t / 3600 < 30, t)
+    one, two = av.view("x", t)
+    assert (one["dropouts"], round(one["longest_min"])) == (1, 240) and (two["dropouts"], round(two["longest_min"])) == (1, 360)
+    av.forget("x")
+    assert av.view("x", t) == [] and not av._day
+
+
+def test_a_misread_lifetime_counter_does_not_change_the_warranty_rate():
+    from core.warranty import OutLog
+
+    log = OutLog()
+    log.add("2026-05-01", "x", 0.0)                       # a new battery: nothing out yet
+    for d in range(2, 22):
+        log.add(f"2026-05-{d:02d}", "x", 5.0 * d)
+        log.add(f"2026-05-{d:02d}", "x", 0.0)             # a misread, the last of the day
+    assert log.days["2026-05-01"] == {"x": 0.0} and log.days["2026-05-21"] == {"x": 105.0}

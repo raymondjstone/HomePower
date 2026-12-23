@@ -28,6 +28,7 @@ from .planner import Alloc, Need, adjust_target_for_forecast, plan_charge, power
 from .rates import RateTable
 from .reconcile import clamp
 from .schedule import ScheduleEntry, resolve_entry
+from .grid_lag import meter_net_w
 from .zero_import import desired_for, setpoint
 from .cold import cold_limit, heat_note
 from .wear import rest_target
@@ -371,8 +372,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     export_ok = export_ok and not paid
     # Battery power that passes the house meter. Charging from a battery's own panels never does: counting it would make the house
     # look like it imports less than it does, and the import-limit headroom would let the others charge past the limit.
-    online_net = sum((pw - min(max(0.0, x.actual.pv_w or 0.0), pw)) if (pw := x.actual.power_w or 0.0) > 0 else pw
-                     for x in w.devices if x.actual.online)
+    online_net = sum(meter_net_w(x.actual) for x in w.devices if x.actual.online)
     # Never get in the way of solar charging: not this battery's own panels, nor surplus from anywhere else in the house. Surplus a
     # battery is soaking up never shows at the meter, and a battery's discharge going out is not solar: so the batteries are taken out of
     # the reading (else: hold, release, hold...).

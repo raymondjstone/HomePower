@@ -189,7 +189,8 @@ class ExtrasMixin:
                     and self._idle_checked.get(did) != today):
                 self._idle_checked[did] = today          # whole days only: the answer does not change until tomorrow
                 v = self.losses.view(did, today, 10)
-                risen = idle_risen(v["days"]) if v else None
+                cap = next((a.config.caps.capacity_wh for a in self.adapters if a.config.device_id == did), 0)
+                risen = idle_risen(v["days"], cap / 100_000) if v else None
                 if risen is not None:
                     self._event_state[f"idle_day:{did}"] = today
                     msg = (f"{name}'s drain while idle has risen to about {risen[0]:g} W (it was about {risen[1]:g} W): "

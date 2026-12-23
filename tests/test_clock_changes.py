@@ -82,3 +82,17 @@ def test_the_next_cheap_start_and_the_greener_hours_step_in_real_time_across_a_c
     assert green_now(lambda t: seen.append(t.astimezone(UTC)) or 100.0, now) is True
     steps = {(b - a).total_seconds() for a, b in zip(seen[1:], seen[2:])}
     assert steps == {1800.0}                       # every half-hour of the coming day, the extra autumn hour included
+
+
+def test_the_overnight_charge_is_sized_to_the_next_cheap_window():
+    """With several cheap windows a day (Cosy) the charge has to last until the next one, not a whole day (#730)."""
+    at = lambda h, m=0, d=9: datetime(2026, 12, d, h, m, tzinfo=LON)   # noqa: E731
+    cosy = RateTable(peak=0.3, offpeak=0.15, offpeak_start=time(4), offpeak_end=time(7), extra_windows=[(time(13), time(16)), (time(22), time(0))])
+    assert cosy.after_main_window(at(2)) == (at(7), 6.0) and cosy.after_main_window(at(9)) == (at(7, d=10), 6.0)
+    go = RateTable(peak=0.3, offpeak=0.07, offpeak_start=time(23, 30), offpeak_end=time(5, 30))
+    assert go.after_main_window(at(2)) == (at(5, 30), 18.0) and go.after_main_window(at(12)) == (at(5, 30, 10), 18.0)
+    split = RateTable(peak=0.3, offpeak=0.07, offpeak_start=time(22), offpeak_end=time(0), extra_windows=[(time(0), time(5))])
+    assert split.after_main_window(at(12)) == (at(5, d=10), 17.0)          # one night typed as two windows
+    dear = RateTable(peak=0.3, offpeak=0.07, offpeak_start=time(16), offpeak_end=time(18), dear=0.4, dear_windows=[(time(16), time(19))])
+    assert dear.after_main_window(at(12)) == (at(18), 22.0)                # (its start priced at the peak rate: its typed end)
+    assert RateTable(peak=0.3).after_main_window(at(2)) is None

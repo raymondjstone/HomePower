@@ -1,0 +1,118 @@
+"""A grid reading brought up to date with what the batteries have done since (#739)."""
+import random
+
+import pytest
+
+from hp.core.grid_lag import KEEP_S, GridLag, meter_net_w
+from hp.core.energy import EnergyMeter
+from hp.core.meter import MeterReader
+from hp.core.meters import combine
+from hp.core.models import Actual
+from hp.core.zero_import import setpoint
+
+
+def on(w, pv=None):
+    return Actual(online=True, power_w=w, pv_w=pv)
+
+
+def test_what_passes_the_meter():
+    assert meter_net_w(on(1000)) == 1000 and meter_net_w(on(-500, 300)) == -500
+    assert meter_net_w(on(1000, 400)) == 600 and meter_net_w(on(300, 400)) == 0 and meter_net_w(Actual(online=True)) == 0
+
+
+def test_reading_brought_up_to_date():
+    lag = GridLag()
+    assert lag.now_w(500, 30, 0) == 500                                  # no battery seen yet
+    for t, w in ((0, 0), (10, -1000), (20, -1000)):
+        lag.note(t, {"a": on(w), "gone": on(0)})
+    assert lag.now_w(1000, 20, 20) == 0                                  # it has covered the whole 1000 W since
+    assert lag.now_w(1000, 15, 20) == 500                                # (half way there when it was read)
+    assert lag.now_w(1000, 99, 20) == 0                                  # older than anything seen: from the first
+    assert lag.now_w(1000, None, 20) == lag.now_w(1000, 0, 20) == 1000 and lag.now_w(None, 20, 20) is None
+    assert lag.now_w(1000, 10, 20, 10) == 500                            # an average over 0..10 s
+    assert lag.now_w(1000, 0, 20, 20) == pytest.approx(750)              # over 0..20 s
+    lag.note(30, {"a": Actual(online=False)})                            # not read: no change is known of
+    assert lag.now_w(1000, 30, 30) == 1000 and not lag._seen
+    lag.note(40, {"a": on(5)})
+    lag.note(5000, {"a": on(7)})
+    assert len(lag._seen["a"]) == 1                                      # only the last minutes are kept
+
+
+def test_power_as_old_as_the_reading_is_from_the_same_moment():
+    """EcoFlow's cloud gives the grid and the battery's power in one message: nothing has changed between the two (#741)."""
+    lag = GridLag()
+    lag.note(0, {"a": on(0), "b": on(0)})
+    for t in (30, 40, 50):                                               # one message of 25 s, seen again each cycle
+        lag.note(t, {"a": on(-1000), "b": on(-10 * t)}, {"a": t - 25.0})
+        assert len(lag._seen["a"]) == 2
+    assert lag.now_w(200, 25, 50) == 200 - 250                           # only the other one's change since is added
+    lag.note(60, {"a": on(-1000), "b": on(-500)}, {"a": 35.0})
+    assert lag.now_w(200, 0, 60) == 200 and lag.now_w(200, 5, 60) == 200   # a meter newer than its power: nothing known to add
+
+
+def swing(every, counter=False):
+    """An hour of a battery following a meter that reads every so often: the energy imported and exported (kWh)."""
+    rnd = random.Random(1)
+    lag, reader = GridLag(), MeterReader()
+    p = taken = 0.0
+    shown = (0.0, 0.0)
+    imp = exp = c_imp = c_exp = 0.0
+    target, load = 0, 1000.0
+    for t in range(3600):
+        if rnd.random() < 1 / 600:
+            load = rnd.choice([400, 1000, 1800, 2500])
+        p += max(-1500, min(1500, target - p)) / 4
+        g = load - p
+        imp, exp = imp + max(g, 0) / 3.6e6, exp + max(-g, 0) / 3.6e6
+        if t % every == 0:
+            taken, shown = t, (g, 0.0)
+            c_imp, c_exp = round(imp, 3), round(exp, 3)
+        if t % 10 == 5:
+            lag.note(t, {"a": on(-p)})
+            age, span, w = t - taken, 0.0, shown[0]
+            if counter:
+                i, e = reader.read("imp", str(c_imp), "kWh", t), reader.read("exp", str(c_exp), "kWh", t)
+                if i is None or e is None:
+                    continue
+                w = i - e
+                age, span = max((x for k in ("imp", "exp") if (x := reader.window(k, t))), key=lambda x: x[1], default=(0, 0))
+            target = setpoint(lag.now_w(w, age, t, span), p, 0, 3000, 3000, int(target))
+    return imp + exp
+
+
+def test_a_battery_that_has_reported_nothing_new_for_long():
+    """An idle battery's power entity may not report for hours: its last reading still stands (#741)."""
+    g = GridLag()
+    for now in (1000.0, 1000.0 + KEEP_S * 2, 1000.0 + KEEP_S * 9):
+        g.note(now, {"a": on(-300.0)}, {"a": now - 990.0})
+        assert g.now_w(500.0, 30.0, now) == 500.0
+
+
+@pytest.mark.parametrize("every,counter,most", [(10, False, 0.12), (30, False, 0.12), (60, False, 0.15), (60, True, 0.9), (30, True, 0.9)])
+def test_a_slow_meter_does_not_make_the_battery_swing(every, counter, most):
+    assert swing(every, counter) < most                                  # (30 s: 1.0 kWh before, 60 s: 1.6)
+
+
+def test_counter_window():
+    r = MeterReader()
+    assert r.window("imp", 0) is None
+    r.read("imp", "10", "kWh", 0)
+    assert r.window("imp", 5) is None                                    # no power yet
+    r.read("imp", "10.1", "kWh", 90)
+    assert r.window("imp", 100) == (10, 90)
+    assert r.window("imp", 90 + 181) is None                             # still for two steps: 0 W, said of now
+
+
+def test_a_reading_no_home_could_have_is_no_reading():
+    """Counted once, it would stay in the lifetime totals for good (#744)."""
+    r = MeterReader()
+    assert r.read("g", "-1e12", "W", 0) is None and r.read("g", "250", "kW", 1) is None and r.read("g", "3000", "W", 2) == 3000
+    r.read("c", "10", "kWh", 0)
+    assert r.read("c", "9000010", "kWh", 10) is None and round(r.read("c", "9000010.01", "kWh", 20)) == 3600        # a counter that leapt
+    m = {"meter_id": "m", "name": "M", "channels": [{"key": "a", "role": "grid"}, {"key": "b", "role": "solar"}]}
+    got = combine(m, {"a": 2.0**31, "b": 500.0})
+    assert got.grid_w is None and got.solar_w == 500 and got.missing == ("grid",)
+    e = EnergyMeter()
+    e.add("grid", 0, 1000.0)
+    assert e.add("grid", 60, 1e12) == (0.0, 0.0) and e.add("grid", 120, 1000.0) == (0.0, 0.0)
+    assert round(e.add("grid", 180, 1000.0)[0], 4) == round(1 / 60, 4)

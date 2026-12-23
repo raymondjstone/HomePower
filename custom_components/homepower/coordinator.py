@@ -23,7 +23,7 @@ from .core.energy import EnergyMeter, Ledger
 from .core.engine import DevIn, Result, World, compute
 from .core.goals import Goal
 from .core.models import Actual, Desired, Mode, heating_w
-from .core.meter import MeterReader
+from .core.meter import MeterReader, possible
 from .core.pv_health import PvHealth
 from .core.capacity import CapacityLog
 from .core.insights import RECENT_WEEKS, BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
@@ -32,6 +32,7 @@ from .core.report import charge_efficiency, startup_summary
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
 from .core.sanity import ChargeWatch, CommandBudget, RateLearner, next_unconfirmed
+from .core.grid_lag import GridLag
 from .core.reconcile import Decision, decide, materially_different
 from .core.schedule import ScheduleEntry
 from .core.settings import AppSettings, build as build_settings, damaged as damaged_settings
@@ -138,6 +139,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # them can land after it. Once closing (unload, reload, shutdown) no cycle sends anything again.
         self._send_lock_obj: asyncio.Lock | None = None
         self._closing = False
+        self.leaving: set[str] = set()      # batteries being deleted, or whose control is being switched off: sent nothing (#742)
         self.solar_log = SolarForecastLog(getattr(manager, "solar_forecast_data", None))   # forecast per day, for forecast vs actual
         self.solar_hours: dict[str, list[float]] = {}    # latest hourly solar forecast (kWh per local hour) by day
         self.forecast_source: str | None = None          # which forecast integration is used
@@ -197,6 +199,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._cheap_now: bool | None = None    # is it a cheap-rate period right now (None = unknown / flat tariff)
         self._paid_now = False                 # paid to import right now (a below-zero price, with Settings > paid_import on)
         self.grid_source = ""                  # where the grid reading comes from (shown in Settings / setup check)
+        self._grid_lag = GridLag()
+        self._grid_window: tuple[float, float] | None = None      # (a counter's: how long ago it ended, how long it was)
+        self.grid_shift = 0.0         # W: how far the batteries have moved the grid since its reading was taken (#739)
         self.grid_age_s: float | None = None   # how old that reading is; None = read directly just now
         self._forced_ids = set(manager.forced)                     # persisted: devices we put into forced control
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
@@ -555,9 +560,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @staticmethod
     def _finite(act: Actual) -> Actual:
-        """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved totals."""
-        bad: dict[str, Any] = {f: None for f in ("soc", "power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "temp_c", "pv_total_w", "ac_w")
+        """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved
+        totals. Nor is a power no home could have (a misread register, a sensor's glitch: #744)."""
+        bad: dict[str, Any] = {f: None for f in ("soc", "temp_c")
                if isinstance(getattr(act, f), float) and (getattr(act, f) != getattr(act, f) or abs(getattr(act, f)) == float("inf"))}
+        bad.update({f: None for f in ("power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "pv_total_w", "ac_w")
+                    if getattr(act, f) is not None and possible(getattr(act, f)) is None})
         if act.soc is not None and "soc" not in bad and not 0 <= act.soc <= 100:
             bad["soc"] = None        # no charge level (a register's 65535, a wrong scale): read as full it would pass the floor
         return _replace(act, **bad) if bad else act
@@ -590,6 +598,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                           ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
+        clock = _time.monotonic()
+        self._grid_lag.note(clock, actuals, self._power_ages(adapters, clock))
+        # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
+        steer = self._grid_lag.now_w(grid, *self._grid_taken(clock))
+        self.grid_shift = 0.0 if grid is None or steer is None else steer - grid
         self.solar_ext_w = self._ext_solar(actuals)
         rates = self._rates()
         self._exp_table = self._export_table()
@@ -611,7 +624,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             # with a day plan the house's own use is in the plan, so only the level the user set is kept back from paid export
             export_keep_pct=(0 if not self.settings.engine.export_discharge else int(self.settings.export_keep_pct or 0) if self.day_plan
                              else self._export_keep_pct(rates, now)), grid_event=event,
-            overrides=self._active_overrides(now), grid_w=grid, condition_ok=self._condition_ok, usage_wh=self._usage_wh,
+            overrides=self._active_overrides(now), grid_w=steer, condition_ok=self._condition_ok, usage_wh=self._usage_wh,
             backup_active=backup, away=self.away, away_long=self._away_long(now), load_blocks=self._load_blocks(), reserve_floor_pct=reserve_floor,
             grid_fresh=self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S,
             rates=rates, forecast_kwh=self._goal_forecast(now), forecast_by_day=self._forecast_by_day(now), sunsets=self._sunsets(now), cheap_now=self._is_cheap(rates, now, self._price_now(rates, now)),
@@ -647,7 +660,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if next((x for x in self.adapters if x.config.device_id == did), None) is not a:
                 continue          # replaced while this cycle was reading (settings saved, control switched off): its next cycle decides with the new settings
             st.actual = actuals[did]
-            st.desired = res.wants.get(did)
+            want = res.wants.get(did)
+            st.desired = None if want is None else a.fit(want)
             st.reason = res.reasons.get(did, "")
             st.guard_held = res.guard_held.get(did, False)
             try:
@@ -688,7 +702,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             for a, job in to_send:
                 st = self._snap.devices.get(a.config.device_id)
                 auto = st is not None and st.desired is not None and st.desired.mode is Mode.AUTO
-                if getattr(self, "_closing", False) or (self.paused and not auto):
+                current = next((x for x in self.adapters if x.config.device_id == a.config.device_id), None) is a
+                if getattr(self, "_closing", False) or (self.paused and not auto) or not current or a.config.device_id in self.leaving:
                     job.close()
                     if st is not None:
                         st.decision = None
@@ -1019,6 +1034,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 step("something to try", False, f"at {soc:.0f}% it is not charged or discharged in a test, and it has no Hold: "
                      "test again when its charge is between 20% and 95%")
                 return {"ok": False, "steps": steps}
+            want = a.fit(want)                      # (the least its number entity takes may be more than the test's power, #738)
             self._set_release(device_id, self._snap.devices[device_id], True)
             drv = getattr(a, "driver", None)
             slow = not caps.power_control          # cloud batteries (EcoFlow) take a while to show a change
@@ -1041,7 +1057,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
             def follows(x: Actual) -> tuple[bool, bool]:
                 return (x.mode is want.mode or want.mode in x.maybe,
-                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - want.power_w) <= 10)
+                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - want.power_w) <= max(10.0, (x.set_power_step_w or 0.0) / 2 + 1))
             while after is None or (waited < (45 if slow or by_entities else 0)
                                     and not (all(follows(after)) if by_entities else after.mode is want.mode)):
                 await asyncio.sleep(10 if slow else 6)
@@ -1137,13 +1153,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         going out, so none of them lands after the hand-back."""
         if closing:
             self._closing = True               # at once: no cycle starts sending from here on
-        try:                                   # bounded: Home Assistant waits for this at shutdown
-            await asyncio.wait_for(self._send_lock().acquire(), HANDBACK_TIMEOUT_S if closing else APPLY_TIMEOUT_S + READ_TIMEOUT_S)
-            got = True
-        except TimeoutError:
-            got = False
-            _LOGGER.warning("a command was still going out after %s s; handing the batteries back anyway",
-                            HANDBACK_TIMEOUT_S if closing else APPLY_TIMEOUT_S + READ_TIMEOUT_S)
+        got = await self.hold_sending(HANDBACK_TIMEOUT_S if closing else None)     # (Home Assistant waits for this at shutdown)
         try:
             if closing:
                 await self._release_diverter()
@@ -1159,6 +1169,17 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         finally:
             if got:
                 self._send_lock().release()
+
+    async def hold_sending(self, limit: float | None = None) -> bool:
+        """Wait for the commands going out now and keep new ones from starting, for at most so long. True: the caller has the
+        send lock, and lets it go."""
+        limit = APPLY_TIMEOUT_S + READ_TIMEOUT_S if limit is None else limit
+        try:
+            await asyncio.wait_for(self._send_lock().acquire(), limit)
+            return True
+        except TimeoutError:
+            _LOGGER.warning("a command was still going out after %s s; handing the batteries back anyway", limit)
+            return False
 
     async def _release_diverter(self) -> None:
         """Unloaded, disabled or removed: a load switched on for spare solar is switched off, or nothing would ever switch it
@@ -1190,6 +1211,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             try:
                 self.traces.cancel(a.config.device_id)
                 await asyncio.wait_for(a.apply(Desired(Mode.AUTO)), HANDBACK_TIMEOUT_S)   # one hung battery must not hold up the rest
+                st.last_applied = None        # what is asked of it next is a new command: no cooldown (#742)
                 self._set_release(a.config.device_id, st, False)     # handed back: not "held from before" at the next start
                 self._log(a.config.device_id, "released to the device's own control on shutdown")
             except Exception as err:  # noqa: BLE001 - flag stays set; the control loop keeps retrying, and so does the next start

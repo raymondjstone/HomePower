@@ -13,7 +13,7 @@ from .energy import finite, is_day
 JUMP_PCT = 8.0               # a change this large ...
 JUMP_FLOW_SHARE = 0.25       # ... while less than this share of the energy it stands for flowed since the level last changed
                              # (a level that refreshes slowly catches up in one step, with the energy flowed meanwhile)
-STUCK_FLOW = 0.20            # the level unchanged while this share of the capacity flowed in or out
+STUCK_FLOW = 0.20            # the level unchanged while this share of the capacity flowed in, or out, on balance
 STUCK_MIN_W = 100.0          # (a trickle under this is standby noise, not flow)
 STUCK_TOP = 98.0             # at the top a battery balances its cells for hours at a steady level: not stuck
 MAX_STEP_S = 120.0
@@ -32,7 +32,7 @@ class GaugeWatch:
                                              if isinstance(e, dict) and is_day(e.get("day")) and e.get("kind") in ("jump", "stuck")
                                              and isinstance(e.get("did"), str) and isinstance(e.get("at"), str) and "from" in e and "to" in e]
         self._last: dict[str, tuple[float, float]] = {}        # device -> (level, wall time)
-        self._flow: dict[str, tuple[float, float]] = {}        # device -> (level it has sat at, kWh moved since)
+        self._flow: dict[str, tuple[float, float]] = {}        # device -> (level it has sat at, kWh in less kWh out since)
         self._stuck: set[str] = set()                           # stuck now (said once per spell)
         self._since: dict[str, float] = {}                      # device -> kWh moved since its level last changed
 
@@ -82,12 +82,14 @@ class GaugeWatch:
             self._flow[did] = (soc, 0.0)
             self._stuck.discard(did)
             return None
-        flow += moved if abs(finite(power_w)) >= STUCK_MIN_W and soc < STUCK_TOP else 0.0
+        # in less out: a battery hovering (charging and discharging by turns around one level) moves energy without its level
+        # having anywhere to go (#735)
+        flow += (moved if finite(power_w) > 0 else -moved) if abs(finite(power_w)) >= STUCK_MIN_W and soc < STUCK_TOP else 0.0
         self._flow[did] = (sat, flow)
-        if flow >= STUCK_FLOW * cap and did not in self._stuck:
+        if abs(flow) >= STUCK_FLOW * cap and did not in self._stuck:
             self._stuck.add(did)
             return self._add({"did": did, "day": day, "at": at, "kind": "stuck", "from": round(sat, 1), "to": round(sat, 1),
-                              "kwh": round(flow, 2)})
+                              "kwh": round(abs(flow), 2)})
         return None
 
     def view(self, did: str) -> list[dict[str, Any]]:

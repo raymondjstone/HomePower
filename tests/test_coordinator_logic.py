@@ -32,6 +32,7 @@ def _stub_homeassistant():
 _stub_homeassistant()
 coordinator = pytest.importorskip("hp.coordinator")
 
+from hp.core.anker_x1_map import X1_ALARMS  # noqa: E402
 from hp.core.models import Actual, Capabilities, Desired, DeviceConfig, Mode  # noqa: E402
 from hp.core.insights import PlanLog  # noqa: E402
 from hp.core.pv_health import PvHealth  # noqa: E402
@@ -289,6 +290,20 @@ def test_stuck_and_grid_sign_alerts_clear_when_the_battery_goes_offline():
         st.actual = Actual(online=False)
         await c._check_alerts(540, [a])
         assert ("stuck:e", False) in sent and "stuck:e" not in c.alerts.active()
+
+        # what the battery itself reports is not "resolved" by a missed read (a power cut often takes the network too, #733)
+        text = next(iter(X1_ALARMS.values()))
+        st.actual = Actual(online=True, soc=40, power_w=-300, off_grid=True, alarms=(text,))
+        await c._check_alerts(600, [a])
+        assert ("grid:e", True) in sent
+        for unread in (Actual(online=False), None, Actual(online=True, soc=40, power_w=-300, off_grid=None, alarms=(text,))):
+            sent.clear()
+            st.actual = unread
+            await c._check_alerts(610, [a])
+            assert "grid:e" in c.alerts.active() and not [k for k, _r in sent if k.startswith(("grid:", "alarm:"))], (unread, sent)
+        st.actual = Actual(online=True, soc=40, power_w=0, off_grid=False)
+        await c._check_alerts(620, [a])
+        assert ("grid:e", False) in sent and "grid:e" not in c.alerts.active()
     asyncio.run(go())
 
 
@@ -334,6 +349,13 @@ def test_auto_price_unit_is_decided_by_the_whole_table():
 def test_a_device_reading_with_nan_is_cleaned_before_the_engine_sees_it():
     a = coordinator.HomePowerCoordinator._finite(Actual(online=True, soc=50.0, power_w=float("inf"), grid_w=float("nan"), pv_w=100.0))
     assert a.soc == 50.0 and a.power_w is None and a.grid_w is None and a.pv_w == 100.0
+
+
+def test_a_power_no_home_could_have_is_no_reading():
+    for bad in (-1e12, 2**31 - 1, 200_001.0):                 # a sensor's glitch, a misread register (#744)
+        a = coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=bad, grid_w=bad, pv_w=bad, load_w=0.0))
+        assert a.power_w is None and a.grid_w is None and a.pv_w is None and a.load_w == 0.0 and a.online
+    assert coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=-50_000)).power_w == -50_000
 
 
 def test_a_charge_level_outside_0_to_100_is_no_reading():

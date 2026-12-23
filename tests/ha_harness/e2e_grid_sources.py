@@ -118,11 +118,15 @@ async def main():
     assert coord.link("th") in ("stale", "offline") and coord.shown_actual("th") is not None   # still shown...
     await coord._check_grid_sources(t2 + 700)
     since = notes[seen:]
-    assert ("griddisagree:bat.x1", False) in [n[:2] for n in since], since       # ...but not compared: the odd-one-out alert goes
+    assert ("griddisagree:bat.x1", False) not in [n[:2] for n in since], since   # ...but not compared: a missed read ends nothing (#733)
+    await coord._check_grid_sources(t2 + 1204)                                   # still not reading 10 minutes on: that alert goes, saying why
+    since = notes[seen:]
+    assert [n[2] for n in since if n[0] == "griddisagree:bat.x1" and not n[1]] == [
+        "The house's grid readings can no longer be compared: not all of them give a reading."], since
     assert not any("th" in n[0] and n[1] for n in notes[seen + 1:]), since         # and nothing is raised about the stale one
     await mgr.delete_device("th")
     await coord.async_refresh()
-    await coord._check_grid_sources(t2 + 800)
+    await coord._check_grid_sources(t2 + 1210)
 
     # readings worked out from kWh counters are averages over minutes: never compared with a reading of the moment
     from custom_components.homepower.meter_sources import EntityMeterSource
@@ -240,6 +244,7 @@ async def main():
     assert gc["reference"] == "glow" and "inuse" not in {x["key"] for x in gc["sources"]}, gc
     coord.glow_local.at -= 120                                   # two minutes without a message
     await coord.async_refresh()
+    await coord._check_grid_sources(tg0 + 800)                    # (its disagreement ends once it has been quiet for 10 minutes)
     assert "Glow display" not in coord.grid_source, coord.grid_source
     coord.apply_settings({"grid_order": "sensor,meter,battery,glow,cloud"})
     await coord.async_refresh()
@@ -249,13 +254,15 @@ async def main():
                                 _json.dumps({"electricitymeter": {"power": {"value": 1.5, "units": "kW"}}}))
     await coord.async_refresh()
     assert coord.grid_source_key.startswith("bat."), coord.grid_source_key
-    tg = time.monotonic() + 30000
+    tg = time.monotonic() + 300000                              # (later than the times above)
     seen = len(notes)
     await coord._check_grid_sources(tg); await coord._check_grid_sources(tg + 601)
     hit = [n for n in notes[seen:] if n[0].startswith("griddisagree:") and n[1] and "glow" in n[0]]
     assert hit and "Glow display (+1500 W)" in hit[0][2], notes[seen:]
     coord.glow_local.at -= 120                                   # the Glow goes quiet: nothing left to disagree with
     await coord._check_grid_sources(tg + 700)
+    assert (hit[0][0], False) not in [n[:2] for n in notes[seen:]], notes[seen:]     # (not at once: a feed that missed a moment, #733)
+    await coord._check_grid_sources(tg + 1202)
     assert (hit[0][0], False) in [n[:2] for n in notes[seen:]], notes[seen:]
     coord.apply_settings({"grid_order": "sensor,meter,battery,glow,cloud"})
     await coord.async_refresh()
@@ -320,7 +327,7 @@ async def main():
     await coord.async_refresh()
     seen = len(notes)
     hass.states.async_set("sun.sun", "above_horizon")
-    t5 = time.monotonic() + 9000
+    t5 = time.monotonic() + 400000
     await coord._check_meters_reversed(t5); await coord._check_meters_reversed(t5 + 1801)
     assert not any(n[0] == "meterreversed:back" for n in notes[seen:]), "by day it could be solar the meter does not know of"
     hass.states.async_set("sun.sun", "below_horizon")

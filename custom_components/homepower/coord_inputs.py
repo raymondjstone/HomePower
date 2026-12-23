@@ -50,6 +50,7 @@ class InputsMixin:
         _glow_at: Any
         _glow_cache: dict[str, str]
         _meter: MeterReader
+        _grid_window: tuple[float, float] | None
         adapters: list[DeviceAdapter]
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, MeterReading]
@@ -140,6 +141,7 @@ class InputsMixin:
         meter, a Tibber Pulse, a geo display, an Octopus Home Mini);
         "cloud" = a cloud-reported figure (EcoFlow)."""
         s = self.settings
+        self._grid_window = None
         cfgs = {x.config.device_id: x.config for x in self.adapters}
 
         def from_battery(local: bool) -> float | None:
@@ -150,7 +152,10 @@ class InputsMixin:
                     self.grid_source_key = f"{'bat' if local else 'cloud'}.{did}"
                     # a cloud reading's real age: one kept while EcoFlow is being given a rest can be minutes old (#308)
                     at = getattr(next((getattr(x, "driver", None) for x in self.adapters if x.config.device_id == did), None), "data_at", None)
-                    self.grid_age_s = None if local else (max(30.0, _time.monotonic() - at) if isinstance(at, float) and at > 0 else 30.0)
+                    old = max(0.0, _time.monotonic() - at) if isinstance(at, float) and at > 0 else None
+                    self.grid_age_s = None if local else max(30.0, old or 0.0)
+                    if not local:       # (what it is steered by is compared with the powers of the same moment: its real age, #741)
+                        self._grid_window = (old or 0.0, 0.0)
                     return a.grid_w
             return None
 
@@ -160,6 +165,7 @@ class InputsMixin:
                 return None
             self.grid_source, self.grid_age_s = ent or s.grid_export_entity, self._entity_age(ent or s.grid_export_entity)
             self.grid_source_key = "sensor"
+            self._grid_window = self._counter_window()
             return -v if invert else v
 
         named = _named_meters(s.grid_order)
@@ -322,6 +328,30 @@ class InputsMixin:
             return None
         seen: datetime = getattr(st, "last_reported", None) or st.last_updated
         return max(0.0, (dt_util.utcnow() - seen).total_seconds())
+
+    def _power_ages(self, adapters: Any, clock: float) -> dict[str, float]:
+        """How old each battery's own power reading is (s), where that is known: EcoFlow's cloud says when its reading was
+        taken, and for a battery read through entities it is when its power entity last reported."""
+        out: dict[str, float] = {}
+        for a in adapters:
+            at = getattr(getattr(a, "driver", None), "data_at", None)
+            age = clock - at if isinstance(at, float) and at > 0 else self._entity_age(str((a.config.extra.get("entities") or {}).get("power") or ""))
+            if age is not None and age > 0:
+                out[a.config.device_id] = age
+        return out
+
+    def _grid_taken(self, clock: float) -> tuple[float | None, float, float]:
+        """The grid reading's age, the clock now, and how long it is an average over: as GridLag.now_w takes them."""
+        if self._grid_window is not None:
+            return self._grid_window[0], clock, self._grid_window[1]
+        return self.grid_age_s, clock, 0.0
+
+    def _counter_window(self) -> tuple[float, float] | None:
+        """When the grid sensors are energy counters: (how long ago it ended, how long it was), the stretch the reading is an
+        average of (the longer, with one for import and one for export)."""
+        now = _time.monotonic()
+        got = [w for k in ("imp", "exp") if (w := self._meter.window(k, now)) is not None]
+        return max(got, key=lambda w: w[1]) if got else None
 
     def _meter_w(self, imp_ent: str) -> float | None:
         """Smart-meter reading in W (+ importing): an import sensor, less an optional export sensor. Each may be
