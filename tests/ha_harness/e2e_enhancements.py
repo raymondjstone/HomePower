@@ -194,6 +194,8 @@ async def blueprints_run(h, made):
     await at("0.25")
     if loader.DATA_INTEGRATIONS not in hass.data:
         loader.async_setup(hass)
+    for helper in (trigger, condition):          # (as Home Assistant's own start does: newer releases need it, 2026.12)
+        await helper.async_setup(hass)
     stops = []
 
     async def start(cfg):
