@@ -76,8 +76,6 @@ class SungrowDriver(VendorModbusDriver):
             mode, set_w = (Mode.CHARGE if ctl[1] == CMD_CHARGE else Mode.DISCHARGE), ctl[2]
         else:
             mode, set_w = Mode.HOLD, 0
-        if self._held is not None and self._rated and set_w == self._rated:
-            set_w = max(self._rated, self.watts(self._held))     # held at the inverter's own most: not a difference to send again
         self.last_quota = q
         return Actual(online=True, soc=soc, power_w=power, grid_w=None if q["export"] is None else -q["export"], pv_w=q["dc"], load_w=q["load"], mode=mode,
                       set_power_w=set_w, temp_c=q["temp"], soh=q["soh"] if 0 < q["soh"] <= 100 else None,

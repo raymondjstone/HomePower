@@ -127,7 +127,7 @@ class EzhiDriver:
         charged, discharged = _num(out.get("batCTE")), _num(out.get("batDTE"))
         mode, set_w = self._mode_from(wire)
         return Actual(online=True, soc=soc if soc is not None and 0 <= soc <= 100 else None, power_w=_num(out.get("batP")),
-                      pv_w=_num(out.get("pvP")), ac_w=None if og is None else -og, mode=mode, set_power_w=set_w,
+                      pv_w=_num(out.get("pvP")), ac_w=None if og is None else -og, mode=mode, set_power_w=set_w, set_power_top_w=MAX_POWER_W,
                       temp_c=_num(out.get("batTemp")), soh=_num(out.get("batSoh")), firmware=self._firmware,
                       own_kwh=(charged, discharged) if charged is not None and discharged is not None else None)
 

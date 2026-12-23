@@ -1057,7 +1057,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
             def follows(x: Actual) -> tuple[bool, bool]:
                 return (x.mode is want.mode or want.mode in x.maybe,
-                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - want.power_w) <= max(10.0, (x.set_power_step_w or 0.0) / 2 + 1))
+                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - min(want.power_w, want.power_w if x.set_power_top_w is None else x.set_power_top_w)) <= max(10.0, (x.set_power_step_w or 0.0) / 2 + 1))
             while after is None or (waited < (45 if slow or by_entities else 0)
                                     and not (all(follows(after)) if by_entities else after.mode is want.mode)):
                 await asyncio.sleep(10 if slow else 6)

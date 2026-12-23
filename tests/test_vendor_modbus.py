@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from core.models import Capabilities, Desired, DeviceConfig, Mode
+from core.reconcile import clamp, diff
 from hp.drivers import modbus as modbus_mod
 from hp.drivers.modbus import ModbusError, ModbusTcpClient
 from hp.drivers.vendor_modbus import VendorModbusDriver, pct, s32, text, u32, words32
@@ -17,6 +18,7 @@ from hp.drivers.solax import SolaxDriver
 from hp.drivers.foxess import FoxEssDriver
 from hp.drivers.victron import VictronDriver
 from hp.drivers.sunsynk import MAPS, SunsynkDriver, slot_now
+from hp.drivers.sigenergy import SigenergyDriver
 from hp.drivers.solaredge import SolarEdgeDriver, f32, to_f32, u64
 
 ALL = frozenset(Mode)
@@ -69,11 +71,38 @@ def cfg(driver, conn=None, modes=ALL, max_c=3000, max_d=3000, min_soc=10):
                         extra={"driver": driver, "connection": {"host": "10.0.0.5", "port": 502, **(conn or {})}})
 
 
-def make(cls, fake=None, conn=None, modes=ALL, kept=None, **kw):
+def make(cls, fake=None, conn=None, modes=ALL, kept=None, vebus=None, **kw):
     fake = fake or FakeModbus()
     saved = []
-    d = cls(cfg("x", conn, modes, **kw), client=fake, orig=kept, on_orig=saved.append)
+    d = cls(cfg("x", conn, modes, **kw), client=fake, orig=kept, on_orig=saved.append, **({"vebus": vebus} if vebus else {}))
     return d, fake, saved
+
+
+# ---------------------------------------------------------------- every driver: what it was told reads back as asked
+ROUND_TRIP = [(AlphaEssDriver, {}), (FoxEssDriver, {"model": "h1"}), (FoxEssDriver, {"model": "h3"}), (HuaweiDriver, {}),
+              (MarstekDriver, {"model": "e_v3"}), (MarstekDriver, {"model": "e_v12"}), (SigenergyDriver, {}), (SolarEdgeDriver, {}),
+              (SolaxDriver, {}), (SolisDriver, {}), (SungrowDriver, {}), (SunsynkDriver, {"model": "single"}),
+              (SunsynkDriver, {"model": "three"}), (VictronDriver, {})]
+
+
+@pytest.mark.parametrize("cls,conn", ROUND_TRIP, ids=lambda x: x.__name__ if isinstance(x, type) else x.get("model", ""))
+def test_a_command_is_not_sent_again_for_nothing(cls, conn):
+    """#760: whatever the limits set for a battery, a command it took reads back as no difference."""
+    for cap in (333, 800, 3680, 10600, 60000):
+        fake = FakeModbus()
+        fake.put("i", 5627, [50])                                                  # (Sungrow: rated 5 kW)
+        fake.put("i", 30003, [7])                                                  # (Sigenergy: remote EMS)
+        fake.put("h", MAPS[conn["model"]]["time"] if cls is SunsynkDriver else 60000, [0, 400, 800, 1200, 1600, 2000])
+        d, _, _ = make(cls, fake, conn, max_c=cap, max_d=cap, **({"vebus": FakeModbus()} if cls is VictronDriver else {}))
+        assert run(d.read()).online
+        for mode, w in ((Mode.CHARGE, cap), (Mode.CHARGE, 457), (Mode.CHARGE, None), (Mode.DISCHARGE, cap * 2), (Mode.DISCHARGE, 503),
+                        (Mode.HOLD, None), (Mode.AUTO, None)):
+            if cls is SolisDriver and mode is Mode.HOLD:
+                continue
+            want = clamp(Desired(mode, w), max_charge_w=cap, max_discharge_w=cap, min_soc=10)
+            run(d.apply(want))
+            a = run(d.read())
+            assert a.online and diff(want, a) == [], (cls.__name__, cap, mode, w, a.set_power_w)
 
 
 # ---------------------------------------------------------------- the shared base
@@ -454,7 +483,9 @@ def test_sungrow_no_value_and_rated_power():
     fake.put("i", 5627, [100])
     run(d.apply(Desired(Mode.CHARGE, 10600)))
     assert (13051, [10000]) in fake.writes
-    assert run(d.read()).set_power_w == 10600         # as asked, so it is not sent again every cooldown
+    a = run(d.read())
+    assert a.set_power_w == a.set_power_top_w == 10000 and diff(Desired(Mode.CHARGE, 10600), a) == []        # (#760)
+    assert [x.field for x in diff(Desired(Mode.CHARGE, 4000), a)] == ["power_w"]
     d2, fake2, _ = make(SungrowDriver, max_c=10600)
     fake2.fail[("i", 5627)] = 2
     run(d2.apply(Desired(Mode.CHARGE, 10600)))
@@ -728,7 +759,6 @@ def test_sunsynk_three_phase_switches_on_today():
 
 # ---------------------------------------------------------------- Sigenergy (#482)
 def test_sigenergy():
-    from hp.drivers.sigenergy import SigenergyDriver
     d, fake, saved = make(SigenergyDriver)
     assert SigenergyDriver.UNIT == 247
     a = [0] * 12

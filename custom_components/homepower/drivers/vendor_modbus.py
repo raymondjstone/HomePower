@@ -12,6 +12,7 @@ controller calls it only while it may write (not paused, control on), so a pause
 """
 from __future__ import annotations
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import logging
@@ -73,6 +74,7 @@ class VendorModbusDriver:
         self._on_orig = on_orig
         self._held: Desired | None = None     # the last command sent while HomePower holds the battery (None: handed back)
         self._sent_at = 0.0
+        self._top: int | None = None          # the hardware's most, where the battery's limit is set above it (#760)
 
     async def close(self) -> None:
         await self.client.close()
@@ -109,6 +111,7 @@ class VendorModbusDriver:
             return 0
         caps = self.config.caps
         limit = caps.max_charge_w if desired.mode is Mode.CHARGE else caps.max_discharge_w
+        self._top = top if top < limit else None
         return int(max(0, min(desired.power_w if desired.power_w is not None else limit, limit, top)))
 
     # ------------------------------------------------------------------ to be provided
@@ -137,7 +140,7 @@ class VendorModbusDriver:
             _LOGGER.debug("%s read failed: %s", self.config.device_id, err)
             return Actual(online=False, gone=known_down(err))
         self.last_error = None
-        return actual
+        return actual if self._top is None else replace(actual, set_power_top_w=self._top)
 
     async def probe(self) -> dict[str, Any]:
         try:

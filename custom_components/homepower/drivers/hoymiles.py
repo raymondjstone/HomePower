@@ -155,7 +155,7 @@ class HoymilesDriver:
         else:
             mode, set_w = (None, None) if not ems else (Mode.HOLD, 0)
         return Actual(online=True, soc=pct(q.get("sys_soc")), power_w=None if bat is None else -bat,
-                      ac_w=plug, pv_w=num(q.get("sys_pv_p")), mode=mode, set_power_w=set_w, temp_c=num(q.get("bat_temp")))
+                      ac_w=plug, pv_w=num(q.get("sys_pv_p")), mode=mode, set_power_w=set_w, set_power_top_w=TOP_W, temp_c=num(q.get("bat_temp")))
 
     async def probe(self) -> dict[str, Any]:
         await self._subscribe()
