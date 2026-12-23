@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import heatstore, octopus_live
+from .core.tariff_guess import KNOWN
 from .core.billcheck import BillLog, drift, drift_text, kwh_from, money_from
 from .core.evening import plan_cost, preview_text
 from .core.gauge import GaugeWatch, message as gauge_message
@@ -327,6 +328,10 @@ class MoreMixin:
                 try:
                     rates = octopus_live.day_rates(await self._fetch_json(octopus_live.rates_url(code, region, "standard-unit-rates", start, end)),
                                                    start, end, dt_util.DEFAULT_TIME_ZONE)
+                    if rates is None and (hours := next((k.windows for k in KNOWN if k.name == name), None)):
+                        day = await self._fetch_json(octopus_live.rates_url(code, region, "day-unit-rates", start, end))
+                        night = await self._fetch_json(octopus_live.rates_url(code, region, "night-unit-rates", start, end))
+                        rates = octopus_live.two_rates(day, night, start, end, hours)
                     if rates is None:
                         continue
                     rates["standing"] = octopus_live.standing(await self._fetch_json(octopus_live.rates_url(code, region, "standing-charges", start, end)))

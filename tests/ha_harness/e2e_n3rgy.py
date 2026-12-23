@@ -23,8 +23,8 @@ def rows(value, n_yday=None):
     today = dt_util.start_of_local_day()
     n = int((today - yday).total_seconds() // 1800) if n_yday is None else n_yday
     start = dt_util.as_utc(yday)
-    return [{"timestamp": (start + timedelta(minutes=30 * i)).strftime("%Y-%m-%d %H:%M"), "value": value} for i in range(n)] + [
-        {"timestamp": (dt_util.as_utc(today) + timedelta(minutes=30 * i)).strftime("%Y-%m-%d %H:%M"), "value": value} for i in range(3)]
+    return [{"timestamp": (start + timedelta(minutes=30 * (i + 1))).strftime("%Y-%m-%d %H:%M"), "value": value} for i in range(n)] + [
+        {"timestamp": (dt_util.as_utc(today) + timedelta(minutes=30 * (i + 1))).strftime("%Y-%m-%d %H:%M"), "value": value} for i in range(3)]
 
 
 STATE = {"rows": {}, "fail": None, "bad": None, "gas_404": False}

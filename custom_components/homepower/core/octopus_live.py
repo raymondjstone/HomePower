@@ -59,7 +59,7 @@ def tariff_code(product: str, region: str) -> str:
 
 
 def rates_url(product: str, region: str, kind: str, start: datetime, end: datetime) -> str:
-    """kind: "standard-unit-rates" or "standing-charges"."""
+    """kind: "standard-unit-rates", "day-unit-rates", "night-unit-rates" or "standing-charges"."""
     q = urlencode({"period_from": start.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                    "period_to": end.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
     return f"{BASE}{product}/electricity-tariffs/{tariff_code(product, region)}/{kind}/?{q}"
@@ -110,6 +110,19 @@ def day_rates(body: Any, start: datetime, end: datetime, tz: tzinfo) -> dict[str
     if dear_w:
         out.update(dear=round(cast(float, top) / 100, 4), dear_windows=dear_w)
     return out
+
+
+def two_rates(day: Any, night: Any, start: datetime, end: datetime, windows: tuple[tuple[str, str], ...]) -> dict[str, Any] | None:
+    """A tariff sold as separate day and night rates with no standard one (Intelligent Octopus Go since November 2026, whose
+    car rates are the same two, #757): the night rate in the tariff's own hours, which the reply does not give."""
+    def one(body: Any) -> float | None:
+        got = [(a, p) for r in _rows(body) if (p := _pence(r)) is not None and (a := _when(r.get("valid_from"))) is not None
+               and a < end and (not r.get("valid_to") or ((b := _when(r["valid_to"])) is not None and b > start))]
+        return max(got)[1] if got else None
+    d, n = one(day), one(night)
+    if d is None or n is None or not windows:
+        return None
+    return {"peak": round(d / 100, 4), "cheap": round(n / 100, 4), "windows": list(windows)}
 
 
 def _windows_at(spans: list[tuple[datetime, datetime, float]], price: float, tz: tzinfo) -> list[tuple[str, str]]:
