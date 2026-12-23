@@ -7,7 +7,7 @@ Glow's local MQTT), never a second broker connection, and stores no broker crede
   homeassistant/sensor/<id>/quick/state    JSON: sys_soc (%), sys_bat_p (W, + discharging), sys_plug_p (W, its AC port,
                                            + giving power out), sys_pv_p (W), bat_sts
   homeassistant/sensor/<id>/device/state   JSON: bat_temp (degC), bat_v, bat_i, pack_num
-  homeassistant/sensor/<id>/system/state   JSON: ems_mode, chg_e / dchg_e (today's kWh)
+  homeassistant/sensor/<id>/system/state   JSON: ems_mode, chg_e / dchg_e (today's Wh)
   homeassistant/select/<id>/ems_mode/command      "mqtt_ctrl" (follow the power set point) or "general" (its own mode)
   homeassistant/number/<id>/power_ctrl/set        the AC set point in W: + gives power out, - charges
 
@@ -52,7 +52,7 @@ class HoymilesDriver:
         "sys_soc": ("Battery SOC", "%", "live"), "sys_bat_p": ("Battery power (+ discharging)", "W", "live"),
         "sys_plug_p": ("On-grid port power (+ out)", "W", "live"), "sys_pv_p": ("Solar power", "W", "live"),
         "bat_sts": ("Battery status", "", "live"), "bat_temp": ("Battery temperature", "°C", "live"),
-        "ems_mode": ("EMS mode", "", "live"), "chg_e": ("Charged today", "kWh", "live"), "dchg_e": ("Discharged today", "kWh", "live")}
+        "ems_mode": ("EMS mode", "", "live"), "chg_e": ("Charged today", "Wh", "live"), "dchg_e": ("Discharged today", "Wh", "live")}
 
     def __init__(self, config: DeviceConfig, hass: Any, mqtt: Any = None) -> None:
         self.config = config
