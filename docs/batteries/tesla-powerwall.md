@@ -28,8 +28,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 | Wanted | What HomePower sends |
 |---|---|
-| Hold | Operation mode self-consumption, backup reserve = charge level now, grid charging off. |
-| Charge to T % | Backup reserve = T, grid charging on. |
+| Hold | Operation mode self-consumption, backup reserve = charge level now (100 % when that is above 80 %: Tesla resets 81-99 % to 80 %), grid charging off. |
+| Charge to T % | Backup reserve = T, grid charging on. T of 81-99 %: reserve 100 %, and grid charging switched off at T. |
 | Auto | Backup reserve, operation mode and grid charging back as they were. |
 | Discharge | Not offered. |
 

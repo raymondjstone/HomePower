@@ -288,8 +288,8 @@ def test_powerwall():
     from core.reconcile import diff
     assert diff(Desired(Mode.HOLD, reserve_soc=20), run(d.read())) == []    # #489: a plan's floor is not re-sent every cooldown
     run(d.apply(Desired(Mode.CHARGE, target_soc=90)))
-    assert ("switch", "turn_on", {"entity_id": "switch.pw_grid"}) in hass.calls and hass.st["number.pw_reserve"].state == "90"
-    assert saved[-1]["reserve"] == 20                     # the user's own, not HomePower's
+    assert ("switch", "turn_on", {"entity_id": "switch.pw_grid"}) in hass.calls and hass.st["number.pw_reserve"].state == "100"
+    assert saved[-1]["reserve"] == 20 and saved[-1]["stop"] == 90                     # the user's own, not HomePower's
     run(d.apply(Desired(Mode.AUTO)))
     assert float(hass.st["number.pw_reserve"].state) == 20 and hass.st["select.pw_mode"].state == "autonomous"
     assert hass.st["switch.pw_grid"].state == "off" and saved[-1] is None
@@ -372,6 +372,34 @@ def test_goodwe_small_power_reads_back_as_the_same():
     a = strategies.interpret(extra, caps, {"mode": "eco_discharge", "set_power": str(sent)})
     assert sent == 4 and a.set_power_w == 400 and a.set_power_step_w == 100 and diff(want, a) == []
     assert [d.field for d in diff(Desired(Mode.DISCHARGE, 600), a)] == ["power_w"]    # (a real change still differs)
+
+
+def test_powerwall_reserve_is_never_between_80_and_100():
+    """#752: Tesla resets a backup reserve of 81-99 % to 80 %."""
+    modes = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD})
+    hass = FakeHass({**pw_states(), "sensor.pw_charge": NS(state="91.3", attributes={})})
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=modes, extra={"entities": PW_ENT}), hass)
+    run(d.renew())                                                        # nothing held: nothing sent
+    assert hass.calls == []
+    run(d.apply(Desired(Mode.HOLD)))
+    assert hass.st["number.pw_reserve"].state == "100" and hass.st["switch.pw_grid"].state == "off"
+    run(d.apply(Desired(Mode.CHARGE, target_soc=95)))
+    run(d.renew())                                                        # not there yet
+    assert hass.st["number.pw_reserve"].state == "100" and hass.st["switch.pw_grid"].state == "on"
+    hass.st["sensor.pw_charge"] = NS(state="95", attributes={})
+    run(d.renew())
+    assert hass.st["switch.pw_grid"].state == "off" and run(d.read()).mode is Mode.CHARGE
+    n = len(hass.calls)
+    run(d.renew())
+    assert len(hass.calls) == n                                           # said once
+    run(d.apply(Desired(Mode.CHARGE, target_soc=80)))
+    assert hass.st["number.pw_reserve"].state == "80" and "stop" not in d.orig
+    run(d.apply(Desired(Mode.AUTO)))
+    assert float(hass.st["number.pw_reserve"].state) == 20
+    # no grid-charging switch to keep a Hold off the grid: 80 %
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=modes, extra={"entities": {k: PW_ENT[k] for k in ("soc", "power", "reserve")}}), hass)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert hass.st["number.pw_reserve"].state == "80"
 
 
 def test_powerwall_hold_never_charges_from_the_grid():
