@@ -566,6 +566,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                if isinstance(getattr(act, f), float) and (getattr(act, f) != getattr(act, f) or abs(getattr(act, f)) == float("inf"))}
         bad.update({f: None for f in ("power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "pv_total_w", "ac_w")
                     if getattr(act, f) is not None and possible(getattr(act, f)) is None})
+        # a register with no value behind an offset or a scale: -100 °C would hold the battery as too cold to charge (#762)
+        for f, low, high in (("temp_c", -50.0, 100.0), ("inner_temp_c", -50.0, 150.0), ("soh", 0.0, 100.0)):
+            if (v := getattr(act, f)) is not None and not low <= v <= high:
+                bad[f] = None
+        if act.own_kwh is not None and not all(0 <= v < 1e7 for v in act.own_kwh):
+            bad["own_kwh"] = None
         if act.soc is not None and "soc" not in bad and not 0 <= act.soc <= 100:
             bad["soc"] = None        # no charge level (a register's 65535, a wrong scale): read as full it would pass the floor
         return _replace(act, **bad) if bad else act

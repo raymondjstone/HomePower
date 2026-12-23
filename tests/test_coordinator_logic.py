@@ -356,6 +356,11 @@ def test_a_power_no_home_could_have_is_no_reading():
         a = coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=bad, grid_w=bad, pv_w=bad, load_w=0.0))
         assert a.power_w is None and a.grid_w is None and a.pv_w is None and a.load_w == 0.0 and a.online
     assert coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=-50_000)).power_w == -50_000
+    for t in (-100.0, 6553.5, float("nan")):             # #762: -100 °C would hold the battery as too cold to charge
+        a = coordinator.HomePowerCoordinator._finite(Actual(online=True, temp_c=t, inner_temp_c=t * 2, soh=t, own_kwh=(-1.0, 5.0)))
+        assert (a.temp_c, a.inner_temp_c, a.soh, a.own_kwh) == (None, None, None, None)
+    a = Actual(online=True, temp_c=-12.0, inner_temp_c=88.0, soh=97.0, own_kwh=(1234.5, 1100.0))
+    assert coordinator.HomePowerCoordinator._finite(a) == a
 
 
 def test_a_charge_level_outside_0_to_100_is_no_reading():
