@@ -518,12 +518,13 @@ class HealthTrend:
         settled = [d[k]["spread"] for k in keys[:-1] if k <= cut and d[k]["spread"] is not None]
         if len(settled) >= self.MIN_DAYS:
             before = settled
-        # a day's spread is its highest so far, small just after midnight: the day before still counts, or a standing drift
-        # would be over every midnight and raised again later (#732)
-        yesterday = (date.fromisoformat(keys[-1]) - timedelta(days=1)).isoformat()
-        spreads = [x for x in (last["spread"], (d.get(yesterday) or {}).get("spread")) if x is not None]
-        if spreads and len(before) >= self.MIN_DAYS:
-            base, spread = median(before), max(spreads)
+        # two of the last three days: a day's spread is its highest reading, and one moment (the end of a charge) can double it
+        # in packs that are fine the next day (#750). Today's is small just after midnight, so with only today and yesterday
+        # looked at, a standing drift would be over every midnight and raised again later (#732)
+        newest = date.fromisoformat(keys[-1])
+        spreads = sorted(x for i in range(3) if (x := (d.get((newest - timedelta(days=i)).isoformat()) or {}).get("spread")) is not None)
+        if len(spreads) >= 2 and len(before) >= self.MIN_DAYS:
+            base, spread = median(before), spreads[-2]
             if spread >= max(self.ABS_SPREAD, 2 * base):
                 return f"its battery packs have drifted apart ({spread:.1f}% voltage spread, usually {base:.1f}%)"
         return None
