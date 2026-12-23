@@ -3,11 +3,12 @@ from __future__ import annotations
 from typing import Any, cast
 
 import logging
+import time
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL, PERCENTAGE, EntityCategory, UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -269,6 +270,29 @@ class _Base(HomePowerEntity, SensorEntity):
     pass
 
 
+class _EveryMinute(_Base):
+    """A sensor written at most once a minute. A lifetime total moves by a watt-hour or so every cycle, and each write is a row
+    in Home Assistant's database: these alone were some 80,000 rows a day (#765). A total misses nothing by it (the next write
+    has it all). One that goes back, or a reading that comes or goes, is written at once."""
+
+    WRITE_EVERY_S = 60
+    _written: tuple[float, bool, Any] | None = None        # when, and what was shown then: available, value
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        available = self.available
+        value: Any = self.native_value if available else None
+        mono = time.monotonic()
+        if self._written is not None:
+            at, was_available, was = self._written
+            same_kind = available == was_available and (value is None) == (was is None)
+            back = same_kind and value is not None and self.state_class == SensorStateClass.TOTAL_INCREASING and value < was
+            if same_kind and not back and mono - at < self.WRITE_EVERY_S:
+                return
+        self._written = (mono, available, value)
+        super()._handle_coordinator_update()
+
+
 class _AnyBattery(_Base):
     """A total over the batteries' readings: unavailable when not one battery can be read."""
 
@@ -527,7 +551,7 @@ class HeatingPower(_LiveReading):
 ANKER_TOTALS = ("charge", "discharge", "load", "grid_in", "grid_out")
 
 
-class AnkerTotal(_LiveReading):
+class AnkerTotal(_EveryMinute, _LiveReading):
     """A Solarbank's own lifetime energy total (Anker 10022-10034): what it has charged and discharged, and what the house
     used, bought and sent to the grid as it measures them."""
 
@@ -596,7 +620,7 @@ class PvTotal(_LiveReading):
         return None if a is None or a.pv_total_w is None else round(a.pv_total_w)
 
 
-class PvString(_LiveReading):
+class PvString(_EveryMinute, _LiveReading):
     """X1: one PV string's voltage, current or power (V x A). Strings 5-8 are off until you enable them."""
 
     _KINDS = {"voltage": (SensorDeviceClass.VOLTAGE, UnitOfElectricPotential.VOLT, 1),
@@ -612,6 +636,8 @@ class PvString(_LiveReading):
         self._attr_entity_registry_enabled_default = index < 4
         if kind != "power":
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+        else:
+            self.WRITE_EVERY_S = 0             # its power is written as it changes, like every other power
 
     @property
     def native_value(self) -> float | None:
@@ -705,7 +731,7 @@ class MeterChannelPower(_MeterBase):
         return None if v is None else round(v)
 
 
-class MeterEnergy(_MeterBase):
+class MeterEnergy(_EveryMinute, _MeterBase):
     """A meter's energy for the Energy dashboard: grid energy imported / exported (an Anker meter's own counters, which
     survive restarts; other meters' grid power added up by HomePower) and the solar energy it measures (added up)."""
 
@@ -746,7 +772,7 @@ class MeterEnergy(_MeterBase):
         return round(self.coordinator.meter.get(f"{gkey}_{'in' if self._kind == 'grid_in' else 'out'}"), 3)
 
 
-class SocketEnergy(_Base):
+class SocketEnergy(_EveryMinute):
     """A socket's energy: what it has drawn, added up by HomePower from its sensor (core/sockets.py). Kept while the socket's
     sensor has no reading: it is a lifetime total."""
 
@@ -794,7 +820,7 @@ class SocketEnergy(_Base):
                 "today_cost": round(d["cost"], 2) if d and d["priced"] > 0 else None}
 
 
-class EnergyTotal(_Base):
+class EnergyTotal(_EveryMinute):
     """Lifetime kWh. Add these to the HA Energy dashboard (battery charged / discharged, grid, solar)."""
 
     _attr_device_class = SensorDeviceClass.ENERGY
@@ -839,7 +865,7 @@ class Savings(_Base):
         return round(self.coordinator.ledger.saved(key), 2) + 0.0   # + 0.0 turns -0.0 into 0.0
 
 
-class MoneyTotal(_Base):
+class MoneyTotal(_EveryMinute):
     """A lifetime money total Home Assistant keeps long-term statistics of: export earnings (every kWh sent to the grid at the
     export price then: usable as the Energy dashboard's export compensation) or the batteries' estimated savings. In Home
     Assistant's own currency (Settings > System > General), so the Energy dashboard accepts it."""

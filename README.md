@@ -733,6 +733,8 @@ Usual setups:
   reset or change steps (a firmware update) simply carries on. A count lower than before is taken as a misread, adding
   nothing, until it has stayed lower for 10 minutes; only then is it a reset. Use them as the Energy dashboard's grid and solar sources,
   instead of HomePower's whole-house totals, if you prefer the meter's own figures; not both for the same thing.
+- HomePower's lifetime energy and money totals are written to Home Assistant once a minute at most, to keep its database
+  small (a new row every few seconds otherwise). Nothing is lost: the next one has it all.
 - **Grid reading:** a meter with a grid part is a source for HomePower's grid reading. In **Settings > Grid meter** it is
   "A smart meter added on the Meters tab": by default it is used after your own sensor and before the batteries' readings.
   Move it or untick it there. See [Grid reading](#grid-reading).
