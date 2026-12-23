@@ -1913,6 +1913,8 @@ MIT, see [LICENSE](LICENSE). The IHD tab's Glow code is ported from the Hildebra
 
 - Work goes to the **`develop`** branch. Every push there runs the tests and publishes a **pre-release** named
   `v<version>-beta.<n>` (to install one from the Marketplace, formerly HACS: *Redownload > Show beta versions*). Only the newest five pre-releases are kept.
+  No pre-release is made while the integration on `develop` is the same as on `master` apart from its version number, as it is
+  right after a release.
 - Merging `develop` into **`master`** (a pull request) publishes the real release `v<version>` and removes that version's
   pre-releases.
 - `<version>` is `"version"` in `custom_components/homepower/manifest.json`. After each release the workflow moves `develop`

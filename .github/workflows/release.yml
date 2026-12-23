@@ -2,6 +2,8 @@ name: Release
 
 # How releases work
 #   push to develop      -> a PRE-RELEASE  v<version>-beta.<n>   (HACS offers it to people who turned on beta versions)
+#                           (skipped while develop's integration is the same as master's apart from the version number,
+#                           as it is right after a release, when master has been merged back and the version moved on)
 #   merge into master    -> the RELEASE    v<version>            (skipped if that version is already released)
 # <version> is "version" in custom_components/homepower/manifest.json: bump it on develop when you start a new version.
 on:
@@ -44,6 +46,17 @@ jobs:
           latest=$(git tag -l 'v[0-9]*' | grep -v -- '-' | sed 's/^v//' | sort -V | tail -1)
           echo "manifest version: $ver   latest release: ${latest:-none}"
           if [ "${GITHUB_REF_NAME}" = "develop" ]; then
+            # Nothing in it that master does not have: no beta. Compared with master, not with the latest release's tag,
+            # because the merge back into develop can get here before master's own run has made that tag.
+            dir=custom_components/homepower
+            unversioned() { git show "$1:$dir/manifest.json" | python3 -c "import json,sys;m=json.load(sys.stdin);m.pop('version');print(json.dumps(m,sort_keys=True))"; }
+            dev=$(unversioned HEAD)
+            rel=$(unversioned origin/master)
+            if [ "$dev" = "$rel" ] && git diff --quiet origin/master HEAD -- "$dir" ":(exclude)$dir/manifest.json"; then
+              echo "::notice::The integration is the same as on master: no pre-release."
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
             newest=$(printf '%s\n%s\n' "$latest" "$ver" | sort -V | tail -1)
             if [ "$ver" = "$latest" ] || [ "$newest" != "$ver" ]; then
               echo "::error::Version $ver is not newer than the latest release ($latest). Bump \"version\" in custom_components/homepower/manifest.json."
