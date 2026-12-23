@@ -281,6 +281,8 @@ export default (U) => {
         { k: "update_betas", t: "bool", label: _t("settings.include_beta_versions_the_newest_work") },
         num("update_check_min", _t("settings.look_for_a_new_version_every"), _t("settings.1_to_1440_also_when_this")),
         { k: "update_note", t: "note", label: this._updateText() }]],
+      [_t("settings.ha_database"), "mdi:database-clock-outline", "system", [
+        num("power_step_w", _t("settings.power_step_w"), _t("settings.power_step_w_hint"))]],
       [_t("settings.warranty"), "mdi:shield-check-outline", "extras", [
         { k: "warranty_note", t: "note", label: _t("settings.off_until_a_line_is_added_2") },
         { k: "warranty", t: "area", label: _t("settings.one_battery_per_line_battery_from") }]],

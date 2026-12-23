@@ -1,6 +1,7 @@
 """How often the sensors write a state, each one a row in Home Assistant's database (#765): lifetime totals and a solar input's
 voltage and current once a minute at most, everything else as it changes; a total going back, or a reading that comes or goes,
-at once."""
+at once. A target when what it says changes, not its attributes' charge and power (#767). With the setting, a power once it has
+moved far enough, or after a minute (#768)."""
 import asyncio
 from dataclasses import replace
 
@@ -63,6 +64,44 @@ async def main():
         cycle(strings["voltage"][0], 0)
         assert strings["voltage"][1][-1] is None
         print("solar    : an input's voltage and current each minute, its power as it changes")
+
+        target, wrote = watched(S.BatteryTarget(c, h.entry, "a", "A"))
+        view = {"a": {"decision": "auto", "mode": "auto", "online": True, "power_w": 0, "soc": 50}}
+        c.devices_view = lambda now=None: view
+        for i in range(12):
+            view["a"].update(power_w=i, soc=50 + i / 10)
+            cycle(target)
+        assert len(wrote) == 2, wrote
+        view["a"].update(override={"mode": "charge"})          # what it is told to do changes: at once
+        cycle(target)
+        assert len(wrote) == 3
+        print("target   : at once when the decision changes, each minute for the charge level and power")
+
+        power, wrote = watched(S.BatteryDevicePower(c, h.entry, "a", "A"))
+        whole, card = watched(S.HomeBattery(c, h.entry))
+        whole._fig = lambda: {"soc": 50.0, "power_w": view["a"]["power_w"]}
+
+        def at(w, seconds=10):
+            power._actual = lambda: replace(shown[0], power_w=w, online=True)
+            view["a"]["power_w"] = w
+            cycle(power, seconds)
+            whole._handle_coordinator_update()
+        for w in (500, 501, 502, 503):
+            at(w)
+        assert len(wrote) == len(card) == 4, (wrote, card)     # the setting off: every change, as ever
+        c.apply_settings({**c.raw_settings, "power_step_w": 20} if hasattr(c, "raw_settings") else {"power_step_w": 20})
+        assert c.settings.power_step_w == 20
+        wrote.clear(); card.clear()
+        for w in (510, 519, 505, 530, 545, 0, 5, 0):
+            at(w)
+        assert wrote == [510, 530, 0, 5, 0] and len(card) == 5, (wrote, card)      # 20 W on from the last one written; from and to 0
+        for w in (3, 4, 5, 6, 7, 8, 9):
+            at(w)
+        assert wrote[5:] == [3, 9] and len(card) == 7, (wrote, card)               # and within a minute whatever it moved
+        at(None)
+        at(None)
+        assert wrote[7:8] == [None] and len(card) == 8, (wrote, card)
+        print("setting  : a power by 20 W steps, starting and stopping at once, the rest within a minute; off: every change")
     finally:
         S.time = real
         await h.stop()

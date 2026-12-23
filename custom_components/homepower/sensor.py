@@ -267,30 +267,50 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 
 class _Base(HomePowerEntity, SensorEntity):
-    pass
-
-
-class _EveryMinute(_Base):
-    """A sensor written at most once a minute. A lifetime total moves by a watt-hour or so every cycle, and each write is a row
-    in Home Assistant's database: these alone were some 80,000 rows a day (#765). A total misses nothing by it (the next write
-    has it all). One that goes back, or a reading that comes or goes, is written at once."""
+    """A sensor written as it changes, but for a change that can wait (`_waits`): that is written within a minute. Each write
+    is a row in Home Assistant's database, and a home with a few batteries wrote some 230,000 a day (#765, #767, #768)."""
 
     WRITE_EVERY_S = 60
     _written: tuple[float, bool, Any] | None = None        # when, and what was shown then: available, value
 
+    def _step_w(self) -> int:
+        """Settings > Home Assistant's database: the smallest change of a power that is written at once (0: any)."""
+        return self.coordinator.settings.power_step_w
+
+    def _may_wait(self) -> bool:
+        return self._step_w() > 0 and self.device_class == SensorDeviceClass.POWER
+
+    def _shown(self) -> Any:
+        return self.native_value
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        """Whether this change can wait. Starting and stopping (from or to 0 W) never do."""
+        return bool(0 < abs(value - was) < self._step_w() and value and was)
+
     @callback
     def _handle_coordinator_update(self) -> None:
-        available = self.available
-        value: Any = self.native_value if available else None
-        mono = time.monotonic()
-        if self._written is not None:
-            at, was_available, was = self._written
-            same_kind = available == was_available and (value is None) == (was is None)
-            back = same_kind and value is not None and self.state_class == SensorStateClass.TOTAL_INCREASING and value < was
-            if same_kind and not back and mono - at < self.WRITE_EVERY_S:
-                return
-        self._written = (mono, available, value)
+        if self._may_wait():
+            available, mono = self.available, time.monotonic()
+            value = self._shown() if available else None
+            if self._written is not None:
+                at, was_available, was = self._written
+                if available == was_available and (value is None) == (was is None) and mono - at < self.WRITE_EVERY_S \
+                        and (value is None or self._waits(value, was)):
+                    return
+            self._written = (mono, available, value)
         super()._handle_coordinator_update()
+
+
+class _EveryMinute(_Base):
+    """A sensor written at most once a minute. A lifetime total moves by a watt-hour or so every cycle: these alone were some
+    80,000 rows a day (#765). A total misses nothing by it (the next write has it all). One that goes back, or a reading that
+    comes or goes, is written at once."""
+
+    def _may_wait(self) -> bool:
+        return True
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return not (self.state_class == SensorStateClass.TOTAL_INCREASING and value < was)
 
 
 class _AnyBattery(_Base):
@@ -367,6 +387,18 @@ class BatteryTarget(_Base):
         if a is not None and not a.config.extra.get("control_enabled", True):
             return "monitor_only"           # what the plan would want is never sent to it: don't show it as if it were
         return st.desired.mode.value if st.desired else "unmanaged"
+
+    # Its charge level and power move all the time and have sensors of their own: they wait. What HomePower decides does not.
+    def _may_wait(self) -> bool:
+        return True
+
+    def _shown(self) -> Any:
+        v = self.coordinator.devices_view().get(self._did) or {}
+        return str([self.native_value] + [v.get(k) for k in ("decision", "desired_power_w", "mode", "online", "stale", "active_schedules",
+                                                             "override", "last_error")])
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return bool(value == was)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -620,7 +652,7 @@ class PvTotal(_LiveReading):
         return None if a is None or a.pv_total_w is None else round(a.pv_total_w)
 
 
-class PvString(_EveryMinute, _LiveReading):
+class PvString(_LiveReading):
     """X1: one PV string's voltage, current or power (V x A). Strings 5-8 are off until you enable them."""
 
     _KINDS = {"voltage": (SensorDeviceClass.VOLTAGE, UnitOfElectricPotential.VOLT, 1),
@@ -636,8 +668,12 @@ class PvString(_EveryMinute, _LiveReading):
         self._attr_entity_registry_enabled_default = index < 4
         if kind != "power":
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
-        else:
-            self.WRITE_EVERY_S = 0             # its power is written as it changes, like every other power
+
+    def _may_wait(self) -> bool:
+        return self._kind != "power" or super()._may_wait()        # its power is written as every other power is
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return self._kind != "power" or super()._waits(value, was)
 
     @property
     def native_value(self) -> float | None:
@@ -1042,6 +1078,19 @@ class HomeBattery(_Base):
 
     def _fig(self) -> dict[str, Any]:
         return self.coordinator._combined(self.coordinator.shown_actuals())
+
+    # The card shows the powers in its attributes: they are written as they change, or with the setting as a power sensor's are.
+    def _may_wait(self) -> bool:
+        return self._step_w() > 0
+
+    def _shown(self) -> Any:
+        one = self.extra_state_attributes["batteries"]
+        return (str([self.native_value] + [[b[k] for k in ("id", "name", "soc", "online", "stale", "mode")] for b in one]),
+                [b["power_w"] for b in one])
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return value[0] == was[0] and all(p == q or (p is not None and q is not None and super(HomeBattery, self)._waits(p, q))
+                                          for p, q in zip(value[1], was[1]))
 
     @property
     def native_value(self) -> float | None:
