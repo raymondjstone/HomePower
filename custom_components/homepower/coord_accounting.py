@@ -40,6 +40,7 @@ if TYPE_CHECKING:
 class AccountingMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         own_counters: Any
+        _floor_pct: Any
         availability: Any
         _account_meters: Any
         _account_sockets: Any
@@ -387,7 +388,7 @@ class AccountingMixin:
                 w = 0.0 if want.mode is Mode.HOLD or full else float(rate) * (1 if want.mode is Mode.CHARGE else -1)
                 if want.mode is Mode.HOLD and not caps.power_control:
                     w = max(0.0, act.power_w or 0.0)      # Hold through the reserve: its own panels still charge it
-            self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, caps.min_soc, price, exp, grid)
+            self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, self._floor_pct(a), price, exp, grid)
 
     def _watch_traces(self, wall: float, now: datetime, actuals: dict[str, Actual]) -> None:
         for did, act in actuals.items():

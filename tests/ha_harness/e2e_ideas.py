@@ -219,6 +219,17 @@ async def shadow(h):
         coord._record_shadow(now, 2000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=300.0)}, coord._rates(), -300.0)
     assert coord.shadow.days[day]["b"]["e"] == 0, coord.shadow.days
     bat.config.caps = real_caps
+    # discharging stops at the battery's own backup reserve, not only at the minimum in HomePower (#790)
+    real_kept, sums = mgr.kept_back, []
+    for kept in (0, 50):
+        mgr.kept_back = lambda did, k=kept: k
+        coord.shadow = type(coord.shadow)()
+        coord.shadow_wants = {"b": Desired(Mode.DISCHARGE, 1000)}
+        for i in range(3):
+            coord._record_shadow(now, 3000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=0.0)}, coord._rates(), 1000.0)
+        sums.append(abs(coord.shadow.days[day]["b"]["e"]))
+    assert sums[0] > 0 and sums[1] == 0, sums
+    mgr.kept_back = real_kept
     # once control is allowed, its would-be figures are no longer shown
     await mgr.save_device({**mgr.devices["b"], "control_enabled": True})
     assert "b" not in coord.view()["shadow"]

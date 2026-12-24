@@ -330,7 +330,7 @@ class ForecastMixin:
         out: dict[str, int] = {}
         for did, cfg in solar.items():
             cap_kwh = cfg.caps.capacity_wh / 1000
-            pct = charge_ceiling_pct(cap_kwh, cfg.caps.min_soc, t0, SolarDay(sun[0], sun[1], solar_share[did]),
+            pct = charge_ceiling_pct(cap_kwh, max(cfg.caps.min_soc, self.manager.kept_back(did)), t0, SolarDay(sun[0], sun[1], solar_share[did]),
                                      base_share.get(did, 0.0), battery_pays)
             info["batteries"][did] = {"name": cfg.name, "solar_kwh": round(solar_share[did], 2), "ceiling": pct}
             if pct < 100 and self._full_due(did, now):       # overdue a full charge (#360): no room kept, so it gets there
