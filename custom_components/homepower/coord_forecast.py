@@ -248,7 +248,7 @@ class ForecastMixin:
                     del mem[k]
         # a plane missing for the moment: the last whole figure stands (today's also when there is no sensor for it at all)
         for day, key in ((today, "today"), (tomorrow, "tomorrow")):
-            if day not in out and day in mem and (day == today or found[key]):
+            if day not in out and day in mem and (day == today or found[key] or self.settings.forecast_entity):
                 out[day] = mem[day]
         return out
 

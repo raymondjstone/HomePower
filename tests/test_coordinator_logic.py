@@ -919,6 +919,7 @@ def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
     values = {"a_today": 4.0, "b_today": 6.0, "a_tom": 5.0, "b_tom": 7.0}
     me = types.SimpleNamespace(
         manager=types.SimpleNamespace(forecast_days={}), _forecast_kwh=lambda: None, _kwh=values.get,
+        settings=types.SimpleNamespace(forecast_entity=""),
         _forecast_entities=lambda: {"today": ["a_today", "b_today"], "tomorrow": ["a_tom", "b_tom"]})
     ask = lambda: coordinator.HomePowerCoordinator._forecast_as_given(me, datetime(2026, 11, 11, 10, tzinfo=timezone.utc))
     values["b_today"] = values["b_tom"] = None
@@ -926,6 +927,10 @@ def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
     values.update(b_today=6.0, b_tom=7.0)
     assert ask() == {day: 10.0, nxt: 12.0}
     values["b_today"] = values["b_tom"] = None                     # one plane drops out: the last whole figures stand
+    assert ask() == {day: 10.0, nxt: 12.0}
+    me._forecast_entities = lambda: {"today": [], "tomorrow": []}  # none found by themselves: tomorrow's is only kept for...
+    assert ask() == {day: 10.0}
+    me.settings.forecast_entity = "sensor.fc"                      # ...a sensor chosen in Settings that has dropped out (#802)
     assert ask() == {day: 10.0, nxt: 12.0}
 
 

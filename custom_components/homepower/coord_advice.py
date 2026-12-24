@@ -314,10 +314,14 @@ class AdviceMixin:
             return
         self._advice_busy, self._advice_weather_at = True, _time.monotonic()
         try:
-            now, out = dt_util.now(), cast("dict[str, Any]", {})
+            now, out, was = dt_util.now(), cast("dict[str, Any]", {}), self._advice_weather
             if gusts:
                 out["gust"] = max_gust(await self._forecast_list(s.storm_number_entity, "hourly"), now)
-                out["gust_for"] = s.storm_number_entity
+                out["gust_for"], out["gust_at"] = s.storm_number_entity, now
+                # no forecast this hour (the service is down, as in a storm it may be): the last one still counts for a while (#802)
+                if out["gust"] is None and was.get("gust") is not None and was.get("gust_for") == s.storm_number_entity \
+                        and now - was["gust_at"] < timedelta(hours=LOST_H):
+                    out["gust"], out["gust_at"] = was["gust"], was["gust_at"]
             if frost:
                 night = date.fromisoformat(night_of(now) or now.date().isoformat())
                 low = None
@@ -328,6 +332,9 @@ class AdviceMixin:
                 wst = self.hass.states.get(s.weather_entity)
                 unit = (wst.attributes.get("temperature_unit") if wst is not None else None) or "°C"
                 out["night"], out["low"] = night.isoformat(), None if low is None else round(to_celsius(low, unit), 1)
+                out["low_for"] = s.weather_entity
+                if low is None and was.get("night") == out["night"] and was.get("low_for") == s.weather_entity:
+                    out["low"] = was.get("low")          # no forecast this hour: what it last said of this night (#802)
             if s.outage_calendar:              # planned power cuts (#293): the next two weeks of the calendar
                 try:
                     reply = await self.hass.services.async_call(

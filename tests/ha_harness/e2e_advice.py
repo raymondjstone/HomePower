@@ -280,6 +280,23 @@ async def main():
     assert w["gust_for"] == "weather.home" and w["gust"] == 81 and w["low"] == -2.0 and w["energy_price"] == "sensor.price", w
     await coord._refresh_advice()                                          # within the hour: not asked again
     assert len(calls) == 6, calls
+    # the forecast fails for an hour: the gust and the night's low last given still count (#802), a gust for 12 hours at most
+    async def nothing(call: ServiceCall):
+        return {}
+    hass.services.async_register("weather", "get_forecasts", nothing, supports_response=SupportsResponse.ONLY)
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
+    w = coord._advice_weather
+    assert w["gust"] == 81 and w["low"] == -2.0 and coord._storm_number_on()
+    w["gust_at"] -= timedelta(hours=13)
+    w["night"] = "2000-01-01"
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
+    assert coord._advice_weather["gust"] is None and coord._advice_weather["low"] is None
+    hass.services.async_register("weather", "get_forecasts", forecasts, supports_response=SupportsResponse.ONLY)
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
+    assert coord._advice_weather["gust"] == 81
     coord._advice_weather_at = -1e18
     save(storm_number_entity="weather.broken", weather_entity="weather.broken")
     prefs = {"energy_sources": [{"type": "grid", "flow_from": []}]}
