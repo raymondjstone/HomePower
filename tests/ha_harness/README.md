@@ -52,6 +52,7 @@ open to the simulated battery (without it most scripts hang at the end). The scr
     python tests/ha_harness/e2e_last_corners.py   # the panel set up with Home Assistant's web parts, older device lookups, failing Repairs and notifications
     python tests/ha_harness/e2e_enhancements.py   # below-zero prices, Intelligent Octopus dispatches, the carbon forecast, the longer day plan, the blueprints
     python tests/ha_harness/e2e_recorder_rows.py   # lifetime totals written once a minute at most, a reset or a lost reading at once
+    python tests/ha_harness/e2e_renames.py         # an entity renamed in Home Assistant is followed wherever it is kept
 
 What they cover: every module imports and every Home Assistant function used has the signature HomePower calls;
 the Configure flow for every battery model; the whole control loop (monitor-only, control, hand-back, override,

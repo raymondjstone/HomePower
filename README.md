@@ -1705,6 +1705,7 @@ actions:
 | A battery shows **Offline** or **Readings stale** | Check its address has not changed (give it a fixed one in your router). Another app or integration may be holding its Modbus connection: stale readings usually clear by themselves. For a Solarbank 4 or Max AC that keeps dropping, see the note under [Modes, scenes and overrides](#modes-scenes-and-overrides) |
 | HomePower reads a battery but **never controls it** | Allow control on the battery, check Pause control and Safe mode are off, and run **Test control** (Diagnostics). The battery card's *Why idle* says what is in the way |
 | A battery **does not do what it was told** | Run Test control, check *Plan versus actual* (Insights), and look for a schedule or time-of-use setting in the vendor app that overrides it |
+| An entity was **renamed** in Home Assistant | Nothing: HomePower takes its new id over wherever it was picked (a line in the activity log says so). Renamed while HomePower was not running, it is listed in the setup check: pick it again |
 | **No grid reading** | Pick the meter in Settings; see [Grid reading](#grid-reading). Solar-only charging, peak shaving and the export limit need it |
 | **Goals never charge** | HomePower needs prices: a rates sensor or your own rates and cheap hours. See [Tariff and prices](#tariff-and-prices) |
 | The panel is **blank or old** after an update | Restart Home Assistant, then refresh the browser |
