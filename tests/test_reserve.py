@@ -6,7 +6,7 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from core.models import Mode
+from core.models import Desired, Mode
 from hp.core import anker_app as happ
 from hp.core.reserve import APP_SWITCH, IN_USE, Reserve, check, percent
 from hp.core.serde import ValidationError
@@ -94,6 +94,16 @@ def test_ecoflow_stream():
         assert (r.level, r.lo, r.hi, r.locked, r.on) == (10, 8, 90, "", None)
         await d.set_reserve(30)
         assert d.api.sent == [{"cfgBackupReverseSoc": 30}] and (await d.reserve()).level == 30 and d._cache is None
+        await d.read()                                                    # the cloud lags: still 10, and no change to note yet
+        assert (await d.reserve()).level == 30 and not d.changes
+        await d.apply(Desired(Mode.HOLD))                                 # a Hold meanwhile saves the level just set, not the old one
+        assert d._orig["reserve"] == 30
+        d.api._q = {**d.api._q, "backupReverseSoc": 30}
+        d._orig, d._cache = None, None
+        await d.read()
+        assert (await d.reserve()).level == 30 and d._set_reserve is None # shown now
+        d._set_reserve = ({"backupReverseSoc": 44}, -1e6)                 # never shown: the battery's own word again
+        assert (await d.reserve()).level == 30
         d._orig = {"reserve": 30, "wrote": [60]}                          # HomePower has it raised: the user's own is shown
         d._state = {**d._state, "backupReverseSoc": 60}
         r = await d.reserve()
@@ -112,6 +122,10 @@ def test_ecoflow_stream_5000():
         assert ((await d.reserve()).level, (await d.reserve()).on) == (25, True)
         await d.set_reserve(25, False)                                    # off keeps its level
         assert d.api.sent[-1] == {"bpBackupConfig": {"backupSocOnOff": False, "backupSoc": 25}} and (await d.reserve()).on is False
+        d._set_reserve = ({"backupSocOnOff": True, "backupSoc": 25}, time.monotonic())
+        await d.apply(Desired(Mode.HOLD))
+        assert (d._orig["on"], d._orig["level"]) == (True, 25)
+        d._orig, d._set_reserve = None, None
         d._orig = {"on": True, "level": 25, "mode": None, "wrote": [60]}
         d._state = {**d._state, "backupSoc": 60, "backupSocOnOff": True}
         r = await d.reserve()
