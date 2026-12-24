@@ -1681,6 +1681,7 @@ alias: Backup mode while a weather warning is on
 triggers:
   - trigger: state
     entity_id: binary_sensor.weather_warning
+    to: ["on", "off"]          # not "unavailable": a sensor that drops out in a storm must not end backup mode
 actions:
   - action: homepower.backup
     data:
