@@ -29,7 +29,7 @@ export default (U) => {
     if (!packs.length && !kwh) return "";
     const sub = (html) => `<div class="sub" style="font-size:13px;color:var(--secondary-text-color);margin-top:4px">${html}</div>`;
     const off = kwh && d.capacity_wh && Math.abs(kwh * 1000 - d.capacity_wh) > 0.15 * d.capacity_wh
-      ? sub(`<span style="color:var(--warning-color,#b45309)">${_t("batteries.capacity_differs", { p0: fmtKwh(kwh * 1000), p1: fmtKwh(d.capacity_wh) })}</span>`) : "";
+      ? sub(`<span style="color:var(--hp-warn)">${_t("batteries.capacity_differs", { p0: fmtKwh(kwh * 1000), p1: fmtKwh(d.capacity_wh) })}</span>`) : "";
     if (!packs.length) return sub(_t("batteries.rated_capacity_reported", { p0: fmtKwh(kwh * 1000) })) + off;
     const models = [...new Set(packs.map((p) => p.model).filter(Boolean))].join(", ");
     const lows = packs.map((p) => p.temp_min_c).filter((x) => x != null), highs = packs.map((p) => p.temp_max_c).filter((x) => x != null);

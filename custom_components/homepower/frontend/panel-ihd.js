@@ -61,7 +61,7 @@ export default (U) => {
       `<tr><td>${esc(p.kind)}${p.meter ? " · " + esc(p.meter) : ""}</td><td>${p.verified ? _t("ihd.verified") : _t("ihd.not_verified")}${p.valid_until ? " · " + _t("ihd.data_may_be_read_until") + " " + when(p.valid_until, this._tzOpt()) : ""}</td></tr>`).join("")}</table>
       ${hint(_t("ihd.the_meter_point_numbers_are_on"))}</div>` : "";
     const displays = (g.displays || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.glow_displays")}</h3><table class="kv" style="font-size:13px">${g.displays.map((d) =>
-      `<tr><td>${esc(d.name)}</td><td>${d.online == null ? "–" : d.online ? `<span style="color:var(--hp-ok)">${_t("ihd.online")}</span>` : `<span style="color:#b45309">${_t("ihd.offline")}</span>`} · ${_t("ihd.last_seen")} ${when(d.last_seen, this._tzOpt())}</td></tr>`).join("")}</table></div>` : "";
+      `<tr><td>${esc(d.name)}</td><td>${d.online == null ? "–" : d.online ? `<span style="color:var(--hp-ok)">${_t("ihd.online")}</span>` : `<span style="color:var(--hp-warn)">${_t("ihd.offline")}</span>`} · ${_t("ihd.last_seen")} ${when(d.last_seen, this._tzOpt())}</td></tr>`).join("")}</table></div>` : "";
     const none = g.status === "ok" && !(g.meters || []).length ? `<div class="card empty"><h3>${_t("ihd.no_smart_meters_on_this_account")}</h3>${_t("ihd.check_in_the_bright_app_that")}</div>` : "";
     return head + take + top + this._tariffBandsCard() + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._hwView() + this._tbView() + this._geoView() + this._octoView() + this._n3View() + this._ihdMore();
   },

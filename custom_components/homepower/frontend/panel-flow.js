@@ -273,7 +273,7 @@ export default (U) => {
     if (age) {
       const s = Math.round((Date.now() - (this._liveAt || 0)) / 1000), late = !this._liveAt || s > 30;
       age.textContent = !this._liveAt ? _t("flow.waiting_for_the_first_update") : late ? _t("flow.last_update_ago", { p0: s < 120 ? s + " s" : _t("panel.min", { p0: Math.round(s / 60) }) }) : _t("flow.live");
-      age.style.color = late ? "#b45309" : "";
+      age.style.color = late ? "var(--hp-warn)" : "";
     }
     this._flowStart();
   },
@@ -302,7 +302,7 @@ export default (U) => {
       thru >= IDLE ? `<span class="fsi">${_t("flow.through_a_battery_to_its_backup", { p0: sw(U.INK.charge) })} <b>${fmtW(thru)}</b></span>` : "", exp >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}${_t("flow.exporting_lc")} <b>${fmtW(exp)}</b></span>` : ""].filter(Boolean);
     const sk = f.measured != null ? `<span class="fsi">${_t("flow.sockets")} <b>${fmtW(f.measured)}</b></span>${f.socks && f.socks.other != null ? `<span class="fsi">${_t("flow.unallocated")} <b>${fmtW(f.socks.other)}</b></span>` : ""}` : "";
     el.innerHTML = `${bar}<div class="legend"><span>${from}</span>${f.house != null ? `<span class="fsi">${_t("flow.house_using")} <b>${fmtW(f.house)}</b></span>` : ""}${sk}${to.length ? `<span>${_t("flow.going_to", { p0: to.join(" ") })}</span>` : ""}</div>`
-      + (f.over ? `<p class="hint" style="font-size:12px;color:#b45309;margin:6px 0 0">${_t("flow.the_sockets_add_up_to_more")}</p>` : "");
+      + (f.over ? `<p class="hint" style="font-size:12px;color:var(--hp-warn);margin:6px 0 0">${_t("flow.the_sockets_add_up_to_more")}</p>` : "");
   },
 
   _flowReduced() {
