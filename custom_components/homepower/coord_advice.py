@@ -10,6 +10,7 @@ Part of HomePowerCoordinator (coordinator.py), kept in its own file so each file
 the coordinator itself and use its state."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 import time as _time
@@ -36,7 +37,7 @@ if TYPE_CHECKING:
     from .manager import HomePowerManager
 
 HINTS_EVERY_S = 300          # the setup hints (each a look through Home Assistant's sensors) are worked out at most this often
-STORM_LOST_H = 12             # an entity that said "storm" and is then lost (no internet in the storm) still counts for this long (#798)
+LOST_H = 12                   # an entity that said "storm" or "away" and then drops out still counts for this long (#798, #801)
 STORM_HOLD_S = 3600          # backup mode from a number stays on this long after the number last said "storm"
 WEATHER_EVERY_S = 3600       # the forecast for gusts and the night's low is asked for at most this often
 FROST_GUESS_H = 6            # with no cold night recorded yet, a heater's power is assumed to run this long
@@ -255,23 +256,27 @@ class AdviceMixin:
             return None
 
     def _storm_entity_on(self) -> bool:
-        """The entity that turns backup mode on. One that was on and is then unavailable, unknown or gone is still taken as on
-        for STORM_LOST_H, over a restart too: only "off" (or anything else it says) ends the storm (#798)."""
-        ent, now = self.settings.storm_entity, dt_util.utcnow()
+        """The entity that turns backup mode on: only "off" (or anything else it says) ends the storm (#798)."""
+        return self._held_on("storm_seen", self.settings.storm_entity, lambda state: state == "on")
+
+    def _held_on(self, key: str, ent: str, is_on: Callable[[str], bool]) -> bool:
+        """Is an entity on? One that was on and is then unavailable, unknown or gone is still taken as on for LOST_H, over a
+        restart too (`key`: where that is kept in the event state)."""
+        now = dt_util.utcnow()
         st = self.hass.states.get(ent) if ent else None
-        if st is not None and st.state == "on":
-            self._event_state["storm_seen"] = [ent, now.isoformat()]
+        lost = st is None or st.state in ("unavailable", "unknown")
+        if st is not None and not lost and is_on(st.state):
+            self._event_state[key] = [ent, now.isoformat()]
             return True
-        seen = self._event_state.get("storm_seen")
+        seen = self._event_state.get(key)
         if seen is None:
             return False
         try:
-            left = now - datetime.fromisoformat(seen[1])
-            if ent and seen[0] == ent and (st is None or st.state in ("unavailable", "unknown")) and timedelta() <= left < timedelta(hours=STORM_LOST_H):
+            if ent and lost and seen[0] == ent and timedelta() <= now - datetime.fromisoformat(seen[1]) < timedelta(hours=LOST_H):
                 return True
         except (TypeError, ValueError, IndexError, KeyError):       # a damaged save
             pass
-        self._event_state.pop("storm_seen", None)
+        self._event_state.pop(key, None)
         return False
 
     def _storm_number_on(self) -> bool:

@@ -319,7 +319,7 @@ async def main():
     # away: a person or tracker anywhere but home (a zone's name too); a switch or sensor when on / away
     opts = dict(coord.config_entry.options)
     for ent, state, away in (("person.me", "home", False), ("person.me", "not_home", True), ("person.me", "Work", True),
-                             ("person.me", "unavailable", False), ("device_tracker.phone", "School", True),
+                             ("person.me", "unavailable", True), ("person.me", "home", False), ("person.me", "unavailable", False), ("device_tracker.phone", "School", True),
                              ("binary_sensor.away", "on", True), ("binary_sensor.away", "off", False), ("input_boolean.away", "away", True)):
         hass.states.async_set(ent, state)
         coord.apply_settings({**opts, "away_entity": ent})

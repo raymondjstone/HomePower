@@ -19,6 +19,8 @@ async def prices(h):
     put(h, "sensor.price", "0.25")                                  # a plain price sensor: its state is the price now
     assert coord._rates().price_at(now) == 0.25
     put(h, "sensor.price", "unknown")
+    assert coord._rates().price_at(now) == 0.25                     # dropped out: the price of this half-hour still holds (#800)
+    coord._prices_seen.clear()
     assert coord._rates() is None
     coord.apply_settings({"offpeak_extra": "13:00-15:00, 22:00-23:00", "price_peak": 0.3, "price_offpeak": 0.1})
     assert coord._rates().windows[0] == (time(13), time(15)) and len(coord._rates().windows) == 2

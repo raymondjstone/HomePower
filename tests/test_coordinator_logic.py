@@ -475,6 +475,38 @@ def test_lasting_problems_get_stable_repair_ids_and_fall_back_to_notifications_w
     assert c._repair("summary_20261118", "daily summary", True) is False           # not a lasting problem
 
 
+def test_published_prices_outlive_their_sensor(monkeypatch):
+    """A price sensor that drops out: the prices it already gave still hold, in its own unit, until they run out (#800)."""
+    coord_prices = sys.modules[coordinator.HomePowerCoordinator._export_table.__module__]
+    c = bare()
+    c._prices_seen = {}
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    monkeypatch.setattr(coord_prices, "dt_util", types.SimpleNamespace(utcnow=lambda: now, now=lambda: now, DEFAULT_TIME_ZONE=timezone.utc))
+    lo = now.replace(minute=now.minute // 30 * 30)
+    rates = [{"start": (lo + timedelta(minutes=30 * i)).isoformat(), "end": (lo + timedelta(minutes=30 * i + 30)).isoformat(),
+              "value_inc_vat": 10.0 + i} for i in range(-2, 4)]
+    states = {}
+    c.hass = types.SimpleNamespace(states=types.SimpleNamespace(get=states.get))
+    c.settings = types.SimpleNamespace(export_rates_entity="sensor.out", rates_unit="auto")
+
+    def says(state, attributes=None):
+        states["sensor.out"] = types.SimpleNamespace(state=state, attributes=attributes or {})
+        return c._export_table()
+    assert says("unavailable") is None                                             # never gave any
+    assert len(says("10", {"rates": rates, "unit_of_measurement": "p/kWh"}).slots) == 6
+    for gone in ("unavailable", "unknown"):
+        assert [x.price for x in says(gone).slots] == [10.0, 11.0, 12.0, 13.0], gone       # those still to come
+        assert coord_prices.own_kind(c, "sensor.out") == "pence"
+    states.clear()
+    assert len(c._export_table().slots) == 4 and coord_prices.own_kind(c, "sensor.out") == "pence"
+    assert says("no prices") is None                                               # it is there and has none: not kept
+    slots, unit = c._prices_seen["sensor.out"]
+    c._prices_seen["sensor.out"] = ([x for x in slots if x.end <= now], unit)
+    assert says("unavailable") is None                                             # all of them over
+    c.settings.export_rates_entity = ""
+    assert c._export_table() is None
+
+
 def test_load_rules_read_kilowatt_sensors_in_watts():
     c = bare()
     c._load_seen = {}

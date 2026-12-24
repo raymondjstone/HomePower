@@ -27,7 +27,7 @@ from .core.meter import MeterReader, possible
 from .core.pv_health import PvHealth
 from .core.capacity import CapacityLog
 from .core.insights import RECENT_WEEKS, BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
-from .core.rates import RateTable
+from .core.rates import RateTable, Slot
 from .core.report import charge_efficiency, startup_summary
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
@@ -181,6 +181,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.availability = Availability(getattr(manager, "availability_data", None))   # how much of each day it could be read
         from .core.tracking import ReadingLog
         self.reading_log = ReadingLog()                             # the last day of readings, for the debug file (tools/replay.py)
+        self._prices_seen: dict[str, tuple[list[Slot], str | None]] = {}   # each price sensor's last prices, and their unit (#800)
         self._exp_table: RateTable | None = None            # export prices (Settings > export rates sensor), read each cycle
         self.grid_event = False                             # a saving session (or similar) is running
         self.day_plan = None                                # where stored energy is worth most (core/dayplan.py), for the Plan tab
@@ -230,13 +231,15 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @property
     def away(self) -> bool:
+        """HomePower's own switch, or the away entity (one that drops out while away does not bring you home, #801)."""
         ent = self.settings.away_entity
         if ent.split(".", 1)[0] in ("person", "device_tracker"):      # at work, at school: a zone's name is not home either
-            st = self.hass.states.get(ent)
-            return self.manager.away or bool(st and st.state not in ("home", "unknown", "unavailable", ""))
-        if ent.startswith("zone."):          # a zone's state is how many people are in it: away while nobody is home (#260)
-            return self.manager.away or self._entity_on(ent, ("0",))
-        return self.manager.away or self._entity_on(ent, ("on", "away", "not_home"))
+            by_entity = self._held_on("away_seen", ent, lambda state: state not in ("home", ""))
+        elif ent.startswith("zone."):        # a zone's state is how many people are in it: away while nobody is home (#260)
+            by_entity = self._held_on("away_seen", ent, lambda state: state == "0")
+        else:
+            by_entity = self._held_on("away_seen", ent, lambda state: state in ("on", "away", "not_home"))
+        return self.manager.away or by_entity
 
     def _away_long(self, now: datetime) -> bool:
         """Away long enough to rest the batteries (#608): when away began is kept with the event state (over a restart)."""

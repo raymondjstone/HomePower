@@ -234,6 +234,9 @@ async def main():
     assert not coord._away_long(t0) and coord._event_state["away_since"] == t0.isoformat()          # away from now
     assert not coord._away_long(t0 + _dt.timedelta(hours=5))                                         # an afternoon out
     assert coord._away_long(t0 + _dt.timedelta(hours=24))                                            # a day: rested
+    hass.states.async_set("zone.home", "unavailable")                                                # a dropout: still away (#801)
+    assert coord._away_long(t0 + _dt.timedelta(hours=24)) and coord._event_state["away_since"] == t0.isoformat()
+    hass.states.async_set("zone.home", "0")
     coord._event_state["away_since"] = "not a time"
     assert not coord._away_long(t0) and coord._event_state["away_since"] == t0.isoformat()          # a damaged one: from now
     coord._event_state["away_since"] = "2026-12-16T13:00:00"

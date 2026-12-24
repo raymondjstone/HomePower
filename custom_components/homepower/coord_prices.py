@@ -34,9 +34,16 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
 
 
+def _lost(st: Any) -> bool:
+    return st is None or st.state in ("unavailable", "unknown")
+
+
 def own_kind(coord: Any, ent: str) -> str | None:
-    """The unit a price sensor itself says its figures are in ("pence" / "main"), None when it does not."""
+    """The unit a price sensor itself says its figures are in ("pence" / "main"), None when it does not. While it gives nothing
+    and its last prices are used, the unit those were in (#800)."""
     st = coord.hass.states.get(ent) if ent else None
+    if _lost(st) and ent in (seen := getattr(coord, "_prices_seen", {})):
+        return cast("str | None", seen[ent][1])
     return unit_kind(st.attributes.get("unit_of_measurement")) if st is not None else None
 
 
@@ -55,6 +62,7 @@ class PricesMixin:
         _carbon_checked: float
         _fetch_json: Any
         _exp_table: Any
+        _prices_seen: dict[str, tuple[list[Slot], str | None]]
         _glow: Any
         _log: Any
         _measures_house: Any
@@ -178,6 +186,17 @@ class PricesMixin:
         best = greenest_window(slots, now)
         return {"now": carbon_at(slots)(now), "greenest": {"start": best.start.isoformat(), "end": best.end.isoformat(), "g": best.price} if best else None}
 
+    def _published(self, ent: str, st: Any, slots: list[Slot]) -> list[Slot]:
+        """A price sensor's prices; while it gives none because it has dropped out (its supplier's service down, say), those it
+        last gave for the time still ahead: a published price holds, and a cheap charge must not end with its sensor (#800)."""
+        if slots:
+            self._prices_seen[ent] = (list(slots), unit_kind(st.attributes.get("unit_of_measurement")))
+            return slots
+        if not _lost(st) or ent not in self._prices_seen:
+            return slots
+        now = dt_util.utcnow()
+        return [x for x in self._prices_seen[ent][0] if x.end > now]
+
     def _base_rates(self) -> RateTable | None:
         s = self.settings
         slots = []
@@ -193,6 +212,7 @@ class PricesMixin:
                 except (TypeError, ValueError):
                     pass
             slots = scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement")))     # (a price per MWh: per kWh)
+        slots = self._published(ent, st, slots)
         peak, off, a, b = s.price_peak, s.price_offpeak, s.offpeak_start, s.offpeak_end
         inf = self._tariff if s.offpeak_auto and ent else None
         if inf is not None:   # anything the user typed in wins; history only fills the blanks
@@ -362,17 +382,19 @@ class PricesMixin:
         or a plain sensor whose state is the export price right now."""
         ent = self.settings.export_rates_entity
         st = self.hass.states.get(ent) if ent else None
-        if st is None:
-            return None
-        slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
-        if not slots:
-            try:
-                now = dt_util.now()
-                lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
-                slots = [Slot(lo, lo + SLOT, _real(st.state))]
-            except (TypeError, ValueError):
-                return None
-        return RateTable(scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement"))))
+        slots: list[Slot] = []
+        if st is not None:
+            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
+            if not slots:
+                try:
+                    now = dt_util.now()
+                    lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+                    slots = [Slot(lo, lo + SLOT, _real(st.state))]
+                except (TypeError, ValueError):
+                    pass
+            slots = scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement")))
+        slots = self._published(ent, st, slots)
+        return RateTable(slots) if slots else None
 
     def _export_price_now(self, rates: RateTable | None, now: datetime) -> float | None:
         """What exporting a kWh pays right now (main units): the export sensor's slot, else the fixed export price, or the one

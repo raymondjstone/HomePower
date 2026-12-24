@@ -547,6 +547,8 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
   Octopus at today's unit rates and standing charge for that region, read from Octopus's public price list a few
   times a day (no account; only the region letter is sent). Tariffs it has no price for keep their typical prices.
 
+If a price sensor drops out, the prices it already gave are used until they run out.
+
 Rates in pence/cents or pounds/euros are detected automatically, or you can say which: from the price sensor's own unit where it gives one (p/kWh, c/kWh or ct/kWh are pence/cents; GBP/kWh, EUR/kWh or £/kWh are pounds/euros), else from the whole price table (if any price is 5 or more it is pence/cents, so a 3.5p slot or a 4.1p export rate is read correctly). A sensor giving prices per MWh (Nord Pool can) is read per kWh. A sensor listing the same half-hours twice (in `rates` and in `today`/`tomorrow`) has each priced once. Clock-change days (23 and 25 hours) are planned in real time, so a fixed cheap window keeps its true length.
 
 **Save the battery for peak hours** (optional) holds the batteries during cheap-rate periods so their charge is kept for
@@ -1238,6 +1240,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
   entity (a weather alert, for example) is on. If that entity drops out while on (no internet in the storm), backup mode stays
   on until it says otherwise, for 12 hours at most.
 - **Away mode:** only schedules marked "away" (or "always") apply. Manual, or from a person / tracker / on-off entity.
+  An entity that drops out while away keeps away mode on, for 12 hours at most.
 - **Manual override:** force a mode on some or all batteries for a set time, with an optional power and stop level. It beats
   everything else and ends by itself; a restart of Home Assistant in the meantime does not cancel it.
 - **Scenes:** saved combinations of backup / away / pause and limits. *Normal*, *Holiday*, *Storm coming* and *Hands off*
