@@ -703,7 +703,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # not while solar is charging it (Hold would stop that); with a day plan, when the stored energy is planned for dearer
             # half-hours later, else when a clearly dearer price is coming within hours
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), "saving charge for dearer hours later" + (" (planned)" if w.day_plan is not None else "")
-        elif (d.actual.pv_w or 0) < 100 and soc is not None and soc > _floor(caps, w):
+        elif (d.actual.pv_w or 0) < 100 and soc is not None and soc > caps.min_soc:      # (below a raised reserve all the more)
             if did in settled:
                 # at its goal with nothing cheaper before the deadline: what it gave the house would be bought back at this
                 # price or more, with the losses, and it would start and stop all night
