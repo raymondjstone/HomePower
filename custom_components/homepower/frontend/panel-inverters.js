@@ -101,6 +101,15 @@ export default (U) => {
     return ids.sort().map((e) => `<option value="${esc(e)}">${esc(st[e].attributes.friendly_name || "")}</option>`).join("");
   },
 
+  // A field's list of entities, empty until the field is entered (#796): with a few thousand entities, a full list for each
+  // field on the page made the Settings tab take seconds to draw on a phone.
+  _entityList(id, domains) { return `<datalist id="${id}" data-dom="${domains.join(",")}"></datalist>`; },
+
+  _fillEntityList(input) {
+    const id = input && input.getAttribute && input.getAttribute("list"), dl = id && this.shadowRoot.getElementById(id);
+    if (dl && dl.dataset.dom && !dl.childElementCount && this._hass) dl.innerHTML = this._entityOptions(dl.dataset.dom.split(","));
+  },
+
   _batteryModal(d, isNew) {
     const cat = this._cat;
     const vendors = [...new Set(cat.profiles.map((p) => p.vendor))];

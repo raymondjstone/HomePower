@@ -90,6 +90,7 @@ el._render();
 const apc = card("Run an appliance at the cheapest time");
 check(!!apc && apc.textContent.includes("Dishwasher") && apc.textContent.includes("£0.080") && apc.textContent.includes("could not switch on") && apc.querySelectorAll("[data-act=appliance-cancel]").length === 2, "the runs are listed, with a cancel button on the waiting one");
 check(/switching off/.test(apc.textContent) && /trying again/.test(apc.textContent), "a run whose switch would not go off: shown as switching off, still cancellable");
+apc.querySelector("#ap-entity").focus();      // (its list is filled when the field is entered, #796)
 check(!!apc.querySelector('option[value="switch.dishwasher"]') && !apc.querySelector('option[value="light.x"]'), "the switch list offers switches only");
 $("#ap-entity").value = "switch.dish"; $("#ap-minutes").value = "45";
 el.live = { ...el.live, goal_ranges: { Morning: { low: 80, mid: 85, high: 88, target: 90, slots: 41, short: true } } }; el._render();

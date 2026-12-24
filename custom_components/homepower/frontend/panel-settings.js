@@ -351,7 +351,7 @@ export default (U) => {
         const rows = (s.load_rules || []).map((r) => this._ruleRow(r)).join("");
         return `<div class="f"><label>${esc(f.label)}</label><div id="st-rules">${rows}</div><div><button class="btn sm" data-act="add-rule">${_t("settings.add_rule")}</button></div></div>`;
       }
-      const dl = f.t === "entity" ? `list="dl-st-${f.k}"` : "", opts = f.t === "entity" ? `<datalist id="dl-st-${f.k}">${this._entityOptions(f.dom)}</datalist>` : "";
+      const dl = f.t === "entity" ? `list="dl-st-${f.k}"` : "", opts = f.t === "entity" ? this._entityList(`dl-st-${f.k}`, f.dom) : "";
       const type = f.t === "num" ? "number" : f.t === "time" ? "time" : "text";
       return `<div class="f"><label>${esc(f.label)}</label><input type="${type}" id="st-${f.k}" ${dl} value="${esc(v ?? "")}" ${f.t === "num" ? `step="${f.step || 1}"` : ""} autocomplete="off">${opts}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
     };
@@ -445,7 +445,7 @@ export default (U) => {
   },
 
   _ruleRow(r) {
-    return `<div class="rule"><div class="f"><label>${_t("settings.entity")}</label><input type="text" class="r-ent" list="dl-rule" value="${esc(r.entity || "")}" placeholder="sensor.ev_charger_power"><datalist id="dl-rule">${this._entityOptions(["sensor", "binary_sensor", "switch", "input_boolean"])}</datalist></div>
+    return `<div class="rule"><div class="f"><label>${_t("settings.entity")}</label><input type="text" class="r-ent" list="dl-rule" value="${esc(r.entity || "")}" placeholder="sensor.ev_charger_power">${this._entityList("dl-rule", ["sensor", "binary_sensor", "switch", "input_boolean"])}</div>
       <div class="f"><label>${_t("settings.busy_above_w_blank_on_off")}</label><input type="number" class="r-above" value="${r.above_w ?? ""}"></div>
       <div class="f"><label>${_t("settings.block")}</label><select class="r-block">${["discharge", "charge", "both"].map((b) => `<option value="${b}" ${r.block === b ? "selected" : ""}>${({ discharge: _t("settings.block_discharge"), charge: _t("settings.block_charge"), both: _t("settings.block_both") })[b]}</option>`).join("")}</select></div>
       <button class="btn sm" data-act="del-rule">✕</button></div>`;

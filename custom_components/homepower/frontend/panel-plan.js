@@ -159,7 +159,7 @@ export default (U) => {
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:washing-machine"></ha-icon>${_t("plan.run_an_appliance_at_the_cheapest")}</h2>
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.pick_a_switch_how_long_it")}</p>${delay ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("plan.an_appliance_with_its_own_delay")}</p>` : ""}
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:flex-end">
-        <div class="f"><label>${_t("plan.switch")}</label><input type="text" id="ap-entity" list="ap-switches" placeholder="switch.dishwasher" autocomplete="off"><datalist id="ap-switches">${Object.keys((this._hass && this._hass.states) || {}).filter((e) => (delay ? /^(switch|input_boolean|number|input_number)\./ : /^(switch|input_boolean)\./).test(e)).map((e) => `<option value="${esc(e)}">`).join("")}</datalist></div>
+        <div class="f"><label>${_t("plan.switch")}</label><input type="text" id="ap-entity" list="ap-switches" placeholder="switch.dishwasher" autocomplete="off">${this._entityList("ap-switches", ["switch", "input_boolean", ...(delay ? ["number", "input_number"] : [])])}</div>
         <div class="f"><label>${_t("plan.run_minutes")}</label><input id="ap-minutes" type="number" min="15" max="720" step="15" value="120" style="width:90px"></div>
         <div class="f"><label>${_t("plan.finished_by")}</label><input id="ap-by" type="time" value="07:00"></div>
         <label style="display:flex;gap:6px;align-items:center;margin-bottom:8px"><input type="checkbox" id="ap-off" checked>${_t("plan.switch_off_after")}</label>
