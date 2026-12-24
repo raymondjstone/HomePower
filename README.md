@@ -1234,7 +1234,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **What HomePower reads from Anker batteries:** X1: on-grid / off-grid status, internal temperature, the alarms the X1 reports (inverter, battery or meter communication failure, EEPROM / flash error) and its software version, with an alert if the software changes. An X1 with no panels whose *Solar panels attached* setting is *No*: the solar it reports is ignored (some firmware shows grid power as solar). Solarbanks (E5000 Pro and others): the battery's own charge limit, discharge limit and backup reserve, shown on its card. All read-only.
 - **Automatic backup copies:** once a day HomePower writes your batteries, schedules, goals, scenes and settings (no secrets) to `homepower_backups/` in the Home Assistant config folder, keeping the newest 7. Settings > Backup lists them with a *Restore* button each, and *Back up now* makes an extra one. *Download backup* saves a copy you can restore on another Home Assistant.
 - **Backup mode:** tops up to the backup reserve and never discharges below it. Manual, or automatically while a chosen
-  entity (a weather alert, for example) is on.
+  entity (a weather alert, for example) is on. If that entity drops out while on (no internet in the storm), backup mode stays
+  on until it says otherwise, for 12 hours at most.
 - **Away mode:** only schedules marked "away" (or "always") apply. Manual, or from a person / tracker / on-off entity.
 - **Manual override:** force a mode on some or all batteries for a set time, with an optional power and stop level. It beats
   everything else and ends by itself; a restart of Home Assistant in the meantime does not cancel it.

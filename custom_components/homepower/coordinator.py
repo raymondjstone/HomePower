@@ -223,7 +223,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def backup_by(self) -> str | None:
         """What other than the user's own switch has backup mode on: "storm" (a storm entity or number) or "outage" (a
         planned power cut, #293); None when nothing does. The panel says so, as switching it off there would not end it."""
-        if self._entity_on(self.settings.storm_entity) or self._storm_number_on():
+        if self._storm_entity_on() or self._storm_number_on():
             return "storm"
         return "outage" if self._outage_on() else None
 

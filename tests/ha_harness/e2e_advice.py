@@ -180,6 +180,22 @@ async def main():
 
     # ---- backup mode from a number
     assert not coord._storm_number_on()
+    # an entity that says "storm" and then drops out does not end backup mode; "off" does, and so do 12 hours (#798)
+    ent = "binary_sensor.warning"
+    save(storm_entity=ent)
+    assert not coord.backup_active                                                # not there yet: nothing said
+    def says(state):
+        hass.states.async_set(ent, state) if state else hass.states.async_remove(ent)
+        return coord.backup_active
+    assert [says(x) for x in ("off", "unavailable", "on", "unavailable", "unknown", None, "off", "unavailable")] == [False, False, True, True, True, True, False, False]
+    assert says("on") and says("unavailable") and coord.backup_by() == "storm"
+    seen = coord._event_state["storm_seen"]
+    coord._event_state["storm_seen"] = [ent, (dt_util.utcnow() - timedelta(hours=11)).isoformat()]
+    assert coord.backup_active
+    for gone in ([ent, (dt_util.utcnow() - timedelta(hours=13)).isoformat()], [ent, "junk"], [ent, "2026-01-01"], [ent], 5, ["binary_sensor.other", seen[1]]):
+        coord._event_state["storm_seen"] = gone                                   # too long ago, a damaged save, another entity
+        assert not coord.backup_active and "storm_seen" not in coord._event_state, gone
+    save(storm_entity="")
     save(storm_number_entity="sensor.lightning")
     assert not coord._storm_number_on()                                         # no level set
     save(storm_below=20.0)
