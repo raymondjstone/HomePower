@@ -4,7 +4,7 @@ import os, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests"), os.path.join(ROOT, "tests", "ha_harness")]
 
-import asyncio
+import asyncio, json
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from _home import Home, dt_util
@@ -103,6 +103,23 @@ async def main():
     c.apply_settings({"rates_entity": "sensor.plain"})
     await c._refresh_price_lists()
     assert asked == [] and c._price_lists == {}                       # another sensor chosen: the lists go
+    # a restart (#815): the prices still to come are there before the sensor or its integration is
+    c.apply_settings({"rates_entity": "sensor.np"})
+    clock.update(h=9, m=0)
+    mode.update(late=0)
+    await c._refresh_price_lists()
+    was = c._rates().price_at(now())
+    kept = json.loads(json.dumps(c.advice_dump()))
+    assert set(kept["prices"]["lists"]) == set(kept["prices"]["seen"]) == {"sensor.np"} and len(kept["prices"]["lists"]["sensor.np"]) < 96
+    c._price_lists, c._prices_seen = {}, {}
+    c._init_prices(kept)
+    assert len(c._rates().slots) >= 48 and c._rates().price_at(now()) == was          # the sensor is there, its list not yet asked for
+    hass.states.async_remove("sensor.np")
+    assert len(c._rates().slots) >= 48 and c._rates().price_at(now()) == was          # not even the sensor
+    for bad in ({}, {"prices": 3}, {"prices": {"lists": [], "seen": {"a": 1, "b": {"slots": "x"}}}}):
+        c._init_prices(bad)
+        assert (c._price_lists, c._prices_seen) == ({}, {}), bad
+    print("restart  : the prices known before it are used until the sensor is back")
     print("other    : a plain sensor is left alone, the lists go")
     print("E2E_PRICE_LISTS OK")
     os._exit(0)

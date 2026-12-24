@@ -898,3 +898,14 @@ def test_another_batterys_discharge_going_out_is_not_spare_solar():
     assert r.wants["a"].mode is Mode.HOLD, r.wants["a"]
     r = compute(world([dev(), dev("b", power=-2000)], schedules=[sc], grid_w=-4500.0, now=noon))
     assert (r.wants["a"].mode, r.wants["a"].power_w) == (Mode.CHARGE, 2500)
+
+
+def test_slots_kept_in_a_file_come_back():
+    """The prices known before a restart (#815): those still to come, and nothing that is no slot."""
+    from core.rates import dump_slots, load_slots
+    t = datetime(2026, 10, 25, 0, tzinfo=timezone.utc)
+    slots = [Slot(t + timedelta(minutes=15 * i), t + timedelta(minutes=15 * i + 15), 0.1 * i) for i in range(8)]
+    rows = dump_slots(slots, t + timedelta(minutes=30))
+    assert load_slots(rows) == slots[2:]
+    junk = [None, [1, 2], ["a", 2, 3], [5, 4, 1], [1, 2, float("nan")], [1, 1e30, 1], [0, 10**400, 1]]
+    assert load_slots(junk) == [] and load_slots(None) == [] and load_slots(rows + junk) == slots[2:]

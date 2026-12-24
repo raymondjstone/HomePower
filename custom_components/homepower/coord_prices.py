@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core.clock import later
-from .core.rates import SLOT, RateTable, Slot, cut_at, infer_offpeak, parse_rates, per_kwh_scale, scaled, to_main_units, unit_kind
+from .core.rates import SLOT, RateTable, Slot, cut_at, dump_slots, infer_offpeak, load_slots, parse_rates, per_kwh_scale, scaled, to_main_units, unit_kind
 from .core.report import window_drift
 from .core.insights import RECENT_WEEKS
 from .core.sanity import cycling_margin
@@ -66,8 +66,8 @@ class PricesMixin:
         _fetch_json: Any
         _event_seen: dict[str, float]
         _exp_table: Any
-        _prices_seen: dict[str, tuple[list[Slot], str | None]]
-        _price_lists: dict[str, list[Slot]]
+        _prices_seen: dict[str, tuple[list[Slot], str | None]]   # each price sensor's last prices, and their unit (#800)
+        _price_lists: dict[str, list[Slot]]                      # the lists of price sensors that have none themselves (#811)
         _price_ask: dict[str, float]
         _prices_busy: bool
         _glow: Any
@@ -253,6 +253,22 @@ class PricesMixin:
         if got and not any(x.start <= now < x.end for x in got):
             got = pa.merge(await day(-1), got, dt_util.start_of_local_day())
         return got + await day(1) if got and now.hour >= 12 else got
+
+    def _init_prices(self, d: dict[str, Any]) -> None:
+        """The prices known before a restart: until a price sensor (or its list) is there again they are what is planned with,
+        else a goal charges at any price for the first minutes (#815)."""
+        p_raw = d.get("prices")
+        p: dict[str, Any] = p_raw if isinstance(p_raw, dict) else {}
+        lists, seen = (v if isinstance(v := p.get(k), dict) else {} for k in ("lists", "seen"))
+        self._price_lists = {str(e): got for e, rows in lists.items() if (got := load_slots(rows))}
+        self._prices_seen = {str(e): (got, x.get("unit") if x.get("unit") in ("pence", "main") else None) for e, x in seen.items()
+                             if isinstance(x, dict) and (got := load_slots(x.get("slots")))}
+
+    def prices_dump(self) -> dict[str, Any]:
+        """The chosen price sensors' prices still to come."""
+        chosen, now = {self._rates_entity(), self.settings.export_rates_entity}, dt_util.utcnow()
+        return {"lists": {e: dump_slots(x, now) for e, x in self._price_lists.items() if e in chosen},
+                "seen": {e: {"slots": dump_slots(x, now), "unit": unit} for e, (x, unit) in self._prices_seen.items() if e in chosen}}
 
     def _published(self, ent: str, st: Any, slots: list[Slot]) -> list[Slot]:
         """A price sensor's prices; while it gives none because it has dropped out (its supplier's service down, say), those it

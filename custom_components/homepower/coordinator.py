@@ -27,7 +27,7 @@ from .core.meter import MeterReader, possible
 from .core.pv_health import PvHealth
 from .core.capacity import CapacityLog
 from .core.insights import RECENT_WEEKS, BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
-from .core.rates import RateTable, Slot
+from .core.rates import RateTable
 from .core.report import charge_efficiency, startup_summary
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
@@ -181,10 +181,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.availability = Availability(getattr(manager, "availability_data", None))   # how much of each day it could be read
         from .core.tracking import ReadingLog
         self.reading_log = ReadingLog()                             # the last day of readings, for the debug file (tools/replay.py)
-        self._price_lists: dict[str, list[Slot]] = {}      # the lists of price sensors that have none themselves (#811)
-        self._price_ask: dict[str, float] = {}             # and when to ask for each again
+        self._price_ask: dict[str, float] = {}             # when to ask for each price list again (#811)
         self._prices_busy = False
-        self._prices_seen: dict[str, tuple[list[Slot], str | None]] = {}   # each price sensor's last prices, and their unit (#800)
         self._exp_table: RateTable | None = None            # export prices (Settings > export rates sensor), read each cycle
         self.grid_event = False                             # a saving session (or similar) is running
         self.day_plan = None                                # where stored energy is worth most (core/dayplan.py), for the Plan tab

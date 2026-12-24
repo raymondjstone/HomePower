@@ -285,6 +285,24 @@ def cut_at(slots: list[Slot], other: list[Slot]) -> list[Slot]:
     return out
 
 
+def dump_slots(slots: list[Slot], since: datetime) -> list[list[float]]:
+    """The slots that end after `since`, to keep in a file: [start, end, price], times as seconds."""
+    return [[s.start.timestamp(), s.end.timestamp(), s.price] for s in slots if s.end > since]
+
+
+def load_slots(rows: Any) -> list[Slot]:
+    """Slots kept by dump_slots; anything that is none is left out."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        try:
+            a, b, p = (float(x) for x in r)
+            if a < b and abs(p) < 1e9:
+                out.append(Slot(datetime.fromtimestamp(a, timezone.utc), datetime.fromtimestamp(b, timezone.utc), p))
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+    return out
+
+
 def scaled(slots: list[Slot], k: float) -> list[Slot]:
     return slots if k == 1.0 else [Slot(s.start, s.end, s.price * k) for s in slots]
 
