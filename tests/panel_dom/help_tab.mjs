@@ -29,7 +29,21 @@ const shown = () => [...R.querySelectorAll("[data-faq]")].filter((c) => !c.hidde
 const tabs = [...R.querySelectorAll("nav [data-tab]")].map((b) => b.dataset.tab);
 const hb = R.querySelector('nav [data-tab="help"]');
 check(tabs[tabs.length - 1] === "help" && hb.title === "Help" && hb.getAttribute("aria-label") === "Help" && !hb.textContent.trim(), "a Help tab, last: its icon, named Help");
-R.querySelector('nav [data-tab="help"]').click(); await new Promise((r) => setTimeout(r, 30));
+R.querySelector('nav [data-tab="help"]').click(); await new Promise((r) => setTimeout(r, 60));
+// what has changed since the last main release (#808): first, each issue's title with a link to it, found by the search too
+const real = el._changes;
+check(!!real && /^\d+\.\d+/.test(real.since) && Array.isArray(real.items), "the list of changes that ships is read");
+el._changes = { since: "0.3.35", items: [[12, "A new <b>thing</b>", "new"], [7, "Something wrong", "fixed"]] };
+el._helpOpen = new Set(["changes"]); el._render();
+const ch = R.querySelector('[data-faq="changes"]');
+check(/since version 0\.3\.35/.test(ch.textContent) && /New and improved[\s\S]*A new <b>thing<\/b> #12[\s\S]*Fixed[\s\S]*Something wrong #7/.test(ch.textContent), "new things and fixes, titles as they were typed");
+check([...ch.querySelectorAll("a")].map((a) => a.href).join() === "https://github.com/raymondjstone/HomePower/issues/12,https://github.com/raymondjstone/HomePower/issues/7", "each with its issue's link");
+check(el._helpEntries()[0][0] === "changes" && el._helpMatch(...el._helpEntries()[0].slice(2, 4), "something wrong"), "first, and searched");
+el._changes = { since: "0.3.36", items: [] };
+check(el._helpEntries()[0][0] !== "changes", "nothing changed yet: no such entry");
+el._changes = { since: "0.3.35", items: [[7, "Something wrong", "fixed"]] };
+check(!/New and improved/.test(el._helpEntries()[0][3]), "no heading without entries under it");
+el._changes = real; el._helpOpen = new Set(); el._render();
 const all = el._helpEntries().map((e) => e[0]);
 check(all.length >= 12 && JSON.stringify(shown()) === JSON.stringify(all), `every question listed (${all.length})`);
 check(!R.querySelector(".faq-a") && /Why isn't my battery charging/.test(R.textContent), "questions shown closed");
