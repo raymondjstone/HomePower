@@ -168,7 +168,7 @@ button.btn.sm{padding:4px 10px;font-size:13px}
 .set-res button:hover,.set-res button:focus-visible{border-color:var(--primary-color)}
 .set-res .where,.set-res .why{display:block;font-size:12.5px;color:var(--secondary-text-color)}
 .card.flash{outline:3px solid var(--primary-color);outline-offset:2px;transition:outline-color 1s}
-details.fixed-ip-more{font-size:12px;color:var(--secondary-text-color)}details.fixed-ip-more summary{cursor:pointer;color:var(--primary-color)}
+details.fixed-ip-more{font-size:12px;color:var(--secondary-text-color)}details.fixed-ip-more summary{cursor:pointer;color:var(--hp-auto)}
 button.helpq{background:none;border:0;padding:0 2px;margin:0;cursor:pointer;color:var(--secondary-text-color);vertical-align:middle;--mdc-icon-size:18px;line-height:1}
 button.helpq.light{color:inherit}
 button.helpq:hover{color:var(--primary-color)}
