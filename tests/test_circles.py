@@ -255,3 +255,11 @@ def test_a_moment_of_import_does_not_hold_batteries_that_are_storing_spare_sun()
     for grid, commanded, held in ((120.0, None, False), (120.0, Mode.HOLD, True), (280.0, None, True)):
         r = _wants([_dev("a", 50, 700.0, commanded), _dev("b", 50, 0.0, commanded)], grid, Settings(save_for_peak=True), cheap_now=True)
         assert ("b" in r.wants and r.wants["b"].mode is Mode.HOLD) is held, (grid, commanded, r.reasons)
+
+
+def test_a_solar_goal_is_not_started_for_its_last_point():
+    """At 99 % it was told to charge and handed back in turn with every cloud: its own control takes the last point in (#821)."""
+    sunny = Goal("g", frozenset(), 100, (T0 + timedelta(hours=2)).time(), source="solar")
+    for soc, commanded, charges in ((98, None, True), (99, None, False), (99, Mode.CHARGE, True)):
+        r = _wants([_dev("a", soc, commanded=commanded)], -800.0, goals=[sunny])
+        assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, (soc, commanded)

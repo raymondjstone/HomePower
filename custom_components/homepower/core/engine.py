@@ -322,10 +322,11 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             if p > 0 and (did not in out or out[did][2] == "solar" or p > (out[did][0].power_w or 0)):
                 out[did] = (Desired(Mode.CHARGE, p, target_soc=tgt(d)), f"goal '{g.id}'", "both" if g.source == "both" else "grid")
             elif (p <= 0 and g.source != "grid" and not w.export_better and did not in out
-                  and _soc(d) < (top := target if (own := own_charge_limit(d.actual)) is None else min(target, own))
+                  and _soc(d) < (top := target if (own := own_charge_limit(d.actual)) is None else min(target, own)) - (0 if d.commanded is Mode.CHARGE else GOAL_TOLERANCE_PTS)
                   and d.config.caps.power_control):
                 # no grid slot right now: take whatever solar would otherwise be exported (and nothing from the grid), up to the
-                # battery's own charge limit (at it, the battery takes nothing more, and asking would keep it from its own control)
+                # battery's own charge limit (at it, the battery takes nothing more, and asking would keep it from its own control);
+                # not started for the last point either: its own control takes that in, and it would start and stop all afternoon (#821)
                 out[did] = (Desired(Mode.CHARGE, g.max_power_w, target_soc=top), f"goal '{g.id}'", "solar")
     return out
 
