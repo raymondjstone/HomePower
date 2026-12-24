@@ -69,6 +69,9 @@ def test_goal_auto_target_follows_usage_and_is_capped_by_the_set_target():
     r = compute(_goal_world(2000))
     assert any("auto target" in n and "33%" in n for n in r.notes), r.notes       # 10 + 20 * 1.15 = 33
     assert r.wants["a"].mode is Mode.CHARGE and r.wants["a"].target_soc == 33
+    w = _goal_world(2000)
+    w.devices[0].kept_pct = 25                                                    # its own reserve keeps 25 % back (#790): 25 + 23
+    assert compute(w).wants["a"].target_soc == 48
     r = compute(_goal_world(40000))
     assert r.wants["a"].target_soc == 90                                          # never above what the user set
     r = compute(_goal_world(None))

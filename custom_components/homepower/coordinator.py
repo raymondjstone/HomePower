@@ -644,7 +644,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                            self._snap.devices[a.config.device_id].guard_held,
                            bool(a.config.extra.get("control_enabled", True)), self._has_solar(a.config),
                            heats=bool(a.config.extra.get("self_heats")) and self.heat_watch.allowed(a.config.device_id, mono),
-                           commanded=self._commanded(a.config.device_id)) for a in adapters],
+                           kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id)) for a in adapters],
             export_better=self._export_better(rates, now),
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
             solar_ceiling=self._solar_ceilings(now, actuals, rates),

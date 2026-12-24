@@ -45,6 +45,7 @@ class DevIn:
     controllable: bool = True   # False = monitor-only: shown, never used to satisfy a guard
     has_solar: bool | None = None   # panels attached to this battery? None = not known
     heats: bool = False         # heats itself when asked for full power in the cold (its option, and not found otherwise: #689)
+    kept_pct: int = 0           # what its own backup reserve keeps back from everyday use (#790)
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
 
 
@@ -191,7 +192,7 @@ def _auto_target(w: World, g: Goal, devs: list[DevIn], deadline: datetime, res: 
         hours = max(4.0, min(24.0, (nxt[0] or 1440) / 60))
     use = w.usage_wh(deadline, hours) if w.usage_wh else None
     cap = sum(d.config.caps.capacity_wh for d in devs)
-    floor = max((_floor(d.config.caps, w) for d in devs), default=0)
+    floor = max((max(_floor(d.config.caps, w), d.kept_pct) for d in devs), default=0)
     auto = auto_target_soc(use, cap, floor, w.settings.auto_margin)
     if auto is None:
         res.notes.append(f"goal '{g.id}': still learning your usual use, so it aims for {g.target_soc}% for now")

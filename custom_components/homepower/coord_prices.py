@@ -461,7 +461,7 @@ class PricesMixin:
             act, c = actuals.get(a.config.device_id), a.config.caps
             if not (act and act.online and act.soc is not None and a.config.extra.get("control_enabled", True)):
                 continue
-            budget += max(0.0, act.soc - max(c.min_soc, keep, floor_pct)) / 100 * c.capacity_wh
+            budget += max(0.0, act.soc - max(self._floor_pct(a), keep, floor_pct)) / 100 * c.capacity_wh
             house_w += c.max_discharge_w or 0
             if c.power_control and Mode.DISCHARGE in c.supported_modes and a.config.device_id != s.engine.zero_import_device:
                 export_w += c.max_discharge_w

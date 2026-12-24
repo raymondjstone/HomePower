@@ -437,7 +437,7 @@ class AdviceMixin:
         end, hours = after
         use = self._usage_wh(end, hours)
         cap = sum(a_.config.caps.capacity_wh for a_ in self.adapters) / 1000
-        floor = round(sum(a_.config.caps.min_soc * a_.config.caps.capacity_wh for a_ in self.adapters) / (cap * 1000)) if cap else 0
+        floor = round(sum(self._floor_pct(a_) * a_.config.caps.capacity_wh for a_ in self.adapters) / (cap * 1000)) if cap else 0
         solar = self._forecast_by_day(now).get(end.date().isoformat())
         s = self.settings
         target = sized_target(None if use is None else use / 1000, solar, s.engine.forecast_share, cap, floor, s.sized_margin_pct)
