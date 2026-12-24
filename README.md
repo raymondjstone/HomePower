@@ -1441,10 +1441,10 @@ does not take in time is tried again: the next minute, or at the next start). Wi
 - **Limit plug-in solar output** (Settings > Paid export, #498): turns a plug-in solar inverter's
   output limit down while exporting costs money or goes over the export limit, and back afterwards. See
   [Plug-in solar](#plug-in-solar) and [docs/solar/limiting-output.md](docs/solar/limiting-output.md).
-- **Good time to use power** (Settings > Advice and extras, #414): three binary sensors, *Cheap rate now*, *Low-carbon
-  power now* (the lowest third of the coming day, with a carbon intensity forecast) and *Solar surplus now* (exporting
+- **Good time to use power** (Settings > Advice and extras, #414): three binary sensors, *Good time to use power: cheap*,
+  *Good time to use power: greener grid* (the lowest third of the coming day, with a carbon intensity forecast) and *Good time to use power: spare solar* (exporting
   at least 300 W more than the batteries are discharging, so their paid export is not counted, or solar at least 300 W above what the house uses: with batteries holding the grid at 0, the spare
-  solar goes into them rather than out), and a *Next cheap rate* timestamp sensor, for your own automations (a dishwasher, an EV charger).
+  solar goes into them rather than out), and a *Next cheap period* timestamp sensor, for your own automations (a dishwasher, an EV charger).
   They are unavailable while the setting is off.
 
 ## The panel
@@ -1598,8 +1598,8 @@ sensors there.
   backup port is fed past it then), and, on the models Anker publishes them for (Solarbank Max, Max AC, XE, XE AC), the system's own
   lifetime totals: charged, discharged, house use, grid import and export.
 
-**Binary sensors (optional, #414):** Cheap rate now, Low-carbon power now, Solar surplus now, with the *Next cheap
-rate* sensor, while Settings > Advice and extras > *Good time to use power* is on.
+**Binary sensors (optional, #414):** Good time to use power: cheap, greener grid and spare solar (three sensors), with the
+*Next cheap period* sensor, while Settings > Advice and extras > *Good time to use power* is on.
 
 **Switches:** Pause control, Backup mode, Away mode. Each switch is your own setting; a storm warning or a planned power
 cut can hold backup mode on, and the away entity in Settings can hold away mode on, while the switch is off. Their
