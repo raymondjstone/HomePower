@@ -255,7 +255,7 @@ details summary{cursor:pointer;color:var(--secondary-text-color);font-size:13px;
 .tbl th{color:var(--secondary-text-color);font-weight:500}
 .banner{border-radius:10px;padding:10px 14px;margin:0 0 14px;font-size:14px}
 .banner.warn{background:#b45309;color:#fff}.banner.info{background:var(--secondary-background-color)}
-a{color:var(--primary-color,#0277bd)}
+a{color:var(--hp-auto)}
 .seg2{position:absolute;top:3px;bottom:3px;border-radius:4px;color:#fff;font-size:11px;padding:0 5px;display:flex;align-items:center;overflow:hidden;white-space:nowrap}
 .seg2{container-type:inline-size}.seg2 .sg-n{margin-right:4px}.seg2 .sg-l{overflow:hidden;text-overflow:ellipsis}@container (max-width:105px){.seg2 .sg-n{display:none}}@container (max-width:62px){.seg2 .sg-m{display:none}}@container (max-width:36px){.seg2 .sg-p,.seg2 .sg-l{display:none}}
 .rule{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end;margin:6px 0}
