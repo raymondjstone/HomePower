@@ -691,6 +691,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             st.desired = None if want is None else a.fit(want)
             st.reason = res.reasons.get(did, "")
             st.guard_held = res.guard_held.get(did, False)
+            if st.release_pending and (self.manager.safe or self.paused and did in self._retry_handback):
+                # still to be handed back (it did not answer when safe mode was switched on): whatever the plan wants of it (#824)
+                st.desired, st.reason, st.guard_held = Desired(Mode.AUTO), "handing back to the battery", False
             try:
                 self._note_decision(did, a.config.name, st, actuals[did], world, res, grid, now)
             except Exception:  # noqa: BLE001 - the decision log is for people: a bug there must not stop control of this or the next battery
