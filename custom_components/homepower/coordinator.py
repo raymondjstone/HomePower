@@ -599,6 +599,17 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         except Exception:  # noqa: BLE001 - a socket is only shown: it must never stop control
             _LOGGER.debug("could not read the sockets", exc_info=True)
         actuals = {a.config.device_id: act for a, act in zip(adapters, reads)}
+        # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
+        asked = {}
+        for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
+                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
+                          ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus),
+                          ("price lists", self._refresh_price_lists)):
+            asked[name] = cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
+        if not self._started:
+            # the first decisions wait a little for what they are planned with: decided without the prices or the forecast, a
+            # goal would charge at any price until the next cycle (#815). What takes longer goes on in the background
+            await asyncio.wait([t for name, t in asked.items() if name not in ("updates", "octopus prices")], timeout=FIRST_WAIT_S)
         # A battery removed while we were reading is dropped; one added meanwhile waits for the next cycle.
         adapters = [a for a in adapters if a.config.device_id in self._snap.devices]
         actuals = {k: v for k, v in actuals.items() if k in self._snap.devices}
@@ -611,17 +622,6 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._check_keys(adapters)
 
         self._observe_temp(now)
-        # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
-        asked = {}
-        for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
-                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
-                          ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus),
-                          ("price lists", self._refresh_price_lists)):
-            asked[name] = cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
-        if not self._started:
-            # the first decisions wait a little for what they are planned with: decided without the prices or the forecast, a
-            # goal would charge at any price until the next cycle (#815). What takes longer goes on in the background
-            await asyncio.wait([t for name, t in asked.items() if name not in ("updates", "octopus prices")], timeout=FIRST_WAIT_S)
         grid = self._grid_w(actuals)
         clock = _time.monotonic()
         self._grid_lag.note(clock, actuals, self._power_ages(adapters, clock))

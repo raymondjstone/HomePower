@@ -137,6 +137,17 @@ async def main():
         assert (seen[-1] == want) if want == 1 else seen[-1] > 48, (took, limit, started, seen)
         await asyncio.sleep(0.9)
     c._day_plan = plan
+    # a battery deleted meanwhile
+    c._init_prices({})
+    c._price_ask.clear()
+    slow["s"], CO.FIRST_WAIT_S, c._started = 0.5, 10, False
+    cycle = asyncio.ensure_future(c.async_refresh())
+    while not c._prices_busy:
+        await asyncio.sleep(0.01)
+    c.adapters = [x for x in c.adapters if x.config.device_id != "a"]
+    del c._snap.devices["a"]
+    await cycle
+    assert c.last_update_success and c._started, c.last_exception
     print("restart  : the prices known before it are used until the sensor is back")
     print("other    : a plain sensor is left alone, the lists go")
     print("E2E_PRICE_LISTS OK")
