@@ -321,6 +321,11 @@ async def main():
     def usable(soc):
         return sum(max(0.0, min(100.0, soc) - a.config.caps.min_soc) / 100 * a.config.caps.capacity_wh for a in coord.adapters) / 1000
     edge = next(x / 1000 for x in range(30000, 90000) if round(usable(x / 1000), 1) != round(round(usable(x / 1000), 2), 1))   # (rounding once and twice differ)
+    # its own 35 % reserve is kept from everyday use, and is there for a power cut (#790)
+    coord.shown_actual = lambda did: _rep(real_sa(did) or Actual(online=True), online=True, soc=100.0)
+    comb, whole = coord._combined({"a": coord.shown_actual("a")}), coord.readiness()["usable_kwh"]
+    assert mgr.kept_back("a") == 35 and comb["usable_kwh"] == 6.5 and whole == 9.0, (comb, whole)
+    mgr._adapters["a"][1].driver._limits = None
     for soc in (101.0, 47.3, edge):
         coord.shown_actual = lambda did, s=soc: _rep(real_sa(did) or Actual(online=True), online=True, soc=s)
         acts = {a.config.device_id: coord.shown_actual(a.config.device_id) for a in coord.adapters}

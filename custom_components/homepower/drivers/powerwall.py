@@ -119,6 +119,9 @@ class PowerwallDriver:
             return Reserve(percent(self.orig.get("reserve")), raised=now, locked=IN_USE)
         return Reserve(now, note="Tesla takes 0-80 % or 100 %.")
 
+    def kept_back(self) -> int:
+        return percent(num(self._value("reserve")) if self.orig is None else self.orig.get("reserve")) or 0
+
     async def set_reserve(self, level: int, on: bool | None = None) -> None:
         if TOP_RESERVE < level < 100:
             raise ValueError(f"Tesla takes a reserve of 0-{TOP_RESERVE} % or 100 %")

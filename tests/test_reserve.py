@@ -72,6 +72,10 @@ def test_solarbank():
             dev.inp[32775] = 0b1111
             r = await d.reserve()
             assert (r.level, r.lo, r.hi, r.on, r.locked) == (20, 10, 89, True, "")
+            assert d.kept_back() == 0                                     # not read yet
+            for limits, floor in (((90, 10, 20, True), 20), ((90, 10, 20, False), 10), ((90, 25, 20, True), 25), ((None, None, None, True), 0)):
+                d._limits = limits
+                assert d.kept_back() == floor, limits
             await d.set_reserve(35)
             assert dev.hold[60002] == 35 and (await d.reserve()).level == 35
             dev.hold[60003] = 0
@@ -91,7 +95,7 @@ def test_ecoflow_stream():
         assert await d.reserve() is None                                  # not read yet
         await d.read()
         r = await d.reserve()
-        assert (r.level, r.lo, r.hi, r.locked, r.on) == (10, 8, 90, "", None)
+        assert (r.level, r.lo, r.hi, r.locked, r.on) == (10, 8, 90, "", None) and d.kept_back() == 10
         await d.set_reserve(30)
         assert d.api.sent == [{"cfgBackupReverseSoc": 30}] and (await d.reserve()).level == 30 and d._cache is None
         await d.read()                                                    # the cloud lags: still 10, and no change to note yet
@@ -107,7 +111,7 @@ def test_ecoflow_stream():
         d._orig = {"reserve": 30, "wrote": [60]}                          # HomePower has it raised: the user's own is shown
         d._state = {**d._state, "backupReverseSoc": 60}
         r = await d.reserve()
-        assert (r.level, r.raised, r.locked) == (30, 60, IN_USE)
+        assert (r.level, r.raised, r.locked) == (30, 60, IN_USE) and d.kept_back() == 30
     run(go())
 
 
@@ -116,7 +120,7 @@ def test_ecoflow_stream_5000():
         d = eco({"soc": 60, "backupSoc": 100, "backupSocOnOff": False, "workMode": "SELF_CONSUMPTION"})
         await d.read()
         r = await d.reserve()
-        assert (r.level, r.on, r.can_switch, r.lo, r.hi) == (100, False, True, 0, 100)
+        assert (r.level, r.on, r.can_switch, r.lo, r.hi) == (100, False, True, 0, 100) and d.kept_back() == 0
         await d.set_reserve(25, True)
         assert d.api.sent == [{"bpBackupConfig": {"backupSocOnOff": True, "backupSoc": 25}}] and d.api.ids == [38]
         assert ((await d.reserve()).level, (await d.reserve()).on) == (25, True)
@@ -129,7 +133,7 @@ def test_ecoflow_stream_5000():
         d._orig = {"on": True, "level": 25, "mode": None, "wrote": [60]}
         d._state = {**d._state, "backupSoc": 60, "backupSocOnOff": True}
         r = await d.reserve()
-        assert (r.level, r.on, r.raised, r.locked) == (25, True, 60, IN_USE)
+        assert (r.level, r.on, r.raised, r.locked) == (25, True, 60, IN_USE) and d.kept_back() == 25
         d._orig, d._state, d.last_quota = None, {}, {"backupSocOnOff": True}
         assert await d.reserve() is None
     run(go())
@@ -138,14 +142,14 @@ def test_ecoflow_stream_5000():
 def test_powerwall():
     hass = FakeHass(pw_states())
     d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.HOLD}), extra={"entities": PW_ENT}), hass)
-    assert run(d.reserve()).level == 20
+    assert run(d.reserve()).level == 20 and d.kept_back() == 20
     run(d.set_reserve(35))
     assert hass.calls == [("number", "set_value", {"entity_id": "number.pw_reserve", "value": 35})]
     with pytest.raises(ValueError, match="0-80 % or 100 %"):
         run(d.set_reserve(90))
     d.remember({"reserve": 35, "held": "hold"})
     r = run(d.reserve())
-    assert r.locked == IN_USE and r.level == 35
+    assert r.locked == IN_USE and r.level == 35 and d.kept_back() == 35
     hass.st["number.pw_reserve"] = NS(state="unavailable", attributes={})
     assert run(d.reserve()) is None
 
@@ -214,6 +218,10 @@ class Manager(ReserveMixin):
 def test_the_managers_side():
     async def go():
         m = Manager(a=Driver(Reserve(20)), b=Driver(OSError("no answer")), c=NS(config=None), none=Driver(None), x=Driver(x1=True))
+        assert [m.kept_back(x) for x in ("a", "nope", "x")] == [0, 0, 0]       # not known
+        m._adapters["a"][1].driver.kept_back = lambda: 20
+        m._adapters["b"][1].driver.kept_back = lambda: 1 / 0
+        assert [m.kept_back(x) for x in "ab"] == [20, 0]
         got = await m.reserves()
         assert set(got) == {"a", "x"} and got["a"]["level"] == 20 and got["x"]["locked"] == X1_LOGIN
         refreshed = []
@@ -262,5 +270,5 @@ def test_the_managers_side():
         assert m._x1_site("x") is None
         m.devices["x"].update(kind="anker_x1")
         m.anker.sites = [happ.Site("s2", "House", [("A5102", "SN")], None, None, 20)]
-        assert m._x1_site("x").reserve == 20
+        assert m._x1_site("x").reserve == 20 and m.kept_back("x") == 20
     run(go())

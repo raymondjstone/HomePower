@@ -63,6 +63,18 @@ class ReserveMixin:
         got: Reserve | None = await asyncio.wait_for(driver.reserve(), READ_S)
         return got
 
+    def kept_back(self, device_id: str) -> int:
+        """The charge (%) a battery's own settings keep back from everyday use, from what was last read; 0 where it is not known."""
+        try:
+            driver = self._reserve_driver(device_id)
+            if self._is_x1(driver):
+                site = self._x1_site(device_id)
+                return (site.reserve or 0) if site is not None else 0
+            return int(driver.kept_back()) if hasattr(driver, "kept_back") else 0
+        except Exception:  # noqa: BLE001 - a figure for the page: never stops an update
+            _LOGGER.debug("%s: the charge it keeps back is not known", device_id, exc_info=True)
+            return 0
+
     async def reserves(self) -> dict[str, Any]:
         """Every battery's reserve, by battery; one that has none, or does not answer, is left out."""
         async def one(did: str) -> Reserve | None:

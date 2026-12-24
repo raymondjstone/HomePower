@@ -1234,7 +1234,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 ## Several batteries
 
 - **Home battery view:** one card on Overview (and the optional dashboard card) shows all batteries as one: total charge,
-  stored and usable energy, flow, and how long it will last or take to fill.
+  stored and usable energy, flow, and how long it will last or take to fill. Usable is what is above each battery's minimum, or
+  above its own backup reserve where that is higher (read from Anker, EcoFlow STREAM and Tesla batteries).
 - **Priority:** lower-priority-number batteries discharge first.
 - **Reserve battery:** give a battery the *Reserve* role and it is held back until the everyday batteries have run down.
   Needs control allowed and a battery that supports Hold; solar still charges it.

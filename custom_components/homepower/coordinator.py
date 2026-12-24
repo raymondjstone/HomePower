@@ -441,6 +441,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._snap.events.append((dt_util.now().isoformat(), device_id, msg))
         _LOGGER.info("%s: %s", device_id, msg)
 
+    def _floor_pct(self, a: DeviceAdapter) -> int:
+        """Where a battery stops discharging in everyday use: its minimum in HomePower, or its own backup reserve where that is
+        higher (#790). Not for a power cut: that is what the reserve is for (readiness)."""
+        return max(a.config.caps.min_soc, self.manager.kept_back(a.config.device_id))
+
     def _combined(self, actuals: dict[str, Actual]) -> dict[str, Any]:
         items = []
         for a in self.adapters:
@@ -448,7 +453,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if act is None:
                 continue
             c = a.config.caps
-            items.append(BatteryFigures(c.capacity_wh, act.soc, act.online, act.power_w, c.min_soc, act.load_w, c.max_charge_w))
+            items.append(BatteryFigures(c.capacity_wh, act.soc, act.online, act.power_w, self._floor_pct(a), act.load_w, c.max_charge_w))
         # the house's use, worked out as everywhere else (_house_load): not just the largest load any battery reports
         load = self._house_load(actuals, self.last_grid, self._solar_total(actuals) or 0.0)
         return combine(items, load, self._whole_draw(actuals, self.last_grid, load))

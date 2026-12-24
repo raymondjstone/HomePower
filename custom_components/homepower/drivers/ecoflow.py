@@ -564,6 +564,14 @@ class EcoFlowStreamDriver:
         hi = max(lo, min(HOLD_RESERVE, percent(q.get("cmsMaxChgSoc")) or 100))
         return Reserve(now, lo, hi) if o is None else Reserve(percent(o.get("reserve")), lo, hi, raised=now, locked=locked)
 
+    def kept_back(self) -> int:
+        """The charge its own reserve keeps, the user's own level (never the one HomePower raises to hold it)."""
+        q, o = self._told(self._state or self.last_quota), self._orig
+        if self._is5000:
+            on, level = (q.get("backupSocOnOff"), q.get("backupSoc")) if o is None else (o.get("on"), o.get("level"))
+            return (percent(level) or 0) if on else 0
+        return percent(q.get("backupReverseSoc") if o is None else o.get("reserve")) or 0
+
     async def set_reserve(self, level: int, on: bool | None = None) -> None:
         if self._is5000:
             await self.api.command(self.sn, {"bpBackupConfig": {"backupSocOnOff": bool(on), "backupSoc": level}}, cmd_id=38)

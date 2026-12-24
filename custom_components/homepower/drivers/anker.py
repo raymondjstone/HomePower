@@ -736,6 +736,11 @@ class AnkerModbusDriver:
         on = None if regs.get("60003") is None else regs["60003"] == 1
         return Reserve(level, percent(regs.get("60001")) or 0, max(1, (percent(regs.get("60000")) or 100) - 1), on=on, locked="" if on else APP_SWITCH)
 
+    def kept_back(self) -> int:
+        """The charge its own settings stop it discharging at (its limits, read with the slow readings)."""
+        _, low, reserve, on = self._limits or (None, None, None, False)
+        return max(percent(low) or 0, (percent(reserve) or 0) if on else 0)
+
     async def set_reserve(self, level: int, on: bool | None = None) -> None:
         await self.client.write_register(60002, level)
 

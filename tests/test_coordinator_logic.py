@@ -45,7 +45,10 @@ Coord = coordinator.HomePowerCoordinator
 
 class FakeManager:
     def __init__(self):
-        self.confirmed, self.tests, self.paused = set(), {}, False
+        self.confirmed, self.tests, self.paused, self.kept = set(), {}, False, {}
+
+    def kept_back(self, device_id):
+        return self.kept.get(device_id, 0)
 
     async def set_paused(self, on):
         self.paused = on

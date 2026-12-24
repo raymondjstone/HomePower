@@ -64,6 +64,7 @@ class AdviceMixin:
         _rates: Any
         _combined: Any
         _house_now: Any
+        _floor_pct: Any
         _usage_wh: Any
         _forecast_by_day: Any
         _state_temp: Any
@@ -141,8 +142,9 @@ class AdviceMixin:
             kwh, own = self._lifetime_out(did, act)
             self.out_log.add(day, did if own else f"{did}|hp", kwh)     # (the two counts kept apart: they are not comparable)
             if act.soc is not None:
-                usable += max(0.0, act.soc - c.min_soc) / 100 * c.capacity_wh / 1000
-                causes[did] = import_cause(act.soc, c.min_soc, act.power_w, c.max_discharge_w)
+                floor = self._floor_pct(a)
+                usable += max(0.0, act.soc - floor) / 100 * c.capacity_wh / 1000
+                causes[did] = import_cause(act.soc, floor, act.power_w, c.max_discharge_w)
         grid_kwh = self._step("grid_in")
         self.peak_import.add(now, grid_kwh, price, self._cheap_now, usable, causes)
         socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale") else r.get("w"))
