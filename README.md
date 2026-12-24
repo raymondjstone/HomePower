@@ -1175,7 +1175,8 @@ HomePower left them.
 
 - **Exactly what was saved**, never a made-up default. If HomePower does not know what the battery had (for example a
   takeover saved by an older HomePower version, or a battery already in third-party control when HomePower found it), it
-  leaves the battery as it is and logs a warning telling you to set it in the vendor app.
+  leaves the battery as it is and logs a warning telling you to set it in the vendor app. An Anker battery in third-party
+  control then gets HomePower's own charge or discharge power taken back to 0 W, so it does not go on with it.
 - **Changes you made in the vendor app meanwhile are kept.** HomePower remembers every reserve it wrote, and only undoes
   its own: a different reserve, an Anker work mode other than third-party control, or a STREAM 5000 operating mode other
   than self-consumption is taken as your newer choice and left as it is.

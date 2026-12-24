@@ -813,6 +813,10 @@ class AnkerModbusDriver:
                 if self._restore in (None, MODE_THIRD_PARTY):
                     # The mode it had before is not known (it is saved when HomePower takes control, so this is someone
                     # else's third-party control, or a takeover from before that was saved). Never write a made-up mode.
+                    # The power HomePower itself set is taken back, or the battery would go on with it until it is full or empty
+                    # (#825); one that somebody has changed since is theirs.
+                    if self._told and (self._echo_live or self._i32(hold, SETPOINT_REG, REG_HOLD_BASE) == self._told):
+                        await self._set_setpoint(0)
                     if not self._warned_unknown:
                         self._warned_unknown = True
                         _LOGGER.warning("%s: in third-party control, but HomePower does not know the mode it had before, so it is "

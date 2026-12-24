@@ -502,6 +502,27 @@ def test_anker_hand_back_with_an_unknown_original_mode_leaves_the_battery_alone(
     asyncio.run(go())
 
 
+def test_anker_hand_back_with_an_unknown_mode_takes_homepowers_own_power_back():
+    """The battery was in third-party control already: its mode stays, but not the 2000 W HomePower asked for (#825)."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.hold[10064] = 3
+            d = AnkerModbusDriver(cfg(dev.port))
+            await d.read()
+            await d.apply(Desired(Mode.DISCHARGE, 2000))
+            await d.apply(Desired(Mode.AUTO))
+            assert dev.hold[10064] == 3 and to_i32(dev.hold[10071], dev.hold[10072], "big") == 0
+            sent = len(dev.writes)
+            await d.apply(Desired(Mode.AUTO))
+            assert len(dev.writes) == sent                       # once
+            await d.apply(Desired(Mode.DISCHARGE, 2000))
+            dev.hold[10071], dev.hold[10072] = from_i32(-777, "big")        # somebody else's since: left alone
+            await d.apply(Desired(Mode.AUTO))
+            assert to_i32(dev.hold[10071], dev.hold[10072], "big") == -777
+            await d.close()
+    asyncio.run(go())
+
+
 def test_anker_hand_back_after_a_restart_restores_the_saved_mode():
     async def go():
         async with fake_anker() as dev:
