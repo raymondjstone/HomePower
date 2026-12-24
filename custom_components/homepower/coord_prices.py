@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
+import asyncio
 import time as _time
 from datetime import datetime, timedelta
 
@@ -21,6 +22,7 @@ from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real
 BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
 PRICES_EVERY_S = 3600          # a price list asked for by an action (#811): again after this long
 PRICES_RETRY_S = 300           # and after this long when there was none
+PRICES_WAIT_S = 60             # the longest wait for its answer
 EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
 
 if TYPE_CHECKING:
@@ -241,7 +243,8 @@ class PricesMixin:
         async def day(add: int) -> list[Slot]:
             for service, data in pa.requests(reg.platform, reg.unique_id, reg.config_entry_id, options, now.date() + timedelta(days=add)):
                 try:
-                    answer = await self.hass.services.async_call(reg.platform, service, data, blocking=True, return_response=True)
+                    async with asyncio.timeout(PRICES_WAIT_S):       # (one that never answers must not end the asking for good)
+                        answer = await self.hass.services.async_call(reg.platform, service, data, blocking=True, return_response=True)
                     return pa.slots(reg.platform, reg.unique_id, names, answer, dt_util.DEFAULT_TIME_ZONE)
                 except Exception as err:  # noqa: BLE001 - not published yet, its service down, or another version's fields
                     _LOGGER.debug("no price list from %s.%s: %s", reg.platform, service, err)

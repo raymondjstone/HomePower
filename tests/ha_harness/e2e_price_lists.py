@@ -33,6 +33,8 @@ async def main():
 
     async def nordpool(call):
         asked.append(call.data["date"])
+        if mode.get("hang"):
+            await asyncio.sleep(3600)
         if mode["fail"]:
             raise ServiceValidationError("connection_error")
         lo = datetime.fromisoformat(call.data["date"]).replace(tzinfo=tz) + timedelta(hours=mode["late"])
@@ -67,6 +69,12 @@ async def main():
     c._price_ask.clear()
     await c._refresh_price_lists()
     assert len(asked) == 3 and len(c._rates().slots) == len(rates.slots) and c._price_ask["sensor.np"] > 0       # kept
+    mode.update(fail=False, hang=True)
+    CP.PRICES_WAIT_S = 0.05
+    c._price_ask.clear()
+    await c._refresh_price_lists()                                    # an integration that never answers: given up, asked again later
+    assert len(asked) == 4 and not c._prices_busy and len(c._rates().slots) == len(rates.slots)
+    mode["hang"], CP.PRICES_WAIT_S = False, 60
     hass.states.async_set("sensor.np", "unavailable")
     assert abs(c._price_now(c._rates(), t) - 0.152) < 1e-9            # and while the sensor itself is lost (#800)
     hass.states.async_set("sensor.np", "0.152", {"unit_of_measurement": "SEK/kWh"})
