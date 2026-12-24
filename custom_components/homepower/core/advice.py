@@ -10,7 +10,7 @@
 Everything here only records and works out figures; the coordinator decides what to show or do with them."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from math import ceil
 from statistics import median
@@ -613,10 +613,15 @@ class RunLog:
             if isinstance(rows, list):
                 self.runs[str(ent)] = [{"start": str(r.get("start") or ""), "end": str(r.get("end") or ""), "kwh": finite(r.get("kwh")),
                                         "cost": _num(r.get("cost"))} for r in rows if isinstance(r, dict)][-KEEP_RUNS:]
-        self._live: dict[str, _Live] = {}
+        self._live: dict[str, _Live] = {}            # the runs under way, kept over a restart: one is a run, not two halves (#809)
+        for ent, r in (src.get("live") or {}).items() if isinstance(src.get("live"), dict) else ():
+            t = finite(r.get("last_t")) if isinstance(r, dict) else 0.0
+            if t > 0:
+                self._live[str(ent)] = _Live(finite(r.get("kwh")), finite(r.get("cost")), bool(r.get("priced", True)), str(r.get("start") or ""),
+                                             t, _num(r.get("last_v")))
 
     def dump(self) -> dict[str, Any]:
-        return {"runs": self.runs}
+        return {"runs": self.runs, "live": {e: asdict(x) for e, x in self._live.items()}}
 
     def keep_only(self, entities: set[str]) -> None:
         for ent in [e for e in self.runs if e not in entities]:
@@ -661,6 +666,9 @@ class RunLog:
     def power(self, ent: str, now: datetime, wall: float, watts: float | None, step_s: float, price: float | None) -> None:
         """A power reading (W); `step_s` since the last one."""
         live = self._live.get(ent)
+        if live is not None and wall - live.last_t > POWER_OFF_S:       # (also one from before a long stop: what runs now is another)
+            self._close(ent, live, (now - timedelta(seconds=wall - live.last_t)).isoformat(timespec="minutes"))
+            live = None
         on = watts is not None and watts > POWER_ON_W
         if on:
             assert watts is not None
@@ -671,8 +679,6 @@ class RunLog:
             live.cost += kwh * (price or 0.0)
             live.priced = live.priced and price is not None
             live.last_t = wall
-        elif live is not None and wall - live.last_t > POWER_OFF_S:
-            self._close(ent, live, (now - timedelta(seconds=wall - live.last_t)).isoformat(timespec="minutes"))
 
     def view(self, ent: str) -> dict[str, Any]:
         live = self._live.get(ent)
