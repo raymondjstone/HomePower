@@ -62,13 +62,13 @@ def peak_shave(grid_w: float, limit_w: float, candidates: Sequence[tuple[str, fl
 
 def export_guard(
     grid_w: float, limit_w: float, discharging: dict[str, float], chargers: Sequence[tuple[str, float, float, float]],
-    commanded: dict[str, float] | None = None, held: set[str] | None = None,
+    commanded: dict[str, float] | None = None, held: set[str] | None = None, told: float | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Keep export under the limit: first trim scheduled discharge, then absorb the rest by charging.
 
     discharging: id -> discharge W now. commanded: id -> discharge W it is about to be told (None = the same).
     chargers: (id, current_charge_w, max_charge_w, weight) for batteries free to be commanded. held: those already
-    charging because we told them to. Returns (new discharge W for trimmed batteries, charge W for chargers).
+    charging because we told them to. told: the discharge W asked for last time (None = the discharge now). Returns (new discharge W for trimmed batteries, charge W for chargers).
 
     The grid reading includes what the guard did last time, so both are worked out from it with that added back:
     otherwise a reading at the limit would look like "all clear", undo the guard, and switch it on again next time.
@@ -78,7 +78,14 @@ def export_guard(
     ours = sum(c[1] for c in chargers if c[0] in (held or set()))
     excess = (-grid_w) - limit_w * PEAK_MARGIN + ours
     want = dict(discharging if commanded is None else commanded)
-    cut = sum(want.values()) - max(0.0, sum(discharging.values()) - excess)     # asked for beyond what the limit has room for
+    now = sum(discharging.values())
+    room = max(0.0, now - excess)
+    last = now if told is None else told
+    if (now > 0 or last > 0) and room > last + 20:
+        # less is kept to at once, more is taken up half at a time: a meter one reading behind shows the last change as room once
+        # more, and taking all of it swings the discharge up and down for good (#823)
+        room = last + (room - last) / 2
+    cut = sum(want.values()) - room     # asked for beyond what the limit has room for
     trims: dict[str, int] = {}
     for did, w in sorted(want.items(), key=lambda kv: -kv[1]):
         if cut < 1:

@@ -703,7 +703,9 @@ def test_export_limit_trim_stays_while_it_is_needed():
     s = [sched(mode=Mode.DISCHARGE, power=2500)]
     r = compute(world([dev(soc=80, power=-1350)], settings=st, schedules=s, grid_w=-2850))
     assert r.wants["a"].power_w == 1350 and "trimmed" in r.reasons["a"]
-    r = compute(world([dev(soc=80, power=-1350)], settings=st, schedules=s, grid_w=-1000))   # more room: back up to the schedule
+    r = compute(world([dev(soc=80, power=-1350)], settings=st, schedules=s, grid_w=-1000))   # more room: back up to the schedule,
+    assert r.wants["a"].power_w == 2275                                                          # halfway to the room there is (3200 W) first (#823)
+    r = compute(world([dev(soc=80, power=-2275)], settings=st, schedules=s, grid_w=-1925))
     assert r.wants["a"].power_w == 2500
 
 

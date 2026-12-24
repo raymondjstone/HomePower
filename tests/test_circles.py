@@ -196,3 +196,46 @@ def test_a_selling_battery_over_the_export_limit_is_trimmed_before_it_is_charged
         r = _wants([_dev("a", 50, commanded=commanded)], -3000.0, limit, grid_event=True)
         assert (r.wants["a"].mode is Mode.CHARGE) is charges, (commanded, r.wants)
         assert charges or r.wants["a"].mode is Mode.HOLD
+
+
+@pytest.mark.parametrize("behind", [0, 1])
+def test_two_batteries_share_the_room_under_the_import_limit_without_swinging(behind):
+    """A meter one reading behind showed each change as room once more: charging and hold in turn, all night (#823)."""
+    goal, told, meter, seen = Goal("g", frozenset(), 100, (T0 + timedelta(hours=9)).time()), [0, 0], [300.0], []
+    for k in range(80):
+        house = 300 + (2000 if 40 <= k < 50 else 0)               # (a kettle's worth on top, and off again)
+        devs = [_dev(d, 40, float(told[i]), Mode.CHARGE if told[i] else Mode.HOLD, mode=Mode.CHARGE if told[i] else Mode.HOLD,
+                     set_power_w=told[i] or None) for i, d in enumerate("ab")]
+        r = _wants(devs, meter[-1 - min(behind, len(meter) - 1)], Settings(import_limit_w=4500), [goal])
+        told = [(3000 if w.power_w is None else w.power_w) if (w := r.wants[d]).mode is Mode.CHARGE else 0 for d in "ab"]
+        meter.append(house + sum(told))
+        seen.append(tuple(told))
+    for part in (seen[25:40], seen[70:]):
+        assert all(4100 <= sum(x) <= 4230 and min(x) > 1000 for x in part), part
+    assert sum((a[1] > 0) is not (b[1] > 0) for a, b in zip(seen, seen[1:])) <= 4, seen
+
+
+@pytest.mark.parametrize("behind,slow", [(0, 0), (1, 0), (1, 1)])
+def test_selling_settles_under_the_export_limit_with_a_meter_and_a_battery_that_are_late(behind, slow):
+    """The same on the way out: hold and full discharge in turn, over the limit every other time (#823)."""
+    sent, meter, does = [{"a": 0, "b": 0}], [300.0], {"a": 0, "b": 0}
+    for k in range(80):
+        house = 300 + (1500 if 40 <= k < 50 else 0)
+        devs = [_dev(d, 80, -float(does[d]), Mode.DISCHARGE if sent[-1][d] else Mode.HOLD, mode=Mode.DISCHARGE if does[d] else Mode.HOLD,
+                     set_power_w=does[d] or None) for d in "ab"]
+        r = _wants(devs, meter[-1 - min(behind, len(meter) - 1)], Settings(export_limit_w=1500), grid_event=True)
+        sent.append({d: w.power_w if (w := r.wants[d]).mode is Mode.DISCHARGE else 0 for d in "ab"})
+        does = {"a": sent[-1 - slow]["a"], "b": sent[-1]["b"]}
+        meter.append(house - sum(does.values()))
+    for part in (meter[26:40], meter[72:]):
+        assert all(-1500 <= x <= -1300 for x in part), part
+    assert sum((x[d] > 0) is not (y[d] > 0) for x, y in zip(sent[25:], sent[26:]) for d in "ab") <= 4, sent
+
+
+def test_a_battery_slow_to_stop_does_not_count_as_told_to_discharge():
+    """Told to hold but still giving 600 W: more room is taken up from the 700 W asked for last time, not from what both do now (#823)."""
+    a = _dev("a", 80, -600.0, Mode.HOLD, mode=Mode.DISCHARGE, set_power_w=600)
+    b = _dev("b", 80, -700.0, Mode.DISCHARGE, mode=Mode.DISCHARGE, set_power_w=700)
+    r = _wants([a, b], -700.0, Settings(export_limit_w=1500), grid_event=True)
+    # room: 1300 W now + (95 % of 1500 W - 700 W going out) = 2025 W; halfway there from 700 W
+    assert sum(w.power_w or 0 for w in r.wants.values()) in (1362, 1363), r.wants

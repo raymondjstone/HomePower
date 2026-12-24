@@ -643,6 +643,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                            and by_id[did].actual.power_w is not None}      # unknown is not 0: trimming from 0 would flap
             commanded = {did: float(cast(int, res.wants[did].power_w) if res.wants[did].power_w is not None else by_id[did].config.caps.max_discharge_w)
                          for did in discharging}
+            # what they were asked for last time: a battery slow to follow still shows what it was asked for before that
+            given_w = sum(0.0 if (d := by_id[did]).commanded not in (None, Mode.DISCHARGE) else float(d.actual.set_power_w)
+                          if d.commanded and d.actual.mode is Mode.DISCHARGE and d.actual.set_power_w else now for did, now in discharging.items())
             chargers, held = [], set()
             # Batteries selling (or held beside one that sells) take in what the sun alone sends over the limit too: the guard
             # charges only once every discharge is trimmed to nothing, and all of them on Hold would let it go out (#819)
@@ -658,7 +661,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                      max(c.capacity_wh * (100 - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held)
+            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w)
             for did, p in trims.items():
                 old = res.wants[did]
                 res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)
@@ -676,6 +679,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # battery sees that charging as the house's use and gives it its own energy, which only goes round with the losses (#821)
     # (nor, with peak shaving, when the import limit leaves nothing to charge with: the house needs the others to stay under it)
     ceiling_w = charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net)   # (old: the limit itself)
+    # Less room is kept to at once, more of it is taken up half at a time: a meter one reading behind shows room that the batteries'
+    # last change has already used (or room that is gone), and taking all of it swings the charging up and down for good (#823)
+    told = sum(d.actual.set_power_w if d.actual.set_power_w is not None else max(0.0, d.actual.power_w or 0.0)
+               for d in w.devices if d.actual.online and d.commanded is Mode.CHARGE)
+    if ceiling_w is not None and S.import_limit_w and told > 0 and ceiling_w > told + 20:
+        ceiling_w = int(told + (ceiling_w - told) / 2)
     buying = (not S.peak_shaving or ceiling_w is None or ceiling_w >= SOLAR_START_W) and any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0)
                  and (did in goal_src and goal_src[did] != "solar" or did in entries and entries[did].source != "solar"
                       or res.reasons[did].startswith((PAID_REASON, "backup reserve"))) for did, x in res.wants.items())
