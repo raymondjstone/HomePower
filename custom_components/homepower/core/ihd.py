@@ -199,6 +199,14 @@ def _day_total(previous: MqttMeterData, new: MqttMeterData, merged: MqttMeterDat
         merged.import_day, merged.day_reset_on, merged.day_before_reset = new.import_day, now.date(), previous.import_day
 
 
+def day_total_shown(value: float, now: datetime, shown: tuple[datetime, float] | None) -> float:
+    """Today's usage as it is shown: never falling within the day, whichever source it came from (the DCC runs behind the
+    display), since the Energy dashboard counts a fall as a new day. `shown`: what was shown last, and when (local). Only from
+    DAY_RESET_GRACE on: before that the display can still be sending yesterday's total, which would stay all day (#793)."""
+    held = shown is not None and shown[0].date() == now.date() and shown[0].time() >= DAY_RESET_GRACE and value < shown[1]
+    return shown[1] if held and shown is not None else value
+
+
 @dataclass
 class MeterData:
     """The latest polled from the API for one meter: today's totals (kWh, or pence for the cost), the tariff, the times."""

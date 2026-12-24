@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from datetime import datetime
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
+from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfVolume
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
@@ -52,9 +52,11 @@ class _Glow(CoordinatorEntity["HomePowerCoordinator"]):
             self.entity_id = old            # taken over: the Glow integration's entity id, and so its history
 
 
-class GlowMeterSensor(_Glow, SensorEntity):
+class GlowMeterSensor(_Glow, RestoreSensor):
     """One value of one meter. key: usage | cost | export | standing_charge | rate | power | meter_reading |
     export_meter_reading | tariff | last_reading."""
+
+    _shown: tuple[datetime, float] | None = None      # today's usage as last shown, and when
 
     def __init__(self, coord: HomePowerCoordinator, meter: GlowMeter, key: str, uid: str, mqtt: bool, register_energy: bool = False) -> None:
         super().__init__(coord, uid, _device(meter))
@@ -140,13 +142,18 @@ class GlowMeterSensor(_Glow, SensorEntity):
     def native_value(self) -> Any:
         value = self._value()
         if self._key == "usage" and self._mqtt and isinstance(value, (int, float)):
-            # today's usage never shown falling within the day, whichever source it came from (the DCC runs behind the
-            # display): a fall would be counted as a new day by the Energy dashboard
-            today, shown = dt_util.now().date(), getattr(self, "_shown", None)
-            if shown is not None and shown[0] == today and value < shown[1]:
-                return shown[1]
-            self._shown = (today, float(value))
+            now = dt_util.now()
+            value = ihd.day_total_shown(float(value), now, self._shown)
+            self._shown = (now, value)
         return value
+
+    async def async_added_to_hass(self) -> None:
+        """What was shown before a restart: until the display's next message there is only the DCC's total, which is behind."""
+        await super().async_added_to_hass()
+        if self._key == "usage" and self._mqtt:
+            data, last = await self.async_get_last_sensor_data(), await self.async_get_last_state()
+            if data is not None and last is not None and isinstance(data.native_value, (int, float)):
+                self._shown = (dt_util.as_local(last.last_updated), float(data.native_value))
 
     def _value(self) -> Any:
         m = self._meter()
