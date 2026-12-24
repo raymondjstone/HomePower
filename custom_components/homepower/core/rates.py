@@ -46,10 +46,10 @@ def _first(d: dict[str, Any], keys: tuple[Any, ...]) -> Any:
     return None
 
 
-def _missing_ends(items: list[Any], tz: tzinfo | None = None) -> dict[datetime, datetime]:
+def _missing_ends(items: list[Any], tz: tzinfo | None = None, start: tuple[str, ...] = _START, end: tuple[str, ...] = _END) -> dict[datetime, datetime]:
     """For a list that gives starts only: each entry lasts until the next one (a quarter of an hour to an hour), the last as
     long as the one before it."""
-    starts = {s for it in items if isinstance(it, dict) and _first(it, _END) is None and (s := _dt(_first(it, _START), tz)) is not None}
+    starts = {s for it in items if isinstance(it, dict) and _first(it, end) is None and (s := _dt(_first(it, start), tz)) is not None}
     order = sorted(starts, key=lambda t: t.astimezone(timezone.utc))
     out: dict[datetime, datetime] = {}
     gap = SLOT

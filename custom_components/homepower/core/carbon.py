@@ -44,7 +44,7 @@ def parse_carbon(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list
     out: list[Slot] = []
     for key in _LISTS:
         items = (attrs or {}).get(key)
-        ends = _missing_ends(items, tz) if isinstance(items, list) else {}
+        ends = _missing_ends(items, tz, _START, _END) if isinstance(items, list) else {}
         for it in items if isinstance(items, list) else []:
             if not isinstance(it, dict):
                 continue
