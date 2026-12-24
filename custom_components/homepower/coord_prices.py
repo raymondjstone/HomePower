@@ -42,6 +42,7 @@ def own_kind(coord: Any, ent: str) -> str | None:
 
 class PricesMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        _floor_pct: Any
         _tariff_checked: Any
         manager: Any
         _tariff_key: tuple[str, Any] | None
