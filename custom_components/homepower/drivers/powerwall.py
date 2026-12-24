@@ -137,6 +137,9 @@ class PowerwallDriver:
         if desired.mode not in self.config.caps.supported_modes:
             raise ValueError(f"cannot {desired.mode.value}")
         if desired.mode is Mode.AUTO:
+            # unavailable, its entities take the commands without an error and do nothing: not handed back, tried again (#829)
+            if not (await self.read()).online:
+                raise PowerwallError(f"not handed back: {self.last_error}")
             o = self.orig or {}
             if o.get("reserve") is not None:
                 await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": o["reserve"]})

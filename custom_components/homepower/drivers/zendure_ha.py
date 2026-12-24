@@ -171,6 +171,9 @@ class ZendureHaDriver:
         if desired.mode not in self.config.caps.supported_modes:
             raise ValueError(f"cannot {desired.mode.value}")
         if desired.mode is Mode.AUTO:
+            # unavailable, its entities take the commands without an error and do nothing: not handed back, tried again (#829)
+            if not (await self.read()).online:
+                raise ZendureHaError(f"not handed back: {self.last_error}")
             o = self.orig or {}
             for key in ("input_limit", "output_limit"):
                 if o.get(key) is not None:

@@ -64,6 +64,9 @@ class HaEntityAdapter(DeviceAdapter):
                        reserve_soc=within("reserve_soc", desired.reserve_soc))
 
     async def apply(self, desired: Desired) -> None:
+        if desired.mode is Mode.AUTO and not (await self.read()).online:
+            # unavailable, its entities take the commands without an error and do nothing: not handed back, tried again (#829)
+            raise RuntimeError("not handed back: its entities have no value in Home Assistant now")
         for domain, service, data in strategies.plan(self.config.extra, self.config.caps, desired):
             power = service == "set_value" and data.get("entity_id") in (self.ent.get("set_power"), self.ent.get("set_power_discharge"))
             if power and self._kw("set_power" if data["entity_id"] == self.ent.get("set_power") else "set_power_discharge"):

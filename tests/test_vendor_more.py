@@ -351,6 +351,31 @@ def test_powerwall():
     assert float(hass.st["number.pw_reserve"].state) == 20
 
 
+def test_a_battery_whose_entities_are_unavailable_is_not_taken_as_handed_back():
+    """Home Assistant takes a command for an unavailable entity without an error and does nothing (#829)."""
+    from hp.drivers.zendure_ha import ZendureHaError
+    hass, saved = FakeHass(pw_states()), []
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}),
+                        hass, on_orig=saved.append)
+    run(d.apply(Desired(Mode.HOLD)))
+    there, sent = dict(hass.st), len(hass.calls)
+    hass.st = {e: NS(state="unavailable", attributes={}) for e in there}
+    with pytest.raises(PowerwallError, match="not handed back"):
+        run(d.apply(Desired(Mode.AUTO)))
+    assert len(hass.calls) == sent and saved[-1]["reserve"] == 20                # the user's own reserve is still known
+    hass.st = there
+    run(d.apply(Desired(Mode.AUTO)))
+    assert float(hass.st["number.pw_reserve"].state) == 20 and saved[-1] is None
+
+    hass, saved = FakeHass(zh_states()), []
+    z = zendure_ha(hass, saved)
+    run(z.apply(Desired(Mode.CHARGE, 300)))
+    hass.st, sent = {e: NS(state="unavailable", attributes={}) for e in hass.st}, len(hass.calls)
+    with pytest.raises(ZendureHaError, match="not handed back"):
+        run(z.apply(Desired(Mode.AUTO)))
+    assert len(hass.calls) == sent and saved[-1] is not None
+
+
 def test_powerwall_with_only_the_required_entities():
     hass = FakeHass(pw_states())
     ent = {k: PW_ENT[k] for k in ("soc", "power", "reserve")}
