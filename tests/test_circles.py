@@ -287,3 +287,9 @@ def test_selling_beside_a_goal_starts_with_clearly_room_to_buy_it_back():
     starts = min(s for s in range(30, 60) if sells(s, None))
     goes_on = min(s for s in range(30, 60) if sells(s, Mode.DISCHARGE))
     assert 2 <= starts - goes_on <= 5, (starts, goes_on)
+
+
+def test_a_full_battery_that_stays_held_does_not_take_the_margin_from_the_others():
+    """100 W of spare sun, the line for a held battery being 150 W and for one that is not 50 W: each has its own (#821)."""
+    r = _wants([_dev("a", 100, commanded=Mode.HOLD), _dev("b", 50)], -100.0, Settings(save_for_peak=True), cheap_now=True)
+    assert r.wants["a"].mode is Mode.HOLD and "b" not in r.wants, r.reasons

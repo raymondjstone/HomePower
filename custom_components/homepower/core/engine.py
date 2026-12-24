@@ -409,14 +409,18 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # Never get in the way of solar charging: not this battery's own panels, nor surplus from anywhere else in the house. Surplus a
     # battery is soaking up never shows at the meter, and a battery's discharge going out is not solar: so the batteries are taken out of
     # the reading (else: hold, release, hold...).
-    # (a held battery waits for a little more of it, and one that is not held for a little more import: no holding and releasing
-    # around nothing)
-    surplus_w, import_w = (150, 100) if any(d.commanded is Mode.HOLD for d in w.devices) else (50, 250)
-    solar_about = (any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
-                   or (w.grid_w is not None and w.grid_fresh and w.grid_w <= import_w and w.grid_w - online_net < -surplus_w))   # clearly importing: not surplus
+    panels = any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
+    before = w.grid_w - online_net if w.grid_w is not None and w.grid_fresh else None      # the meter without the batteries
+
+    def sun_about(d: DevIn) -> bool:
+        # (a held battery waits for a little more of it, and one that is not held for a little more import: no holding and releasing
+        # around nothing. Asked of each battery: a full one that stays held took that margin from the others, #821)
+        surplus_w, import_w = (150, 100) if d.commanded is Mode.HOLD else (50, 250)
+        return panels or before is not None and cast(float, w.grid_w) <= import_w and before < -surplus_w      # clearly importing: not surplus
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         want, reason = None, ""
+        solar_about = sun_about(d)
         if not d.controllable and not show_watched:
             # monitor-only: sent nothing, so it is given nothing either (an instruction that is never sent would still take
             # its share of the total charge limit, a goal's power and the import / export headroom from the others); one
@@ -495,19 +499,19 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     #    sell that, and so on all day long, with the losses and the wear (#820). Its own panels are left to charge it.
     selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON))]
     sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
-    alone = w.grid_w - online_net if w.grid_w is not None and w.grid_fresh else None      # the meter without the batteries
-    # Once held, held a little past the line: a battery that was following the meter leaves it at exactly 0, and a meter one
-    # reading behind then shows neither spare solar nor anything going out, so it was released and held in turn (#820)
-    holding = any(d.commanded is Mode.HOLD for d in w.devices)
-    # (else the house takes it all and more: the others may help)
-    goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if holding else 0))
-    sun_out = (alone is not None and alone < (SOLAR_START_W / 2 if holding else -SOLAR_START_W) and not paid
-               and (w.grid_event or S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost)))
+    alone = before
+    sun_pays = not paid and (w.grid_event or S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost))
     room = w.day_plan.room_wh if w.day_plan is not None and not w.grid_event else 0.0
     full = room is not None and room <= SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in w.devices if d.controllable and d.actual.online)
     waiting: set[str] = set()
-    for d in w.devices if goes_out or sun_out and full else ():
+    for d in w.devices if selling or sun_pays and full else ():
         did, caps, soc = d.config.device_id, d.config.caps, d.actual.soc
+        # Once held, held a little past the line: a battery that was following the meter leaves it at exactly 0, and a meter one
+        # reading behind then shows neither spare solar nor anything going out, so it was released and held in turn (#820)
+        holding = d.commanded is Mode.HOLD
+        # (else the house takes it all and more: the others may help)
+        goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if holding else 0))
+        sun_out = sun_pays and alone is not None and alone < (SOLAR_START_W / 2 if holding else -SOLAR_START_W)
         keep = _floor(caps, w) if w.grid_event else sell_to(d)
         if ((did in res.wants and not (res.wants[did].mode is Mode.AUTO and res.reasons[did].startswith(EVENT_REASON))) or not d.controllable
                 or not d.actual.online or soc is None or Mode.HOLD not in caps.supported_modes or (d.actual.pv_w or 0) >= 100):
@@ -705,6 +709,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
+        solar_about = sun_about(d)
         if (did in res.wants or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes
                 or solar_about and (bought is None or bought < (-50 if d.release_pending else 50)) or w.grid_event):     # during a grid event stored energy is meant to be used, not held
             continue
