@@ -93,6 +93,8 @@ class ReserveMixin:
         for n in range(SHOWN_TRIES):
             if n:
                 await asyncio.sleep(SHOWN_WAIT_S)
+            if self._reserve_driver(device_id) is not driver:
+                break                      # changed or removed meanwhile: its old connection stays closed (it takes only one)
             try:
                 got = await asyncio.wait_for(driver.reserve(), READ_S)
             except Exception:  # noqa: BLE001 - one read missed: the cloud has the change, so it is only looked at again

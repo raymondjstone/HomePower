@@ -387,4 +387,12 @@ def test_a_solarbank_is_switched_from_here(monkeypatch):
         m.anker.write_reserve = lost                                      # the cloud says yes, the battery never shows it
         with pytest.raises(ValidationError, match="does not show it yet"):
             await m.set_reserve("b", on=False)
+        waits.clear()
+
+        async def removed(site_id, level, on=True, limits=None):
+            m._adapters["b"] = ({}, NS(driver=Bank()))
+        m.anker.write_reserve = removed                                   # edited meanwhile: the old connection is left alone
+        with pytest.raises(ValidationError, match="does not show it yet"):
+            await m.set_reserve("b", on=False)
+        assert waits == []
     run(go())
