@@ -433,6 +433,9 @@ async def main():
     save(appliance_extras=True)
     run = (await call("homepower/appliance/plan", entity_id="number.wash_delay", minutes=120, by="07:00", switch_off=True))[1]
     assert run["state"] == "done" and "delay start set to" in run["note"] and set_calls[-1]["entity_id"] == "number.wash_delay", (run, set_calls)
+    hass.states.async_set("number.gone_delay", "unavailable", {"unit_of_measurement": "h", "min": 0, "max": 24, "step": 1})
+    told = await call("homepower/appliance/plan", entity_id="number.gone_delay", minutes=120, by="07:00", switch_off=True)
+    assert told[0] == "err" and "unavailable" in told[2] and set_calls[-1]["entity_id"] == "number.wash_delay", told      # not said to be set (#828)
     # the cheapest start further off than the appliance can delay: set to its longest, and said (#266)
     cheap_at = (dt_util.now() + timedelta(hours=4)).replace(minute=0, second=0, microsecond=0)
     save(price_peak=0.3, price_offpeak=0.1, offpeak_start=f"{cheap_at:%H:%M}", offpeak_end=f"{cheap_at + timedelta(hours=3):%H:%M}")

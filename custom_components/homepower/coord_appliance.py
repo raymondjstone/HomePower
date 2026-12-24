@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 DOMAINS = ("switch", "input_boolean")
 DELAY_DOMAINS = ("number", "input_number")   # an appliance's own delay-start setting (Settings > appliance extras, #262)
 SWITCH_TIMEOUT_S = 20
+NO_ANSWER = "its switch does not answer"
 OFF_RETRY_S = 60            # a switch that would not go off: tried again at most this often (each try may wait SWITCH_TIMEOUT_S)
 
 
@@ -99,6 +100,8 @@ class ApplianceMixin:
             return v if math.isfinite(v) else d          # ("nan" or "inf": as if it gave none, #653)
         value, cut = ap_delay(start, now, unit, num("min", 0.0), num("max", 24.0), num("step", 1.0))
         try:
+            if self._silent(run.entity_id):
+                raise RuntimeError("it is unavailable in Home Assistant")
             await asyncio.wait_for(self.hass.services.async_call(run.entity_id.split(".", 1)[0], "set_value",
                                                                  {"entity_id": run.entity_id, "value": value}, blocking=True), SWITCH_TIMEOUT_S)
         except Exception as err:  # noqa: BLE001 - said in the panel: nothing is kept
@@ -121,8 +124,15 @@ class ApplianceMixin:
         run.state, run.note = "done", "cancelled"
         await self.manager.save_runtime()
 
+    def _silent(self, entity_id: str) -> bool:
+        """Unavailable (or gone): Home Assistant takes a command for it and does nothing, without an error (#828)."""
+        st = self.hass.states.get(entity_id)
+        return st is None or st.state == "unavailable"
+
     async def _switch_appliance(self, run: ap.Run, how: str) -> bool:
         try:
+            if self._silent(run.entity_id):
+                raise RuntimeError(NO_ANSWER)
             # a switch that never answers must not hold up the rest of the cycle's bookkeeping
             await asyncio.wait_for(self.hass.services.async_call("homeassistant", f"turn_{how}", {"entity_id": run.entity_id},
                                                                  blocking=True), SWITCH_TIMEOUT_S)
@@ -177,9 +187,15 @@ class ApplianceMixin:
                 continue
             if run.state == "stopping" and what == "off" and _time.monotonic() - self._off_tried().get(run.id, -1e18) < OFF_RETRY_S:
                 continue             # tried less than a minute ago
+            if what == "on" and self._silent(run.entity_id):       # waited for, as long as the run can still finish in time (#828)
+                if run.note != NO_ANSWER:
+                    run.note, changed = NO_ANSWER, True
+                    self._log("appliance", f"{run.entity_id}: {NO_ANSWER}, its run waits for it")
+                continue
             changed = True
             if what == "missed":
-                run.state, run.note = "failed", "missed: it could no longer finish in time"
+                run.state, run.note = "failed", ("missed: it could no longer finish in time"
+                                                   + (f" ({NO_ANSWER})" if run.note == NO_ANSWER else ""))
                 continue
             if what == "finish":
                 run.state = "done"
@@ -194,6 +210,7 @@ class ApplianceMixin:
                     self._off_tried().pop(run.id, None)
                     run.note = "cancelled" if was_cancelled else "switched off late"
                 if what == "on":
+                    run.note = "" if run.note == NO_ANSWER else run.note
                     ap.started(run, now)
                 else:
                     run.state = "done"

@@ -719,6 +719,40 @@ async def appliances(h):
     v4 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
     await coord._run_appliances(now + dtm.timedelta(hours=5))                          # Home Assistant was down when it was due
     assert coord.appliances[v4["id"]].state == "failed" and "missed" in coord.appliances[v4["id"]].note
+    # a switch that is unavailable takes a command without an error and does nothing (#828): waited for at the start, and tried
+    # again at the end
+    st_on = h.hass.states.get("switch.dishwasher")
+    coord.appliances.clear()
+    calls.clear()
+    hass.services.async_register("homeassistant", "turn_on", lambda call: calls.append(("on", call.data["entity_id"])))
+    hass.services.async_register("homeassistant", "turn_off", lambda call: calls.append(("off", call.data["entity_id"])))
+
+    def reads(state):
+        h.hass.states.async_set("switch.dishwasher", state, st_on.attributes)
+    v13 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+    v14 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+    r13, r14 = coord.appliances[v13["id"]], coord.appliances.pop(v14["id"])
+    t13 = dtm.datetime.fromisoformat(v13["start"])
+    reads("unavailable")
+    await coord._run_appliances(t13)
+    await coord._run_appliances(t13)
+    assert not calls and r13.state == "waiting" and "does not answer" in r13.note, r13
+    reads("off")
+    await coord._run_appliances(t13 + dtm.timedelta(minutes=2))
+    assert calls == [("on", "switch.dishwasher")] and r13.state == "running" and not r13.note, r13
+    reads("unavailable")
+    await coord._run_appliances(t13 + dtm.timedelta(minutes=33))
+    assert len(calls) == 1 and r13.state == "stopping" and "does not answer" in r13.note, r13
+    reads("on")
+    coord._off_tried().clear()
+    await coord._run_appliances(t13 + dtm.timedelta(minutes=34))
+    assert calls[-1] == ("off", "switch.dishwasher") and r13.state == "done", r13
+    coord.appliances[r14.id] = r14
+    reads("unavailable")
+    await coord._run_appliances(dtm.datetime.fromisoformat(v14["start"]))
+    await coord._run_appliances(now + dtm.timedelta(hours=5))
+    assert r14.state == "failed" and "missed" in r14.note and "does not answer" in r14.note, r14
+    reads(st_on.state)
     for i in range(10):
         await coord.plan_appliance("switch.dishwasher", 30, "23:59" if i % 2 else "06:00")
     try:
