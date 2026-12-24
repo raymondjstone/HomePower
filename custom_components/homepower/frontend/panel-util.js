@@ -179,7 +179,7 @@ button.helpq.light:hover{color:inherit;opacity:.8}
 .faq-q .chev{color:var(--secondary-text-color)}
 .faq-a{padding:0 16px 14px 50px;color:var(--primary-text-color)}
 .faq-t{margin:0 0 10px;line-height:1.5}
-.changes{margin:4px 0 12px;padding-left:18px}.changes li{margin:3px 0}.changes a{color:var(--primary-color);white-space:nowrap}
+.changes{margin:4px 0 12px;padding-left:18px}.changes li{margin:3px 0}.changes a{color:var(--hp-auto);white-space:nowrap}
 .bar-actions{display:flex;justify-content:space-between;align-items:center;margin:0 0 14px;gap:10px;flex-wrap:wrap}
 .bar-actions h2{margin:0;font-size:18px}
 .bar-actions h3{margin:0;font-size:16px}
