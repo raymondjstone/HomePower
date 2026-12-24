@@ -34,6 +34,7 @@ coordinator = pytest.importorskip("hp.coordinator")
 
 from hp.core.anker_x1_map import X1_ALARMS  # noqa: E402
 from hp.core.models import Actual, Capabilities, Desired, DeviceConfig, Mode  # noqa: E402
+from hp.core.firmware import FirmwareLog  # noqa: E402
 from hp.core.insights import PlanLog  # noqa: E402
 from hp.core.pv_health import PvHealth  # noqa: E402
 from hp.core.sanity import CommandBudget, RateLearner  # noqa: E402
@@ -331,6 +332,19 @@ def test_scrub_removes_keys_always_and_addresses_and_serials_when_strict():
     assert "hj7ab12cd34" in c.scrub("hj7ab12cd34"), "not strict: the user's own screen keeps it"
     c.adapters, c.manager.devices = [], {}
     assert c.scrub("nothing kept", strict=True) == "nothing kept"
+
+
+def test_a_shared_report_keeps_firmware_versions_that_look_like_addresses():
+    """An X1's 1.0.19.16 went out as "<ip>" in a hardware report (#770)."""
+    c = bare()
+    c.adapters, c.manager.devices = [], {"e": {"connection": {"host": "1.0.19.17"}}}
+    assert c.scrub("1.0.19.16", strict=True) == "<ip>", "nothing reports it: it could be an address"
+    c._snap.devices["e"] = coordinator.DeviceStatus(actual=Actual(online=True, firmware="1.0.19.16"))
+    c._snap.devices["off"] = coordinator.DeviceStatus()
+    c.firmware = FirmwareLog({"seen": {"e": "1.0.19.16", "z": "1.0.19.17"}, "history": {"e": [["2026-12-01", "1.0.18.2", "1.0.19.16"]]}})
+    c.meter_readings = {"m": types.SimpleNamespace(info={"firmware": "1.2.3.4"}), "n": types.SimpleNamespace(info={})}
+    got = c.scrub({"firmware": "1.0.19.16", "event": "new firmware: 1.0.18.2 → 1.0.19.16", "meter": "1.2.3.4", "err": "10.1.2.3:502 at 1.0.19.17"}, strict=True)
+    assert got == {"firmware": "1.0.19.16", "event": "new firmware: 1.0.18.2 → 1.0.19.16", "meter": "1.2.3.4", "err": "<ip>:502 at <hidden>"}, got
 
 
 def test_auto_price_unit_is_decided_by_the_whole_table():

@@ -1854,13 +1854,13 @@ HomePower) before deleting; that also deletes its daily backup copies in `homepo
 
 ## Known limits
 
-- Sending commands has only been run against simulators, not real hardware (the local EcoFlow Modbus driver is built from EcoFlow's published register map and the app, and has never touched a real battery). New batteries are monitor-only until you allow
+- For most models, sending commands has only been run against simulators, not real hardware (the local EcoFlow Modbus driver is built from EcoFlow's published register map and the app, and has never touched a real battery). New batteries are monitor-only until you allow
   control; run Test control before relying on it. **Help prove it:** after Test control and a day or two of control,
   press **Diagnostics > Hardware report** and send the file (an issue on the project's tracker is ideal). It holds only
-  the model, software version, limits, Test control steps, how many commands worked, the measured charge rate and how
+  the model, software version, limits, Test control steps, how many commands worked (for a battery that picks its own rate), the measured charge rate and how
   closely the battery followed the plan: no names, keys, serial numbers or addresses. A model is listed as proven once a
-  report shows Test control passed and at least 80% of the plan followed (the report says `"proven": true`). No model has
-  a report yet. HomePower asks by itself: once a battery type has passed Test control and followed the plan for a few
+  report shows Test control passed and at least 80% of the plan followed (the report says `"proven": true`). Proven so
+  far: **Anker SOLIX X1** (#769). HomePower asks by itself: once a battery type has passed Test control and followed the plan for a few
   days, the Overview offers **Share report** (downloads the file and opens a prefilled issue to attach it to), **No thanks**
   (not for that type) or **Don't ask again** (for any); each type is asked about once.
 - Over the cloud, EcoFlow STREAM batteries can be set to Auto, Hold or Charge (no set power, no discharge); Charge has not been tried on a real battery. The ES5000's local Modbus profile does set watts, but has not been run on real hardware either.

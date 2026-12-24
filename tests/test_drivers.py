@@ -264,6 +264,7 @@ def test_x1_extras_from_anker_register_document():
             try:
                 a = await d.read()
                 assert a.firmware == "1.0.19.16" and a.temp_c == 31.2
+                assert d.model == "X1-H6K-S"                                # kept for the hardware report, without a probe (#771)
                 assert a.alarms == ("battery (BMS) communication failure", "meter 1 communication failure",
                                     "incorrect meter communication address")
                 info = await d.probe()

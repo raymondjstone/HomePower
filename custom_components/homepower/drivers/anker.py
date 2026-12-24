@@ -96,6 +96,7 @@ class AnkerModbusDriver:
         self.app_mode_handback: tuple[int, float] | None = None
         self._order: str | None = None    # "big" / "little" once detected
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
+        self.model: str | None = None       # the model it reports ("X1-H6K-S"), for the hardware report
         self._firmware: str | None = None
         self._fw_at: float | None = None    # monotonic time the firmware was last read (None: not read here yet, so due)
         self._temp: float | None = None
@@ -317,6 +318,8 @@ class AnkerModbusDriver:
             try:
                 self._firmware = to_text_low_first(await self.client.read_input(10112, 6)) or None
                 self._fw_at = now
+                if self.model is None:      # refused: asked again with the next firmware read
+                    self.model = to_text_low_first(await self.client.read_input(10090, 10)) or None
             except ModbusError:
                 pass
 
@@ -553,6 +556,7 @@ class AnkerModbusDriver:
                 info[key] = (to_text_low_first(regs) if x1 else to_text(regs)) or None
             except ModbusError:
                 info[key] = None
+        self.model = info["model"] or self.model
         if x1:
             info["firmware"] = self._firmware = a.firmware or None
             try:

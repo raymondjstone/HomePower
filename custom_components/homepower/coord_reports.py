@@ -404,9 +404,19 @@ class ReportsMixin:
 
     _IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w])")
 
+    def _known_versions(self) -> set[str]:
+        """The firmware versions the batteries and meters report, now and before: one of four numbers (an X1's 1.0.19.16) looks
+        like an address, and must stay in what is shared (#770)."""
+        found: set[Any] = {st.actual.firmware for st in self._snap.devices.values() if st.actual}
+        if (log := getattr(self, "firmware", None)) is not None:
+            found |= set(log.seen.values()) | {v for rows in log.history.values() for r in rows for v in r[1:]}
+        found |= {r.info.get("firmware") for r in getattr(self, "meter_readings", {}).values()}
+        return {str(v).strip() for v in found if v}
+
     def scrub(self, obj: _T, strict: bool = False) -> _T:
         """Remove what must never be shared from any text: the keys and passwords always, and (strict, for anything the
-        user may paste or attach) also each battery's address and serial number and any IPv4 address. Error messages are
+        user may paste or attach) also each battery's address and serial number and any IPv4 address (a firmware version a
+        battery or meter reports is not one: _known_versions). Error messages are
         where these end up, so this works on every string, however deep."""
         secrets: set[str] = set()
         conns = [a.config.extra.get("connection", {}) for a in self.adapters]
@@ -423,11 +433,12 @@ class ReportsMixin:
                 secrets |= {str(conn[k]) for k in keys if isinstance(conn.get(k), (str, int)) and len(str(conn[k])) >= 4}
         # any case: a serial is kept in capitals (norm_serial) but a battery may give it in small letters in its readings or errors
         hide = re.compile("|".join(re.escape(s) for s in sorted(secrets, key=len, reverse=True)), re.IGNORECASE) if secrets else None
+        versions = self._known_versions() if strict else set()
 
         def clean(text: str) -> str:
             if hide is not None:
                 text = hide.sub("<hidden>", text)
-            return self._IPV4.sub("<ip>", text) if strict else text
+            return self._IPV4.sub(lambda m: m[0] if m[0] in versions else "<ip>", text) if strict else text
 
         def walk(x: Any) -> Any:
             if isinstance(x, str):
@@ -513,16 +524,21 @@ class ReportsMixin:
             conn = a.config.extra.get("connection") or {}
             bats.append({
                 "battery": f"battery {n}", "kind": a.config.kind, "driver": a.config.extra.get("driver"),
-                "model": conn.get("model") or a.config.extra.get("model"), "firmware": act.firmware if act else None,
+                "model": conn.get("model") or a.config.extra.get("model") or getattr(drv, "model", None), "firmware": act.firmware if act else None,
                 "limits": {"capacity_wh": c.capacity_wh, "max_charge_w": c.max_charge_w, "max_discharge_w": c.max_discharge_w,
                            "min_soc": c.min_soc, "modes": sorted(m.value for m in c.supported_modes), "sets_watts": c.power_control},
                 "reading": {"online_now": bool(st.actual and st.actual.online), "reports_mode": bool(act and act.mode is not None),
-                            "reports_set_power": bool(act and act.set_power_w is not None), "reports_solar": did in self.manager.pv_seen,
+                            # (on Auto a battery has no set power to report: what Test control read back counts too, #771)
+                            "reports_set_power": bool(act and act.set_power_w is not None) or any(
+                                re.search(r"setpoint=\d", str(s.get("detail") or "")) for s in test.get("steps", [])),
+                            "reports_solar": did in self.manager.pv_seen,
                             "recent_outages": len(getattr(drv, "outages", None) or [])},
                 "control_allowed": bool(a.config.extra.get("control_enabled", True)),
                 "control_test": {"passed": test.get("ok"), "at": test.get("at"),
                                  "steps": [{k: s.get(k) for k in ("name", "ok", "detail", "info")} for s in test.get("steps", [])]} if test else None,
-                "commands_watched": len(results), "commands_worked": sum(1 for r in results if r.get("ok")),
+                # (only watched on a battery that picks its own rate: None for one told its watts, not "0 worked", #771)
+                "commands_watched": None if c.power_control else len(results),
+                "commands_worked": None if c.power_control else sum(1 for r in results if r.get("ok")),
                 "charge_verdict": self.traces.verdict(did) if not c.power_control else None,
                 "measured_charge_w": self.rate_learner.rates.get(did),
                 "followed_plan_pct": plan.get("match_pct"),
