@@ -5,7 +5,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests"), os.path.join(ROOT, "tests", "ha_harness")]
 
 import asyncio, json
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from _home import Home, dt_util
 from homeassistant.core import SupportsResponse
@@ -116,11 +116,36 @@ async def main():
     assert len(c._rates().slots) >= 48 and c._rates().price_at(now()) == was          # the sensor is there, its list not yet asked for
     hass.states.async_remove("sensor.np")
     assert len(c._rates().slots) >= 48 and c._rates().price_at(now()) == was          # not even the sensor
-    for bad in ({}, {"prices": 3}, {"prices": {"lists": [], "seen": {"a": 1, "b": {"slots": "x"}}}}):
+    # a sensor with only the price now, in pence: the tariff its history shows is kept too, and its unit
+    from custom_components.homepower.core.rates import InferredTariff
+    hass.states.async_set("sensor.rate", "28.86", {"unit_of_measurement": "p/kWh"})
+    c.apply_settings({"rates_entity": "sensor.rate"})
+    c.tariff_bands = {"levels": [{"price": 0.1358, "windows": [["23:30", "07:30"]], "hours": 8.0},
+                                 {"price": 0.2886, "windows": [["07:30", "23:30"]], "hours": 16.0}], "varies": False, "entity": "sensor.rate"}
+    midnight, day = now().replace(hour=23, minute=45), now()
+    c._rates()
+    kept = json.loads(json.dumps(c.advice_dump()))
+    hass.states.async_remove("sensor.rate")
+    clock.update(h=10, m=0)                                           # (the price that held before the restart is over)
+    for bands, prices in ((kept, (0.1358, 0.2886)), ({}, (None, None))):
+        c.tariff_bands = None
+        c._init_prices(bands)
+        got = tuple(None if (p := c._price_now(c._rates(), t)) is None else round(p, 4) for t in (midnight, day))
+        assert got == prices, got
+    c.apply_settings({"rates_entity": "sensor.rate", "offpeak_auto": True})      # the hours learned (Settings: from the price history)
+    c._tariff, c._tariff_key = InferredTariff(time(0, 30), time(5, 30), 7.0, 28.0, 3.0), ("sensor.rate", True)
+    kept = json.loads(json.dumps(c.advice_dump()))
+    was, c._tariff, c._tariff_key = c._tariff, None, None
+    c._init_prices(kept)
+    await c._refresh_tariff()                                         # (the sensor is not there yet)
+    assert c._tariff == was and c._tariff_key == ("sensor.rate", True) and c._tariff_checked < 0
+    c._tariff = c._tariff_key = None
+    for bad in ({}, {"prices": 3}, {"prices": {"lists": [], "seen": {"a": 1}, "bands": 5, "learned": {"entity": "e", "tariff": [1]}}}):
         c._init_prices(bad)
-        assert (c._price_lists, c._prices_seen) == ({}, {}), bad
+        assert (c._price_lists, c._prices_seen, c.tariff_bands, c._tariff) == ({}, {}, None, None), bad
     # the first decisions wait for the answers, though not for long
     from custom_components.homepower import coordinator as CO
+    c.apply_settings({"rates_entity": "sensor.np"})
     hass.states.async_set("sensor.np", "0.152", {"unit_of_measurement": "SEK/kWh"})
     seen, slow = [], {"s": 0.3}
 

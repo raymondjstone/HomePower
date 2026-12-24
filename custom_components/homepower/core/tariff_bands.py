@@ -88,6 +88,19 @@ def from_slots(slots: list[float | None]) -> dict[str, Any] | None:
             "levels": [{"price": p, "windows": _windows(slots, p), "hours": known.count(p) / 2} for p in prices]}
 
 
+def kept(found: Any) -> dict[str, Any] | None:
+    """Bands read back from a file (#815); None for anything that is not bands."""
+    try:
+        for x in found["levels"]:
+            if not abs(float(x["price"])) < 1e6 or not 0 <= float(x["hours"]) <= 24:
+                return None
+            for a, b in x["windows"]:
+                time.fromisoformat(a), time.fromisoformat(b)
+        return found if isinstance(found["entity"], str) else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def as_tariff(found: dict[str, Any] | None) -> dict[str, Any] | None:
     """The bands as a tariff to plan with (#612): "offpeak" (the cheapest level's price) and "cheap_windows" (its times),
     "peak" (the dearer levels' price, weighted by their hours) and, with three levels or more (Flux, Cosy), "dear" and

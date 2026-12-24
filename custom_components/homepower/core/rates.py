@@ -324,6 +324,19 @@ class InferredTariff:
     days: float        # how much history the guess is based on
 
 
+def dump_inferred(t: InferredTariff) -> list[Any]:
+    return [t.start.isoformat(), t.end.isoformat(), t.offpeak, t.peak, t.days]
+
+
+def load_inferred(v: Any) -> InferredTariff | None:
+    try:
+        a, b, off, peak, days = v
+        nums = [float(x) for x in (off, peak, days)]
+        return InferredTariff(time.fromisoformat(a), time.fromisoformat(b), *nums) if all(abs(x) < 1e6 for x in nums) else None
+    except (TypeError, ValueError):
+        return None
+
+
 def _bucket(t: datetime) -> int:
     return t.hour * 2 + t.minute // 30
 

@@ -242,7 +242,7 @@ async def main():
     object.__setattr__(hass.config_entries.async_entries("homepower")[0], "options", {"offpeak_extra": "13:00-14:00"})
     coord._tariff = None
     assert (await tflow.async_step_init({}))["type"] == "abort"
-    coord._tariff = SimpleNamespace(start=_time_of_day(0, 30), end=_time_of_day(5, 30), days=6)
+    coord._tariff = SimpleNamespace(start=_time_of_day(0, 30), end=_time_of_day(5, 30), offpeak=0.07, peak=0.28, days=6)
     assert (await tflow.async_step_init({}))["type"] == "create_entry"
     assert (entry_opts["offpeak_start"], entry_opts["offpeak_end"], entry_opts["offpeak_extra"]) == ("00:30", "05:00", "13:00-14:00"), entry_opts
     print("repairs  : fix flows switch a battery to monitor-only and reset typed cheap hours")

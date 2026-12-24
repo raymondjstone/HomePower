@@ -12,10 +12,12 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core.clock import later
-from .core.rates import SLOT, RateTable, Slot, cut_at, dump_slots, infer_offpeak, load_slots, parse_rates, per_kwh_scale, scaled, to_main_units, unit_kind
+from .core.rates import (SLOT, RateTable, Slot, cut_at, dump_inferred, dump_slots, infer_offpeak, load_inferred, load_slots, parse_rates,
+                         per_kwh_scale, scaled, to_main_units, unit_kind)
 from .core.report import window_drift
 from .core.insights import RECENT_WEEKS
 from .core.sanity import cycling_margin
+from .core.tariff_bands import kept
 from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real, answer
 
 BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
@@ -58,6 +60,7 @@ class PricesMixin:
         _tariff_key: tuple[str, Any] | None
         _tariff_busy: bool
         tariff_bands: dict[str, Any] | None
+        _tariff: Any
         _bands_for: str
         _bands_at: float
         _bands_busy: bool
@@ -261,14 +264,22 @@ class PricesMixin:
         p: dict[str, Any] = p_raw if isinstance(p_raw, dict) else {}
         lists, seen = (v if isinstance(v := p.get(k), dict) else {} for k in ("lists", "seen"))
         self._price_lists = {str(e): got for e, rows in lists.items() if (got := load_slots(rows))}
-        self._prices_seen = {str(e): (got, x.get("unit") if x.get("unit") in ("pence", "main") else None) for e, x in seen.items()
-                             if isinstance(x, dict) and (got := load_slots(x.get("slots")))}
+        self._prices_seen = {str(e): (load_slots(x.get("slots")), x.get("unit") if x.get("unit") in ("pence", "main") else None)
+                             for e, x in seen.items() if isinstance(x, dict)}
+        # and the tariff a sensor's history shows, for one that gives only the price now
+        self.tariff_bands = kept(p.get("bands"))
+        learned = p.get("learned")
+        if isinstance(learned, dict) and isinstance(learned.get("entity"), str) and (found := load_inferred(learned.get("tariff"))):
+            self._tariff, self._tariff_key, self._tariff_checked = found, (learned["entity"], True), -1e18
 
     def prices_dump(self) -> dict[str, Any]:
-        """The chosen price sensors' prices still to come."""
+        """The chosen price sensors' prices still to come, and the tariff learned from their history."""
         chosen, now = {self._rates_entity(), self.settings.export_rates_entity}, dt_util.utcnow()
+        key = self._tariff_key
         return {"lists": {e: dump_slots(x, now) for e, x in self._price_lists.items() if e in chosen},
-                "seen": {e: {"slots": dump_slots(x, now), "unit": unit} for e, (x, unit) in self._prices_seen.items() if e in chosen}}
+                "seen": {e: {"slots": dump_slots(x, now), "unit": unit} for e, (x, unit) in self._prices_seen.items() if e in chosen},
+                "bands": self.tariff_bands,
+                "learned": {"entity": key[0], "tariff": dump_inferred(self._tariff)} if self._tariff is not None and key else None}
 
     def _published(self, ent: str, st: Any, slots: list[Slot]) -> list[Slot]:
         """A price sensor's prices; while it gives none because it has dropped out (its supplier's service down, say), those it
@@ -361,8 +372,7 @@ class PricesMixin:
         if t is None:
             return peak, off, a, b, dear, dear_w, extra
         s = self.settings
-        st = self.hass.states.get(ent) if ent else None
-        kind = s.rates_unit if s.rates_unit != "auto" else unit_kind(st.attributes.get("unit_of_measurement") if st is not None else None)
+        kind = s.rates_unit if s.rates_unit != "auto" else own_kind(self, ent)
         k = 100.0 if kind == "pence" or (kind is None and slots and abs(slots[0].price) >= 5) else 1.0
 
         def times(ws: list[tuple[str, str]]) -> list[tuple[Any, Any]]:
