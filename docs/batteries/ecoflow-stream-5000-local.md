@@ -64,8 +64,8 @@ It also counts in the whole-home sensors (`Battery power`, `Stored energy`, `Hom
 | Round-trip efficiency | Discharged ÷ charged over the recorded life, from HomePower's counting on the AC side. The battery's own lifetime counters (which count at the cells and read near 100 %) are used only while the energy check shows HomePower's counting clearly short of them two days running. Weekly figure: (out + change in stored energy) ÷ in, per ISO week, on one source only. | `… round-trip efficiency` sensor, Insights > Health, the value of storing a kWh, efficient-first sharing, degraded-efficiency alert. |
 | Measured capacity | From long charges and discharges: energy counted against the change in charge %. | `… measured capacity` sensor, Insights > Health. |
 | Savings | Each kWh discharged valued at the price it avoided, less what it cost to charge (average cost of the energy held). | `Savings today/this month`, `Battery savings`, Insights. |
-| Losses | Energy in − energy out − (stored at end − stored at start), per day; plus energy lost while idle. | Insights > Losses (when switched on). |
-| Availability | Share of the day the battery answered, dropouts, longest gap. | Insights > Availability, daily summary. |
+| Losses | Energy in − energy out − (stored at end − stored at start), per day; plus energy lost while idle. | Insights > Battery losses (when switched on). |
+| Availability | Share of the day the battery answered, dropouts, longest gap. | Insights > Readings, daily summary. |
 | Energy check | HomePower's daily counted in/out against the battery's own lifetime counters, where it has them. | Insights > Energy check; a message when HomePower counts clearly less. |
 
 ## Conventions
