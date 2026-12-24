@@ -40,6 +40,11 @@ def test_schedule_warnings_name_what_will_not_work():
     assert schedule_warnings({"device_ids": ["a"], "mode": "charge", "power_w": 0, "source": "both"}, DEVS) == []
     assert schedule_warnings({"device_ids": ["a"], "mode": "charge", "power_w": 0, "total_power_w": 4000}, DEVS) == []
     assert schedule_warnings({"device_ids": ["a"], "mode": "hold", "power_w": 0}, DEVS) == []
+    # its own backup reserve above the target (#790)
+    kept = [{**DEVS[0], "kept_pct": 20}]
+    for tgt, said in ((None, 1), (15, 1), (20, 0), (50, 0)):
+        w = schedule_warnings({"device_ids": ["a"], "mode": "discharge", "power_w": 500, "target_soc": tgt}, kept)
+        assert len(w) == said and all("keeps 20% back itself" in x for x in w), (tgt, w)
 
 
 def test_goal_warnings():

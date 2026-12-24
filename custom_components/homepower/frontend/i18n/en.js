@@ -1407,7 +1407,7 @@ export default {
  "overview.unchanged": "unchanged",
  "overview.unknown": "unknown",
  "overview.until_full_at_this_rate": "until full at this rate",
- "overview.usable_above_the_minimum": "usable above the minimum",
+ "overview.usable_above_the_minimum": "usable above the minimum or its own reserve",
  "overview.waiting_for_readings": "Waiting for readings",
  "overview.why_homepower_is_doing_this": "Why HomePower is doing this",
  "overview.why_idle": "Why idle: {p0}",
