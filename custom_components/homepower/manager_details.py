@@ -99,7 +99,7 @@ class DetailsMixin:
     async def device_details(self, device_id: str) -> dict[str, Any]:
         """Everything one battery reports, for the panel's details sheet (read-only): the last reading, plus the named
         registers of an Anker battery (read now), or every value an EcoFlow battery has sent."""
-        from .core.device_details import actual_fields, addresses, anker_rows, wanted
+        from .core.device_details import actual_fields, addresses, anker_rows, batches, wanted
         from .coord_base import _PRIVATE_KEY
 
         cached = self._adapters.get(device_id)
@@ -130,8 +130,11 @@ class DetailsMixin:
                 entries = wanted(x1, packs)
                 addrs, values = addresses(entries), {}
                 rest = [a for a in addrs if a != 32775]            # 0x8007 on its own: in a batch with 32774 a battery without it answers a silent 0
-                for i in range(0, len(rest), 64):
-                    values.update(await driver.read_registers(rest[i:i + 64]))
+                # An X1 takes up to 1.5 s over each request, however many registers it is for: asked for as many at once as in
+                # every reading of it (#797). In several calls: addresses it ignores end that call only.
+                span = 51 if x1 else 20
+                for some in batches(rest, span):
+                    values.update(await driver.read_registers(some, span))
                 if 32775 in addrs:
                     values.update(await driver.read_registers([32775]))
             except Exception as err:  # noqa: BLE001 - shown in the sheet

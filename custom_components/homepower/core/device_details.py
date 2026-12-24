@@ -101,6 +101,33 @@ def addresses(entries: Iterable[tuple[Any, ...]]) -> list[int]:
     return sorted({a + i for a, n, *_ in entries for i in range(n)})
 
 
+def blocks(addrs: Iterable[int], span: int) -> list[list[int]]:
+    """Addresses in the blocks they are asked for in: near each other (up to 2 unwanted ones between), `span` registers at most."""
+    out: list[list[int]] = []
+    for a in sorted(set(addrs)):
+        if out and a - out[-1][-1] <= 3 and a - out[-1][0] < span:
+            out[-1].append(a)
+        else:
+            out.append([a])
+    return out
+
+
+def most(span: int) -> int:
+    """How many addresses one call may ask for."""
+    return 3 * span + 4
+
+
+def batches(addrs: Iterable[int], span: int) -> list[list[int]]:
+    """The addresses for each call: whole blocks, as many as one call takes."""
+    out: list[list[int]] = []
+    for run in blocks(addrs, span):
+        if out and len(out[-1]) + len(run) <= most(span):
+            out[-1] += run
+        else:
+            out.append(list(run))
+    return out
+
+
 def anker_rows(entries: Iterable[tuple[Any, ...]], values: dict[str, int], order: str | None, x1: bool) -> list[dict[str, Any]]:
     """One row per register entry the battery answered: {addr, name, access, kind, value, unit}."""
     def word(a: int) -> int | None:

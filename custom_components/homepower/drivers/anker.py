@@ -750,19 +750,14 @@ class AnkerModbusDriver:
     async def set_reserve(self, level: int, on: bool | None = None) -> None:
         await self.client.write_register(60002, level)
 
-    async def read_registers(self, addrs: list[int]) -> dict[str, int]:
+    async def read_registers(self, addrs: list[int], span: int = 20) -> dict[str, int]:
         """Read-only: the current value of the given registers (the holding copy, or the input copy if refused).
-        Nearby addresses are read together; a block the device refuses is retried register by register."""
+        Nearby addresses are read together, `span` at most; a block the device refuses is retried register by register."""
+        from ..core.device_details import blocks, most
+
         out: dict[str, int] = {}
-        todo = sorted(set(int(a) for a in addrs))[:64]
-        runs: list[list[int]] = []
-        for a in todo:
-            if runs and a - runs[-1][-1] <= 3 and a - runs[-1][0] < 20:
-                runs[-1].append(a)
-            else:
-                runs.append([a])
         silent = 0
-        for run in runs:
+        for run in blocks(sorted(set(int(a) for a in addrs))[:most(span)], span):
             if silent >= 3:        # the device ignores these addresses: stop waiting on each one (the connection is shared)
                 break
             left = list(run)

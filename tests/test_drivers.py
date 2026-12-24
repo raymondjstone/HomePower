@@ -1318,6 +1318,35 @@ def test_ecoflow_before_its_first_reading_never_guesses_the_model():
     asyncio.run(go())
 
 
+def test_the_details_sheet_asks_an_x1_for_its_registers_in_few_requests():
+    """#797: an X1 takes up to 1.5 s over each request. Every register is asked for once, in blocks it is known to answer."""
+    from core.device_details import addresses, batches, blocks, most, wanted
+
+    addrs = [a for a in addresses(wanted(True, 5)) if a != 32775]
+    for span in (20, 51):
+        assert [a for some in batches(addrs, span) for a in some] == addrs
+        assert all(len(some) <= most(span) and run[-1] - run[0] < span for some in batches(addrs, span) for run in blocks(some, span))
+    assert blocks([1, 2, 5, 9], 20) == [[1, 2, 5], [9]] and blocks(range(5), 2) == [[0, 1], [2, 3], [4]] and batches([], 20) == []
+
+    async def go(span):
+        async with fake_anker() as dev:
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            asked, read = [], d.client.read_holding
+
+            async def holding(addr, count):
+                asked.append(count)
+                return await read(addr, count)
+            d.client.read_holding = holding
+            values = {}
+            for some in batches(addrs, span):
+                values.update(await d.read_registers(some, span))
+            await d.close()
+            return values, asked
+    (few, asked), (many, before) = asyncio.run(go(51)), asyncio.run(go(20))
+    assert few == many and max(asked) <= 51
+    assert len([n for n in asked if n > 1]) < 0.6 * len([n for n in before if n > 1])
+
+
 def test_details_sheet_names_and_decodes_the_registers():
     """The battery's sheet: Anker's named registers, read for real, with enums spelled out, units only where known and text decoded."""
     from core.device_details import addresses, anker_rows, wanted
