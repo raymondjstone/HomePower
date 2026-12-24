@@ -354,7 +354,7 @@ already doing it, and reads back to confirm. For each battery the first of these
 7. **Paid export** (off by default: see [Paid export](#paid-export))
 
 Then, for batteries nobody has instructed: **peak shaving** and **export limiting**, **hold-back** (reserve role, save for
-peak hours), and finally **hand-back** to the battery's own control. Device limits, charge-level limits and the overall
+peak hours, at its goal, beside a battery that charges from the grid or sells), and finally **hand-back** to the battery's own control. Device limits, charge-level limits and the overall
 caps are applied to whatever was decided. Every decision has a visible reason: the *Why* chip on each battery, and the
 battery's *target* sensor (*Paused* while HomePower is paused, *Monitor only* for a battery whose control is off, *Left to
 the battery* when nothing applies; in automations its states are `paused`, `monitor_only`, `unmanaged` and the modes).
@@ -472,7 +472,8 @@ before the deadline, re-planning every cycle as prices and the charge level chan
 - **Days** the deadline applies to, which batteries, and an optional cap on charging power.
 - **Charge from:** *grid* (cheapest half-hours), *solar only* (surplus, nothing from the grid), or *solar first, then the
   cheapest grid half-hours* for what is still missing. Between solar and grid slots the battery is left to its own control,
-  so it can still power the house.
+  so it can still power the house. At its goal, with nothing clearly cheaper coming before the goal is due, it is held:
+  what it gave the house would only be bought back.
 - **Use the solar forecast:** charge less from the grid when tomorrow's forecast (Solcast, Forecast.Solar or Open-Meteo) is good.
 - **Work the target out from my usual use:** HomePower learns your house's load, and that of the sockets on your batteries'
   backup ports, for each half-hour (weekdays and weekends separately) and charges only what the coming day is expected to need, never above the target you set. Learning takes a
@@ -1066,7 +1067,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
 ## Limits and protection
 
 - **House import limit:** caps total charging so charging never pushes import over it.
-- **Peak shaving:** with it on, batteries also discharge to keep whole-house import under the limit.
+- **Peak shaving:** with it on, batteries also discharge to keep whole-house import under the limit. What a
+  battery is told to charge from the grid does not count: that is cut to the room under the limit instead.
 - **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
 - **Overall caps** on total charge and total discharge power across all batteries. A battery that picks its own charge rate only
   charges when the cap has room for its full rate.
@@ -1266,6 +1268,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **Zero-import battery:** one battery can be chosen to keep grid import at 0 W whenever nothing else applies to it. Once it
   has reached a goal and nothing cheaper is coming before the goal is due, it holds instead of discharging: the goal would
   only buy the same energy back.
+- **No energy round and round:** while one battery charges from the grid, the others are held, or they would feed it with
+  their own energy and lose some of it on the way. Not at a dear price with nothing dearer to come: there they run the house.
 - **Shared schedule power**, split by capacity and charge level.
 - **Wear-aware sharing:** when batteries share a discharge (peak shaving, paid export), the share each takes from its stored
   energy is nudged towards the one with fewer full cycles (from its own lifetime counter where it has one) and better
