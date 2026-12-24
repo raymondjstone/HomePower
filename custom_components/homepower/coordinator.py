@@ -27,7 +27,7 @@ from .core.meter import MeterReader, possible
 from .core.pv_health import PvHealth
 from .core.capacity import CapacityLog
 from .core.insights import RECENT_WEEKS, BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
-from .core.rates import RateTable
+from .core.rates import RateTable, to_main_units
 from .core.report import charge_efficiency, startup_summary
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
@@ -665,6 +665,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             efficiency={a.config.device_id: charge_efficiency(self.health.overall(a.config.device_id, RECENT_WEEKS)) for a in adapters},
             wear=self._wear_weights(actuals),
             price_now=self._price_now(rates, now), price_later_max=self._price_later_max(rates, now),
+            price_scale=to_main_units(1000.0, self._unit(rates)) / 1000,
             cold_extra_wh=self.weather.get("extra_wh", 0.0) if self.settings.weather_boost else 0.0,
             cold_note=self.weather.get("note", ""),
         )

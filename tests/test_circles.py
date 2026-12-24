@@ -1,0 +1,144 @@
+"""Energy that would only go round between the batteries, or out and back in, with the losses (#821), and peak shaving that
+cuts down a battery already covering the house (#822)."""
+from dataclasses import replace
+from datetime import datetime, time, timedelta, timezone
+
+import pytest
+
+from core.dayplan import plan_day
+from core.engine import DevIn, Settings, World, compute
+from core.goals import Goal
+from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
+from core.rates import RateTable, Slot
+from core.schedule import ScheduleEntry
+
+T0 = datetime(2026, 11, 3, 22, tzinfo=timezone.utc)
+CHEAP = "held: another battery is charging from the grid, and would take it from this one"
+GOAL = "held: its goal would only buy the charge back at this price or more"
+
+
+def dev(did="a", soc=50.0, power=0.0, commanded=None, cap=10000, pv=None, modes=frozenset(Mode), **extra):
+    return DevIn(DeviceConfig(did, did, "x", Capabilities(cap, 3000, 3000, 10, modes, True), extra={"control_enabled": True, **extra}),
+                 Actual(online=True, soc=soc, power_w=power, pv_w=pv, mode=commanded or Mode.AUTO), controllable=True,
+                 release_pending=commanded is not None, commanded=commanded)
+
+
+def table(price):
+    return RateTable([Slot(T0 + timedelta(minutes=30 * i), T0 + timedelta(minutes=30 * i + 30), price(T0 + timedelta(minutes=30 * i))) for i in range(96)], None, None)
+
+
+GO = table(lambda t: .07 if t.hour < 5 else .28)
+FLAT = table(lambda t: .25)
+
+
+def world(devs, at=T0, rates=GO, **kw):
+    now = rates.price_at(at)
+    kw.setdefault("settings", Settings())
+    kw.setdefault("grid_w", 400.0)
+    later = max(s.price for s in rates.slots_between(at, at + timedelta(hours=6)))
+    return World(now=at, devices=devs, rates=rates, price_now=now, price_later_max=later, buyback_price=.07 if rates is GO else .25, **kw)
+
+
+def test_a_full_battery_does_not_feed_the_ones_charging_from_the_grid():
+    two = T0 + timedelta(hours=4)                          # 02:00, the cheap hours
+    goal = [Goal("g", frozenset({"a"}), 90, time(7))]
+    r = compute(world([dev("a", 40), dev("b", 95)], two, goals=goal))
+    assert r.wants["a"].mode is Mode.CHARGE and r.wants["b"] == Desired(Mode.HOLD) and r.reasons["b"] == CHEAP
+    # a schedule's charging, and a backup reserve's, the same; a solar-only schedule's and an override's not
+    for source, held in (("grid", True), ("both", True), ("solar", False)):
+        s = [ScheduleEntry("s", frozenset({"a"}), time(1), time(4), Desired(Mode.CHARGE, 2000), source=source)]
+        assert ("b" in compute(world([dev("a", 40), dev("b", 95)], two, schedules=s)).wants) is held, source
+    assert compute(world([dev("a", 20), dev("b", 95)], two, backup_active=True)).reasons["b"] == CHEAP
+    assert "b" not in compute(world([dev("a", 40), dev("b", 95)], two, overrides={"a": Desired(Mode.CHARGE, 2000)})).wants
+    # at a dear price, with nothing dearer to come, it had better run the house
+    late = [Goal("g", frozenset({"a"}), 90, time(7))]
+    r = compute(world([dev("a", 40), dev("b", 95)], T0 + timedelta(hours=7.5), goals=late))
+    assert r.wants["a"].mode is Mode.CHARGE and "b" not in r.wants
+    # its own panels, or an empty battery: left alone
+    assert "b" not in compute(world([dev("a", 40), dev("b", 95, pv=500.0)], two, goals=goal)).wants
+    assert "b" not in compute(world([dev("a", 40), dev("b", 10)], two, goals=goal)).wants
+
+
+@pytest.mark.parametrize("held,surplus,hold", [(False, 2900, True), (False, 2980, False), (True, 2980, True), (True, 3100, False)])
+def test_beside_grid_charging_it_is_released_only_for_solar_the_charging_does_not_take(held, surplus, hold):
+    two = T0 + timedelta(hours=4)
+    r = compute(world([dev("a", 40), dev("b", 95, commanded=Mode.HOLD if held else None)], two, goals=[Goal("g", frozenset({"a"}), 90, time(7))],
+                      grid_w=-float(surplus)))
+    assert r.wants["a"].power_w == 3000 and (r.wants.get("b") == Desired(Mode.HOLD)) is hold, r
+
+
+def test_a_battery_at_its_goal_is_kept_there_when_nothing_clearly_cheaper_comes_before_it_is_due():
+    goal = [Goal("g", frozenset(), 80, time(7))]
+    for soc in (79.0, 80.0):
+        assert compute(world([dev(soc=soc)], rates=FLAT, goals=goal)).reasons["a"] == GOAL, soc
+    assert "a" not in compute(world([dev(soc=85)], rates=FLAT, goals=goal)).wants            # more than the goal asks: used
+    assert "a" not in compute(world([dev(soc=80)], rates=GO, goals=goal)).wants              # the cheap hours are still to come
+    assert "a" not in compute(world([dev(soc=80)], rates=FLAT, goals=goal, grid_w=-900.0)).wants       # spare solar: taken in
+    slightly = table(lambda t: .25 if t < T0 + timedelta(hours=1) else .24)
+    assert compute(world([dev(soc=80)], rates=slightly, goals=goal)).reasons["a"] == GOAL    # 4 % cheaper later: the losses are more
+    # cheaper hours to come, but the goal needs all of them: what is given now would be bought back now as well
+    full = [Goal("g", frozenset(), 100, time(1))]
+    ends = table(lambda t: .28 if t < T0 + timedelta(hours=2) else .07)
+    r = compute(world([dev(soc=60, cap=10000)], rates=ends, goals=full))
+    assert r.wants["a"].mode is Mode.CHARGE                    # 4 kWh needed, 3 to come in the cheap hour
+    r = compute(world([dev(soc=72.6, cap=10000)], rates=ends, goals=full))
+    assert r.reasons["a"] == GOAL and r.wants["a"].mode is Mode.HOLD, r
+
+
+def test_paid_export_keeps_what_the_goal_would_buy_back_dearer():
+    st, goal = Settings(export_discharge=True), [Goal("g", frozenset(), 80, time(23, 30))]
+    r = compute(world([dev(soc=90)], settings=st, goals=goal, export_price_now=.2, export_better=True))
+    assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].reserve_soc == 80 and "down to 80%" in r.reasons["a"]
+    assert compute(world([dev(soc=81.5)], settings=st, goals=goal, export_price_now=.2, export_better=True)).wants.get("a", Desired(Mode.AUTO)).mode is not Mode.DISCHARGE
+    # due in the morning: bought back at 0.07 in the night, so it is sold down to its floor. The same with prices in pence
+    goal = [Goal("g", frozenset(), 80, time(7))]
+    w = world([dev(soc=90)], settings=st, goals=goal, export_price_now=.2, export_better=True)
+    assert compute(w).wants["a"].reserve_soc == 10
+    pence = table(lambda t: 7.0 if t.hour < 5 else 28.0)
+    assert compute(replace(w, rates=pence, price_scale=.01)).wants["a"].reserve_soc == 10
+
+
+def test_peak_shaving_leaves_a_battery_alone_that_covers_the_house_by_itself():
+    st = Settings(import_limit_w=3000, peak_shaving=True)
+    busy = world([dev(soc=67, power=-3000.0)], settings=st, grid_w=0.0)
+    assert compute(busy).wants == {}                                                         # was: cut down to 150 W, 2850 W imported
+    r = compute(replace(busy, grid_w=2900.0, devices=[dev(soc=67, power=-1000.0)]))
+    assert r.reasons["a"] == "peak shaving" and r.wants["a"].power_w == 1050
+    assert compute(replace(busy, grid_w=2600.0, devices=[dev(soc=67, power=-1000.0, commanded=Mode.DISCHARGE)])).wants["a"].power_w == 750
+
+
+def test_peak_shaving_does_not_discharge_one_battery_for_anothers_grid_charging():
+    st = Settings(import_limit_w=3000, peak_shaving=True)
+    two, goal = T0 + timedelta(hours=4), [Goal("g", frozenset({"a"}), 100, time(7))]
+    r = compute(world([dev("a", 10, 2600.0, Mode.CHARGE), dev("b", 95)], two, settings=st, goals=goal, grid_w=3000.0))
+    assert r.wants["a"].power_w == 2600 and r.wants["b"] == Desired(Mode.HOLD)
+    # the house alone is over it: shaved
+    r = compute(world([dev("a", 10, 0.0), dev("b", 95)], two, settings=st, goals=goal, grid_w=4000.0))
+    assert r.wants["b"].mode is Mode.DISCHARGE and r.reasons["b"] == "peak shaving"
+
+
+def test_charging_cut_to_next_to_nothing_is_not_started():
+    s = [ScheduleEntry("s", frozenset(), time(1), time(4), Desired(Mode.CHARGE, 2000))]
+    two = T0 + timedelta(hours=4)
+    for commanded, mode in ((None, Mode.HOLD), (Mode.CHARGE, Mode.CHARGE)):
+        r = compute(world([dev(soc=40, commanded=commanded)], two, settings=Settings(import_limit_w=3000), schedules=s, grid_w=2960.0))
+        assert r.wants["a"].mode is mode, commanded
+    s = [replace(s[0], desired=Desired(Mode.CHARGE, 60))]                      # asked for that little: done
+    assert compute(world([dev(soc=40)], two, settings=Settings(import_limit_w=3000), schedules=s)).wants["a"].power_w == 60
+
+
+def test_solar_charging_starts_at_100_w_and_goes_on_down_to_30():
+    s = [ScheduleEntry("s", frozenset(), time(0), time(23, 59), Desired(Mode.CHARGE, 2000), source="solar")]
+    assert compute(world([dev(soc=40)], schedules=s, grid_w=-90.0)).wants["a"].mode is Mode.HOLD
+    assert compute(world([dev(soc=40)], schedules=s, grid_w=-110.0)).wants["a"].power_w == 110
+    on = dev(soc=40, power=60.0, commanded=Mode.CHARGE)
+    on = replace(on, actual=replace(on.actual, set_power_w=60))
+    assert compute(world([on], schedules=s, grid_w=0.0)).wants["a"].power_w == 60
+
+
+def test_the_day_plan_does_not_keep_back_what_it_plans_for_this_very_half_hour():
+    slots = [Slot(T0 + timedelta(minutes=30 * i), T0 + timedelta(minutes=30 * i + 30), .25 if i < 4 else .07) for i in range(8)]
+    p = plan_day(T0, slots, None, lambda a, h: 2500 * h, 300, 0)
+    assert round(p.slots[0].house_wh) == 300 and not p.hold_now               # 300 Wh left, all for now
+    dear = [replace(s, price=.4) if i == 3 else s for i, s in enumerate(slots)]
+    assert plan_day(T0, dear, None, lambda a, h: 2500 * h, 300, 0).hold_now   # planned for a dearer one: held

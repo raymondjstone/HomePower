@@ -87,7 +87,7 @@ def test_an_idle_battery_just_under_a_goal_target_is_not_topped_up_again_and_aga
     def want(soc, mode):
         d = _dev("a", soc, 0.0, mode=mode)
         return compute(World(now=now, devices=[d], settings=Settings(import_limit_w=None), goals=[goal], rates=rates, grid_w=400.0, grid_fresh=True)).wants.get("a")
-    assert want(89.6, Mode.AUTO) is None                                        # within 1.5 points and idle: left alone
+    assert want(89.6, Mode.AUTO).mode is Mode.HOLD                              # within 1.5 points and idle: kept there, not topped up
     assert want(87.0, Mode.AUTO).mode is Mode.CHARGE                            # a real shortfall is still charged
     assert want(89.6, Mode.CHARGE).mode is Mode.CHARGE                          # once charging it carries on to the target
 
@@ -119,7 +119,7 @@ def test_a_battery_told_to_charge_carries_on_to_the_goal_target_even_without_rep
         d = _r(_dev("a", 89.0, 500.0, mode=None), commanded=commanded)          # a battery that does not report its mode
         return compute(World(now=now, devices=[d], settings=Settings(import_limit_w=None), goals=[goal], rates=rates, grid_w=400.0, grid_fresh=True)).wants.get("a")
     assert want(Mode.CHARGE).mode is Mode.CHARGE                                # we told it to charge: it finishes the job
-    assert want(None) is None                                                   # idle and within 1.5 points: left alone
+    assert want(None).mode is Mode.HOLD                                         # idle and within 1.5 points: kept there, not topped up
 
 
 def test_the_import_limit_is_not_stretched_by_a_battery_charging_from_its_own_panels():

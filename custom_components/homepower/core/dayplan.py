@@ -163,5 +163,6 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
     if first.export_wh > 1e-6 and hours > 0:
         plan.export_now_w = int(round(min(export_max_w, (first.house_wh + first.export_wh) / hours)))
     coverable = min(first.load_wh, house_cap_w * hours)           # what the batteries could run here at most
-    plan.hold_now = coverable > 0 and first.house_wh < 0.5 * coverable and plan.used_wh >= MIN_CHUNK_WH
+    # held for what is planned later; the last of it, planned for this very half-hour, is not kept back until its end
+    plan.hold_now = coverable > 0 and first.house_wh < 0.5 * coverable and plan.used_wh - first.house_wh - first.export_wh >= MIN_CHUNK_WH
     return plan

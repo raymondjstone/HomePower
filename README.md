@@ -600,6 +600,8 @@ energy back later**, and in the **best-paid half-hours** for what is stored:
   the battery), plus the battery wear above.
 - A battery never goes below the level you set; the plan itself keeps what the house needs until the cheapest price
   comes round. Several batteries share the export power by the energy each has stored.
+- Paid export does not take a battery below its goal's level when the energy would have to be bought back, before the goal
+  is due, for more than it was sold for.
 - While one battery sells, another with nothing left to sell is held, so it does not charge from what is being sold. Spare
   solar goes straight out once more stored energy would not earn more later; only what would go over the export limit is stored.
 - Only batteries that can be told a discharge power take part (not EcoFlow over the cloud). Overrides, backup mode, grid

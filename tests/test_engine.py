@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 
 import pytest
@@ -330,7 +331,7 @@ def test_peak_shaving_only_when_enabled_and_over_the_limit():
 
 
 def test_peak_shaving_released_after_the_peak():
-    d = dev(soc=80, mode=Mode.DISCHARGE, set_w=2000, power=-2000, release=True)
+    d = replace(dev(soc=80, mode=Mode.DISCHARGE, set_w=2000, power=-2000, release=True), commanded=Mode.DISCHARGE)
     st = Settings(import_limit_w=7000, peak_shaving=True)
     r = compute(world([d], settings=st, grid_w=6500))        # 8500 W without the battery: still needs help
     assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w == pytest.approx(2000 + (6500 - 6650), abs=2)
