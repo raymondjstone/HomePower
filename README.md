@@ -473,7 +473,7 @@ before the deadline, re-planning every cycle as prices and the charge level chan
 - **Charge from:** *grid* (cheapest half-hours), *solar only* (surplus, nothing from the grid), or *solar first, then the
   cheapest grid half-hours* for what is still missing. Between solar and grid slots the battery is left to its own control,
   so it can still power the house.
-- **Use the solar forecast:** charge less from the grid when tomorrow's forecast (Solcast / Forecast.Solar) is good.
+- **Use the solar forecast:** charge less from the grid when tomorrow's forecast (Solcast, Forecast.Solar or Open-Meteo) is good.
 - **Work the target out from my usual use:** HomePower learns your house's load, and that of the sockets on your batteries'
   backup ports, for each half-hour (weekdays and weekends separately) and charges only what the coming day is expected to need, never above the target you set. Learning takes a
   few days; until then the target you set is used.
@@ -1011,9 +1011,9 @@ For the power second by second, a Glow display or Glow Stick paired with the met
 - **Panels per battery:** each battery can be marked as having solar panels (yes / no / detect automatically when it
   reports solar power). Its card shows the solar power.
 - **Solar-only and grid + solar charging** for schedules and goals, described above.
-- **Today's solar forecast** (when Forecast.Solar or Solcast is set up; found automatically): an Overview tile shows the
+- **Today's solar forecast** (when Forecast.Solar, Solcast or Open-Meteo Solar Forecast is set up; found automatically): an Overview tile shows the
   day's forecast, how much your batteries have measured so far, how much is still to come (from the hour-by-hour
-  forecast) and tomorrow's figure. With both installed Forecast.Solar is used; they are never added together.
+  forecast) and tomorrow's figure. With several installed Forecast.Solar is used, then Solcast; they are never added together.
 - **Forecast against what came** (Insights): each day's forecast (the total first seen that day, which is what the day was
   planned with) beside the solar measured, for the last 30 days, with how close the forecast has been as a percentage;
   and today or yesterday hour by hour (each hour's forecast as it stood when the hour began: later revisions, and the
@@ -1022,7 +1022,7 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   [smart meter](#smart-meters) measures. The forecast history is kept for 120 days.
 - **Leave room for the solar forecast** (on by default). Batteries with panels are charged overnight only as far as the
   next day's solar allows, so the sun never has to be wasted on a full battery:
-  - The day's forecast (Forecast.Solar or Solcast, found automatically, or a "tomorrow" sensor you pick) is spread over
+  - The day's forecast (Forecast.Solar, Solcast or Open-Meteo, found automatically, or a "tomorrow" sensor you pick) is spread over
     the hours between sunrise and sunset (worked out from your home location, as the Sun integration does), most at
     midday.
   - From the end of the cheap rate, the house's **base load** (Settings, in watts; or, if you choose *Use the base load
@@ -1036,8 +1036,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   - Grid charging from schedules and goals stops at that level (the reason says "room left for solar"), and a battery
     charging itself from the cheap rate (its own time-of-use setting) is held there. Manual overrides and backup mode are
     not limited. The battery card shows "Room for solar: up to X%", and Settings > Solar forecast explains the figures.
-  - Without a forecast, solar counts as zero and batteries charge fully; the setup check suggests adding Forecast.Solar or
-    Solcast. Only batteries marked as having panels (or that have reported solar power) are limited, and, once solar
+  - Without a forecast, solar counts as zero and batteries charge fully; the setup check suggests adding Forecast.Solar,
+    Solcast or Open-Meteo. Only batteries marked as having panels (or that have reported solar power) are limited, and, once solar
     from another inverter is measured (a [smart meter](#smart-meters), or an Anker battery's paired meter), the batteries
     that soak it up by themselves: those that measure the whole house, and those whose paired meter sees that solar.
 - **How much of the forecast to use** (Settings > Solar forecast, 100% by default): 75% means HomePower plans with three
@@ -1045,7 +1045,7 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   comparison keeps the forecast as given, so its percentage shows what to set.
 - **Solar forecast for goals:** a goal can also charge less when the solar after its deadline is forecast to be good (a goal
   due before sunset uses that day's forecast; one due after sunset, the next day's), using the share of forecast solar that reaches the battery. The forecast is the sensor you pick, or
-  else Forecast.Solar / Solcast, found automatically.
+  else Forecast.Solar / Solcast / Open-Meteo, found automatically.
 - **Solar string health (Anker X1, EcoFlow STREAM):** each PV input's volts, amps and watts are shown in the battery's details sheet and
   under Insights > Solar strings. Every string is compared with the others on the same inverter, so the weather cancels
   out. An alert is raised when a string that normally produces gives almost nothing for half an hour while the others

@@ -22,6 +22,7 @@ TARIFF_HISTORY_DAYS = 14
 FORECAST_PLATFORMS = {   # solar forecast integrations found automatically: platform -> (today, tomorrow) unique_id endings
     "forecast_solar": ("energy_production_today", "energy_production_tomorrow"),
     "solcast_solar": ("forecast_today", "forecast_tomorrow"),
+    "open_meteo_solar_forecast": ("energy_production_today", "energy_production_tomorrow"),      # (no key needed, #807)
 }
 GLOW_DOMAIN = "hildebrandglow_dcc"  # ha-hildebrandglow-dcc (raymondjstone fork and HandyHat original)
 KEEPALIVE_EVERY_S = 60

@@ -282,7 +282,7 @@ class ReportsMixin:
             fc = self._forecast_by_day(dt_util.now())
             ok = bool(fc)
             add("solar_forecast", ok, "Solar forecast available", "" if ok else
-                "Some batteries have solar panels. Add the Forecast.Solar or Solcast integration (Settings > Devices & services > "
+                "Some batteries have solar panels. Add the Forecast.Solar, Solcast or Open-Meteo Solar Forecast integration (Settings > Devices & services > "
                 "Add integration), or pick a forecast sensor in HomePower's Settings, so overnight charging leaves room for "
                 "the next day's solar. Until then solar is counted as zero.", "tab", "settings", "forecast_entity")
         big = self._big_loads()

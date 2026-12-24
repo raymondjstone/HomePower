@@ -468,7 +468,7 @@ export default (U) => {
   _solarForecastCard() {
     const c = this._solarCmp, sf = this.live.solar_forecast;
     if (!c || !Array.isArray(c.days) || !Array.isArray(c.hours) || (!sf && !c.days.some((r) => r.forecast != null))) return "";
-    const src = { forecast_solar: _t("insights.forecast_solar"), solcast_solar: _t("insights.solcast") }[c.source] || _t("insights.the_solar_forecast");
+    const src = { forecast_solar: _t("insights.forecast_solar"), solcast_solar: _t("insights.solcast"), open_meteo_solar_forecast: _t("insights.open_meteo") }[c.source] || _t("insights.the_solar_forecast");
     const today = c.days.length ? c.days[c.days.length - 1].day : c.day;
     // whole days only: today's measured solar is only what has come so far, against a forecast for the whole day
     const both = c.days.filter((r) => r.day !== today && r.forecast != null && r.actual != null && r.forecast > 0);

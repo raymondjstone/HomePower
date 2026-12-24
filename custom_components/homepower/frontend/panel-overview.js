@@ -134,14 +134,14 @@ export default (U) => {
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:text-box-outline"></ha-icon>${_t("overview.activity")}</h2>${this._log()}</div>`;
   },
 
-  // Today's solar forecast (Forecast.Solar or Solcast, found by themselves): shown only when one is set up.
+  // Today's solar forecast (Forecast.Solar, Solcast or Open-Meteo, found by themselves): shown only when one is set up.
   _solarTile(tile) {
     const sf = this.live.solar_forecast;
     if (!sf) return "";
     const k = (v) => `${(+v).toFixed(1)} kWh`;
     const sub = [sf.so_far_kwh != null ? _t("overview.so_far", { p0: k(sf.so_far_kwh) }) : null, sf.remaining_kwh != null ? _t("overview.still_to_come", { p0: k(sf.remaining_kwh) }) : null,
       sf.tomorrow_kwh != null ? _t("overview.tomorrow", { p0: k(sf.tomorrow_kwh) }) : null].filter(Boolean).join(" · ");
-    const src = { forecast_solar: _t("overview.forecast_solar"), solcast_solar: _t("overview.solcast") }[sf.source] || _t("overview.your_solar_forecast");
+    const src = { forecast_solar: _t("overview.forecast_solar"), solcast_solar: _t("overview.solcast"), open_meteo_solar_forecast: _t("overview.open_meteo") }[sf.source] || _t("overview.your_solar_forecast");
     const pct = sf.use_pct != null && sf.use_pct !== 100 ? ` ${_t("overview.of_its_figures_as_set_in", { p0: +sf.use_pct })}` : "";
     return tile(_t("overview.solar_forecast_today"), sf.today_kwh != null ? k(sf.today_kwh) : "–", esc(sub || src), "", "mdi:solar-power", U.INK.warn)
       .replace('<div class="card tile"', `<div class="card tile" title="${_t("overview.from_forecast_against_what_really_came", { p0: esc(src), p1: pct })}"${this._histSpec("solar") ? ' data-act="hist" data-k="solar" role="button" tabindex="0"' : ""}`);

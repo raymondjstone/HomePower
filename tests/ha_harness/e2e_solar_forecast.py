@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 from homeassistant.components.forecast_solar.coordinator import ForecastSolarDataUpdateCoordinator
 from custom_components.homepower.manager import HomePowerManager
 from custom_components.homepower.coordinator import HomePowerCoordinator
+from custom_components.homepower import coord_forecast as CF
 
 
 def entry_for(domain, entry_id):
@@ -68,10 +69,20 @@ async def main():
         reg.async_get_or_create("sensor", platform, uid, suggested_object_id=eid.split(".")[1])
         hass.states.async_set(reg.async_get_entity_id("sensor", platform, uid), v, {"unit_of_measurement": "kWh"})
 
+    # Open-Meteo Solar Forecast names its sensors as Forecast.Solar does (#807): used when it is the only one there
+    for uid, eid in (("om_energy_production_today", "sensor.om_today"), ("om_energy_production_today_remaining", "sensor.om_left"),
+                     ("om_energy_production_tomorrow", "sensor.om_tomorrow")):
+        reg.async_get_or_create("sensor", "open_meteo_solar_forecast", uid, suggested_object_id=eid.split(".")[1])
+
     mgr = HomePowerManager(hass); await mgr.async_load()
     coord = HomePowerCoordinator(hass, entry, mgr, *mgr.build()); mgr.coordinator = coord
     await mgr.save_device({"device_id": "a", "name": "A", "kind": "anker_e5000_pro", "grid_meter": "yes", "solar": "yes",
                            "connection": {"host": "127.0.0.1", "port": port}, "control_enabled": True})
+    known, CF.FORECAST_PLATFORMS = CF.FORECAST_PLATFORMS, {"open_meteo_solar_forecast": CF.FORECAST_PLATFORMS["open_meteo_solar_forecast"]}
+    coord._fc_at = -1e9
+    assert coord._forecast_entities() == {"today": ["sensor.om_today"], "tomorrow": ["sensor.om_tomorrow"]}
+    CF.FORECAST_PLATFORMS, coord._fc_at = known, -1e9
+    assert coord._forecast_entities()["today"] == ["sensor.fs_today"]
     mgr.pv_seen.add("a")                                   # this battery has panels: its solar is measured
     await hass.async_block_till_done()                     # (saving the battery started a refresh, which fetches too)
     coord._solar_at, coord._solar_busy = -1e9, False
