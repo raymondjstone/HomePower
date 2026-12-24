@@ -174,12 +174,13 @@ class PowerEff:
     one way, nearly all of it at one power level, without standing idle for long in between; the others are left out."""
 
     KEEP_DAYS = 30
+    WAY = 2                  # how the days kept were measured: those saved before #751 counted steps wrongly, and are dropped (#777)
     MOSTLY = 0.8             # this much of a stretch's energy at one power level: the stretch is that level's
     IDLE_MAX_S = 600.0       # idle this long within a stretch: its own drain is in the step too
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[list[float]]]]] = {}
-        for day, devs in _day_dict(data).items():
+        for day, devs in _day_dict(data.get("days") if isinstance(data, dict) and data.get("way") == self.WAY else None).items():
             for did, r in devs.items():
                 if not isinstance(r, dict):
                     continue
@@ -195,7 +196,7 @@ class PowerEff:
         self.bad = NONE
 
     def dump(self) -> dict[str, Any]:
-        return self.days
+        return {"way": self.WAY, "days": self.days}
 
     def forget(self, did: str) -> None:
         for devs in self.days.values():

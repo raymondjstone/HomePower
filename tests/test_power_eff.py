@@ -79,8 +79,10 @@ def test_discharge_that_used_nothing_and_keep_load_forget():
     e.add("2026-12-01", "a", 720.0, 4.9, -800, 0.0, 0.1)
     e.add("2026-12-01", "a", 780.0, 4.8, -800, 0.0, 0.1)
     assert len(e.days) <= PowerEff.KEEP_DAYS
-    again = PowerEff({**e.dump(), "2026-12-03": {"a": {"c": [[1, 2]] * 4, "d": [[1, 2], "x", [1], [0, 0]]}, "b": "junk", "c": {"c": [1]}},
-                      "junk": {}})
+    kept = {**e.dump()["days"], "2026-12-03": {"a": {"c": [[1, 2]] * 4, "d": [[1, 2], "x", [1], [0, 0]]}, "b": "junk", "c": {"c": [1]}},
+            "junk": {}}
+    assert not PowerEff(kept).days and not PowerEff({"way": 1, "days": kept}).days and not PowerEff("junk").days    # measured the old way (#777)
+    again = PowerEff({"way": PowerEff.WAY, "days": kept})
     assert again.days["2026-12-03"]["a"]["d"][1] == [0.0, 0.0] and "b" not in again.days["2026-12-03"]
     again.forget("a")
     assert all("a" not in d for d in again.days.values())

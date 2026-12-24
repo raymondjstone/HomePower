@@ -121,7 +121,7 @@ async def main():
     save(power_eff_report=False, power_eff_first=False, efficient_first=False)
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
-    assert mgr2.advice_data["power_eff"]["2026-12-01"]["b1"]
+    assert mgr2.advice_data["power_eff"]["days"]["2026-12-01"]["b1"]
     print("power eff: ok")
 
     # ---- the usual use follows the temperature (#288): off, the learned use as it is; on, moved by the day's difference
