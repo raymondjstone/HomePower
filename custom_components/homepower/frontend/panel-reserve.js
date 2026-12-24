@@ -22,7 +22,7 @@ export default (U) => {
     const r = (this._reserves || {})[d.device_id];
     if (!r) return "";
     const id = esc(d.device_id), msg = (this._rsvMsg || {})[d.device_id], off = r.on === false;
-    const typed = (this._rsvEdit || {})[d.device_id], v = typed ?? r.level, sub = (html, cls = "") => `<div class="sub ${cls}">${html}</div>`;
+    const typed = (this._rsvEdit || {})[d.device_id], busy = !!(msg && msg.busy), v = typed ?? r.level, sub = (html, cls = "") => `<div class="sub ${cls}">${html}</div>`;
     const head = `<div class="rsvh"><ha-icon icon="mdi:shield-home-outline"></ha-icon><b title="${_t("batteries.reserve_what")}">${_t("batteries.reserve")}</b>
       <span>${r.level == null ? "–" : off ? _t("batteries.reserve_off") : r.level + "%"}</span></div>`;
     // (its reserve, or the switch of it, is in the vendor's cloud and there is no login for that: offered here too, #792)
@@ -33,9 +33,9 @@ export default (U) => {
     const dirty = this._reserveDirty(r, typed);
     return `<div class="rsv" data-rsv="${id}">${head}${this._reserveBar(d, r, soc, v, false)}
       <div class="rsvr"><input type="number" inputmode="numeric" id="rsv-n-${id}" data-rsvn="${id}" min="${r.lo}" max="${r.hi}" step="${r.step}" value="${esc(v)}" aria-label="${_t("batteries.reserve_type_for", { name: esc(d.name) })}"> %
-        <button class="btn sm pri" data-act="reserve-set" data-id="${id}" ${dirty || off ? "" : "disabled"}>${off ? _t("batteries.reserve_set_on") : _t("batteries.reserve_set")}</button>
+        <button class="btn sm pri" data-act="reserve-set" data-id="${id}" ${(dirty || off) && !busy ? "" : "disabled"}>${off ? _t("batteries.reserve_set_on") : _t("batteries.reserve_set")}</button>
         <button class="btn sm" data-act="reserve-undo" data-id="${id}" ${dirty ? "" : "hidden"}>${_t("batteries.reserve_undo")}</button>
-        ${r.can_switch && r.on ? `<button class="btn sm" data-act="reserve-off" data-id="${id}">${_t("batteries.reserve_switch_off")}</button>` : ""}</div>
+        ${r.can_switch && r.on ? `<button class="btn sm" data-act="reserve-off" data-id="${id}" ${busy ? "disabled" : ""}>${_t("batteries.reserve_switch_off")}</button>` : ""}</div>
       ${off ? sub(_t("batteries.reserve_off_note")) : ""}<div class="sub rsvup" ${this._reserveAbove(r, typed, soc) ? "" : "hidden"}>${_t("batteries.reserve_above_charge")}</div>${r.note ? sub(esc(r.note)) : ""}${login}${said}</div>`;
   },
 
@@ -58,13 +58,14 @@ export default (U) => {
     const id = el.dataset.rsvr || el.dataset.rsvn, r = (this._reserves || {})[id], box = el.closest(".rsv");
     if (!r || !box) return;
     const v = el.value, n = Number(v), dev = (this.data.devices || []).find((x) => x.device_id === id), good = v !== "" && Number.isFinite(n);
-    (this._rsvEdit ||= {})[id] = v; delete (this._rsvMsg ||= {})[id];
+    const busy = !!((this._rsvMsg ||= {})[id] && this._rsvMsg[id].busy);
+    (this._rsvEdit ||= {})[id] = v; if (!busy) delete this._rsvMsg[id];
     const slide = box.querySelector("[data-rsvr]"), num = box.querySelector("[data-rsvn]");
     if (el === slide) num.value = v;
     else if (good) slide.value = v;
     if (good) { box.querySelector(".kp").style.width = Math.max(0, Math.min(100, n)) + "%"; slide.setAttribute("aria-valuetext", `${slide.value}%`); }
     const dirty = this._reserveDirty(r, v);
-    box.querySelector('[data-act="reserve-set"]').disabled = !dirty && r.on !== false;
+    box.querySelector('[data-act="reserve-set"]').disabled = busy || (!dirty && r.on !== false);
     box.querySelector('[data-act="reserve-undo"]').hidden = !dirty;
     box.querySelector(".rsvup").hidden = !this._reserveAbove(r, v, dev ? this._reading(dev).soc : null);
   },
@@ -78,20 +79,20 @@ export default (U) => {
   },
 
   _reserveUndo(id) {
-    delete (this._rsvEdit || {})[id]; delete (this._rsvMsg || {})[id];
+    delete (this._rsvEdit || {})[id]; if (!((this._rsvMsg || {})[id] || {}).busy) delete (this._rsvMsg || {})[id];
     this._render();
   },
 
   async _reserveSet(id, off) {
     const r = (this._reserves || {})[id], msg = (this._rsvMsg ||= {}), typed = (this._rsvEdit || {})[id];
-    if (!r) return;
+    if (!r || (msg[id] && msg[id].busy)) return;          // (a switch through the vendor's cloud can take half a minute)
     const text = String(typed ?? r.level ?? "").trim(), n = Number(text);
     if (!off && (text === "" || !Number.isInteger(n) || n < r.lo || n > r.hi)) { msg[id] = { err: true, text: _t("batteries.reserve_between", { lo: r.lo, hi: r.hi }) }; return this._render(); }
-    msg[id] = { text: _t("batteries.reserve_sending") }; this._render();
+    msg[id] = { busy: true, text: _t("batteries.reserve_sending") }; this._render();
     try {
       const got = await this._hass.callWS({ type: "homepower/device/reserve", device_id: id, ...(off ? { on: false } : { level: n }) });
       if (got.reserve) this._reserves[id] = got.reserve;
-      delete (this._rsvEdit || {})[id];
+      if (typed === (this._rsvEdit || {})[id]) delete (this._rsvEdit || {})[id];      // (moved again meanwhile: that stays)
       msg[id] = { text: off ? _t("batteries.reserve_now_off") : _t("batteries.reserve_saved", { p0: n }) };
       this._rsvAt = Date.now();
     } catch (e) { msg[id] = { err: true, text: e.message || String(e) }; }

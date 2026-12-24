@@ -332,6 +332,8 @@ def test_a_solarbank_is_switched_from_here(monkeypatch):
             async def reserve(self):
                 if self.next is not None:
                     self.lag -= 1
+                    if self.lag == 1:
+                        raise OSError("one read missed")
                     if self.lag < 0:
                         self.on, self.next = self.next, None
                 return Reserve(self.level, 5, 99, on=self.on)

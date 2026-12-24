@@ -24,12 +24,12 @@ get.devices = ids.map((id) => ({ ...clone(dev), device_id: id, name: "Battery <"
 get.live.anker_app = { login: false, username: "", server: "eu", error: "", auth_failed: false, read_at: null, batteries: {}, others: [] };
 get.live.devices = Object.fromEntries(ids.map((id) => [id, { online: true, soc: 50, power_w: 0 }]));
 const el = document.createElement("homepower-panel"); document.body.appendChild(el);
-const sent = []; let refuse = null, reads = 0, gone = false;
+const sent = []; let refuse = null, slow = 0, reads = 0, gone = false;
 el.hass = { language: "en", states: {}, connection: { subscribeMessage: () => Promise.resolve(() => {}) }, callWS: async (m) => {
   if (m.type === "homepower/get") return clone(get);
   if (m.type === "homepower/reserves") { reads++; if (gone) throw new Error("no"); return { reserves: clone(have) }; }
   if (m.type === "homepower/device/reserve") {
-    sent.push(clone(m)); if (refuse) throw refuse;
+    sent.push(clone(m)); if (slow) await wait(slow); if (refuse) throw refuse;
     const r = have[m.device_id]; if (m.on === false) r.on = false; else { r.level = m.level; if (r.can_switch) r.on = true; }
     return { reserve: clone(r) };
   }
@@ -73,6 +73,14 @@ must("and it can be switched off", sent.at(-1).on === false && !("level" in sent
 refuse = new Error("The battery said no"); put('[data-rsvn="a"]', "50"); await click('[data-act="reserve-set"][data-id="a"]');
 must("a refusal is said, and what was typed stays", /The battery said no/.test(txt("a")) && q('[data-rsvn="a"]').value === "50");
 await el._reserveSet("nope", false);
+refuse = null; slow = 60; const before = sent.length;
+put('[data-rsvn="a"]', "55"); el._reserveSet("a", false); await wait(5); el._reserveSet("a", false); again();
+must("while it is being sent it is not sent twice", sent.length === before + 1 && set("a").disabled && /Sending/.test(txt("a")));
+put('[data-rsvn="a"]', "60"); el._reserveUndo("a"); put('[data-rsvn="a"]', "60");
+must("nor after moving it again", set("a").disabled && /Sending/.test(txt("a")));
+await wait(90); slow = 0;
+must("then that is kept, to be set", q('[data-rsvn="a"]').value === "60" && !set("a").disabled && /Set to 55%/.test(txt("a")), txt("a"));
+await click('[data-act="reserve-undo"][data-id="a"]');
 
 const n = reads; el._reservesDue(); await wait(10);
 must("read again only after a minute", reads === n);

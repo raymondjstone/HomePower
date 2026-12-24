@@ -93,7 +93,10 @@ class ReserveMixin:
         for n in range(SHOWN_TRIES):
             if n:
                 await asyncio.sleep(SHOWN_WAIT_S)
-            got = await asyncio.wait_for(driver.reserve(), READ_S)
+            try:
+                got = await asyncio.wait_for(driver.reserve(), READ_S)
+            except Exception:  # noqa: BLE001 - one read missed: the cloud has the change, so it is only looked at again
+                continue
             if got is not None and got.on is on:
                 if on and got.level != level:                     # (switched on at the level it had before)
                     await driver.set_reserve(level)
