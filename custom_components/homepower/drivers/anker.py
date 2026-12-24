@@ -97,6 +97,7 @@ class AnkerModbusDriver:
         self._order: str | None = None    # "big" / "little" once detected
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
         self.model: str | None = None       # the model it reports ("X1-H6K-S"), for the hardware report
+        self.rated_w: tuple[int | None, ...] | None = None      # X1: the most it says it can charge / discharge at (W)
         self._firmware: str | None = None
         self._fw_at: float | None = None    # monotonic time the firmware was last read (None: not read here yet, so due)
         self._temp: float | None = None
@@ -322,6 +323,19 @@ class AnkerModbusDriver:
                     self.model = to_text_low_first(await self.client.read_input(10090, 10)) or None
             except ModbusError:
                 pass
+        if self.rated_w is None and self._order is not None and self._in_time():
+            self.rated_w = (None, None)          # asked once: it does not change, and one that refuses it would refuse it again
+            try:
+                await self._read_rated_w()
+            except ModbusError as err:
+                if err.code is None:
+                    self.rated_w = None          # no answer (a moment's timeout): asked again
+
+    async def _read_rated_w(self) -> None:
+        """X1: its rated power (charging) and most active power (discharging), 10124 / 10126 (U32, W); beyond 100 kW is no reading."""
+        r = await self.client.read_input(10124, 4)
+        order = self._order or "little"
+        self.rated_w = tuple(w if 0 < w <= 100_000 else None for w in (to_u32(r[0], r[1], order), to_u32(r[2], r[3], order)))
 
     async def _read_export_limit(self) -> None:
         """X1: its own export limit (10074 mode: 0 off, 1 percent of its rated power 10124, 2 fixed watts; 10075-10076 the
@@ -543,9 +557,9 @@ class AnkerModbusDriver:
         x1 = bool(self.config.extra.get("house_meter"))
         if x1:   # its rated power (charging) and most active power (discharging), 10124 / 10126 (U32, W): 10036 / 10038 follow
             try:  # the command under third-party control (see _decode), so a battery HomePower holds at 0 W would read 40 W
-                r = await self.client.read_input(10124, 4)
-                for key, w in (("max_charge_w", to_u32(r[0], r[1], self._order or "little")), ("max_discharge_w", to_u32(r[2], r[3], self._order or "little"))):
-                    if 0 < w <= 100_000:          # (beyond that is no reading)
+                await self._read_rated_w()
+                for key, w in zip(("max_charge_w", "max_discharge_w"), self.rated_w or ()):
+                    if w:
                         info[key] = w
             except ModbusError:
                 pass

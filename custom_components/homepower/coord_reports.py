@@ -247,6 +247,15 @@ class ReportsMixin:
                     add(f"tested:{did}", bool(t and t.get("ok")), f"{name}: control tested",
                         "" if t and t.get("ok") else ("The last test failed." if t else "Run Test control once to check the battery follows commands."),
                         "test", did)
+            # saved limits far above what the battery says it can do: plans would count on power it does not have (#772)
+            caps = a.config.caps
+            over = [f"{word} {typed} W, but it reports {most} W at most"
+                    for word, typed, most in zip(("charging", "discharging"), (caps.max_charge_w, caps.max_discharge_w),
+                                                 getattr(getattr(a, "driver", None), "rated_w", None) or ())
+                    if most and typed > most * 1.1]
+            if over:
+                add(f"limits:{did}", False, f"{name}: power limits match the battery", f"Its settings say {'; '.join(over)}. Plans and paid "
+                    "export would count on power it does not have: correct it on the Inverters tab (Edit > Limits).", "tab", "inverters")
         for a in self.adapters:
             if not a.config.caps.power_control and a.config.extra.get("control_enabled", True):
                 did, t = a.config.device_id, self.manager.tests.get(a.config.device_id)

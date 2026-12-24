@@ -2225,6 +2225,39 @@ def test_x1_reads_its_state_of_health_with_the_pack_voltages():
     asyncio.run(go())
 
 
+def test_an_x1s_rated_power_is_read_once_and_asked_again_only_when_it_did_not_answer():
+    """What the setup check compares the saved limits with (#772)."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10124, 6000); dev.put(10126, 6600)
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            d._order, asked, fail = "big", [], [ModbusError("timeout"), None]
+            real = d.client.read_input
+
+            async def read_input(addr, n):
+                if (addr, n) == (10124, 4):
+                    asked.append(addr)
+                    if (err := fail[min(len(asked), len(fail)) - 1]) is not None:
+                        raise err
+                return await real(addr, n)
+            d.client.read_input = read_input
+            try:
+                await d.read()
+                assert d.rated_w is None and len(asked) == 1
+                for _ in range(2):
+                    d._slow_at = 0
+                    await d.read()
+                assert d.rated_w == (6000, 6600) and len(asked) == 2
+                d.rated_w, fail[1] = None, ModbusError("illegal address", code=2)       # refused: not asked for ever
+                for _ in range(2):
+                    d._slow_at = 0
+                    await d.read()
+                assert d.rated_w == (None, None) and len(asked) == 3
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
 def test_x1_firmware_is_read_again_every_six_hours_whatever_the_host_uptime(monkeypatch):
     """The re-read is timed from the last read, not from when the host started (a host up for minutes must not wait hours)."""
     import types

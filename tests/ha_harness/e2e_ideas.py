@@ -29,6 +29,17 @@ async def idle_check(h):
     hass.states.async_set("sensor.gone", "0.25")
     chk = {i["key"]: i for i in coord.setup_check()}
     assert "idle_notify" not in chk and "idle_entity:rates_entity" not in chk
+    # limits typed far above what the battery says it can do: said, for the one that is (#772)
+    drv, caps = coord.adapters[0].driver, coord.adapters[0].config.caps
+    key = f"limits:{coord.adapters[0].config.device_id}"
+    assert key not in chk
+    drv.rated_w = (caps.max_charge_w, caps.max_discharge_w // 2)
+    line = next(i for i in coord.setup_check() if i["key"] == key)
+    assert not line["ok"] and line["target"] == "inverters" and f"discharging {caps.max_discharge_w} W, but it reports" in line["detail"] \
+        and "charging " + str(caps.max_charge_w) + " W, but it reports " + str(caps.max_charge_w) not in line["detail"], line
+    drv.rated_w = (None, caps.max_discharge_w)
+    assert key not in {i["key"] for i in coord.setup_check()}
+    drv.rated_w = None
     coord.apply_settings({**coord.config_entry.options, "rates_entity": "", "notify_service": ""})
     await mgr.delete_goal("g")
     await mgr.delete_schedule("s")
