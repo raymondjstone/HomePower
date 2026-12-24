@@ -225,6 +225,8 @@ class PricesMixin:
                     since = dt_util.start_of_local_day()
                     self._price_lists[ent] = pa.merge(self._price_lists.get(ent, []), got, since)
                     self._price_ask[ent] = _time.monotonic() + PRICES_EVERY_S
+        except Exception:  # noqa: BLE001 - an extra: the sensor's own price now is used
+            _LOGGER.debug("price list refresh failed", exc_info=True)
         finally:
             self._prices_busy = False
 

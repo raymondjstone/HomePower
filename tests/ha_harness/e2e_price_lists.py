@@ -96,6 +96,10 @@ async def main():
     await c._refresh_price_lists()
     assert asked == []                                                # one at a time
     c._prices_busy = False
+    good, er.async_get = er.async_get, lambda _h: None
+    await c._refresh_price_lists()                                    # nothing it runs into gets out of it
+    er.async_get = good
+    assert not c._prices_busy
     c.apply_settings({"rates_entity": "sensor.plain"})
     await c._refresh_price_lists()
     assert asked == [] and c._price_lists == {}                       # another sensor chosen: the lists go
