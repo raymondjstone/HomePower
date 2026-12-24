@@ -95,6 +95,10 @@ class AnkerModbusDriver:
         # not start the app's schedule again (afewyards/anker-x1-ha, firmware 1.0.19.16): the user is told to choose it in the app
         self.app_mode_handback: tuple[int, float] | None = None
         self._order: str | None = None    # "big" / "little" once detected
+        # Solarbank: the setpoint HomePower sent last, and whether the register gives it back (see _setpoint, #786)
+        self._told: int | None = None
+        self._echo_live: bool | None = None         # True: older firmware, it gives the live power; False: shown to be the setpoint
+        self._echo_seen: set[int] = set()
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
         self.model: str | None = None       # the model it reports ("X1-H6K-S"), for the hardware report
         self.rated_w: tuple[int | None, ...] | None = None      # X1: the most it says it can charge / discharge at (W)
@@ -189,6 +193,29 @@ class AnkerModbusDriver:
             pairs.append((hold[SETPOINT_REG - REG_HOLD_BASE], hold[SETPOINT_REG - REG_HOLD_BASE + 1]))
             self._order = detect_word_order(pairs)
 
+    def _setpoint(self, sp: int, live: int) -> int:
+        """The setpoint in force (+ discharging). Older Solarbank firmware answers the setpoint register with the live power
+        (Anker, ha-anker-solix-official #202: an E5000 Pro on 1.0.2.51, right on 1.0.3.37), so a battery doing less than it was
+        told (cold, nearly full) seemed not to follow (#786). Only on proof is what was sent taken as in force: the register
+        changing with nobody writing it, always equal to the live power. Once it has given back what was sent while the
+        battery was doing something else, it is the setpoint, and another value is someone else's."""
+        told = self._told
+        if told is None or self.config.extra.get("house_meter"):
+            return sp
+        if sp == told:
+            if abs(sp - live) > 60:
+                self._echo_live = False
+            self._echo_seen.clear()
+            return sp
+        same_way = min(told, 0) - 30 <= sp <= max(told, 0) + 30          # as told, or less of it
+        if self._echo_live is False or not same_way or abs(sp - live) > max(30, abs(live) // 20):
+            self._echo_seen.clear()
+            return sp
+        self._echo_seen.add(sp)
+        if len(self._echo_seen) >= 4:
+            self._echo_live = True
+        return told if self._echo_live else sp
+
     def _avail(self, inp: list[int], addr: int) -> float | None:
         """The charging / discharging power the battery says it can take now (W). 0 is a reading (full or empty, or too cold
         to charge: what to wait for before charging); a negative or impossible figure is none."""
@@ -226,8 +253,8 @@ class AnkerModbusDriver:
         mode_raw = hold[MODE_REG - REG_HOLD_BASE]
         sp = self._i32(hold, SETPOINT_REG, REG_HOLD_BASE)
         if mode_raw != MODE_THIRD_PARTY:
-            mode, set_w = Mode.AUTO, None
-        elif sp == 0:
+            mode, set_w, self._told = Mode.AUTO, None, None
+        elif (sp := self._setpoint(sp, self._i32(inp, 10008))) == 0:
             mode, set_w = Mode.HOLD, 0
         else:
             mode, set_w = (Mode.DISCHARGE if sp > 0 else Mode.CHARGE), abs(sp)
@@ -741,6 +768,8 @@ class AnkerModbusDriver:
     # ----------------------------------------------------------------- write
     async def _set_setpoint(self, watts: int) -> None:
         await self.client.write_multiple(SETPOINT_REG, from_i32(watts, self._order or "big"))
+        self._told = watts
+        self._echo_seen.clear()
 
     async def apply(self, desired: Desired) -> None:
         caps, extra = self.config.caps, self.config.extra
@@ -769,6 +798,7 @@ class AnkerModbusDriver:
                                         self.config.device_id)
                     return
                 await self._set_setpoint(0)
+                self._told = None
                 await self._put_back_watchdog()
                 await self.client.write_register(MODE_REG, self._restore)
                 if self.config.extra.get("house_meter") and self._restore in APP_RUN_MODES:

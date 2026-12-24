@@ -2607,3 +2607,47 @@ def test_a_client_closed_while_asking_ends_the_request_and_stays_closed():
         assert len(opened) == 2
         srv.close()
     asyncio.run(run())
+
+
+def test_older_solarbank_firmware_gives_its_live_power_for_the_setpoint():
+    """#786: a battery doing less than it was told follows all the same; on proof only, and never hiding someone else's setpoint."""
+    async def go():
+        async with fake_anker() as dev:
+            async def at(d, live, sp=None):
+                dev.put(10008, live)
+                dev.hold[10071], dev.hold[10072] = from_i32(live if sp is None else sp, dev.order)
+                a = await d.read()
+                return a.mode, a.set_power_w
+
+            # older firmware: the register is the live power. Told 2000 W, the cold battery takes about 900
+            d = AnkerModbusDriver(cfg(dev.port))
+            await d.read()
+            await d.apply(Desired(Mode.CHARGE, 2000))
+            assert await at(d, -900) == (Mode.CHARGE, 900)              # not proven yet: as read
+            assert await at(d, -905) == (Mode.CHARGE, 905)
+            assert await at(d, -911) == (Mode.CHARGE, 911)
+            assert await at(d, -897) == (Mode.CHARGE, 2000)             # changing with nobody writing, always the live power
+            assert await at(d, 0) == (Mode.CHARGE, 2000)                # full: still told to charge
+            assert await at(d, -2000) == (Mode.CHARGE, 2000)
+            assert (await at(d, 700))[0] is Mode.DISCHARGE              # the other way: not following
+            assert await at(d, -900, -400) == (Mode.CHARGE, 400)        # not the live power: someone's setpoint
+            await d.apply(Desired(Mode.CHARGE, 1000))                   # known by now: right at once for the next command
+            assert await at(d, -500) == (Mode.CHARGE, 1000)
+            await d.apply(Desired(Mode.HOLD))
+            assert await at(d, 12) == (Mode.HOLD, 0)
+
+            await d.close()
+
+            # newer firmware: what was sent is given back while the battery is still getting there. Values set by something
+            # else after that are theirs, however closely the battery follows them
+            d = AnkerModbusDriver(cfg(dev.port))
+            await d.apply(Desired(Mode.CHARGE, 2000))
+            assert await at(d, -300, -2000) == (Mode.CHARGE, 2000)
+            for w in (900, 905, 911, 897, 890, 880):
+                assert await at(d, -w) == (Mode.CHARGE, w)
+
+            # taken out of third-party control by someone: nothing HomePower sent is in force any more
+            dev.hold[10064] = 1
+            assert await at(d, -500) == (Mode.AUTO, None) and d._told is None
+            await d.close()
+    asyncio.run(go())
