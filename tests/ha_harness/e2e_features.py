@@ -69,6 +69,7 @@ async def main():
     await mgr.set_backup(False)
 
     # --- peak shaving using the grid reading the battery itself reports (300 W import)
+    await coord._async_update_data()        # (the backup charge is let go first: it is not a peak to shave, #822)
     coord.apply_settings({"import_limit_w": 250, "peak_shaving": True})
     coord._snap.devices["a"].last_applied = None
     await coord._async_update_data()
