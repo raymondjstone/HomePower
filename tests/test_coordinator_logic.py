@@ -528,12 +528,24 @@ def test_grid_event_ignores_an_all_day_calendar_entry():
           "binary_sensor.octo": types.SimpleNamespace(state="off", attributes={})}
     c.hass = types.SimpleNamespace(states=types.SimpleNamespace(get=st.get))
     c.settings = types.SimpleNamespace(event_entity="calendar.saving, binary_sensor.octo")
+    c._event_seen = {}
     assert c._grid_event_on() is False
     st["calendar.saving"] = types.SimpleNamespace(state="on", attributes={"start_time": "2026-03-01 11:30:00", "end_time": "2026-03-01 12:30:00"})
     assert c._grid_event_on() is True
     st["calendar.saving"] = types.SimpleNamespace(state="off", attributes={})
     st["binary_sensor.octo"] = types.SimpleNamespace(state="on", attributes={})
     assert c._grid_event_on() is True
+    for gone in ("unavailable", "unknown"):                         # drops out during its event: ten minutes more (#803)
+        st["binary_sensor.octo"] = types.SimpleNamespace(state=gone, attributes={})
+        assert c._grid_event_on() is True
+    c._event_seen["binary_sensor.octo"] -= 600
+    assert c._grid_event_on() is False and c._event_seen == {}
+    st["binary_sensor.octo"] = types.SimpleNamespace(state="on", attributes={})
+    assert c._grid_event_on() is True
+    st["binary_sensor.octo"] = types.SimpleNamespace(state="off", attributes={})
+    assert c._grid_event_on() is False                              # over
+    st["binary_sensor.octo"] = types.SimpleNamespace(state="unavailable", attributes={})
+    assert c._grid_event_on() is False
 
 
 def test_a_failed_read_shows_stale_readings_until_the_offline_after_time():

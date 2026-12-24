@@ -19,6 +19,7 @@ from .core.sanity import cycling_margin
 from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real
 
 BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
+EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -61,6 +62,7 @@ class PricesMixin:
         _carbon_busy: bool
         _carbon_checked: float
         _fetch_json: Any
+        _event_seen: dict[str, float]
         _exp_table: Any
         _prices_seen: dict[str, tuple[list[Slot], str | None]]
         _glow: Any
@@ -520,13 +522,21 @@ class PricesMixin:
 
     def _grid_event_on(self) -> bool:
         """Is a demand-flexibility event running (a saving session)? Any of the chosen entities on: a binary sensor, a calendar
-        while one of its events runs, or an input_boolean."""
+        while one of its events runs, or an input_boolean. One that drops out during its event still counts for EVENT_LOST_S (#803)."""
         from .core.events import all_day
 
+        on, mono = False, _time.monotonic()
         for e in self._event_entities():
             st = self.hass.states.get(e)
             if st is not None and st.state == "on" and not all_day(dict(st.attributes)):
-                return True              # (a calendar is on all day for an all-day entry: that is a note, not a session)
+                self._event_seen[e] = mono
+                on = True                # (a calendar is on all day for an all-day entry: that is a note, not a session)
+            elif _lost(st) and mono - self._event_seen.get(e, -1e18) < EVENT_LOST_S:
+                on = True
+            else:
+                self._event_seen.pop(e, None)
+        if on:
+            return True
         now = dt_util.now()          # an entity that lists the events (not on / off): one of them is running now
         return any(s <= now < e for s, e in self._event_windows())
 
