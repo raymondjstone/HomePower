@@ -14,6 +14,7 @@ from .core.insights import RECENT_WEEKS, Diverter
 from .core.rates import RateTable, to_main_units
 from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT, OTHER_SOLAR
 
+DIVERT_AGAIN_S = 60.0             # a surplus load that still reads on after it was switched off is told again this often
 OWN_COUNTERS_WAIT_S = 3600.0    # a battery's own lifetime counters not reported for this long: HomePower's own counting is used
 
 if TYPE_CHECKING:
@@ -45,6 +46,7 @@ class AccountingMixin:
         _account_meters: Any
         _account_sockets: Any
         _divert_entity: Any
+        _divert_told_off: dict[str, float]
         diverter: Diverter
         _cheapest_price: Any
         _combined: Any
@@ -92,10 +94,10 @@ class AccountingMixin:
         s = self.settings
         if self._divert_entity and self._divert_entity != s.divert_entity:      # setting changed or cleared: release the old load
             if self.diverter.on:
-                await self._switch(self._divert_entity, False)
-                self.manager.divert_on = ""
+                await self._divert_off(self._divert_entity, now_s)
             self.diverter = Diverter()
         self._divert_entity = s.divert_entity
+        await self._divert_left_on(now_s)
         if not s.divert_entity:
             await self._divert_power(now_s, False, grid)       # no surplus load any more: its diverter back to its lowest (#367)
             return
@@ -106,13 +108,41 @@ class AccountingMixin:
             grid += sum(max(0.0, -(a.power_w or 0.0)) for a in actuals.values() if a.online)
         cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not self.paused)
         act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=cheap)
+        load = self.hass.states.get(s.divert_entity)
+        if act == "on" and load is not None and load.state == "unavailable":
+            self.diverter.on, act = False, None         # its switch does not answer: not taken as running, tried again (#826)
         if act:
-            await self._switch(s.divert_entity, act == "on")
-            self.manager.divert_on = s.divert_entity if act == "on" else ""
+            if act == "on":
+                self._divert_told_off.pop(s.divert_entity, None)
+                await self._switch(s.divert_entity, True)
+                self.manager.divert_on = s.divert_entity
+            else:
+                await self._divert_off(s.divert_entity, now_s)
             self.hass.async_create_task(self.manager.save_runtime())
             self._log("divert", f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
         # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import
         await self._divert_power(now_s, self.diverter.on, grid, cheap and soc is not None)
+
+    async def _divert_off(self, ent: str, now_s: float) -> None:
+        """The surplus load switched off, and remembered until its switch reads off: one that does not answer at that moment
+        takes no command, without an error, and would run on the grid from then on (#826)."""
+        self._divert_told_off[ent] = now_s
+        await self._switch(ent, False)
+
+    async def _divert_left_on(self, now_s: float) -> None:
+        """A load told to switch off that still reads on is told again, once a minute."""
+        for ent, told in list(self._divert_told_off.items()):
+            st = self.hass.states.get(ent)
+            if st is not None and st.state in ("unavailable", "unknown"):
+                continue                                 # told again when it is back
+            if st is not None and st.state == "on":
+                if now_s - told >= DIVERT_AGAIN_S:
+                    self._log("divert", f"{ent} still on after it was switched off: switched off again")
+                    await self._divert_off(ent, now_s)
+                continue
+            del self._divert_told_off[ent]               # off (or no longer there)
+            if self.manager.divert_on == ent and not self.diverter.on:
+                self.manager.divert_on = ""
 
     async def _switch(self, entity_id: str, on: bool) -> None:
         try:

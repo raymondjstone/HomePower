@@ -1022,12 +1022,81 @@ def test_a_diverted_load_that_cannot_be_switched_off_while_stopping_stays_rememb
     async def fail(*a, **k):
         raise OSError("switch gone")
     c.hass = types.SimpleNamespace(services=types.SimpleNamespace(async_call=fail))
-    c.diverter, c._divert_entity = Diverter(), "switch.immersion"
+    c.diverter, c._divert_entity, c._divert_told_off = Diverter(), "switch.immersion", {}
     c.diverter.on, c.manager.divert_on = True, "switch.immersion"
     asyncio.run(c._release_diverter())
     assert c.diverter.on and c.manager.divert_on == "switch.immersion"
     c.diverter.on = False
     asyncio.run(c._release_diverter())                              # nothing on: nothing to do
+
+
+def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
+    """A switch that is unavailable takes no command and gives no error: the load would run on the grid from then on (#826)."""
+    from hp.core.insights import Diverter
+    c, ent = bare(), "switch.immersion"
+    state = {ent: "off"}
+    sent, logs = [], []
+
+    async def call(domain, service, data, **k):
+        sent.append(service)
+        if state[data["entity_id"]] != "unavailable" and not stuck:
+            state[data["entity_id"]] = "on" if service == "turn_on" else "off"
+
+    async def nothing(*a, **k):
+        return None
+    stuck = []
+    c.hass = types.SimpleNamespace(services=types.SimpleNamespace(async_call=call), async_create_task=lambda x: x.close(),
+                                   states=types.SimpleNamespace(get=lambda e: types.SimpleNamespace(state=state[e]) if e in state else None))
+    c.manager.divert_on, c.manager.save_runtime = "", nothing
+    c.diverter, c._divert_entity, c._divert_told_off, c._paid_now, c._cheap_now = Diverter(), ent, {}, False, False
+    c._divert_power, c._log = nothing, lambda _w, msg: logs.append(msg)
+    c._combined, c.shown_actuals = lambda _a: {"soc": 100.0}, lambda: {}
+    c.settings = types.SimpleNamespace(divert_entity=ent, divert_cheap=False, divert_export_w=500, divert_min_soc=95)
+
+    def go(t0, t1, grid):
+        async def run():
+            for t in range(t0, t1, 10):
+                await c._divert(float(t), {}, grid)
+        asyncio.run(run())
+    state[ent] = "unavailable"
+    go(0, 200, -2000.0)
+    assert not sent and not c.diverter.on and not c.manager.divert_on       # not taken as running while it does not answer
+    state[ent] = "off"
+    go(200, 400, -2000.0)
+    assert sent == ["turn_on"] and state[ent] == "on" and c.manager.divert_on == ent
+    state[ent] = "unavailable"
+    go(400, 700, 3000.0)
+    assert sent == ["turn_on", "turn_off"] and c.manager.divert_on == ent       # remembered over a restart too
+    state[ent] = "on"
+    go(700, 720, 3000.0)
+    assert state[ent] == "off" and not c.manager.divert_on and not c._divert_told_off and "still on" in logs[-1]
+    state[ent] = "on"                                                            # the user's own, later
+    go(720, 900, 3000.0)
+    assert state[ent] == "on" and sent.count("turn_off") == 2
+    # one that does not carry it out is told again once a minute, and one not wanted any more is given up
+    c.diverter.on, c.manager.divert_on = True, ent
+    stuck.append(1)
+    go(900, 1200, 3000.0)
+    assert 3 <= sent.count("turn_off") - 2 <= 4
+    # stopping: not seen off, so the next start does it
+    asyncio.run(c._release_diverter())
+    assert c.manager.divert_on == ent and "tried again when it starts" in logs[-1]
+    stuck.clear()
+    asyncio.run(c._release_diverter())
+    assert not c.manager.divert_on and state[ent] == "off"
+    # spare solar again before it was seen off: it is wanted on
+    c._divert_told_off[ent], state[ent] = 1200.0, "unavailable"
+    c.diverter.on, c.manager.divert_on = False, ent
+    go(1200, 1210, -2000.0)
+    state[ent] = "off"
+    c._divert_told_off[ent] = 1210.0
+    state[ent] = "unknown"
+    go(1210, 1400, -2000.0)
+    assert state[ent] == "on" and not c._divert_told_off and c.manager.divert_on == ent
+    # another load picked: the old one is switched off
+    c.settings.divert_entity, state["switch.b"] = "switch.b", "off"
+    go(1400, 1420, 3000.0)
+    assert state[ent] == "off" and not c.manager.divert_on
 
 
 def test_a_damaged_saved_setting_is_said_and_left_at_its_default(caplog):

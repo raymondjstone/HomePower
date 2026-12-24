@@ -197,6 +197,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                                              if not k.startswith("fw:")}     # (survives restarts; "fw:" was the second firmware notice, #449)
         self.diverter = Diverter()                           # solar-surplus load
         self._divert_entity = manager.divert_on or ""        # the entity we switched on, to switch the same one off
+        self._divert_told_off: dict[str, float] = {}         # told to switch off and not seen off yet, and when last told (#826)
         self.diverter.on = bool(manager.divert_on)           # still on from before a restart: we must be able to switch it off
         self.alerts = AlertTracker()
         self.last_result = Result()
@@ -1215,13 +1216,18 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """Unloaded, disabled or removed: a load switched on for spare solar is switched off, or nothing would ever switch it
         off again and it would run on the grid (an immersion heater all night). A restart or reload decides it afresh."""
         ent = getattr(self, "_divert_entity", "") or getattr(self.manager, "divert_on", "")
-        if not (ent and getattr(self, "diverter", None) is not None and self.diverter.on):
+        if not (ent and getattr(self, "diverter", None) is not None and (self.diverter.on or ent in self._divert_told_off)):
             return
         try:
             await asyncio.wait_for(self.hass.services.async_call("homeassistant", "turn_off", {"entity_id": ent}, blocking=True),
                                    HANDBACK_TIMEOUT_S)
-            self.diverter.on, self.manager.divert_on = False, ""
-            self._log("divert", f"{ent} switched off (HomePower stopping)")
+            st = self.hass.states.get(ent)
+            if st is not None and st.state in ("on", "unavailable", "unknown"):
+                # its switch did not answer (no error is given for that): remembered, so the next start switches it off (#826)
+                self._log("divert", f"{ent} did not switch off while HomePower is stopping: tried again when it starts")
+            else:
+                self.diverter.on, self.manager.divert_on = False, ""
+                self._log("divert", f"{ent} switched off (HomePower stopping)")
             if power := self.settings.divert_power_entity:      # its diverter's power to its lowest, as when the load goes off (#367)
                 await self._divert_set(power, 0.0, False, None)
         except Exception:  # noqa: BLE001 - stopping must still finish; remembered, so the next start switches it off
