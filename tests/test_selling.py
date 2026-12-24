@@ -57,6 +57,12 @@ def test_an_empty_battery_does_not_charge_from_what_another_sells(event):
     flips, _, charged, sent, r = run([90, 11], event=event)
     assert flips <= 2 and charged[1] == 0 and sent > 1300, (flips, charged, sent)
     assert r.reasons["1"] == "held: another battery is selling, and it would charge from that"
+    # one that cannot be told to discharge (an EcoFlow), however full
+    d = [DevIn(DeviceConfig(i, i, "x", Capabilities(10000, 3000, 3000, 10, m, True), extra={"control_enabled": True}),
+               Actual(online=True, soc=80, power_w=0.0), controllable=True) for i, m in (("a", frozenset(Mode)), ("b", frozenset(Mode) - {Mode.DISCHARGE}))]
+    r = compute(World(now=T0, devices=d, settings=Settings(export_discharge=True), price_now=.25, buyback_price=.08, export_price_now=.2,
+                      grid_w=300.0, grid_event=event))
+    assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["b"].mode is Mode.HOLD
     # a house that takes all of what is sold, and more: nothing goes out, so the other is left alone
     assert "1" not in run([90, 11], load=5000, event=event, minutes=2)[4].wants
 

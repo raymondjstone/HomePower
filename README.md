@@ -602,8 +602,8 @@ energy back later**, and in the **best-paid half-hours** for what is stored:
   comes round. Several batteries share the export power by the energy each has stored.
 - Paid export does not take a battery below its goal's level when the energy would have to be bought back, before the goal
   is due, for more than it was sold for.
-- While one battery sells, another with nothing left to sell is held, so it does not charge from what is being sold. Spare
-  solar goes straight out once more stored energy would not earn more later; only what would go over the export limit is stored.
+- While one battery sells, another that has nothing left to sell, or cannot be told to discharge, is held, so it does not
+  charge from what is being sold. Spare solar goes straight out once more stored energy would not earn more later; only what would go over the export limit is stored.
 - Only batteries that can be told a discharge power take part (not EcoFlow over the cloud). Overrides, backup mode, grid
   events, schedules, goals and the zero-import battery all come first; load rules and the export limit still apply.
 - Insights shows what exporting pays now against what buying back costs.
@@ -614,7 +614,8 @@ Settings > Grid events: pick one or more entities (comma-separated) that say whe
 integration's saving-session binary sensor or its event entity (which lists the sessions you joined), a calendar (on while
 one of its events runs), or an `input_boolean`. While an event runs, every battery that can discharges down to its minimum to run the house, and nothing charges from the grid
 (the export limit may still charge from power that would otherwise go out over the limit). A battery that cannot be told
-to discharge is handed back to its own control, which powers the house. Manual overrides and backup mode still come
+to discharge is handed back to its own control, which powers the house, or held while the others send power out (it would
+only charge from that). Manual overrides and backup mode still come
 first. The start and end are logged under Events, and the Plan tab's price chart shades the event.
 
 **Charge up before the event** (optional, a percentage): when the entity says when the next event starts (a calendar or the

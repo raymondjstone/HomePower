@@ -479,13 +479,13 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     # ---- 1b. batteries left to themselves while stored energy is being sold. On its own control a battery charges from whatever
     # goes out at the meter, so it is held:
-    #  * with none left to sell, beside one that sells: the energy would go round between the two (#818);
+    #  * beside one that sells, with none left to sell itself or not able to: the energy would go round between the two (#818);
     #  * with spare solar going out while selling pays and more stored energy could not earn more later: it would take in a little,
     #    sell that, and so on all day long, with the losses and the wear (#820). Its own panels are left to charge it.
     selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON))]
     sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
     alone = w.grid_w - online_net if w.grid_w is not None and w.grid_fresh else None      # the meter without the batteries
-    goes_out = bool(selling) and (alone is None or alone < sold_w)      # (else the house takes all of it and more: the others may help)
+    goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w)      # (else the house takes it all and more: the others may help)
     sun_out = (alone is not None and alone < (-20 if any(d.commanded is Mode.HOLD for d in w.devices) else -SOLAR_START_W) and not paid
                and (w.grid_event or S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost)))
     room = w.day_plan.room_wh if w.day_plan is not None and not w.grid_event else 0.0
@@ -497,7 +497,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         if ((did in res.wants and not (res.wants[did].mode is Mode.AUTO and res.reasons[did].startswith(EVENT_REASON))) or not d.controllable
                 or not d.actual.online or soc is None or Mode.HOLD not in caps.supported_modes or (d.actual.pv_w or 0) >= 100):
             continue
-        if goes_out and soc <= keep + SOC_MARGIN:
+        if goes_out:
             res.reasons[did] = "held: another battery is selling, and it would charge from that"
         elif sun_out and full and soc > keep:
             res.reasons[did] = "held: spare solar earns more going out now than stored"
@@ -612,8 +612,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         if S.peak_shaving and S.import_limit_w and "discharge" not in w.load_blocks:
             # What other batteries are told to charge from the grid is not a peak to shave: it is cut to the room under the limit
             # below (6.), and a battery discharging for it would only pass its energy on, with the losses (#821)
-            drawn = w.grid_w - sum(max(0.0, (a.power_w or 0.0) - max(0.0, a.pv_w or 0.0)) for did, x in res.wants.items()
-                                   if x.mode is Mode.CHARGE and (a := by_id[did].actual).online)
+            # (one that is still charging as it is let go counts too: that stops by itself)
+            drawn = w.grid_w - sum(max(0.0, (d.actual.power_w or 0.0) - max(0.0, d.actual.pv_w or 0.0)) for d in w.devices if d.actual.online
+                                   and (d.commanded is Mode.CHARGE or (x := res.wants.get(d.config.device_id)) is not None and x.mode is Mode.CHARGE))
             cands = []
             for d in free:
                 c = d.config.caps

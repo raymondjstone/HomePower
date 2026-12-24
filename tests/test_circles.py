@@ -112,6 +112,9 @@ def test_peak_shaving_does_not_discharge_one_battery_for_anothers_grid_charging(
     two, goal = T0 + timedelta(hours=4), [Goal("g", frozenset({"a"}), 100, time(7))]
     r = compute(world([dev("a", 10, 2600.0, Mode.CHARGE), dev("b", 95)], two, settings=st, goals=goal, grid_w=3000.0))
     assert r.wants["a"].power_w == 2600 and r.wants["b"] == Desired(Mode.HOLD)
+    # it has just reached its goal and is still charging as this is read: that stops by itself
+    r = compute(world([dev("a", 100, 2600.0, Mode.CHARGE), dev("b", 95)], two, settings=st, goals=goal, grid_w=3000.0))
+    assert "b" not in r.wants
     # the house alone is over it: shaved
     r = compute(world([dev("a", 10, 0.0), dev("b", 95)], two, settings=st, goals=goal, grid_w=4000.0))
     assert r.wants["b"].mode is Mode.DISCHARGE and r.reasons["b"] == "peak shaving"
