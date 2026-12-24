@@ -598,6 +598,29 @@ async def appliances(h):
     await coord.cancel_appliance(v7["id"])
     coord.apply_settings({**coord.config_entry.options, "price_peak": 30.0, "price_offpeak": 8.0, "rates_entity": "",
                           "offpeak_start": (now + dtm.timedelta(hours=2)).strftime("%H:%M"), "offpeak_end": (now + dtm.timedelta(hours=5)).strftime("%H:%M")})
+    # tomorrow's prices published after it was asked for: a waiting run moves to a cheaper time, never to a dearer one (#816)
+    from custom_components.homepower.core.rates import RateTable, Slot
+    lo = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
+
+    def table(*prices):
+        t = RateTable([Slot(lo + dtm.timedelta(minutes=30 * i), lo + dtm.timedelta(minutes=30 * i + 30), p) for i, p in enumerate(prices)], None, None)
+        coord._rates = lambda: t
+    real_rates = coord._rates
+    table(0.3, 0.3, 0.25, 0.3)
+    v12 = await coord.plan_appliance("switch.dishwasher", 30, (lo + dtm.timedelta(hours=6)).strftime("%H:%M"))
+    r12, at = coord.appliances[v12["id"]], lambda i: (lo + dtm.timedelta(minutes=30 * i)).isoformat()
+    assert (r12.start, r12.price) == (at(2), 0.25), r12
+    n_calls = len(calls)
+    for prices, want in (((0.3, 0.3, 0.25, 0.3), (at(2), 0.25)), ((0.3, 0.3, 0.25, 0.3, 0.3, 0.1, 0.3), (at(5), 0.1)),
+                         ((0.3, 0.3, 0.25, 0.3, 0.3, 0.2, 0.3), (at(5), 0.1))):
+        table(*prices)
+        await coord._run_appliances(now)
+        assert (r12.start, r12.price) == want and len(calls) == n_calls, (prices, r12)
+    coord._rates = lambda: None                                      # and the prices gone: it stays where it is
+    await coord._run_appliances(now)
+    assert (r12.start, r12.state) == (at(5), "waiting")
+    await coord.cancel_appliance(r12.id)
+    coord._rates = real_rates
     # left on at the end: the run is over without touching the switch
     v6 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"), switch_off=False)
     s6 = dtm.datetime.fromisoformat(v6["start"])

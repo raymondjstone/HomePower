@@ -1704,7 +1704,7 @@ export default {
  "plan.offline_homepower_cannot_read_it": "offline - HomePower cannot read it",
  "plan.overnight_charging_stops_at_leaving_room": "Overnight charging stops at <b>{ceiling}%</b>, leaving room for about {solar_kwh} kWh of {p0}'s solar.",
  "plan.peak_rate_avoid": "Peak rate (avoid)",
- "plan.pick_a_switch_how_long_it": "Pick the switch that starts it, how long it runs and when it must be finished: HomePower switches it on at the start of the cheapest run of that length before then (and off at the end, if you tick it). The appliance must start when its power comes on.",
+ "plan.pick_a_switch_how_long_it": "Pick the switch that starts it, how long it runs and when it must be finished: HomePower switches it on at the start of the cheapest run of that length before then (and off at the end, if you tick it). When tomorrow's prices are published it moves to a cheaper time, if there is one. The appliance must start when its power comes on.",
  "plan.plan_it": "Plan it",
  "plan.planned_cheap_rate_charging_slots": "Planned cheap-rate charging ({length} slots)",
  "plan.planned_cheap_rate_charging_slots_one": "Planned cheap-rate charging (1 slot)",
