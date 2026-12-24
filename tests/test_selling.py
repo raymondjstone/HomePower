@@ -83,6 +83,19 @@ def test_the_day_plan_stores_spare_solar_only_as_far_as_it_earns_more():
     assert run([13], sun=2500, minutes=5, plan=True, price=.05)[4].wants == {}
 
 
+def test_a_meter_one_reading_behind_does_not_release_a_held_battery():
+    """The battery just held was keeping the meter at 0, and that is what a late reading still says."""
+    def b(commanded, power, grid, event):
+        caps = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+        d = [DevIn(DeviceConfig(i, i, "x", caps, extra={"control_enabled": True}), Actual(online=True, soc=s, power_w=p), controllable=True, commanded=c)
+             for i, s, p, c in (("a", 80, power, None), ("b", 11, 0.0, commanded))]
+        r = compute(World(now=T0, devices=d, settings=Settings(export_discharge=True), price_now=.25, buyback_price=.08, grid_event=event,
+                          export_price_now=.2, grid_w=grid))
+        return "b" in r.wants and r.wants["b"].mode is Mode.HOLD
+    for event in (False, True):
+        assert b(Mode.HOLD, -3000.0, 0.0, event) and not b(None, -3000.0, 0.0, event) and not b(Mode.HOLD, -3000.0, 200.0, event)
+
+
 def test_the_day_plan_starts_selling_only_with_something_worth_sending_out():
     def told(out_wh, commanded):
         slot = PlanSlot(T0, T0 + timedelta(minutes=30), .25, .2, 150, 150, out_wh)

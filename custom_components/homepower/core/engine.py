@@ -489,8 +489,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON))]
     sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
     alone = w.grid_w - online_net if w.grid_w is not None and w.grid_fresh else None      # the meter without the batteries
-    goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w)      # (else the house takes it all and more: the others may help)
-    sun_out = (alone is not None and alone < (-20 if any(d.commanded is Mode.HOLD for d in w.devices) else -SOLAR_START_W) and not paid
+    # Once held, held a little past the line: a battery that was following the meter leaves it at exactly 0, and a meter one
+    # reading behind then shows neither spare solar nor anything going out, so it was released and held in turn (#820)
+    holding = any(d.commanded is Mode.HOLD for d in w.devices)
+    # (else the house takes it all and more: the others may help)
+    goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if holding else 0))
+    sun_out = (alone is not None and alone < (SOLAR_START_W / 2 if holding else -SOLAR_START_W) and not paid
                and (w.grid_event or S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost)))
     room = w.day_plan.room_wh if w.day_plan is not None and not w.grid_event else 0.0
     full = room is not None and room <= SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in w.devices if d.controllable and d.actual.online)
