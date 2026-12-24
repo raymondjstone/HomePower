@@ -239,3 +239,12 @@ def test_a_battery_slow_to_stop_does_not_count_as_told_to_discharge():
     r = _wants([a, b], -700.0, Settings(export_limit_w=1500), grid_event=True)
     # room: 1300 W now + (95 % of 1500 W - 700 W going out) = 2025 W; halfway there from 700 W
     assert sum(w.power_w or 0 for w in r.wants.values()) in (1362, 1363), r.wants
+
+
+def test_one_export_price_all_day_does_not_stop_and_start_selling():
+    """Now and later are worth the same but for the rounding of the sums: selling stopped for a cycle now and then (#820)."""
+    slots = [Slot(T0 + timedelta(minutes=30 * i), T0 + timedelta(minutes=30 * i + 30), .07 if i == 6 else .28) for i in range(48)]
+    for load in (290, 317, 400, 700):
+        plans = [plan_day(T0 + timedelta(seconds=10 * k), slots, lambda t: .3, lambda a, h, w=load: w * h, 1300, 7200) for k in range(150)]
+        # the same energy in what is left of this half-hour: more power each time, and never none
+        assert all(2500 < a.export_now_w <= b.export_now_w for a, b in zip(plans, plans[1:])), (load, [p.export_now_w for p in plans])

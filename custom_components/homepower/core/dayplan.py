@@ -23,6 +23,7 @@ ROUND_TRIP = 0.85
 CHARGE_EFF = 0.9              # what is left of a kWh of spare solar once it has been stored
 DEFAULT_LOAD_W = 400.0        # the house's draw where its usual use has not been learned yet
 MIN_CHUNK_WH = 10.0
+NOW_FIRST = 1.002             # selling now counts for this much more than later: no stopping and starting between equals
 BASE_HORIZON_H = 24.0         # how far ahead the plan looks at least (where prices are known)
 MAX_HORIZON_H = 48.0          # and at most, when tomorrow's prices are out and nothing refills the batteries from the grid sooner
 
@@ -132,7 +133,9 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
     for i, p in enumerate(plan.slots):
         uses.append((p.import_price, i, "house"))
         if p.export_price is not None and export_max_w > 0:
-            uses.append((_export_value(p, house_cap_w, export_max_w, out_cap_w), i, "export"))
+            # (as good as later: now. The same export price all day is worth the same in every half-hour but for the rounding of the
+            # sums, and selling stopped and started on that, #820)
+            uses.append((_export_value(p, house_cap_w, export_max_w, out_cap_w) * (NOW_FIRST if i == 0 else 1.0), i, "export"))
     uses.sort(key=lambda u: (-u[0], u[1], u[2] != "house"))
     left = plan.budget_wh
     for value, i, kind in uses:
