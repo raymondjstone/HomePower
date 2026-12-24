@@ -28,7 +28,7 @@ class Slot:
 
 def _dt(v: Any, tz: tzinfo | None = None) -> datetime | None:
     """Parse a timestamp; one without a timezone is read in `tz` (local time), else UTC.
-    Always returns an aware datetime so it can be compared with 'now'."""
+    Always a UTC instant: two times of one zone are compared by the clock on the wall, which goes back in the autumn (#817)."""
     if isinstance(v, str):
         try:
             v = datetime.fromisoformat(v.replace("Z", "+00:00"))
@@ -37,7 +37,7 @@ def _dt(v: Any, tz: tzinfo | None = None) -> datetime | None:
     if isinstance(v, datetime):
         # "no end" (9999) and "never" (0001) as some services write them: turned to UTC they would overflow (#810)
         t: datetime = v if 1 < v.year < 9999 else v.replace(year=min(max(v.year, 2), 9998))
-        return t if t.tzinfo is not None else t.replace(tzinfo=tz or timezone.utc)
+        return (t if t.tzinfo is not None else t.replace(tzinfo=tz or timezone.utc)).astimezone(timezone.utc)
     return None
 
 

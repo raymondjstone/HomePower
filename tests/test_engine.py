@@ -909,3 +909,17 @@ def test_slots_kept_in_a_file_come_back():
     assert load_slots(rows) == slots[2:]
     junk = [None, [1, 2], ["a", 2, 3], [5, 4, 1], [1, 2, float("nan")], [1, 1e30, 1], [0, 10**400, 1]]
     assert load_slots(junk) == [] and load_slots(None) == [] and load_slots(rows + junk) == slots[2:]
+
+
+@pytest.mark.parametrize("step", (15, 30, 60))
+@pytest.mark.parametrize("ends", (True, False))
+def test_prices_given_as_times_with_a_zone_when_the_clocks_go_back(step, ends):
+    """Nord Pool's custom integration publishes local times, not text: in the hour that comes twice an end can be earlier on the
+    wall clock than its start, and two starts look the same (#817)."""
+    from zoneinfo import ZoneInfo
+    tz, d, n = ZoneInfo("Europe/Stockholm"), datetime(2026, 10, 24, 22, tzinfo=timezone.utc), 25 * 60 // step
+    at = [d + timedelta(minutes=step * i) for i in range(n + 1)]
+    rows = [{"start": at[i].astimezone(tz), **({"end": at[i + 1].astimezone(tz)} if ends else {}), "value": float(i)} for i in range(n)]
+    table = RateTable(parse_rates({"raw_today": rows}, tz), None, None)
+    assert [table.price_at(t.astimezone(tz)) for t in at[:-1]] == [float(i) for i in range(n)]
+    assert [(x.start, x.end) for x in table.slots_between(d.astimezone(tz), at[-1].astimezone(tz))] == list(zip(at, at[1:]))
