@@ -24,7 +24,7 @@ from .core.meter import unit_key
 from .core.models import Actual
 from .core.rates import RateTable, to_main_units
 from .core.weather import to_celsius
-from .coord_base import _LOGGER, _real
+from .coord_base import _LOGGER, _real, answer
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -337,9 +337,9 @@ class AdviceMixin:
                     out["low"] = was.get("low")          # no forecast this hour: what it last said of this night (#802)
             if s.outage_calendar:              # planned power cuts (#293): the next two weeks of the calendar
                 try:
-                    reply = await self.hass.services.async_call(
+                    reply = await answer(self.hass.services.async_call(
                         "calendar", "get_events", {"entity_id": s.outage_calendar, "start_date_time": now.isoformat(),
-                                                   "end_date_time": (now + timedelta(days=14)).isoformat()}, blocking=True, return_response=True)
+                                                   "end_date_time": (now + timedelta(days=14)).isoformat()}, blocking=True, return_response=True))
                     out["outages"], out["outages_for"] = calendar_spans(reply, s.outage_calendar), s.outage_calendar
                 except Exception:  # noqa: BLE001 - a calendar that cannot be read: the last cuts read are kept
                     _LOGGER.debug("planned power cuts unavailable from %s", s.outage_calendar, exc_info=True)
@@ -354,8 +354,8 @@ class AdviceMixin:
 
     async def _forecast_list(self, entity: str, kind: str) -> list[Any]:
         try:
-            reply = await self.hass.services.async_call("weather", "get_forecasts", {"entity_id": entity, "type": kind},
-                                                        blocking=True, return_response=True)
+            reply = await answer(self.hass.services.async_call("weather", "get_forecasts", {"entity_id": entity, "type": kind},
+                                                               blocking=True, return_response=True))
             return list((cast("dict[str, Any]", reply or {}).get(entity) or {}).get("forecast") or [])
         except Exception:  # noqa: BLE001 - not every weather entity gives every kind of forecast
             _LOGGER.debug("weather forecast (%s) unavailable for %s", kind, entity, exc_info=True)

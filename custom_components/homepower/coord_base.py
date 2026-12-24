@@ -1,5 +1,6 @@
 """What the coordinator and its parts share: timings, the per-battery status record, alert kinds and small helpers."""
 from __future__ import annotations
+from collections.abc import Awaitable
 from typing import Any
 
 import asyncio
@@ -127,6 +128,15 @@ class Snapshot:
 
 _PRIVATE_KEY = re.compile(r"ssid|wifi|passw|pwd|mac|sn$|serial|lat$|lon$|lng$|latitude|longitude|addr|ip$|token", re.I)
 # (sn$: EcoFlow's packSn, bmsSn too; passw, not pass: its bypass settings stay in; lat$, not lat: latestQuotas)
+
+
+ANSWER_S = 60                 # the longest wait for another integration's answer
+
+
+async def answer(asked: Awaitable[Any]) -> Any:
+    """Another integration's answer; one that never comes is an error after a minute, not a refresh stuck until a restart (#813)."""
+    async with asyncio.timeout(ANSWER_S):
+        return await asked
 
 
 def _real(v: Any) -> float:

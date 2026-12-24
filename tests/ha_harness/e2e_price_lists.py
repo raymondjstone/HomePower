@@ -11,7 +11,7 @@ from _home import Home, dt_util
 from homeassistant.core import SupportsResponse
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
-from custom_components.homepower import coord_prices as CP
+from custom_components.homepower import coord_base as CB, coord_prices as CP
 
 
 async def main():
@@ -70,11 +70,11 @@ async def main():
     await c._refresh_price_lists()
     assert len(asked) == 3 and len(c._rates().slots) == len(rates.slots) and c._price_ask["sensor.np"] > 0       # kept
     mode.update(fail=False, hang=True)
-    CP.PRICES_WAIT_S = 0.05
+    CB.ANSWER_S = 0.05
     c._price_ask.clear()
     await c._refresh_price_lists()                                    # an integration that never answers: given up, asked again later
     assert len(asked) == 4 and not c._prices_busy and len(c._rates().slots) == len(rates.slots)
-    mode["hang"], CP.PRICES_WAIT_S = False, 60
+    mode["hang"], CB.ANSWER_S = False, 60
     hass.states.async_set("sensor.np", "unavailable")
     assert abs(c._price_now(c._rates(), t) - 0.152) < 1e-9            # and while the sensor itself is lost (#800)
     hass.states.async_set("sensor.np", "0.152", {"unit_of_measurement": "SEK/kWh"})

@@ -17,7 +17,7 @@ from .core.rates import RateTable
 from .core.solar_forecast import compare_days, compare_hours, hours_by_day, remaining_kwh
 from .core.weather import BASE_C, cold_extra_wh, day_delta_wh, parse_open_meteo, pick_tomorrow, recent_degree_days, to_celsius
 from .core.solar_room import SolarDay, charge_ceiling_pct, split_by_capacity
-from .coord_base import _LOGGER, FORECAST_PLATFORMS, _real
+from .coord_base import _LOGGER, FORECAST_PLATFORMS, _real, answer
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -123,7 +123,7 @@ class ForecastMixin:
                 failed = False
                 for e in entries:
                     try:
-                        data = await fetch(self.hass, e.entry_id)
+                        data = await answer(fetch(self.hass, e.entry_id))
                     except Exception:  # noqa: BLE001 - one plane failing must not stop the refresh
                         _LOGGER.debug("solar forecast from %s failed", domain, exc_info=True)
                         data, failed = None, True
@@ -419,8 +419,8 @@ class ForecastMixin:
             unit = (wst.attributes.get("temperature_unit") if wst is not None else None) or getattr(self.hass.config.units, "temperature_unit", "°C")
             for kind in ("daily", "hourly"):
                 try:
-                    reply = await self.hass.services.async_call("weather", "get_forecasts", {"entity_id": s.weather_entity, "type": kind},
-                                                                 blocking=True, return_response=True)
+                    reply = await answer(self.hass.services.async_call("weather", "get_forecasts", {"entity_id": s.weather_entity, "type": kind},
+                                                                       blocking=True, return_response=True))
                     resp = cast("dict[str, Any]", reply or {})     # anything else fails below and the next source is tried
                     t = pick_tomorrow(resp.get(s.weather_entity, {}).get("forecast", []), tomorrow, tz, unit)
                     if t is not None:
