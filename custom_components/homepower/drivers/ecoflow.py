@@ -458,6 +458,13 @@ class EcoFlowStreamDriver:
     def _held_at_floor(self, actual: Actual) -> Actual:
         """A battery HomePower is holding that sits at its own floor reads as Auto (its reserve cannot go lower), but it cannot
         discharge, so it is held. Reporting that stops a Hold from being re-sent forever."""
+        if self._orig is None and actual.mode in (Mode.HOLD, Mode.CHARGE) and self.config.extra.get("control_enabled", True):
+            # HomePower has not raised it: a reserve of the user's own at or above the charge (kept for a storm, say) is the
+            # battery's own control, not a command it failed to drop (#789)
+            level = _first(self._state, "backupReverseSoc", "backupSoc")
+            if level is not None and level >= RAISED_RESERVE and not self._just_handed_back() and self._set_reserve is None:
+                self._unknown_original("backup reserve")
+            return replace(actual, mode=Mode.AUTO)
         floor = (self.config.caps.min_soc or 0) + 3.5
         if self._orig is not None and actual.mode is Mode.AUTO and actual.soc is not None and actual.soc <= floor:
             return replace(actual, mode=Mode.HOLD)

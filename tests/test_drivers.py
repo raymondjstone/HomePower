@@ -590,11 +590,19 @@ def test_ecoflow_read_and_commands():
         assert d.api.sent == [{"cfgBackupReverseSoc": 10}]        # only the reserve: the energy strategy is never touched
         with pytest.raises(ValueError):
             await d.apply(Desired(Mode.DISCHARGE, 1000))     # no discharge setpoint exists
+        d.api._q = {"soc": 71, "backupReverseSoc": 90}
+        d._handed_at = -1e9
+        assert (await d.read()).mode is Mode.AUTO and d._warned_unknown      # not HomePower's doing: the battery's own control (#789)
+        await d.apply(Desired(Mode.HOLD))
+        d._cache = None
         d.api._q = {"backupReverseSoc": 95}
         assert (await d.read()).mode is Mode.HOLD
         d._cache = None
         d.api._q = {"soc": 71, "backupReverseSoc": 71}
         assert (await d.read()).mode is Mode.HOLD            # reserve at the charge level = holding
+        d._orig, d._cache = None, None
+        d.config.extra["control_enabled"] = False            # monitor only: shown as what it amounts to
+        assert (await d.read()).mode is Mode.HOLD
         d._cache = None
         d.api._q = {"soc": 10.5, "backupReverseSoc": 10}
         assert (await d.read()).mode is Mode.AUTO            # just an empty battery resting on its normal floor
