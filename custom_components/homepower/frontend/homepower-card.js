@@ -142,7 +142,7 @@ class HomePowerCard extends HTMLElement {
       .bats{margin-top:14px;display:grid;gap:8px}.bat{display:grid;grid-template-columns:minmax(70px,1fr) 2fr auto;gap:8px;align-items:center;font-size:13px;color:var(--primary-text-color)}
       .bat.off{opacity:.5}.bar{height:8px;border-radius:4px;background:var(--divider-color);overflow:hidden}.bar i{display:block;height:100%;background:var(--primary-color)}
       .why{margin:12px 0 0;font-size:13px;color:var(--secondary-text-color)}.top.off{opacity:.6}
-      .empty{color:var(--secondary-text-color)}code{background:var(--divider-color);padding:1px 4px;border-radius:4px}</style>
+      .empty{color:var(--secondary-text-color)}code{background:var(--divider-color);color:var(--primary-text-color);padding:1px 4px;border-radius:4px}</style>
       <ha-card><h2>${esc(title)}</h2>${body}</ha-card>`;
   }
 }
