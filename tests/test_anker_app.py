@@ -610,6 +610,11 @@ def test_logs_in_once_and_reads_each_site():
         with pytest.raises(happ.AnkerError, match="refused the request"):
             await A.AnkerCloud(s4, "m", "p", auth={"token": "old", "expires": time.time() + 60}).sites()
         assert len(s4.asked) == 2
+        # a save answered with "success" and no data
+        c5 = A.AnkerCloud(Session(Resp(200, {"code": 0}), Resp(200, {"code": 0})), "m", "p", auth=kept[0])
+        assert await c5.ask("x", {}, True) == {}
+        with pytest.raises(happ.AnkerNoPlan, match="gave no data"):
+            await c5.ask("x", {})
     asyncio.run(go())
 
 

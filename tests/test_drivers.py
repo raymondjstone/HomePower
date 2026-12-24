@@ -1536,7 +1536,7 @@ def test_settings_solarbank_are_changed_within_the_vendors_ranges_and_rules():
                 await apply_change(d, "work_mode", 0, True)
             await apply_change(d, "charge_limit", 100, True)                       # the limits are not HomePower's: still allowed
             dev.hold[60003] = 0
-            with pytest.raises(ValueError, match="backup reserve on in the Anker app"):
+            with pytest.raises(ValueError, match="backup reserve on first"):
                 await apply_change(d, "backup_reserve", 30, False)
             await d.close()
     _run_settings(go())

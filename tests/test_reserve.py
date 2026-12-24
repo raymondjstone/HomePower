@@ -8,7 +8,7 @@ import pytest
 
 from core.models import Desired, Mode
 from hp.core import anker_app as happ
-from hp.core.reserve import APP_SWITCH, IN_USE, Reserve, check, percent
+from hp.core.reserve import IN_USE, NO_SWITCH, Reserve, check, percent
 from hp.core.serde import ValidationError
 from hp.drivers import anker_cloud as A
 from hp.drivers.anker import AnkerModbusDriver
@@ -20,7 +20,8 @@ from hp.drivers.solaredge import SolarEdgeDriver, to_f32
 from hp.drivers.solax import SolaxDriver
 from hp.drivers.sungrow import SungrowDriver
 from hp.drivers.victron import VictronDriver
-from hp.manager_reserve import X1_LOGIN, X1_UNREAD, ReserveMixin
+from hp import manager_reserve as MR
+from hp.manager_reserve import REFUSED, SB_LOGIN, SB_NOT_FOUND, X1_LOGIN, X1_UNREAD, ReserveMixin
 from test_drivers import cfg as anker_cfg, eco, fake_anker
 from test_vendor_modbus import FakeModbus, make
 from test_vendor_more import PW_ENT, FakeHass, cfg, pw_states
@@ -72,7 +73,9 @@ def test_solarbank():
             dev.inp[32775] = 0b1111
             r = await d.reserve()
             assert (r.level, r.lo, r.hi, r.on, r.locked) == (20, 10, 89, True, "")
-            assert d.kept_back() == 0                                     # not read yet
+            assert d.kept_back() == 20 and d.soc_limits() == (90, 10)
+            d._limits = None
+            assert d.kept_back() == 0 and d.soc_limits() == (None, None)  # not read yet
             for limits, floor in (((90, 10, 20, True), 20), ((90, 10, 20, False), 10), ((90, 25, 20, True), 25), ((None, None, None, True), 0)):
                 d._limits = limits
                 assert d.kept_back() == floor, limits
@@ -80,7 +83,10 @@ def test_solarbank():
             assert dev.hold[60002] == 35 and (await d.reserve()).level == 35
             dev.hold[60003] = 0
             r = await d.reserve()
-            assert r.on is False and r.locked == APP_SWITCH and r.level == 35
+            assert r.on is False and r.locked == "" and r.level == 35 and d.kept_back() == 10
+            del dev.hold[60003]                                           # it does not say
+            r = await d.reserve()
+            assert r.on is None and r.locked == NO_SWITCH
             dev.inp[32775] = 0b1011                                           # its own list says it has none
             assert await d.reserve() is None
             x1 = AnkerModbusDriver(anker_cfg(dev.port, house_meter=True))
@@ -247,6 +253,7 @@ def test_the_managers_side():
 
         # an X1: Anker's cloud
         class Schedules:
+            auth_failed = False
             sites = [happ.Site("s2", "House", [("A5102", "SN")], None, None, None)]
             fail = False
 
@@ -256,19 +263,126 @@ def test_the_managers_side():
                 assert site_id == "s2"
                 self.sites[0].reserve = level
         m.anker = Schedules()
-        m._x1_site = lambda did: m.anker.sites[0]
+        m._anker_site = lambda did: m.anker.sites[0]
         assert (await m.reserves())["x"]["locked"] == X1_UNREAD
         m.anker.sites[0].reserve = 20
         x = (await m.reserves())["x"]
-        assert (x["level"], x["lo"], x["hi"], x["locked"]) == (20, 0, 80, "")
+        assert (x["level"], x["lo"], x["hi"], x["locked"], x["login"]) == (20, 0, 80, "", "")
+        m.anker.auth_failed = True                                        # what was read stays; to change it: the login
+        x = (await m.reserves())["x"]
+        assert (x["level"], x["locked"], x["login"]) == (20, REFUSED, "anker")
+        m.anker.auth_failed = False
         assert (await m.set_reserve("x", 35))["reserve"]["level"] == 35
         m.anker.fail = True
         with pytest.raises(ValidationError, match="Anker said no"):
             await m.set_reserve("x", 40)
-        del m._x1_site
+        del m._anker_site
         m.anker.sites = []
-        assert m._x1_site("x") is None
+        assert m._anker_site("x") is None
         m.devices["x"].update(kind="anker_x1")
         m.anker.sites = [happ.Site("s2", "House", [("A5102", "SN")], None, None, 20)]
-        assert m._x1_site("x").reserve == 20 and m.kept_back("x") == 20
+        assert m._anker_site("x").reserve == 20 and m.kept_back("x") == 20
+    run(go())
+
+
+SOC = {"backup_reserve": 5, "charge_upper_limit": 100, "backup_reserve_switch": 0, "discharge_lower_limit": 5, "soc_calibration_enable": 1}
+
+
+def test_a_solarbanks_switch_as_the_app_sends_it():
+    """#791: the whole record, its other fields as they were and the limits as the battery itself has them."""
+    assert [happ.soc_param(x) for x in (None, {"param_data": "not json"}, {"param_data": "[1]"}, {"param_data": SOC}, {"param_data": json.dumps(SOC)})] == [{}, {}, {}, SOC, SOC]
+    assert json.loads(happ.soc_body("s", SOC, 30, False, (None, None))["param_data"]) == {**SOC, "backup_reserve": 30}
+
+    async def go():
+        site, asked = happ.Site("s1", "Solarbank 4", [("AE103", "SN")], None, None, None), []
+        c = A.AnkerCloud(None, "m", "p", auth={"token": "t", "gtoken": "g", "expires": time.time() + 9e6})
+        have = {"param_data": json.dumps(SOC)}
+
+        async def post(path, body, bare=False):
+            asked.append((path, body, bare))
+            return {} if path == happ.SET_SITE_PARAM else have
+        c._post = post
+        await c.set_solarbank_reserve(site, 30, True, (90, 10))
+        assert asked[0] == (happ.SITE_PARAM, {"site_id": "s1", "param_type": "27"}, False)
+        path, body, bare = asked[1]
+        assert (path, bare, body["site_id"], body["param_type"], body["cmd"]) == (happ.SET_SITE_PARAM, True, "s1", "27", 0)
+        assert json.loads(body["param_data"]) == {"backup_reserve": 30, "charge_upper_limit": 90, "backup_reserve_switch": 1, "discharge_lower_limit": 10, "soc_calibration_enable": 1}
+        have = {"param_data": {}}                                         # a site with none: nothing is sent
+        with pytest.raises(happ.AnkerError, match="nothing was changed"):
+            await c.set_solarbank_reserve(site, 30, True, (90, 10))
+        assert len(asked) == 3
+    run(go())
+
+
+def test_a_solarbank_is_switched_from_here(monkeypatch):
+    async def go():
+        waits = []
+
+        async def sleep(s):
+            waits.append(s)
+        monkeypatch.setattr(MR.asyncio, "sleep", sleep)
+
+        class Bank:
+            """A battery whose switch follows Anker's cloud after `lag` reads."""
+            scan = None
+
+            def __init__(self):
+                self.config, self.level, self.on, self.lag, self.next, self.sent = NS(extra={}), 5, False, 0, None, []
+
+            async def reserve(self):
+                if self.next is not None:
+                    self.lag -= 1
+                    if self.lag < 0:
+                        self.on, self.next = self.next, None
+                return Reserve(self.level, 5, 99, on=self.on)
+
+            async def set_reserve(self, level, on=None):
+                self.sent.append(level)
+                self.level = level
+
+            def soc_limits(self):
+                return 100, 5
+
+        bank, told = Bank(), []
+        m = Manager(b=bank)
+        m.devices["b"].update(kind="anker_solarbank")
+        r = (await m.reserves())["b"]
+        assert (r["level"], r["on"], r["locked"], r["login"], r["can_switch"]) == (5, False, SB_LOGIN, "anker", False)
+        with pytest.raises(ValidationError, match="add your Anker login"):
+            await m.set_reserve("b", 30)
+
+        class Schedules:
+            auth_failed, sites = True, []
+
+            async def write_reserve(self, site_id, level, on=True, limits=None):
+                told.append((site_id, level, on, limits))
+                bank.next, bank.lag = on, 2
+        m.anker = Schedules()
+        assert (await m.reserves())["b"]["locked"] == REFUSED
+        m.anker.auth_failed = False
+        r = (await m.reserves())["b"]
+        assert (r["locked"], r["login"]) == (SB_NOT_FOUND, "")            # another account's
+        m.anker.sites = [happ.Site("s1", "Solarbank 4", [("AE103", "SN")], None, None, None)]
+        r = (await m.reserves())["b"]
+        assert (r["locked"], r["login"], r["can_switch"]) == ("", "", True)
+        # on, at 30 %: through the cloud, then waited for on the battery; its level, still the old one, is set there
+        r = (await m.set_reserve("b", 30))["reserve"]
+        assert (r["on"], r["level"]) == (True, 30) and told == [("s1", 30, True, (100, 5))] and bank.sent == [30] and waits == [MR.SHOWN_WAIT_S] * 2
+        await m.set_reserve("b", 40)                                      # on already: its level over Modbus alone
+        assert bank.sent == [30, 40] and len(told) == 1
+        assert (await m.set_reserve("b", on=False))["reserve"]["on"] is False and told[1] == ("s1", 40, False, (100, 5)) and bank.sent == [30, 40]
+        bank.on = True
+        login, m.anker = m.anker, None                                    # on, with no login: its level can be set, not its switch
+        r = (await m.reserves())["b"]
+        assert (r["locked"], r["note"], r["login"], r["can_switch"]) == ("", SB_LOGIN, "anker", False)
+        assert (await m.set_reserve("b", 45))["reserve"]["level"] == 45
+        with pytest.raises(ValidationError, match="cannot be switched"):
+            await m.set_reserve("b", on=False)
+        m.anker = login
+
+        async def lost(site_id, level, on=True, limits=None):
+            bank.next = None
+        m.anker.write_reserve = lost                                      # the cloud says yes, the battery never shows it
+        with pytest.raises(ValidationError, match="does not show it yet"):
+            await m.set_reserve("b", on=False)
     run(go())

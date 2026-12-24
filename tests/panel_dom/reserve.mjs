@@ -18,9 +18,10 @@ const must = (n, ok, x = "") => { console.log(ok ? "ok  " : "FAIL", n, ok ? "" :
 const clone = (x) => JSON.parse(JSON.stringify(x));
 
 const R = (level, more = {}) => ({ level, lo: 0, hi: 100, step: 1, on: null, can_switch: false, raised: null, locked: "", note: "", ...more });
-const have = { a: R(20, { lo: 5, hi: 90, note: "Goes in ones." }), sw: R(100, { on: false, can_switch: true }), held: R(10, { raised: 60, locked: "In use by HomePower" }), un: R(null, { locked: "Add your login" }) };
-const get = clone(payload.get), dev = get.devices[0], ids = ["a", "sw", "held", "un", "none"];
+const have = { a: R(20, { lo: 5, hi: 90, note: "Goes in ones." }), sw: R(100, { on: false, can_switch: true }), held: R(10, { raised: 60, locked: "In use by HomePower" }), un: R(null, { locked: "Add your login", login: "anker" }), swl: R(30, { on: true, note: "Log in to switch it off", login: "anker" }) };
+const get = clone(payload.get), dev = get.devices[0], ids = ["a", "sw", "held", "un", "swl", "none"];
 get.devices = ids.map((id) => ({ ...clone(dev), device_id: id, name: "Battery <" + id + ">", driver: "anker" }));
+get.live.anker_app = { login: false, username: "", server: "eu", error: "", auth_failed: false, read_at: null, batteries: {}, others: [] };
 get.live.devices = Object.fromEntries(ids.map((id) => [id, { online: true, soc: 50, power_w: 0 }]));
 const el = document.createElement("homepower-panel"); document.body.appendChild(el);
 const sent = []; let refuse = null, reads = 0, gone = false;
@@ -32,6 +33,7 @@ el.hass = { language: "en", states: {}, connection: { subscribeMessage: () => Pr
     const r = have[m.device_id]; if (m.on === false) r.on = false; else { r.level = m.level; if (r.can_switch) r.on = true; }
     return { reserve: clone(r) };
   }
+  if (m.type === "homepower/anker/save") { have.un = R(20); return { ...get.live.anker_app, login: true }; }
   return {};
 } };
 await wait(150);
@@ -78,4 +80,11 @@ el._rsvAt = Date.now() - 61000; have.held.level = 15; el._reservesDue(); el._loa
 must("then once, and shown", reads === n + 1 && /15%/.test(txt("held")), txt("held"));
 gone = true; await el._loadReserves(); again();
 must("a read that fails leaves what was shown", /15%/.test(txt("held")));
+gone = false; again();
+const login = (id) => q(`[data-rsv="${id}"] [data-act="anker-login"]`);
+must("where the login is missing the card offers it, and nowhere else", login("un") && login("swl") && !login("a") && !login("held") && /Add your Anker login/.test(txt("un")) && !set("swl").closest(".rsv").querySelector('[data-act="reserve-off"]'));
+login("un").dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true })); await wait(20);
+q("#anker-user").value = "me@example.com"; q("#anker-pass").value = "pw";
+await click('[data-act="anker-save"]'); await wait(50);
+must("logged in from the card, the reserve is read at once", !q(".modal") && /20%/.test(txt("un")) && !login("un"), txt("un"));
 process.exit(failures || process.exitCode ? 1 : 0);

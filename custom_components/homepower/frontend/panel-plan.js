@@ -410,6 +410,7 @@ export default (U) => {
     if (res === false) return;                            // (why is in the form, which stays open)
     show(res);
     this._closeModal();
+    if (this.tab === "inverters" && act !== "anker-week-save") this._loadReserves().then(() => this._render());      // (they were waiting for it, #792)
   },
 
   // ---- the EcoFlow app's own schedules (#558): read through the EcoFlow app's login, and changed from here when asked

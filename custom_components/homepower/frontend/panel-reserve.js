@@ -25,16 +25,18 @@ export default (U) => {
     const typed = (this._rsvEdit || {})[d.device_id], v = typed ?? r.level, sub = (html, cls = "") => `<div class="sub ${cls}">${html}</div>`;
     const head = `<div class="rsvh"><ha-icon icon="mdi:shield-home-outline"></ha-icon><b title="${_t("batteries.reserve_what")}">${_t("batteries.reserve")}</b>
       <span>${r.level == null ? "–" : off ? _t("batteries.reserve_off") : r.level + "%"}</span></div>`;
+    // (its reserve, or the switch of it, is in the vendor's cloud and there is no login for that: offered here too, #792)
+    const login = r.login === "anker" ? `<div class="rsvr"><button class="btn sm pri" data-act="anker-login"><ha-icon icon="mdi:login" style="--mdc-icon-size:16px"></ha-icon>${(this.live.anker_app || {}).login ? _t("plan.anker_login") : _t("plan.anker_log_in")}</button></div>` : "";
     const said = msg ? sub(esc(msg.text), msg.err ? "err" : "") : "";
     const raised = r.raised != null && r.raised !== r.level ? sub(_t("batteries.reserve_raised", { p0: r.raised })) : "";
-    if (r.locked) return `<div class="rsv" data-rsv="${id}">${head}${r.level == null ? "" : this._reserveBar(d, r, soc, r.level, true)}${raised}${sub(esc(r.locked))}${said}</div>`;
+    if (r.locked) return `<div class="rsv" data-rsv="${id}">${head}${r.level == null ? "" : this._reserveBar(d, r, soc, r.level, true)}${raised}${sub(esc(r.locked))}${login}${said}</div>`;
     const dirty = this._reserveDirty(r, typed);
     return `<div class="rsv" data-rsv="${id}">${head}${this._reserveBar(d, r, soc, v, false)}
       <div class="rsvr"><input type="number" inputmode="numeric" id="rsv-n-${id}" data-rsvn="${id}" min="${r.lo}" max="${r.hi}" step="${r.step}" value="${esc(v)}" aria-label="${_t("batteries.reserve_type_for", { name: esc(d.name) })}"> %
         <button class="btn sm pri" data-act="reserve-set" data-id="${id}" ${dirty || off ? "" : "disabled"}>${off ? _t("batteries.reserve_set_on") : _t("batteries.reserve_set")}</button>
         <button class="btn sm" data-act="reserve-undo" data-id="${id}" ${dirty ? "" : "hidden"}>${_t("batteries.reserve_undo")}</button>
         ${r.can_switch && r.on ? `<button class="btn sm" data-act="reserve-off" data-id="${id}">${_t("batteries.reserve_switch_off")}</button>` : ""}</div>
-      ${off ? sub(_t("batteries.reserve_off_note")) : ""}<div class="sub rsvup" ${this._reserveAbove(r, typed, soc) ? "" : "hidden"}>${_t("batteries.reserve_above_charge")}</div>${r.note ? sub(esc(r.note)) : ""}${said}</div>`;
+      ${off ? sub(_t("batteries.reserve_off_note")) : ""}<div class="sub rsvup" ${this._reserveAbove(r, typed, soc) ? "" : "hidden"}>${_t("batteries.reserve_above_charge")}</div>${r.note ? sub(esc(r.note)) : ""}${login}${said}</div>`;
   },
 
   // The battery lying down: its charge now, the part kept back (hatched) and the handle at its edge. The slider covers only what

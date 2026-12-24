@@ -20,7 +20,7 @@ STATE = {"password": "right", "fail": None, "sites": SITE_LIST, "plan": PLAN, "s
 ASKED = []
 
 
-async def f_post(self, path, body):
+async def f_post(self, path, body, bare=False):
     ASKED.append(path)
     if STATE["fail"] is not None:
         raise STATE["fail"]
@@ -219,6 +219,13 @@ async def main():
     except ValueError as e:
         assert "no longer in the Anker account" in str(e)
     del reader.client.set_x1_reserve
+    # a Solarbank's, with its switch and its own limits (#791)
+    async def set_solarbank_reserve(site, level, on, limits):
+        asked.append((site.site_id, level, on, limits))
+    reader.client.set_solarbank_reserve = set_solarbank_reserve
+    await reader.write_reserve(at.site_id, 30, False, (100, 5))
+    assert asked[-1] == (at.site_id, 30, False, (100, 5))
+    del reader.client.set_solarbank_reserve
     assert (await call("homepower/anker/refresh"))[1]["error"] == ""
     print("change   : a week saved and shown, the mode switched and back; what it cannot be, and a failure, said")
 

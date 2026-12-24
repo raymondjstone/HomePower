@@ -11,7 +11,7 @@ from dataclasses import asdict, dataclass
 from typing import Any
 
 IN_USE = "HomePower is using the reserve right now to hold or charge this battery: change it once that has ended."
-APP_SWITCH = "Switch the backup reserve on in the Anker app first."
+NO_SWITCH = "This battery did not say whether its backup reserve is on, so it is not changed from here."
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,7 @@ class Reserve:
     raised: int | None = None         # what HomePower has it at for the moment
     locked: str = ""                  # why it cannot be changed now
     note: str = ""
+    login: str = ""                   # the vendor's login that is missing for it (or refused): offered on the card (#792)
 
     def view(self) -> dict[str, Any]:
         return asdict(self)

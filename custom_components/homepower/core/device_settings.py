@@ -106,14 +106,14 @@ def anker_settings(x1: bool, regs: dict[int, int], order: str | None, controlled
             continue
         locked = ""
         if key == "backup_reserve" and not backup_on:
-            locked = ("Switch the backup reserve on in the Anker app first." if regs.get(60003) is not None
+            locked = ("Switch the backup reserve on first: on this battery's card on the Inverters tab, or in the Anker app." if regs.get(60003) is not None
                       else "This battery did not say whether its backup reserve is on, so it is not changed from here.")
         out.append(_s(key, label, "number", "Controls", v, unit="%", lo=lo, hi=hi, step=1, locked=locked,
                       hint="While the backup reserve is on, the discharge limit must not be above the reserve, and the reserve must be below the charging limit." if key != "charge_limit" else
                       "While the backup reserve is on, this must be above the discharge limit and the reserve."))
     if regs.get(60003) is not None and (caps is None or caps >> 3 & 1):
         out.append(_s("backup_enabled", "Backup reserve switch", "info", "Controls", "On" if backup_on else "Off",
-                      hint="Switched in the Anker app (Anker's own Home Assistant integration cannot change it either)."))
+                      hint="Switched on this battery's card on the Inverters tab (through the Anker login), or in the Anker app."))
     return out
 
 
