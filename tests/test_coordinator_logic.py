@@ -507,6 +507,23 @@ def test_published_prices_outlive_their_sensor(monkeypatch):
     assert c._export_table() is None
 
 
+def test_cheap_now_changes_only_with_the_price():
+    """Judged from the start of the price under way, each price by how long it lasts (#805)."""
+    c = bare()
+    c.settings = types.SimpleNamespace(rates_unit="main")
+    rates = sys.modules[coordinator.HomePowerCoordinator._export_table.__module__]
+    t0 = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    prices = [0.21, 0.3, 0.1, 0.3, 0.2, 0.25] * 8
+    table = rates.RateTable([rates.Slot(t0 + timedelta(hours=i), t0 + timedelta(hours=i + 1), p) for i, p in enumerate(prices)])
+    for i in range(20):
+        said = {c._is_cheap(table, t0 + timedelta(hours=i, minutes=m), prices[i]) for m in range(60)}
+        assert said == {prices[i] < 0.21}, (i, said)
+    # one minute at a silly price does not make the rest of the day cheap
+    short = [rates.Slot(t0, t0 + timedelta(hours=12), 0.2), rates.Slot(t0 + timedelta(hours=12), t0 + timedelta(hours=12, minutes=1), 5.0),
+             rates.Slot(t0 + timedelta(hours=12, minutes=1), t0 + timedelta(hours=18), 0.2), rates.Slot(t0 + timedelta(hours=18), t0 + timedelta(hours=24), 0.2)]
+    assert c._is_cheap(rates.RateTable(short), t0, 0.2) is False
+
+
 def test_load_rules_read_kilowatt_sensors_in_watts():
     c = bare()
     c._load_seen = {}

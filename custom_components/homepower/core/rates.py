@@ -9,9 +9,10 @@ from typing import Any, cast
 from .clock import local_at
 
 SLOT = timedelta(minutes=30)
-_START = ("start", "valid_from", "from", "start_time")
-_END = ("end", "valid_to", "to", "end_time")
-_PRICE = ("value_inc_vat", "value", "price", "value_exc_vat", "rate")
+_START = ("start", "valid_from", "from", "start_time", "hour", "time")
+_END = ("end", "valid_to", "to", "end_time", "till")
+_PRICE = ("value_inc_vat", "value", "price", "value_exc_vat", "rate", "price_per_kwh", "per_kwh")
+_LISTS = ("prices", "data", "forecasts")       # ENTSO-E and Frank Energie, EPEX Spot, Amber
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,9 +46,25 @@ def _first(d: dict[str, Any], keys: tuple[Any, ...]) -> Any:
     return None
 
 
+def _missing_ends(items: list[Any], tz: tzinfo | None = None) -> dict[datetime, datetime]:
+    """For a list that gives starts only: each entry lasts until the next one (a quarter of an hour to an hour), the last as
+    long as the one before it."""
+    starts = {s for it in items if isinstance(it, dict) and _first(it, _END) is None and (s := _dt(_first(it, _START), tz)) is not None}
+    order = sorted(starts, key=lambda t: t.astimezone(timezone.utc))
+    out: dict[datetime, datetime] = {}
+    gap = SLOT
+    for a, b in zip(order, [*order[1:], None]):
+        if b is not None:
+            step = b.astimezone(timezone.utc) - a.astimezone(timezone.utc)
+            gap = step if timedelta() < step <= timedelta(hours=1) else SLOT
+        out[a] = a.astimezone(timezone.utc) + gap
+    return out
+
+
 def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[Slot]:
     """Understands the common shapes: Octopus `rates`, Nord Pool style `raw_today`/`raw_tomorrow`,
-    and `today`/`tomorrow` lists of {start, end, value}."""
+    `today`/`tomorrow` lists of {start, end, value}, Energi Data Service's hours without an end, and one list of the
+    coming prices (ENTSO-E, EPEX Spot, Frank Energie, Amber)."""
     attrs = attrs or {}
     lists: list[list[Any]] = []
     if isinstance(attrs.get("rates"), list):
@@ -56,8 +73,11 @@ def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[
         if isinstance(attrs.get(a), list) and attrs[a] and isinstance(attrs[a][0], dict):
             lists.append(attrs[a] + (attrs.get(b) if isinstance(attrs.get(b), list) else []))
             break
+    if not lists:
+        lists += [attrs[k] for k in _LISTS if isinstance(attrs.get(k), list)][:1]
     out: list[Slot] = []
     for items in lists:
+        ends = _missing_ends(items, tz)
         for it in items:
             if not isinstance(it, dict):
                 continue
@@ -70,7 +90,7 @@ def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[
                 continue
             if price != price or abs(price) == float("inf"):
                 continue                                  # "nan" / "inf": no price (it would wreck the cheapest-slot ordering)
-            e = e if e is not None and e > s else s + SLOT
+            e = e if e is not None and e > s else ends.get(s, s + SLOT)
             out.append(Slot(s.astimezone(timezone.utc), e.astimezone(timezone.utc), price))
     # a sensor giving the same half-hours twice (`rates` and `today`/`tomorrow` both): each moment is priced once, the first
     # list's slot kept. Counted twice, the planner booked a half-hour's charging twice over and the battery finished short (#332)

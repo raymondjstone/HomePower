@@ -11,20 +11,20 @@ GREEN_SHARE = 1 / 3          # "greener": in the lowest third of the coming day'
 SURPLUS_W = 300.0            # solar counted as spare: exporting at least this much (or solar above the house's use by it)
 
 
-def _half_hour(t: datetime) -> datetime:
-    return t.replace(minute=0 if t.minute < 30 else 30, second=0, microsecond=0)
+def _quarter(t: datetime) -> datetime:
+    return t.replace(minute=t.minute // 15 * 15, second=0, microsecond=0)
 
 
 def next_cheap(now: datetime, cheap_at: Callable[[datetime], bool | None], hours: int = 24) -> datetime | None:
     """The start of the next cheap period after now (one running now: the one after it). None when none is known in the
     coming `hours`."""
-    t, before = _half_hour(now), now
+    t, before = _quarter(now), now                # (quarter-hours: some countries' prices change on them, #805)
     was = cheap_at(now)
-    for _ in range(hours * 2 + 1):               # (one more: hours that begin after the half-hour asked in)
-        t = later(t, timedelta(minutes=30))      # (real time: on the wall clock a clock change gave an hour that never happens)
+    for _ in range(hours * 4 + 1):               # (one more: hours that begin after the quarter asked in)
+        t = later(t, timedelta(minutes=15))      # (real time: on the wall clock a clock change gave an hour that never happens)
         c = cheap_at(t)
-        if c and not was:                        # to the minute: cheap hours can begin off the half-hour (#721)
-            return next((x for m in range(29, 0, -1) if (x := later(t, timedelta(minutes=-m))) > before and cheap_at(x)), t)
+        if c and not was:                        # to the minute: cheap hours can begin off the quarter (#721)
+            return next((x for m in range(14, 0, -1) if (x := later(t, timedelta(minutes=-m))) > before and cheap_at(x)), t)
         was, before = c, t
     return None
 
@@ -34,7 +34,7 @@ def green_now(intensity_at: Callable[[datetime], float | None], now: datetime) -
     here = intensity_at(now)
     if here is None:
         return None
-    t = _half_hour(now)
+    t = now.replace(minute=0 if now.minute < 30 else 30, second=0, microsecond=0)
     ahead = [v for i in range(48) if (v := intensity_at(later(t, timedelta(minutes=30 * i)))) is not None]
     if len(ahead) < 8:
         return None

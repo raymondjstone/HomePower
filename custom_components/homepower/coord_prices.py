@@ -569,10 +569,15 @@ class PricesMixin:
             return None
         if rates.peak is not None and rates.offpeak is not None and rates.peak != rates.offpeak:
             return price <= to_main_units((rates.peak + rates.offpeak) / 2, self._unit(rates))
-        horizon = [s.price for s in rates.slots_between(now, now + timedelta(hours=24))]
+        # the 24 hours from the start of this price, each price by how long it lasts: the answer changes only when the price
+        # does, not part-way through it as the hours looked at move on (#805)
+        lo = next((s.start for s in rates.slots if s.start <= now < s.end), now).astimezone(now.tzinfo)
+        ahead = rates.slots_between(lo, later(lo, timedelta(hours=24)))
+        horizon = [s.price for s in ahead]
         if len(horizon) < 4 or max(horizon) == min(horizon):
             return rates.in_cheap_window(now.astimezone(dt_util.DEFAULT_TIME_ZONE).time()) if rates.windows else None
-        return to_main_units(sum(horizon) / len(horizon), self._unit(rates)) > price * 1.1
+        mean = sum(s.price * (s.end - s.start).total_seconds() for s in ahead) / sum((s.end - s.start).total_seconds() for s in ahead)
+        return to_main_units(mean, self._unit(rates)) > price * 1.1
 
     def _price_now(self, rates: RateTable | None, now: datetime) -> float | None:
         p = rates.price_at(now) if rates else None

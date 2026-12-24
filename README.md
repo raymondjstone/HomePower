@@ -510,7 +510,8 @@ does, giving up 12 hours after the deadline. The appliance must start by itself 
 
 Prices are needed for goals, savings and the cheap-rate features. Any of these work:
 
-- **A rates sensor** with a list of `{start, end, value}` in its attributes (Octopus, Agile, Nord Pool...) or a plain
+- **A rates sensor** with a list of `{start, end, value}` in its attributes (Octopus, Agile, Nord Pool...), the lists
+  of Energi Data Service, ENTSO-E, EPEX Spot, Frank Energie or Amber (each price lasts until the next one), or a plain
   "price now" sensor. The Hildebrand Glow rate sensor is found automatically. With a price-now sensor (or a flat rate),
   the prices cannot say when the cheap rate is, so the cheap hours you type (or HomePower finds) decide it: for the
   cheap-rate share, the month's cheap-rate column and diverting surplus at the cheap rate. Prices and cheap hours you leave

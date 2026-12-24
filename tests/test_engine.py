@@ -58,6 +58,30 @@ def test_parse_rates_octopus_and_nordpool_shapes():
     assert parse_rates(None) == []
 
 
+def test_parse_rates_reads_the_lists_of_other_price_integrations():
+    """The shapes as their own code writes them (#805): starts only, at 15, 30 or 60 minutes; one list of the coming prices."""
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 11, 10, tzinfo=timezone(timedelta(hours=1)))
+
+    def at(i, step, off=0):
+        return t0 + timedelta(minutes=step * i, seconds=off)
+    for step in (15, 30, 60):
+        n = 1440 // step
+        eds = {"raw_today": [{"hour": at(i, step), "price": i / 10} for i in range(n)], "raw_tomorrow": None}        # Energi Data Service
+        entsoe = {"prices": [{"time": str(at(i, step)), "price": i / 10} for i in range(n)], "prices_today": [{"time": str(t0), "price": 9}]}
+        frank = {"prices": [{"from": at(i, step), "till": at(i + 1, step), "price": i / 10} for i in range(n)]}
+        epex = {"data": [{"start_time": at(i, step).isoformat(), "end_time": at(i + 1, step).isoformat(), "price_per_kwh": i / 10} for i in range(n)]}
+        for a in (eds, entsoe, frank, epex):
+            got = parse_rates(a)
+            assert [(x.start, x.end, x.price) for x in got] == [(at(i, step), at(i + 1, step), i / 10) for i in range(n)], (step, list(a))
+        amber = parse_rates({"forecasts": [{"start_time": at(i, step, 1).isoformat(), "end_time": at(i + 1, step).isoformat(), "per_kwh": i} for i in range(n)]})
+        assert len(amber) == n and amber[-1].price == n - 1
+    # starts only with a gap in them: no price is stretched over it
+    gap = parse_rates({"prices": [{"time": str(at(i, 60)), "price": 1} for i in (0, 1, 5)]})
+    assert [(x.end - x.start).total_seconds() / 60 for x in gap] == [60, 30, 30]
+    assert parse_rates({"data": ["x", {"start_time": "junk"}], "forecasts": 5}) == []
+
+
 def test_a_sensor_giving_the_same_half_hours_twice_prices_each_once():
     """#332: `rates` and `today`/`tomorrow` on one sensor: each half-hour once (the first list's), so the planner cannot book a
     half-hour's charging twice and leave the battery short."""
