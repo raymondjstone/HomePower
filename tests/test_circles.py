@@ -263,3 +263,13 @@ def test_a_solar_goal_is_not_started_for_its_last_point():
     for soc, commanded, charges in ((98, None, True), (99, None, False), (99, Mode.CHARGE, True)):
         r = _wants([_dev("a", soc, commanded=commanded)], -800.0, goals=[sunny])
         assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, (soc, commanded)
+
+
+def test_a_battery_that_only_charges_flat_out_still_gets_its_room_beside_another():
+    """It starts only with room for all of its power: offered half of what is free, it would wait for ever (#823)."""
+    b = _dev("b", 40, commanded=Mode.HOLD)
+    b = replace(b, config=replace(b.config, caps=replace(b.config.caps, power_control=False)))
+    a = _dev("a", 40, 3000.0, Mode.CHARGE, mode=Mode.CHARGE, set_power_w=3000)
+    goal = Goal("g", frozenset(), 100, (T0 + timedelta(hours=2)).time())
+    r = _wants([a, b], 3300.0, Settings(import_limit_w=6500), [goal])
+    assert r.wants["b"].mode is Mode.CHARGE, r.wants

@@ -685,7 +685,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # last change has already used (or room that is gone), and taking all of it swings the charging up and down for good (#823)
     told = sum(d.actual.set_power_w if d.actual.set_power_w is not None else max(0.0, d.actual.power_w or 0.0)
                for d in w.devices if d.actual.online and d.commanded is Mode.CHARGE)
-    if ceiling_w is not None and S.import_limit_w and told > 0 and ceiling_w > told + 20:
+    # (not beside a battery that takes no power setting: it starts only with room for all of its power, which half never is)
+    whole = any(x.mode is Mode.CHARGE and not by_id[did].config.caps.power_control for did, x in res.wants.items())
+    if ceiling_w is not None and S.import_limit_w and told > 0 and ceiling_w > told + 20 and not whole:
         ceiling_w = int(told + (ceiling_w - told) / 2)
     buying = (not S.peak_shaving or ceiling_w is None or ceiling_w >= SOLAR_START_W) and any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0)
                  and (did in goal_src and goal_src[did] != "solar" or did in entries and entries[did].source != "solar"
