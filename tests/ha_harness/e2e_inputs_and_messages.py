@@ -89,6 +89,15 @@ async def prices(h):
     was, coord._tariff_key = coord._tariff, None
     await coord._refresh_tariff()
     assert coord._tariff is not None and abs(coord._tariff.offpeak - was.offpeak) < 1e-9, (coord._tariff, was)
+    h.hass.states.async_remove("sensor.price")                      # a start before the sensor is there (#815): its unit is not known yet
+    await coord._refresh_tariff()
+    assert coord._tariff is not None                                # the same sensor: what was learned stands
+    coord._tariff_key = None
+    await coord._refresh_tariff()
+    assert coord._tariff is None and coord._tariff_key is None      # nothing learned from figures in an unknown unit ...
+    put(h, "sensor.price", "280", unit_of_measurement="GBP/MWh")
+    await coord._refresh_tariff()
+    assert coord._tariff is not None and abs(coord._tariff.offpeak - was.offpeak) < 1e-9      # ... but as soon as it is there
 
     def broken(*a, **kw):
         raise OSError("recorder")
@@ -118,6 +127,11 @@ async def prices(h):
     assert coord.view()["tariff_bands"] == tb
     history.get_significant_states = broken
     await coord._refresh_bands()                                    # not again within the hour
+    h.hass.states.async_remove("sensor.p")
+    coord._bands_at = -1e18
+    await coord._refresh_bands()
+    assert coord.tariff_bands == tb and coord._bands_at == -1e18    # the sensor is not there: asked again as soon as it is
+    put(h, "sensor.p", "28.86", unit_of_measurement="p/kWh")
     coord._bands_at = -1e18
     await coord._refresh_bands()
     assert coord.tariff_bands == tb                                 # the recorder failing: what was shown stays

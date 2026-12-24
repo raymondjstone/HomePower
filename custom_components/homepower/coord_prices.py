@@ -383,6 +383,10 @@ class PricesMixin:
         if not (ent and s.offpeak_auto):
             self._tariff, self._tariff_key = None, key
             return
+        if self.hass.states.get(ent) is None:       # not there (yet): its unit is not known, so nor what its history means (#815)
+            if key != self._tariff_key:
+                self._tariff = None
+            return
         if (key == self._tariff_key and _time.monotonic() - self._tariff_checked < TARIFF_REFRESH_S) or self._tariff_busy:
             return
         self._tariff_busy, self._tariff_key, self._tariff_checked = True, key, _time.monotonic()
@@ -418,6 +422,8 @@ class PricesMixin:
         ent = self._rates_entity()
         if not ent:
             self.tariff_bands = None
+            return
+        if self.hass.states.get(ent) is None:       # (as in _refresh_tariff; bands of another sensor are not used: band_prices)
             return
         if self._bands_busy or (ent == self._bands_for and _time.monotonic() - self._bands_at < BANDS_EVERY_S):
             return

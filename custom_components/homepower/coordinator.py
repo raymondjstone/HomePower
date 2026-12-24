@@ -59,6 +59,7 @@ from .coord_extras import ExtrasMixin
 from .coord_more import MoreMixin
 from .coord_updates import UpdatesMixin
 
+FIRST_WAIT_S = 10.0       # the longest the first decisions wait for the prices, the forecast and the like (#815)
 HEAT_SHOWS_W = 100.0      # a cold battery asked to heat itself is doing something with it: charging or heating at this much (#689)
 
 if TYPE_CHECKING:
@@ -611,11 +612,16 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
         self._observe_temp(now)
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
+        asked = {}
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
                           ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
                           ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus),
                           ("price lists", self._refresh_price_lists)):
-            cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
+            asked[name] = cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
+        if not self._started:
+            # the first decisions wait a little for what they are planned with: decided without the prices or the forecast, a
+            # goal would charge at any price until the next cycle (#815). What takes longer goes on in the background
+            await asyncio.wait([t for name, t in asked.items() if name not in ("updates", "octopus prices")], timeout=FIRST_WAIT_S)
         grid = self._grid_w(actuals)
         clock = _time.monotonic()
         self._grid_lag.note(clock, actuals, self._power_ages(adapters, clock))

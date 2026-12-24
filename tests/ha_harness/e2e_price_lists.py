@@ -119,6 +119,24 @@ async def main():
     for bad in ({}, {"prices": 3}, {"prices": {"lists": [], "seen": {"a": 1, "b": {"slots": "x"}}}}):
         c._init_prices(bad)
         assert (c._price_lists, c._prices_seen) == ({}, {}), bad
+    # the first decisions wait for the answers, though not for long
+    from custom_components.homepower import coordinator as CO
+    hass.states.async_set("sensor.np", "0.152", {"unit_of_measurement": "SEK/kWh"})
+    seen, slow = [], {"s": 0.3}
+
+    async def nordpool_slow(call):
+        await asyncio.sleep(slow["s"])
+        return await nordpool(call)
+    hass.services.async_register("nordpool", "get_prices_for_date", nordpool_slow, supports_response=SupportsResponse.ONLY)
+    plan, c._day_plan = c._day_plan, lambda rates, *a: seen.append(len(rates.slots)) and None
+    for took, limit, started, want in ((0.3, 10, False, 96), (0.6, 0.2, False, 1), (0.6, 10, True, 1)):
+        c._init_prices({})
+        c._price_ask.clear()
+        slow["s"], CO.FIRST_WAIT_S, c._started = took, limit, started
+        await c.async_refresh()
+        assert (seen[-1] == want) if want == 1 else seen[-1] > 48, (took, limit, started, seen)
+        await asyncio.sleep(0.9)
+    c._day_plan = plan
     print("restart  : the prices known before it are used until the sensor is back")
     print("other    : a plain sensor is left alone, the lists go")
     print("E2E_PRICE_LISTS OK")
