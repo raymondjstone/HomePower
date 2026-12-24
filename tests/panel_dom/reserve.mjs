@@ -84,8 +84,11 @@ await click('[data-act="reserve-undo"][data-id="a"]');
 
 const n = reads; el._reservesDue(); await wait(10);
 must("read again only after a minute", reads === n);
-el._rsvAt = Date.now() - 61000; have.held.level = 15; el._reservesDue(); el._loadReserves(); await wait(30);
+el._rsvAt = Date.now() - 61000; have.held.level = 15; Object.assign(have.sw, { on: false, level: 5, lo: 6 }); el._reservesDue(); el._loadReserves(); await wait(30);
 must("then once, and shown", reads === n + 1 && /15%/.test(txt("held")), txt("held"));
+must("one that is off starts at a level it can be switched on at", q('[data-rsvn="sw"]').value === "6" && q('[data-rsvr="sw"]').value === "6");
+await click('[data-act="reserve-set"][data-id="sw"]');
+must("and is sent that", sent.at(-1).level === 6 && have.sw.on === true, JSON.stringify(sent.at(-1)));
 gone = true; await el._loadReserves(); again();
 must("a read that fails leaves what was shown", /15%/.test(txt("held")));
 gone = false; again();

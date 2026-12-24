@@ -82,8 +82,8 @@ class ReserveMixin:
         """A Solarbank's: its level goes over Modbus, its switch through Anker's cloud (#791), so off it needs the login."""
         login = self._login()
         why = (SB_LOGIN if self.anker is None else REFUSED) if login else SB_NOT_FOUND if self._anker_site(device_id) is None else ""
-        if not why:
-            return replace(r, can_switch=True)
+        if not why:                       # (to be switched on it has to be above the discharge limit)
+            return replace(r, can_switch=True, lo=r.lo if r.on else min(r.lo + 1, r.hi))
         return replace(r, note=why, login=login) if r.on else replace(r, locked=why, login=login)
 
     async def _switch_solarbank(self, device_id: str, driver: Any, level: int, on: bool) -> None:

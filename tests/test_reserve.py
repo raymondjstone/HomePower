@@ -366,7 +366,9 @@ def test_a_solarbank_is_switched_from_here(monkeypatch):
         assert (r["locked"], r["login"]) == (SB_NOT_FOUND, "")            # another account's
         m.anker.sites = [happ.Site("s1", "Solarbank 4", [("AE103", "SN")], None, None, None)]
         r = (await m.reserves())["b"]
-        assert (r["locked"], r["login"], r["can_switch"]) == ("", "", True)
+        assert (r["locked"], r["login"], r["can_switch"], r["level"], r["lo"]) == ("", "", True, 5, 6)      # (on: above the discharge limit)
+        with pytest.raises(ValidationError, match="between 6 and 99"):
+            await m.set_reserve("b", 5)
         # on, at 30 %: through the cloud, then waited for on the battery; its level, still the old one, is set there
         r = (await m.set_reserve("b", 30))["reserve"]
         assert (r["on"], r["level"]) == (True, 30) and told == [("s1", 30, True, (100, 5))] and bank.sent == [30] and waits == [MR.SHOWN_WAIT_S] * 2

@@ -22,7 +22,7 @@ export default (U) => {
     const r = (this._reserves || {})[d.device_id];
     if (!r) return "";
     const id = esc(d.device_id), msg = (this._rsvMsg || {})[d.device_id], off = r.on === false;
-    const typed = (this._rsvEdit || {})[d.device_id], busy = !!(msg && msg.busy), v = typed ?? r.level, sub = (html, cls = "") => `<div class="sub ${cls}">${html}</div>`;
+    const typed = (this._rsvEdit || {})[d.device_id], busy = !!(msg && msg.busy), v = typed ?? this._reserveStart(r), sub = (html, cls = "") => `<div class="sub ${cls}">${html}</div>`;
     const head = `<div class="rsvh"><ha-icon icon="mdi:shield-home-outline"></ha-icon><b title="${_t("batteries.reserve_what")}">${_t("batteries.reserve")}</b>
       <span>${r.level == null ? "–" : off ? _t("batteries.reserve_off") : r.level + "%"}</span></div>`;
     // (its reserve, or the switch of it, is in the vendor's cloud and there is no login for that: offered here too, #792)
@@ -50,6 +50,8 @@ export default (U) => {
       <div class="rsvs" aria-hidden="true"><span>0</span><span>${soc == null ? "" : _t("batteries.reserve_charge_now", { p0: Math.round(soc) })}</span><span>100%</span></div>`;
   },
 
+  // One that is off starts from a level it can be switched on at: the one it had can be too low.
+  _reserveStart(r) { return r.on === false && r.level != null ? Math.max(r.lo, Math.min(r.hi, r.level)) : r.level; },
   _reserveDirty(r, typed) { return typed != null && String(typed).trim() !== "" && Number(typed) !== r.level; },
   _reserveAbove(r, typed, soc) { return this._reserveDirty(r, typed) && soc != null && Number(typed) > soc + 1; },
 
@@ -86,7 +88,7 @@ export default (U) => {
   async _reserveSet(id, off) {
     const r = (this._reserves || {})[id], msg = (this._rsvMsg ||= {}), typed = (this._rsvEdit || {})[id];
     if (!r || (msg[id] && msg[id].busy)) return;          // (a switch through the vendor's cloud can take half a minute)
-    const text = String(typed ?? r.level ?? "").trim(), n = Number(text);
+    const text = String(typed ?? this._reserveStart(r) ?? "").trim(), n = Number(text);
     if (!off && (text === "" || !Number.isInteger(n) || n < r.lo || n > r.hi)) { msg[id] = { err: true, text: _t("batteries.reserve_between", { lo: r.lo, hi: r.hi }) }; return this._render(); }
     msg[id] = { busy: true, text: _t("batteries.reserve_sending") }; this._render();
     try {
