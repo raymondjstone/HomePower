@@ -188,6 +188,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.forecast_floor: dict[str, Any] = {}                      # the forecast-based reserve working, shown in the panel
         self.why: deque[dict[str, Any]] = deque(maxlen=80)                  # what each battery was told to do and the inputs behind it
         self._why_sig: dict[str, tuple[Any, ...]] = {}
+        self._load_seen: dict[tuple[str, Any], float] = {}                 # busy loads of the load rules, and when last seen so
         self._event_state: dict[str, Any] = {k: v for k, v in manager.event_state.items()     # which heads-up messages are showing
                                              if not k.startswith("fw:")}     # (survives restarts; "fw:" was the second firmware notice, #449)
         self.diverter = Diverter()                           # solar-surplus load

@@ -1065,7 +1065,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   The setup check points out the power sensor of a common EV charger (evcc, zappi, Ohme, Wallbox, Easee, Hypervolt,
   Pod Point, go-e...) or heat pump that no rule covers yet, so a battery is not emptied into the car. Or tick *Keep the
   batteries out of EV chargers and heat pumps found automatically*: each one found acts as a rule (no discharging while it
-  draws over 1 kW), and charging alongside it stays within the house import limit.
+  draws over 1 kW), and charging alongside it stays within the house import limit. A busy load whose sensor drops out counts
+  as busy for up to ten minutes more.
 - **Cold batteries:** where a battery reports its temperature, a charge HomePower asks for is halved below 5 °C and turned
   into Hold below 0 °C; and wherever a battery says how much charging power it can take now (an Anker lowers it when cold),
   it is never asked for more. The battery's reason says so. An X1's temperature is its coldest pack's (its own

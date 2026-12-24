@@ -212,6 +212,20 @@ async def figures(h):
                                          {"entity": "binary_sensor.heat", "block": "both"},
                                          {"entity": "sensor.gone", "block": "charge"}]})
     assert coord._load_blocks() == {"charge", "discharge"}
+    # a busy load whose sensor drops out is still busy for ten minutes (#799); one seen idle, or never seen busy, is not
+    from custom_components.homepower import coord_inputs as LI
+    heat, ev = "binary_sensor.heat", "sensor.ev"
+
+    def blocks(entity, state):
+        put(h, entity, state, unit_of_measurement="kW") if entity == ev else put(h, entity, state)
+        return coord._load_blocks()
+    assert blocks(heat, "off") == set() and blocks(heat, "unavailable") == set() and blocks(ev, "7.2") == {"charge"}
+    assert blocks(ev, "unavailable") == blocks(ev, "unknown") == blocks(ev, "nan") == {"charge"}
+    assert blocks(ev, "0.1") == set() and blocks(ev, "unavailable") == set() and blocks(ev, "7.2") == {"charge"}
+    h.hass.states.async_remove(ev)
+    assert coord._load_blocks() == {"charge"}
+    coord._load_seen = {k: v - LI.LOAD_LOST_S for k, v in coord._load_seen.items()}
+    assert coord._load_blocks() == set() and coord._load_seen == {}
     put(h, "sensor.exp", "500", unit_of_measurement="W")
     coord.apply_settings({"grid_export_entity": "sensor.exp"})
     assert coord._meter_w("") == -500 and coord._meter_w("sensor.gone") is None and coord._entity_age("sensor.gone") is None

@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 
 # where each kind of grid source is set up in the panel (the setup check sends you there while it is silent, #539)
+LOAD_LOST_S = 600        # a busy load whose sensor drops out still counts as busy for this long (#799)
 _GRID_TAB = {"sensor": "settings", "meter": "meters", "battery": "inverters", "cloud": "inverters", "glow": "ihd", "ihd": "ihd"}
 
 
@@ -48,6 +49,7 @@ def _glow_export(e: Any, uid: str) -> bool:
 class InputsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _glow_at: Any
+        _load_seen: dict[tuple[str, Any], float]
         _glow_cache: dict[str, str]
         _meter: MeterReader
         _grid_window: tuple[float, float] | None
@@ -111,26 +113,35 @@ class InputsMixin:
 
     def _load_blocks(self) -> set[str]:
         """What the load rules block now. With 'keep the batteries out of EV chargers and heat pumps' on, each such power
-        sensor found automatically (and in no rule of its own) acts as a rule: no discharging while it draws over 1 kW."""
+        sensor found automatically (and in no rule of its own) acts as a rule: no discharging while it draws over 1 kW.
+        A load last known to be busy still is for LOAD_LOST_S when its sensor gives no reading: a charger's integration that
+        reconnects must not let the batteries into the car meanwhile (#799)."""
         blocks: set[str] = set()
+        was, seen, mono = self._load_seen, {}, _time.monotonic()
         rules = list(self.settings.load_rules)
         if getattr(self.settings, "ev_protect", False):
             rules += [{"entity": e, "above_w": 1000, "block": "discharge"} for e in self._big_loads()]
         for r in rules:
-            st = self.hass.states.get(r["entity"])
-            if st is None:
-                continue
-            if r.get("above_w") is not None:
+            st, key = self.hass.states.get(r["entity"]), (r["entity"], r.get("above_w"))
+            active: bool | None = None                 # None: no reading
+            if st is None or st.state in ("unavailable", "unknown"):
+                pass
+            elif r.get("above_w") is not None:
                 # the threshold is in watts: a charger reporting 7.2 kW must count as 7200 W, or the rule never fires
                 scale = {"kw": 1000.0, "mw": 1e6, "milliw": 0.001}.get(unit_key(st.attributes.get("unit_of_measurement")), 1.0)
                 try:
                     active = _real(st.state) * scale > r["above_w"]
                 except (TypeError, ValueError):
-                    active = False
+                    pass
             else:
                 active = st.state == "on"
             if active:
+                seen[key] = mono
+            elif active is None and mono - was.get(key, -1e18) < LOAD_LOST_S:
+                seen[key], active = was[key], True
+            if active:
                 blocks |= {"charge", "discharge"} if r["block"] == "both" else {r["block"]}
+        self._load_seen = seen
         return blocks
 
     def _grid_w(self, actuals: dict[str, Actual]) -> float | None:

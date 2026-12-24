@@ -477,6 +477,7 @@ def test_lasting_problems_get_stable_repair_ids_and_fall_back_to_notifications_w
 
 def test_load_rules_read_kilowatt_sensors_in_watts():
     c = bare()
+    c._load_seen = {}
     st = {"sensor.ohme_power": types.SimpleNamespace(state="7.2", attributes={"unit_of_measurement": "kW"}),
           "sensor.heat_pump_power": types.SimpleNamespace(state="900", attributes={"unit_of_measurement": "W"}),
           "sensor.broken": types.SimpleNamespace(state="unavailable", attributes={"unit_of_measurement": "kW"}),
