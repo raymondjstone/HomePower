@@ -193,6 +193,32 @@ async def main():
         raise AssertionError("a site no longer there")
     except ValueError as err:
         assert "no longer in the Anker account" in str(err)
+    # an X1's reserve for power cuts (#788): only Anker's cloud has it
+    asked, at = [], reader.sites[0]
+
+    async def set_x1_reserve(site, level):
+        asked.append((site.site_id, level))
+        if STATE["save_fails"]:
+            raise STATE["save_fails"]
+        site.reserve = level
+    reader.client.set_x1_reserve = set_x1_reserve
+    await reader.write_reserve(at.site_id, 35)
+    assert at.reserve == 35 and mgr.ihd_conf["anker"]["last"]["sites"][0]["reserve"] == 35 and asked == [(at.site_id, 35)]
+    for err, why in ((app.AnkerError("no answer"), "no answer"), (app.AnkerAuthError("refused"), "refused"), (None, "refused")):     # (the last: not tried)
+        STATE["save_fails"] = err
+        try:
+            await reader.write_reserve(at.site_id, 40)
+            raise AssertionError("not refused")
+        except ValueError as e:
+            assert why in str(e), e
+    assert len(asked) == 3
+    reader.auth_failed = False
+    try:
+        await reader.write_reserve("gone", 40)
+        raise AssertionError("a site no longer there")
+    except ValueError as e:
+        assert "no longer in the Anker account" in str(e)
+    del reader.client.set_x1_reserve
     assert (await call("homepower/anker/refresh"))[1]["error"] == ""
     print("change   : a week saved and shown, the mode switched and back; what it cannot be, and a failure, said")
 

@@ -9,7 +9,7 @@ const MY_TAG = new URLSearchParams(V).get("v") || "";
 // A tag is the version and a hash of the files. The same files under another version label (a beta made a release) are not older.
 const filesOf = (tag) => String(tag).split("-").pop();
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
-const FILES = ["overview", "charts", "schedules", "inverters", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "help"];
+const FILES = ["overview", "charts", "schedules", "inverters", "reserve", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "help"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en;
@@ -163,6 +163,7 @@ class HomePowerPanel extends HTMLElement {
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
+    this.shadowRoot.addEventListener("pointerdown", (e) => this._reserveHold(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
     for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)
     this.shadowRoot.addEventListener("pointerout", (e) => this._plotOut(e));
@@ -333,6 +334,7 @@ class HomePowerPanel extends HTMLElement {
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
+    this._reservesDue();
     if (["overview", "flow", "inverters", "meters", "sockets"].includes(this.tab)) this._render();
     else if (["plan", "insights", "diagnostics", "ihd"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
@@ -342,6 +344,7 @@ class HomePowerPanel extends HTMLElement {
     this._lastTabLoad = Date.now();
     this._tabError = null;
     try {
+      if (this.tab === "inverters") this._loadReserves().then(() => { if (this.tab === "inverters" && !this._modal) this._render(); });      // (a battery slow to answer holds nothing up)
       if (this.tab === "meters" || this.tab === "inverters") await this._loadFoundMeters(false);     // Inverters lists found plug-in solar too
       else if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
@@ -376,7 +379,7 @@ class HomePowerPanel extends HTMLElement {
   // ---- rendering -------------------------------------------------------
   _render() {
     const app = this.shadowRoot.getElementById("app");
-    if (!app) return;
+    if (!app || this._rsvDrag) return;                 // (a reserve's handle is being dragged, #788)
     this._lastRender = Date.now();
     const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["inverters", "mdi:home-battery", _t("panel.inverters")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")], ["help", "mdi:help-circle-outline", _t("panel.help")]];
     if (this._loaded) this._rememberTab(tabs.map((x) => x[0]));
@@ -528,6 +531,7 @@ ${esc(where)}</pre></div>`;
   // A figure that opens a popup (role="button" on a card, not a real button) opens with Enter or Space too; Escape closes the
   // history popup (only that one: the others may hold unsaved edits).
   _key(e) {
+    if (e.key === "Enter" && e.target && e.target.dataset && e.target.dataset.rsvn) { e.preventDefault(); this._reserveSet(e.target.dataset.rsvn, false); return; }
     if (e.key === "Escape" && this._modal && this.shadowRoot.querySelector(".modal.hist")) { e.preventDefault(); this._closeModal(); return; }
     const t = e.target;
     if (e.key === "Enter" && t && t.id === "set-q") { const first = this.shadowRoot.querySelector("#set-found button"); e.preventDefault(); if (first) first.click(); return; }
@@ -785,6 +789,9 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "battery-details": return this._batteryDetails(id);
+      case "reserve-set": return this._reserveSet(id, false);
+      case "reserve-off": return this._reserveSet(id, true);
+      case "reserve-undo": return this._reserveUndo(id);
       case "setting-set": return this._applySetting(id, t.dataset.key, t.dataset.value);
       case "ha-set": return this._haSet(t.dataset.eid, t.dataset.op);
       case "edit-battery": this._editingId = id; return this._batteryModal(dev(), false);
@@ -983,6 +990,7 @@ ${esc(where)}</pre></div>`;
 
   _input(e) {
     this._touch(e.target);
+    if (e.target.dataset && (e.target.dataset.rsvr || e.target.dataset.rsvn)) return this._reserveInput(e.target);
     if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();
     if (String(e.target.id || "").startsWith("reg-q-")) this._regFilter(e.target.id.slice(6));

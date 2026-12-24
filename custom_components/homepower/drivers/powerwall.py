@@ -27,6 +27,7 @@ import logging
 import math
 
 from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.reserve import IN_USE, Reserve, percent
 from ..core.strategies import BAD, num
 
 _LOGGER = logging.getLogger(__name__)
@@ -108,6 +109,20 @@ class PowerwallDriver:
 
     async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
         await self.hass.services.async_call(domain, service, data, blocking=True)
+
+    async def reserve(self) -> Reserve | None:
+        """The backup reserve (#788): the user's own, which is the saved one while HomePower has it raised."""
+        now = percent(num(self._value("reserve")))
+        if now is None:
+            return None
+        if self.orig is not None:
+            return Reserve(percent(self.orig.get("reserve")), raised=now, locked=IN_USE)
+        return Reserve(now, note="Tesla takes 0-80 % or 100 %.")
+
+    async def set_reserve(self, level: int, on: bool | None = None) -> None:
+        if TOP_RESERVE < level < 100:
+            raise ValueError(f"Tesla takes a reserve of 0-{TOP_RESERVE} % or 100 %")
+        await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": level})
 
     async def renew(self) -> None:
         """Each cycle while HomePower may write: a charge to 81-99 % has its grid charging switched off at the target."""

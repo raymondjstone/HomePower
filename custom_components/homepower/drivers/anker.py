@@ -23,6 +23,7 @@ from ..core.models import Actual, Desired, DeviceConfig, Mode, Pack
 import time
 
 from ..core.anker_x1_map import alarm_texts
+from ..core.reserve import APP_SWITCH, Reserve, percent
 from .discovery import read_serial
 from .stamp import stamp
 from .modbus import ModbusError, ModbusTcpClient, describe_failure, known_down, detect_word_order, from_i32, to_i32, to_text, to_text_low_first, to_u32
@@ -722,6 +723,21 @@ class AnkerModbusDriver:
                                     pass
                     addr += n
         return out
+
+    async def reserve(self) -> Reserve | None:
+        """A Solarbank's backup reserve (#788), read now: 60002, between the discharge limit (60001) and the charge limit (60000)
+        while it is on (60003, which only the Anker app switches). An X1 has it in Anker's cloud alone (manager_reserve)."""
+        if self.config.extra.get("house_meter"):
+            return None
+        regs = await self.read_registers([60000, 60001, 60002, 60003])
+        level, caps = percent(regs.get("60002")), (await self.read_registers([32775])).get("32775")
+        if level is None or (caps is not None and not caps >> 2 & 1):
+            return None
+        on = None if regs.get("60003") is None else regs["60003"] == 1
+        return Reserve(level, percent(regs.get("60001")) or 0, max(1, (percent(regs.get("60000")) or 100) - 1), on=on, locked="" if on else APP_SWITCH)
+
+    async def set_reserve(self, level: int, on: bool | None = None) -> None:
+        await self.client.write_register(60002, level)
 
     async def read_registers(self, addrs: list[int]) -> dict[str, int]:
         """Read-only: the current value of the given registers (the holding copy, or the input copy if refused).

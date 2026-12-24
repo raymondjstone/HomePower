@@ -19,6 +19,7 @@ import logging
 import time
 
 from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.reserve import Reserve, percent
 from .modbus import ModbusError, ModbusTcpClient, describe_failure, known_down, to_text
 
 _LOGGER = logging.getLogger(__name__)
@@ -60,6 +61,9 @@ class VendorModbusDriver:
     REFRESH_S = 0.0                   # >0: a command the battery lets expire is sent again this often while held
     PROBE_HINT = ""                   # added to a failed probe: where to switch Modbus TCP on
     QUOTA_NAMES: dict[str, tuple[str, str, str]] = {}   # the battery's sheet: key -> (name, unit, kind)
+    # the backup reserve (#788): (holding register, what 1 % is in it, lowest, highest, step); None: this make has none known
+    RESERVE: tuple[int, int, int, int, int] | None = None
+    RESERVE_MANY = True                # written with function 16, as the make's other settings are; False: 6
 
     def __init__(self, config: DeviceConfig, client: ModbusTcpClient | None = None, orig: dict[str, Any] | None = None,
                  on_orig: Callable[[dict[str, Any] | None], None] | None = None) -> None:
@@ -113,6 +117,23 @@ class VendorModbusDriver:
         limit = caps.max_charge_w if desired.mode is Mode.CHARGE else caps.max_discharge_w
         self._top = top if top < limit else None
         return int(max(0, min(desired.power_w if desired.power_w is not None else limit, limit, top)))
+
+    # ------------------------------------------------------------------ the backup reserve (#788)
+    async def reserve(self) -> Reserve | None:
+        if self.RESERVE is None:
+            return None
+        addr, scale, lo, hi, step = self.RESERVE
+        got = await self.optional(self.holding, addr, 1)
+        level = percent(got[0] / scale) if got else None
+        return None if level is None else Reserve(level, lo, hi, step)
+
+    async def set_reserve(self, level: int, on: bool | None = None) -> None:
+        assert self.RESERVE is not None                       # (only ever asked of a battery whose reserve was read)
+        addr, value = self.RESERVE[0], level * self.RESERVE[1]
+        if self.RESERVE_MANY:
+            await self.client.write_multiple(addr, [value])
+        else:
+            await self.client.write_register(addr, value)
 
     # ------------------------------------------------------------------ to be provided
     async def _read(self) -> Actual:

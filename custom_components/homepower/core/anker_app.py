@@ -91,6 +91,7 @@ class Site:
     devices: list[tuple[str, str]]         # (model, serial)
     plan: Plan | None = None               # None: none could be read for it
     rate_plan: Any = None                  # the X1's utility_rate_plan, as it came
+    reserve: int | None = None             # an X1's reserve for power cuts (%): only Anker's cloud has it (#788)
 
     @property
     def editable(self) -> bool:
@@ -113,7 +114,7 @@ class Site:
 
 def pack(found: list[Site]) -> list[dict[str, Any]]:
     """What was read, as it is saved: shown after a restart until it has been read again (#557)."""
-    return [{"site_id": s.site_id, "name": s.name, "devices": [list(d) for d in s.devices], "rates": s.rate_plan,
+    return [{"site_id": s.site_id, "name": s.name, "devices": [list(d) for d in s.devices], "rates": s.rate_plan, "reserve": s.reserve,
              "plan": None if s.plan is None else {"mode": s.plan.mode, "days": [
                  [[x.start_min, x.end_min, x.mode, x.power_w, x.soc] for x in day] for day in s.plan.days]}} for s in found]
 
@@ -134,7 +135,7 @@ def unpack(raw: Any) -> list[Site]:
             raise ValueError("not a week")
         return Plan(str(v["mode"]), days)
     try:
-        return [Site(str(s["site_id"]), str(s["name"]), [(str(m), str(sn)) for m, sn in s["devices"]], plan(s["plan"]), s.get("rates")) for s in raw]
+        return [Site(str(s["site_id"]), str(s["name"]), [(str(m), str(sn)) for m, sn in s["devices"]], plan(s["plan"]), s.get("rates"), _int(s.get("reserve"))) for s in raw]
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return []
 
@@ -368,9 +369,19 @@ def save_body(site_id: str, now: dict[str, Any], info: dict[str, Any], mode_type
             "custom_rate_plan_info": info, "last_mode_type": now["mode_type"], "enable_notify_device": True}
 
 
+def x1_reserve(data: Any) -> int | None:
+    """The reserve in what device_command gives (the app's "reserved energy")."""
+    v = _int(_dict(_dict(data).get("electricity_strategy")).get("conserve_percent"))
+    return v if v is not None and 0 <= v <= 100 else None
+
+
 def x1_body(site_id: str, serial: str, mode: int, info: dict[str, Any], stamp: str) -> dict[str, Any]:
     """device_command's request as the app makes it for a custom plan: the mode and the plan alone, every other part null."""
-    return {"station_id": site_id, "main_sn": serial, "time": stamp, "electricity_strategy": {"mode": mode, "custom_rate_plan_info": info},
+    return x1_strategy(site_id, serial, {"mode": mode, "custom_rate_plan_info": info}, stamp)
+
+
+def x1_strategy(site_id: str, serial: str, strategy: dict[str, Any], stamp: str) -> dict[str, Any]:
+    return {"station_id": site_id, "main_sn": serial, "time": stamp, "electricity_strategy": strategy,
             **dict.fromkeys(("add_diesel", "screen_setting", "utility_rate_plan", "ack_peak_valley", "advanced_setting", "heat_pump_setting",
                              "cls_reset", "off_grid_switching", "evcharger_setting")), "accuracy": 5, "version": "1.0.0"}
 

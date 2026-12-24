@@ -29,9 +29,11 @@ from typing import Any
 import struct
 
 from ..core.models import Actual, Desired, Mode
+from ..core.reserve import Reserve, percent
 from .vendor_modbus import VendorModbusDriver, pct, text, u32, words32
 
 CONTROL, POLICY, DEFAULT, TIMEOUT, COMMAND, CHARGE_LIMIT, DISCHARGE_LIMIT = 57348, 57349, 57354, 57355, 57357, 57358, 57360
+RESERVED = 57352                # backup reserve (float32, %)
 REMOTE = 4
 CMD_EXCESS_PV, CMD_PV_AND_AC, CMD_EXPORT, CMD_SELF = 1, 3, 4, 7
 TIMEOUT_S = 3600
@@ -138,6 +140,14 @@ class SolarEdgeDriver(VendorModbusDriver):
                        capacity_wh=int(rated) if rated else None, max_charge_w=int(mc) if mc else None,
                        max_discharge_w=int(md) if md else None)
         return out
+
+    async def reserve(self) -> Reserve | None:
+        got = await self.optional(self.holding, RESERVED, 2)
+        level = percent(f32(got)) if got else None
+        return None if level is None else Reserve(level)
+
+    async def set_reserve(self, level: int, on: bool | None = None) -> None:
+        await self.client.write_multiple(RESERVED, to_f32(level))
 
     async def _set(self, cur: list[int], addr: int, values: list[int]) -> None:
         """Write a setting only when it differs from what the inverter holds (they are kept in its memory)."""

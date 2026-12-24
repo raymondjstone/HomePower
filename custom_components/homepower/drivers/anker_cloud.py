@@ -197,7 +197,7 @@ class AnkerCloud:
 
     async def _x1_command(self, s: app.Site) -> dict[str, Any]:
         got = await self.ask(app.X1_COMMAND, {"station_id": s.site_id, "accuracy": 5})
-        s.plan, s.rate_plan = app.x1_plan(got), got.get("utility_rate_plan")
+        s.plan, s.rate_plan, s.reserve = app.x1_plan(got), got.get("utility_rate_plan"), app.x1_reserve(got)
         return got
 
     async def _tell_x1(self, model: str, serial: str, plan: bytes, mode: int) -> None:
@@ -243,6 +243,18 @@ class AnkerCloud:
             await self._shown(s, want, self._x1_command)
         except app.AnkerError as err:
             raise app.AnkerError(f"the X1 has the change, but the Anker app does not show it ({err})") from err
+
+    async def set_x1_reserve(self, s: app.Site, level: int) -> None:
+        """An X1's reserve for power cuts, saved as the Anker app saves it (the level alone), and read back (#788)."""
+        serial = next(sn for m, sn in s.devices if m.startswith("A510"))
+        await self.ask(app.SET_X1_COMMAND, app.x1_strategy(s.site_id, serial, {"conserve_percent": level}, stamp()))
+        for n in range(SHOWN_TRIES):
+            if n:
+                await asyncio.sleep(SHOWN_WAIT_S)
+            await self._x1_command(s)
+            if s.reserve == level:
+                return
+        raise app.AnkerError("Anker's cloud took the change but does not show it: check the reserve in the Anker app")
 
     async def _shown(self, s: app.Site, want: app.Plan, read: Callable[[app.Site], Any]) -> None:
         """Wait for a change saved to be in what the cloud gives."""

@@ -33,6 +33,8 @@ SETPOINTS = (37, 40, 41)
 class VictronDriver(VendorModbusDriver):
     UNIT = 100
     REFRESH_S = 9.0
+    RESERVE = (2901, 10, 0, 100, 5)     # ESS "Minimum SOC (unless grid fails)"
+    RESERVE_MANY = False
     PROBE_HINT = "Is Modbus TCP switched on in the GX device (Settings > Services > Modbus TCP), and is the unit id 100?"
     QUOTA_NAMES = {
         "soc": ("Battery state of charge", "%", "live"), "battery_power": ("Battery power (+ charging)", "W", "live"),

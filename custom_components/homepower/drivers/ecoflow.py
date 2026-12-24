@@ -24,6 +24,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.reserve import IN_USE, Reserve, percent
 from .stamp import stamp
 from .local_http import err_words
 
@@ -536,6 +537,33 @@ class EcoFlowStreamDriver:
     def _is5000(self) -> bool:
         q = self.last_quota
         return "backupReverseSoc" not in q and ("backupSocOnOff" in q or "backupSoc" in q)
+
+    async def reserve(self) -> Reserve | None:
+        """The backup reserve (#788): the user's own level, which is the saved one while HomePower has it raised."""
+        q, o = self._state or self.last_quota, self._orig
+        locked = IN_USE if o is not None else ""
+        if self._is5000:                        # a switch and a level
+            now, on = percent(q.get("backupSoc")), bool(q["backupSocOnOff"]) if "backupSocOnOff" in q else None
+            if o is not None:
+                return Reserve(percent(o.get("level")), on=o.get("on"), can_switch=True, raised=now, locked=locked)
+            return None if now is None else Reserve(now, on=on, can_switch=True)
+        now = percent(q.get("backupReverseSoc"))
+        if now is None:
+            return None
+        lo = max(3, (percent(q.get("cmsMinDsgSoc")) or 0) + 3)
+        hi = max(lo, min(HOLD_RESERVE, percent(q.get("cmsMaxChgSoc")) or 100))
+        return Reserve(now, lo, hi) if o is None else Reserve(percent(o.get("reserve")), lo, hi, raised=now, locked=locked)
+
+    async def set_reserve(self, level: int, on: bool | None = None) -> None:
+        if self._is5000:
+            await self.api.command(self.sn, {"bpBackupConfig": {"backupSocOnOff": bool(on), "backupSoc": level}}, cmd_id=38)
+            told: dict[str, Any] = {"backupSocOnOff": bool(on), "backupSoc": level}
+        else:
+            await self.api.command(self.sn, {"cfgBackupReverseSoc": level})
+            told = {"backupReverseSoc": level}
+        self._cache, self._pushed = None, 0.0   # next read from the cloud, which shows it once the battery has it
+        self._state = {**(self._state or self.last_quota), **told}
+        self.last_quota = dict(self._state)
 
     async def _apply_5000(self, desired: Desired) -> None:
         """STREAM 5000 series (EcoFlow's "STREAM 5000 Series" developer document): the backup reserve is a switch plus a level

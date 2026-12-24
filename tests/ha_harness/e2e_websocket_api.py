@@ -147,6 +147,12 @@ async def main():
     except Exception as err:
         import voluptuous as _vol
         assert isinstance(err, _vol.Invalid), err
+    # the backup reserve on the battery's card (#788)
+    dev.hold.update({60000: 100, 60001: 10, 60002: 20, 60003: 1})
+    assert (await must("homepower/reserves"))["reserves"]["a"]["level"] == 20
+    assert (await must("homepower/device/reserve", device_id="a", level=35))["reserve"]["level"] == 35 and dev.hold[60002] == 35
+    r = await call("homepower/device/reserve", device_id="a", level=5); assert r[0] == "err" and "between 10 and 99" in str(r), r
+    r = await call("homepower/device/reserve", device_id="a", on=False); assert r[0] == "err" and "cannot be switched" in str(r), r
     await must("homepower/pause", paused=True)                  # paused: HomePower sends nothing, so the mode is the user's to change
     await must("homepower/device/setting", device_id="a", key="work_mode", value=1)
     assert dev.hold[10064] == 1

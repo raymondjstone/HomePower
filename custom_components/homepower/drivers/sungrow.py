@@ -38,6 +38,8 @@ def _i32(regs: list[int], at: int = 0) -> int | None:
 
 
 class SungrowDriver(VendorModbusDriver):
+    RESERVE = (13099, 1, 0, 100, 1)     # "Battery Reserved SoC for Backup"
+    RESERVE_MANY = False
     PROBE_HINT = ("Is this the inverter's LAN address or its WiNet-S dongle's (Modbus TCP, port 502, unit id 1)? A WiNet-S "
                   "needs current firmware for Modbus.")
     QUOTA_NAMES = {

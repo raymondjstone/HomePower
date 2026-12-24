@@ -61,6 +61,7 @@ from .drivers.modbus_generic import GenericModbusDriver
 from .manager_anker import AnkerMixin
 from .manager_ecoflow_app import EcoFlowAppMixin
 from .manager_details import DetailsMixin
+from .manager_reserve import ReserveMixin
 from .manager_backup import BackupMixin
 from .manager_meters import MetersMixin
 from .manager_sockets import SocketsMixin
@@ -85,7 +86,7 @@ BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cyc
     f"pv{i}_{kind}" for i in range(1, 9) for kind in ("voltage", "current", "power"))                  # (the PV ones: Anker X1 only)
 
 
-class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoFlowAppMixin, IhdMixin, DetailsMixin, BackupMixin):
+class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoFlowAppMixin, IhdMixin, DetailsMixin, ReserveMixin, BackupMixin):
     """Source of truth for user-defined batteries, schedules and goals (JSON dicts, validated)."""
 
     def __init__(self, hass: HomeAssistant) -> None:

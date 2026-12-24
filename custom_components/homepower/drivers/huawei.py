@@ -35,6 +35,7 @@ STATES = {0: "offline", 1: "standby", 2: "running", 3: "fault", 4: "sleep"}
 
 
 class HuaweiDriver(VendorModbusDriver):
+    RESERVE = (47102, 10, 0, 100, 1)    # "Backup power SOC"
     SETTLE_S = 1.5
     REFRESH_S = 240.0
     PROBE_HINT = ("Is Modbus TCP switched on for the inverter (FusionSolar app > Settings > Communication configuration > "

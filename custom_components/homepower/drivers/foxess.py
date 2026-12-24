@@ -32,6 +32,7 @@ TIMEOUT_S = 300
 class FoxEssDriver(VendorModbusDriver):
     UNIT = 247
     REFRESH_S = 60.0
+    RESERVE = (41011, 1, 10, 100, 1)    # "Min SoC (On Grid)": what is kept for a power cut
     PROBE_HINT = ("Is this the inverter's LAN address (Modbus TCP, port 502, unit id 247), and is the right model family "
                   "chosen? Remote control needs current inverter firmware.")
     QUOTA_NAMES = {
