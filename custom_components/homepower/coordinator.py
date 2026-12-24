@@ -169,6 +169,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.grid_events = GridEvents(manager.grid_events)  # each time a battery reported the grid down
         self.trend = HealthTrend(manager.trend_data)        # daily temperature and pack-voltage spread per battery
         self.capacity = CapacityLog(getattr(manager, "capacity_data", None))   # usable capacity measured from long runs
+        self.capacity.round_trip = lambda did: self.health.overall(did, RECENT_WEEKS)
         self.pv_health = PvHealth(getattr(manager, "pv_health_data", None))   # X1: each solar string against the others
         from .core.tracking import Availability, OwnCounters
         self.own_counters = OwnCounters(getattr(manager, "own_check_data", None))       # its own kWh counters against HomePower's

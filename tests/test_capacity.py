@@ -65,6 +65,25 @@ def test_losses_in_and_out_cancel_whichever_kind_of_run_came_last():
     assert [r[2] for r in log.est["a"]] == [1, -1]
 
 
+def test_one_kind_of_run_only_has_its_losses_taken_from_the_round_trip():
+    """#795: charged in one go each night and used in short stretches, a 10 kWh battery read 11.4 kWh for good."""
+    def log(wh, kind, round_trip, n=8):
+        x = CapacityLog({"a": [[f"2026-03-{i:02d}", wh, kind] for i in range(1, n + 1)]})
+        x.round_trip = lambda did: round_trip
+        return x
+    assert abs(log(11400, 1, 77.0).measured("a") - 10000) < 50 and abs(log(8770, -1, 77.0).measured("a") - 10000) < 50
+    assert log(11400, 1, None).measured("a") == 11400 and log(11400, 0, 77.0).measured("a") == 11400    # not known: as it is
+    assert log(11400, 1, 77.0, n=2).measured("a") is None
+    # a round trip of 33 % is a socket's idle use, not what a long charge loses: at most 15 % is taken off
+    assert log(10900, 1, 33.0).measured("a") == 9265 and log(10900, 1, 33.0).warning("a", CAP) is None
+    # a battery that has lost capacity is warned about by what it holds, whichever kind of run there is
+    assert "75% of the" in log(8500, 1, 77.0).warning("a", CAP) and "74% of the" in log(6500, -1, 77.0).warning("a", CAP)
+    # with both kinds the losses cancel by themselves
+    both = CapacityLog({"a": [["2026-03-01", 8700, -1], ["2026-03-02", 11500, 1], ["2026-03-03", 11500, 1]]})
+    both.round_trip = lambda did: 50.0
+    assert abs(both.measured("a") - 10000) < 50
+
+
 def test_short_runs_gaps_and_impossible_figures_give_no_estimate():
     log = CapacityLog()
     t, _ = run(log, "a", 40, 60, 2000)                       # 20 points: too short

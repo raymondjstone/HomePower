@@ -1601,7 +1601,8 @@ sensors there.
   is true; once it is shown Offline its charge, power, solar and PV sensors
   become unavailable (its energy totals and cycles stay).
 - Anker X1: total PV input power, and each PV string's voltage, current and power (strings 5-8 are off until you enable them).
-- Every battery: its state of health where it reports one (X1, Solarbank, EcoFlow) and the usable capacity HomePower measures.
+- Every battery: its state of health where it reports one (X1, Solarbank, EcoFlow) and the usable capacity HomePower measures
+  (from long charges and discharges; with only one of the two to go by, the losses are taken from its round trip).
 - Anker batteries, from Anker's published registers (the readings the Anker SOLIX Extras integration adds): battery
   temperature, operating status (on grid, off grid, standby, fault), and the charging and discharging power it can take
   now (lower when it is cold; not on an X1 HomePower is controlling, which then reports its command there instead). The
