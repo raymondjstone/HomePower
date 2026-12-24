@@ -1065,7 +1065,7 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   charges when the cap has room for its full rate.
 - **Charge-level limits:** each battery's minimum charge is respected with a margin so it does not flap on and off.
 - **Protect loads:** don't charge and/or discharge while a chosen entity is on or above a power (EV charger, heat pump...).
-  The setup check points out the power sensor of a common EV charger (evcc, zappi, Ohme, Wallbox, Easee, Hypervolt,
+  The setup check points out the power sensor of a common EV charger (evcc, zappi, Ohme, Wallbox, Tesla, KEBA, Easee, Hypervolt,
   Pod Point, go-e...) or heat pump that no rule covers yet, so a battery is not emptied into the car. Or tick *Keep the
   batteries out of EV chargers and heat pumps found automatically*: each one found acts as a rule (no discharging while it
   draws over 1 kW), and charging alongside it stays within the house import limit. A busy load whose sensor drops out counts
