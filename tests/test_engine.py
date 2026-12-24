@@ -775,14 +775,12 @@ def test_goal_with_prices_only_after_its_deadline_says_so():
 
 def test_export_guard_spends_the_room_under_the_limit_once():
     # 600 W limit (570 aimed for); 500 W of solar out; "d" discharges 300 W and is about to be told 3000 W; "c" soaks 3000 W
-    # because the guard told it to. Grid: importing 2200 W. The room under the limit takes "d"'s rise, so "c" must keep soaking
-    # (letting it go as well, as before, put 3270 W out: over five times the limit)
+    # because the guard told it to. Grid: importing 2200 W. The guard's own charging is let go first and the discharge gets the
+    # rest of the room: never both batteries at 3 kW against each other (#819), and never over the limit
     trims, charges = export_guard(2200.0, 600, {"d": 300.0}, [("c", 3000.0, 3000, 1.0)], commanded={"d": 3000.0}, held={"c"})
-    after = 500 + trims.get("d", 3000) - charges.get("c", 0)
-    assert after <= 570 + 1 and charges["c"] >= 2900
-    # the discharge going down instead: the soak is let go by what it no longer needs to take
-    trims, charges = export_guard(-500.0, 600, {"d": 3000.0}, [("c", 3000.0, 3000, 1.0)], commanded={"d": 1000.0}, held={"c"})
-    assert trims == {} and charges["c"] == 930          # 500 + 1000 - 930 = 570: at the limit, not 2000 W of needless soak
+    assert trims == {"d": 70} and charges == {}         # 500 + 70 = 570
+    # the discharge going down instead: the same room, the same answer
+    assert export_guard(-500.0, 600, {"d": 3000.0}, [("c", 3000.0, 3000, 1.0)], commanded={"d": 1000.0}, held={"c"}) == ({"d": 70}, {})
     # a trim rounded to whole watts never takes over a battery that is only charging on its own
     trims, charges = export_guard(-1500.0, 2000, {"a": 1640.0, "b": 2877.0}, [("c", 1752.0, 3000, 1.0)],
                                   commanded={"a": 3000.0, "b": 3000.0}, held=set())

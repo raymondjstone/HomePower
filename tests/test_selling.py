@@ -1,0 +1,107 @@
+"""Batteries beside one that sells its stored energy (paid export, a grid event), and spare solar meanwhile (#818, #819, #820)."""
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from core.dayplan import plan_day
+from core.engine import DevIn, Settings, World, compute
+from core.goals import Goal
+from core.grid import export_guard
+from core.models import Actual, Capabilities, DeviceConfig, Mode
+from core.rates import Slot
+from datetime import time
+
+T0 = datetime(2026, 6, 2, 12, tzinfo=timezone.utc)
+PRICES = [Slot(T0 + timedelta(minutes=30 * i), T0 + timedelta(minutes=30 * i + 30), .25 if i < 24 else .08) for i in range(48)]
+
+
+def run(soc, sun=0.0, load=300.0, minutes=30, plan=False, event=False, limit=None, caps=None, price=.2):
+    """The batteries under compute() every 10 seconds. Returns (mode changes, highest export after the first minute, Wh charged
+    by each, Wh sent out, the last result)."""
+    n, caps = len(soc), caps or Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+    soc, last, held = list(soc), [(Mode.AUTO, 0.0)] * n, [False] * n
+    grid, flips, most, charged, sent, r = load - sun, 0, 0.0, [0.0] * n, 0.0, None
+    for k in range(minutes * 6):
+        now = T0 + timedelta(seconds=10 * k)
+        devs = [DevIn(DeviceConfig(str(i), str(i), "x", caps, extra={"control_enabled": True}),
+                      Actual(online=True, soc=int(soc[i]), power_w=last[i][1], mode=last[i][0]), controllable=True,
+                      release_pending=last[i][0] is not Mode.AUTO, commanded=last[i][0], guard_held=held[i]) for i in range(n)]
+        dp = plan_day(now, [s for s in PRICES if s.end > now], lambda t: price, lambda a, h: load * h,
+                      sum(max(0, int(s) - 10) * 100 for s in soc), 3000 * n, discharge_max_w=3000 * n) if plan else None
+        r = compute(World(now=now, devices=devs, settings=Settings(export_discharge=not event, export_limit_w=limit), price_now=.25,
+                          buyback_price=.08, export_price_now=price, export_better=True, grid_w=grid, grid_event=event, day_plan=dp))
+        net, modes, power = load - sun, [], [0.0] * n
+        for i in range(n):
+            want = r.wants.get(str(i))
+            modes.append(want.mode if want else Mode.AUTO)
+            asked = 3000 if want is None or want.power_w is None else want.power_w
+            power[i] = {Mode.CHARGE: asked, Mode.DISCHARGE: -asked}.get(modes[i], 0.0)
+        for i in range(n):
+            if modes[i] is Mode.AUTO:                    # its own control: the meter kept at zero
+                x = -(net + sum(power))
+                power[i] = max(-3000, min(3000, x)) if x > 0 or soc[i] > 10 else 0.0
+            held[i] = r.guard_held.get(str(i), False)
+            flips += modes[i] is not last[i][0]
+            last[i] = (modes[i], power[i])
+            soc[i] += power[i] / 360 / 100
+            charged[i] += max(0.0, power[i]) / 360
+        grid = net + sum(power)
+        sent += max(0.0, -grid) / 360
+        most = max(most, -grid) if k > 6 else most
+    return flips, most, charged, sent, r
+
+
+@pytest.mark.parametrize("event", [False, True])
+def test_an_empty_battery_does_not_charge_from_what_another_sells(event):
+    flips, _, charged, sent, r = run([90, 11], event=event)
+    assert flips <= 2 and charged[1] == 0 and sent > 1300, (flips, charged, sent)
+    assert r.reasons["1"] == "held: another battery is selling, and it would charge from that"
+    # a house that takes all of what is sold, and more: nothing goes out, so the other is left alone
+    assert "1" not in run([90, 11], load=5000, event=event, minutes=2)[4].wants
+
+
+@pytest.mark.parametrize("sun", [800, 2500, 4000])
+def test_spare_solar_goes_straight_out_while_selling_pays(sun):
+    flips, _, charged, sent, r = run([13], sun=sun, minutes=60)
+    assert flips <= 2 and sum(charged) < 100 and sent >= .95 * (sun - 300), (flips, charged, sent)
+    assert r.reasons["0"] == "held: spare solar earns more going out now than stored"
+
+
+def test_the_day_plan_stores_spare_solar_only_as_far_as_it_earns_more():
+    # the evening at 0.25 is worth more than selling at 0.20: stored first, and only then sold, without going in and out all day
+    flips, _, charged, sent, r = run([13], sun=2500, minutes=180, plan=True)
+    assert flips <= 12 and 2000 < sum(charged) < 3500 and sent > 3500, (flips, charged, sent)
+    assert r.reasons["0"].startswith("held: spare solar") or r.wants["0"].mode is Mode.DISCHARGE
+    # selling does not pay: left to its own control, which stores all of it
+    assert run([13], sun=2500, minutes=5, plan=True, price=.05)[4].wants == {}
+
+
+def test_a_battery_that_cannot_be_held_or_charges_from_its_own_panels_is_left_alone():
+    no_hold = Capabilities(10000, 3000, 3000, 10, frozenset({Mode.AUTO, Mode.CHARGE, Mode.DISCHARGE}), True)
+    assert run([11], sun=2500, minutes=1, caps=no_hold)[4].wants == {}
+
+
+@pytest.mark.parametrize("sun", [0, 1000, 1800, 2300, 4000])
+@pytest.mark.parametrize("second", [11, 60])
+@pytest.mark.parametrize("event", [False, True])
+def test_the_export_limit_holds_with_selling_batteries_and_sun(sun, second, event):
+    flips, most, _, _, r = run([60, second], sun=sun, limit=1500, event=event)
+    assert most <= 1500 and flips <= 3, (most, flips, r.reasons)
+
+
+def test_export_guard_lets_its_own_charging_go_before_anything_discharges():
+    # 1425 W of spare sun at a 1500 W limit (1425 aimed for), "c" still soaking 500 W: nothing may be discharged for it to take in
+    trims, charges = export_guard(-925.0, 1500, {"d": 0.0}, [("c", 500.0, 3000, 1.0)], commanded={"d": 3000.0}, held={"c"})
+    assert trims == {"d": 0} and charges == {}
+    trims, charges = export_guard(-1425.0, 1500, {"d": 0.0}, [("c", 500.0, 3000, 1.0)], commanded={"d": 3000.0}, held={"c"})
+    assert trims == {"d": 0} and charges == {"c": 500}
+
+
+def test_a_goal_does_not_take_its_own_battery_s_discharge_for_spare_solar():
+    # it was selling at 3000 W when its solar goal starts, and 200 W of sun is spare: 200 W, not 3000 W bought from the grid
+    d = DevIn(DeviceConfig("a", "a", "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+              Actual(online=True, soc=60, power_w=-3000.0, mode=Mode.DISCHARGE), controllable=True, release_pending=True)
+    w = World(now=T0, devices=[d], goals=[Goal("g", frozenset(), 100, time(20), source="solar")], grid_w=-3200.0)
+    assert compute(w).wants["a"].power_w == 200
+    assert compute(replace(w, grid_w=-2700.0)).wants["a"].mode is Mode.AUTO

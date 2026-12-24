@@ -20,6 +20,7 @@ from typing import Any, Callable
 from .rates import Slot
 
 ROUND_TRIP = 0.85
+CHARGE_EFF = 0.9              # what is left of a kWh of spare solar once it has been stored
 DEFAULT_LOAD_W = 400.0        # the house's draw where its usual use has not been learned yet
 MIN_CHUNK_WH = 10.0
 BASE_HORIZON_H = 24.0         # how far ahead the plan looks at least (where prices are known)
@@ -65,6 +66,7 @@ class DayPlan:
     threshold: float = 0.0             # a kWh must be worth more than this to be used (buying it back, losses, wear)
     export_now_w: int = 0
     hold_now: bool = False
+    room_wh: float | None = None       # what more stored energy could still earn clearly more with than going out now (None: selling now does not pay)
     horizon_h: float = BASE_HORIZON_H   # how far ahead it looked (more than 24 h when tomorrow's prices are known)
 
     @property
@@ -149,6 +151,11 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
             p.house_wh += house
             p.export_wh += out
             left -= house + out
+    sells_at = plan.slots[0].export_price
+    if sells_at is not None and export_max_w > 0 and sells_at > plan.threshold:
+        plan.room_wh = sum(max(0.0, min(p.load_wh, house_cap_w * p.hours) - p.house_wh) for p in plan.slots if p.import_price * CHARGE_EFF > sells_at)
+        plan.room_wh += sum(max(0.0, min(export_max_w * p.hours - p.house_wh, out_cap_w * p.hours) - p.export_wh) for p in plan.slots[1:]
+                            if p.export_price is not None and _export_value(p, house_cap_w, export_max_w, out_cap_w) * CHARGE_EFF > sells_at)
     # What to do now is read as shares of the current half-hour, not amounts, so the last seconds of a half-hour (tiny amounts)
     # decide the same as the rest of it and nothing is switched off and on again at every half-hour.
     first = plan.slots[0]
