@@ -1,5 +1,14 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.35", items: [
+  [822, "Peak shaving cuts down a battery that already covers the whole house by itself", "fixed"],
+  [821, "Several batteries: a full one feeds the ones charging from the grid at night, and a goal's battery starts and stops", "fixed"],
+  [820, "Paid export on a sunny day: the battery fills a little, sells it and fills again, many times an hour", "fixed"],
+  [819, "Export limit: spare solar over the limit is not stored while paid export or a grid event is on", "fixed"],
+  [818, "While one battery sells its stored energy, an empty one beside it charges from what is being sold", "fixed"],
+  [817, "Quarter-hour prices go missing in the hour that comes twice when the clocks go back", "fixed"],
+  [816, "An appliance run moves to a cheaper time when tomorrow's prices are published", "new"],
+  [815, "After a restart the prices are not known until the price sensor is back: a goal waits, or charges at a dear price", "fixed"],
+  [814, "Paid export: with export prices every 15 minutes and a fixed or hourly import tariff, the best-paid quarters are missed", "fixed"],
   [813, "A weather, calendar or solar forecast integration that never answers stops that forecast until a restart", "fixed"],
   [812, "A number the browser cannot read is saved as empty", "fixed"],
   [811, "Plan ahead with Home Assistant's own Nord Pool, Tibber, EnergyZero and easyEnergy price sensors", "new"],
