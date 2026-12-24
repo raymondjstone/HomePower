@@ -383,7 +383,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     if S.export_discharge and w.day_plan is not None:
         exporters = [d for d in w.devices if d.config.device_id != S.zero_import_device and "discharge" not in w.load_blocks
                      and _can_discharge(d, sell_to(d)) and not taken(d)]
-        if w.day_plan.export_now_w > 0 and exporters:
+        # started only with something worth sending out, then carried on until nothing is planned: a little at a time, started
+        # and stopped every time the charge level or the plan moves a point, is only wear (#820)
+        worth_wh = SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in exporters)
+        if (w.day_plan.export_now_w > 0 and exporters
+                and (w.day_plan.export_wh >= worth_wh or any(d.commanded is Mode.DISCHARGE for d in exporters))):
             export_w = split_power(w.day_plan.export_now_w, [
                 (d.config.device_id, max(1.0, d.config.caps.capacity_wh * _soc(d) / 100) * w.wear.get(d.config.device_id, 1.0),
                  d.config.caps.max_discharge_w) for d in exporters])

@@ -4,7 +4,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.dayplan import plan_day
+from core.dayplan import DayPlan, PlanSlot, plan_day
 from core.engine import DevIn, Settings, World, compute
 from core.goals import Goal
 from core.grid import export_guard
@@ -81,6 +81,17 @@ def test_the_day_plan_stores_spare_solar_only_as_far_as_it_earns_more():
     assert r.reasons["0"].startswith("held: spare solar") or r.wants["0"].mode is Mode.DISCHARGE
     # selling does not pay: left to its own control, which stores all of it
     assert run([13], sun=2500, minutes=5, plan=True, price=.05)[4].wants == {}
+
+
+def test_the_day_plan_starts_selling_only_with_something_worth_sending_out():
+    def told(out_wh, commanded):
+        slot = PlanSlot(T0, T0 + timedelta(minutes=30), .25, .2, 150, 150, out_wh)
+        d = DevIn(DeviceConfig("a", "a", "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                  Actual(online=True, soc=60, power_w=0.0), controllable=True, commanded=commanded)
+        r = compute(World(now=T0, devices=[d], settings=Settings(export_discharge=True), price_now=.25, buyback_price=.08, export_price_now=.2,
+                          grid_w=300.0, day_plan=DayPlan([slot], export_now_w=int(300 + 2 * out_wh))))
+        return "a" in r.wants and r.wants["a"].mode is Mode.DISCHARGE
+    assert told(250, None) and not told(100, None) and told(100, Mode.DISCHARGE)      # 2 % of 10 kWh starts it; once going, less goes on
 
 
 def test_a_battery_that_cannot_be_held_or_charges_from_its_own_panels_is_left_alone():

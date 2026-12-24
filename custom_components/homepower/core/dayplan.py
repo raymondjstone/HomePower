@@ -70,6 +70,11 @@ class DayPlan:
     horizon_h: float = BASE_HORIZON_H   # how far ahead it looked (more than 24 h when tomorrow's prices are known)
 
     @property
+    def export_wh(self) -> float:
+        """Everything planned to go out to the grid."""
+        return sum(s.export_wh for s in self.slots)
+
+    @property
     def used_wh(self) -> float:
         return sum(s.house_wh + s.export_wh for s in self.slots)
 
