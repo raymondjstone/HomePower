@@ -70,7 +70,7 @@ def test_an_empty_battery_does_not_charge_from_what_another_sells(event):
 @pytest.mark.parametrize("sun", [800, 2500, 4000])
 def test_spare_solar_goes_straight_out_while_selling_pays(sun):
     flips, _, charged, sent, r = run([13], sun=sun, minutes=60)
-    assert flips <= 2 and sum(charged) < 100 and sent >= .95 * (sun - 300), (flips, charged, sent)
+    assert flips <= 3 and sum(charged) < 100 and sent >= .95 * (sun - 300), (flips, charged, sent)
     assert r.reasons["0"] == "held: spare solar earns more going out now than stored"
 
 

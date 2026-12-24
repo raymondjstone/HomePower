@@ -147,3 +147,52 @@ def test_the_day_plan_does_not_keep_back_what_it_plans_for_this_very_half_hour()
     assert round(p.slots[0].house_wh) == 300 and not p.hold_now               # 300 Wh left, all for now
     dear = [replace(s, price=.4) if i == 3 else s for i, s in enumerate(slots)]
     assert plan_day(T0, dear, None, lambda a, h: 2500 * h, 300, 0).hold_now   # planned for a dearer one: held
+
+
+def _dev(i, soc, power=0.0, commanded=None, **act):
+    return DevIn(DeviceConfig(i, i, "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                 Actual(online=True, soc=soc, power_w=power, **act), controllable=True, commanded=commanded, release_pending=commanded is not None)
+
+
+def _wants(devs, grid, settings=None, goals=(), price=.25, **kw):
+    slots = RateTable([Slot(T0 + timedelta(minutes=30 * i), T0 + timedelta(minutes=30 * i + 30), price) for i in range(96)], None, None)
+    return compute(World(now=T0, devices=devs, settings=settings or Settings(), rates=slots, goals=list(goals), price_now=price,
+                         price_later_max=price, buyback_price=price, grid_w=grid, **kw))
+
+
+def test_a_battery_is_not_held_for_charging_that_the_import_limit_leaves_no_room_for():
+    """Nothing is bought then, and the house over its limit needs what the other battery can give (#821)."""
+    soon = Goal("g", frozenset({"a"}), 90, (T0 + timedelta(hours=2)).time())
+    # (b has no discharge command, as an EcoFlow: peak shaving cannot use it, its own control can)
+    b = _dev("b", 80)
+    b = replace(b, config=replace(b.config, caps=replace(b.config.caps, supported_modes=frozenset(Mode) - {Mode.DISCHARGE})))
+    for house, shave, held in ((500.0, True, True), (4500.0, True, False), (4500.0, False, True)):
+        r = _wants([_dev("a", 40), b], house, Settings(import_limit_w=3000, peak_shaving=shave), [soon])
+        assert r.reasons.get("b", "").startswith("held: another battery is charging") is held, (house, r.reasons)
+        assert (r.wants["a"].mode is Mode.CHARGE) is (house < 3000)
+
+
+def test_a_battery_told_to_discharge_goes_on_to_the_level_itself():
+    """Started above 12 % and stopped at 12 %, it did both in turn (#821)."""
+    def sells(soc, commanded):
+        r = _wants([_dev("a", soc, commanded=commanded)], 300.0, grid_event=True)
+        return "a" in r.wants and r.wants["a"].mode is Mode.DISCHARGE
+    assert [sells(s, None) for s in (13, 12, 11)] == [True, False, False]
+    assert [sells(s, Mode.DISCHARGE) for s in (12, 11, 10)] == [True, True, False]
+
+
+def test_solar_charging_just_told_to_start_is_not_stopped_by_a_reading_behind():
+    """60 W of spare sun: not worth starting for, but a battery already told to charge goes on (#821)."""
+    sunny = Goal("g", frozenset(), 90, (T0 + timedelta(hours=2)).time(), source="solar")
+    for commanded, charges in ((None, False), (Mode.CHARGE, True)):
+        r = _wants([_dev("a", 40, commanded=commanded)], -60.0, goals=[sunny])
+        assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, commanded
+
+
+def test_a_selling_battery_over_the_export_limit_is_trimmed_before_it_is_charged():
+    """Its reading a cycle behind (still 0 W) made it swing between full charge and full discharge under an export limit (#819)."""
+    limit = Settings(export_limit_w=1000)
+    for commanded, charges in ((Mode.DISCHARGE, False), (Mode.HOLD, True)):
+        r = _wants([_dev("a", 50, commanded=commanded)], -3000.0, limit, grid_event=True)
+        assert (r.wants["a"].mode is Mode.CHARGE) is charges, (commanded, r.wants)
+        assert charges or r.wants["a"].mode is Mode.HOLD

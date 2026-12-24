@@ -146,8 +146,9 @@ def _soc(d: DevIn) -> float:
 
 def _can_discharge(d: DevIn, above: int) -> bool:
     caps, act = d.config.caps, d.actual
+    # (one already told to goes on down to the level itself: started and stopped at the same point, it would do both in turn)
     return (d.controllable and act.online and act.soc is not None and Mode.DISCHARGE in caps.supported_modes
-            and caps.max_discharge_w > 0 and caps.power_control and act.soc > above + SOC_MARGIN)
+            and caps.max_discharge_w > 0 and caps.power_control and act.soc > above + (0 if d.commanded is Mode.DISCHARGE else SOC_MARGIN))
 
 
 def _can_charge(d: DevIn) -> bool:
@@ -578,7 +579,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             export = -(w.grid_w - fixed) - given               # what the house is sending out of its solar, ignoring deliberate charging
             surplus = max(0.0, min(own + export / len(trackers), float(caps.max_charge_w)))
             cur = d.actual.set_power_w if d.actual.mode is Mode.CHARGE and d.actual.set_power_w else 0
-            if surplus < (30 if cur else SOLAR_START_W):       # started a little later than it is stopped: no flapping around nothing
+            # started a little later than it is stopped (told to charge counts, its reading may be behind): no flapping around nothing
+            if surplus < (30 if cur or d.commanded is Mode.CHARGE else SOLAR_START_W):
                 surplus = 0.0
             elif cur and abs(surplus - cur) < 50:
                 surplus = float(cur)                           # small changes do not re-send the command
@@ -649,7 +651,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             for d in free + spare:
                 c = d.config.caps
                 if ((d.config.device_id not in res.wants or d in spare) and Mode.CHARGE in c.supported_modes and c.max_charge_w > 0 and c.power_control
-                        and _soc(d) < 98 and "charge" not in w.load_blocks):
+                        and _soc(d) < 98 and "charge" not in w.load_blocks
+                        # (trimmed to nothing first, and only then charged: straight from one to the other, a reading behind sends it back)
+                        and d.commanded is not Mode.DISCHARGE):
                     chargers.append((d.config.device_id, max(0.0, d.actual.power_w or 0.0), c.max_charge_w,
                                      max(c.capacity_wh * (100 - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
@@ -670,7 +674,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     # Batteries told to charge from the grid (a goal, a schedule, paid import; not from spare solar): on its own control another
     # battery sees that charging as the house's use and gives it its own energy, which only goes round with the losses (#821)
-    buying = any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0)
+    # (nor, with peak shaving, when the import limit leaves nothing to charge with: the house needs the others to stay under it)
+    ceiling_w = charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net)   # (old: the limit itself)
+    buying = (not S.peak_shaving or ceiling_w is None or ceiling_w >= SOLAR_START_W) and any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0)
                  and (did in goal_src and goal_src[did] != "solar" or did in entries and entries[did].source != "solar"
                       or res.reasons[did].startswith((PAID_REASON, "backup reserve"))) for did, x in res.wants.items())
     # (what they take is more than the spare solar: none of it is left to go out while the others are held)
@@ -725,7 +731,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     asked = dict(res.wants)
     res.wants.update(apply_totals(
         {k: (v, by_id[k].config.caps, by_id[k].config.priority) for k, v in res.wants.items()},
-        charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net),   # (old: the limit itself)
+        ceiling_w,
         S.discharge_cap_w,
     ))
 
