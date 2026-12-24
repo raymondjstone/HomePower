@@ -293,3 +293,10 @@ def test_a_full_battery_that_stays_held_does_not_take_the_margin_from_the_others
     """100 W of spare sun, the line for a held battery being 150 W and for one that is not 50 W: each has its own (#821)."""
     r = _wants([_dev("a", 100, commanded=Mode.HOLD), _dev("b", 50)], -100.0, Settings(save_for_peak=True), cheap_now=True)
     assert r.wants["a"].mode is Mode.HOLD and "b" not in r.wants, r.reasons
+
+
+def test_charging_is_not_started_for_the_margin_under_the_export_limit():
+    """1450 W going out with a limit of 1500 W: 25 W of charging was started and stopped again with every cloud (#819)."""
+    for grid, commanded, charges in ((-1450.0, None, False), (-1600.0, None, True), (-1450.0, Mode.CHARGE, True)):
+        r = _wants([_dev("a", 50, 200.0 if commanded else 0.0, commanded)], grid, Settings(export_limit_w=1500))
+        assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, (grid, commanded, r.wants)

@@ -102,6 +102,8 @@ def export_guard(
         pool = [c for c in chargers if c[0] in (held or set())]
         # from its whole charge now, own panels included: that is what the command sets
         extra = left
+    if not held and left <= limit_w * (1 - PEAK_MARGIN):
+        extra = 0.0                                      # still under the limit itself: charging is not started for the margin alone
     charges: dict[str, int] = {}
     if extra > 0 and pool:
         res = split_power(extra, [(i, w, m) for i, _, m, w in pool])

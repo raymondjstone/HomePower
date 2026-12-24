@@ -198,9 +198,9 @@ def test_peak_shave_discharges_only_the_excess_and_releases():
 
 
 def test_export_guard_trims_discharge_then_charges():
-    trims, charges = export_guard(-5000, 3000, {"a": 2000.0}, [("b", 0.0, 3000, 1.0)])
-    # 5000 export vs 2850 target: excess 2150 -> trim a's 2000, then 150 charge on b
-    assert trims == {"a": 0} and charges == {"b": 150}
+    trims, charges = export_guard(-5200, 3000, {"a": 2000.0}, [("b", 0.0, 3000, 1.0)])
+    # 5200 export vs 2850 target: excess 2350 -> trim a's 2000, then 350 charge on b
+    assert trims == {"a": 0} and charges == {"b": 350}
     assert export_guard(-1000, 3000, {"a": 500.0}, []) == ({}, {})
 
 
