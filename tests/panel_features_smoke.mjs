@@ -205,7 +205,7 @@ p.live.alerts = [];
 
 // ---- a battery edit whose save fails keeps testing that battery (its saved secret and open connection), not a new one
 {
-  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds } }) } });
+  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds }, closest: () => null }) } });
   const saved = p._collectBattery; p._collectBattery = (id) => ({ device_id: id || "new", name: "A", kind: "custom", connection: {} });
   const calls = []; p._hass.callWS = async (m) => { calls.push(m); if (m.type === "homepower/device/save") throw new Error("capacity is required"); return {}; };
   p._batteryModal = () => {}; await p._click(btn("edit-battery", { id: "a" }));
@@ -227,7 +227,7 @@ p.live.alerts = [];
 
 // ---- override: a cleared box is "not set" (full power / to full), not 0
 {
-  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds } }) } });
+  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds }, closest: () => null }) } });
   const root = p.shadowRoot, qs = root.querySelector, qsa = root.querySelectorAll;
   root.querySelector = (sel) => (sel.includes("o-mode") ? { value: "charge" } : qs(sel));
   root.querySelectorAll = (sel) => (sel.includes("o-dev") ? [{ value: "a" }] : qsa(sel));

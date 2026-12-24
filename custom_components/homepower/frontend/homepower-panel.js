@@ -539,6 +539,15 @@ ${esc(where)}</pre></div>`;
     if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button" && t.dataset.act) { e.preventDefault(); t.click(); }
   }
 
+  // A number the browser cannot read ("1e", or "0,25" where it wants a point) or half a time ("07:--") comes to the page as an empty box: saving would
+  // blank the setting without a word (#812). The browser says at the box what is wrong, and nothing is saved.
+  _unreadable(t) {
+    const scope = t.closest(".modal") || t.closest(".setpane") || t.closest(".card") || this.shadowRoot;
+    const bad = [...scope.querySelectorAll("input")].find((x) => x.validity?.badInput && (!x.checkVisibility || x.checkVisibility()));
+    if (bad) { bad.focus(); bad.reportValidity(); }
+    return !!bad;
+  }
+
   async _click(e) {
     const bg = e.target.closest("[data-close-bg]");
     if (bg && e.target === bg) return this._closeModal();
@@ -547,6 +556,7 @@ ${esc(where)}</pre></div>`;
     this._touch(t);
     if (t.dataset.tab) { this._setQ = ""; this._touched.clear(); this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }     // (the settings search starts afresh)
     const { act, id } = t.dataset;
+    if (/(^|-)save(-|$)/.test(act || "") && this._unreadable(t)) return;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
     if (/-socket$/.test(act || "") && await this._socketAct(act, t)) return;
