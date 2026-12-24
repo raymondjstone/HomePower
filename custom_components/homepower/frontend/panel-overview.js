@@ -6,9 +6,9 @@ export default (U) => {
   _readinessCard() {
     const r = this.live.readiness;
     if (!r) return "";
-    const txt = r.hours == null ? _t("overview.not_worked_out_yet_no_usual") : `${r.capped ? _t("overview.more_than") : _t("overview.about")}${r.hours} h`;
+    const txt = r.hours == null ? "" : `${r.capped ? _t("overview.more_than") : _t("overview.about")}${r.hours} h`;
     return `<div class="strip"><ha-icon icon="mdi:information"></ha-icon><div><b>${_t("overview.if_the_grid_went_down_now")}</b>
-      <div>${_t("overview.the_batteries_could_run_the_house", { txt, usable_kwh: r.usable_kwh, p0: esc(r.basis) })}</div>${r.assumes_house ? `<div class="hint">${_t("overview.cover_assumes_house")}</div>` : ""}</div></div>`;
+      <div>${r.hours == null ? _t("overview.cover_not_known_yet", { usable_kwh: r.usable_kwh }) : _t("overview.the_batteries_could_run_the_house", { txt, usable_kwh: r.usable_kwh, p0: esc(r.basis) })}</div>${r.assumes_house ? `<div class="hint">${_t("overview.cover_assumes_house")}</div>` : ""}</div></div>`;
   },
 
   _homeBattery() {

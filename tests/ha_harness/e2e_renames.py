@@ -2,7 +2,7 @@
 import asyncio
 from types import SimpleNamespace
 from _home import Home
-from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from custom_components.homepower.core.appliance import Run
 from custom_components.homepower.core.heatstore import Held
 from custom_components.homepower.core.meters import circuit_id
@@ -16,6 +16,10 @@ async def main():
     real = hass.config_entries.async_update_entry
     hass.config_entries.async_update_entry = lambda e, options=None, **kw: (saved.append(options), real(e, options=options))[1]
     saved = options
+    if dr.DATA_REGISTRY not in hass.data:                # (newer releases of Home Assistant: set up on its own, before the entities')
+        if hasattr(dr, "async_setup"):
+            dr.async_setup(hass)
+        await dr.async_load(hass)
     reg = er.async_get(hass)
     await reg.async_load()
     hass.bus.async_listen(er.EVENT_ENTITY_REGISTRY_UPDATED, mgr.on_entity_registry)

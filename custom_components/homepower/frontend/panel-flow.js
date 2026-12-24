@@ -297,7 +297,7 @@ export default (U) => {
     const tot = parts.reduce((a, x) => a + x[0], 0);
     const bar = tot ? `<div class="fbar">${parts.map(([v, n, c]) => `<i style="width:${((v / tot) * 100).toFixed(1)}%;background:${c}" title="${n} ${fmtW(v)}"></i>`).join("")}</div>` : "";
     const sw = (c) => `<i class="sw" style="background:${c}"></i>`;
-    const from = parts.length ? `${_t("flow.power_in", { p0: parts.map(([v, n, c]) => `<span class="fsi">${sw(c)}${n} <b>${fmtW(v)}</b> (${Math.round((v / tot) * 100)}%)</span>`).join(" ") })}` : _t("flow.nothing_flowing_in_right_now");
+    const from = parts.length ? `${_t("flow.power_in", { p0: parts.map(([v, n, c]) => `<span class="fsi">${sw(c)}${n} <b>${fmtW(v)}</b> (${Math.round((v / tot) * 100)}%)</span>`).join(" ") })}` : f.grid == null && chg + thru >= IDLE ? _t("flow.power_in_not_known") : _t("flow.nothing_flowing_in_right_now");
     const to = [chg >= IDLE ? `<span class="fsi">${_t("flow.charging_batteries", { p0: sw(U.INK.charge) })} <b>${fmtW(chg)}</b></span>` : "",
       thru >= IDLE ? `<span class="fsi">${_t("flow.through_a_battery_to_its_backup", { p0: sw(U.INK.charge) })} <b>${fmtW(thru)}</b></span>` : "", exp >= IDLE ? `<span class="fsi">${sw(U.INK.charge)}${_t("flow.exporting_lc")} <b>${fmtW(exp)}</b></span>` : ""].filter(Boolean);
     const sk = f.measured != null ? `<span class="fsi">${_t("flow.sockets")} <b>${fmtW(f.measured)}</b></span>${f.socks && f.socks.other != null ? `<span class="fsi">${_t("flow.unallocated")} <b>${fmtW(f.socks.other)}</b></span>` : ""}` : "";

@@ -39,6 +39,12 @@ p.data = { devices: [{ device_id: "x1", name: "My X1" }] };
 p.live = { trend: { x1: { days: [["2026-11-01", 31, 0.2], ["2026-11-02", 33, 3.5]], warning: "its battery packs have drifted apart" } },
   grid_events: [{ did: "x1", name: "My X1", start: "2026-11-02T03:00:00+00:00", end: "2026-11-02T03:20:00+00:00", soc_start: 80, soc_end: 60 }] };
 ok("trend card shows the warning", p._trendCard().includes("drifted apart") && p._trendCard().includes("31 33"));
+{ const day = (i) => [`2026-11-0${i}`, 30, 0.2], was = p.live.trend;
+  p.live.trend = { x1: { days: [1, 2, 3, 4].map(day), warning: null } };
+  ok("trend card: nothing said on four days", !p._trendCard().includes("Steady"));
+  p.live.trend = { x1: { days: [1, 2, 3, 4, 5].map(day), warning: null } };
+  ok("trend card: steady on five", p._trendCard().includes("Steady"));
+  p.live.trend = was; }
 ok("grid outage card shows duration and charge", p._gridEventsCard().includes("20 min") && p._gridEventsCard().includes("80% → 60%"));
 const m = { months: ["2026-08", "2026-09", "2026-10"], totals: { Now: [10, 12, 11], Go: [8, 9, 9] }, cheaper_than_current: { tariff: "Go", current: "Now", months: 3, saved: 7 } };
 const chart = p._monthChart(m, "£");
@@ -59,7 +65,15 @@ for (const tz of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
 p.live = { readiness: { usable_kwh: 8.2, hours: 11.5, capped: false, basis: "usual use at this time of day" }, currency: "£" };
 ok("readiness card", p._readinessCard().includes("about</b>") === false && p._readinessCard().includes("about 11.5 h") && p._readinessCard().includes("8.2 kWh"));
 p.live = { readiness: { usable_kwh: 8, hours: null, capped: false, basis: "x" } };
-ok("readiness unknown", p._readinessCard().includes("not worked out yet"));
+ok("readiness unknown", p._readinessCard().includes("is not worked out yet") && !p._readinessCard().includes("house for"));      // (#781)
+{ // where the power comes from: not known without a grid reading while a battery charges; nothing flowing when it stands idle (#781)
+  const sum = { innerHTML: "" }, root = p.shadowRoot, get = root.getElementById;
+  root.getElementById = (id) => (id === "fsum" ? sum : get.call(root, id));
+  const at = (grid, w) => { p._flowSummary({ grid, pv: null, house: null, bats: [{ toHouse: -w, w }], socks: {}, est: new Set() }); return sum.innerHTML; };
+  ok("flow: charging with no grid reading", at(null, 1500).includes("no grid reading") && !at(null, 1500).includes("Nothing flowing"));
+  ok("flow: idle", at(null, 0).includes("Nothing flowing") && at(0, 0).includes("Nothing flowing"));
+  root.getElementById = get;
+}
 p._whatif = { in: { br: 10, bc: 0, ar: 10, ac: 80 }, result: { days: 30, base: { cost: 50, import_kwh: 300, export_kwh: 10 }, alt: { cost: 42.5, import_kwh: 320, export_kwh: 8 }, tariff: "Go", capacity_kwh: 10, max_kw: 3.6 } };
 p.live = { currency: "£" };
 ok("what-if shows the saving", p._whatifCard().includes("would have saved £7.50") && p._whatifCard().includes("Go"));

@@ -361,7 +361,7 @@ export default (U) => {
     const tr = this.live.trend || {};
     const rows = this.data.devices.filter((d) => ((tr[d.device_id] || {}).days || []).some((r) => r[1] != null || r[2] != null)).map((d) => {
       const x = tr[d.device_id], f = (i, dp) => x.days.slice(-14).map((r) => (r[i] == null ? "–" : r[i].toFixed(dp))).join(" ");
-      return `<tr><td>${esc(d.name)}</td><td>${f(1, 0)}</td><td>${f(2, 1)}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : _t("insights.steady")}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td>${f(1, 0)}</td><td>${f(2, 1)}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : x.days.length >= 5 ? _t("insights.steady") : "–"}</td></tr>`;     // (as many days as the check needs, core/insights.HealthTrend)
     }).join("");
     if (!rows) return "";
     const series = this.data.devices.map((d, i) => ({ key: d.device_id, name: d.name, color: this._color(i), pts: (((tr[d.device_id] || {}).days) || []).filter((r) => r[1] != null).map((r) => ({ t: Date.parse(`${r[0]}T12:00Z`), v: r[1] })) })).filter((s) => s.pts.length >= 2);
