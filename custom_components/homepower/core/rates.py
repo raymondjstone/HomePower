@@ -9,7 +9,7 @@ from typing import Any, cast
 from .clock import local_at
 
 SLOT = timedelta(minutes=30)
-_START = ("start", "valid_from", "from", "start_time", "hour", "time")
+_START = ("start", "valid_from", "from", "start_time", "hour", "time", "timestamp")
 _END = ("end", "valid_to", "to", "end_time", "till")
 _PRICE = ("value_inc_vat", "value", "price", "value_exc_vat", "rate", "price_per_kwh", "per_kwh")
 _LISTS = ("prices", "data", "forecasts")       # ENTSO-E and Frank Energie, EPEX Spot, Amber

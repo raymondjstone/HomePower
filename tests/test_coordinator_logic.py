@@ -479,7 +479,7 @@ def test_published_prices_outlive_their_sensor(monkeypatch):
     """A price sensor that drops out: the prices it already gave still hold, in its own unit, until they run out (#800)."""
     coord_prices = sys.modules[coordinator.HomePowerCoordinator._export_table.__module__]
     c = bare()
-    c._prices_seen = {}
+    c._prices_seen, c._price_lists = {}, {}
     now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
     monkeypatch.setattr(coord_prices, "dt_util", types.SimpleNamespace(utcnow=lambda: now, now=lambda: now, DEFAULT_TIME_ZONE=timezone.utc))
     lo = now.replace(minute=now.minute // 30 * 30)

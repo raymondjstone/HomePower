@@ -181,6 +181,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.availability = Availability(getattr(manager, "availability_data", None))   # how much of each day it could be read
         from .core.tracking import ReadingLog
         self.reading_log = ReadingLog()                             # the last day of readings, for the debug file (tools/replay.py)
+        self._price_lists: dict[str, list[Slot]] = {}      # the lists of price sensors that have none themselves (#811)
+        self._price_ask: dict[str, float] = {}             # and when to ask for each again
+        self._prices_busy = False
         self._prices_seen: dict[str, tuple[list[Slot], str | None]] = {}   # each price sensor's last prices, and their unit (#800)
         self._exp_table: RateTable | None = None            # export prices (Settings > export rates sensor), read each cycle
         self.grid_event = False                             # a saving session (or similar) is running
@@ -612,7 +615,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
         for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
                           ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
-                          ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus)):
+                          ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus),
+                          ("price lists", self._refresh_price_lists)):
             cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         clock = _time.monotonic()

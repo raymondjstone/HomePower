@@ -19,6 +19,8 @@ from .core.sanity import cycling_margin
 from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real
 
 BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
+PRICES_EVERY_S = 3600          # a price list asked for by an action (#811): again after this long
+PRICES_RETRY_S = 300           # and after this long when there was none
 EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
 
 if TYPE_CHECKING:
@@ -65,6 +67,9 @@ class PricesMixin:
         _event_seen: dict[str, float]
         _exp_table: Any
         _prices_seen: dict[str, tuple[list[Slot], str | None]]
+        _price_lists: dict[str, list[Slot]]
+        _price_ask: dict[str, float]
+        _prices_busy: bool
         _glow: Any
         _log: Any
         _measures_house: Any
@@ -188,6 +193,65 @@ class PricesMixin:
         best = greenest_window(slots, now)
         return {"now": carbon_at(slots)(now), "greenest": {"start": best.start.isoformat(), "end": best.end.isoformat(), "g": best.price} if best else None}
 
+    def _listed(self, ent: str, st: Any) -> list[Slot]:
+        """The list asked for a sensor that has only the price now (#811), while it covers this moment."""
+        got = [] if _lost(st) else self._price_lists.get(ent, [])
+        now = dt_util.utcnow()
+        return list(got) if any(x.start <= now < x.end for x in got) else []
+
+    async def _refresh_price_lists(self) -> None:
+        """Hourly: today's and tomorrow's prices of a chosen Nord Pool, Tibber, EnergyZero or easyEnergy sensor. Home Assistant's
+        own integrations give those only through an action (core/price_actions.py)."""
+        from homeassistant.helpers import entity_registry as er
+
+        from .core import price_actions as pa
+
+        if self._prices_busy:
+            return
+        chosen = {e for e in (self._rates_entity(), self.settings.export_rates_entity) if e}
+        for old in set(self._price_lists) - chosen:
+            del self._price_lists[old]
+        self._prices_busy = True
+        try:
+            for ent in chosen:
+                reg, st = er.async_get(self.hass).async_get(ent), self.hass.states.get(ent)
+                if reg is None or reg.config_entry_id is None or st is None or _time.monotonic() < self._price_ask.get(ent, 0.0) \
+                        or not pa.is_price_now(reg.platform, reg.unique_id, st.attributes.get("unit_of_measurement")) \
+                        or not self.hass.services.async_services_for_domain(reg.platform):      # (not started yet)
+                    continue
+                self._price_ask[ent] = _time.monotonic() + PRICES_RETRY_S
+                got = await self._ask_prices(reg, st)
+                if got:
+                    since = dt_util.start_of_local_day()
+                    self._price_lists[ent] = pa.merge(self._price_lists.get(ent, []), got, since)
+                    self._price_ask[ent] = _time.monotonic() + PRICES_EVERY_S
+        finally:
+            self._prices_busy = False
+
+    async def _ask_prices(self, reg: Any, st: Any) -> list[Slot]:
+        """A price sensor's prices for today and, from midday, tomorrow; for yesterday too while none covers this moment (a
+        market's day starts an hour into the local one east of it)."""
+        from .core import price_actions as pa
+
+        entry = self.hass.config_entries.async_get_entry(reg.config_entry_id)
+        options = dict(entry.options) if entry is not None else {}
+        names = (st.attributes.get("app_nickname"), reg.name, entry.title if entry is not None else None)
+        now = dt_util.now()
+
+        async def day(add: int) -> list[Slot]:
+            for service, data in pa.requests(reg.platform, reg.unique_id, reg.config_entry_id, options, now.date() + timedelta(days=add)):
+                try:
+                    answer = await self.hass.services.async_call(reg.platform, service, data, blocking=True, return_response=True)
+                    return pa.slots(reg.platform, reg.unique_id, names, answer, dt_util.DEFAULT_TIME_ZONE)
+                except Exception as err:  # noqa: BLE001 - not published yet, its service down, or another version's fields
+                    _LOGGER.debug("no price list from %s.%s: %s", reg.platform, service, err)
+            return []
+
+        got = await day(0)
+        if got and not any(x.start <= now < x.end for x in got):
+            got = pa.merge(await day(-1), got, dt_util.start_of_local_day())
+        return got + await day(1) if got and now.hour >= 12 else got
+
     def _published(self, ent: str, st: Any, slots: list[Slot]) -> list[Slot]:
         """A price sensor's prices; while it gives none because it has dropped out (its supplier's service down, say), those it
         last gave for the time still ahead: a published price holds, and a cheap charge must not end with its sensor (#800)."""
@@ -205,7 +269,7 @@ class PricesMixin:
         ent = self._rates_entity()
         st = self.hass.states.get(ent) if ent else None
         if st is not None:
-            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
+            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) or self._listed(ent, st)
             if not slots:  # a plain price sensor: its state is the price right now
                 try:
                     now = dt_util.now()
@@ -386,7 +450,7 @@ class PricesMixin:
         st = self.hass.states.get(ent) if ent else None
         slots: list[Slot] = []
         if st is not None:
-            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
+            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) or self._listed(ent, st)
             if not slots:
                 try:
                     now = dt_util.now()

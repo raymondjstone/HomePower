@@ -512,7 +512,8 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
 
 - **A rates sensor** with a list of `{start, end, value}` in its attributes (Octopus, Agile, Nord Pool...), the lists
   of Energi Data Service, ENTSO-E, EPEX Spot, Frank Energie or Amber (each price lasts until the next one), or a plain
-  "price now" sensor. The Hildebrand Glow rate sensor is found automatically. With a price-now sensor (or a flat rate),
+  "price now" sensor. For Home Assistant's own Nord Pool, Tibber, EnergyZero and easyEnergy integrations pick the sensor
+  of the current price: HomePower asks the integration for today's and tomorrow's list itself. The Hildebrand Glow rate sensor is found automatically. With a price-now sensor (or a flat rate),
   the prices cannot say when the cheap rate is, so the cheap hours you type (or HomePower finds) decide it: for the
   cheap-rate share, the month's cheap-rate column and diverting surplus at the cheap rate. Prices and cheap hours you leave
   blank are filled in from that sensor's recorded history (the price levels the IHD tab's **Tariff** card shows) once a
