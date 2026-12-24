@@ -52,7 +52,7 @@ download it, restart, then use the button above or *Settings > Devices & service
 **Manual:** copy `custom_components/homepower` into your Home Assistant `custom_components` folder and restart.
 
 HomePower is set up once per Home Assistant (a second copy cannot be added). Tested on Home Assistant Core 2026.2 and
-2026.12.0 (Python 3.13 and 3.14).
+2026.12.3 (Python 3.13 and 3.14).
 
 ## Screenshots
 
@@ -60,7 +60,8 @@ The HomePower panel, shown with a made-up home.
 
 ### Overview
 
-All batteries together, each battery, savings and the price now.
+All batteries together (what they hold, and how much of it is usable above each one's minimum or its own backup reserve),
+each battery, savings and the price now.
 
 ![The Overview tab: all batteries together, each battery, savings and the price now](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/overview.png)
 
@@ -97,7 +98,11 @@ and temperatures on hovering it); its details sheet has a row per pack with its 
 A Solarbank shows the capacity it reports with its expansion batteries. Where that is not the capacity HomePower is set to
 (an expansion battery added or removed since), the card says so.
 
-![The Inverters tab: add, edit and control each battery](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/inverters.png)
+Each card also shows the battery's own **backup reserve**, the charge it keeps back for a power cut or bad weather, where the
+battery has one: drag the handle or type the figure, then *Set*. Where changing it goes through Anker's cloud and there is no
+login yet, the card has a button for it. See [Backup reserve](#modes-scenes-and-overrides).
+
+![The Inverters tab: each battery, with its backup reserve on a bar that can be dragged](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/inverters.png)
 
 ### Meters
 
@@ -120,9 +125,10 @@ Smart plugs and sub-meters inside the house: power now, energy, share of the hou
 
 ### Insights
 
-Savings, battery health and plan against actual.
+Savings, what your recorded usage would have cost on other tariffs, battery health (round-trip efficiency week by week, and the
+capacity measured from long charges and discharges) and plan against actual.
 
-![The Insights tab: savings, battery health and plan against actual](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/insights.png)
+![The Insights tab: savings, tariffs compared, battery health and plan against actual](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/insights.png)
 
 ### Settings
 
@@ -137,7 +143,7 @@ is in, and choosing it takes you there.
 Each battery's connection and what HomePower last asked of it, register tools, a port scan, why each battery did what it
 did, and buttons to report an issue or download a debug file.
 
-![The Diagnostics tab: each battery's connection, register tools and the port scan](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/diagnostics.png)
+![The Diagnostics tab: each battery's connection, register tools, the port scan and why each battery did what it did](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/diagnostics.png)
 
 ### Help
 
@@ -165,7 +171,8 @@ What people set HomePower up to do, and where each is described:
   [Paid export](#paid-export).
 - **Take part in saving sessions** (Octopus Saving Sessions or similar, from a binary sensor, calendar or event entity): charge beforehand, then run the
   house and export through the event. See [Grid events](#grid-events-saving-sessions).
-- **Keep power for a storm or outage:** backup mode keeps a reserve, by hand or while an entity (a weather alert) is on.
+- **Keep power for a storm or outage:** backup mode keeps a reserve, by hand or while an entity (a weather alert) is on, and
+  the reserve set in each battery itself can be changed on its card.
   See [Modes, scenes and overrides](#modes-scenes-and-overrides).
 - **Never import, or never export past a limit:** one battery follows the grid meter to hold import at 0 W, and the
   import / export limits cap the house. See [Limits and protection](#limits-and-protection).
@@ -231,7 +238,7 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
 - **Anker's X1 register list:** Anker publishes the X1's Modbus registers as [Anker SOLIX X1 Series Modbus Protocol V1.0.0](https://salesforce-knowledge-download.s3.us-west-2.amazonaws.com/000029136/en_US/000029136.pdf) (PDF). HomePower's X1 support and the register compare names are based on it; on a real X1 its 32-bit numbers come low word first and its text registers hold their characters low byte first, which HomePower handles.
 - **One controller per battery:** an Anker battery accepts one controlling Modbus client. Switch off any other integration
   or tool that talks to it over Modbus.
-- **What has been checked on real hardware:** readings from an Anker E5000 Pro, an EcoFlow STREAM Ultra X and an ES5000.
+- **What has been checked on real hardware:** readings from an Anker X1, an Anker E5000 Pro, an EcoFlow STREAM Ultra X and an ES5000.
   Sending commands is tested against simulators only, which is why new batteries start monitor-only.
   [Smart meters](#smart-meters) are read from the vendors' own register maps and Home Assistant's sensors, tested against
   simulators; use **Test** in the meter's form to check the readings and which way the grid figure reads.
@@ -408,7 +415,7 @@ email address and password you use in the Anker app (and the account's region).
   unless you switch on *Fill blank prices from the rate plan in the Anker app* (Settings > Anker app, off by default): then
   prices and cheap hours you have left blank are taken from today's rates in the plan. Prices you typed in, and those found in a
   price sensor's history, come first.
-- Unless you press Edit and Save nothing in the app or the battery is changed, and what HomePower sends to batteries does not
+- Unless you press Edit and Save (or change a [backup reserve](#modes-scenes-and-overrides) that goes through this login) nothing in the app or the battery is changed, and what HomePower sends to batteries does not
   depend on any of this: control works as before, with or without the login.
 - The mode the app has the battery in is shown. In any other than *Custom* (self-consumption, time of use, smart (AI), bill
   saving, time slot, backup, severe weather, off-grid) the Schedules tab says the schedule is not in use and the timelines show
@@ -418,7 +425,8 @@ email address and password you use in the Anker app (and the account's region).
   backup files or the debug file. Anker blocks a login for a day after repeated failures, so one that is refused is not
   tried again until you enter it again. A login that asks for a verification code cannot be used.
 
-This is the one part of HomePower's Anker support that uses Anker's cloud; readings and control stay on your own network.
+These schedules, the X1's backup reserve and switching a Solarbank's reserve on or off are the only parts of HomePower's Anker
+support that use Anker's cloud; readings and control stay on your own network.
 Anker does not publish this interface, so an update on their side can stop it working. Other Solarbanks may show their
 schedule too, but only the two models above have been checked.
 
@@ -1469,7 +1477,7 @@ does not take in time is tried again: the next minute, or at the next start). Wi
 | Flow | A live diagram of the house, the grid, solar and each battery, joined by lines whose dots move the way the power is flowing (faster for more), with the live figure on each line and a summary of where the house's power is coming from. A battery's own solar panels are part of that battery: shown in its circle, and in its line into the house, which carries what the battery actually puts out on its AC side (so weak solar its inverter cannot start on is not shown reaching the house). The Solar circle is solar from other inverters. The House figure is what flows in: the grid, plus what each battery puts out, plus other inverters' solar, less what a battery's backup sockets supply. With [sockets](#sockets), a row of them above the house (each by its name, its location under it), those on a battery's backup sockets below that battery, and **Unallocated**, the house's use they do not measure. Click the grid, solar or a battery for its history |
 | Plan | Goals, the price chart with planned charging, planned export, energy kept for dearer hours and grid events, the next 24 hours per battery (as a timeline and *In words*: each instruction with its time and why, and the room left for solar), schedule clashes, and the [schedules set in the Anker app](#schedules-set-in-the-anker-app) |
 | Schedules | Add, edit, enable and delete schedules; today's timeline, a row per battery and, with more than one, an *All charging* line with the charging power planned across them all (HomePower's schedules, else the maker's app's; a charging slot with no power or limit set counts as the battery's most; solar-only charging has no set power and is left out). The Overview's timeline has it too |
-| Inverters | **With a battery**: add, edit and delete batteries; allow control; role, priority, solar panels, whether its meter measures the whole house. **Solar only**: plug-in solar (*Add plug-in solar*, *Look for plug-in solar*), each one's live output and the limit HomePower holds. See [Plug-in solar](#plug-in-solar) |
+| Inverters | **With a battery**: add, edit and delete batteries; allow control; its own [backup reserve](#modes-scenes-and-overrides), shown and changed on its card; role, priority, solar panels, whether its meter measures the whole house. **Solar only**: plug-in solar (*Add plug-in solar*, *Look for plug-in solar*), each one's live output and the limit HomePower holds. See [Plug-in solar](#plug-in-solar) |
 | Meters | Smart meters on the grid connection, the house or circuits (a meter of solar alone is on the Inverters tab): add, test, edit and remove them, the ones found by themselves (*Look for meters* also scans the network), and each one's live readings. See [Smart meters](#smart-meters) |
 | IHD | **Tariff**: the rate levels the price sensor's last week shows (the Glow display's or the DCC's unit rate), each with its times, price and when it last began, e.g. cheap 23:30–07:30 and peak otherwise, or three or more levels; a price that follows the market is said to have no set times. Your smart meter's in-home display account (Hildebrand Glow) and HomeWizard P1 meters: each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
 | Sockets | Sensors that measure power used inside the house (smart plugs, sub-meters): add, edit and remove them, each one's power now, energy, share of the house and cost today, and the last week. See [Sockets](#sockets) |
