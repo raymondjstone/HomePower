@@ -132,6 +132,12 @@ must("weather text", p._weatherText().includes("-2 °C") && p._weatherText().inc
 const ovw = p._overview();
 must("battery chips: why idle, measured rate, confirm button, charge not working, changes",
   ovw.includes("Why idle") && ovw.includes("measured") && ovw.includes('data-act="confirm-first"') && ovw.includes("Charge not working") && ovw.includes("Settings changed (1)"));
+{ const was = p.live.health, id = p.data.devices[0].device_id, e = [["a", 73], ["b", 70], ["c", 29]];
+  p.live.health = { [id]: { efficiency: e, warning: null, less_used: true } };
+  must("a round trip lower only because less is used is not called steady", /Lower: less goes through it/.test(p._healthCard()) && !/Steady/.test(p._healthCard()));
+  p.live.health = { [id]: { efficiency: e, warning: null, less_used: false } };
+  must("else it is", /Steady/.test(p._healthCard()));
+  p.live.health = was; }
 must("health card shows cycling", p._healthCard().includes("Worth cycling") && p._healthCard().includes("Yes: about"));
 p.live.health.a = { ...p.live.health.a, capacity_wh: 20250, set_wh: 25000, soh: 100 };      // (in Wh: shown in kWh, not divided twice)
 must("health card shows the measured capacity in kWh", p._capacityText(p.live.health.a) === "20.3 kWh of 25.0 kWh (81%), health 100%");

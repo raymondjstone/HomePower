@@ -978,6 +978,7 @@ export default {
  "insights.list_other_tariffs_in_settings_compare": "List other tariffs in Settings > Compare tariffs and this shows what your recorded usage would have cost on each.",
  "insights.longest_dropout_last_7_days": "Longest dropout, last 7 days",
  "insights.lost_a_day": "Lost a day",
+ "insights.lower_less_used": "Lower: less goes through it, so its standing losses are a bigger share. It loses no more energy than before",
  "insights.measured_solar": "Measured solar",
  "insights.measuring_of_3_long_runs": "measuring ({capacity_runs} of 3 long runs)",
  "insights.min": "{m} min",

@@ -722,6 +722,7 @@ class ReportsMixin:
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "left_out_weeks": self.health.left_out(a.config.device_id),
                                              "warning": self.health.degraded(a.config.device_id),
+                                             "less_used": self.health.less_used(a.config.device_id),
                                              "cycling": self._cycling(a.config.device_id, rates, now, ahead),
                                              "capacity_wh": self.capacity.measured(a.config.device_id),
                                              "capacity_runs": len(self.capacity.est.get(a.config.device_id, [])),

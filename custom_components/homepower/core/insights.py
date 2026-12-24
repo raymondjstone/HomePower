@@ -383,6 +383,19 @@ class Health:
 
     def degraded(self, did: str, drop: float = 10.0) -> str | None:
         """A message if the latest full week's efficiency fell well below the weeks before it."""
+        fall = self._fall(did, drop)
+        if fall is None or not fall[3]:
+            return None
+        week, latest, base, _more = fall
+        return f"round-trip efficiency fell to {latest:g}% in {week_words(week)} (it was about {round(base)}%)"
+
+    def less_used(self, did: str) -> bool:
+        """Its efficiency fell, but it loses no more energy than before: less goes through it, not a fault (#776)."""
+        fall = self._fall(did)
+        return fall is not None and not fall[3]
+
+    def _fall(self, did: str, drop: float = 10.0) -> tuple[str, float, float, bool] | None:
+        """(the latest week, its efficiency, the usual before it, whether more energy is lost too) when it fell well below."""
         # only weeks measured the same way as the latest: HomePower's counting and the battery's own counters can differ
         # (an X1 under-reporting charging), and a switch from one to the other is no change in the battery
         # nor a week that read 100 %: shown (a little over is rounding), but no battery really gives back all it took, so as a
@@ -396,13 +409,11 @@ class Health:
         # what it draws standing by is lost whatever goes through it: in a week less used that is a bigger share, and the round
         # trip falls with nothing wrong. A battery wearing out loses more energy, not just a bigger share (#736)
         lost = {w: cin - gave for w, cin, gave, _own in self._judged(did)}
-        if lost[eff[-1][0]] < MORE_LOST * median(lost[w] for w, _v in eff[-5:-1]):
-            return None
         *before, (week, latest) = eff[-5:]
         base = median(v for _, v in before)
-        if base - latest >= drop:
-            return f"round-trip efficiency fell to {latest:g}% in {week_words(week)} (it was about {round(base)}%)"
-        return None
+        if base - latest < drop:
+            return None
+        return week, latest, base, lost[week] >= MORE_LOST * median(lost[w] for w, _v in before)
 
     def dump(self) -> dict[str, Any]:
         return {"weeks": self.weeks, "base": self.base, "base_week": self.base_week}

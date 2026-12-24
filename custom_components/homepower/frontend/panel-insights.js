@@ -293,7 +293,7 @@ export default (U) => {
   _healthCard() {
     const h = (this.live.health || {}), rows = this.data.devices.map((d) => {
       const x = h[d.device_id] || { efficiency: [], warning: null }, e = x.efficiency || [];
-      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : _t("insights.not_enough_history_yet")}${x.left_out_weeks ? ` <span class="sub">(${x.left_out_weeks === 1 ? _t("insights.1_week_left_out_as_bad") : _t("insights.weeks_left_out_as_bad_data", { left_out_weeks: x.left_out_weeks })})</span>` : ""}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : e.length >= 3 ? _t("insights.steady") : "–"}</td><td>${this._cyclingText(x.cycling)}</td><td>${this._capacityText(x)}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : _t("insights.not_enough_history_yet")}${x.left_out_weeks ? ` <span class="sub">(${x.left_out_weeks === 1 ? _t("insights.1_week_left_out_as_bad") : _t("insights.weeks_left_out_as_bad_data", { left_out_weeks: x.left_out_weeks })})</span>` : ""}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : x.less_used ? _t("insights.lower_less_used") : e.length >= 3 ? _t("insights.steady") : "–"}</td><td>${this._cyclingText(x.cycling)}</td><td>${this._capacityText(x)}</td></tr>`;
     }).join("");
     if (!rows) return "";
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:heart-pulse"></ha-icon>${_t("insights.battery_health_weekly_round_trip_efficiency")}</h2>

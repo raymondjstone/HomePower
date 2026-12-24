@@ -146,6 +146,7 @@ def test_healthy_batteries_raise_no_alarm_after_a_quiet_week_or_time_away():
         for n, (gone_in, out) in enumerate([(50, 42), (52, 44), (48, 40), last, (0, 0)]):
             h.update(f"2026-W{20 + n}", {"b": (i, o)})
             i, o = i + gone_in, o + out
+        assert h.less_used("b") is (last == (14, 7)), "only the quiet week is lower with no more lost (#776)"
         return h.degraded("b")
     assert health((14, 7)) is None                      # 50 %, but 7 kWh lost as in any week: away from home
     assert "fell to 60%" in (health((50, 30)) or "")

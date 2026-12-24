@@ -35,7 +35,7 @@ CURTAIL_TIMEOUT_S = 10.0   # an inverter's output limit read or set
 class CoordMetersMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _log: Any
-        _alert_line: Any
+        _log_alert: Any
         _log_failure: Any
         _meter_good: dict[str, tuple[MeterReading, float]]
         _notify: Any
@@ -164,7 +164,7 @@ class CoordMetersMixin:
             elif ev:
                 cfgs.pop(key, None)
             if ev:
-                self._log("meters", self._alert_line(key, ev, msg))
+                self._log_alert("meters", key, ev, msg)
                 await self._notify(key, msg, ev == "raised")
         for key in self.alerts.keys():                     # a meter removed: its alert goes
             if key.startswith("meterreversed:") and key.split(":", 1)[1] not in {m["meter_id"] for m, _s in getattr(self, "meters", [])}:
@@ -211,7 +211,7 @@ class CoordMetersMixin:
                     continue
                 ev = self.alerts.observe(key, down, now_s, after)
                 if ev:
-                    self._log("meters", self._alert_line(key, ev, msg))
+                    self._log_alert("meters", key, ev, msg)
                     await self._notify(key, msg, ev == "raised")
             except Exception:  # noqa: BLE001 - a meter whose alert cannot be worked out must not stop the others
                 self._log_failure(f"alerts meter {m.get('meter_id')}", "could not check the alerts of meter %s", m.get("meter_id"))
