@@ -270,6 +270,21 @@ def unit_kind(unit: Any) -> str | None:
     return "main" if cur else None
 
 
+def cut_at(slots: list[Slot], other: list[Slot]) -> list[Slot]:
+    """The slots, cut wherever `other`'s begin or end: each piece then has one price in both (export prices a quarter of an hour
+    long beside an import tariff in half-hours or hours, #814)."""
+    edges = sorted({t.astimezone(timezone.utc) for x in other for t in (x.start, x.end)})
+    out = []
+    for s in slots:
+        lo = s.start
+        for t in edges:
+            if lo < t < s.end:
+                out.append(Slot(lo, t, s.price))
+                lo = t
+        out.append(Slot(lo, s.end, s.price))
+    return out
+
+
 def scaled(slots: list[Slot], k: float) -> list[Slot]:
     return slots if k == 1.0 else [Slot(s.start, s.end, s.price * k) for s in slots]
 

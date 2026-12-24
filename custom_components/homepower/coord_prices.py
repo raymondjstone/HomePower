@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core.clock import later
-from .core.rates import SLOT, RateTable, Slot, infer_offpeak, parse_rates, per_kwh_scale, scaled, to_main_units, unit_kind
+from .core.rates import SLOT, RateTable, Slot, cut_at, infer_offpeak, parse_rates, per_kwh_scale, scaled, to_main_units, unit_kind
 from .core.report import window_drift
 from .core.insights import RECENT_WEEKS
 from .core.sanity import cycling_margin
@@ -546,6 +546,8 @@ class PricesMixin:
         unit = self._unit(rates)
         horizon = self._plan_horizon(now)
         imp = [Slot(x.start, x.end, to_main_units(x.price, unit)) for x in rates.slots_between(now, now + timedelta(hours=horizon))]
+        if s.engine.export_discharge and self._exp_table is not None:
+            imp = cut_at(imp, self._exp_table.slots)
         keep = int(getattr(s, "export_keep_pct", 0) or 0) if s.engine.export_discharge else 0   # the export setting's floor, only for export
         budget = export_w = house_w = 0.0
         for a in self.adapters:

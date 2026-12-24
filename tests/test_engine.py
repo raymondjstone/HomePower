@@ -69,6 +69,21 @@ def test_a_price_without_an_end_or_a_silly_one_never_stops_the_cycle():
     assert parse_rates({"rates": [{"start": "2026-11-10T00:00:00", "value": 10 ** 400}]}) == []
 
 
+def test_slots_are_cut_where_another_price_changes():
+    """(#814) A half-hour or hour of import price beside quarter-hours of export prices: the plan sells in the best-paid quarters."""
+    from datetime import datetime, timedelta, timezone
+    from core.dayplan import plan_day
+    from core.rates import RateTable, Slot, cut_at
+    t, h, q = datetime(2026, 12, 1, 12, tzinfo=timezone.utc), timedelta(hours=1), timedelta(minutes=15)
+    imp = [Slot(t, t + h, 0.3), Slot(t + h, t + 2 * h, 0.3), Slot(t + 2 * h, t + 3 * h, 0.05)]
+    exp = [Slot(t + i * q, t + (i + 1) * q, 1.0 if i == 6 else 0.02) for i in range(8)]
+    cut = cut_at(imp, exp)
+    assert len(cut) == 9 and cut[0] == Slot(t, t + q, 0.3) and cut[-1] == imp[2]
+    assert sum((x.end - x.start for x in cut), timedelta()) == 3 * h and cut_at(imp, []) == imp
+    plan = plan_day(t, cut, RateTable(exp).price_at, lambda a, b: 0.0, 1000.0, 4000.0, 0.0)
+    assert [(x.start, round(x.export_wh)) for x in plan.slots if x.export_wh > 0] == [(t + 6 * q, 1000)]
+
+
 def test_hundredths_of_other_currencies_are_known():
     from core.rates import unit_kind
     for u in ("Rp./kWh", "Rp/kWh", "gr/kWh", "øre/kWh", "ct/kWh", "p/kWh"):
