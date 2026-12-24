@@ -733,7 +733,7 @@ Usual setups:
   reset or change steps (a firmware update) simply carries on. A count lower than before is taken as a misread, adding
   nothing, until it has stayed lower for 10 minutes; only then is it a reset. Use them as the Energy dashboard's grid and solar sources,
   instead of HomePower's whole-house totals, if you prefer the meter's own figures; not both for the same thing.
-- HomePower's lifetime energy and money totals are written to Home Assistant once a minute at most, to keep its database
+- HomePower's lifetime energy and money totals (and a Glow meter's register) are written to Home Assistant once a minute at most, to keep its database
   small (a new row every few seconds otherwise). Nothing is lost: the next one has it all. To make it smaller still, set
   **Settings > Home Assistant's database**: with 20 there, a power sensor is written again once it has moved by 20 W, or after
   a minute, which roughly halves their rows. An automation sees a smaller change up to a minute late; HomePower itself uses

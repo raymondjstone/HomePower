@@ -535,6 +535,18 @@ async def main():
     coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))   # sends again
     coord.async_update_listeners(); await hass.async_block_till_done()
     assert acc.feed_live(el) and st(f"{E}-power").state == "1234.0" and coord._grid_w({}) == 1234.0
+    # the register is written once a minute (#794); one that comes back, or falls, at once
+    reg_e = next(e for e in platforms["sensor"].entities.values() if e.unique_id == f"glow_{E}-meterread")
+    reg_e._written, was = None, el.mqtt.import_cumulative
+
+    async def register(v):
+        el.mqtt.import_cumulative = v
+        coord.async_update_listeners(); await hass.async_block_till_done()
+        return st(f"{E}-meterread").state
+    assert [await register(v) for v in (7000.0, 7000.5, 7001.0)] == ["7000.0"] * 3
+    reg_e._written = (reg_e._written[0] - 61, 7000.0)
+    assert [await register(v) for v in (7001.5, 7002.0, 6999.0)] == ["7001.5", "7001.5", "6999.0"]
+    await register(was)
     # after a restart, what was shown before it is kept to (#793)
     again = sensor_ihd.GlowMeterSensor(coord, el, "usage", "again", True)
     again.hass = hass

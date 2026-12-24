@@ -7,11 +7,13 @@ an account still being read never leaves an entity pointing at an old one."""
 from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
+import time
 from datetime import datetime
 
 from homeassistant.components.binary_sensor import BinarySensorDeviceClass, BinarySensorEntity
 from homeassistant.components.sensor import RestoreSensor, SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower, UnitOfVolume
+from homeassistant.core import callback
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -56,7 +58,22 @@ class GlowMeterSensor(_Glow, RestoreSensor):
     """One value of one meter. key: usage | cost | export | standing_charge | rate | power | meter_reading |
     export_meter_reading | tariff | last_reading."""
 
+    WRITE_EVERY_S = 60
     _shown: tuple[datetime, float] | None = None      # today's usage as last shown, and when
+    _written: tuple[float, Any] | None = None         # a register: when it was written, and what
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """A meter's register is written once a minute, as HomePower's own totals are (#794): it misses nothing by it. (Today's
+        usage is written as it comes: it starts again at midnight, and what waited then would be lost.)"""
+        if self._key in ("meter_reading", "export_meter_reading"):
+            value, mono = self.native_value if self.available else None, time.monotonic()
+            if self._written is not None:
+                at, was = self._written
+                if mono - at < self.WRITE_EVERY_S and (value == was or (value is not None and was is not None and value > was)):
+                    return
+            self._written = (mono, value)
+        super()._handle_coordinator_update()
 
     def __init__(self, coord: HomePowerCoordinator, meter: GlowMeter, key: str, uid: str, mqtt: bool, register_energy: bool = False) -> None:
         super().__init__(coord, uid, _device(meter))
