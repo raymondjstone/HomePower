@@ -263,7 +263,7 @@ def unit_kind(unit: Any) -> str | None:
     cur = u.rsplit("/", 1)[0]
     if u.endswith("/mwh"):
         return "main"
-    if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx"):
+    if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx", "rp", "rp.", "rappen", "gr", "gr.", "grosz"):
         return "pence"
     return "main" if cur else None
 

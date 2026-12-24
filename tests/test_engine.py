@@ -58,6 +58,14 @@ def test_parse_rates_octopus_and_nordpool_shapes():
     assert parse_rates(None) == []
 
 
+def test_hundredths_of_other_currencies_are_known():
+    from core.rates import unit_kind
+    for u in ("Rp./kWh", "Rp/kWh", "gr/kWh", "øre/kWh", "ct/kWh", "p/kWh"):
+        assert unit_kind(u) == "pence", u
+    for u in ("CHF/kWh", "PLN/kWh", "zł/kWh", "kr/kWh", "Kr./kWh", "DKK/kWh", "Ft/kWh", "Kč/kWh", "EUR/MWh"):
+        assert unit_kind(u) == "main", u
+
+
 def test_parse_rates_reads_the_lists_of_other_price_integrations():
     """The shapes as their own code writes them (#805): starts only, at 15, 30 or 60 minutes; one list of the coming prices."""
     from datetime import datetime, timedelta, timezone
