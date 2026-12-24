@@ -1049,7 +1049,7 @@ def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
                                    states=types.SimpleNamespace(get=lambda e: types.SimpleNamespace(state=state[e]) if e in state else None))
     c.manager.divert_on, c.manager.save_runtime = "", nothing
     c.diverter, c._divert_entity, c._divert_told_off, c._paid_now, c._cheap_now = Diverter(), ent, {}, False, False
-    c._divert_power, c._log = nothing, lambda _w, msg: logs.append(msg)
+    c._divert_power, c._log, c._divert_restored = nothing, lambda _w, msg: logs.append(msg), False
     c._combined, c.shown_actuals = lambda _a: {"soc": 100.0}, lambda: {}
     c.settings = types.SimpleNamespace(divert_entity=ent, divert_cheap=False, divert_export_w=500, divert_min_soc=95)
 
@@ -1097,6 +1097,14 @@ def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
     c.settings.divert_entity, state["switch.b"] = "switch.b", "off"
     go(1400, 1420, 3000.0)
     assert state[ent] == "off" and not c.manager.divert_on
+    # after a restart: remembered as on, and its switch reads off: switched on again while there is spare solar
+    c.settings.divert_entity, c._divert_entity, c._divert_restored = ent, ent, True
+    c.diverter.on, c.manager.divert_on, state[ent] = True, ent, "unavailable"
+    go(1500, 1510, -2000.0)
+    assert c._divert_restored and c.diverter.on                    # not known yet
+    state[ent] = "off"
+    go(1510, 1700, -2000.0)
+    assert state[ent] == "on" and c.manager.divert_on == ent and not c._divert_restored
 
 
 def test_a_damaged_saved_setting_is_said_and_left_at_its_default(caplog):

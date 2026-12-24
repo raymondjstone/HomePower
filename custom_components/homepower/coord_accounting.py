@@ -47,6 +47,7 @@ class AccountingMixin:
         _account_sockets: Any
         _divert_entity: Any
         _divert_told_off: dict[str, float]
+        _divert_restored: bool
         diverter: Diverter
         _cheapest_price: Any
         _combined: Any
@@ -109,6 +110,10 @@ class AccountingMixin:
         cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not self.paused)
         act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=cheap)
         load = self.hass.states.get(s.divert_entity)
+        if self._divert_restored and load is not None and load.state in ("on", "off"):
+            self._divert_restored = False
+            if load.state == "off" and self.diverter.on:      # it went off after all: free to be switched on again (#826)
+                self.diverter.on, self.manager.divert_on = False, ""
         if act == "on" and load is not None and load.state == "unavailable":
             self.diverter.on, act = False, None         # its switch does not answer: not taken as running, tried again (#826)
         if act:

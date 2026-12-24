@@ -198,6 +198,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.diverter = Diverter()                           # solar-surplus load
         self._divert_entity = manager.divert_on or ""        # the entity we switched on, to switch the same one off
         self._divert_told_off: dict[str, float] = {}         # told to switch off and not seen off yet, and when last told (#826)
+        self._divert_restored = bool(manager.divert_on)      # as saved: checked against its switch at the first cycle
         self.diverter.on = bool(manager.divert_on)           # still on from before a restart: we must be able to switch it off
         self.alerts = AlertTracker()
         self.last_result = Result()
