@@ -273,3 +273,17 @@ def test_a_battery_that_only_charges_flat_out_still_gets_its_room_beside_another
     goal = Goal("g", frozenset(), 100, (T0 + timedelta(hours=2)).time())
     r = _wants([a, b], 3300.0, Settings(import_limit_w=6500), [goal])
     assert r.wants["b"].mode is Mode.CHARGE, r.wants
+
+
+def test_selling_beside_a_goal_starts_with_clearly_room_to_buy_it_back():
+    """One cheap half-hour before the goal: from the level where it is just full, each point of sun started selling for one cycle (#820)."""
+    slots = RateTable([Slot(T0 + timedelta(minutes=30 * i), T0 + timedelta(minutes=30 * i + 30), .07 if i == 4 else .28) for i in range(16)], None, None)
+    goal = Goal("g", frozenset(), 60, (T0 + timedelta(hours=6)).time())
+
+    def sells(soc, commanded):
+        r = compute(World(now=T0, devices=[_dev("a", soc, commanded=commanded)], settings=Settings(export_discharge=True), rates=slots, goals=[goal],
+                          price_now=.28, price_later_max=.28, buyback_price=.07, export_price_now=.2, grid_w=300.0))
+        return "a" in r.wants and r.wants["a"].mode is Mode.DISCHARGE
+    starts = min(s for s in range(30, 60) if sells(s, None))
+    goes_on = min(s for s in range(30, 60) if sells(s, Mode.DISCHARGE))
+    assert 2 <= starts - goes_on <= 5, (starts, goes_on)

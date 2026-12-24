@@ -122,6 +122,7 @@ class Result:
     heating: set[str] = field(default_factory=set)      # cold batteries asked for full power so that they heat themselves (#689)
 
 
+SELL_START_PTS = 5         # paid export starts only when this much can be bought back cheaply before a goal is due (it goes on with SOC_MARGIN)
 GOAL_TOLERANCE_PTS = 1.5   # an idle battery this close to a goal's target is left alone (see the goal planning below)
 ROUND_TRIP = 0.85          # energy back out of a battery for each unit put in (charge and discharge losses together)
 EXPORT_REASON = "paid export"
@@ -303,11 +304,14 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     # plan has not filled yet. Nothing clearly cheaper left: it would be bought back at this price or more, with a tenth
                     # lost, again and again (#725, #821). It may be sold only for more than that costs (#820).
                     did, c = d.config.device_id, d.config.caps
-                    back = min((x.price for x in slots if (x.start > w.now or x is slots[0]) and _free_wh(x, d, allocs, w.now, deadline)
-                                >= max(MIN_REMAINING_WH, SOC_MARGIN / 100 * c.capacity_wh)), default=None)
+                    free = [(_free_wh(x, d, allocs, w.now, deadline), x.price) for x in slots if x.start > w.now or x is slots[0]]
+                    back = min((p for f, p in free if f >= max(MIN_REMAINING_WH, SOC_MARGIN / 100 * c.capacity_wh)), default=None)
                     now_or_never = slots[0].start <= w.now and (back is None or back / ROUND_TRIP >= slots[0].price)
                     if now_or_never and _soc(d) < tgt(d) + 1:
                         settled.add(did)
+                    # (selling starts only with clearly room for more than that: the sun lifts the charge over that point again and again)
+                    if d.commanded is not Mode.DISCHARGE:
+                        back = min((p for f, p in free if f >= max(MIN_REMAINING_WH, SELL_START_PTS / 100 * c.capacity_wh)), default=None)
                     if now_or_never or w.export_price_now is None or back is None or w.price_scale * back / ROUND_TRIP >= w.export_price_now:
                         kept[did] = max(kept.get(did, 0), tgt(d))
                 names = {d.config.device_id: d.config.name for d in devs}
