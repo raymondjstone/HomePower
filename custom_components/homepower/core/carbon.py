@@ -34,7 +34,7 @@ def _value(it: dict[str, Any]) -> float | None:
         return None
     try:
         f = float(v)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return f if f == f and 0 <= f <= MAX_G else None
 

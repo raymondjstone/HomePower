@@ -35,7 +35,9 @@ def _dt(v: Any, tz: tzinfo | None = None) -> datetime | None:
         except ValueError:
             return None
     if isinstance(v, datetime):
-        return v if v.tzinfo is not None else v.replace(tzinfo=tz or timezone.utc)
+        # "no end" (9999) and "never" (0001) as some services write them: turned to UTC they would overflow (#810)
+        t: datetime = v if 1 < v.year < 9999 else v.replace(year=min(max(v.year, 2), 9998))
+        return t if t.tzinfo is not None else t.replace(tzinfo=tz or timezone.utc)
     return None
 
 
@@ -86,7 +88,7 @@ def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[
                 continue
             try:
                 price = float(p)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             if price != price or abs(price) == float("inf"):
                 continue                                  # "nan" / "inf": no price (it would wreck the cheapest-slot ordering)

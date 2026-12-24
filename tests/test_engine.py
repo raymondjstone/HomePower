@@ -58,6 +58,17 @@ def test_parse_rates_octopus_and_nordpool_shapes():
     assert parse_rates(None) == []
 
 
+def test_a_price_without_an_end_or_a_silly_one_never_stops_the_cycle():
+    from datetime import datetime, timedelta, timezone
+    west, east = timezone(timedelta(hours=-5)), timezone(timedelta(hours=13))
+    for tz in (west, east):
+        got = parse_rates({"rates": [{"start": "2026-11-10T00:00:00", "end": "9999-12-31T23:59:59", "value": 0.2},
+                                     {"start": "0001-01-01T00:00:00", "end": "0001-01-01T00:30:00", "value": 9}]}, tz)
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        assert [x.price for x in got if x.start <= now < x.end] == [0.2]                # open-ended: it holds
+    assert parse_rates({"rates": [{"start": "2026-11-10T00:00:00", "value": 10 ** 400}]}) == []
+
+
 def test_hundredths_of_other_currencies_are_known():
     from core.rates import unit_kind
     for u in ("Rp./kWh", "Rp/kWh", "gr/kWh", "øre/kWh", "ct/kWh", "p/kWh"):
