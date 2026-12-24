@@ -116,6 +116,25 @@ sr.querySelector('#fn-grid[data-act="hist"]').dispatchEvent(new w.MouseEvent("cl
 await wait(20);
 must("clicking the grid opens its history", !!sr.querySelector(".modal.hist"));
 
+{ // any number of batteries and sockets, on a phone, a tablet and a wide screen: no circles overlap, nor two labels (#787)
+  const was = [el.data.devices, el.data.sockets], bad = [];
+  for (const [width, wide, lw, lh] of [[340, false, 66, 21], [412, false, 58, 18], [768, true, 64, 21], [1400, true, 42, 13]]) {     // (a label's size in the drawing's units)
+    Object.defineProperty(el, "clientWidth", { value: width, configurable: true });
+    for (let n = 1; n <= 8; n++) for (const m of [0, 1, 5, 12]) for (const port of [false, true]) {
+      el.data.devices = Array.from({ length: n }, (_, i) => ({ device_id: "g" + i, name: "Battery " + i }));
+      el.data.sockets = Array.from({ length: m }, (_, i) => ({ socket_id: "k" + i, name: "Socket " + i, parent: port ? "g" + (i % n) : "" }));
+      const L = el._flowLayout(), at = `${width}px, ${n} batteries, ${m} sockets${port ? " on them" : ""}`;
+      const c = [...L.bats, ...L.sock, { x: L.G.HOUSE[0], y: L.G.HOUSE[1], r: L.G.R + 8 }, { x: L.G.GRID[0], y: L.G.GRID[1], r: L.G.R }];
+      if (c.some((a, i) => c.slice(i + 1).some((b) => Math.hypot(a.x - b.x, a.y - b.y) < a.r + b.r - 3))) bad.push("circles: " + at);
+      if (c.some((a) => a.x - a.r < 0 || a.x + a.r > L.G.W || a.y + a.r > L.G.H)) bad.push("outside: " + at);
+      const l = L.lines.filter((x) => x.key.startsWith("bat:")).map((x) => x.mid);
+      if (l.some((a, i) => l.slice(i + 1).some((b) => Math.abs(a[0] - b[0]) < lw - 6 && Math.abs(a[1] - b[1]) < lh - 6))) bad.push("labels: " + at);
+      if ((L.G.W > 500) !== wide) bad.push("shape: " + at);
+    }
+  }
+  must("any number of batteries and sockets fits without overlapping", !bad.length, bad.slice(0, 8).join("; "));
+  delete el.clientWidth; [el.data.devices, el.data.sockets] = was;
+}
 el.data.devices = []; el._closeModal(); el._lastHtml = null; el._render();
 must("with no batteries it says so", /No batteries yet/.test(sr.getElementById("app").textContent));
 process.exit(failures || process.exitCode ? 1 : 0);

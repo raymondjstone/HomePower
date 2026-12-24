@@ -30,17 +30,23 @@ export default (U) => {
     const OY = socks.length ? G0.SOCK_ROW : 0, down = (p) => [p[0], p[1] + OY];
     const G1 = !socks.length ? G0 : G0 === TALL ? { ...TALL, ...TALL_SOCK }
       : { ...G0, H: G0.H + OY, HOUSE: down(G0.HOUSE), GRID: down(G0.GRID), SOLAR: down(G0.SOLAR), BAT_Y: G0.BAT_Y + OY };
-    const G = kids.length ? { ...G1, H: G1.H + G0.UNDER } : G1;             // a row below the batteries for their own sockets
-    const { R, HOUSE, BAT_Y } = G, HR = R + 8;
-    const span = Math.min(G.SPAN, G.STEP * (n - 1)), r = n > 1 ? Math.max(30, Math.min(R, (span / (n - 1)) * 0.46)) : R;    // never wider than the gap between batteries
-    const bats = ds.map((d, i) => ({ d, i, x: n === 1 ? HOUSE[0] : HOUSE[0] - span / 2 + (span * i) / (n - 1), y: BAT_Y, r }));
+    // more than six batteries on a phone: every other one a row lower (LOW), or their circles would overlap (#787)
+    const tall = G0 === TALL, two = tall && n > 6, span = Math.min(G0.SPAN, G0.STEP * (n - 1)), step = n > 1 ? span / (n - 1) : span;
+    const { R, HOUSE, BAT_Y } = G1, HR = R + 8, r = n > 1 ? Math.max(30, Math.min(R, step * (two ? 0.9 : 0.46))) : R;    // never wider than the gap between batteries
+    const LOW = two ? 2 * r + 34 : 0;                                       // (room for the label over each one of the lower row)
+    // a row below the batteries for their own sockets (KLOW: every other one a row lower, where one row has no room for them)
+    const q = kids.length, rk = Math.max(22, Math.min(G1.SOCK_R - 4, ((G1.W - 40) / q) * 0.4)), KLOW = (G1.W - 40) / q < 2 * rk ? 2 * rk + 6 : 0;
+    const G = { ...G1, H: G1.H + LOW + (q ? G0.UNDER + KLOW : 0) };
+    const bats = ds.map((d, i) => ({ d, i, x: n === 1 ? HOUSE[0] : HOUSE[0] - span / 2 + step * i, y: BAT_Y + (i % 2 ? LOW : 0), r }));
     const lines = [{ key: "grid", ...edge(G.GRID, HOUSE, R, HR) }];
     if (solar) lines.push({ key: "solar", ...edge(G.SOLAR, HOUSE, R, HR) });
     for (const b of bats) {
       const ex = HOUSE[0] + (n > 1 ? ((b.i - (n - 1) / 2) * Math.min(26, 70 / (n - 1))) : 0), ey = HOUSE[1] + HR - 4;
       const sy = b.y - b.r, bend = (sy - ey) * 0.45, c1 = [b.x, sy - bend], c2 = [ex, ey + bend];
-      // the label sits on the curve's middle (t = 0.5 of the cubic)
-      const mx = (b.x + 3 * c1[0] + 3 * c2[0] + ex) / 8, my = (sy + 3 * c1[1] + 3 * c2[1] + ey) / 8;
+      // the label sits on the curve's middle (t = 0.5 of the cubic); with many batteries the lines are close together there:
+      // nearer its battery, every other one at another height, so none covers the next (#787)
+      const t = two ? (b.i % 2 ? 0.09 : 0.2) : n < (tall ? 2 : 6) ? 0.5 : n < 4 ? 0.3 : n === 4 ? 0.2 : b.i % 2 ? 0.42 : 0.15, u = 1 - t;
+      const on = (k) => u * u * u * [b.x, sy][k] + 3 * u * u * t * c1[k] + 3 * u * t * t * c2[k] + t * t * t * [ex, ey][k], mx = on(0), my = on(1);
       lines.push({ key: "bat:" + b.d.device_id, d: `M${b.x},${sy} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${ex},${ey}`, mid: [mx, my] });
     }
     // a battery's own panels: a line from the Solar circle into the battery, carrying what they make. Their power goes into
@@ -67,20 +73,20 @@ export default (U) => {
     }
     // sockets on a battery's backup sockets: a row below the batteries (in the batteries' order, so each sits under or near
     // its own), each joined to the bottom of its battery, the power going from the battery to the socket
-    const q = kids.length, rk = Math.max(22, Math.min(G.SOCK_R - 4, ((G.W - 40) / q) * 0.4)), ky = BAT_Y + G0.UNDER;
+    const ky = BAT_Y + LOW + G0.UNDER;
     // under its own battery where they fit (side by side, centred on it); else spread evenly across the width
     const gap = 2 * rk + 14, near = kids.map((k) => {
       const b = bats.find((x) => x.d.device_id === k.parent), mine = kids.filter((x) => x.parent === k.parent);
       return b.x + (mine.indexOf(k) - (mine.length - 1) / 2) * gap;
     });
     const fits = near.every((x, i) => x - rk >= 10 && x + rk <= G.W - 10 && (i === 0 || x - near[i - 1] >= 2 * rk + 6));
-    const under = kids.map((k, i) => ({ ...k, x: fits ? near[i] : 20 + ((G.W - 40) * (i + 0.5)) / q, y: ky, r: rk }));
+    const under = kids.map((k, i) => ({ ...k, x: fits ? near[i] : 20 + ((G.W - 40) * (i + 0.5)) / q, y: ky + (!fits && i % 2 ? KLOW : 0), r: rk }));
     for (const k of under) {
       const b = bats.find((x) => x.d.device_id === k.parent), mine = under.filter((x) => x.parent === k.parent), j = mine.indexOf(k);
       const sx = b.x + (mine.length > 1 ? (j - (mine.length - 1) / 2) * Math.min(16, 40 / (mine.length - 1)) : 0), sy = b.y + b.r - 4;
       const ey = k.y - k.r, bend = (ey - sy) * 0.45, c1 = [sx, sy + bend], c2 = [k.x, ey - bend];
       const mx = (sx + 3 * c1[0] + 3 * c2[0] + k.x) / 8, my = (sy + 3 * c1[1] + 3 * c2[1] + ey) / 8;
-      lines.push({ key: "sock:" + k.key, d: `M${sx},${sy} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${k.x},${ey}`, mid: [mx, my], nolabel: G0 === TALL || q > 4 });
+      lines.push({ key: "sock:" + k.key, d: `M${sx},${sy} C${c1[0]},${c1[1]} ${c2[0]},${c2[1]} ${k.x},${ey}`, mid: [mx, my], nolabel: G0 === TALL || q > 4 || mine.length > 2 });
     }
     return { bats, lines, solar, G, sock: [...sock, ...under] };
   },
