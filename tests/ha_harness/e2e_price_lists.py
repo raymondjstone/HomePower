@@ -77,7 +77,7 @@ async def main():
     clock.update(h=0, m=10)
     c._price_ask.clear(); c._price_lists.clear(); asked.clear()
     await c._refresh_price_lists()
-    assert asked == [d.isoformat(), (d - timedelta(days=1)).isoformat()] and c._rates().price_at(now()) is not None and len(c._rates().slots) >= 96
+    assert asked == [d.isoformat(), (d - timedelta(days=1)).isoformat()] and c._rates().price_at(now()) is not None and len(c._rates().slots) >= 92      # (23 hours in March)
     clock.update(h=23, m=59)
     c._price_lists["sensor.np"] = [x for x in c._price_lists["sensor.np"] if x.end <= now().astimezone(timezone.utc)]
     assert len(c._rates().slots) == 1                                 # a list that has run out: the sensor's own price
