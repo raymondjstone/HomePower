@@ -186,6 +186,17 @@ async def main():
     from custom_components.homepower.const import SIGNAL_UPDATE
     had = len(out["events"]); async_dispatcher_send(hass, SIGNAL_UPDATE); await asyncio.sleep(0.1)
     assert len(out["events"]) > had, "the live feed did not follow the update signal"
+    # each update says which configuration is in force, so a page left open fetches it again when it was changed elsewhere (#780)
+    async def tag():
+        async_dispatcher_send(hass, SIGNAL_UPDATE); await asyncio.sleep(0.1)
+        return out["events"][-1]["event"]["config_tag"]
+    was = await tag()
+    assert was and was == await tag() == (await call("homepower/get"))[1]["config_tag"]
+    device = mgr.devices["a"]
+    mgr.devices["a"] = {**device, "name": "Changed"}
+    assert await tag() != was
+    mgr.devices["a"] = device
+    assert await tag() == was
     # two pages open: one cycle's view is built once and sent to both (#605); a page's first push is its own, and so is the next cycle
     handler(hass, conn, {"id": 998, "type": "homepower/subscribe"} if schema is False else schema({"id": 998, "type": "homepower/subscribe"}))
     await asyncio.sleep(0.1)

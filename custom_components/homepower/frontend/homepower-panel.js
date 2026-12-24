@@ -74,6 +74,7 @@ class HomePowerPanel extends HTMLElement {
     this._hist = {};
     this._lastSample = 0;
     this._lastRender = 0;
+    this._touched = new Set();      // the settings changed on the page and not saved yet (their fields' ids)
     this._modal = null;
     this._loaded = false;
   }
@@ -178,10 +179,27 @@ class HomePowerPanel extends HTMLElement {
   _subscribe() {
     // the old subscription (if any) is dropped first; it may already be dead (Home Assistant restarted), so failing is fine
     if (this._unsub) this._unsub.then?.((u) => { try { Promise.resolve(u()).catch(() => {}); } catch (e) { /* already gone */ } }, () => {});
-    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
+    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); this._followConfig(ev.config_tag); }, { type: "homepower/subscribe" });
     this._unsub = p;
     Promise.resolve(p).catch(() => { if (this._unsub === p) this._unsub = null; });   // refused (still starting): subscribe again later
   }
+
+  // Something was changed elsewhere (another tab, a phone, the Configure dialog): this page takes it over, so that its next
+  // switch or save does not put the old version back (#780). Not while a form is open (the next update asks again), and what
+  // was changed in Settings here and not saved yet stays.
+  async _followConfig(tag) {
+    if (!tag || !this._loaded || this._modal || this._following || tag === this.data.config_tag) return;
+    this._following = true;
+    try {
+      const data = await this._hass.callWS({ type: "homepower/get" });
+      if (this._modal) return;
+      this.data = data;
+      if (this.tab === "settings") { this._keepForm = this._onlyTouched = true; try { this._render(); } finally { this._keepForm = this._onlyTouched = false; } }
+      else this._tick(true);
+    } catch (e) { /* the next update tries again */ } finally { this._following = false; }
+  }
+
+  _touch(t) { const f = t && t.closest && t.closest('[id^="st-"]'); if (f) this._touched.add(f.id); }
 
   // The server has newer panel files than this page runs (HomePower was updated and Home Assistant restarted): reload the
   // page, which fetches them, so a forced refresh is never needed. Not in the middle of a form (it waits until the form is
@@ -404,7 +422,8 @@ ${esc(where)}</pre></div>`;
     this._lastHtml = html;
     // A header button (Pause, Backup, Away, Safe) redraws the page: keep what was typed into Settings and not yet saved.
     // (Not in the sub-tab just saved (_keepExcept): it shows what was saved, as the backend tidied it.)
-    const keep = (e) => !this._keepExcept || !e.closest(`.setpane[data-sub="${this._keepExcept}"]`);
+    // (After a change made elsewhere (_onlyTouched): only what was changed here, the rest shows the new settings.)
+    const keep = (e) => (!this._keepExcept || !e.closest(`.setpane[data-sub="${this._keepExcept}"]`)) && (!this._onlyTouched || this._touched.has(e.id));
     const typed = this._keepForm && this.tab === "settings" ? [...app.querySelectorAll('[id^="st-"]')].filter((e) => ("value" in e || "checked" in e) && keep(e)).map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]) : null;
     // (and the rows of a list: the load rules added and the grid sources' order, which are not single fields)
     const lists = typed ? this._typedLists(keep) : null;
@@ -520,7 +539,8 @@ ${esc(where)}</pre></div>`;
     if (bg && e.target === bg) return this._closeModal();
     const t = e.target.closest("[data-tab],[data-act]");
     if (!t) return;
-    if (t.dataset.tab) { this._setQ = ""; this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }     // (the settings search starts afresh)
+    this._touch(t);
+    if (t.dataset.tab) { this._setQ = ""; this._touched.clear(); this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }     // (the settings search starts afresh)
     const { act, id } = t.dataset;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
@@ -793,6 +813,7 @@ ${esc(where)}</pre></div>`;
         });
         const ok = await this._call({ type: "homepower/settings/save", settings: this._collectSettings(id) }, (m) => { msg.style.color = ""; msg.textContent = named(m); });
         if (ok) {
+          for (const k of [...this._touched]) { const e = this.shadowRoot.getElementById(k); if (!e || e.closest(`.setpane[data-sub="${id}"]`)) this._touched.delete(k); }
           this._savedNote = id;     // survives the re-render that follows
           this._keepForm = true; this._keepExcept = id;    // what is typed in the other sub-tabs and not saved yet stays
           try { await this._reload(); } finally { this._keepForm = false; this._keepExcept = null; }
@@ -802,7 +823,7 @@ ${esc(where)}</pre></div>`;
       }
       case "ord-up": { const row = t.closest(".ord"); if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); return; }
       case "ord-down": { const row = t.closest(".ord"); if (row.nextElementSibling) row.parentNode.insertBefore(row.nextElementSibling, row); return; }
-      case "add-rule": { this.shadowRoot.getElementById("st-rules").insertAdjacentHTML("beforeend", this._ruleRow({ block: "discharge" })); return; }
+      case "add-rule": { this._touched.add("st-rules"); this.shadowRoot.getElementById("st-rules").insertAdjacentHTML("beforeend", this._ruleRow({ block: "discharge" })); return; }
       case "del-rule": { t.closest(".rule").remove(); return; }
       case "flag":
         if (await this._call({ type: "homepower/flag", flag: t.dataset.flag, enabled: t.dataset.on === "1" }, (m) => alert(m))) { this.live[t.dataset.flag] = t.dataset.on === "1"; this._keepForm = true; this._render(); this._keepForm = false; }
@@ -843,6 +864,7 @@ ${esc(where)}</pre></div>`;
       case "open-setting": return this._openSetting(t.dataset.k);
       case "tariff-preset": {
         const r = this.shadowRoot;
+        for (const k of ["offpeak_start", "offpeak_end", "offpeak_extra", "dear_windows", "offpeak_auto"]) this._touched.add("st-" + k);
         r.getElementById("st-offpeak_start").value = t.dataset.a; r.getElementById("st-offpeak_end").value = t.dataset.b;
         r.getElementById("st-offpeak_extra").value = t.dataset.x || "";
         const dear = r.getElementById("st-dear_windows");
@@ -851,6 +873,7 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "tariff-lines": {     // the common tariffs (and yours) as comparison lines; lines already there are kept
+        this._touched.add("st-compare_tariffs");
         const box = this.shadowRoot.getElementById("st-compare_tariffs"), have = new Set(box.value.split("\n").map((l) => l.split(";")[0].trim().toLowerCase()).filter(Boolean));
         const add = String(this.live.tariff_lines || "").split("\n").filter((l) => l && !have.has(l.split(";")[0].trim().toLowerCase())).slice(0, Math.max(0, 8 - have.size));   // (8 at most: core/tariffs.py)
         box.value = [box.value.trim(), ...add].filter(Boolean).join("\n");
@@ -933,6 +956,7 @@ ${esc(where)}</pre></div>`;
 
   async _change(e) {
     const t = e.target;
+    this._touch(t);
     if (t.dataset && t.dataset.akind && this._ankerEd) { this._ankerEdRead(); return this._ankerWeekModal(); }   // an Anker slot's kind: its power and level fields follow (#613)
     const day = /^aw-(\d+)-d(\d)$/.exec(t.id || "");                // a day ticked in one group of the Anker editor leaves the others
     if (day && t.checked) { for (const box of this.shadowRoot.querySelectorAll(`[id$="-d${day[2]}"][id^="aw-"]`)) if (box !== t) box.checked = false; return; }
@@ -958,6 +982,7 @@ ${esc(where)}</pre></div>`;
   }
 
   _input(e) {
+    this._touch(e.target);
     if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();
     if (String(e.target.id || "").startsWith("reg-q-")) this._regFilter(e.target.id.slice(6));

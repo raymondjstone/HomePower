@@ -60,6 +60,14 @@ def _settings(entry: ConfigEntry[Any], secrets: bool = False) -> dict[str, Any]:
     return out
 
 
+def _config_tag(mgr: HomePowerManager, entry: ConfigEntry[Any] | None) -> str:
+    """Changes whenever the configuration does: a page left open then fetches it again (#780). Says nothing of what is in it."""
+    import hashlib
+
+    rows = (mgr.devices, mgr.schedules, mgr.goals, mgr.meters, mgr.sockets, mgr.scenes, _settings(entry) if entry else None)
+    return hashlib.sha256(repr(rows).encode()).hexdigest()[:12]
+
+
 def _payload(hass: HomeAssistant) -> dict[str, Any]:
     from . import ASSET_TAG, VERSION               # here, not at the top: __init__ imports this module
 
@@ -67,6 +75,7 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
     return {
         # asset_tag: which panel files this server serves; a page still running older ones reloads itself (homepower-panel.js)
         "versions": {"homepower": VERSION, "home_assistant": HA_VERSION, "asset_tag": ASSET_TAG},
+        "config_tag": _config_tag(mgr, entry),
         "devices": mgr.public_devices(),
         "schedules": list(mgr.schedules.values()),
         "goals": list(mgr.goals.values()),
@@ -137,6 +146,7 @@ async def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConn
             else:
                 try:
                     view = coord.view()
+                    view["config_tag"] = _config_tag(coord.manager, _entry(hass))
                 except Exception:  # noqa: BLE001 - never let a drawing bug escape into Home Assistant's dispatcher every cycle
                     coord._log_failure("live view", "could not build the panel's live view")
                     return
