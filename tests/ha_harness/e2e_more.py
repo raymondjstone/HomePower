@@ -316,6 +316,10 @@ async def main():
     hass.states.async_set("water_heater.tank", "eco", {"temperature": "junk"})
     await coord._release_heat()                          # a target that does not read: not touched, forgotten
     assert not coord.heat_held
+    coord.heat_held["water_heater.tank"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
+    hass.states.async_set("water_heater.tank", "unavailable", {})
+    await coord._release_heat()                          # not answering while HomePower stops: put back by the next start (#827)
+    assert coord.more_dump()["heat"]["water_heater.tank"]["base"] == 50.0
     hass.states.async_remove("water_heater.tank")
     coord.heat_held["water_heater.tank"] = coord.heat_held.get("water_heater.tank") or __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
     await coord._release_heat()                          # gone from Home Assistant: forgotten

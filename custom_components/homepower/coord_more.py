@@ -291,6 +291,8 @@ class MoreMixin:
         back: list[tuple[str, float]] = []
         for ent, h in list(self.heat_held.items()):
             st = self.hass.states.get(ent)
+            if st is not None and st.state in ("unavailable", "unknown"):
+                continue                 # not answering now: still held, and saved, so the next start puts it back (#827)
             try:
                 cur = _real(st.attributes.get("temperature")) if st is not None else None
             except (TypeError, ValueError):
