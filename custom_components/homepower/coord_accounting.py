@@ -50,6 +50,7 @@ class AccountingMixin:
         _export_price_now: Any
         _grid_charging: Any
         _house_load: Any
+        _whole_draw: Any
         _house_now: Callable[[dict[str, Any]], int | None]
         _divert_power: Any
         power_eff: Any
@@ -185,12 +186,14 @@ class AccountingMixin:
                        pv_used_kwh=pv_used_in)
         load_w = self._house_load(actuals, grid, pv or 0.0)
         l_in, _ = self.meter.add("load", wall, load_w)
-        self.usage.add(now, g_in, g_out, l_in, pv_in)
+        draw_w = self._whole_draw(actuals, grid, load_w)
+        port_in, _ = self.meter.add("ports", wall, None if draw_w is None or load_w is None else draw_w - load_w)
+        self.usage.add(now, g_in, g_out, l_in, pv_in, port_in)
         try:
             self._account_sockets(now, wall, price)
         except Exception:  # noqa: BLE001 - a socket's figures must never stop the house's
             _LOGGER.debug("could not count the sockets' energy", exc_info=True)
-        self.profile.record(now, load_w)
+        self.profile.record(now, draw_w)               # (what the batteries feed: the backup sockets too, #784)
         caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
 
         def stored(did: str, act: Actual) -> float | None:   # kWh it holds now (the week's efficiency counts what it kept)

@@ -1319,6 +1319,7 @@ export default {
  "overview.last_read": "Last read ",
  "overview.last_write_failed": "Last write failed",
  "overview.lasts_at": "lasts at {p0}",
+ "overview.lasts_at_with_backup": "lasts at {p0} (house and backup sockets)",
  "overview.limits_this_scene_sets_leave_empty": "Limits this scene sets (leave empty to keep the current value)",
  "overview.manual_until": "Manual: {label} until {p0}",
  "overview.max_in": "max {p0} in",

@@ -226,11 +226,15 @@ class UsageHistory:
                 try:
                     if isinstance(v.get("load"), list) and isinstance(v.get("pv"), list) and len(v["load"]) == 48 and len(v["pv"]) == 48:      # days recorded before house load was kept have neither
                         self.days[k]["load"], self.days[k]["pv"] = [num(x) for x in v["load"]], [num(x) for x in v["pv"]]
+                        if isinstance(v.get("port"), list) and len(v["port"]) == 48:
+                            self.days[k]["port"] = [num(x) for x in v["port"]]
                 except (TypeError, ValueError):
                     pass                                                               # damaged: that day simply has no load figures
 
-    def add(self, t: datetime, import_kwh: float, export_kwh: float, load_kwh: float = 0.0, pv_kwh: float = 0.0) -> None:
-        if import_kwh <= 0 and export_kwh <= 0 and load_kwh <= 0 and pv_kwh <= 0:
+    def add(self, t: datetime, import_kwh: float, export_kwh: float, load_kwh: float = 0.0, pv_kwh: float = 0.0,
+            port_kwh: float = 0.0) -> None:
+        """`port_kwh`: used by the sockets on the batteries' backup ports, which the house's load leaves out (#784)."""
+        if import_kwh <= 0 and export_kwh <= 0 and load_kwh <= 0 and pv_kwh <= 0 and port_kwh <= 0:
             return
         d = self.days.setdefault(t.strftime("%Y-%m-%d"), {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * 48})
         i = t.hour * 2 + t.minute // 30
@@ -239,11 +243,13 @@ class UsageHistory:
         if "load" in d:              # a day that began before the upgrade stays without load figures: they would be half a day
             d["load"][i] += load_kwh
             d["pv"][i] += pv_kwh
+            if port_kwh > 0:
+                d.setdefault("port", [0.0] * 48)[i] += port_kwh
         for old in sorted(self.days)[:-self.KEEP_DAYS]:
             del self.days[old]
 
     def dump(self) -> dict[str, Any]:
-        return {k: {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv") if n in v} for k, v in self.days.items()}
+        return {k: {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv", "port") if n in v} for k, v in self.days.items()}
 
 
 # ---------------------------------------------------------------- weekly battery health
@@ -558,25 +564,27 @@ class BatteryFigures:
     max_charge_w: float = 0.0
 
 
-def combine(items: list[BatteryFigures], load_w: float | None = None) -> dict[str, Any]:
+def combine(items: list[BatteryFigures], load_w: float | None = None, draw_w: float | None = None) -> dict[str, Any]:
     """Totals across every online battery: charge level (capacity weighted), stored and usable energy, flow, and how long
-    the battery would last at the current draw / take to fill."""
+    the battery would last at the current draw / take to fill. `draw_w`: the house and the sockets on the batteries' backup
+    ports, which the house's figure `load_w` leaves out (#784)."""
+    draw_w = load_w if draw_w is None else draw_w
     on: list[Any] = [BatteryFigures(b.capacity_wh, max(0.0, min(100.0, b.soc)), b.online, b.power_w, b.min_soc, b.load_w, b.max_charge_w)
           for b in items if b.online and b.soc is not None and b.capacity_wh > 0]    # a bad reading cannot push totals out of range
     if not on:
         return {"online": 0, "total": len(items), "soc": None, "stored_kwh": None, "usable_kwh": None, "capacity_kwh": None,
-                "flow_w": None, "load_w": load_w, "runtime_h": None, "full_in_h": None}
+                "flow_w": None, "load_w": load_w, "draw_w": draw_w, "runtime_h": None, "full_in_h": None}
     cap = sum(b.capacity_wh for b in on)
     stored = sum(b.capacity_wh * b.soc / 100 for b in on)
     usable = sum(b.capacity_wh * max(0.0, b.soc - b.min_soc) / 100 for b in on)
     flow = sum(b.power_w or 0.0 for b in on)
-    draw = max(0.0, -flow) if flow < -20 else (load_w if load_w and load_w > 20 else None)
+    draw = max(0.0, -flow) if flow < -20 else (draw_w if draw_w and draw_w > 20 else None)
     runtime = usable / draw if draw else None
     room = sum(b.capacity_wh * (100 - b.soc) / 100 for b in on)
     full = room / flow if flow > 20 else None
     return {"online": len(on), "total": len(items), "soc": round(100 * stored / cap, 1), "stored_kwh": round(stored / 1000, 2),
             "usable_kwh": round(usable / 1000, 2), "capacity_kwh": round(cap / 1000, 2), "flow_w": round(flow),
-            "load_w": None if load_w is None else round(load_w),
+            "load_w": None if load_w is None else round(load_w), "draw_w": None if draw_w is None else round(draw_w),
             "runtime_h": None if runtime is None else round(runtime, 1), "full_in_h": None if full is None else round(full, 1)}
 
 

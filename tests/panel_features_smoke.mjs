@@ -16,6 +16,14 @@ p._hass = { states: {} };
 const must = (name, ok) => { console.log(ok ? "ok  " : "FAIL", name); if (!ok) process.exitCode = 1; };
 const hb = p._homeBattery();
 must("home battery card", hb.includes("Home battery") && hb.includes("52%") && hb.includes("16.8 h"));
+{ // what the backup sockets draw counts in how long the batteries last, and is said (#784)
+  const was = p.live.combined;
+  p.live.combined = { ...was, flow_w: 0, load_w: 800, draw_w: 1500, runtime_h: 5.6 };
+  must("lasts at: with the backup sockets", p._homeBattery().includes("lasts at 1.50 kW (house and backup sockets)"));
+  p.live.combined = { ...was, flow_w: 0, load_w: 800, draw_w: 800, runtime_h: 10.5 };
+  must("lasts at: the house alone", p._homeBattery().includes("lasts at 800 W") && !p._homeBattery().includes("backup sockets"));
+  p.live.combined = was;
+}
 must("tariff banner (estimated)", p._tariffBanner().includes("estimated") && p._tariffBanner().includes("goto-tariff"));
 p.data.settings = {}; const keep = p.live.tariff_inferred; p.live.tariff_inferred = null; p.live.price_now = 0.2;
 must("no banner for per-slot prices", p._tariffBanner() === "");

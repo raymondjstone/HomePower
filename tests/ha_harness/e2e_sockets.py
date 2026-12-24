@@ -311,6 +311,21 @@ async def main():
     worked = {**real, "sb": dataclasses.replace(real["sb"], ac_w=None)}
     assert round(house(worked, True) - house(worked, False)) == 120, "no AC figure (worked out): they are"
     coord.socket_readings["fridge"] = {**coord.socket_readings["fridge"], "stale": False}
+    # everything the batteries feed: the house and those sockets, whichever way the battery's figure counts them (#784)
+    for acts in (real, apart):
+        assert coord._ports_total_w(acts) == 120, acts["sb"]
+        assert coord._whole_draw(acts, 5000.0, 400.0) == 520 and coord._whole_draw(acts, None, 400.0) == 400
+        assert coord._whole_draw(acts, 5000.0, None) is None
+    out = {**real, "sb": dataclasses.replace(real["sb"], ac_port_apart=True, outlets_w=300.0, eps_w=None)}
+    assert coord._ports_total_w(out) == 300, "the battery says its outlets give more than the known sockets take"
+    comb = coord._combined({**real, "sb": dataclasses.replace(real["sb"], power_w=0.0)})
+    assert comb["draw_w"] == comb["load_w"] + 120, comb
+    coord.usage.days.clear()
+    for _ in range(3):                                   # (one cycle to begin counting, the next adds its share)
+        coord._socket_last = {"fridge": (120.0, time.monotonic())}
+        await coord.async_refresh()
+        await asyncio.sleep(0.05)
+    assert coord.meter.totals.get("ports_in", 0) > 0 and any(sum(d.get("port", [])) > 0 for d in coord.usage.days.values()), coord.usage.days
     # a battery whose backup sockets power the house (a house wired to run from them): the sockets on them are the house's
     await mgr.save_device({**mgr.devices["sb"], "backup_powers_house": True})
     assert mgr.devices["sb"]["backup_powers_house"] is True and mgr.sockets["fridge"]["parent"] == "sb", "the socket's own setting kept"

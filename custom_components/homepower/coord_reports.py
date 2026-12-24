@@ -91,6 +91,7 @@ class ReportsMixin:
         _forecast_by_day: Any
         _has_solar: Any
         _house_load: Any
+        _whole_draw: Any
         _solar_total: Any
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]
@@ -185,9 +186,9 @@ class ReportsMixin:
             t = later(t, timedelta(minutes=30))          # (real time: the hour the clocks repeat counted, the skipped one not)
             hours += 0.5
         if hours is None:
-            # what the house uses now (the same figure as everywhere: _house_load), not one battery's own load figure
+            # what the house uses now (the same figure as everywhere: _house_load), and the sockets on the batteries' backup ports
             acts = self.shown_actuals()
-            now_w = self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0)
+            now_w = self._whole_draw(acts, self.last_grid, self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0))
             basis = "the load right now"
             hours = wh / now_w if now_w and now_w > 0 else None
         # (rounded as Overview's total usable is shown, to 0.01 then 0.1, so the two figures side by side agree)

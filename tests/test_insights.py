@@ -560,3 +560,29 @@ def test_a_half_hour_barely_seen_is_not_learned():
     p.record(t + timedelta(minutes=30), 100)                       # the next half-hour: the last one is over
     kind, i = LoadProfile._slot(t)
     assert p.n[kind][i] == 0
+
+
+def test_backup_sockets_count_in_how_long_the_batteries_last_and_in_the_replay():
+    """What the sockets on a backup port draw is fed by the batteries too, though the house's figure leaves it out (#784)."""
+    from core.insights import UsageHistory
+    from core.tariffs import parse_tariffs
+    from core.whatif import simulate
+
+    b = [BatteryFigures(10000, 50, True, 0, 10)]
+    assert combine(b, 500)["runtime_h"] == 8.0 and combine(b, 500)["draw_w"] == 500
+    c = combine(b, 500, 1000)
+    assert c["runtime_h"] == 4.0 and c["load_w"] == 500 and c["draw_w"] == 1000
+    h = UsageHistory()
+    t = datetime(2026, 12, 1, 12, 0)
+    h.add(t, 0, 0, 0.0, 0.0, 0.0)
+    assert h.days == {}
+    h.add(t, 0.5, 0, 0.2, 0.0)
+    assert "port" not in h.days["2026-12-01"]
+    h.add(t, 0, 0, 0.0, 0.0, 0.3)
+    again = UsageHistory(h.dump())
+    assert again.days["2026-12-01"]["port"][24] == 0.3 and again.dump() == h.dump()
+    bad = h.dump()
+    bad["2026-12-01"]["port"] = [1, 2]
+    assert "port" not in UsageHistory(bad).days["2026-12-01"]
+    got = simulate(again.days, parse_tariffs("Flat; peak=0.2")[0], 0.0, 0.0)
+    assert abs(got["import_kwh"] - 0.5) < 1e-6, got

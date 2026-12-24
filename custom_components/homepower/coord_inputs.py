@@ -65,6 +65,7 @@ class InputsMixin:
         manager: HomePowerManager
         settings: AppSettings
         _big_loads: Any
+        _ports_total_w: Any
 
     def _glow(self) -> dict[str, str]:
         """Entities of the Hildebrand Glow (DCC) integration, if it is set up: its live electricity power sensor
@@ -402,6 +403,13 @@ class InputsMixin:
                     return a.load_w
         reported = [a.load_w for a in actuals.values() if a.online and a.load_w is not None and a.load_w >= 0]
         return max(reported) if reported else None
+
+    def _whole_draw(self, actuals: dict[str, Actual], grid: float | None, house_w: float | None) -> float | None:
+        """Everything the batteries may have to feed: the house's use (`house_w`, from _house_load) and the sockets on their
+        backup ports, which that figure leaves out (#784). For how long they last and the usual use that is learned."""
+        if house_w is None or grid is None:        # (with no grid reading the figure is a meter's or a battery's own, as it is)
+            return house_w
+        return house_w + float(self._ports_total_w(actuals))
 
     def _takes_other_solar(self, actuals: dict[str, Actual]) -> set[str]:
         """Batteries that soak up solar from another inverter by themselves (its surplus shows at the house's grid, which

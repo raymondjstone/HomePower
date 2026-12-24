@@ -451,7 +451,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             items.append(BatteryFigures(c.capacity_wh, act.soc, act.online, act.power_w, c.min_soc, act.load_w, c.max_charge_w))
         # the house's use, worked out as everywhere else (_house_load): not just the largest load any battery reports
         load = self._house_load(actuals, self.last_grid, self._solar_total(actuals) or 0.0)
-        return combine(items, load)
+        return combine(items, load, self._whole_draw(actuals, self.last_grid, load))
 
     # ------------------------------------------------------------------ the loop
     _asked_for_keys = False
