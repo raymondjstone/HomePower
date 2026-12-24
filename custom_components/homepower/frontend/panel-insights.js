@@ -529,7 +529,7 @@ export default (U) => {
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-sync"></ha-icon>${_t("insights.batteries_since_homepower_started_recording")}</h2>
         <div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.charged")}</th><th>${_t("insights.discharged")}</th><th>${_t("insights.round_trip")}</th><th>${_t("insights.cycles")}</th></tr>${rows || ""}</table></div>
         <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.these_are_also_home_assistant_sensors")}</p></div>
-      <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:chart-areaspline"></ha-icon>${_t("insights.history", { rng })}</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}
+      <div class="card" style="margin-top:16px"><h2 style="flex-wrap:wrap"><ha-icon icon="mdi:chart-areaspline"></ha-icon>${_t("insights.history", { rng })}</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}
         ${this._lineChart(powerSeries, "W", "power")}<h2 style="margin-top:16px">${_t("insights.charge_level")}</h2>${this._lineChart(socSeries, "%", "soc")}</div>`;
   },
 

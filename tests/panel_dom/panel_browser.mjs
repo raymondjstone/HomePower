@@ -212,6 +212,9 @@ for (const tab of tabs) {
   if (info.overflowX) console.log("  too wide:", await page.evaluate(() => [...window.__panel.shadowRoot.querySelectorAll("*")]
     .filter((e) => e.getBoundingClientRect().right > window.innerWidth + 2 && !e.closest("nav"))
     .map((e) => `${e.tagName} [${(e.textContent || "").trim().slice(0, 30)}]`).slice(0, 6).join(" | ")));
+  const cut = await page.evaluate(() => [...window.__panel.shadowRoot.querySelectorAll(".tl .nm, [data-act=range]")]
+    .filter((e) => e.scrollWidth > e.clientWidth + 3 || e.getBoundingClientRect().right > window.innerWidth + 2).map((e) => e.textContent.trim()));
+  must(`phone, tab ${tab}: names on the day chart and the history buttons are whole (#782)`, !cut.length, cut.join(", "));
   must(`phone, tab ${tab}: renders and fits the width`, info.cards > 0 && !info.overflowX && !info.wide.length, JSON.stringify({ overflowX: info.overflowX, wide: info.wide }));
   await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
 }
