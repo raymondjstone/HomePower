@@ -507,6 +507,14 @@ def test_published_prices_outlive_their_sensor(monkeypatch):
     assert c._export_table() is None
 
 
+def test_a_number_that_is_no_reading_is_refused():
+    base = sys.modules[coordinator.Snapshot.__module__]
+    for v in ("nan", "inf", 10 ** 400):
+        with pytest.raises(ValueError, match="not a finite number"):
+            base._real(v)
+    assert base._real("2.5") == 2.5
+
+
 def test_cheap_now_changes_only_with_the_price():
     """Judged from the start of the price under way, each price by how long it lasts (#805)."""
     c = bare()

@@ -132,7 +132,10 @@ _PRIVATE_KEY = re.compile(r"ssid|wifi|passw|pwd|mac|sn$|serial|lat$|lon$|lng$|la
 def _real(v: Any) -> float:
     """A sensor's number, or ValueError. "nan" and "inf" parse as floats but are no reading: let one through and a forecast,
     price or temperature turns the plan into NaN, which stops the decision engine every cycle."""
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError as err:             # (a whole number of hundreds of digits)
+        raise ValueError("not a finite number") from err
     if f != f or f in (float("inf"), float("-inf")):
         raise ValueError("not a finite number")
     return f

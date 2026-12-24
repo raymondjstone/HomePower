@@ -20,7 +20,7 @@ MAX_POINTS = 25        # the target is never raised by more than this many point
 
 
 def to_celsius(value: float, unit: str | None) -> float:
-    u = (unit or "").upper().replace("°", "").strip()
+    u = str(unit or "").upper().replace("°", "").strip()
     return (value - 32) * 5 / 9 if u == "F" else value - 273.15 if u == "K" else value     # (Home Assistant has kelvin too)
 
 
