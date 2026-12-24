@@ -284,7 +284,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -
 
 def _remove_panel(hass: HomeAssistant) -> None:
     """HomePower turned off or deleted: its sidebar panel and Lovelace card go. Not on a reload (saving some settings
-    reloads HomePower): the panel stays, so whoever has it open stays in it."""
+    reloads HomePower): the panel stays, so whoever has it open stays in it. The Repairs it raised go too: nothing would
+    clear them any more (#804)."""
+    from .coord_base import clear_repairs
+    clear_repairs(hass)
     try:
         from homeassistant.components import frontend
 

@@ -8,6 +8,7 @@ import logging
 from collections import deque
 from dataclasses import dataclass, field
 
+from .const import DOMAIN
 from .core.models import Actual, Desired
 from .core.reconcile import Decision
 
@@ -56,6 +57,18 @@ def repair_id(key: str) -> str:
 
     slug = re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_")[:60]
     return f"{slug}_{hashlib.sha1(key.encode()).hexdigest()[:8]}"
+
+
+def clear_repairs(hass: Any) -> None:
+    """Drop every problem HomePower filed under Settings > Repairs."""
+    try:
+        from homeassistant.helpers import issue_registry as ir
+
+        for dom, iid in list(ir.async_get(hass).issues):
+            if dom == DOMAIN:
+                ir.async_delete_issue(hass, DOMAIN, iid)
+    except Exception:  # noqa: BLE001 - Repairs unavailable
+        _LOGGER.debug("could not clear old repairs", exc_info=True)
 
 
 def x1_limits_take(state: dict[str, Any], did: str) -> tuple[dict[str, Any], dict[str, Any]]:

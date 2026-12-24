@@ -23,7 +23,7 @@ from .core.rates import RateTable
 from .core.sanity import CHARGING_W, grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree, reverse_fix
 from .core.reconcile import Decision
 from .core.serde import ValidationError
-from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, ACTION_SNOOZE, ACTION_BACKUP, ACTION_HOLD, REPAIR_KINDS, repair_id)
+from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, ACTION_SNOOZE, ACTION_BACKUP, ACTION_HOLD, REPAIR_KINDS, clear_repairs, repair_id)
 from .drivers.local_http import err_words
 
 SILENT_LINE_S = 86400.0     # a silenced alert is written in the event log once a day at most
@@ -201,14 +201,7 @@ class AlertsMixin:
 
     def _clear_stale_repairs(self) -> None:
         """At start: Repairs left by the last run are dropped. Any problem that is still there is raised again within minutes."""
-        try:
-            from homeassistant.helpers import issue_registry as ir
-
-            for dom, iid in list(ir.async_get(self.hass).issues):
-                if dom == DOMAIN:
-                    ir.async_delete_issue(self.hass, DOMAIN, iid)
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("could not clear old repairs", exc_info=True)
+        clear_repairs(self.hass)
 
     def _log_alert(self, who: str, key: str, ev: str, msg: str) -> None:
         """An alert's line in the event log. A silenced one that comes and goes would push everything else out of it (seen
