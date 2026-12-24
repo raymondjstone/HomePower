@@ -489,6 +489,7 @@ class ReportsMixin:
                                                        "min_soc": a.config.caps.min_soc, "grid_meter": a.config.extra.get("grid_meter", "auto"),
                                                        "solar": a.config.extra.get("solar", "auto"),
                                                        "control_enabled": bool(a.config.extra.get("control_enabled", True))} for a in self.adapters},
+                "meter_delay_s": getattr(getattr(self, "_grid_lag", None), "delay_s", None),     # found out (#823)
                 "readings_log": self.reading_log.dump() if getattr(self, "reading_log", None) is not None else None,
                 # (their entity conditions left out, as entity ids are in the settings: a replay treats them as met)
                 "schedules": [{k: v for k, v in x.items() if "entity" not in k} for x in getattr(self.manager, "schedules", {}).values()],

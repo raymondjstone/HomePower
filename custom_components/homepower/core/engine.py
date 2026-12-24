@@ -404,10 +404,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # Never get in the way of solar charging: not this battery's own panels, nor surplus from anywhere else in the house. Surplus a
     # battery is soaking up never shows at the meter, and a battery's discharge going out is not solar: so the batteries are taken out of
     # the reading (else: hold, release, hold...).
-    # (a held battery waits for a little more of it: no holding and releasing around nothing)
-    surplus_w = 150 if any(d.commanded is Mode.HOLD for d in w.devices) else 50
+    # (a held battery waits for a little more of it, and one that is not held for a little more import: no holding and releasing
+    # around nothing)
+    surplus_w, import_w = (150, 100) if any(d.commanded is Mode.HOLD for d in w.devices) else (50, 250)
     solar_about = (any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
-                   or (w.grid_w is not None and w.grid_fresh and w.grid_w <= 100 and w.grid_w - online_net < -surplus_w))   # clearly importing: not surplus
+                   or (w.grid_w is not None and w.grid_fresh and w.grid_w <= import_w and w.grid_w - online_net < -surplus_w))   # clearly importing: not surplus
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         want, reason = None, ""

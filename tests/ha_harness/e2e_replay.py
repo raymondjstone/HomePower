@@ -36,6 +36,7 @@ async def main():
     assert "secret" not in flat and "my_meter" not in flat and "private" not in flat, flat
     await h.stop()
     assert len(debug["readings_log"]["rows"]) == 12 and debug["battery_setup"]["a"]["capacity_wh"] > 0, debug.keys()
+    assert debug["meter_delay_s"] == 0.0
 
     first = await R.replay(debug)
     assert len(first) == 12 and all("a" in r["decisions"] for r in first), first[:2]

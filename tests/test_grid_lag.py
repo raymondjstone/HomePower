@@ -116,3 +116,40 @@ def test_a_reading_no_home_could_have_is_no_reading():
     e.add("grid", 0, 1000.0)
     assert e.add("grid", 60, 1e12) == (0.0, 0.0) and e.add("grid", 120, 1000.0) == (0.0, 0.0)
     assert round(e.add("grid", 180, 1000.0)[0], 4) == round(1 / 60, 4)
+
+
+def _learnt(late_s, source="m", swing=1500, own=False, noise=60, cycles=60, age=0.0):
+    """A home read every 10 s for `cycles`, its meter `late_s` behind what its time says; what is learnt of that."""
+    import random
+    r, g, power, seen = random.Random(3), GridLag(), {}, []
+    for k in range(cycles):
+        t = 10.0 * k
+        house = 500 + r.uniform(-noise, noise) + (1500 if 20 <= k % 40 < 26 else 0)
+        power[t] = -(power_before if own else 0.0) if own and k else float(swing if k % 5 < 2 else 0)
+        power_before = house
+        seen.append((t, house + power[t]))
+        g.note(t, {"a": Actual(online=True, power_w=power[t])})
+        read = [w for at, w in seen if at <= t - late_s - age]
+        if read:
+            g.learn(source, read[-1], age, t)
+    return g
+
+
+def test_how_late_a_meter_is_is_found_out_from_what_the_batteries_do():
+    """A sensor that passes on what its meter showed a little earlier: with the wrong delay the house's own use would jump
+    about each time a battery changes (#823)."""
+    assert [_learnt(s).delay_s for s in (0, 10, 20, 30)] == [0.0, 10.0, 20.0, 30.0]
+    assert _learnt(10, age=10.0).delay_s == 10.0                      # on top of the age it does say
+    assert _learnt(10, swing=100).delay_s == 0.0                      # too little to tell by
+    assert _learnt(0, own=True).delay_s == 0.0                        # a battery following the house itself, a prompt meter
+    assert _learnt(10, cycles=6).delay_s == 0.0                       # not yet sure
+    g = _learnt(10)
+    g.note(600.0, {"a": Actual(online=True, power_w=2000.0)})
+    assert g.now_w(500.0, None, 600.0) == 500.0 + 2000.0 - g._at(g._seen["a"], 590.0)
+    assert g.now_w(500.0, 0.0, 600.0, 60.0) == 500.0 + 2000.0 - g._mean(g._seen["a"], 540.0, 600.0)      # an average: as it was
+    g.learn("m", None, 0.0, 610.0)
+    assert g.delay_s == 10.0
+    g.learn("m", 500.0, 0.0, 610.0, 300.0)
+    assert g.delay_s == 10.0
+    g.learn("another meter", 500.0, 0.0, 610.0)
+    assert g.delay_s == 0.0

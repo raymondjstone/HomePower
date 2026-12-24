@@ -248,3 +248,10 @@ def test_one_export_price_all_day_does_not_stop_and_start_selling():
         plans = [plan_day(T0 + timedelta(seconds=10 * k), slots, lambda t: .3, lambda a, h, w=load: w * h, 1300, 7200) for k in range(150)]
         # the same energy in what is left of this half-hour: more power each time, and never none
         assert all(2500 < a.export_now_w <= b.export_now_w for a, b in zip(plans, plans[1:])), (load, [p.export_now_w for p in plans])
+
+
+def test_a_moment_of_import_does_not_hold_batteries_that_are_storing_spare_sun():
+    """600 W of sun going in, and 120 W of import for one reading (a cloud, a kettle): all were held, and let go again (#821)."""
+    for grid, commanded, held in ((120.0, None, False), (120.0, Mode.HOLD, True), (280.0, None, True)):
+        r = _wants([_dev("a", 50, 700.0, commanded), _dev("b", 50, 0.0, commanded)], grid, Settings(save_for_peak=True), cheap_now=True)
+        assert ("b" in r.wants and r.wants["b"].mode is Mode.HOLD) is held, (grid, commanded, r.reasons)

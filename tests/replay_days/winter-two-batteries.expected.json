@@ -1045,77 +1045,77 @@
  {
   "t": "2026-12-03T00:25:00+00:00",
   "decisions": {
-   "garage": "charge 2482 W: goal 'Morning'",
+   "garage": "charge 2450 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T00:30:00+00:00",
   "decisions": {
-   "garage": "charge 2536 W: goal 'Morning'",
+   "garage": "charge 2477 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T00:35:00+00:00",
   "decisions": {
-   "garage": "charge 2584 W: goal 'Morning'",
+   "garage": "charge 2501 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T00:40:00+00:00",
   "decisions": {
-   "garage": "charge 2620 W: goal 'Morning'",
+   "garage": "charge 2519 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T00:45:00+00:00",
   "decisions": {
-   "garage": "charge 2643 W: goal 'Morning'",
+   "garage": "charge 2530 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T00:50:00+00:00",
   "decisions": {
-   "garage": "charge 2650 W: goal 'Morning'",
+   "garage": "charge 2534 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T00:55:00+00:00",
   "decisions": {
-   "garage": "charge 2641 W: goal 'Morning'",
+   "garage": "charge 2529 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T01:00:00+00:00",
   "decisions": {
-   "garage": "charge 2616 W: goal 'Morning'",
+   "garage": "charge 2517 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T01:05:00+00:00",
   "decisions": {
-   "garage": "charge 2578 W: goal 'Morning'",
+   "garage": "charge 2498 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T01:10:00+00:00",
   "decisions": {
-   "garage": "charge 2530 W: goal 'Morning'",
+   "garage": "charge 2474 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T01:15:00+00:00",
   "decisions": {
-   "garage": "charge 2475 W: goal 'Morning'",
+   "garage": "charge 2446 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
@@ -1199,21 +1199,21 @@
  {
   "t": "2026-12-03T02:15:00+00:00",
   "decisions": {
-   "garage": "charge 2482 W: goal 'Morning'",
+   "garage": "charge 2450 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T02:20:00+00:00",
   "decisions": {
-   "garage": "charge 2537 W: goal 'Morning'",
+   "garage": "charge 2477 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T02:25:00+00:00",
   "decisions": {
-   "garage": "charge 2584 W: goal 'Morning'",
+   "garage": "charge 2501 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
@@ -1585,13 +1585,13 @@
   "t": "2026-12-03T06:50:00+00:00",
   "decisions": {
    "garage": "charge 1304 W: goal 'Morning'",
-   "loft": "charge 1112 W: goal 'Morning'"
+   "loft": "charge 773 W: goal 'Morning'"
   }
  },
  {
   "t": "2026-12-03T06:55:00+00:00",
   "decisions": {
-   "garage": "charge 2362 W: goal 'Morning'",
+   "garage": "charge 2267 W: goal 'Morning'",
    "loft": "hold: goal 'Morning'"
   }
  },
