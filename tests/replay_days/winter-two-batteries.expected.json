@@ -422,183 +422,183 @@
  {
   "t": "2026-12-02T17:00:00+00:00",
   "decisions": {
-   "garage": "discharge 194 W: peak shaving",
-   "loft": "discharge 133 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:05:00+00:00",
   "decisions": {
-   "garage": "discharge 161 W: peak shaving",
-   "loft": "discharge 109 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:10:00+00:00",
   "decisions": {
-   "garage": "discharge 129 W: peak shaving",
-   "loft": "discharge 87 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:15:00+00:00",
   "decisions": {
-   "garage": "discharge 101 W: peak shaving",
-   "loft": "discharge 67 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:20:00+00:00",
   "decisions": {
-   "garage": "discharge 79 W: peak shaving",
-   "loft": "discharge 52 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:25:00+00:00",
   "decisions": {
-   "garage": "discharge 66 W: peak shaving",
-   "loft": "discharge 42 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:30:00+00:00",
   "decisions": {
-   "garage": "discharge 61 W: peak shaving",
-   "loft": "discharge 39 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:35:00+00:00",
   "decisions": {
-   "garage": "discharge 66 W: peak shaving",
-   "loft": "discharge 43 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:40:00+00:00",
   "decisions": {
-   "garage": "discharge 81 W: peak shaving",
-   "loft": "discharge 52 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:45:00+00:00",
   "decisions": {
-   "garage": "discharge 105 W: peak shaving",
-   "loft": "discharge 65 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:50:00+00:00",
   "decisions": {
-   "garage": "discharge 135 W: peak shaving",
-   "loft": "discharge 83 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T17:55:00+00:00",
   "decisions": {
-   "garage": "discharge 167 W: peak shaving",
-   "loft": "discharge 106 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:00:00+00:00",
   "decisions": {
-   "garage": "discharge 206 W: peak shaving",
-   "loft": "discharge 124 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:05:00+00:00",
   "decisions": {
-   "garage": "discharge 241 W: peak shaving",
-   "loft": "discharge 144 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:10:00+00:00",
   "decisions": {
-   "garage": "discharge 273 W: peak shaving",
-   "loft": "discharge 159 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:15:00+00:00",
   "decisions": {
-   "garage": "discharge 298 W: peak shaving",
-   "loft": "discharge 171 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:20:00+00:00",
   "decisions": {
-   "garage": "discharge 316 W: peak shaving",
-   "loft": "discharge 176 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:25:00+00:00",
   "decisions": {
-   "garage": "discharge 327 W: peak shaving",
-   "loft": "discharge 173 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:30:00+00:00",
   "decisions": {
-   "garage": "discharge 318 W: peak shaving",
-   "loft": "discharge 173 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:35:00+00:00",
   "decisions": {
-   "garage": "discharge 305 W: peak shaving",
-   "loft": "discharge 162 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:40:00+00:00",
   "decisions": {
-   "garage": "discharge 284 W: peak shaving",
-   "loft": "discharge 146 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:45:00+00:00",
   "decisions": {
-   "garage": "discharge 254 W: peak shaving",
-   "loft": "discharge 127 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:50:00+00:00",
   "decisions": {
-   "garage": "discharge 221 W: peak shaving",
-   "loft": "discharge 106 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T18:55:00+00:00",
   "decisions": {
-   "garage": "discharge 180 W: peak shaving",
-   "loft": "discharge 90 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T19:00:00+00:00",
   "decisions": {
-   "garage": "discharge 147 W: peak shaving",
-   "loft": "discharge 68 W: peak shaving"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
   "t": "2026-12-02T19:05:00+00:00",
   "decisions": {
-   "garage": "auto: handing back to the battery",
-   "loft": "auto: handing back to the battery"
+   "garage": "no instruction: it runs itself",
+   "loft": "no instruction: it runs itself"
   }
  },
  {
@@ -1486,71 +1486,71 @@
  {
   "t": "2026-12-03T05:40:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T05:45:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T05:50:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T05:55:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T06:00:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T06:05:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T06:10:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T06:15:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T06:20:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T06:25:00+00:00",
   "decisions": {
-   "garage": "no instruction: it runs itself",
-   "loft": "no instruction: it runs itself"
+   "garage": "hold: held: its goal would only buy the charge back at this price or more",
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
