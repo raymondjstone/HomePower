@@ -137,6 +137,41 @@ async def runs(h):
     print("runs     : two with one switch last to the end of the later one")
 
 
+async def run_and_sun(h):
+    """One switch (an immersion heater) for both an appliance run and the spare solar: on until the last of them is over (#840)."""
+    c, hass, on = h.coord, h.hass, {"v": False}
+    c.shown_actuals = lambda: {"a": Actual(online=True, soc=99, power_w=0.0)}
+    c._replan = lambda now: False
+    hass.services.async_register("homeassistant", "turn_on", lambda call: on.__setitem__("v", True))
+    hass.services.async_register("homeassistant", "turn_off", lambda call: on.__setitem__("v", False))
+    c.settings = replace(c.settings, divert_entity="switch.i", divert_export_w=500, divert_min_soc=50)
+    for sun_ends, last in ((60, 100), (160, 162)):               # the run from minute 40 to 100, the sun from minute 10
+        c.diverter = type(c.diverter)()
+        c._divert_told_off.clear()
+        c.appliances.clear()
+        c.appliances["r"] = ap.Run("r", "switch.i", 60, (T0 + timedelta(hours=9)).isoformat(), (T0 + timedelta(minutes=40)).isoformat(), 0.1)
+        minutes = []
+        for s in range(0, 200 * 60, 10):
+            hass.states.async_set("switch.i", "on" if on["v"] else "off")
+            await c._run_appliances(T0 + timedelta(seconds=s))
+            await c._divert(1e4 + s, {}, -2000.0 if 600 <= s < sun_ends * 60 else 900.0)
+            await hass.async_block_till_done()
+            if on["v"]:
+                minutes.append(s / 60)
+        assert minutes[0] == 12 and last - 1 < minutes[-1] <= last + 1 and len(minutes) == round((minutes[-1] - minutes[0]) * 6) + 1, (sun_ends, minutes[0], minutes[-1])
+        assert c.appliances["r"].state == "done" and not c.diverter.on and not h.mgr.divert_on
+    # stopping HomePower: a run's switch is left on (the run goes on after the restart), the spare solar's is not
+    for running in (True, False):
+        c.appliances["r"].state = "running" if running else "done"
+        c.diverter.on, h.mgr.divert_on, c._divert_entity, on["v"] = True, "switch.i", "switch.i", True
+        await c._release_diverter()
+        assert on["v"] is running and not c.diverter.on and not h.mgr.divert_on
+    c.appliances.clear()
+    c._divert_told_off.clear()
+    c.settings = replace(c.settings, divert_entity="")
+    print("both     : one switch for a run and the spare solar stays on until both are over")
+
+
 async def spare_solar(h):
     c, hass = h.coord, h.hass
     c.settings = replace(c.settings, divert_entity="switch.w2", divert_export_w=500, divert_min_soc=50)
@@ -303,6 +338,7 @@ async def main():
     h = await Home().start()
     await heating(h)
     await runs(h)
+    await run_and_sun(h)
     await spare_solar(h)
     await diverter(h)
     await solar_limit(h)

@@ -23,6 +23,7 @@ from .coord_base import _LOGGER
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from .core.insights import Diverter
     from .manager import HomePowerManager
 
 DOMAINS = ("switch", "input_boolean")
@@ -43,6 +44,7 @@ class ApplianceMixin:
         _log: Any
         _off_tries: dict[str, float]
         _run_prices: dict[str, int | None]
+        diverter: Diverter
 
     async def plan_appliance(self, entity_id: str, minutes: int, by: str, switch_off: bool = True) -> dict[str, Any]:
         """Find the cheapest `minutes` before the next `by` (HH:MM) and keep the run; the switch goes on then."""
@@ -125,8 +127,12 @@ class ApplianceMixin:
         await self.manager.save_runtime()
 
     def _shared(self, run: ap.Run) -> bool:
-        """Another run has the same switch on: it is not switched off under it (#833)."""
-        return any(r.state == "running" and r.entity_id == run.entity_id and r.id != run.id for r in self.appliances.values())
+        """Another run (#833) or the spare solar (#840) has the same switch on: it is not switched off under it."""
+        return self.run_has(run.entity_id, run.id) or (self.diverter.on and self.settings.divert_entity == run.entity_id)
+
+    def run_has(self, entity_id: str, but: str = "") -> bool:
+        """Does a run (other than `but`) have this switch on now?"""
+        return any(r.state == "running" and r.entity_id == entity_id and r.id != but for r in self.appliances.values())
 
     def _silent(self, entity_id: str) -> bool:
         """Unavailable (or gone): Home Assistant takes a command for it and does nothing, without an error (#828)."""

@@ -292,6 +292,7 @@ async def main():
     calls = []
     hass.services.async_register("homeassistant", "turn_on", callback(lambda call: calls.append(("on", call.data["entity_id"]))))
     hass.services.async_register("homeassistant", "turn_off", callback(lambda call: calls.append(("off", call.data["entity_id"]))))
+    hass.states.async_set("switch.immersion", "off")
     coord.apply_settings({"divert_entity": "switch.immersion", "divert_export_w": 500, "divert_min_soc": 50})
     acts = {"a": coord._snap.devices["a"].actual}
     await coord._divert(1000.0, acts, -900.0); await coord._divert(1130.0, acts, -900.0)

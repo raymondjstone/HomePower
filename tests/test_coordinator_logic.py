@@ -1023,6 +1023,7 @@ def test_a_diverted_load_that_cannot_be_switched_off_while_stopping_stays_rememb
         raise OSError("switch gone")
     c.hass = types.SimpleNamespace(services=types.SimpleNamespace(async_call=fail))
     c.diverter, c._divert_entity, c._divert_told_off = Diverter(), "switch.immersion", {}
+    c.appliances = {}
     c.diverter.on, c.manager.divert_on = True, "switch.immersion"
     asyncio.run(c._release_diverter())
     assert c.diverter.on and c.manager.divert_on == "switch.immersion"
@@ -1049,6 +1050,7 @@ def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
                                    states=types.SimpleNamespace(get=lambda e: types.SimpleNamespace(state=state[e]) if e in state else None))
     c.manager.divert_on, c.manager.save_runtime = "", nothing
     c.diverter, c._divert_entity, c._divert_told_off, c._paid_now, c._cheap_now = Diverter(), ent, {}, False, False
+    c.appliances = {}
     c._divert_power, c._log, c._divert_restored = nothing, lambda _w, msg: logs.append(msg), False
     c._combined, c.shown_actuals = lambda _a: {"soc": 100.0}, lambda: {}
     c.settings = types.SimpleNamespace(divert_entity=ent, divert_cheap=False, divert_export_w=500, divert_min_soc=95)

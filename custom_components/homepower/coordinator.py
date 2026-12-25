@@ -1219,6 +1219,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         ent = getattr(self, "_divert_entity", "") or getattr(self.manager, "divert_on", "")
         if not (ent and getattr(self, "diverter", None) is not None and (self.diverter.on or ent in self._divert_told_off)):
             return
+        if self.run_has(ent):                       # its appliance run goes on after a restart, and switches it off (#840)
+            self.diverter.on, self.manager.divert_on = False, ""
+            return
         try:
             await asyncio.wait_for(self.hass.services.async_call("homeassistant", "turn_off", {"entity_id": ent}, blocking=True),
                                    HANDBACK_TIMEOUT_S)

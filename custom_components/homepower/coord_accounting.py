@@ -57,6 +57,7 @@ class AccountingMixin:
         _whole_draw: Any
         _house_now: Callable[[dict[str, Any]], int | None]
         _divert_power: Any
+        run_has: Any
         power_eff: Any
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]
@@ -124,13 +125,18 @@ class AccountingMixin:
             else:
                 await self._divert_off(s.divert_entity, now_s)
             self.hass.async_create_task(self.manager.save_runtime())
-            self._log("divert", f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
+            left = act == "off" and s.divert_entity not in self._divert_told_off
+            self._log("divert", f"{s.divert_entity} left on for its appliance run (no surplus)" if left else f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
         # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import
         await self._divert_power(now_s, self.diverter.on, grid, cheap and soc is not None, act == "on")
 
     async def _divert_off(self, ent: str, now_s: float) -> None:
         """The surplus load switched off, and remembered until its switch reads off: one that does not answer at that moment
         takes no command, without an error, and would run on the grid from then on (#826)."""
+        if self.run_has(ent):          # an appliance run has it on: left to that run, which switches it off at its end (#840)
+            self._divert_told_off.pop(ent, None)
+            self.manager.divert_on = ""
+            return
         self._divert_told_off[ent] = now_s
         await self._switch(ent, False)
 
