@@ -16,6 +16,7 @@ from datetime import datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
+from .core.alerts import Often
 from .core.extras import CarbonLog, CrossLog, FullCharge, VoltageLog, cross_w, divert_power, divert_scale, idle_risen, in_quiet, payback, yearly
 from .core.engine import own_charge_limit
 from .core.models import Actual
@@ -85,6 +86,7 @@ class ExtrasMixin:
         held_raw, sent_raw = q.get("held"), q.get("sent")
         held: dict[Any, Any] = held_raw if isinstance(held_raw, dict) else {}
         sent: list[Any] = sent_raw if isinstance(sent_raw, list) else []
+        self._often = Often()
         self._quiet_held: dict[str, tuple[str, bool]] = {str(k): (str(v[0]), bool(v[1])) for k, v in held.items()
                                                          if isinstance(v, (list, tuple)) and len(v) == 2}
         self._quiet_sent: set[str] = {k for k in sent if isinstance(k, str)}
@@ -219,6 +221,17 @@ class ExtrasMixin:
         if raised and key in self._restored_sent:
             self._restored_sent.discard(key)   # still standing from before a restart: already on the phone (#400)
             return
+        if raised:
+            told = self._often.raised(key, message, dt_util.utcnow().timestamp())
+            if told is None:
+                return                         # it keeps coming and going: sent only if it lasts (#855)
+            message = told
+        elif not self._often.ended(key):
+            return
+        await self._phone_now(key, message, raised)
+
+    async def _phone_now(self, key: str, message: str, raised: bool) -> None:
+        """... or once the quiet hours are over."""
         if key.split(":", 1)[0] in URGENT_KINDS or not self._quiet_now():
             self._quiet_held.pop(key, None)
             await self._phone_send(key, message, raised)
@@ -235,6 +248,7 @@ class ExtrasMixin:
         """Taken down with nothing to say (a bare take-down, or silenced): a message still held for it in quiet hours is
         dropped, so the phone is not told in the morning about a problem that has already gone; and one that did reach the
         phone is no longer due a "Resolved" (else the next one raised and resolved in quiet hours would be sent as resolved)."""
+        self._often.ended(key)
         self._quiet_held.pop(key, None)
         self._quiet_sent.discard(key)
         self._restored_sent.discard(key)
@@ -244,6 +258,8 @@ class ExtrasMixin:
         self._restored_sent.discard(key)
 
     async def _flush_quiet(self, now: datetime) -> None:
+        for key, message in self._often.lasting(now.timestamp()):
+            await self._phone_now(key, message, True)
         if not self._quiet_held or self._quiet_now(now):
             return
         held, self._quiet_held = self._quiet_held, {}

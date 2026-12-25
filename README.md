@@ -1286,7 +1286,9 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 
 Alerts appear under **Settings > Repairs** while the problem lasts; heads-ups and summaries appear as Home Assistant
 notifications. Both optionally go to a `notify.*` service as well. An alert still standing after Home Assistant restarts
-(an update, say) is not sent to the phone again; one that cleared meanwhile is sent the next time it comes.
+(an update, say) is not sent to the phone again; one that cleared meanwhile is sent the next time it comes. An alert that keeps
+coming and going (a battery on a weak Wi-Fi link) is sent to the phone four times in a day at most, the last one saying so; after
+that only when it lasts an hour. A power cut, a battery's own alarm or protection, and a trial's messages are always sent.
 
 - **Pushover (optional, Settings > Pushover):** tick *Also send alerts to Pushover*. With Home Assistant's Pushover
   integration set up, messages go through its notify service and its own keys; without it, type your user key and an

@@ -42,6 +42,45 @@ class AlertTracker:
         return dropped
 
 
+OFTEN = 3                    # the phone is told of the same alert this many times in a day, then once that it keeps happening
+OFTEN_DAY_S = 86400.0
+OFTEN_LASTS_S = 3600.0       # after that, only of one that has lasted this long
+ALWAYS = ("grid", "alarm", "protect", "trial")       # a power cut, the battery's own alarms: each one matters
+KEEPS_ON = " This has happened several times today: from now on your phone is told only when it lasts an hour."
+
+
+class Often:
+    """Phone messages about an alert that comes and goes, a battery on a weak link say: about 100 a day without this (#855)."""
+
+    def __init__(self) -> None:
+        self._times: dict[str, list[float]] = {}          # when each alert was raised in the last day
+        self._untold: dict[str, tuple[float, str]] = {}   # raised without telling the phone: (when, the message)
+
+    def raised(self, key: str, message: str, now: float) -> str | None:
+        """What the phone is told of an alert raised now; None: nothing."""
+        kind, _, target = key.partition(":")
+        if not target or kind in ALWAYS:
+            return message
+        times = self._times[key] = [*(t for t in self._times.get(key, []) if 0 <= now - t < OFTEN_DAY_S), now]
+        if len(times) <= OFTEN:
+            return message
+        if len(times) == OFTEN + 1:
+            return message + KEEPS_ON
+        self._untold[key] = (now, message)
+        return None
+
+    def ended(self, key: str) -> bool:
+        """An alert is over: was the phone told of it (and so is to be told that it is over)?"""
+        return self._untold.pop(key, None) is None
+
+    def lasting(self, now: float) -> list[tuple[str, str]]:
+        """The alerts the phone was not told of that have lasted: to be sent now (key, message)."""
+        out = [(k, m) for k, (t, m) in self._untold.items() if now - t >= OFTEN_LASTS_S]
+        for k, _m in out:
+            del self._untold[k]
+        return out
+
+
 def silenceable(key: Any) -> bool:
     """Whether `key` can name a silenced alert: one battery's or meter's ("kind:id"), or the tariff check. A saved or restored
     one that cannot (damaged) is dropped, rather than failing to end its snooze every cycle (#650)."""

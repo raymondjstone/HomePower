@@ -179,6 +179,19 @@ async def main():
     assert "CO2" not in coord._monthly_text(now) and not any("co2_kg" in r for r in coord.monthly_reports(now))
     print("monthly  : CO2 in the report")
 
+    # ---- a battery that comes and goes does not flood the phone; one that then stays away is told (#855)
+    sent.clear()
+    for _ in range(7):
+        await coord._notify("offline:z", "Z stopped answering", True)
+        await coord._notify("offline:z", "Z stopped answering", False)
+    assert len(sent) == 8 and "several times today" in sent[6]["message"] and sent[7]["message"].startswith("Resolved"), sent
+    await coord._notify("offline:z", "Z stopped answering", True)
+    await coord._flush_quiet(now)
+    assert len(sent) == 8
+    await coord._flush_quiet(now + timedelta(hours=2))
+    await coord._notify("offline:z", "Z stopped answering", False)
+    assert [m["message"] for m in sent[8:]] == ["Z stopped answering", "Resolved: Z stopped answering"], sent[8:]
+
     # ---- quiet hours: held unless urgent, a problem raised and resolved meanwhile never sent, the rest sent when they end
     h = now.hour
     save(quiet_start=f"{(h - 1) % 24:02d}:00", quiet_end=f"{(h + 1) % 24:02d}:59")
