@@ -1,5 +1,12 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.35", items: [
+  [829, "Batteries driven through another integration: taken as handed back while that integration was unavailable, and left held or charging", "fixed"],
+  [828, "Appliance runs: a switch that is unavailable at the start or end of a run is taken as switched", "fixed"],
+  [827, "Heating as storage: a target raised or lowered is never put back when the thermostat is unavailable while HomePower stops", "fixed"],
+  [826, "Spare solar load: stays on, running on the grid, if its switch does not answer when it is switched off", "fixed"],
+  [825, "Anker: a battery that was already in third-party control goes on charging or discharging after it is handed back", "fixed"],
+  [824, "Safe mode: a battery that was unreachable when it was switched on is never handed back while a schedule, goal or backup applies", "fixed"],
+  [823, "Import limit with a meter that reads a little late: a battery is switched between charging and hold all night", "fixed"],
   [822, "Peak shaving cuts down a battery that already covers the whole house by itself", "fixed"],
   [821, "Several batteries: a full one feeds the ones charging from the grid at night, and a goal's battery starts and stops", "fixed"],
   [820, "Paid export on a sunny day: the battery fills a little, sells it and fills again, many times an hour", "fixed"],
