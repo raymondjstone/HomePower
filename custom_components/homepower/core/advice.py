@@ -692,7 +692,7 @@ def delay_value(start: datetime, now: datetime, unit: str | None, lo: float, hi:
     """What to set an appliance's own delay-start number to so that it starts at `start` (its unit: h, min or s), and "long"
     when that is cut to the longest delay it allows (it starts earlier than planned) or "short" when it is raised to its
     shortest (later than planned). Rounded down to its step, so otherwise it never starts later than planned."""
-    secs = max(0.0, (start - now).total_seconds())
+    secs = max(0.0, (start.astimezone(timezone.utc) - now.astimezone(timezone.utc)).total_seconds())     # real hours, over a clock change too (#860)
     u = str(unit or "h").strip().lower()
     v = secs / 3600 if u in ("h", "hr", "hrs", "hour", "hours") else secs if u in ("s", "sec", "secs", "second", "seconds") else secs / 60
     st = step if step > 0 else 1.0

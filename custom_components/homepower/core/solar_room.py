@@ -17,7 +17,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 STEP = timedelta(minutes=15)
@@ -44,11 +44,13 @@ class SolarDay:
 def peak_energy(e0: float, t0: datetime, day: SolarDay, base_kw: float, battery_pays: Callable[[datetime], bool],
                 floor_kwh: float) -> float:
     """Highest energy the battery reaches between t0 and sunset when it starts at e0."""
-    e, top, t = e0, e0, t0
-    while t < day.sunset:
-        nxt = min(t + STEP, day.sunset)
+    # stepped in real time: local times of one zone ignore a clock change between them (#860)
+    zone, sunset = t0.tzinfo, day.sunset.astimezone(timezone.utc)
+    e, top, t = e0, e0, t0.astimezone(timezone.utc)
+    while t < sunset:
+        nxt = min(t + STEP, sunset)
         net = day.energy(t, nxt) - base_kw * (nxt - t).total_seconds() / 3600
-        if net < 0 and not battery_pays(t):
+        if net < 0 and not battery_pays(t.astimezone(zone)):
             net = 0.0                    # cheap-rate period: the grid supplies what solar cannot
         e = max(floor_kwh, e + net) if e >= floor_kwh else e + max(net, 0.0)
         top = max(top, e)

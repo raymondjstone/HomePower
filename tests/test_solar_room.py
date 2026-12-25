@@ -113,3 +113,20 @@ def test_battery_charging_itself_overnight_is_held_at_the_ceiling():
     # once held (power 0) it stays held a little below the line, not flapping
     held = dev(soc=69, power=0, release=True)
     assert compute(world([held], now=NIGHT, cheap_now=True, solar_ceiling={"a": 70})).wants["a"].mode is Mode.HOLD
+
+
+@pytest.mark.parametrize("day", [datetime(2026, 3, 29, tzinfo=UTC), datetime(2026, 10, 25, tzinfo=UTC), D])
+def test_room_counts_real_hours_over_a_clock_change(day):
+    """The cheap rate ends before the clocks change: the use until sunrise is counted in real hours (#860)."""
+    from zoneinfo import ZoneInfo
+    home = ZoneInfo("Europe/London")
+    end, rise, sset = day - timedelta(hours=1), day + timedelta(hours=6.5), day + timedelta(hours=17.5)
+    seen = []
+
+    def pays(t):
+        seen.append(t)
+        return True
+    real = max_start_kwh(10, 1, end, SolarDay(rise, sset, 9), 0.4, ALWAYS)
+    local = max_start_kwh(10, 1, end.astimezone(home), SolarDay(rise.astimezone(home), sset.astimezone(home), 9), 0.4, pays)
+    assert local == pytest.approx(real, abs=1e-6) and 1 < real < 10
+    assert all(t.tzinfo is home for t in seen)            # the cheap hours are asked about on the home's clock

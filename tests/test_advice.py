@@ -290,6 +290,10 @@ def test_delay_value():
     assert delay_value(now + timedelta(hours=30), now, "hours", 0, 24, 0.5) == (24, "long")        # cut to its longest (#266)
     assert delay_value(now - timedelta(hours=1), now, None, 1, 24, 0) == (1, "short")             # raised to its shortest (#274)
     assert delay_value(now + timedelta(minutes=5), now, "s", 0, 86400, 1) == (300, "")            # in seconds, not minutes (#266)
+    from zoneinfo import ZoneInfo
+    home = ZoneInfo("Europe/London")            # both on the home's clock, the clocks changing between them (#860)
+    assert delay_value(datetime(2026, 3, 29, 5, tzinfo=home), datetime(2026, 3, 28, 23, tzinfo=home), "h", 0, 24, 1) == (5, "")
+    assert delay_value(datetime(2026, 10, 25, 5, tzinfo=home), datetime(2026, 10, 24, 23, tzinfo=home), "h", 0, 24, 1) == (7, "")
 
 
 # ---------------------------------------------------------------- the settings behind them
