@@ -1,5 +1,6 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.35", items: [
+  [830, "Paid export with a plain export price sensor: not started late in a half-hour, and never by a large battery with a low output", "fixed"],
   [829, "Batteries driven through another integration: taken as handed back while that integration was unavailable, and left held or charging", "fixed"],
   [828, "Appliance runs: a switch that is unavailable at the start or end of a run is taken as switched", "fixed"],
   [827, "Heating as storage: a target raised or lowered is never put back when the thermostat is unavailable while HomePower stops", "fixed"],
