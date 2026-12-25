@@ -129,11 +129,75 @@ async def spare_solar(h):
     print("solar    : a load that is not there yet is switched on once it is")
 
 
+async def solar_limit(h):
+    """800 W of plug-in solar, the house using 150 W, exporting costing money for two hours in the middle."""
+    from custom_components.homepower.meter_sources import EntityMeterSource
+
+    c, hass = h.coord, h.hass
+    dev = {"limit": 800.0, "sent": [], "now": 0.0, "sets": 0, "loses": 0}
+    cfg = {"meter_id": "pv", "name": "Balcony", "kind": "entities", "limit_entity": "number.pv", "rated_w": 800,
+           "channels": [{"key": "solar", "role": "solar", "entity": "sensor.pv"}]}
+
+    def solar():
+        return min(800.0, dev["limit"])
+    c._curtail_grid = lambda: 150.0 - solar()
+    c._price_now = lambda rates, now: None
+    c.settings = replace(c.settings, solar_curtail=True)
+    for unit, scale, step in (("W", 1.0, 1), ("%", 8.0, 1), ("%", 8.0, 10)):
+        for lag in (0, 45, 200):
+            for loses in (0, 1):
+                dev.update(limit=800.0, sent=[], now=0.0, sets=0, loses=loses)
+
+                def show():
+                    hass.states.async_set("number.pv", str(round(dev["limit"] / scale, 3)),
+                                          {"min": 0, "max": 800 / scale, "step": step, "unit_of_measurement": unit})
+                    hass.states.async_set("sensor.pv", str(solar()), {"unit_of_measurement": "W"})
+
+                def set_value(call):
+                    dev["sets"] += 1
+                    w = call.data["value"] * scale
+                    if w == 800 and dev["loses"]:            # a put-back its cloud accepts and forgets
+                        dev["loses"] -= 1
+                        return
+                    dev["sent"].append((dev["now"] + lag, w))
+                hass.services.async_register("number", "set_value", set_value)
+                show()
+                src = EntityMeterSource(hass, cfg)
+                c.meters = [(cfg, src)]
+                c._init_curtail({})
+                low = []
+                for t in range(0, 4 * 3600, 10):
+                    dev["now"] = t
+                    while dev["sent"] and dev["sent"][0][0] <= t:
+                        dev["limit"] = dev["sent"].pop(0)[1]
+                    show()
+                    c._export_price_now = lambda rates, now: -0.05 if 3600 <= t < 3 * 3600 else 0.05
+                    c.meter_readings = {"pv": await src.read()}
+                    await c._curtail_solar(None, float(t), None)
+                    if 2 * 3600 <= t < 3 * 3600:
+                        low.append(dev["limit"])
+                assert dev["limit"] == 800 and not c.curtail_held, (unit, step, lag, loses, dev, c.curtail_held)
+                assert 100 <= min(low) and max(low) <= 230 and dev["sets"] <= 8, (unit, step, lag, loses, min(low), max(low), dev)
+                # stopping while the lowered limit is not shown yet: put back all the same
+                if lag:
+                    dev["sent"].clear()
+                    c._export_price_now = lambda rates, now: -0.05
+                    for t in (20000.0, 20040.0):
+                        await c._curtail_solar(None, t, None)
+                    assert c.curtail_held and dev["sent"]
+                    dev["loses"] = 0
+                    await c.release_curtail()
+                    assert dev["sent"][-1][1] == 800 and not c.curtail_held, dev
+    c.meters, c.settings = [], replace(c.settings, solar_curtail=False)
+    print("limit    : the solar limit is back at the user's own, late, lost or in coarse steps")
+
+
 async def main():
     h = await Home().start()
     await heating(h)
     await runs(h)
     await spare_solar(h)
+    await solar_limit(h)
     await h.stop()
     print("E2E switched loads OK")
 

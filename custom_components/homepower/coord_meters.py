@@ -304,6 +304,7 @@ class CoordMetersMixin:
         raw = d.get("curtail")
         kept: dict[Any, Any] = raw if isinstance(raw, dict) else {}
         self.curtail_held: dict[str, curtail.Held] = {k: h for k, v in kept.items() if isinstance(k, str) and (h := curtail.held_from(v))}
+        self._curtail_sent: dict[str, tuple[float, float, curtail.Held | None]] = {}    # limit before the last one sent, when, held if put back
         self._curtail_at = -1e18
         self._curtail_over = 0
         self._curtail_set = -1e18           # (the clock when a limit was last changed)
@@ -338,7 +339,7 @@ class CoordMetersMixin:
 
         held: dict[str, curtail.Held] = getattr(self, "curtail_held", {})
         s = self.settings
-        if not s.solar_curtail and not held:
+        if not s.solar_curtail and not held and not self._curtail_sent:
             return
         if wall - self._curtail_at < curtail.EVERY_S:
             return
@@ -353,16 +354,27 @@ class CoordMetersMixin:
             self._curtail_why = curtail.reason(exp, s.engine.export_limit_w)
             self._curtail_code = curtail.reason_code(exp)
         invs: list[curtail.Inverter] = []
+        waiting = False
         for mid, src in srcs.items():
             r = self.meter_readings.get(mid)
-            if mid not in held and (allow is None or (r is not None and r.info.get("asleep"))):
+            if mid not in held and (allow is None and mid not in self._curtail_sent or r is not None and r.info.get("asleep")):
                 continue                                    # nothing to do with this one: not asked, or asleep for the night
             try:
                 lim, lo, hi = await asyncio.wait_for(src.limit_get(), CURTAIL_TIMEOUT_S)
+                step = src.limit_step() if hasattr(src, "limit_step") else 0.0
             except Exception as err:  # noqa: BLE001 - one inverter that cannot be read is left alone, never stops control
                 self._log_failure(f"curtail {mid}", "could not read the output limit of %s: %s", mid, err)
                 continue
-            invs.append(curtail.Inverter(mid, lim, lo, hi, r.solar_w if r is not None and r.online else None))
+            if self._curtail_late(mid, lim, wall):          # it does not show the last limit sent yet (#835)
+                if allow is not None or mid not in held:
+                    waiting = True
+                    continue
+                lim = None                                  # no reason to limit it any more: put back without waiting
+            invs.append(curtail.Inverter(mid, lim, lo, hi, r.solar_w if r is not None and r.online else None, step))
+        if waiting and allow is not None:
+            return                                          # nothing is cut or raised by a grid reading it is still to change
+        for mid in [m for m in self._curtail_sent if m not in srcs]:
+            del self._curtail_sent[mid]
         for mid in [m for m in held if m not in srcs]:
             held.pop(mid)        # (removed, or no longer limited: delete_meter / save_meter put its limit back, or could not)
         actions, new_held, self._curtail_over = curtail.decide(allow, self._curtail_grid(), invs, held, self._curtail_over)
@@ -378,9 +390,31 @@ class CoordMetersMixin:
                     new_held.pop(mid, None)                 # never set: nothing to put back
                 continue
             self._curtail_set = _time.monotonic()
+            was = next(i.limit_w for i in invs if i.id == mid)
+            if was is None or abs(was - watts) <= 1:
+                self._curtail_sent.pop(mid, None)
+            else:
+                self._curtail_sent[mid] = (was, wall, None if mid in new_held else held.get(mid))
             what = f"limited to {watts:.0f} W ({self._curtail_why})" if mid in new_held else f"put back to {watts:.0f} W"
             self._log("solar", f"{names.get(mid, mid)} output {what}")
         self.curtail_held = new_held
+
+    def _curtail_late(self, mid: str, lim: float | None, wall: float) -> bool:
+        """The inverter still shows the limit it had before the last one sent: OpenDTU shows a limit once the inverter has
+        answered by radio, a cloud's number minutes later. Not the user's own change meanwhile. One put back that never shows
+        it is put back again (#835)."""
+        from .core.curtail import SETTLE_S
+
+        sent = self._curtail_sent.get(mid)
+        if sent is None or lim is None:
+            return False
+        if abs(lim - sent[0]) <= 1:
+            if wall - sent[1] < SETTLE_S:
+                return True
+            if sent[2] is not None:
+                self.curtail_held[mid] = sent[2]
+        del self._curtail_sent[mid]
+        return False
 
     async def release_curtail(self, only: str | None = None) -> None:
         """Every output limit HomePower lowered put back (or one meter's, `only`, before it is removed). A limit that cannot be
@@ -399,8 +433,9 @@ class CoordMetersMixin:
                 continue
             try:
                 lim, _lo, hi = await asyncio.wait_for(src.limit_get(), CURTAIL_TIMEOUT_S)
-                inv = curtail.Inverter(mid, lim, 0.0, hi, None)
-                if curtail.is_ours(inv, h):
+                inv = curtail.Inverter(mid, lim, 0.0, hi, None, src.limit_step() if hasattr(src, "limit_step") else 0.0)
+                sent = self._curtail_sent.pop(mid, None)
+                if curtail.is_ours(inv, h) or sent is not None and lim is not None and abs(lim - sent[0]) <= 1:
                     await asyncio.wait_for(src.limit_set(curtail.back_to(inv, h)), CURTAIL_TIMEOUT_S)
                     self._log("solar", f"{names.get(mid, mid)} output limit put back to {curtail.back_to(inv, h):.0f} W")
                 held.pop(mid)

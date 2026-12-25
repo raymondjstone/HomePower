@@ -353,6 +353,11 @@ class EntityMeterSource:
         # never below a few % of its size: a microinverter at 0 W (a Hoymiles' absolute limit takes 0) may stop and not restart
         return now, max(lo * scale, top * OpenDtuMeterSource.MIN_PCT / 100), top
 
+    def limit_step(self) -> float:
+        """The steps the limit goes in, in watts (10 % of an 800 W inverter: 80)."""
+        st, scale = self._limit_scale()
+        return max(0.0, _attr_float(st, "step", 0.0)) * scale
+
     async def limit_set(self, watts: float) -> None:
         st, scale = self._limit_scale()
         value = watts / scale

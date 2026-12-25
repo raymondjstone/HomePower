@@ -1479,7 +1479,7 @@ small), so a card has something to show the day it is switched on.
   it (2 by default), and otherwise puts back your own. A target you change yourself while it is raised is left as you set
   it until the next period, and every target is put back when HomePower stops, is paused or is in a test run (one a heater
 does not take in time is tried again: the next minute, or at the next start). Within each
-  entity's own range and step; one switched off is left alone, and so is a thermostat while it cools (or is in auto).
+  entity's own range and step; one switched off is left alone (what HomePower changed is put back once it is on), and so is a thermostat while it cools (or is in auto).
 - **Limit plug-in solar output** (Settings > Paid export, #498): turns a plug-in solar inverter's
   output limit down while exporting costs money or goes over the export limit, and back afterwards. See
   [Plug-in solar](#plug-in-solar) and [docs/solar/limiting-output.md](docs/solar/limiting-output.md).
