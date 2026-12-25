@@ -331,7 +331,7 @@ async def main():
         await coord._divert_power(5500.0, True, -500.0)               # nan or inf in its range: left alone too (#653)
         await hass.async_block_till_done()
     hass.states.async_set("input_number.diverter", "unknown", {"min": 0, "max": 3000})
-    await coord._divert_power(5600.0, True, -500.0)                   # its value unknown: from the bottom, no step
+    await coord._divert_power(5570.0, True, -500.0)                   # its value unknown: from the bottom, no step
     await hass.async_block_till_done()
     assert len(calls) == n + 1 and calls[-1]["value"] == 500.0, calls
     # a number in kW (#603): 900 W spare moves a 1.0 kW setting to 1.9 kW, not to its top; on a 0.1 kW step

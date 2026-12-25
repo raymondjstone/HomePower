@@ -152,6 +152,42 @@ async def spare_solar(h):
     print("solar    : a load that is not there yet is switched on once it is")
 
 
+async def diverter(h):
+    """A diverter that follows the spare solar, with a grid meter that reads seldom or shows its reading late (#838)."""
+    c, hass = h.coord, h.hass
+    full = {"a": Actual(online=True, soc=99, power_w=0.0)}
+    c.shown_actuals = lambda: full
+    taken = c._grid_taken
+    dev = {"p": 0.0, "on": False}
+    hass.services.async_register("number", "set_value", lambda call: dev.__setitem__("p", call.data["value"]))
+    hass.services.async_register("homeassistant", "turn_on", lambda call: dev.__setitem__("on", True))
+    hass.services.async_register("homeassistant", "turn_off", lambda call: dev.__setitem__("on", False))
+    for every, late, told, least in ((10, 0, True, 0), (10, 20, True, 0), (10, 20, False, 0), (10, 30, False, 0), (30, 0, True, 0), (60, 20, True, 0), (10, 10, False, 1400)):
+        c.settings = replace(c.settings, divert_entity="switch.i", divert_power_entity="number.d", divert_export_w=500, divert_min_soc=50)
+        c.diverter = type(c.diverter)()
+        c._divert_set_at, reading = -1e18, (0.0, 0.0)
+        dev.update(p=float(least), on=False)
+        history, bought, spare, moves = [], 0.0, 0.0, 0
+        for s in range(0, 7200, 10):
+            sun = 1500.0 if s < 3000 else 2500.0 if s < 5000 else 1800.0
+            history.append((dev["p"] if dev["on"] else 0.0) - sun)
+            if s % every == 0:
+                reading = (history[max(0, len(history) - 1 - late // 10)], s - (late if told else 0))
+            if s > 300:
+                bought, spare = bought + max(0.0, history[-1]) / 360, spare + max(0.0, -history[-1]) / 360
+            hass.states.async_set("switch.i", "on" if dev["on"] else "off")
+            hass.states.async_set("number.d", str(dev["p"]), {"min": least, "max": 3000, "step": 50, "unit_of_measurement": "W"})
+            c._grid_taken = lambda clock, at=reading[1], s=s: (s - at, clock, 0.0)
+            was = dev["p"]
+            await c._divert(float(s), full, reading[0])
+            await hass.async_block_till_done()
+            moves += dev["p"] != was
+        assert dev["on"] and dev["p"] == 1800 and moves <= 5, (every, late, told, least, dev, moves)
+        assert bought < 40 and spare < 40, (every, late, told, least, bought, spare)          # (of about 3,900 Wh)
+    c._grid_taken, c.settings = taken, replace(c.settings, divert_entity="", divert_power_entity="")
+    print("diverter : settles at the spare solar, however late the meter")
+
+
 async def solar_limit(h):
     """800 W of plug-in solar, the house using 150 W, exporting costing money for two hours in the middle."""
     from custom_components.homepower.meter_sources import EntityMeterSource
@@ -238,6 +274,7 @@ async def main():
     await heating(h)
     await runs(h)
     await spare_solar(h)
+    await diverter(h)
     await solar_limit(h)
     await h.stop()
     print("E2E switched loads OK")
