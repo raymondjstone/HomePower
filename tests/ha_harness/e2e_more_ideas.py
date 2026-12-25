@@ -200,6 +200,7 @@ async def main():
     replies.append((400, {"status": 0, "errors": ["user identifier is invalid"]}))
     await coord._notify("offline:b1", "A is offline", True)
     assert coord._event_state.get("pushover_failed") == "Pushover" and coord._event_state.get("phone_failed") is None
+    coord._often.raised = lambda key, message, now: message        # (the same alert many times over: not the limit of #855 here)
     # both failing (#296): each said once, in its own notice pointing at its own settings, not in turns at every alert
     notes = []
     SR = type(hass.services)
@@ -256,6 +257,7 @@ async def main():
     assert snd["sounds"]["mine_1"] == "Mine" and snd["sounds"]["siren"] == "Siren" and snd["service"] is None
     Session.get = lambda self, url, timeout=None: (_ for _ in ()).throw(OSError("down"))
     assert "mine_1" not in (await call("homepower/pushover/sounds"))[1]["sounds"]
+    del coord._often.raised
     # restore: a backup's blanked keys leave the saved ones
     res = await mgr.import_all({"homepower_export": 1, "settings": {"pushover_token": "", "pushover_user": MASK, "pushover_device": "tab"}}, entry)
     assert opts["pushover_token"] == KEY and opts["pushover_device"] == "tab", opts
