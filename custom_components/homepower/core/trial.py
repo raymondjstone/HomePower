@@ -23,6 +23,7 @@ MIN_READINGS = 10             # fewer readings than this in a step: it is not ju
 STEP_PASS = 0.7               # share of the judged readings that must follow the step
 TEST_W = 500                  # the guided charge/discharge power (capped at the battery's own limit)
 WATCH_FIRST_H = 6             # the plan is first judged this many hours into the watch
+WATCH_GAP_MIN = 15            # no reading for this long in the watch (HA off, paused, battery offline): it does not count (#842)
 WATCH_MIN_PCT = 60            # followed the plan less than this: the trial ends
 STAGES = ("hold", "charge", "watch")
 
@@ -41,6 +42,7 @@ class Trial:
     offline: int = 0
     reason: str = ""                    # why it ended (failed / stopped), or a note on a passed trial
     steps: list[dict[str, Any]] = field(default_factory=list)    # each finished step: name, ok, detail
+    seen: str = ""                      # the watch's last reading: time without any is added on at its end (#842)
     hand_back: bool = False             # its control is still to be switched off (a save that failed is tried again each cycle)
 
     @property
@@ -57,7 +59,7 @@ def load(raw: Any) -> dict[str, Trial]:
     for did, r in (raw.items() if isinstance(raw, dict) else ()):
         try:
             t = Trial(**{k: r[k] for k in r if k in Trial.__dataclass_fields__})
-            aware = all(datetime.fromisoformat(x).tzinfo is not None for x in (t.stage_started, t.started))  # (else: fails with now)
+            aware = all(datetime.fromisoformat(x).tzinfo is not None for x in (t.stage_started, t.started, t.seen or t.started))  # (else: fails with now)
             # its counts whole numbers, its step a direction and its days as a trial can have (a huge one would overflow the
             # date it ends): anything else would fail the trial's step or its view every cycle
             counts = all(isinstance(x, int) and not isinstance(x, bool) and x >= 0 for x in (t.power_w, t.ok, t.n, t.offline))
@@ -124,6 +126,7 @@ def _next(t: Trial, now: datetime, name: str, ok: bool, detail: str) -> None:
     t.steps.append({"name": name, "ok": ok, "detail": detail})
     t.ok = t.n = t.offline = 0
     t.stage_started = now.isoformat()
+    t.seen = ""
     if not ok:
         t.stage, t.reason = "failed", detail
     elif t.stage == "hold":
@@ -175,6 +178,13 @@ def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, pla
                                                                              "or schedule that overrides HomePower)")))
         return "failed" if t.stage == "failed" else "next"
     # the watch: normal control, judged on how closely the plan is followed
+    if act is None or not act.online:
+        return None
+    gap = now - datetime.fromisoformat(t.seen or t.stage_started)
+    t.seen = now.isoformat()
+    if gap > timedelta(minutes=WATCH_GAP_MIN):      # not watched meanwhile: it lasts that much longer
+        since -= gap
+        t.stage_started = (now - since).isoformat()
     if plan_pct is not None and since >= timedelta(hours=WATCH_FIRST_H) and plan_pct < WATCH_MIN_PCT:
         _next(t, now, "Normal control", False, f"it followed the plan only {plan_pct:.0f}% of the time")
         return "failed"

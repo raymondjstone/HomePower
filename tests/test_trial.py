@@ -184,3 +184,26 @@ def test_a_reading_without_a_power_figure_is_not_judged():
     for m in range(1, 61):
         ev = tr.observe(t, T0 + timedelta(minutes=m), Actual(online=True, soc=50, power_w=None), CAPS) or ev
     assert ev is None and t.stage == "charge" and t.n == 0                         # nothing to judge: the step starts again
+
+
+def test_time_nobody_watched_does_not_count_in_the_watch():
+    """#842: Home Assistant off (or paused, or the battery offline) for most of the trial: it lasts that much longer."""
+    now = datetime(2026, 6, 10, 9, tzinfo=timezone.utc)
+    t = tr.Trial("b", 2, "watch", now.isoformat(), now.isoformat())
+    caps, on = CAPS, Actual(online=True, soc=50, power_w=0.0)
+
+    def watch(start, hours, act=on):
+        for m in range(0, int(hours * 60) + 1, 5):
+            if (ev := tr.observe(t, start + timedelta(minutes=m), act, caps)):
+                return ev, start + timedelta(minutes=m)
+        return None, start + timedelta(hours=hours)
+
+    ev, at = watch(now, 3)
+    t = tr.load({"b": t.dump()})["b"]                       # (kept over the restart)
+    ev, at = watch(at + timedelta(hours=60), 20)
+    assert ev is None
+    ev, at = watch(at, 10, Actual(online=False))            # offline: not watched either
+    assert ev is None
+    ev, at = watch(at, 48)
+    assert ev == "passed" and timedelta(hours=48) <= at - now - timedelta(hours=70) <= timedelta(hours=48.5)
+    assert tr.load({"b": {**t.dump(), "seen": "2026-06-10T09:00:00"}}) == {}      # (a time with no zone: damaged)
