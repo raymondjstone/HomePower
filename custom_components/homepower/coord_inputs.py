@@ -115,6 +115,7 @@ class InputsMixin:
 
     _grid_counter = 0            # is the grid read from sensors picked in Settings now: 1, or -1 when Reversed (0: no)
     _meter_used = -1e18
+    _meter_ents = ("", "")
 
     def _load_blocks(self) -> set[str]:
         """What the load rules block now. With 'keep the batteries out of EV chargers and heat pumps' on, each such power
@@ -376,9 +377,11 @@ class InputsMixin:
         """Smart-meter reading in W (+ importing): an import sensor, less an optional export sensor. Each may be
         a power sensor (W/kW) or a cumulative energy counter (Wh/kWh)."""
         s, now = self.settings, _time.monotonic()
-        if now - self._meter_used > METER_REST_S:        # another source was used meanwhile and counted that time: starts afresh
+        ents = (imp_ent, s.grid_export_entity)
+        # another source was used meanwhile and counted that time, or other sensors are picked now: the counters start afresh
+        if now - self._meter_used > METER_REST_S or ents != self._meter_ents:
             self._meter.forget("imp", "exp")
-        self._meter_used = now
+        self._meter_used, self._meter_ents = now, ents
         out: list[float | None] = []
         for key, ent in (("imp", imp_ent), ("exp", s.grid_export_entity)):
             st = self.hass.states.get(ent) if ent else None

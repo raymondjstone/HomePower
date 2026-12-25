@@ -320,6 +320,8 @@ def test_load_rule_holds_a_battery_on_its_own_control():
     assert mode(held, grid_w=-100.0) is Mode.HOLD and mode(dev(), grid_w=-100.0) is None                 # (no switching around nothing)
     assert mode(feeding, grid_w=4000.0, blocks={"charge"}) is None
     assert mode(dev(power=2000.0), grid_w=9000.0) is None                                                # charging itself
+    sunny = replace(held, actual=replace(held.actual, power_w=2500.0, pv_w=2500.0))
+    assert mode(sunny, grid_w=7000.0) is Mode.HOLD                                                       # held, charged by its own panels
     assert mode(dev(power=-3000.0, controllable=False), grid_w=4000.0) is None
     assert mode(replace(feeding, actual=replace(feeding.actual, off_grid=True)), grid_w=None) is None    # it runs the house
     assert mode(feeding, grid_w=4000.0, schedules=[sched(mode=Mode.AUTO, power=None)]) is Mode.HOLD

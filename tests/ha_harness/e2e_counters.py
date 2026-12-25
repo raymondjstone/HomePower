@@ -97,6 +97,11 @@ async def main():
         h.hass.states.async_set("sensor.imp", "520", KWH)
         c._grid_w({})
         assert c._meter.take_kwh("imp") == 0.0
+        CI._time = types.SimpleNamespace(monotonic=lambda: 1e8 + 600)
+        h.hass.states.async_set("sensor.other", "523", KWH)                        # another counter picked: not a rise of 3 kWh
+        c.apply_settings({**both, "grid_import_entity": "sensor.other"})
+        c._grid_w({})
+        assert c._meter.take_kwh("imp") == 0.0
     finally:
         CI._time, MS.time, CA.time = real
     await h.stop()

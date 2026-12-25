@@ -634,7 +634,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             if (wanted is not None and (wanted.mode is not Mode.AUTO or res.reasons[did] in ("manual override", "backup reserve"))
                     or not d.controllable or not d.actual.online or d.actual.off_grid or Mode.HOLD not in caps.supported_modes):
                 continue
-            is_held, flow, soc = d.commanded is Mode.HOLD, d.actual.power_w or 0.0, d.actual.soc
+            is_held, soc = d.commanded is Mode.HOLD, d.actual.soc
+            # (held, its own panels may still charge it: that is no reason to let it go, and hold it again the next cycle)
+            flow = meter_net_w(d.actual) if is_held else d.actual.power_w or 0.0
             reserve = (w.reserve_floor_pct > caps.min_soc and soc is not None        # (released a little higher than it is held)
                        and soc < w.reserve_floor_pct + BACKUP_MARGIN + (1 if is_held else 0))
             if "discharge" not in w.load_blocks and not reserve:
