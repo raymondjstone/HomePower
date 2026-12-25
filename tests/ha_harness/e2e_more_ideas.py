@@ -257,7 +257,6 @@ async def main():
     assert snd["sounds"]["mine_1"] == "Mine" and snd["sounds"]["siren"] == "Siren" and snd["service"] is None
     Session.get = lambda self, url, timeout=None: (_ for _ in ()).throw(OSError("down"))
     assert "mine_1" not in (await call("homepower/pushover/sounds"))[1]["sounds"]
-    del coord._often.raised
     # restore: a backup's blanked keys leave the saved ones
     res = await mgr.import_all({"homepower_export": 1, "settings": {"pushover_token": "", "pushover_user": MASK, "pushover_device": "tab"}}, entry)
     assert opts["pushover_token"] == KEY and opts["pushover_device"] == "tab", opts

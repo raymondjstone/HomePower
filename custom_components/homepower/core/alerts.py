@@ -65,7 +65,7 @@ class Often:
         if len(times) <= OFTEN:
             return message
         if len(times) == OFTEN + 1:
-            return message + KEEPS_ON
+            return message.rstrip(". ") + "." + KEEPS_ON
         self._untold[key] = (now, message)
         return None
 
