@@ -291,7 +291,9 @@ async def trial(h):
         await coord._watch_trials(t1 + dtm.timedelta(minutes=m), on(t.power_w))
     assert t.stage == "watch" and "b" not in coord.overrides
     assert coord.view()["trials"]["b"]["stage"] == "watch"
-    await coord._watch_trials(dtm.datetime.fromisoformat(t.stage_started) + dtm.timedelta(days=1, minutes=1), on(0.0))
+    t2 = dtm.datetime.fromisoformat(t.stage_started)
+    for m in range(10, 24 * 60 + 11, 10):
+        await coord._watch_trials(t2 + dtm.timedelta(minutes=m), on(0.0))
     assert t.stage == "passed" and mgr.devices["b"]["control_enabled"] and "passed its trial" in notes[-1]
     # paused: nothing is judged
     t2 = await coord.start_trial("b", 1)
