@@ -5,6 +5,7 @@ from datetime import datetime, time, timedelta, timezone
 from core.dayplan import DayPlan
 from core.engine import DevIn, Settings, World, compute
 from core.goals import Goal
+from core.grid_lag import meter_net_w
 from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from core.rates import RateTable
 from core.schedule import ScheduleEntry
@@ -61,6 +62,7 @@ def rand_world(rng: random.Random) -> World:
         export_price_now=rng.choice([None, 0.04, 0.3]), buyback_price=rng.choice([None, -0.02, 0.07, 0.3]),
         export_keep_pct=rng.choice([0, 30, 60]), grid_event=rng.random() < 0.15,
         day_plan=rng.choice([None, None, DayPlan(export_now_w=rng.choice([0, 800, 9000]), hold_now=rng.random() < 0.5)]),
+        reserve_floor_pct=rng.choice([0, 0, 40]),
     )
 
 
@@ -108,6 +110,13 @@ def test_engine_invariants_hold_for_random_worlds():
                 assert want.mode is Mode.HOLD and d.controllable and d.actual.online, f"{ctx}: hold-back on an unusable battery"
                 assert (d.actual.pv_w or 0) <= 50
             assert r.reasons.get(did), f"{ctx}: no reason for {did}"
+        kept = w.reserve_floor_pct if "discharge" not in w.load_blocks else 101
+        for d in w.devices:         # nothing else decided: a battery that runs the house is not left to feed the car (#843) or go below a reserve (#844)
+            a, caps = d.actual, d.config.caps
+            if (d.config.device_id not in r.wants and d.controllable and a.online and not a.off_grid and Mode.HOLD in caps.supported_modes
+                    and (a.power_w or 0) < -50 and a.soc is not None and kept > caps.min_soc):
+                net = sum(meter_net_w(x.actual) for x in w.devices if x.actual.online)
+                assert a.soc >= kept or w.grid_w is not None and w.grid_fresh and w.grid_w - net <= 50, f"{ctx}: {d.config.device_id} left to drain"
         if w.settings.discharge_cap_w is not None:
             assert tot_d <= w.settings.discharge_cap_w + 1, f"{ctx}: discharge total {tot_d} over cap"
         # every battery we forced earlier and nothing instructs gets handed back
