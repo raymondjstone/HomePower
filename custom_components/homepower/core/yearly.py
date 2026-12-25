@@ -79,7 +79,8 @@ class MonthArchive:
                      + (f", about {r['cycles']:g} full cycles" if r["cycles"] is not None else "") + ".")
         if r["pv_kwh"] >= 1:
             parts.append(f"Solar: {r['pv_kwh']:.0f} kWh" + (f", {r['self_use_pct']}% used at home" if r["self_use_pct"] is not None else "") + ".")
-        parts.append(f"Grid: {r['import_kwh']:.0f} kWh in, {r['export_kwh']:.0f} kWh out.")
+        if r["import_kwh"] or r["export_kwh"]:            # (none counted: no grid reading, #836)
+            parts.append(f"Grid: {r['import_kwh']:.0f} kWh in, {r['export_kwh']:.0f} kWh out.")
         if r["co2_kg"] and r["co2_kg"] > 0:
             parts.append(f"The batteries and solar avoided about {r['co2_kg']:g} kg of CO2.")
         elif r["co2_kg"]:

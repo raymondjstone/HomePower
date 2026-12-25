@@ -236,6 +236,11 @@ def test_preview_text():
     t = evening.preview_text(many, now, now + timedelta(hours=24), soc=None, solar_kwh=None, cost=0, currency="£")
     assert "(and 2 more on the Plan tab)" in t and "B9" not in t and "£" not in t and "% now" not in t
     assert "Nothing planned" in evening.preview_text([], now, now + timedelta(hours=24), soc=None, solar_kwh=None, cost=None, currency="£")
+    # a charge's last half-hour at a lower power, and another battery's between: one line each; an hour's pause: two (#837)
+    h = [now + timedelta(minutes=30 * k) for k in range(20)]
+    t = evening.preview_text([PlanEvent(h[9], h[13], "A: charge"), PlanEvent(h[9], h[12], "B: charge"), PlanEvent(h[13], h[14], "A: charge"),
+                              PlanEvent(h[16], h[17], "A: charge")], now, now + timedelta(hours=24), soc=None, solar_kwh=None, cost=None, currency="£")
+    assert t == ("Tonight and tomorrow: A: charge Fri 00:30-Fri 03:00. B: charge Fri 00:30-Fri 02:00. A: charge Fri 04:00-Fri 04:30."), t
     paid = evening.preview_text([], now, now + timedelta(hours=24), soc=None, solar_kwh=None, cost=-0.5, currency="£")
     assert "about £0.50 paid to you" in paid and "£-" not in paid
     assert "Planned grid" not in evening.preview_text([], now, now + timedelta(hours=24), soc=None, solar_kwh=None, cost=-0.001, currency="£")
@@ -462,6 +467,7 @@ def test_year():
     assert a.year("2026", "£")["self_use_pct"] == 83
     b =yearly.MonthArchive({"2026-05": {"month": "2026-05", "days": 3, "saved": 1}, "junk": {}, "2026-06": "x"})
     assert list(b.months) == ["2026-05"] and "(1 month recorded)" in b.year("2026", "£")["text"]
+    assert "Grid:" not in b.year("2026", "£")["text"] and "Grid:" in r["text"]                  # (no grid reading: nothing counted, #836)
     b.months["2026-05"]["co2_kg"] = -3
     assert "added about 3 kg of CO2" in b.year("2026", "£")["text"]
     del b.months["2026-05"]["co2_kg"]

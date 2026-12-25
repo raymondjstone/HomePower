@@ -38,6 +38,21 @@ def plan_cost(allocs: list[dict[str, Any]]) -> float | None:
     return round(total, 2) if any_priced else None
 
 
+def _joined(events: list[PlanEvent]) -> list[tuple[str, datetime, datetime]]:
+    """(what, start, end) of each planned period; one straight after another that says the same (a charge whose last half-hour
+    is at a lower power, which the message does not give) is one (#837)."""
+    out: list[tuple[str, datetime, datetime]] = []
+    last: dict[str, int] = {}
+    for e in events:
+        i = last.get(e.summary)
+        if i is not None and e.start <= out[i][2]:
+            out[i] = (e.summary, out[i][1], max(out[i][2], e.end))
+        else:
+            last[e.summary] = len(out)
+            out.append((e.summary, e.start, e.end))
+    return out
+
+
 def preview_text(events: list[PlanEvent], now: datetime, until: datetime, *, soc: float | None, solar_kwh: float | None,
                  cost: float | None, currency: str, not_reading: int = 0) -> str:
     """The message. Events from now to `until`; the cheap periods and grid events first, then each battery's. `not_reading`:
@@ -45,7 +60,7 @@ def preview_text(events: list[PlanEvent], now: datetime, until: datetime, *, soc
     ahead = [e for e in events if e.end > now and e.start < until]
     cheap = [e for e in ahead if e.summary == CHEAP]
     grid = [e for e in ahead if e.summary == EVENT]
-    own = [e for e in ahead if e.summary not in (CHEAP, EVENT)]
+    own = _joined([e for e in ahead if e.summary not in (CHEAP, EVENT)])
     parts = ["Tonight and tomorrow:"]
     if soc is not None:
         parts.append(f"the batteries are at {soc:.0f}% now"
@@ -54,8 +69,8 @@ def preview_text(events: list[PlanEvent], now: datetime, until: datetime, *, soc
         parts.append("Cheap rate " + ", ".join(f"{_hm(e.start, now)}-{_hm(e.end, now)}" for e in cheap[:3]) + ".")
     for e in grid[:2]:
         parts.append(f"Grid event {_hm(e.start, now)}-{_hm(e.end, now)}: the batteries cover the house.")
-    for e in own[:MAX_ITEMS]:
-        parts.append(f"{e.summary} {_hm(e.start, now)}-{_hm(e.end, now)}.")
+    for what, start, end in own[:MAX_ITEMS]:
+        parts.append(f"{what} {_hm(start, now)}-{_hm(end, now)}.")
     if len(own) > MAX_ITEMS:
         parts.append(f"(and {len(own) - MAX_ITEMS} more on the Plan tab)")
     if not own:
