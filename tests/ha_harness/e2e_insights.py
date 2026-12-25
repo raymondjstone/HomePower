@@ -310,6 +310,15 @@ async def main():
     mgr.paused = False
     await coord._divert(2500.0, acts, -900.0); await coord._divert(2630.0, acts, -900.0)
     assert coord.diverter.on and mgr.divert_on == "switch.immersion"
+    coord.apply_settings({"divert_entity": "switch.immersion", "divert_export_w": 500, "divert_min_soc": 50, "dry_run": True})
+    n = len(calls)                                                                # a test run lets go of it too, and switches nothing on (#859)
+    for t in range(2640, 2900, 65):
+        await coord._divert(float(t), acts, -900.0); await asyncio.sleep(0.05)
+    assert calls[n:] == [("off", "switch.immersion")] and not coord.diverter.on and mgr.divert_on == "", calls[n:]
+    coord.apply_settings({"divert_entity": "switch.immersion", "divert_export_w": 500, "divert_min_soc": 50})
+    await coord._divert(2900.0, acts, -900.0); await coord._divert(2960.0, acts, -900.0); await coord._divert(2995.0, acts, -900.0)
+    await coord._divert(3025.0, acts, -900.0)
+    assert coord.diverter.on
     c3.diverter.on = False                                                        # (the restart's copy above: not switching here)
     powers = []
     hass.services.async_register("input_number", "set_value", lambda c: powers.append(c.data["value"]))
@@ -321,7 +330,7 @@ async def main():
     assert powers == [0.0], powers                                                # ... and its diverter's power back to its lowest
     coord.apply_settings(divert)
     coord._closing = False                                                        # (the test goes on with this control loop)
-    await coord._divert(3000.0, acts, -900.0); await coord._divert(3130.0, acts, -900.0)
+    await coord._divert(3100.0, acts, -900.0); await coord._divert(3230.0, acts, -900.0)
     coord.apply_settings({"divert_entity": ""})                                   # cleared while on: the load is released
     await coord._divert(2140.0, acts, -900.0); await asyncio.sleep(0.2)
     assert calls[-1] == ("off", "switch.immersion") and not coord.diverter.on

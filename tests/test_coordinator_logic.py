@@ -1053,7 +1053,7 @@ def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
     c.appliances = {}
     c._divert_power, c._log, c._divert_restored = nothing, lambda _w, msg: logs.append(msg), False
     c._combined, c.shown_actuals = lambda _a: {"soc": 100.0}, lambda: {}
-    c.settings = types.SimpleNamespace(divert_entity=ent, divert_cheap=False, divert_export_w=500, divert_min_soc=95)
+    c.settings = types.SimpleNamespace(divert_entity=ent, divert_cheap=False, divert_export_w=500, divert_min_soc=95, dry_run=False)
 
     def go(t0, t1, grid):
         async def run():
