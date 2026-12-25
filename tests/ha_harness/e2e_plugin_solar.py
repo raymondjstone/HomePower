@@ -6,7 +6,7 @@ import os, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
-import asyncio, json, tempfile
+import asyncio, json, tempfile, time
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
 from aiohttp import web
@@ -261,6 +261,20 @@ async def main():
         await check()
     assert coord.curtail_held.get("balcony")
     print("refused  : a refused limit is tried again, never lost")
+
+    # ---- paused right after a cut the inverter does not show yet (its radio is slow): put back at once, not waited for (#835)
+    cut = ez["limit"]
+    ez["limit"] = 800
+    coord._curtail_sent["balcony"] = (800.0, time.time(), None)
+    assert cut < 800 and coord.curtail_held.get("balcony")
+    asked, mgr.paused = len(ez["asked"]), True
+    await check()
+    mgr.paused = False
+    assert "/setMaxPower" in ez["asked"][asked:] and ez["limit"] == 800, ez
+    assert "balcony" not in coord.curtail_held and "balcony" not in coord._curtail_sent, (coord.curtail_held, coord._curtail_sent)
+    for _ in range(2):
+        await check()
+    print("not shown: put back without waiting for the limit to show")
 
     # ---- a held limit whose meter has gone (or can no longer be limited): dropped
     from custom_components.homepower.core.curtail import Held
