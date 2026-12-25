@@ -629,8 +629,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # Not with solar to spare beyond the load (it goes into the battery), nor while it charges itself; not with the grid down.
     if "discharge" in w.load_blocks:
         for d in w.devices:
-            did, caps, told = d.config.device_id, d.config.caps, res.wants.get(d.config.device_id)
-            if (told is not None and (told.mode is not Mode.AUTO or res.reasons[did] in ("manual override", "backup reserve"))
+            did, caps, wanted = d.config.device_id, d.config.caps, res.wants.get(d.config.device_id)
+            if (wanted is not None and (wanted.mode is not Mode.AUTO or res.reasons[did] in ("manual override", "backup reserve"))
                     or not d.controllable or not d.actual.online or d.actual.off_grid or Mode.HOLD not in caps.supported_modes):
                 continue
             is_held, flow = d.commanded is Mode.HOLD, d.actual.power_w or 0.0
