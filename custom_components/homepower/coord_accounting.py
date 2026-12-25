@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from .core.insights import LoadProfile
     from .core.insights import PlanLog
     from .core.insights import UsageHistory
+    from .core.meter import MeterReader
     from .core.pv_health import PvHealth
     from .core.sanity import RateLearner
     from .core.settings import AppSettings
@@ -57,6 +58,10 @@ class AccountingMixin:
         _whole_draw: Any
         _house_now: Callable[[dict[str, Any]], int | None]
         _divert_power: Any
+        _meter: MeterReader
+        _meter_counts: Any
+        _grid_counter: int
+        grid_source_key: str
         run_has: Any
         power_eff: Any
         meters: list[tuple[dict[str, Any], Any]]
@@ -163,6 +168,25 @@ class AccountingMixin:
         except Exception:  # noqa: BLE001 - a missing entity must not affect battery control
             _LOGGER.debug("could not switch %s", entity_id, exc_info=True)
 
+    _grid_from: tuple[str, int] = ("", 0)          # the grid's source last used, and its _grid_counter
+
+    def _grid_counted(self, g_in: float, g_out: float) -> tuple[float, float]:
+        """With a grid meter that counts energy (kWh sensors), the grid energy is what its counters went up by, not the power
+        worked out from them added up again: that reads high with coarse steps and loses energy with slow ones (#848)."""
+        imp, exp = self._meter.take_kwh("imp"), self._meter.take_kwh("exp")
+        got: tuple[float | None, float | None] = (None, None)
+        # (no reading at the moment, a counter that has only just begun to move again: still the meter used last)
+        key, way = self._grid_from = (self.grid_source_key, self._grid_counter) if self.grid_source_key else self._grid_from
+        if key.startswith("meter."):
+            got = self._counts.get(key[6:], ({}, {}))[0].get("grid", got)
+        elif way:
+            got = (imp, exp) if way > 0 else (exp, imp)
+        new = (g_in if got[0] is None else got[0], g_out if got[1] is None else got[1])
+        totals = self.meter.totals
+        for end, was, now_kwh in (("grid_in", g_in, new[0]), ("grid_out", g_out, new[1])):
+            totals[end] = totals.get(end, 0.0) - was + now_kwh
+        return new
+
     def _grid_from_glow(self, g_in: float, g_out: float) -> tuple[float, float]:
         """While a Glow display's live feed sends the meter's own cumulative kWh, the grid energy is what those counters add
         (the supplier's own figures) instead of the grid power added up. Only the counters' rises count, from the last
@@ -210,7 +234,8 @@ class AccountingMixin:
         steps: dict[str, tuple[float, float]] = {}
         for did, act in actuals.items():
             steps[did] = self.meter.add(f"bat:{did}", wall, act.power_w if act.online else None)
-        g_in, g_out = self.meter.add("grid", wall, grid)
+        self._counts = self._meter_counts()
+        g_in, g_out = self._grid_counted(*self.meter.add("grid", wall, grid))
         g_in, g_out = self._grid_from_glow(g_in, g_out)
         for did, act in actuals.items():
             if act.online and (act.pv_w or 0) > 50 and did not in self.manager.pv_seen:

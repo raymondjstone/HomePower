@@ -332,6 +332,7 @@ class MeterReading:
     info: dict[str, Any] = field(default_factory=dict)                  # model, serial, firmware and the meter's other figures
     error: str | None = None
     missing: tuple[str, ...] = ()        # what it measures but has no figure for now ("grid", "solar"), though it reads
+    kwh: dict[str, float] = field(default_factory=dict)      # what each channel that is an energy counter went up by since the last read
     waiting: bool = False                # no figure only because its kWh counters have not moved yet: not a fault
 
 
@@ -357,6 +358,18 @@ def combine(meter: dict[str, Any], raw: dict[str, float | None], info: dict[str,
     return MeterReading(online=online, channels=dict(raw), grid_w=sums.get("grid"), solar_w=sums.get("solar"),
                         house_w=None if house is None else max(0.0, house), info=dict(info or {}),
                         error=None if online else "no reading", missing=missing)
+
+
+def counted(meter: dict[str, Any], kwh: dict[str, float]) -> dict[str, tuple[float, float]]:
+    """The energy (+, and - of the Reversed channels) of each role whose channels are all energy counters (#848)."""
+    out: dict[str, tuple[float, float]] = {}
+    for role in ("grid", "solar", "house"):
+        chans = [c for c in meter.get("channels", []) if c.get("role") == role]
+        if chans and all(c["key"] in kwh for c in chans):
+            plus, minus = (sum(kwh[c["key"]] for c in chans if bool(c.get("invert")) is rev) for rev in (False, True))
+            # (solar as a size, a Reversed part of the house taken off, as channel_watts and combine do)
+            out[role] = (plus, minus) if role == "grid" else (plus + minus, 0.0) if role == "solar" else (max(0.0, plus - minus), 0.0)
+    return out
 
 
 def measures(meter: dict[str, Any], role: str) -> bool:

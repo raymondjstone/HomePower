@@ -13,7 +13,7 @@ from datetime import datetime
 from .core.meter import _ENERGY_KWH, MeterReader, unit_key
 from .core.meters import MeterReading, all_sockets
 from .core.models import backup_port_w
-from .core.sockets import NOISE_W, STALE_S, SocketLog, branches, port_estimates, socket_watts
+from .core.sockets import NOISE_W, SOCKET_MAX_W, STALE_S, SocketLog, branches, port_estimates, socket_watts
 from .coord_base import _LOGGER
 
 if TYPE_CHECKING:
@@ -52,7 +52,7 @@ class CoordSocketsMixin:
         self.socket_readings = {}
         self._socket_last = {}
         self.socket_log = SocketLog(data)
-        self._socket_reader = MeterReader()
+        self._socket_reader = MeterReader(SOCKET_MAX_W)
 
     def set_sockets(self, sockets: list[dict[str, Any]]) -> None:
         """The sockets added by hand to read (stored settings, checked): a removed one's reading goes."""
@@ -146,7 +146,13 @@ class CoordSocketsMixin:
             sid = s["socket_id"]
             r = self.socket_readings.get(sid) or {}
             w = r.get("w") if not r.get("stale") else None
-            kwh, _ = self.meter.add(socket_energy_key(sid), wall, w)
+            up = (self._socket_reader.take_kwh(f"sock:{sid}") if not s.get("meter")
+                  else getattr(self, "_counts", {}).get(s["meter"], ({}, {}))[1].get(s["channel"]))
+            if up is not None:                 # an energy counter: what it counted, not its power added up again (#847)
+                self.meter.count(socket_energy_key(sid), up)
+                kwh = up
+            else:
+                kwh, _ = self.meter.add(socket_energy_key(sid), wall, w)
             self.socket_log.add(day, slot, sid, kwh, price)
 
     def _port_estimates(self, actuals: dict[str, Any]) -> dict[str, float]:

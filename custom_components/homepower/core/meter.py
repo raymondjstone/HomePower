@@ -29,8 +29,18 @@ class MeterReader:
     Counters update in coarse steps, so the last derived power is held until the counter moves again,
     and falls to 0 once it has been still for twice the previous step (or MAX_WINDOW_S)."""
 
-    def __init__(self) -> None:
+    def __init__(self, most_w: float = float("inf")) -> None:
         self._c: dict[str, dict[str, Any]] = {}
+        self._most_w = most_w           # a counter going up faster than this is a misread
+
+    def forget(self, *keys: str) -> None:
+        for k in keys:
+            self._c.pop(k, None)
+
+    def take_kwh(self, key: str) -> float | None:
+        """What the counter has gone up by since this was last asked: its energy as it counted it (#847). None: not a counter."""
+        c = self._c.get(key)
+        return None if c is None else cast(float, c.pop("up", 0.0))
 
     def read(self, key: str, state: str | None, unit: str | None, now_s: float) -> float | None:
         try:
@@ -66,13 +76,15 @@ class MeterReader:
                 c["low"] = low = (kwh, now)
             if kwh == low[0] and now - low[1] < DIP_S:
                 return None
-            self._c[key] = c = {"kwh": low[0], "t": low[1], "w": None, "step": None}
+            self._c[key] = c = {"kwh": low[0], "t": low[1], "w": None, "step": None, "up": c.get("up", 0.0)}
         if c is None:                             # first sight
             self._c[key] = {"kwh": kwh, "t": now, "w": None, "step": None}
             return None
         c.pop("low", None)
         if kwh > c["kwh"]:
             dt = now - c["t"]
+            if dt > 0 and possible(avg := (kwh - c["kwh"]) * 3.6e6 / dt) is not None and avg <= self._most_w:
+                c["up"] = c.get("up", 0.0) + kwh - c["kwh"]
             if 0 < dt <= MAX_WINDOW_S * 4:
                 c["w"], c["step"] = possible((kwh - c["kwh"]) * 3.6e6 / dt), dt
             else:

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import asyncio
 import time as _time
 
-from .core.meters import KINDS as METER_KINDS, SOLAR_FLOOR_W, MeterReading, ext_solar, solar_only
+from .core.meters import KINDS as METER_KINDS, SOLAR_FLOOR_W, MeterReading, counted, ext_solar, solar_only
 from .core.models import Actual
 from .core.sanity import REVERSED_MIN_W, cannot_export
 from .coord_base import _LOGGER, OFFLINE_ALERT_AFTER_S, OTHER_SOLAR, _cancelling
@@ -249,6 +249,15 @@ class CoordMetersMixin:
                 out[m["meter_id"]] = {"online": False, "channels": {}}
         return out
 
+    def _meter_counts(self) -> dict[str, tuple[dict[str, tuple[float, float]], dict[str, float]]]:
+        """What the smart meters' energy counters went up by this cycle: by role, and by channel (each taken once, #848)."""
+        out = {}
+        for m, _src in self.meters:
+            r = self.meter_readings.get(m["meter_id"])
+            if r is not None and r.online and r.kwh:
+                out[m["meter_id"]], r.kwh = (counted(m, r.kwh), r.kwh), {}
+        return out
+
     def _account_meters(self, wall: float) -> None:
         """Each smart meter's own energy totals (its Energy dashboard sensors): its grid, solar and house power added up (its
         circuits' are added up as sockets' are, coord_sockets).
@@ -258,13 +267,20 @@ class CoordMetersMixin:
         for m, _src in list(getattr(self, "meters", [])):
             r = getattr(self, "meter_readings", {}).get(m["meter_id"])
             ok = r is not None and r.online and not (r.error or "").startswith("last reading kept")
+            counts = getattr(self, "_counts", {}).get(m["meter_id"], ({}, {}))[0]
+
+            def add(key: str, role: str, w: float | None, counts: dict[str, tuple[float, float]] = counts) -> None:
+                if role in counts:                 # energy counters: what they counted (#848)
+                    self.meter.count(key, *counts[role])
+                else:
+                    self.meter.add(key, wall, w)
             gkey, skey = meter_energy_keys(m["meter_id"])
             if (METER_KINDS.get(m.get("kind")) or {}).get("driver") in ("anker_meter", "x1_meter"):
                 self._count_meter_grid(m, r.info if ok and r is not None else None, gkey, wall)
             else:
-                self.meter.add(gkey, wall, r.grid_w if ok and r is not None else None)
-            self.meter.add(skey, wall, r.solar_w if ok and r is not None else None)
-            self.meter.add(meter_house_key(m["meter_id"]), wall, r.house_w if ok and r is not None else None)    # None: none
+                add(gkey, "grid", r.grid_w if ok and r is not None else None)
+            add(skey, "solar", r.solar_w if ok and r is not None else None)
+            add(meter_house_key(m["meter_id"]), "house", r.house_w if ok and r is not None else None)    # None: none
 
     def _count_meter_grid(self, m: dict[str, Any], info: dict[str, Any] | None, gkey: str, wall: float = 0.0) -> None:
         """An Anker meter's grid energy from its own kWh counters, added as they rise. Only the rise is added (to HomePower's

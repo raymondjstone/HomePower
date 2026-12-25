@@ -54,6 +54,12 @@ class EnergyMeter:
         self.totals[f"{key}_out"] = self.totals.get(f"{key}_out", 0.0) + d_out
         return d_in, d_out
 
+    def count(self, key: str, kwh_in: float, kwh_out: float = 0.0) -> None:
+        """Energy counters measured themselves, added to the totals as it is (not worked out from power)."""
+        self._last.pop(key, None)
+        self.totals[f"{key}_in"] = self.totals.get(f"{key}_in", 0.0) + kwh_in
+        self.totals[f"{key}_out"] = self.totals.get(f"{key}_out", 0.0) + kwh_out
+
     def get(self, key: str) -> float:
         return self.totals.get(key, 0.0)
 

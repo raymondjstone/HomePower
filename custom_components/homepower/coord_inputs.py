@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 
 # where each kind of grid source is set up in the panel (the setup check sends you there while it is silent, #539)
 LOAD_LEAVE = 0.8          # a busy load is over below this share of its rule's power
+METER_REST_S = 300       # the grid sensors not read for this long: their counters' next rise covers time already counted
 LOAD_LOST_S = 600        # a busy load whose sensor drops out still counts as busy for this long (#799)
 _GRID_TAB = {"sensor": "settings", "meter": "meters", "battery": "inverters", "cloud": "inverters", "glow": "ihd", "ihd": "ihd"}
 
@@ -112,6 +113,9 @@ class InputsMixin:
         ext = getattr(self, "solar_ext_w", None)
         return None if not pv and ext is None else sum(pv) + (ext or 0.0)
 
+    _grid_counter = 0            # is the grid read from sensors picked in Settings now: 1, or -1 when Reversed (0: no)
+    _meter_used = -1e18
+
     def _load_blocks(self) -> set[str]:
         """What the load rules block now. With 'keep the batteries out of EV chargers and heat pumps' on, each such power
         sensor found automatically (and in no rule of its own) acts as a rule: no discharging while it draws over 1 kW.
@@ -155,7 +159,7 @@ class InputsMixin:
         meter, a Tibber Pulse, a geo display, an Octopus Home Mini);
         "cloud" = a cloud-reported figure (EcoFlow)."""
         s = self.settings
-        self._grid_window = None
+        self._grid_window, self._grid_counter = None, 0
         cfgs = {x.config.device_id: x.config for x in self.adapters}
 
         def from_battery(local: bool) -> float | None:
@@ -180,6 +184,7 @@ class InputsMixin:
             self.grid_source, self.grid_age_s = ent or s.grid_export_entity, self._entity_age(ent or s.grid_export_entity)
             self.grid_source_key = "sensor"
             self._grid_window = self._counter_window()
+            self._grid_counter = -1 if invert else 1
             return -v if invert else v
 
         named = _named_meters(s.grid_order)
@@ -371,6 +376,9 @@ class InputsMixin:
         """Smart-meter reading in W (+ importing): an import sensor, less an optional export sensor. Each may be
         a power sensor (W/kW) or a cumulative energy counter (Wh/kWh)."""
         s, now = self.settings, _time.monotonic()
+        if now - self._meter_used > METER_REST_S:        # another source was used meanwhile and counted that time: starts afresh
+            self._meter.forget("imp", "exp")
+        self._meter_used = now
         out: list[float | None] = []
         for key, ent in (("imp", imp_ent), ("exp", s.grid_export_entity)):
             st = self.hass.states.get(ent) if ent else None
