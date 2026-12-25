@@ -518,6 +518,13 @@ async def planning_extras(h):
     n = len(notes)
     await coord._check_events(first + dtm.timedelta(minutes=5), 0, {}, None)
     assert len(notes) == n                                                          # once
+    coord.apply_settings({**coord.config_entry.options, "monthly_report": True, "weekly_digest": True, "daily_summary_time": "08:00"})
+    coord._event_state.update(week_sent="2026-W53", month_sent="2026-12")           # off on Friday 1 and Monday 4 January
+    await coord._check_events(dtm.datetime(2027, 1, 6, 7, 0, tzinfo=now.tzinfo), 0, {}, None)
+    assert not [k for k, _m in notes[n:] if k in ("event_monthly", "event_digest")]
+    for minute in (0, 5):
+        await coord._check_events(dtm.datetime(2027, 1, 6, 8, minute, tzinfo=now.tzinfo), 0, {}, None)
+    assert sorted(k for k, _m in notes[n:] if k in ("event_monthly", "event_digest")) == ["event_digest", "event_monthly"], notes[n:]
     assert coord._monthly_text(dtm.datetime(2026, 3, 1, tzinfo=now.tzinfo)) == "Nothing was recorded in February 2026."
     coord.apply_settings({**coord.config_entry.options, "monthly_report": False, "daily_summary_time": ""})
     # ---- firmware: the first version is remembered, a new one is told with what to check

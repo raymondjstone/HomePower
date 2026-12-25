@@ -527,6 +527,10 @@ async def main():
     years = [m for _w, m in sent[n:] if m["message"].startswith("2026 (")]
     assert len(years) == 1, sent[n:]
     assert "2026" in coord.more_view(jan1)["year"], coord.more_view(jan1)
+    n = len(sent)
+    for year, day, late in ((2028, 9, 1), (2029, 20, 1)):                         # off on 1 January: sent late, not after weeks
+        await coord._more_messages(datetime(year, 1, day, 9, tzinfo=now.tzinfo))
+        assert len([1 for _w, m in sent[n:] if "in 2027" in m["message"] or "in 2028" in m["message"]]) == late, sent[n:]
     coord._event_state.pop("year_sent")
     coord.month_archive.months.clear()
     coord.ledger.days.pop("2026-03-05")

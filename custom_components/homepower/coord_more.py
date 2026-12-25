@@ -19,6 +19,7 @@ from homeassistant.util import dt as dt_util
 
 from .core import heatstore, octopus_live
 from .core.tariff_guess import KNOWN
+from .core.clock import message_due
 from .core.billcheck import BillLog, drift, drift_text, kwh_from, money_from
 from .core.evening import plan_cost, preview_text
 from .core.gauge import GaugeWatch, message as gauge_message
@@ -206,8 +207,9 @@ class MoreMixin:
                 text = self.preview_message(now)
                 self._log("events", text)
                 await self._notify("event_preview", text, True)
-        if s.year_report and now.month == 1 and now.day == 1 and now.hour >= MORNING_H and self._event_state.get("year_sent") != now.year:
-            self._event_state["year_sent"] = now.year
+        if not s.year_report:
+            self._event_state.pop("year_sent", None)
+        elif message_due(self._event_state, "year_sent", str(now.year), now.timetuple().tm_yday - 1, now.hour >= MORNING_H, 14):
             self._update_archive(now)
             r = self.month_archive.year(str(now.year - 1), s.currency)
             text = r["text"] if r else f"Nothing was recorded in {now.year - 1}."

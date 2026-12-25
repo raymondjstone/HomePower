@@ -1238,7 +1238,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **If the grid went down now (Overview):** how long the batteries could run the house: the usable energy (above each battery's minimum) against your learned usual use for the coming hours, or the current load until that is learned, the sockets on the batteries' backup ports included. It ignores solar, so it is the cautious figure. It also assumes the batteries can power the house in a power cut: a plug-in battery powers only its own backup (EPS) sockets then, so while any battery is not marked *Its backup (EPS) sockets power the house* the figure says so. The same estimate is added to the grid-down alert.
 - **Why it did that (Diagnostics):** each time a battery's instruction changes, HomePower keeps what it was told, the reason, and the readings behind it (charge level, grid power, price, cheap rate, backup / away / pause, solar forecast, reserve floor, room-for-solar limit). Click one to open it.
 - **What if I changed the battery settings? (Insights):** HomePower now also records your house load and solar every half-hour. Once it has at least 3 days it replays them through a simple battery model on the first tariff in Compare tariffs, with two sets of reserve and cheap-rate top-up percentages side by side, and shows the cost difference. The what-if side can also add battery capacity (kWh, with power in proportion: another battery like yours) and scale the solar (150 % = half as much again), to see what an expansion would have saved. With a top-up set, the house runs from the grid in cheap hours while the battery fills, as HomePower does. It is an estimate (95% one-way efficiency, all batteries as one, none of HomePower's other rules).
-- **Weekly digest:** tick *Also send a weekly digest* in Settings > Alerts for one message every Monday (at the daily summary time, or 08:00): savings, grid use, outages, each battery's round-trip efficiency over the week just ended (left out when that week could not be judged) and health, and any cheaper-tariff flag.
+- **Weekly digest:** tick *Also send a weekly digest* in Settings > Alerts for one message every Monday (at the daily summary time, or 08:00; up to Thursday when Home Assistant was off on Monday): savings, grid use, outages, each battery's round-trip efficiency over the week just ended (left out when that week could not be judged) and health, and any cheaper-tariff flag.
 - **Downloads and charts:** the tariff comparison (with its monthly table) and the grid outage list have a *Download CSV* link, and the temperature and pack balance card draws each battery's daily peak temperature as a line over up to 60 days.
 - **A battery's own sockets in use:** a small green socket icon by the battery's name (Overview and Batteries) and on its
   circle in the Flow chart, while one of its own outlets is switched on (EcoFlow: a STREAM's AC 1 / AC 2, or a STREAM
@@ -1313,7 +1313,7 @@ notifications. Both optionally go to a `notify.*` service as well. An alert stil
   phone message. Settings > *Alerts & heads-ups* lists the suppressed ones, with *active now* on any still happening, and
   **Unsuppress** brings one back (shown again at once if it is still happening). Removing the battery or meter forgets its
   suppressed alerts.
-- **Monthly report (optional, Settings > Alerts):** on the 1st, the month before in one message: what the batteries saved
+- **Monthly report (optional, Settings > Alerts):** on the 1st (or up to a week later, when Home Assistant was off that day), the month before in one message: what the batteries saved
   (and what grid charging cost), energy in and out, full cycles, grid in and out with the share at the cheap rate, and
   solar with the share used at home. Insights shows the same month by month, with a CSV.
 - **Firmware changes:** when a battery reports a new firmware version, HomePower says so and what is worth checking again
@@ -1472,7 +1472,8 @@ small), so a card has something to show the day it is switched on.
   Only the X1's system alarms and the Fault status are documented by Anker; EcoFlow publishes no alarm codes, so those
   stay as the battery gives them.
 - **Year in review** (Settings > Advice and extras, #419): HomePower keeps each month's totals (saved, energy in and out, solar,
-  grid, CO2) for three years, Insights shows each year, and on 1 January one message sums up the year before.
+  grid, CO2) for three years, Insights shows each year, and on 1 January one message sums up the year before (up to two weeks later when
+  Home Assistant was off that day).
 - **Heating and hot water as storage** (Settings > Heating and hot water as storage, #413): pick water heaters and
   thermostats (water_heater or climate entities). In cheap or paid hours HomePower raises their target by the degrees
   you set (5 by default), in the dearest hours of a day with varying prices and in the peak-rate hours you set it lowers

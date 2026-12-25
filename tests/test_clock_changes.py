@@ -103,3 +103,18 @@ def test_the_overnight_charge_is_sized_to_the_next_cheap_window():
     dear = RateTable(peak=0.3, offpeak=0.07, offpeak_start=time(16), offpeak_end=time(18), dear=0.4, dear_windows=[(time(16), time(19))])
     assert dear.after_main_window(at(12)) == (at(18), 22.0)                # (its start priced at the peak rate: its typed end)
     assert RateTable(peak=0.3).after_main_window(at(2)) is None
+
+
+def test_a_dated_message_missed_on_its_day_is_sent_late_and_once():
+    """#841: Home Assistant off on the 1st: the month's report comes when it is back, unless that is too long after."""
+    from core.clock import message_due
+
+    state = {}
+    assert not message_due(state, "m", "2026-11", 20, True, 7) and state == {"m": "2026-11"}      # just turned on: none for before
+    assert not message_due(state, "m", "2026-12", 0, False, 7) and state == {"m": "2026-11"}      # not its time yet
+    assert message_due(state, "m", "2026-12", 0, True, 7) and not message_due(state, "m", "2026-12", 1, True, 7)
+    assert not message_due(state, "m", "2027-01", 2, False, 7)                                    # late, but not in the night
+    assert message_due(state, "m", "2027-01", 2, True, 7) and not message_due(state, "m", "2027-01", 3, True, 7)
+    assert not message_due(state, "m", "2027-02", 8, True, 7) and state == {"m": "2027-02"}       # too long ago: not sent
+    assert message_due({}, "m", "2026-12", 0, True, 7)                                            # turned on that morning
+    assert not message_due({"y": 2027}, "y", "2027", 0, True, 14)                                 # (kept as a number before)

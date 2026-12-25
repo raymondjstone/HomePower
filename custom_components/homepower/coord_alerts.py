@@ -14,6 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .adapters.base import DeviceAdapter
 from .const import DOMAIN
+from .core.clock import message_due
 from .core.meter import _ENERGY_KWH, unit_key
 from .core.meters import meter_label, solar_only
 from .core.models import Actual
@@ -435,9 +436,9 @@ class AlertsMixin:
         soc = fig["soc"]
 
         async def edge(key: str, active: bool, clear: bool, msg: str, done: str | None = None) -> None:
-            # A dated heads-up (daily summary, weekly digest, cheap rate soon) replaces the last one of its kind: with the
+            # A dated heads-up (daily summary, cheap rate soon) replaces the last one of its kind: with the
             # date in the notification's id, a new one would be added every day and they would pile up.
-            nid = "event_" + (key.split("_")[0] if key.startswith(("summary_", "digest_", "cheap_", "monthly_")) else key)
+            nid = "event_" + (key.split("_")[0] if key.startswith(("summary_", "cheap_")) else key)
             was = self._event_state.get(key, False)
             if active and not was:
                 self._event_state[key] = True
@@ -451,14 +452,16 @@ class AlertsMixin:
         for k in [k for k in self._event_state if k.startswith(("cheap_", "summary_", "tariff_", "digest_", "monthly_"))
                   and today not in k and tomorrow not in k and not k.startswith("tariff_m")]:
             del self._event_state[k]            # yesterday's once-a-day markers (the once-a-month tariff marker is cleaned up where it is set)
-        if s.weekly_digest and now.weekday() == 0:
-            at = s.daily_summary_time or time(8, 0)
-            due = now.time() >= at
-            await edge(f"digest_{today}", due, False, self._weekly_digest(now) if due and not self._event_state.get(f"digest_{today}") else "")
-        if s.monthly_report and now.day == 1:
-            at = s.daily_summary_time or time(8, 0)
-            due = now.time() >= at
-            await edge(f"monthly_{today}", due, False, self._monthly_text(now) if due and not self._event_state.get(f"monthly_{today}") else "")
+        at_time = now.time() >= (s.daily_summary_time or time(8, 0))
+        for on, key, period, days_in, late, nid, text_of in (
+                (s.weekly_digest, "week_sent", f"{now:%G-W%V}", now.weekday(), 3, "event_digest", self._weekly_digest),
+                (s.monthly_report, "month_sent", f"{now:%Y-%m}", now.day - 1, 7, "event_monthly", self._monthly_text)):
+            if not on:
+                self._event_state.pop(key, None)
+            elif message_due(self._event_state, key, period, days_in, at_time, late):
+                text = text_of(now)
+                self._log("events", text)
+                await self._notify(nid, text, True)
         if f"tariff_{today}" not in self._event_state:
             self._event_state[f"tariff_{today}"] = True
             month = f"tariff_m{now:%Y%m}"

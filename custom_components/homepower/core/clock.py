@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, time, timedelta, timezone, tzinfo
+from typing import Any
 
 
 def later(t: datetime, delta: timedelta) -> datetime:
@@ -40,3 +41,13 @@ def local_at(d: date, t: time, tz: tzinfo | None) -> datetime:
         else:
             lo = mid
     return datetime.fromtimestamp(hi, timezone.utc).astimezone(tz)
+
+def message_due(state: dict[str, Any], key: str, period: str, days_in: int, at_time: bool, late_days: int) -> bool:
+    """Is the message of this week, month or year (`period`) to be sent now? Once each, on its first day (days_in 0) from its
+    time on, or up to `late_days` later when Home Assistant was off that day (#841). `state[key]` keeps the last period done.
+    With none kept it was only just turned on: nothing is sent late for a day before that."""
+    last = state.get(key)
+    if not at_time or str(last) == period:
+        return False
+    state[key] = period
+    return days_in == 0 or (last is not None and days_in <= late_days)
