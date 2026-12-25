@@ -393,7 +393,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         # and stopped every time the charge level or the plan moves a point, is only wear (#820)
         worth_wh = SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in exporters)
         if (w.day_plan.export_now_w > 0 and exporters
-                and (w.day_plan.export_wh >= worth_wh or any(d.commanded is Mode.DISCHARGE for d in exporters))):
+                and (w.day_plan.to_sell_wh >= worth_wh or any(d.commanded is Mode.DISCHARGE for d in exporters))):
             export_w = split_power(w.day_plan.export_now_w, [
                 (d.config.device_id, max(1.0, d.config.caps.capacity_wh * _soc(d) / 100) * w.wear.get(d.config.device_id, 1.0),
                  d.config.caps.max_discharge_w) for d in exporters])

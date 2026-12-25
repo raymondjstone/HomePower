@@ -135,3 +135,27 @@ def test_a_goal_does_not_take_its_own_battery_s_discharge_for_spare_solar():
     w = World(now=T0, devices=[d], goals=[Goal("g", frozenset(), 100, time(20), source="solar")], grid_w=-3200.0)
     assert compute(w).wants["a"].power_w == 200
     assert compute(replace(w, grid_w=-2700.0)).wants["a"].mode is Mode.AUTO
+
+
+@pytest.mark.parametrize("minute, watts, wh, soc, house_price, starts", [
+    (0, 3000, 10000, 60, .2, True),
+    (28, 3000, 10000, 60, .2, True),            # two minutes of the half-hour left: still 5 kWh to sell
+    (0, 800, 20000, 60, .2, True),              # a big battery with a low output: half an hour of it is under 3 % of it
+    (28, 3000, 10000, 12, .2, False),           # hardly anything to sell
+    (28, 3000, 10000, 22, .25, False),          # the house needs what there is, where buying costs more than selling pays
+])
+def test_selling_starts_with_a_price_sensor_that_gives_only_the_price_now(minute, watts, wh, soc, house_price, starts):
+    now = T0 + timedelta(minutes=minute)
+    prices = [Slot(s.start, s.end, .08 if s.price == .08 else house_price) for s in PRICES if s.end > now]
+    plan = plan_day(now, prices, lambda t: .2 if t == now else None, lambda a, h: 300.0 * h, wh * (soc - 10) / 100, watts, discharge_max_w=watts)
+    d = DevIn(DeviceConfig("a", "a", "x", Capabilities(wh, watts, watts, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+              Actual(online=True, soc=soc, power_w=0.0), controllable=True)
+    r = compute(World(now=now, devices=[d], settings=Settings(export_discharge=True), price_now=house_price, buyback_price=.08,
+                      export_price_now=.2, grid_w=300.0, day_plan=plan))
+    assert ("a" in r.wants and r.wants["a"].mode is Mode.DISCHARGE) is starts, (r.reasons, plan)
+    assert plan.export_now_w > 0 or house_price > .2
+
+
+def test_what_there_is_to_sell_without_an_export_price_is_what_is_planned_to_go_out():
+    slot = PlanSlot(T0, T0 + timedelta(minutes=30), .25, None, 150, 150, 0)
+    assert DayPlan([slot], budget_wh=5000).to_sell_wh == 0 and DayPlan().to_sell_wh == 0

@@ -76,6 +76,16 @@ class DayPlan:
         return sum(s.export_wh for s in self.slots)
 
     @property
+    def to_sell_wh(self) -> float:
+        """The stored energy there is to sell: all of it but what runs the house where buying costs more than selling pays now.
+        Unlike `export_wh` not only what fits in the half-hours with a known export price: a price sensor without prices ahead
+        gives just the current one, of which minutes may be left."""
+        sells_at = self.slots[0].export_price if self.slots else None
+        if sells_at is None:
+            return self.export_wh
+        return max(self.export_wh, self.budget_wh - sum(s.house_wh for s in self.slots if s.import_price > sells_at))
+
+    @property
     def used_wh(self) -> float:
         return sum(s.house_wh + s.export_wh for s in self.slots)
 
