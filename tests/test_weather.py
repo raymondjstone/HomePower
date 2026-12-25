@@ -193,6 +193,22 @@ def test_the_status_says_what_is_missing():
         c.hass.services.async_call = svc
         await c._refresh_weather()
         assert c.weather["tomorrow_c"] == -3.0 and "still learning" in c.weather["status"] and c.weather["extra_wh"] == 0
+        # one read that gives nothing does not lose it for an hour (#851): it stands, and is asked for again in minutes
+        async def nothing(*a, **k):
+            return {}
+        c.hass.services.async_call = nothing
+        c._weather_at -= 3601
+        await c._refresh_weather()
+        assert c.weather["tomorrow_c"] == -3.0 and "still learning" in c.weather["status"]
+        c.weather = {}
+        await c._refresh_weather()
+        assert c.weather == {}                               # (not every cycle)
+        c._weather_at -= 301
+        await c._refresh_weather()
+        assert c.weather["tomorrow_c"] == -3.0
+        c._temp_last, c._weather_at = None, -1e9             # nothing known: said so
+        await c._refresh_weather()
+        assert c.weather["tomorrow_c"] is None and "no forecast temperature" in c.weather["status"]
         c2, _ = _weather_coord(weather_boost=False, weather_entity="weather.home")
         await c2._refresh_weather()
         assert c2.weather["status"] == "off"

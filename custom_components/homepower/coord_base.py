@@ -18,6 +18,7 @@ READ_TIMEOUT_S = 20
 HANDBACK_TIMEOUT_S = 20   # per battery at shutdown: Home Assistant is waiting
 APPLY_TIMEOUT_S = 60   # a command that hangs (e.g. another integration's service call) must not stall control of every battery
 PERSIST_EVERY_S = 300
+ASK_AGAIN_S = 300              # an hourly forecast or calendar that gave nothing (not loaded yet, not answering) is asked again after this
 TARIFF_REFRESH_S = 6 * 3600
 TARIFF_HISTORY_DAYS = 14
 FORECAST_PLATFORMS = {   # solar forecast integrations found automatically: platform -> (today, tomorrow) unique_id endings

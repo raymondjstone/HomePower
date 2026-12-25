@@ -24,7 +24,7 @@ from .core.meter import unit_key
 from .core.models import Actual
 from .core.rates import RateTable, to_main_units
 from .core.weather import to_celsius
-from .coord_base import _LOGGER, _real, answer
+from .coord_base import ASK_AGAIN_S, _LOGGER, _real, answer
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -314,7 +314,7 @@ class AdviceMixin:
             return
         self._advice_busy, self._advice_weather_at = True, _time.monotonic()
         try:
-            now, out, was = dt_util.now(), cast("dict[str, Any]", {}), self._advice_weather
+            now, out, was, again = dt_util.now(), cast("dict[str, Any]", {}), self._advice_weather, False
             if gusts:
                 out["gust"] = max_gust(await self._forecast_list(s.storm_number_entity, "hourly"), now)
                 out["gust_for"], out["gust_at"] = s.storm_number_entity, now
@@ -340,10 +340,17 @@ class AdviceMixin:
                     reply = await answer(self.hass.services.async_call(
                         "calendar", "get_events", {"entity_id": s.outage_calendar, "start_date_time": now.isoformat(),
                                                    "end_date_time": (now + timedelta(days=14)).isoformat()}, blocking=True, return_response=True))
+                    if s.outage_calendar not in (reply or {}):        # one that is unavailable, or not loaded yet, is left out of
+                        raise LookupError("no answer from it")        # the reply: that is not "no cuts planned" (#851)
                     out["outages"], out["outages_for"] = calendar_spans(reply, s.outage_calendar), s.outage_calendar
                 except Exception:  # noqa: BLE001 - a calendar that cannot be read: the last cuts read are kept
                     _LOGGER.debug("planned power cuts unavailable from %s", s.outage_calendar, exc_info=True)
                     out["outages"], out["outages_for"] = self._advice_weather.get("outages"), self._advice_weather.get("outages_for")
+                    again = True
+            again = again or any(st is None or st.state in ("unavailable", "unknown") for st in (
+                self.hass.states.get(e) for e, used in ((s.storm_number_entity, gusts), (s.weather_entity, frost)) if used))
+            if again:
+                self._advice_weather_at -= WEATHER_EVERY_S - ASK_AGAIN_S
             if s.setup_hints and "energy" in self.hass.config.components:       # (the Energy dashboard is set up)
                 out["energy_price"] = await self._energy_price_entity()
             self._advice_weather = out

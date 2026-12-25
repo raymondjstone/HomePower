@@ -17,7 +17,7 @@ from .core.rates import RateTable
 from .core.solar_forecast import compare_days, compare_hours, hours_by_day, remaining_kwh
 from .core.weather import BASE_C, cold_extra_wh, day_delta_wh, parse_open_meteo, pick_tomorrow, recent_degree_days, to_celsius
 from .core.solar_room import SolarDay, charge_ceiling_pct, split_by_capacity
-from .coord_base import _LOGGER, FORECAST_PLATFORMS, _real, answer
+from .coord_base import ASK_AGAIN_S, _LOGGER, FORECAST_PLATFORMS, _real, answer
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -443,6 +443,8 @@ class ForecastMixin:
                 _LOGGER.debug("Open-Meteo unavailable", exc_info=True)
         return None, ""
 
+    _temp_last: tuple[Any, float, str] | None = None        # (day and sources, °C, where from): tomorrow's temperature last read
+
     async def _refresh_weather(self) -> None:
         """Hourly: tomorrow's temperature, how the house responds to cold, and the extra energy that implies."""
         s = self.settings
@@ -454,7 +456,17 @@ class ForecastMixin:
             now = dt_util.now()
             today = now.strftime("%Y-%m-%d")
             self.cold_model.fit(self.temp_log, self.usage.days, today)
-            tomorrow_c, source = await self._tomorrow_temp((now + timedelta(days=1)).date()) if s.weather_boost or s.temp_load else (None, "")
+            tomorrow_c, source = None, ""
+            if s.weather_boost or s.temp_load:
+                day = (now + timedelta(days=1)).date()
+                tomorrow_c, source = await self._tomorrow_temp(day)
+                key = (day, s.weather_entity, s.forecast_temp_entity, s.weather_online)
+                if tomorrow_c is not None:
+                    self._temp_last = (key, tomorrow_c, source)
+                else:                       # no answer now: what was last said of that day stands, and it is asked again soon (#851)
+                    self._weather_at -= 3600 - ASK_AGAIN_S
+                    if self._temp_last is not None and self._temp_last[0] == key:
+                        _, tomorrow_c, source = self._temp_last
             recent = recent_degree_days(self.temp_log, today)
             extra = cold_extra_wh(self.cold_model.k, tomorrow_c, recent)
             if not s.weather_boost:

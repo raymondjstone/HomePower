@@ -469,6 +469,8 @@ async def main():
             raise RuntimeError("no such calendar")
         if call.data["entity_id"] == "calendar.hung":
             await asyncio.sleep(3600)
+        if call.data["entity_id"] == "calendar.away":
+            return {}                                        # (Home Assistant leaves an unavailable entity out)
         t = dt_util.now()
         return {call.data["entity_id"]: {"events": [
             {"start": (t + timedelta(hours=3)).isoformat(), "end": (t + timedelta(hours=7)).isoformat(), "summary": "Planned work"}]}}
@@ -496,6 +498,16 @@ async def main():
     await coord._refresh_advice()
     assert not coord._advice_busy and asked[-1]["entity_id"] == "calendar.hung" and coord._advice_weather["outages_for"] == "calendar.cuts"
     coord_base.ANSWER_S = 60
+    save(outage_calendar="calendar.away")                    # an unavailable one: not "no cuts", and asked again in minutes (#851)
+    coord._advice_weather.update(outages=[(now, now + timedelta(hours=2), "Cut")], outages_for="calendar.away")
+    await coord._refresh_advice()
+    assert coord._outage()["active"] and coord.backup_active
+    n = len(asked)
+    await coord._refresh_advice()
+    assert len(asked) == n                                   # (not every cycle)
+    coord._advice_weather_at -= 301
+    await coord._refresh_advice()
+    assert len(asked) == n + 1
     save(outage_calendar="", outage_lead_h=6)
     print("outages  : ok")
 
