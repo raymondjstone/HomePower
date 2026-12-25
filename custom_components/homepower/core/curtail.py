@@ -56,6 +56,15 @@ def held_dump(held: dict[str, Held]) -> dict[str, dict[str, float | None]]:
     return {k: {"base": h.base, "set_to": h.set_to} for k, h in held.items()}
 
 
+def sent_from(v: Any) -> tuple[float, None, Held | None] | None:
+    """A limit sent before a restart and not shown by then: (the limit it showed, when: not known, held if it was put back)."""
+    try:
+        before = float(v["before"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (before, None, held_from(v.get("held"))) if 0 <= before < 1e6 else None
+
+
 @dataclass
 class Inverter:
     id: str

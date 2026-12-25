@@ -11,6 +11,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import asyncio
+from dataclasses import asdict
 import time as _time
 from datetime import datetime, timedelta
 
@@ -79,6 +80,7 @@ class MoreMixin:
         carbon_month_kg: Any
         _init_curtail: Any
         curtail_dump: Any
+        curtail_sent_dump: Any
         _init_prices: Any
         prices_dump: Any
 
@@ -91,7 +93,10 @@ class MoreMixin:
         self.heat_held: dict[str, heatstore.Held] = {k: h for k, v in heat.items() if isinstance(k, str) and (h := heatstore.held_from(v))}
         self._heat_skip: dict[str, str] = {}
         self._heat_at = -1e18
-        self._heat_sent: dict[str, tuple[float, float, heatstore.Held | None]] = {}    # target before the last one sent, when, held if it was a put-back
+        # the target before the last one sent, when (None: before a restart), what was held if it was a put-back (#832)
+        sent_raw = d.get("heat_sent")
+        self._heat_sent: dict[str, tuple[float, float | None, heatstore.Held | None]] = {
+            k: x for k, v in (sent_raw.items() if isinstance(sent_raw, dict) else ()) if isinstance(k, str) and (x := heatstore.sent_from(v))}
         self.octopus_live: dict[str, Any] = octopus_live.clean(d.get("octopus"))
         self._octo_busy = False
         self._octo_checked = -1e18
@@ -104,8 +109,9 @@ class MoreMixin:
 
     def more_dump(self) -> dict[str, Any]:
         return {"bill": self.bill.dump(), "gauge": self.gauge.dump(), "months": self.month_archive.dump(),
-                "heat": {k: {"base": h.base, "set_to": h.set_to, "phase": h.phase} for k, h in self.heat_held.items()},
-                "octopus": self.octopus_live, "curtail": self.curtail_dump(), "prices": self.prices_dump()}
+                "heat": {k: asdict(h) for k, h in self.heat_held.items()},
+                "heat_sent": {k: {"before": b, "held": asdict(h) if h else None} for k, (b, _at, h) in self._heat_sent.items()},
+                "octopus": self.octopus_live, "curtail": self.curtail_dump(), "curtail_sent": self.curtail_sent_dump(), "prices": self.prices_dump()}
 
     def _forget_more(self, did: str) -> None:
         self.gauge.forget(did)
@@ -225,7 +231,7 @@ class MoreMixin:
         """Each chosen water heater or thermostat: its target raised in the cheap half-hours (or while paid to import),
         lowered in the dearest ones, and put back otherwise."""
         s = self.settings
-        if not s.heat_entities and not self.heat_held:
+        if not s.heat_entities and not self.heat_held and not self._heat_sent:
             return
         if wall - self._heat_at < HEAT_EVERY_S:
             return
@@ -239,10 +245,11 @@ class MoreMixin:
         ph = None if hold_off else heatstore.phase(price, ahead, self._cheap_now, self._paid_now, dear)
         jobs: list[tuple[str, float, str, heatstore.Held | None]] = []
         prior: dict[str, float] = {}
-        for ent in list(dict.fromkeys([*s.heat_entities, *self.heat_held])):
+        for ent in list(dict.fromkeys([*s.heat_entities, *self.heat_held, *self._heat_sent])):
             mine = ent in s.heat_entities
             st = self.hass.states.get(ent)
             if st is None:
+                self._heat_sent.pop(ent, None)
                 continue
             if st.state == "off":        # switched off by the user: not switched on by a new target. What HomePower changed is still
                 continue                 # its own to put back once it is on: forgotten, the raised target became the user's (#831)
@@ -289,6 +296,9 @@ class MoreMixin:
         if sent is None or cur is None:
             return False
         before, at, put_back = sent
+        if at is None:
+            at = wall
+            self._heat_sent[ent] = (before, at, put_back)
         if abs(cur - before) <= heatstore.EPS:
             if wall - at < HEAT_SETTLE_S:
                 return True
@@ -308,7 +318,7 @@ class MoreMixin:
 
     async def _release_heat(self) -> None:
         """Stopping: every target HomePower raised or lowered is put back to the user's own."""
-        back: list[tuple[str, float]] = []
+        back: list[tuple[str, float, float]] = []
         for ent, h in list(self.heat_held.items()):
             st = self.hass.states.get(ent)
             if st is not None and st.state in ("unavailable", "unknown", "off"):
@@ -321,13 +331,13 @@ class MoreMixin:
             sent = self._heat_sent.get(ent)
             late = cur is not None and sent is not None and abs(cur - sent[0]) <= heatstore.EPS      # (the new target not shown yet, #832)
             if cur is not None and (late or heatstore.is_ours(cur, h, inc) and abs(cur - h.base) > heatstore.EPS):
-                back.append((ent, h.base))
+                back.append((ent, h.base, cur))
             else:
                 self.heat_held.pop(ent, None)
-        done = await asyncio.gather(*(self._set_heat(ent, base) for ent, base in back))    # (together: stopping is not held up per heater)
-        for (ent, base), ok in zip(back, done):
+        done = await asyncio.gather(*(self._set_heat(ent, base) for ent, base, _cur in back))    # (together: stopping is not held up per heater)
+        for (ent, base, was), ok in zip(back, done):
             if ok:
-                self.heat_held.pop(ent, None)
+                self._heat_sent[ent] = (was, None, self.heat_held.pop(ent))      # (a start before it shows waits for it)
                 self._log("heat", f"{ent} target put back: {base:g} (HomePower stopping)")
             # (not put back: still held, and saved, so the next start puts it back, #443)
 

@@ -2,10 +2,11 @@
 switched off by hand or are not there yet: days of minutes through the real coordinator, the end state checked (#831-#834)."""
 from _home import Home
 import asyncio
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from custom_components.homepower.core import appliance as ap
+from custom_components.homepower.core import appliance as ap, curtail
 from custom_components.homepower.core.heatstore import Held
 from custom_components.homepower.core.models import Actual
 from custom_components.homepower.core.rates import Slot
@@ -73,6 +74,28 @@ async def heating(h):
     c.heat_held[dev.ent], c._heat_sent[dev.ent] = Held(20.0, 23.0, "boost"), (20.0, 0.0, None)
     await c._release_heat()
     assert [t for _, t in dev.sent] == [20.0] and not c.heat_held, dev.sent
+    # ... and the next start, while it still shows the raised one, does not take that for the user's own (#832)
+    dev.target, dev.sent = 23.0, []
+    dev.show()
+    c.heat_held[dev.ent] = Held(20.0, 23.0, "boost")
+    c._heat_sent.clear()
+    await c._release_heat()
+    saved = json.loads(json.dumps(c.more_dump()))
+    assert saved["heat_sent"] == {dev.ent: {"before": 23.0, "held": {"base": 20.0, "set_to": 23.0, "phase": "boost"}}} and not saved["heat"], saved
+    dev.sent, dev.now = [], T0
+    c._init_more(saved)
+    c._cheap_now = True
+    for i in range(20):                                       # it was lost on its way: waited for, then put back (here: raised) again
+        dev.now = T0 + timedelta(minutes=i)
+        dev.show()
+        await c._heat_storage(dev.now, i * 60.0, Rates(T0.replace(hour=0)))
+        await hass.async_block_till_done()
+    assert dev.target == 23.0 and c.heat_held[dev.ent].base == 20.0 and not dev.sent, (dev.target, c.heat_held)
+    c._init_more({**saved, "heat_sent": {dev.ent: {"before": "x"}, 5: {}, "climate.gone": {"before": 19}}})
+    assert set(c._heat_sent) == {"climate.gone"}              # damaged ones dropped
+    c._heat_at = -1e18
+    await c._heat_storage(dev.now, 5000.0, Rates(T0.replace(hour=0)))
+    assert "climate.gone" not in c._heat_sent
     c.settings = replace(c.settings, heat_entities=())
     print("heating  : the user's own target is back after every day, late or switched off")
 
@@ -188,6 +211,24 @@ async def solar_limit(h):
                     dev["loses"] = 0
                     await c.release_curtail()
                     assert dev["sent"][-1][1] == 800 and not c.curtail_held, dev
+                    # ... and the next start does not take the lowered limit it still shows for the user's own
+                    dev["limit"], dev["sent"] = 150.0, []
+                    show()
+                    c._curtail_sent.clear()
+                    c.curtail_held["pv"] = curtail.Held(800.0, 150.0)
+                    await c.release_curtail()
+                    saved = json.loads(json.dumps(c.more_dump()))
+                    assert saved["curtail_sent"] == {"pv": {"before": 150.0 if step != 10 else dev["limit"], "held": {"base": 800.0, "set_to": 150.0}}}, saved
+                    dev["sent"].clear()
+                    c._init_curtail(saved)
+                    c._export_price_now = lambda rates, now: 0.05
+                    for t in range(30000, 30400, 30):
+                        await c._curtail_solar(None, float(t), None)
+                    assert dev["sent"][-1][1] == 800 and not c.curtail_held, dev
+                    c._init_curtail({"curtail_sent": {"pv": {"before": None}, "x": {"before": 100}}})
+                    c._curtail_at = -1e18
+                    await c._curtail_solar(None, 40000.0, None)
+                    assert not c._curtail_sent                # (a damaged one, and a meter that is gone)
     c.meters, c.settings = [], replace(c.settings, solar_curtail=False)
     print("limit    : the solar limit is back at the user's own, late, lost or in coarse steps")
 

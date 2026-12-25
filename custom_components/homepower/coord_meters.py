@@ -304,7 +304,10 @@ class CoordMetersMixin:
         raw = d.get("curtail")
         kept: dict[Any, Any] = raw if isinstance(raw, dict) else {}
         self.curtail_held: dict[str, curtail.Held] = {k: h for k, v in kept.items() if isinstance(k, str) and (h := curtail.held_from(v))}
-        self._curtail_sent: dict[str, tuple[float, float, curtail.Held | None]] = {}    # limit before the last one sent, when, held if put back
+        # the limit before the last one sent, when (None: before a restart), what was held if it was a put-back (#835)
+        sent = d.get("curtail_sent")
+        self._curtail_sent: dict[str, tuple[float, float | None, curtail.Held | None]] = {
+            k: x for k, v in (sent.items() if isinstance(sent, dict) else ()) if isinstance(k, str) and (x := curtail.sent_from(v))}
         self._curtail_at = -1e18
         self._curtail_over = 0
         self._curtail_set = -1e18           # (the clock when a limit was last changed)
@@ -315,6 +318,11 @@ class CoordMetersMixin:
         from .core.curtail import held_dump
 
         return held_dump(getattr(self, "curtail_held", {}))
+
+    def curtail_sent_dump(self) -> dict[str, Any]:
+        from .core.curtail import held_dump
+
+        return {k: {"before": b, "held": held_dump({k: h})[k] if h else None} for k, (b, _at, h) in self._curtail_sent.items()}
 
     def _limiters(self) -> dict[str, Any]:
         """The meters whose solar inverter takes an output limit HomePower can set: meter id -> its reader."""
@@ -408,11 +416,15 @@ class CoordMetersMixin:
         sent = self._curtail_sent.get(mid)
         if sent is None or lim is None:
             return False
-        if abs(lim - sent[0]) <= 1:
-            if wall - sent[1] < SETTLE_S:
+        before, at, put_back = sent
+        if at is None:
+            at = wall
+            self._curtail_sent[mid] = (before, at, put_back)
+        if abs(lim - before) <= 1:
+            if wall - at < SETTLE_S:
                 return True
-            if sent[2] is not None:
-                self.curtail_held[mid] = sent[2]
+            if put_back is not None:
+                self.curtail_held[mid] = put_back
         del self._curtail_sent[mid]
         return False
 
@@ -438,6 +450,8 @@ class CoordMetersMixin:
                 if curtail.is_ours(inv, h) or sent is not None and lim is not None and abs(lim - sent[0]) <= 1:
                     await asyncio.wait_for(src.limit_set(curtail.back_to(inv, h)), CURTAIL_TIMEOUT_S)
                     self._log("solar", f"{names.get(mid, mid)} output limit put back to {curtail.back_to(inv, h):.0f} W")
+                    if lim is not None and abs(lim - curtail.back_to(inv, h)) > 1:
+                        self._curtail_sent[mid] = (lim, None, h)       # (a start before it shows waits for it)
                 held.pop(mid)
             except Exception:  # noqa: BLE001 - stopping must still finish
                 _LOGGER.warning("could not put the output limit of %s back", mid, exc_info=True)

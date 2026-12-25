@@ -56,6 +56,15 @@ def held_from(v: Any) -> Held | None:
     return h if h.phase in (BOOST, CUT) and all(x == x and abs(x) < 1000 for x in (h.base, h.set_to)) else None
 
 
+def sent_from(v: Any) -> tuple[float, None, Held | None] | None:
+    """A target sent before a restart and not shown by then: (the target it showed, when: not known, held if it was a put-back)."""
+    try:
+        before = float(v["before"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return (before, None, held_from(v.get("held"))) if abs(before) < 1000 else None
+
+
 def step(current: float | None, held: Held | None, ph: str | None, skip: str | None, boost: float, cut: float,
          lo: float | None, hi: float | None, inc: float | None = None) -> tuple[float | None, Held | None, str | None]:
     """One decision for one entity: (the target to set now or None, what is held afterwards, the period to leave alone).
