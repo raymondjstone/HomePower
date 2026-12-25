@@ -78,9 +78,24 @@ must("updates come again: the new version is heard and the page reloads", reload
 el._resubAt = 0; el._tick(false);
 must("a live feed that works is left alone", subs === 2, String(subs));
 
+// the same files under another version label (a beta made a release): nothing to reload for (#746)
+el._checkVersion("0.3.16b9-aaaaaaaa");
+must("the same files under a new version: no reload, no banner", reloads === 4 && !el._staleTag, String(reloads));
+
+// Home Assistant still starting: a reload would leave the user on its launch screen, so it waits until it is running
+serverTag = "0.3.15-eeeeeeee";
+el.hass = { ...el._hass, config: { state: "STARTING" } };
+push({ ...payload.get.live, asset_tag: serverTag });
+await wait(20);
+must("not while Home Assistant is starting", reloads === 4 && el._staleTag === serverTag, String(reloads));
+el.hass = { ...el._hass, config: { state: "RUNNING" } };
+push({ ...payload.get.live, asset_tag: serverTag });
+await wait(20);
+must("...but once it is running", reloads === 5, String(reloads));
+
 // a server that does not say (an older HomePower): nothing happens
 el._checkVersion(undefined);
-must("no tag from the server: nothing happens", reloads === 4 && !el._staleTag);
+must("no tag from the server: nothing happens", reloads === 5 && !el._staleTag);
 
 console.log(failures ? `${failures} FAILED` : "all reload-on-update checks passed");
 process.exit(failures ? 1 : 0);

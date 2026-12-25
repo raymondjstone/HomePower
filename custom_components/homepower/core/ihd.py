@@ -184,7 +184,7 @@ def merge_meter_data(previous: MqttMeterData | None, new: MqttMeterData, local: 
 
 def _day_total(previous: MqttMeterData, new: MqttMeterData, merged: MqttMeterData, local: Any) -> None:
     """A rise is taken. A fall is the daily reset only once a day, and only shortly after local midnight or after a feed
-    quiet over midnight: anything else is a glitch. By the time of day, not the last message's date, as the display's
+    quiet over that time: anything else is a glitch. By the time of day, not the last message's date, as the display's
     first messages after midnight can still carry yesterday's total."""
     now = local(new.received)
     assert new.import_day is not None
@@ -194,9 +194,18 @@ def _day_total(previous: MqttMeterData, new: MqttMeterData, merged: MqttMeterDat
             return          # yesterday's total again just after the fall: hold the low one rather than count yesterday twice
         merged.import_day = new.import_day
         return
-    quiet_over_midnight = local(previous.received).date() != now.date()
-    if previous.day_reset_on != now.date() and (now.time() < DAY_RESET_GRACE or quiet_over_midnight):
+    last = local(previous.received)       # (one that went quiet just after midnight can have ended on yesterday's total, too)
+    quiet_over_reset = last.date() != now.date() or last.time() < DAY_RESET_GRACE
+    if previous.day_reset_on != now.date() and (now.time() < DAY_RESET_GRACE or quiet_over_reset):
         merged.import_day, merged.day_reset_on, merged.day_before_reset = new.import_day, now.date(), previous.import_day
+
+
+def day_total_shown(value: float, now: datetime, shown: tuple[datetime, float] | None) -> float:
+    """Today's usage as it is shown: never falling within the day, whichever source it came from (the DCC runs behind the
+    display), since the Energy dashboard counts a fall as a new day. `shown`: what was shown last, and when (local). Only from
+    DAY_RESET_GRACE on: before that the display can still be sending yesterday's total, which would stay all day (#793)."""
+    held = shown is not None and shown[0].date() == now.date() and shown[0].time() >= DAY_RESET_GRACE and value < shown[1]
+    return shown[1] if held and shown is not None else value
 
 
 @dataclass

@@ -61,9 +61,11 @@ from .drivers.modbus_generic import GenericModbusDriver
 from .manager_anker import AnkerMixin
 from .manager_ecoflow_app import EcoFlowAppMixin
 from .manager_details import DetailsMixin
+from .manager_reserve import ReserveMixin
 from .manager_backup import BackupMixin
 from .manager_meters import MetersMixin
 from .manager_sockets import SocketsMixin
+from .manager_renames import RenamesMixin
 from .manager_ihd import IhdMixin
 
 if TYPE_CHECKING:
@@ -84,7 +86,7 @@ BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cyc
     f"pv{i}_{kind}" for i in range(1, 9) for kind in ("voltage", "current", "power"))                  # (the PV ones: Anker X1 only)
 
 
-class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, IhdMixin, DetailsMixin, BackupMixin):
+class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoFlowAppMixin, IhdMixin, DetailsMixin, ReserveMixin, BackupMixin):
     """Source of truth for user-defined batteries, schedules and goals (JSON dicts, validated)."""
 
     def __init__(self, hass: HomeAssistant) -> None:
@@ -302,7 +304,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, I
         if needs == "http":
             return cls(cfg, async_get_clientsession(self.hass), **kept)
         if needs == "homewizard":
-            return cls(cfg, async_get_clientsession(self.hass), tokens=self._hw_token, on_token=self._keep_hw_token)
+            return cls(cfg, async_get_clientsession(self.hass), tokens=self._hw_token, on_token=self._keep_hw_token, **kept)
         if needs == "hass":
             return cls(cfg, self.hass)
         return cls(cfg, self.hass, **kept)                       # "hass+orig"
@@ -932,7 +934,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, AnkerMixin, EcoFlowAppMixin, I
         """Plain-language heads-ups about a schedule or goal that has just been saved (it is saved either way)."""
         from .core.report import goal_warnings, schedule_warnings
 
-        devs = self.public_devices()
+        devs = [{**d, "kept_pct": self.kept_back(d["device_id"])} for d in self.public_devices()]
         return (schedule_warnings if kind == "schedule" else goal_warnings)(row, devs)
 
     def public_devices(self) -> list[dict[str, Any]]:

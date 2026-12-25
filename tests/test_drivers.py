@@ -264,6 +264,7 @@ def test_x1_extras_from_anker_register_document():
             try:
                 a = await d.read()
                 assert a.firmware == "1.0.19.16" and a.temp_c == 31.2
+                assert d.model == "X1-H6K-S"                                # kept for the hardware report, without a probe (#771)
                 assert a.alarms == ("battery (BMS) communication failure", "meter 1 communication failure",
                                     "incorrect meter communication address")
                 info = await d.probe()
@@ -501,6 +502,27 @@ def test_anker_hand_back_with_an_unknown_original_mode_leaves_the_battery_alone(
     asyncio.run(go())
 
 
+def test_anker_hand_back_with_an_unknown_mode_takes_homepowers_own_power_back():
+    """The battery was in third-party control already: its mode stays, but not the 2000 W HomePower asked for (#825)."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.hold[10064] = 3
+            d = AnkerModbusDriver(cfg(dev.port))
+            await d.read()
+            await d.apply(Desired(Mode.DISCHARGE, 2000))
+            await d.apply(Desired(Mode.AUTO))
+            assert dev.hold[10064] == 3 and to_i32(dev.hold[10071], dev.hold[10072], "big") == 0
+            sent = len(dev.writes)
+            await d.apply(Desired(Mode.AUTO))
+            assert len(dev.writes) == sent                       # once
+            await d.apply(Desired(Mode.DISCHARGE, 2000))
+            dev.hold[10071], dev.hold[10072] = from_i32(-777, "big")        # somebody else's since: left alone
+            await d.apply(Desired(Mode.AUTO))
+            assert to_i32(dev.hold[10071], dev.hold[10072], "big") == -777
+            await d.close()
+    asyncio.run(go())
+
+
 def test_anker_hand_back_after_a_restart_restores_the_saved_mode():
     async def go():
         async with fake_anker() as dev:
@@ -589,11 +611,19 @@ def test_ecoflow_read_and_commands():
         assert d.api.sent == [{"cfgBackupReverseSoc": 10}]        # only the reserve: the energy strategy is never touched
         with pytest.raises(ValueError):
             await d.apply(Desired(Mode.DISCHARGE, 1000))     # no discharge setpoint exists
+        d.api._q = {"soc": 71, "backupReverseSoc": 90}
+        d._handed_at = -1e9
+        assert (await d.read()).mode is Mode.AUTO and d._warned_unknown      # not HomePower's doing: the battery's own control (#789)
+        await d.apply(Desired(Mode.HOLD))
+        d._cache = None
         d.api._q = {"backupReverseSoc": 95}
         assert (await d.read()).mode is Mode.HOLD
         d._cache = None
         d.api._q = {"soc": 71, "backupReverseSoc": 71}
         assert (await d.read()).mode is Mode.HOLD            # reserve at the charge level = holding
+        d._orig, d._cache = None, None
+        d.config.extra["control_enabled"] = False            # monitor only: shown as what it amounts to
+        assert (await d.read()).mode is Mode.HOLD
         d._cache = None
         d.api._q = {"soc": 10.5, "backupReverseSoc": 10}
         assert (await d.read()).mode is Mode.AUTO            # just an empty battery resting on its normal floor
@@ -1309,6 +1339,35 @@ def test_ecoflow_before_its_first_reading_never_guesses_the_model():
     asyncio.run(go())
 
 
+def test_the_details_sheet_asks_an_x1_for_its_registers_in_few_requests():
+    """#797: an X1 takes up to 1.5 s over each request. Every register is asked for once, in blocks it is known to answer."""
+    from core.device_details import addresses, batches, blocks, most, wanted
+
+    addrs = [a for a in addresses(wanted(True, 5)) if a != 32775]
+    for span in (20, 51):
+        assert [a for some in batches(addrs, span) for a in some] == addrs
+        assert all(len(some) <= most(span) and run[-1] - run[0] < span for some in batches(addrs, span) for run in blocks(some, span))
+    assert blocks([1, 2, 5, 9], 20) == [[1, 2, 5], [9]] and blocks(range(5), 2) == [[0, 1], [2, 3], [4]] and batches([], 20) == []
+
+    async def go(span):
+        async with fake_anker() as dev:
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            asked, read = [], d.client.read_holding
+
+            async def holding(addr, count):
+                asked.append(count)
+                return await read(addr, count)
+            d.client.read_holding = holding
+            values = {}
+            for some in batches(addrs, span):
+                values.update(await d.read_registers(some, span))
+            await d.close()
+            return values, asked
+    (few, asked), (many, before) = asyncio.run(go(51)), asyncio.run(go(20))
+    assert few == many and max(asked) <= 51
+    assert len([n for n in asked if n > 1]) < 0.6 * len([n for n in before if n > 1])
+
+
 def test_details_sheet_names_and_decodes_the_registers():
     """The battery's sheet: Anker's named registers, read for real, with enums spelled out, units only where known and text decoded."""
     from core.device_details import addresses, anker_rows, wanted
@@ -1527,7 +1586,7 @@ def test_settings_solarbank_are_changed_within_the_vendors_ranges_and_rules():
                 await apply_change(d, "work_mode", 0, True)
             await apply_change(d, "charge_limit", 100, True)                       # the limits are not HomePower's: still allowed
             dev.hold[60003] = 0
-            with pytest.raises(ValueError, match="backup reserve on in the Anker app"):
+            with pytest.raises(ValueError, match="backup reserve on first"):
                 await apply_change(d, "backup_reserve", 30, False)
             await d.close()
     _run_settings(go())
@@ -2224,6 +2283,39 @@ def test_x1_reads_its_state_of_health_with_the_pack_voltages():
     asyncio.run(go())
 
 
+def test_an_x1s_rated_power_is_read_once_and_asked_again_only_when_it_did_not_answer():
+    """What the setup check compares the saved limits with (#772)."""
+    async def go():
+        async with fake_anker() as dev:
+            dev.put(10124, 6000); dev.put(10126, 6600)
+            d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
+            d._order, asked, fail = "big", [], [ModbusError("timeout"), None]
+            real = d.client.read_input
+
+            async def read_input(addr, n):
+                if (addr, n) == (10124, 4):
+                    asked.append(addr)
+                    if (err := fail[min(len(asked), len(fail)) - 1]) is not None:
+                        raise err
+                return await real(addr, n)
+            d.client.read_input = read_input
+            try:
+                await d.read()
+                assert d.rated_w is None and len(asked) == 1
+                for _ in range(2):
+                    d._slow_at = 0
+                    await d.read()
+                assert d.rated_w == (6000, 6600) and len(asked) == 2
+                d.rated_w, fail[1] = None, ModbusError("illegal address", code=2)       # refused: not asked for ever
+                for _ in range(2):
+                    d._slow_at = 0
+                    await d.read()
+                assert d.rated_w == (None, None) and len(asked) == 3
+            finally:
+                await d.close()
+    asyncio.run(go())
+
+
 def test_x1_firmware_is_read_again_every_six_hours_whatever_the_host_uptime(monkeypatch):
     """The re-read is timed from the last read, not from when the host started (a host up for minutes must not wait hours)."""
     import types
@@ -2573,3 +2665,47 @@ def test_a_client_closed_while_asking_ends_the_request_and_stays_closed():
         assert len(opened) == 2
         srv.close()
     asyncio.run(run())
+
+
+def test_older_solarbank_firmware_gives_its_live_power_for_the_setpoint():
+    """#786: a battery doing less than it was told follows all the same; on proof only, and never hiding someone else's setpoint."""
+    async def go():
+        async with fake_anker() as dev:
+            async def at(d, live, sp=None):
+                dev.put(10008, live)
+                dev.hold[10071], dev.hold[10072] = from_i32(live if sp is None else sp, dev.order)
+                a = await d.read()
+                return a.mode, a.set_power_w
+
+            # older firmware: the register is the live power. Told 2000 W, the cold battery takes about 900
+            d = AnkerModbusDriver(cfg(dev.port))
+            await d.read()
+            await d.apply(Desired(Mode.CHARGE, 2000))
+            assert await at(d, -900) == (Mode.CHARGE, 900)              # not proven yet: as read
+            assert await at(d, -905) == (Mode.CHARGE, 905)
+            assert await at(d, -911) == (Mode.CHARGE, 911)
+            assert await at(d, -897) == (Mode.CHARGE, 2000)             # changing with nobody writing, always the live power
+            assert await at(d, 0) == (Mode.CHARGE, 2000)                # full: still told to charge
+            assert await at(d, -2000) == (Mode.CHARGE, 2000)
+            assert (await at(d, 700))[0] is Mode.DISCHARGE              # the other way: not following
+            assert await at(d, -900, -400) == (Mode.CHARGE, 400)        # not the live power: someone's setpoint
+            await d.apply(Desired(Mode.CHARGE, 1000))                   # known by now: right at once for the next command
+            assert await at(d, -500) == (Mode.CHARGE, 1000)
+            await d.apply(Desired(Mode.HOLD))
+            assert await at(d, 12) == (Mode.HOLD, 0)
+
+            await d.close()
+
+            # newer firmware: what was sent is given back while the battery is still getting there. Values set by something
+            # else after that are theirs, however closely the battery follows them
+            d = AnkerModbusDriver(cfg(dev.port))
+            await d.apply(Desired(Mode.CHARGE, 2000))
+            assert await at(d, -300, -2000) == (Mode.CHARGE, 2000)
+            for w in (900, 905, 911, 897, 890, 880):
+                assert await at(d, -w) == (Mode.CHARGE, w)
+
+            # taken out of third-party control by someone: nothing HomePower sent is in force any more
+            dev.hold[10064] = 1
+            assert await at(d, -500) == (Mode.AUTO, None) and d._told is None
+            await d.close()
+    asyncio.run(go())

@@ -34,6 +34,7 @@ coordinator = pytest.importorskip("hp.coordinator")
 
 from hp.core.anker_x1_map import X1_ALARMS  # noqa: E402
 from hp.core.models import Actual, Capabilities, Desired, DeviceConfig, Mode  # noqa: E402
+from hp.core.firmware import FirmwareLog  # noqa: E402
 from hp.core.insights import PlanLog  # noqa: E402
 from hp.core.pv_health import PvHealth  # noqa: E402
 from hp.core.sanity import CommandBudget, RateLearner  # noqa: E402
@@ -44,7 +45,10 @@ Coord = coordinator.HomePowerCoordinator
 
 class FakeManager:
     def __init__(self):
-        self.confirmed, self.tests, self.paused = set(), {}, False
+        self.confirmed, self.tests, self.paused, self.kept = set(), {}, False, {}
+
+    def kept_back(self, device_id):
+        return self.kept.get(device_id, 0)
 
     async def set_paused(self, on):
         self.paused = on
@@ -333,6 +337,19 @@ def test_scrub_removes_keys_always_and_addresses_and_serials_when_strict():
     assert c.scrub("nothing kept", strict=True) == "nothing kept"
 
 
+def test_a_shared_report_keeps_firmware_versions_that_look_like_addresses():
+    """An X1's 1.0.19.16 went out as "<ip>" in a hardware report (#770)."""
+    c = bare()
+    c.adapters, c.manager.devices = [], {"e": {"connection": {"host": "1.0.19.17"}}}
+    assert c.scrub("1.0.19.16", strict=True) == "<ip>", "nothing reports it: it could be an address"
+    c._snap.devices["e"] = coordinator.DeviceStatus(actual=Actual(online=True, firmware="1.0.19.16"))
+    c._snap.devices["off"] = coordinator.DeviceStatus()
+    c.firmware = FirmwareLog({"seen": {"e": "1.0.19.16", "z": "1.0.19.17"}, "history": {"e": [["2026-12-01", "1.0.18.2", "1.0.19.16"]]}})
+    c.meter_readings = {"m": types.SimpleNamespace(info={"firmware": "1.2.3.4"}), "n": types.SimpleNamespace(info={})}
+    got = c.scrub({"firmware": "1.0.19.16", "event": "new firmware: 1.0.18.2 → 1.0.19.16", "meter": "1.2.3.4", "err": "10.1.2.3:502 at 1.0.19.17"}, strict=True)
+    assert got == {"firmware": "1.0.19.16", "event": "new firmware: 1.0.18.2 → 1.0.19.16", "meter": "1.2.3.4", "err": "<ip>:502 at <hidden>"}, got
+
+
 def test_auto_price_unit_is_decided_by_the_whole_table():
     from datetime import datetime, timedelta, timezone
     from hp.core.rates import RateTable, Slot, to_main_units
@@ -356,6 +373,11 @@ def test_a_power_no_home_could_have_is_no_reading():
         a = coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=bad, grid_w=bad, pv_w=bad, load_w=0.0))
         assert a.power_w is None and a.grid_w is None and a.pv_w is None and a.load_w == 0.0 and a.online
     assert coordinator.HomePowerCoordinator._finite(Actual(online=True, power_w=-50_000)).power_w == -50_000
+    for t in (-100.0, 6553.5, float("nan")):             # #762: -100 °C would hold the battery as too cold to charge
+        a = coordinator.HomePowerCoordinator._finite(Actual(online=True, temp_c=t, inner_temp_c=t * 2, soh=t, own_kwh=(-1.0, 5.0)))
+        assert (a.temp_c, a.inner_temp_c, a.soh, a.own_kwh) == (None, None, None, None)
+    a = Actual(online=True, temp_c=-12.0, inner_temp_c=88.0, soh=97.0, own_kwh=(1234.5, 1100.0))
+    assert coordinator.HomePowerCoordinator._finite(a) == a
 
 
 def test_a_charge_level_outside_0_to_100_is_no_reading():
@@ -453,8 +475,66 @@ def test_lasting_problems_get_stable_repair_ids_and_fall_back_to_notifications_w
     assert c._repair("summary_20261118", "daily summary", True) is False           # not a lasting problem
 
 
+def test_published_prices_outlive_their_sensor(monkeypatch):
+    """A price sensor that drops out: the prices it already gave still hold, in its own unit, until they run out (#800)."""
+    coord_prices = sys.modules[coordinator.HomePowerCoordinator._export_table.__module__]
+    c = bare()
+    c._prices_seen, c._price_lists = {}, {}
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    monkeypatch.setattr(coord_prices, "dt_util", types.SimpleNamespace(utcnow=lambda: now, now=lambda: now, DEFAULT_TIME_ZONE=timezone.utc))
+    lo = now.replace(minute=now.minute // 30 * 30)
+    rates = [{"start": (lo + timedelta(minutes=30 * i)).isoformat(), "end": (lo + timedelta(minutes=30 * i + 30)).isoformat(),
+              "value_inc_vat": 10.0 + i} for i in range(-2, 4)]
+    states = {}
+    c.hass = types.SimpleNamespace(states=types.SimpleNamespace(get=states.get))
+    c.settings = types.SimpleNamespace(export_rates_entity="sensor.out", rates_unit="auto")
+
+    def says(state, attributes=None):
+        states["sensor.out"] = types.SimpleNamespace(state=state, attributes=attributes or {})
+        return c._export_table()
+    assert says("unavailable") is None                                             # never gave any
+    assert len(says("10", {"rates": rates, "unit_of_measurement": "p/kWh"}).slots) == 6
+    for gone in ("unavailable", "unknown"):
+        assert [x.price for x in says(gone).slots] == [10.0, 11.0, 12.0, 13.0], gone       # those still to come
+        assert coord_prices.own_kind(c, "sensor.out") == "pence"
+    states.clear()
+    assert len(c._export_table().slots) == 4 and coord_prices.own_kind(c, "sensor.out") == "pence"
+    assert says("no prices") is None                                               # it is there and has none: not kept
+    slots, unit = c._prices_seen["sensor.out"]
+    c._prices_seen["sensor.out"] = ([x for x in slots if x.end <= now], unit)
+    assert says("unavailable") is None                                             # all of them over
+    c.settings.export_rates_entity = ""
+    assert c._export_table() is None
+
+
+def test_a_number_that_is_no_reading_is_refused():
+    base = sys.modules[coordinator.Snapshot.__module__]
+    for v in ("nan", "inf", 10 ** 400):
+        with pytest.raises(ValueError, match="not a finite number"):
+            base._real(v)
+    assert base._real("2.5") == 2.5
+
+
+def test_cheap_now_changes_only_with_the_price():
+    """Judged from the start of the price under way, each price by how long it lasts (#805)."""
+    c = bare()
+    c.settings = types.SimpleNamespace(rates_unit="main")
+    rates = sys.modules[coordinator.HomePowerCoordinator._export_table.__module__]
+    t0 = datetime(2026, 12, 24, tzinfo=timezone.utc)
+    prices = [0.21, 0.3, 0.1, 0.3, 0.2, 0.25] * 8
+    table = rates.RateTable([rates.Slot(t0 + timedelta(hours=i), t0 + timedelta(hours=i + 1), p) for i, p in enumerate(prices)])
+    for i in range(20):
+        said = {c._is_cheap(table, t0 + timedelta(hours=i, minutes=m), prices[i]) for m in range(60)}
+        assert said == {prices[i] < 0.21}, (i, said)
+    # one minute at a silly price does not make the rest of the day cheap
+    short = [rates.Slot(t0, t0 + timedelta(hours=12), 0.2), rates.Slot(t0 + timedelta(hours=12), t0 + timedelta(hours=12, minutes=1), 5.0),
+             rates.Slot(t0 + timedelta(hours=12, minutes=1), t0 + timedelta(hours=18), 0.2), rates.Slot(t0 + timedelta(hours=18), t0 + timedelta(hours=24), 0.2)]
+    assert c._is_cheap(rates.RateTable(short), t0, 0.2) is False
+
+
 def test_load_rules_read_kilowatt_sensors_in_watts():
     c = bare()
+    c._load_seen = {}
     st = {"sensor.ohme_power": types.SimpleNamespace(state="7.2", attributes={"unit_of_measurement": "kW"}),
           "sensor.heat_pump_power": types.SimpleNamespace(state="900", attributes={"unit_of_measurement": "W"}),
           "sensor.broken": types.SimpleNamespace(state="unavailable", attributes={"unit_of_measurement": "kW"}),
@@ -473,12 +553,24 @@ def test_grid_event_ignores_an_all_day_calendar_entry():
           "binary_sensor.octo": types.SimpleNamespace(state="off", attributes={})}
     c.hass = types.SimpleNamespace(states=types.SimpleNamespace(get=st.get))
     c.settings = types.SimpleNamespace(event_entity="calendar.saving, binary_sensor.octo")
+    c._event_seen = {}
     assert c._grid_event_on() is False
     st["calendar.saving"] = types.SimpleNamespace(state="on", attributes={"start_time": "2026-03-01 11:30:00", "end_time": "2026-03-01 12:30:00"})
     assert c._grid_event_on() is True
     st["calendar.saving"] = types.SimpleNamespace(state="off", attributes={})
     st["binary_sensor.octo"] = types.SimpleNamespace(state="on", attributes={})
     assert c._grid_event_on() is True
+    for gone in ("unavailable", "unknown"):                         # drops out during its event: ten minutes more (#803)
+        st["binary_sensor.octo"] = types.SimpleNamespace(state=gone, attributes={})
+        assert c._grid_event_on() is True
+    c._event_seen["binary_sensor.octo"] -= 600
+    assert c._grid_event_on() is False and c._event_seen == {}
+    st["binary_sensor.octo"] = types.SimpleNamespace(state="on", attributes={})
+    assert c._grid_event_on() is True
+    st["binary_sensor.octo"] = types.SimpleNamespace(state="off", attributes={})
+    assert c._grid_event_on() is False                              # over
+    st["binary_sensor.octo"] = types.SimpleNamespace(state="unavailable", attributes={})
+    assert c._grid_event_on() is False
 
 
 def test_a_failed_read_shows_stale_readings_until_the_offline_after_time():
@@ -864,6 +956,7 @@ def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
     values = {"a_today": 4.0, "b_today": 6.0, "a_tom": 5.0, "b_tom": 7.0}
     me = types.SimpleNamespace(
         manager=types.SimpleNamespace(forecast_days={}), _forecast_kwh=lambda: None, _kwh=values.get,
+        settings=types.SimpleNamespace(forecast_entity=""),
         _forecast_entities=lambda: {"today": ["a_today", "b_today"], "tomorrow": ["a_tom", "b_tom"]})
     ask = lambda: coordinator.HomePowerCoordinator._forecast_as_given(me, datetime(2026, 11, 11, 10, tzinfo=timezone.utc))
     values["b_today"] = values["b_tom"] = None
@@ -871,6 +964,10 @@ def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
     values.update(b_today=6.0, b_tom=7.0)
     assert ask() == {day: 10.0, nxt: 12.0}
     values["b_today"] = values["b_tom"] = None                     # one plane drops out: the last whole figures stand
+    assert ask() == {day: 10.0, nxt: 12.0}
+    me._forecast_entities = lambda: {"today": [], "tomorrow": []}  # none found by themselves: tomorrow's is only kept for...
+    assert ask() == {day: 10.0}
+    me.settings.forecast_entity = "sensor.fc"                      # ...a sensor chosen in Settings that has dropped out (#802)
     assert ask() == {day: 10.0, nxt: 12.0}
 
 
@@ -925,12 +1022,89 @@ def test_a_diverted_load_that_cannot_be_switched_off_while_stopping_stays_rememb
     async def fail(*a, **k):
         raise OSError("switch gone")
     c.hass = types.SimpleNamespace(services=types.SimpleNamespace(async_call=fail))
-    c.diverter, c._divert_entity = Diverter(), "switch.immersion"
+    c.diverter, c._divert_entity, c._divert_told_off = Diverter(), "switch.immersion", {}
     c.diverter.on, c.manager.divert_on = True, "switch.immersion"
     asyncio.run(c._release_diverter())
     assert c.diverter.on and c.manager.divert_on == "switch.immersion"
     c.diverter.on = False
     asyncio.run(c._release_diverter())                              # nothing on: nothing to do
+
+
+def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
+    """A switch that is unavailable takes no command and gives no error: the load would run on the grid from then on (#826)."""
+    from hp.core.insights import Diverter
+    c, ent = bare(), "switch.immersion"
+    state = {ent: "off"}
+    sent, logs = [], []
+
+    async def call(domain, service, data, **k):
+        sent.append(service)
+        if state[data["entity_id"]] != "unavailable" and not stuck:
+            state[data["entity_id"]] = "on" if service == "turn_on" else "off"
+
+    async def nothing(*a, **k):
+        return None
+    stuck = []
+    c.hass = types.SimpleNamespace(services=types.SimpleNamespace(async_call=call), async_create_task=lambda x: x.close(),
+                                   states=types.SimpleNamespace(get=lambda e: types.SimpleNamespace(state=state[e]) if e in state else None))
+    c.manager.divert_on, c.manager.save_runtime = "", nothing
+    c.diverter, c._divert_entity, c._divert_told_off, c._paid_now, c._cheap_now = Diverter(), ent, {}, False, False
+    c._divert_power, c._log, c._divert_restored = nothing, lambda _w, msg: logs.append(msg), False
+    c._combined, c.shown_actuals = lambda _a: {"soc": 100.0}, lambda: {}
+    c.settings = types.SimpleNamespace(divert_entity=ent, divert_cheap=False, divert_export_w=500, divert_min_soc=95)
+
+    def go(t0, t1, grid):
+        async def run():
+            for t in range(t0, t1, 10):
+                await c._divert(float(t), {}, grid)
+        asyncio.run(run())
+    state[ent] = "unavailable"
+    go(0, 200, -2000.0)
+    assert not sent and not c.diverter.on and not c.manager.divert_on       # not taken as running while it does not answer
+    state[ent] = "off"
+    go(200, 400, -2000.0)
+    assert sent == ["turn_on"] and state[ent] == "on" and c.manager.divert_on == ent
+    state[ent] = "unavailable"
+    go(400, 700, 3000.0)
+    assert sent == ["turn_on", "turn_off"] and c.manager.divert_on == ent       # remembered over a restart too
+    state[ent] = "on"
+    go(700, 720, 3000.0)
+    assert state[ent] == "off" and not c.manager.divert_on and not c._divert_told_off and "still on" in logs[-1]
+    state[ent] = "on"                                                            # the user's own, later
+    go(720, 900, 3000.0)
+    assert state[ent] == "on" and sent.count("turn_off") == 2
+    # one that does not carry it out is told again once a minute, and one not wanted any more is given up
+    c.diverter.on, c.manager.divert_on = True, ent
+    stuck.append(1)
+    go(900, 1200, 3000.0)
+    assert 3 <= sent.count("turn_off") - 2 <= 4
+    # stopping: not seen off, so the next start does it
+    asyncio.run(c._release_diverter())
+    assert c.manager.divert_on == ent and "tried again when it starts" in logs[-1]
+    stuck.clear()
+    asyncio.run(c._release_diverter())
+    assert not c.manager.divert_on and state[ent] == "off"
+    # spare solar again before it was seen off: it is wanted on
+    c._divert_told_off[ent], state[ent] = 1200.0, "unavailable"
+    c.diverter.on, c.manager.divert_on = False, ent
+    go(1200, 1210, -2000.0)
+    state[ent] = "off"
+    c._divert_told_off[ent] = 1210.0
+    state[ent] = "unknown"
+    go(1210, 1400, -2000.0)
+    assert state[ent] == "on" and not c._divert_told_off and c.manager.divert_on == ent
+    # another load picked: the old one is switched off
+    c.settings.divert_entity, state["switch.b"] = "switch.b", "off"
+    go(1400, 1420, 3000.0)
+    assert state[ent] == "off" and not c.manager.divert_on
+    # after a restart: remembered as on, and its switch reads off: switched on again while there is spare solar
+    c.settings.divert_entity, c._divert_entity, c._divert_restored = ent, ent, True
+    c.diverter.on, c.manager.divert_on, state[ent] = True, ent, "unavailable"
+    go(1500, 1510, -2000.0)
+    assert c._divert_restored and c.diverter.on                    # not known yet
+    state[ent] = "off"
+    go(1510, 1700, -2000.0)
+    assert state[ent] == "on" and c.manager.divert_on == ent and not c._divert_restored
 
 
 def test_a_damaged_saved_setting_is_said_and_left_at_its_default(caplog):
@@ -1105,6 +1279,8 @@ def test_the_day_plan_leaves_the_reserve_out_of_what_it_plans_with():
     assert c._day_plan(table, t0, act).budget_wh == 5000
     assert c._day_plan(table, t0, act, 40).budget_wh == 2000
     assert c._day_plan(table, t0, act, 80).budget_wh == 0
+    c.manager.kept["a"] = 20                                             # the battery's own reserve (#790)
+    assert c._day_plan(table, t0, act).budget_wh == 4000 and c._day_plan(table, t0, act, 40).budget_wh == 2000
 
 
 def test_the_plan_calendars_cheap_periods_begin_and_end_to_the_minute():

@@ -4,6 +4,10 @@ Many meters give a reading every 10 to 60 s, and HomePower decides every 10 s. A
 the house needs from the reading and its own power, so both must be from the same moment: with an old reading and the power
 now, the change it has just made is not in the reading yet and is asked for a second time, then taken back twice over. With a
 meter that reads every 30 s or more the battery swung between full charge and full discharge.
+
+A reading can also be later than its time says: a sensor that passes on what its meter showed 10 s before. That is found out here
+too (#823): the house's own use is the reading less what the batteries take, and only with the right delay does it stay the same
+while the batteries change what they do.
 """
 from __future__ import annotations
 
@@ -12,6 +16,9 @@ from collections import deque
 from .models import Actual
 
 KEEP_S = 600.0
+DELAYS_S = (0.0, 5.0, 10.0, 15.0, 20.0, 30.0)
+SWING_W = 300.0         # the batteries must have changed by this much between two readings for them to tell anything
+MIN_SWINGS = 6
 
 
 def meter_net_w(a: Actual) -> float:
@@ -23,6 +30,36 @@ def meter_net_w(a: Actual) -> float:
 class GridLag:
     def __init__(self) -> None:
         self._seen: dict[str, deque[tuple[float, float]]] = {}
+        self._forget("")
+
+    def _forget(self, source: str) -> None:
+        self.delay_s = 0.0                       # how much later than its time says the reading is (0 = not late, or not known)
+        self._source = source
+        self._wrong = dict.fromkeys(DELAYS_S, 0.0)      # delay -> how much the house's use would have jumped about with it
+        self._swings = 0
+        self._last: tuple[float, float, dict[float, float]] | None = None      # the last reading: when, W, the batteries' power by delay
+
+    def learn(self, source: str, grid_w: float | None, age_s: float | None, now_s: float, span_s: float = 0.0) -> None:
+        """Each cycle, after note() and before now_w(): is the reading later than its time says? source: which meter it is from
+        (another one is learned anew). An average (span_s) tells nothing."""
+        if source != self._source:
+            self._forget(source)
+        if grid_w is None or span_s > 0:
+            return
+        end = now_s - max(0.0, age_s or 0.0)
+        last = self._last
+        if last is not None and end - last[0] < 1.0:
+            return                               # the same reading again
+        net = {d: sum(self._at(rows, end - d) for rows in self._seen.values()) for d in DELAYS_S}
+        self._last = (end, grid_w, net)
+        if last is None or end - last[0] > 60.0 or max(abs(net[d] - last[2][d]) for d in DELAYS_S) < SWING_W:
+            return
+        for d in DELAYS_S:
+            self._wrong[d] = 0.9 * self._wrong[d] + abs((grid_w - last[1]) - (net[d] - last[2][d]))
+        self._swings += 1
+        best = min(DELAYS_S, key=lambda d: (self._wrong[d], d))
+        if self._swings >= MIN_SWINGS and self._wrong[best] < 0.5 * self._wrong[self.delay_s]:
+            self.delay_s = best
 
     def note(self, now_s: float, actuals: dict[str, Actual], ages: dict[str, float] | None = None) -> None:
         """Each cycle, before the reading is used. A battery with no reading of its power starts again. ages: how old a
@@ -63,7 +100,8 @@ class GridLag:
     def now_w(self, grid_w: float | None, age_s: float | None, now_s: float, span_s: float = 0.0) -> float | None:
         """The reading, with each battery's change in power since it was taken added (age None: read just now). span_s: it is
         an average over that long before then (worked out from an energy counter)."""
-        if grid_w is None or ((not age_s or age_s <= 0) and span_s <= 0):
+        late = max(0.0, age_s or 0.0) + (self.delay_s if span_s <= 0 else 0.0)
+        if grid_w is None or (late <= 0 and span_s <= 0):
             return grid_w
-        end = now_s - max(0.0, age_s or 0.0)
+        end = now_s - late
         return grid_w + sum(rows[-1][1] - self._mean(rows, end - span_s, end) for rows in self._seen.values())

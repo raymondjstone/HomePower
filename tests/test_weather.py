@@ -16,6 +16,7 @@ UTC = timezone.utc
 def test_degree_days_and_units():
     assert degree_days(5) == 13 and degree_days(22) == 0
     assert round(to_celsius(32, "°F"), 1) == 0.0 and to_celsius(7, "°C") == 7 and round(to_celsius(280.15, "K"), 2) == 7.0
+    assert to_celsius(7, ["F"]) == 7                                        # a unit that is no text
 
 
 def test_tomorrow_from_a_daily_forecast_uses_the_mean_of_high_and_low():

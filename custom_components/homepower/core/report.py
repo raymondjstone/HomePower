@@ -90,6 +90,8 @@ def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]]) -> list[
             out.append(f"The target ({tgt}%) is not above {_name(d)}'s minimum charge ({floor}%), so it would not charge past it.")
         elif mode == "discharge" and tgt is not None and floor is not None and tgt < floor:     # discharging down to the minimum is normal
             out.append(f"The target ({tgt}%) is below {_name(d)}'s minimum charge ({floor}%), so it stops at {floor}% instead.")
+        elif mode == "discharge" and (kept := d.get("kept_pct") or 0) > max(tgt or 0, floor or 0):
+            out.append(f"{_name(d)} keeps {kept}% back itself (its own backup reserve), so it may stop discharging at {kept}%.")
     return out
 
 

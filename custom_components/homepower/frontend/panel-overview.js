@@ -6,9 +6,9 @@ export default (U) => {
   _readinessCard() {
     const r = this.live.readiness;
     if (!r) return "";
-    const txt = r.hours == null ? _t("overview.not_worked_out_yet_no_usual") : `${r.capped ? _t("overview.more_than") : _t("overview.about")}${r.hours} h`;
+    const txt = r.hours == null ? "" : `${r.capped ? _t("overview.more_than") : _t("overview.about")}${r.hours} h`;
     return `<div class="strip"><ha-icon icon="mdi:information"></ha-icon><div><b>${_t("overview.if_the_grid_went_down_now")}</b>
-      <div>${_t("overview.the_batteries_could_run_the_house", { txt, usable_kwh: r.usable_kwh, p0: esc(r.basis) })}</div>${r.assumes_house ? `<div class="hint">${_t("overview.cover_assumes_house")}</div>` : ""}</div></div>`;
+      <div>${r.hours == null ? _t("overview.cover_not_known_yet", { usable_kwh: r.usable_kwh }) : _t("overview.the_batteries_could_run_the_house", { txt, usable_kwh: r.usable_kwh, p0: esc(r.basis) })}</div>${r.assumes_house ? `<div class="hint">${_t("overview.cover_assumes_house")}</div>` : ""}</div></div>`;
   },
 
   _homeBattery() {
@@ -25,7 +25,7 @@ export default (U) => {
           <div><b>${fmtKwh(c.usable_kwh * 1000)}</b> <span>${_t("overview.usable_above_the_minimum")}</span></div></div>
         <div class="nums">
         ${n(flowIcon, flowCol, fmtW(Math.abs(flow)), _t("overview.right_now", { kind }), "flow")}
-        ${c.runtime_h != null ? n("mdi:clock-outline", U.INK.auto, this._hours(c.runtime_h), _t("overview.lasts_at", { p0: fmtW(flow < -20 ? -flow : c.load_w) })) : ""}
+        ${c.runtime_h != null ? n("mdi:clock-outline", U.INK.auto, this._hours(c.runtime_h), flow >= -20 && c.draw_w > (c.load_w || 0) + 20 ? _t("overview.lasts_at_with_backup", { p0: fmtW(c.draw_w) }) : _t("overview.lasts_at", { p0: fmtW(flow < -20 ? -flow : c.load_w) })) : ""}
         ${c.full_in_h != null ? n("mdi:timer-sand", U.INK.auto, this._hours(c.full_in_h), _t("overview.until_full_at_this_rate")) : ""}
         ${c.load_w != null ? n("mdi:home", U.INK.auto, fmtW(c.load_w), _t("overview.house_load")) : ""}</div></div></div>`;
   },
@@ -134,14 +134,14 @@ export default (U) => {
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:text-box-outline"></ha-icon>${_t("overview.activity")}</h2>${this._log()}</div>`;
   },
 
-  // Today's solar forecast (Forecast.Solar or Solcast, found by themselves): shown only when one is set up.
+  // Today's solar forecast (Forecast.Solar, Solcast or Open-Meteo, found by themselves): shown only when one is set up.
   _solarTile(tile) {
     const sf = this.live.solar_forecast;
     if (!sf) return "";
     const k = (v) => `${(+v).toFixed(1)} kWh`;
     const sub = [sf.so_far_kwh != null ? _t("overview.so_far", { p0: k(sf.so_far_kwh) }) : null, sf.remaining_kwh != null ? _t("overview.still_to_come", { p0: k(sf.remaining_kwh) }) : null,
       sf.tomorrow_kwh != null ? _t("overview.tomorrow", { p0: k(sf.tomorrow_kwh) }) : null].filter(Boolean).join(" · ");
-    const src = { forecast_solar: _t("overview.forecast_solar"), solcast_solar: _t("overview.solcast") }[sf.source] || _t("overview.your_solar_forecast");
+    const src = { forecast_solar: _t("overview.forecast_solar"), solcast_solar: _t("overview.solcast"), open_meteo_solar_forecast: _t("overview.open_meteo") }[sf.source] || _t("overview.your_solar_forecast");
     const pct = sf.use_pct != null && sf.use_pct !== 100 ? ` ${_t("overview.of_its_figures_as_set_in", { p0: +sf.use_pct })}` : "";
     return tile(_t("overview.solar_forecast_today"), sf.today_kwh != null ? k(sf.today_kwh) : "–", esc(sub || src), "", "mdi:solar-power", U.INK.warn)
       .replace('<div class="card tile"', `<div class="card tile" title="${_t("overview.from_forecast_against_what_really_came", { p0: esc(src), p1: pct })}"${this._histSpec("solar") ? ' data-act="hist" data-k="solar" role="button" tabindex="0"' : ""}`);

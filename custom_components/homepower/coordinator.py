@@ -27,7 +27,7 @@ from .core.meter import MeterReader, possible
 from .core.pv_health import PvHealth
 from .core.capacity import CapacityLog
 from .core.insights import RECENT_WEEKS, BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
-from .core.rates import RateTable
+from .core.rates import RateTable, to_main_units
 from .core.report import charge_efficiency, startup_summary
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
@@ -59,6 +59,7 @@ from .coord_extras import ExtrasMixin
 from .coord_more import MoreMixin
 from .coord_updates import UpdatesMixin
 
+FIRST_WAIT_S = 10.0       # the longest the first decisions wait for the prices, the forecast and the like (#815)
 HEAT_SHOWS_W = 100.0      # a cold battery asked to heat itself is doing something with it: charging or heating at this much (#689)
 
 if TYPE_CHECKING:
@@ -169,6 +170,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.grid_events = GridEvents(manager.grid_events)  # each time a battery reported the grid down
         self.trend = HealthTrend(manager.trend_data)        # daily temperature and pack-voltage spread per battery
         self.capacity = CapacityLog(getattr(manager, "capacity_data", None))   # usable capacity measured from long runs
+        self.capacity.round_trip = lambda did: self.health.overall(did, RECENT_WEEKS)
         self.pv_health = PvHealth(getattr(manager, "pv_health_data", None))   # X1: each solar string against the others
         from .core.tracking import Availability, OwnCounters
         self.own_counters = OwnCounters(getattr(manager, "own_check_data", None))       # its own kWh counters against HomePower's
@@ -180,6 +182,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.availability = Availability(getattr(manager, "availability_data", None))   # how much of each day it could be read
         from .core.tracking import ReadingLog
         self.reading_log = ReadingLog()                             # the last day of readings, for the debug file (tools/replay.py)
+        self._price_ask: dict[str, float] = {}             # when to ask for each price list again (#811)
+        self._prices_busy = False
         self._exp_table: RateTable | None = None            # export prices (Settings > export rates sensor), read each cycle
         self.grid_event = False                             # a saving session (or similar) is running
         self.day_plan = None                                # where stored energy is worth most (core/dayplan.py), for the Plan tab
@@ -187,10 +191,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.forecast_floor: dict[str, Any] = {}                      # the forecast-based reserve working, shown in the panel
         self.why: deque[dict[str, Any]] = deque(maxlen=80)                  # what each battery was told to do and the inputs behind it
         self._why_sig: dict[str, tuple[Any, ...]] = {}
+        self._event_seen: dict[str, float] = {}                            # grid events' entities that are on, and when last seen so
+        self._load_seen: dict[tuple[str, Any], float] = {}                 # busy loads of the load rules, and when last seen so
         self._event_state: dict[str, Any] = {k: v for k, v in manager.event_state.items()     # which heads-up messages are showing
                                              if not k.startswith("fw:")}     # (survives restarts; "fw:" was the second firmware notice, #449)
         self.diverter = Diverter()                           # solar-surplus load
         self._divert_entity = manager.divert_on or ""        # the entity we switched on, to switch the same one off
+        self._divert_told_off: dict[str, float] = {}         # told to switch off and not seen off yet, and when last told (#826)
+        self._divert_restored = bool(manager.divert_on)      # as saved: checked against its switch at the first cycle
         self.diverter.on = bool(manager.divert_on)           # still on from before a restart: we must be able to switch it off
         self.alerts = AlertTracker()
         self.last_result = Result()
@@ -222,19 +230,21 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def backup_by(self) -> str | None:
         """What other than the user's own switch has backup mode on: "storm" (a storm entity or number) or "outage" (a
         planned power cut, #293); None when nothing does. The panel says so, as switching it off there would not end it."""
-        if self._entity_on(self.settings.storm_entity) or self._storm_number_on():
+        if self._storm_entity_on() or self._storm_number_on():
             return "storm"
         return "outage" if self._outage_on() else None
 
     @property
     def away(self) -> bool:
+        """HomePower's own switch, or the away entity (one that drops out while away does not bring you home, #801)."""
         ent = self.settings.away_entity
         if ent.split(".", 1)[0] in ("person", "device_tracker"):      # at work, at school: a zone's name is not home either
-            st = self.hass.states.get(ent)
-            return self.manager.away or bool(st and st.state not in ("home", "unknown", "unavailable", ""))
-        if ent.startswith("zone."):          # a zone's state is how many people are in it: away while nobody is home (#260)
-            return self.manager.away or self._entity_on(ent, ("0",))
-        return self.manager.away or self._entity_on(ent, ("on", "away", "not_home"))
+            by_entity = self._held_on("away_seen", ent, lambda state: state not in ("home", ""))
+        elif ent.startswith("zone."):        # a zone's state is how many people are in it: away while nobody is home (#260)
+            by_entity = self._held_on("away_seen", ent, lambda state: state == "0")
+        else:
+            by_entity = self._held_on("away_seen", ent, lambda state: state in ("on", "away", "not_home"))
+        return self.manager.away or by_entity
 
     def _away_long(self, now: datetime) -> bool:
         """Away long enough to rest the batteries (#608): when away began is kept with the event state (over a restart)."""
@@ -441,6 +451,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._snap.events.append((dt_util.now().isoformat(), device_id, msg))
         _LOGGER.info("%s: %s", device_id, msg)
 
+    def _floor_pct(self, a: DeviceAdapter) -> int:
+        """Where a battery stops discharging in everyday use: its minimum in HomePower, or its own backup reserve where that is
+        higher (#790). Not for a power cut: that is what the reserve is for (readiness)."""
+        return max(a.config.caps.min_soc, self.manager.kept_back(a.config.device_id))
+
     def _combined(self, actuals: dict[str, Actual]) -> dict[str, Any]:
         items = []
         for a in self.adapters:
@@ -448,10 +463,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if act is None:
                 continue
             c = a.config.caps
-            items.append(BatteryFigures(c.capacity_wh, act.soc, act.online, act.power_w, c.min_soc, act.load_w, c.max_charge_w))
+            items.append(BatteryFigures(c.capacity_wh, act.soc, act.online, act.power_w, self._floor_pct(a), act.load_w, c.max_charge_w))
         # the house's use, worked out as everywhere else (_house_load): not just the largest load any battery reports
         load = self._house_load(actuals, self.last_grid, self._solar_total(actuals) or 0.0)
-        return combine(items, load)
+        return combine(items, load, self._whole_draw(actuals, self.last_grid, load))
 
     # ------------------------------------------------------------------ the loop
     _asked_for_keys = False
@@ -566,6 +581,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                if isinstance(getattr(act, f), float) and (getattr(act, f) != getattr(act, f) or abs(getattr(act, f)) == float("inf"))}
         bad.update({f: None for f in ("power_w", "grid_w", "pv_w", "pv_ext_w", "load_w", "pv_total_w", "ac_w")
                     if getattr(act, f) is not None and possible(getattr(act, f)) is None})
+        # a register with no value behind an offset or a scale: -100 °C would hold the battery as too cold to charge (#762)
+        for f, low, high in (("temp_c", -50.0, 100.0), ("inner_temp_c", -50.0, 150.0), ("soh", 0.0, 100.0)):
+            if (v := getattr(act, f)) is not None and not low <= v <= high:
+                bad[f] = None
+        if act.own_kwh is not None and not all(0 <= v < 1e7 for v in act.own_kwh):
+            bad["own_kwh"] = None
         if act.soc is not None and "soc" not in bad and not 0 <= act.soc <= 100:
             bad["soc"] = None        # no charge level (a register's 65535, a wrong scale): read as full it would pass the floor
         return _replace(act, **bad) if bad else act
@@ -580,6 +601,17 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         except Exception:  # noqa: BLE001 - a socket is only shown: it must never stop control
             _LOGGER.debug("could not read the sockets", exc_info=True)
         actuals = {a.config.device_id: act for a, act in zip(adapters, reads)}
+        # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
+        asked = {}
+        for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
+                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
+                          ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus),
+                          ("price lists", self._refresh_price_lists)):
+            asked[name] = cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
+        if not self._started:
+            # the first decisions wait a little for what they are planned with: decided without the prices or the forecast, a
+            # goal would charge at any price until the next cycle (#815). What takes longer goes on in the background
+            await asyncio.wait([t for name, t in asked.items() if name not in ("updates", "octopus prices")], timeout=FIRST_WAIT_S)
         # A battery removed while we were reading is dropped; one added meanwhile waits for the next cycle.
         adapters = [a for a in adapters if a.config.device_id in self._snap.devices]
         actuals = {k: v for k, v in actuals.items() if k in self._snap.devices}
@@ -592,15 +624,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._check_keys(adapters)
 
         self._observe_temp(now)
-        # tied to the config entry, so an unload or reload cancels a fetch still running (saves stay on hass: they must finish)
-        for name, job in (("tariff", self._refresh_tariff), ("weather", self._refresh_weather), ("solar forecast", self._refresh_solar_hours),
-                          ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
-                          ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus)):
-            cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         grid = self._grid_w(actuals)
         clock = _time.monotonic()
         self._grid_lag.note(clock, actuals, self._power_ages(adapters, clock))
         # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
+        self._grid_lag.learn(self.grid_source or "", grid, *self._grid_taken(clock))
         steer = self._grid_lag.now_w(grid, *self._grid_taken(clock))
         self.grid_shift = 0.0 if grid is None or steer is None else steer - grid
         self.solar_ext_w = self._ext_solar(actuals)
@@ -633,13 +661,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                            self._snap.devices[a.config.device_id].guard_held,
                            bool(a.config.extra.get("control_enabled", True)), self._has_solar(a.config),
                            heats=bool(a.config.extra.get("self_heats")) and self.heat_watch.allowed(a.config.device_id, mono),
-                           commanded=self._commanded(a.config.device_id)) for a in adapters],
+                           kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id)) for a in adapters],
             export_better=self._export_better(rates, now),
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
             solar_ceiling=self._solar_ceilings(now, actuals, rates),
             efficiency={a.config.device_id: charge_efficiency(self.health.overall(a.config.device_id, RECENT_WEEKS)) for a in adapters},
             wear=self._wear_weights(actuals),
             price_now=self._price_now(rates, now), price_later_max=self._price_later_max(rates, now),
+            price_scale=to_main_units(1000.0, self._unit(rates)) / 1000,
             cold_extra_wh=self.weather.get("extra_wh", 0.0) if self.settings.weather_boost else 0.0,
             cold_note=self.weather.get("note", ""),
         )
@@ -664,6 +693,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             st.desired = None if want is None else a.fit(want)
             st.reason = res.reasons.get(did, "")
             st.guard_held = res.guard_held.get(did, False)
+            if st.release_pending and (self.manager.safe or self.paused and did in self._retry_handback):
+                # still to be handed back (it did not answer when safe mode was switched on): whatever the plan wants of it (#824)
+                st.desired, st.reason, st.guard_held = Desired(Mode.AUTO), "handing back to the battery", False
             try:
                 self._note_decision(did, a.config.name, st, actuals[did], world, res, grid, now)
             except Exception:  # noqa: BLE001 - the decision log is for people: a bug there must not stop control of this or the next battery
@@ -1057,7 +1089,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
             def follows(x: Actual) -> tuple[bool, bool]:
                 return (x.mode is want.mode or want.mode in x.maybe,
-                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - want.power_w) <= max(10.0, (x.set_power_step_w or 0.0) / 2 + 1))
+                        want.power_w is None or x.set_power_w is None or abs(x.set_power_w - min(want.power_w, want.power_w if x.set_power_top_w is None else x.set_power_top_w)) <= max(10.0, (x.set_power_step_w or 0.0) / 2 + 1))
             while after is None or (waited < (45 if slow or by_entities else 0)
                                     and not (all(follows(after)) if by_entities else after.mode is want.mode)):
                 await asyncio.sleep(10 if slow else 6)
@@ -1185,13 +1217,18 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """Unloaded, disabled or removed: a load switched on for spare solar is switched off, or nothing would ever switch it
         off again and it would run on the grid (an immersion heater all night). A restart or reload decides it afresh."""
         ent = getattr(self, "_divert_entity", "") or getattr(self.manager, "divert_on", "")
-        if not (ent and getattr(self, "diverter", None) is not None and self.diverter.on):
+        if not (ent and getattr(self, "diverter", None) is not None and (self.diverter.on or ent in self._divert_told_off)):
             return
         try:
             await asyncio.wait_for(self.hass.services.async_call("homeassistant", "turn_off", {"entity_id": ent}, blocking=True),
                                    HANDBACK_TIMEOUT_S)
-            self.diverter.on, self.manager.divert_on = False, ""
-            self._log("divert", f"{ent} switched off (HomePower stopping)")
+            st = self.hass.states.get(ent)
+            if st is not None and st.state in ("on", "unavailable", "unknown"):
+                # its switch did not answer (no error is given for that): remembered, so the next start switches it off (#826)
+                self._log("divert", f"{ent} did not switch off while HomePower is stopping: tried again when it starts")
+            else:
+                self.diverter.on, self.manager.divert_on = False, ""
+                self._log("divert", f"{ent} switched off (HomePower stopping)")
             if power := self.settings.divert_power_entity:      # its diverter's power to its lowest, as when the load goes off (#367)
                 await self._divert_set(power, 0.0, False, None)
         except Exception:  # noqa: BLE001 - stopping must still finish; remembered, so the next start switches it off

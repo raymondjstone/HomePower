@@ -12,6 +12,7 @@ on:
 
 permissions:
   contents: write
+  issues: read           # the titles for the Help tab's list of changes
 
 concurrency:
   group: release-${{ github.ref }}
@@ -87,6 +88,20 @@ jobs:
           json.dump(m, open(p, "w"), indent=2)
           PY
 
+      - name: List the changes since the last main release (the Help tab's list and the release notes)
+        if: steps.v.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # anything users must know about this version: release-notes/<version>.md goes above the list
+          head="release-notes/${{ steps.v.outputs.base }}.md"
+          pre=(); if [ "${{ steps.v.outputs.pre }}" = "true" ]; then pre=(--pre); fi
+          if ! python3 tools/changes.py --notes notes.md --head "$head" "${pre[@]}"; then
+            echo "::warning::The list of changes could not be brought up to date; the one in the repository is shipped."
+            rm -f notes.md
+            if [ -f "$head" ]; then cp "$head" notes.md; fi
+          fi
+
       - name: Zip the integration
         if: steps.v.outputs.skip != 'true'
         run: cd custom_components/homepower && zip -r ../../homepower.zip . -x "__pycache__/*" "*/__pycache__/*"
@@ -96,11 +111,8 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # anything users must know about this version: release-notes/<version>.md goes above the generated list
-          notes=()
-          if [ -f "release-notes/${{ steps.v.outputs.base }}.md" ]; then
-            notes=(--notes-file "release-notes/${{ steps.v.outputs.base }}.md")
-          fi
+          notes=()                # (GitHub adds the link to the full list of commits below them)
+          if [ -s notes.md ]; then notes=(--notes-file notes.md); fi
           if [ "${{ steps.v.outputs.pre }}" = "true" ]; then
             gh release create "${{ steps.v.outputs.tag }}" homepower.zip --target "$GITHUB_SHA" --prerelease --latest=false \
               --title "HomePower ${{ steps.v.outputs.tag }} (pre-release)" --generate-notes "${notes[@]}"

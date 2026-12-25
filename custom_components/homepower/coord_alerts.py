@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import asyncio
+import time as _time
 from datetime import datetime, time, timedelta
 
 from homeassistant.util import dt as dt_util
@@ -22,9 +23,10 @@ from .core.rates import RateTable
 from .core.sanity import CHARGING_W, grid_sign_mismatch, judge_grid_sources, mirror_images, offline_hint, readings_disagree, reverse_fix
 from .core.reconcile import Decision
 from .core.serde import ValidationError
-from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, ACTION_SNOOZE, ACTION_BACKUP, ACTION_HOLD, REPAIR_KINDS, repair_id)
+from .coord_base import (_LOGGER, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S, UNCONFIRMED_ALERT_AFTER, ACTION_PAUSE, ACTION_HAND_BACK, ACTION_SNOOZE, ACTION_BACKUP, ACTION_HOLD, REPAIR_KINDS, clear_repairs, repair_id)
 from .drivers.local_http import err_words
 
+SILENT_LINE_S = 86400.0     # a silenced alert is written in the event log once a day at most
 PHONE_TIMEOUT_S = 10.0      # a phone notify service that hangs must not hold up the alerts
 
 if TYPE_CHECKING:
@@ -199,14 +201,26 @@ class AlertsMixin:
 
     def _clear_stale_repairs(self) -> None:
         """At start: Repairs left by the last run are dropped. Any problem that is still there is raised again within minutes."""
-        try:
-            from homeassistant.helpers import issue_registry as ir
+        clear_repairs(self.hass)
 
-            for dom, iid in list(ir.async_get(self.hass).issues):
-                if dom == DOMAIN:
-                    ir.async_delete_issue(self.hass, DOMAIN, iid)
-        except Exception:  # noqa: BLE001
-            _LOGGER.debug("could not clear old repairs", exc_info=True)
+    def _log_alert(self, who: str, key: str, ev: str, msg: str) -> None:
+        """An alert's line in the event log. A silenced one that comes and goes would push everything else out of it (seen
+        live: 22 of the last 25 lines), so it is written once a day at most, with only the start of its message (#775)."""
+        shown: dict[str, tuple[float, bool]] = self.__dict__.setdefault("_silent_lines", {})     # (when last written, still open)
+        if key in getattr(self.manager, "suppressed", {}):
+            now, last = _time.monotonic(), shown.get(key)
+            if ev == "raised":
+                if last is not None and now - last[0] < SILENT_LINE_S:
+                    return
+                shown[key] = (now, True)
+            elif last is None or not last[1]:
+                return                       # its start was not written, so neither is its end
+            else:
+                shown[key] = (last[0], False)
+            msg = msg.split(". ")[0]
+        else:
+            shown.pop(key, None)
+        self._log(who, self._alert_line(key, ev, msg))
 
     def _alert_line(self, key: str, ev: str, msg: str) -> str:
         """An alert's line in the event log: raised or resolved, and said to be silenced when the user silenced it (#635: it
@@ -638,7 +652,7 @@ class AlertsMixin:
                         continue      # what the battery itself reports, and it is not answering: no news is not "resolved" (#733)
                     ev = self.alerts.observe(key, active, now_s, after)
                     if ev:
-                        self._log(did, self._alert_line(key, ev, msg))
+                        self._log_alert(did, key, ev, msg)
                         await self._notify(key, msg, ev == "raised")
             except Exception:  # noqa: BLE001 - one battery whose alerts cannot be worked out must not silence the others
                 self._log_failure(f"alerts {a.config.device_id}", "could not check the alerts of battery %s", a.config.device_id)
@@ -671,7 +685,7 @@ class AlertsMixin:
                    "correct that and save it again." if did in bad else f"{name}'s settings can be used again.")
             ev = self.alerts.observe(key, did in bad, now_s, 0)
             if ev:
-                self._log(did, self._alert_line(key, ev, msg))
+                self._log_alert(did, key, ev, msg)
                 await self._notify(key, msg, ev == "raised")
 
     def _grid_is_counter(self) -> bool:
@@ -804,7 +818,7 @@ class AlertsMixin:
                 if ev:
                     msg = (want[key] if active else "The house's grid readings can no longer be compared: not all of them give a reading." if gone
                            else "The house's grid readings agree again.")
-                    self._log("grid", self._alert_line(key, ev, msg))
+                    self._log_alert("grid", key, ev, msg)
                     await self._notify(key, msg, ev == "raised")
             except Exception:  # noqa: BLE001 - one alert that cannot be sent must not stop the others
                 self._log_failure(f"alerts {key}", "could not send the grid-reading alert %s", key)

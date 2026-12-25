@@ -22,16 +22,27 @@ class Segment:
     via: str = ""                  # a charge schedule's energy: "grid", "solar" (spare solar only) or "both"
 
 
-def _steps(start: datetime, hours: int, step_min: int) -> Iterator[tuple[datetime, datetime]]:
+def _cuts(schedules: list[ScheduleEntry], start: datetime, hours: int) -> list[datetime]:
+    """The moments a schedule's window starts or ends in the look-ahead (one at 05:20 is not on a quarter hour)."""
+    times = {t for e in schedules if e.enabled and not e.all_day for t in (e.start, e.end)}
+    days = [start.date() + timedelta(days=i) for i in range(-1, hours // 24 + 3)]
+    out = {datetime.combine(d, t, start.tzinfo).replace(fold=f) for d in days for t in times for f in (0, 1)}
+    return sorted(c.astimezone(timezone.utc) if start.tzinfo else c for c in out)
+
+
+def _steps(start: datetime, hours: int, step_min: int, cuts: list[datetime] | None = None) -> Iterator[tuple[datetime, datetime]]:
     """(from, to) pieces of the look-ahead, cut on the clock (quarter hours) and not counted from the minute it was asked
     for: otherwise a 23:30 start asked about at 08:08 would show as 23:38. Counted in real time and given back on the home's
-    clock, so the hour the clocks repeat is walked twice and the one they skip not at all."""
+    clock, so the hour the clocks repeat is walked twice and the one they skip not at all. `cuts`: more moments to cut at."""
     zone = start.tzinfo
     t = start.astimezone(timezone.utc) if zone else start
     end = t + timedelta(hours=hours)
+    more = sorted(cuts or [], reverse=True)
     while t < end:
         nxt = t - timedelta(minutes=t.minute % step_min, seconds=t.second, microseconds=t.microsecond) + timedelta(minutes=step_min)
-        nxt = min(nxt, end)
+        while more and more[-1] <= t:
+            more.pop()
+        nxt = min(nxt, end, more[-1] if more else end)
         yield (t.astimezone(zone), nxt.astimezone(zone)) if zone else (t, nxt)
         t = nxt
 
@@ -42,7 +53,7 @@ def preview(
 ) -> dict[str, list[Segment]]:
     """Per battery, merged segments of schedule (or planned goal) behaviour. Gaps mean 'no instruction'."""
     out: dict[str, list[Segment]] = {d: [] for d in device_ids}
-    for t, nxt in _steps(start, hours, step_min):
+    for t, nxt in _steps(start, hours, step_min, _cuts(schedules, start, hours)):
         for did in device_ids:
             e = resolve_entry(schedules, did, t, condition_ok, away)
             key: tuple[str, int | None, str, int | None, str] | None
@@ -70,7 +81,7 @@ def find_conflicts(
 ) -> list[dict[str, Any]]:
     """Times where two enabled schedules tie for the top priority but ask for different things."""
     found: dict[tuple[Any, ...], dict[str, Any]] = {}
-    for t, nxt in _steps(start, hours, step_min):
+    for t, nxt in _steps(start, hours, step_min, _cuts(schedules, start, hours)):
         for did in device_ids:
             hits = [
                 e for e in schedules

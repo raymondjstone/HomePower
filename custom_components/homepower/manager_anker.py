@@ -125,6 +125,26 @@ class AnkerSchedules:
                 self._tell()                           # (it may have been changed in the app: shown as it is now)
 
 
+    async def write_reserve(self, site_id: str, level: int, on: bool = True, limits: tuple[int | None, int | None] | None = None) -> None:
+        """An X1's reserve for power cuts (#788), or a Solarbank's with its switch (#791: `limits`, its charge and discharge
+        limits); ValidationError, in words, when it could not be changed."""
+        async with self._lock:
+            site = next((s for s in self.sites if s.site_id == site_id), None)
+            if site is None:
+                raise ValidationError("that battery is no longer in the Anker account: press Refresh Anker")
+            if self.auth_failed:                       # (not tried again with a login refused)
+                raise ValidationError(self.error)
+            try:
+                await (self.client.set_x1_reserve(site, level) if limits is None else self.client.set_solarbank_reserve(site, level, on, limits))
+                self._kept()
+            except app.AnkerError as err:
+                self.error, self.auth_failed = str(err), isinstance(err, app.AnkerAuthError)
+                self._read = self._next = -1e18        # (it may have been saved all the same: read again at once)
+                raise ValidationError(str(err)) from err
+            finally:
+                self._tell()
+
+
 class AnkerMixin:
     if TYPE_CHECKING:
         hass: HomeAssistant

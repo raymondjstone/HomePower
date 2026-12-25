@@ -73,6 +73,7 @@ page.setConfig({});
 must("the page card is a big card", page.getCardSize() >= 10);
 const admin = { user: { is_admin: true }, states: {} };
 page.hass = admin;
+must("never blank: it says it is loading while the page's file comes", /Loading HomePower/.test(page.textContent), page.innerHTML);
 await new Promise((r) => setTimeout(r, 0));
 must("a page that could not load says why, escaped", /could not load: &lt;offline&gt;/.test(page.innerHTML) && made.length === 0, page.innerHTML);
 page.hass = admin;
@@ -89,6 +90,23 @@ must("not an administrator: told so, the page is not loaded", /for Home Assistan
 const strat = await customElements.get("ll-strategy-dashboard-homepower").generate({}, admin);
 must("the dashboard strategy: one panel view holding the page card", strat.views.length === 1 && strat.views[0].type === "panel" &&
   strat.views[0].cards.length === 1 && strat.views[0].cards[0].type === "custom:homepower-page-card", JSON.stringify(strat));
+// a file that fails or stalls is asked for again, under a new address (#746)
+const file = PageCard.loadFile, urls = [];
+const never = () => new Promise(() => {});
+let got = await file("./a.js", (u) => { urls.push(u); return urls.length === 1 ? Promise.reject(new Error("lost")) : Promise.resolve("second"); }, 20, 500);
+must("a failed file is asked for again, under a new address", got === "second" && urls.length === 2 && urls[0] === "./a.js" && /^\.\/a\.js\?retry=\d+$/.test(urls[1]), urls.join(" "));
+let asked = 0;
+got = await file("./b.js", () => (++asked === 1 ? never() : Promise.resolve("again")), 20, 500);
+must("a stalled file is asked for again", got === "again" && asked === 2, String(asked));
+asked = 0;
+got = await file("./c.js", () => (++asked === 1 ? new Promise((r) => setTimeout(() => r("slow one"), 60)) : never()), 20, 500);
+must("a slow first answer still counts", got === "slow one", got);
+asked = 0;
+let why = await file("./d.js", () => { asked++; return Promise.reject(new Error("gone")); }, 20, 500).catch((e) => e.message);
+must("given up after three failures, with the reason", why === "gone" && asked === 3, `${why} ${asked}`);
+asked = 0;
+why = await file("./e.js", () => { asked++; return never(); }, 10, 80).catch((e) => e.message);
+must("given up when nothing ever comes", /no answer for \.\/e\.js/.test(why) && asked === 3, `${why} ${asked}`);
 const pageEntry = (w.customCards || []).find((c) => c.type === "homepower-page-card");
 must("the page card is in the card picker", !!pageEntry && !!pageEntry.name && !!pageEntry.description, JSON.stringify(pageEntry));
 process.exit(failures ? 1 : 0);

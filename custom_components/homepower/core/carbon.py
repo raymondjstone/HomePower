@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
-from .rates import SLOT, Slot, _dt, _first
+from .rates import SLOT, Slot, _dt, _first, _missing_ends
 
 API = "https://api.carbonintensity.org.uk/intensity/{start}/fw48h"
 _LISTS = ("data", "forecast", "forecasts", "intensities", "rates", "today", "tomorrow")
@@ -34,7 +34,7 @@ def _value(it: dict[str, Any]) -> float | None:
         return None
     try:
         f = float(v)
-    except ValueError:
+    except (ValueError, OverflowError):
         return None
     return f if f == f and 0 <= f <= MAX_G else None
 
@@ -44,13 +44,14 @@ def parse_carbon(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list
     out: list[Slot] = []
     for key in _LISTS:
         items = (attrs or {}).get(key)
+        ends = _missing_ends(items, tz, _START, _END) if isinstance(items, list) else {}
         for it in items if isinstance(items, list) else []:
             if not isinstance(it, dict):
                 continue
             s, e, v = _dt(_first(it, _START), tz), _dt(_first(it, _END), tz), _value(it)
             if s is None or v is None:
                 continue
-            e = e if e is not None and e > s else s + SLOT
+            e = e if e is not None and e > s else ends.get(s, s + SLOT)
             out.append(Slot(s.astimezone(timezone.utc), e.astimezone(timezone.utc), v))
     seen: set[datetime] = set()
     uniq = []

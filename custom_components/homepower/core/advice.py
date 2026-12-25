@@ -10,7 +10,7 @@
 Everything here only records and works out figures; the coordinator decides what to show or do with them."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta
 from math import ceil
 from statistics import median
@@ -45,7 +45,8 @@ def _trim(days: dict[str, Any], keep: int) -> None:
 
 class LossLog:
     """Each battery's energy in and out per day, its stored energy at the day's first and last reading, what the charging
-    cost, and the energy it lost while idle. A day's loss is what went in less what came out, less what it still holds more
+    cost (the price paid for each kWh put in, solar free: not the ledger's cost per stored kWh, which has the losses in it
+    already), and the energy it lost while idle. A day's loss is what went in less what came out, less what it still holds more
     than at the start: so a day that ends fuller is not counted as a loss."""
 
     KEEP_DAYS = 21
@@ -74,7 +75,7 @@ class LossLog:
     def add(self, day: str, did: str, wall: float, in_kwh: float, out_kwh: float, stored_kwh: float | None, power_w: float | None,
             price: float | None) -> None:
         """One step for one battery: energy in and out since the last reading, the energy it holds now (None unknown), its
-        power now and the price now (main units per kWh, None unknown)."""
+        power now and what a kWh of the energy going in costs now (main units, None unknown)."""
         r = self.days.setdefault(day, {}).setdefault(did, {"in": 0.0, "out": 0.0, "s0": None, "s1": None, "cost": 0.0,
                                                             "priced": 0.0, "idle": 0.0, "idle_s": 0.0})
         r["in"] = (r["in"] or 0.0) + max(0.0, in_kwh)
@@ -166,14 +167,20 @@ def band_of(power_w: float) -> int:
 class PowerEff:
     """Each battery's one-way efficiency at each power level, per day: while charging, the stored energy gained (from its
     charge level) per kWh that went in; while discharging, the kWh that came out per kWh of stored energy it used. Their
-    product is the round trip for that pair of powers. The charge level moves in whole points, so a band needs a few kWh
-    through it before its figure means much; days marked as bad data (#285) are left out."""
+    product is the round trip for that pair of powers. Days marked as bad data (#285) are left out.
+
+    The charge level moves in steps (whole points, some batteries minutes late), so a step says nothing of the power at that
+    moment: it is set against all the energy since the step before (#751). A stretch between two steps counts when it all went
+    one way, nearly all of it at one power level, without standing idle for long in between; the others are left out."""
 
     KEEP_DAYS = 30
+    WAY = 2                  # how the days kept were measured: those saved before #751 counted steps wrongly, and are dropped (#777)
+    MOSTLY = 0.8             # this much of a stretch's energy at one power level: the stretch is that level's
+    IDLE_MAX_S = 600.0       # idle this long within a stretch: its own drain is in the step too
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[list[float]]]]] = {}
-        for day, devs in _day_dict(data).items():
+        for day, devs in _day_dict(data.get("days") if isinstance(data, dict) and data.get("way") == self.WAY else None).items():
             for did, r in devs.items():
                 if not isinstance(r, dict):
                     continue
@@ -183,33 +190,48 @@ class PowerEff:
                         self.days.setdefault(day, {}).setdefault(str(did), {})[side] = [
                             [finite(x[0]), finite(x[1])] if isinstance(x, list) and len(x) == 2 else [0.0, 0.0] for x in rows]
         self._last: dict[str, tuple[float, float]] = {}     # battery -> (stored kWh, wall time) at its last reading
+        # battery -> the energy since its level last changed: (side, band) -> kWh, and the seconds idle ("" , 0). None until a first change
+        self._open: dict[str, dict[tuple[str, int], float] | None] = {}
         from .baddata import NONE
         self.bad = NONE
 
     def dump(self) -> dict[str, Any]:
-        return self.days
+        return {"way": self.WAY, "days": self.days}
 
     def forget(self, did: str) -> None:
         for devs in self.days.values():
             devs.pop(did, None)
         self._last.pop(did, None)
+        self._open.pop(did, None)
 
     def add(self, day: str, did: str, wall: float, stored_kwh: float | None, power_w: float | None, in_kwh: float, out_kwh: float) -> None:
         last = self._last.pop(did, None)
         if stored_kwh is None:
             return
         self._last[did] = (stored_kwh, wall)
-        if last is None or power_w is None or not 0 < wall - last[1] <= MAX_STEP_S or abs(power_w) < IDLE_W:
+        if last is None or power_w is None or not 0 < wall - last[1] <= MAX_STEP_S:
+            self._open.pop(did, None)                    # energy missed: wait for the next change of level
             return
+        part = self._open.get(did)
+        if part is not None:
+            if abs(power_w) < IDLE_W:
+                part["", 0] = part.get(("", 0), 0.0) + wall - last[1]
+            else:
+                key = ("c" if power_w > 0 else "d", band_of(power_w))
+                part[key] = part.get(key, 0.0) + max(0.0, in_kwh if power_w > 0 else out_kwh)
         moved = stored_kwh - last[0]
-        side, energy, stored = ("c", in_kwh, moved) if power_w > 0 else ("d", out_kwh, -moved)
-        if energy <= 0:
+        if moved == 0:
+            return
+        self._open[did] = {}
+        if not part or part.pop(("", 0), 0.0) > self.IDLE_MAX_S or len({side for side, _b in part}) != 1:
+            return
+        energy, (side, b) = sum(part.values()), max(part, key=lambda k: part[k])
+        if energy <= 0 or part[side, b] < self.MOSTLY * energy:
             return
         r = self.days.setdefault(day, {}).setdefault(did, {})
         rows = r.setdefault(side, [[0.0, 0.0] for _ in BANDS])
-        b = band_of(power_w)
         rows[b][0] += energy
-        rows[b][1] += stored
+        rows[b][1] += moved if side == "c" else -moved
         _trim(self.days, self.KEEP_DAYS)
 
     def view(self, did: str) -> dict[str, Any] | None:
@@ -591,10 +613,15 @@ class RunLog:
             if isinstance(rows, list):
                 self.runs[str(ent)] = [{"start": str(r.get("start") or ""), "end": str(r.get("end") or ""), "kwh": finite(r.get("kwh")),
                                         "cost": _num(r.get("cost"))} for r in rows if isinstance(r, dict)][-KEEP_RUNS:]
-        self._live: dict[str, _Live] = {}
+        self._live: dict[str, _Live] = {}            # the runs under way, kept over a restart: one is a run, not two halves (#809)
+        for ent, r in (src.get("live") or {}).items() if isinstance(src.get("live"), dict) else ():
+            t = finite(r.get("last_t")) if isinstance(r, dict) else 0.0
+            if t > 0:
+                self._live[str(ent)] = _Live(finite(r.get("kwh")), finite(r.get("cost")), bool(r.get("priced", True)), str(r.get("start") or ""),
+                                             t, _num(r.get("last_v")))
 
     def dump(self) -> dict[str, Any]:
-        return {"runs": self.runs}
+        return {"runs": self.runs, "live": {e: asdict(x) for e, x in self._live.items()}}
 
     def keep_only(self, entities: set[str]) -> None:
         for ent in [e for e in self.runs if e not in entities]:
@@ -639,6 +666,9 @@ class RunLog:
     def power(self, ent: str, now: datetime, wall: float, watts: float | None, step_s: float, price: float | None) -> None:
         """A power reading (W); `step_s` since the last one."""
         live = self._live.get(ent)
+        if live is not None and wall - live.last_t > POWER_OFF_S:       # (also one from before a long stop: what runs now is another)
+            self._close(ent, live, (now - timedelta(seconds=wall - live.last_t)).isoformat(timespec="minutes"))
+            live = None
         on = watts is not None and watts > POWER_ON_W
         if on:
             assert watts is not None
@@ -649,8 +679,6 @@ class RunLog:
             live.cost += kwh * (price or 0.0)
             live.priced = live.priced and price is not None
             live.last_t = wall
-        elif live is not None and wall - live.last_t > POWER_OFF_S:
-            self._close(ent, live, (now - timedelta(seconds=wall - live.last_t)).isoformat(timespec="minutes"))
 
     def view(self, ent: str) -> dict[str, Any]:
         live = self._live.get(ent)

@@ -4,7 +4,7 @@ panel's commands, the actions, the display's MQTT feed, the grid reading, a refu
 read, and removing the account."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio, json, logging, time
-from datetime import timedelta
+from datetime import time as clock, timedelta
 from types import SimpleNamespace
 from homeassistant.config_entries import ConfigEntries, ConfigEntry
 from homeassistant.helpers import device_registry as dr, entity_registry as er, frame
@@ -12,6 +12,7 @@ from homeassistant.helpers.entity_platform import EntityPlatform
 from homeassistant.util import dt as dt_util
 from custom_components.homepower import binary_sensor, sensor, services, websocket_api as H
 from custom_components.homepower import diagnostics, ihd_glow, sensor_ihd
+from custom_components.homepower.core import ihd as core_ihd
 from custom_components.homepower.core.serde import ValidationError
 from custom_components.homepower.drivers import glow_api
 from fake_glow import EC, EX, E, G, GC, FakeGlow
@@ -499,6 +500,7 @@ async def main():
     print("mqtt     : the display's feed: usage 4.25 kWh, rate, standing charge, 1234 W, registers (gas kept in kWh), export opt-in")
 
     # ---- the feed goes quiet: Hildebrand's API stands in (usage never falls within the day); back when it sends again
+    settled, core_ihd.DAY_RESET_GRACE = core_ihd.DAY_RESET_GRACE, clock(0)      # (whatever the time these checks run at)
     el = acc.meters[0]
     coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))
     coord.async_update_listeners(); await hass.async_block_till_done()
@@ -533,6 +535,37 @@ async def main():
     coord.glow_local.on_mqtt("glow/disp1/SENSOR/electricitymeter", json.dumps(elec_msg))   # sends again
     coord.async_update_listeners(); await hass.async_block_till_done()
     assert acc.feed_live(el) and st(f"{E}-power").state == "1234.0" and coord._grid_w({}) == 1234.0
+    # the register is written once a minute (#794); one that comes back, or falls, at once
+    reg_e = next(e for e in platforms["sensor"].entities.values() if e.unique_id == f"glow_{E}-meterread")
+    reg_e._written, was = None, el.mqtt.import_cumulative
+
+    async def register(v):
+        el.mqtt.import_cumulative = v
+        coord.async_update_listeners(); await hass.async_block_till_done()
+        return st(f"{E}-meterread").state
+    assert [await register(v) for v in (7000.0, 7000.5, 7001.0)] == ["7000.0"] * 3
+    reg_e._written = (reg_e._written[0] - 61, 7000.0)
+    assert [await register(v) for v in (7001.5, 7002.0, 6999.0)] == ["7001.5", "7001.5", "6999.0"]
+    await register(was)
+    # after a restart, what was shown before it is kept to (#793)
+    again = sensor_ihd.GlowMeterSensor(coord, el, "usage", "again", True)
+    again.hass = hass
+    kept = [SimpleNamespace(native_value=99.0), SimpleNamespace(last_updated=dt_util.utcnow())]
+
+    async def last_data():
+        return kept[0]
+
+    async def last_state():
+        return kept[1]
+    again.async_get_last_sensor_data, again.async_get_last_state = last_data, last_state
+    await again.async_added_to_hass()
+    assert again.native_value == 99.0, again.native_value
+    again._shown, kept[0] = None, None                                 # (nothing kept)
+    await again.async_added_to_hass()
+    assert again._shown is None and again.native_value == 4.25
+    for stop in again._on_remove or []:
+        stop()
+    core_ihd.DAY_RESET_GRACE = settled
     print("quiet    : feed silent -> usage 5.5 kWh, rate and 800 W from the API; usage never falls; back on the feed")
 
     # ---- corners: the display's power only while fresh; sensors whose meter is gone; answers not as documented

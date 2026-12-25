@@ -173,6 +173,22 @@ class CoordSocketsMixin:
                 total += float(w)
         return total
 
+    def _ports_total_w(self, actuals: dict[str, Any]) -> float:
+        """What every backup port gives its sockets now and the house's figure leaves out (#784): what _backup_port_w takes off,
+        and the ports of batteries whose AC figure is its grid side only (by their sockets or their own reading, the larger)."""
+        total, est = self._backup_port_w(actuals), self._port_estimates(actuals)
+        for did, a in actuals.items():
+            if not (a.online and a.ac_w is not None and a.ac_port_apart):
+                continue
+            socks = 0.0
+            for s in self.sockets:
+                if s.get("parent") == did and not s.get("feeds_battery"):
+                    r = self.socket_readings.get(s["socket_id"]) or {}
+                    w = est.get(s["socket_id"]) if r.get("w") is None or r.get("stale") else r["w"]
+                    socks += float(w or 0.0)
+            total += max(socks, backup_port_w(a) or 0.0)
+        return total
+
     def _house_today_kwh(self, day: str) -> float | None:
         d = self.usage.days.get(day) or {}
         return sum(d["load"]) if "load" in d else None

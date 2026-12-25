@@ -21,13 +21,16 @@ const ids = ["garage", "utility"];
 const g = demo.get, lv = g.live;
 g.devices.forEach((d, i) => { d.connection = { host: `192.168.1.${50 + i}`, port: 502, unit_id: 1 }; });
 Object.values(demo.diag.devices || {}).forEach((d, i) => { d.connection = { host: `192.168.1.${50 + i}`, port: 502, unit_id: 1 }; });
+// (the utility battery is an EcoFlow, read through its developer API)
+const CLOUD = { driver: "ecoflow_stream", kind: "ecoflow_stream_ultra_x", connection: { sn: "BK61EXAMPLE0001", region: "eu" } };
+Object.assign(demo.diag.devices.utility, CLOUD, { word_order: null, control_enabled: false });
 g.entity_ids = { battery_power: "sensor.bp", grid_power: "sensor.gp", devices: Object.fromEntries(ids.map((i) => [i, { soc: `sensor.${i}_soc`, power: `sensor.${i}_power` }])) };
 for (const [i, id] of ids.entries()) Object.assign(lv.devices[id], { load_w: 0, temp_c: 19 + 3 * i, last_read_ok: new Date(NOW).toISOString() });
 lv.savings = { today: 1.42, month: 31.8 };
 Object.assign(lv.energy ||= {}, { grid_in: 412.6, grid_out: 38.2, pv_in: 286.4, pv_used_in: 271.9, load_in: 1184.3 });   // (some months of figures)
 lv.alerts = []; lv.notes = []; lv.setup = [];
 lv.readiness = { usable_kwh: 10.2, hours: 14, capped: false, basis: "your usual use" };
-lv.combined.load_w = 2070; lv.combined.runtime_h = 6.8;
+lv.combined.load_w = 2025; lv.combined.usable_kwh = 7.2; lv.combined.runtime_h = 4.8;      // (above the reserves of RESERVES below)
 lv.startup = "";
 lv.events = [["events", "Schedule Cheap night charge finished"], ["garage", "Handed back to the battery's own control"], ["utility", "Handed back to the battery's own control"]]
   .map(([a, b], i) => [new Date(NOW - (3 - i) * 0.9 * H).toISOString(), a, b]);
@@ -41,11 +44,12 @@ const segsOf = (slots) => [-1, 0, 1].flatMap((day) => slots.filter((sl) => sl.mo
   return { start: new Date(at(sl.start)).toISOString(), end: new Date(at(sl.end)).toISOString(), mode: sl.mode, power_w: sl.power_w, soc: sl.soc, e: at(sl.end), s: at(sl.start) };
 })).filter((x) => x.e > NOW - 2 * H && x.s < NOW + 26 * H).map(({ e, s, ...x }) => x);
 const util = g.devices.find((d) => d.device_id === "utility");
-Object.assign(util, { kind: "ecoflow_stream_ultra_x", control_enabled: false });
+Object.assign(util, CLOUD, { control_enabled: false, supported_modes: ["auto", "charge", "hold"], power_control: false });
+Object.assign(lv.devices.utility, { control_enabled: false, rated_kwh: null });
 const ankerSlots = [{ start: "00:00", end: "05:30", mode: "charge", power_w: 2400, soc: 95 }, { start: "05:30", end: "16:00", mode: "idle", power_w: 0, soc: null },
   { start: "16:00", end: "19:00", mode: "discharge", power_w: 1200, soc: null }, { start: "19:00", end: "24:00", mode: "idle", power_w: 0, soc: null }];
 lv.anker_app = { login: true, username: "me@example.com", server: "eu", error: "", auth_failed: false, read_at: hm(-0.2), others: [],
-  batteries: { garage: { site_name: "Home", model: "E5000 Pro", x1: false, mode: "custom", custom: true, week: [{ days: [0, 1, 2, 3, 4, 5, 6], slots: ankerSlots }],
+  batteries: { garage: { key: "#0", editable: true, site_name: "Home", model: "E5000 Pro", x1: false, mode: "custom", custom: true, week: [{ days: [0, 1, 2, 3, 4, 5, 6], slots: ankerSlots }],
     segments: segsOf(ankerSlots) } } };
 const task = (index, kind, start, end, extra = {}) => ({ index, enabled: true, running: false, kind, days: [0, 1, 2, 3, 4, 5, 6], start, end,
   soc: kind === "charge" ? 100 : null, limit_w: kind === "charge" ? 1500 : null, home_w: 0, ...extra });
@@ -54,6 +58,21 @@ lv.ecoflow_app = { login: true, username: "me@example.com", error: "", auth_fail
     tasks: [task(1, "charge", "00:30", "05:00"), task(2, "discharge", "16:00", "19:00"), task(3, "charge", "13:00", "15:00", { enabled: false, soc: 80, limit_w: 800, days: [5, 6] })],
     week: [{ days: [0, 1, 2, 3, 4, 5, 6], slots: [{ start: "00:30", end: "05:00", mode: "charge", power_w: 1500, soc: 100 }, { start: "16:00", end: "19:00", mode: "discharge", power_w: 0, soc: null }] }],
     segments: segsOf([{ start: "00:30", end: "05:00", mode: "charge", power_w: 1500, soc: 100 }, { start: "16:00", end: "19:00", mode: "discharge", power_w: 0, soc: null }]) } } };
+
+// some weeks of battery health, a month on three made-up tariffs, and what the garage battery was last told
+const isoWeek = (ago) => { const d = new Date(NOW - ago * 7 * 24 * H); d.setUTCDate(d.getUTCDate() + 4 - (d.getUTCDay() || 7));
+  return `${d.getUTCFullYear()}-W${String(Math.ceil(((d - Date.UTC(d.getUTCFullYear(), 0, 1)) / 864e5 + 1) / 7)).padStart(2, "0")}`; };
+const health = (pcts, wh, soh) => ({ efficiency: pcts.map((p, i) => [isoWeek(pcts.length - i), p]), capacity_wh: wh, capacity_runs: 9, soh,
+  cycling: { net_per_kwh: +(0.285 - 7 / pcts.at(-1)).toFixed(4), worth_it: true, break_even_price: +(7 / pcts.at(-1)).toFixed(4), efficiency_pct: pcts.at(-1), wear_per_kwh: 0, measured: true } });
+Object.assign(lv.health.garage, health([87.2, 86.8, 87.5, 87.1, 86.9, 87.3], 9870, 99));
+Object.assign(lv.health.utility, health([82.4, 82.9, 81.8, 82.6, 82.2, 82.5], 9720, null));
+const tariff = (name, imp, exp) => ({ name, import_cost: imp, export_earned: exp, standing: 13.5, total: +(imp - exp + 13.5).toFixed(2) });
+demo.tariffs = { ...demo.tariffs, days: 30, import_kwh: 218.0, export_kwh: 22.0, tariffs: [tariff("Cheap nights (now)", 19.13, 3.3), tariff("Three rates", 31.4, 4.18), tariff("Flat rate", 53.41, 3.3)] };
+const lastAt = (h, m) => { const t = new Date(NOW); t.setHours(h, m, 5, 0); return t.getTime() > NOW ? t.getTime() - 24 * H : t.getTime(); };
+demo.diag.decisions = [[5, 30, "auto", null, "nothing manages it: the battery runs itself", 95, 0.285, false], [23, 30, "charge", 2000, "schedule Cheap night charge", 31, 0.07, true],
+  [19, 0, "auto", null, "nothing manages it: the battery runs itself", 42, 0.285, false], [16, 0, "discharge", 1500, "schedule Evening peak", 88, 0.285, false]]
+  .map(([h, m, mode, power_w, reason, charge_pct, price_now, cheap_rate]) => ({ at: lastAt(h, m), t: new Date(lastAt(h, m)).toISOString(), did: "garage", name: "Garage", mode, power_w, reason, inputs: { charge_pct, grid_w: 120, price_now, cheap_rate } }))
+  .sort((a, b) => b.at - a.at);
 
 // what the battery was told and what it did over the last 24 hours
 const shape = (hoursAgo) => (hoursAgo > 9 && hoursAgo < 15 ? 1900 : hoursAgo > 15 && hoursAgo < 18 ? -1500 : null);
@@ -90,6 +109,10 @@ const IHD = { glow_integration: null, glow: { kind: "glow", status: "ok", error:
                  { kind: "MPRN", verified: true, valid_until: "2028-03-14T00:00:00+00:00", meter: "Smart gas meter", devices: 1 }],
   displays: [{ name: "Glow Display", online: true, last_seen: at(0.2) }] } };
 
+// each battery's own backup reserve, on its card (#788)
+const rsv = (level, x = {}) => ({ level, lo: 5, hi: 99, step: 1, on: true, can_switch: true, raised: null, locked: "", note: "", login: "", ...x });
+const RESERVES = { reserves: { garage: rsv(20), utility: rsv(30, { lo: 3, hi: 95, on: null, can_switch: false }) } };
+
 const icons = Object.fromEntries(Object.entries(mdi));
 const camel = (n) => "mdi" + n.replace(/^mdi:/, "").split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join("");
 const used = new Set(["mdi:menu"]);
@@ -111,8 +134,9 @@ const page_html = `<!doctype html><html style="${THEME}"><body style="margin:0;b
   const H = 3600e3, NOW = ${NOW};
   const shape = ${shape.toString()};
   const IHD = ${JSON.stringify(IHD)};
+  const RESERVES = ${JSON.stringify(RESERVES)};
   const reply = (m) => m.type === "recorder/statistics_during_period" ? stats(m)
-    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD }[m.type] ?? null);
+    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD, "homepower/reserves": RESERVES }[m.type] ?? null);
   await import("/homepower-panel.js?v=shots");
   const el = document.createElement("homepower-panel"); document.body.appendChild(el);
   el.hass = { states: {}, language: "en-GB", config: { time_zone: "Europe/London" }, callWS: async (m) => JSON.parse(JSON.stringify(reply(m))),
@@ -151,14 +175,14 @@ const shot = async (tab, file, height) => {
 await shot("overview", "overview.png", 945);
 await shot("plan", "plan.png", 1000);
 await shot("schedules", "schedules.png", 800);
-await shot("inverters", "inverters.png", 700);
+await shot("inverters", "inverters.png", 840);
 await shot("insights", "insights.png", 1100);
 await shot("flow", "flow.png", 1100);
 await shot("meters", "meters.png", 800);
 await shot("sockets", "sockets.png", 900);
 await shot("ihd", "ihd.png", 1000);
 await shot("settings", "settings.png", 1100);
-await shot("diagnostics", "diagnostics.png", 1100);
+await shot("diagnostics", "diagnostics.png", 1180);
 
 // the schedules read from the makers' apps: the part of the Schedules tab below HomePower's own
 await page.evaluate(async () => { const p = window.__panel; p.tab = "schedules"; await p._tabLoad(); p._render(); });

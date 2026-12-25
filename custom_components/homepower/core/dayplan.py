@@ -20,8 +20,10 @@ from typing import Any, Callable
 from .rates import Slot
 
 ROUND_TRIP = 0.85
+CHARGE_EFF = 0.9              # what is left of a kWh of spare solar once it has been stored
 DEFAULT_LOAD_W = 400.0        # the house's draw where its usual use has not been learned yet
 MIN_CHUNK_WH = 10.0
+NOW_FIRST = 1.002             # selling now counts for this much more than later: no stopping and starting between equals
 BASE_HORIZON_H = 24.0         # how far ahead the plan looks at least (where prices are known)
 MAX_HORIZON_H = 48.0          # and at most, when tomorrow's prices are out and nothing refills the batteries from the grid sooner
 
@@ -65,7 +67,23 @@ class DayPlan:
     threshold: float = 0.0             # a kWh must be worth more than this to be used (buying it back, losses, wear)
     export_now_w: int = 0
     hold_now: bool = False
+    room_wh: float | None = None       # what more stored energy could still earn clearly more with than going out now (None: selling now does not pay)
     horizon_h: float = BASE_HORIZON_H   # how far ahead it looked (more than 24 h when tomorrow's prices are known)
+
+    @property
+    def export_wh(self) -> float:
+        """Everything planned to go out to the grid."""
+        return sum(s.export_wh for s in self.slots)
+
+    @property
+    def to_sell_wh(self) -> float:
+        """The stored energy there is to sell: all of it but what runs the house where buying costs more than selling pays now.
+        Unlike `export_wh` not only what fits in the half-hours with a known export price: a price sensor without prices ahead
+        gives just the current one, of which minutes may be left."""
+        sells_at = self.slots[0].export_price if self.slots else None
+        if sells_at is None:
+            return self.export_wh
+        return max(self.export_wh, self.budget_wh - sum(s.house_wh for s in self.slots if s.import_price > sells_at))
 
     @property
     def used_wh(self) -> float:
@@ -125,7 +143,9 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
     for i, p in enumerate(plan.slots):
         uses.append((p.import_price, i, "house"))
         if p.export_price is not None and export_max_w > 0:
-            uses.append((_export_value(p, house_cap_w, export_max_w, out_cap_w), i, "export"))
+            # (as good as later: now. The same export price all day is worth the same in every half-hour but for the rounding of the
+            # sums, and selling stopped and started on that, #820)
+            uses.append((_export_value(p, house_cap_w, export_max_w, out_cap_w) * (NOW_FIRST if i == 0 else 1.0), i, "export"))
     uses.sort(key=lambda u: (-u[0], u[1], u[2] != "house"))
     left = plan.budget_wh
     for value, i, kind in uses:
@@ -149,6 +169,11 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
             p.house_wh += house
             p.export_wh += out
             left -= house + out
+    sells_at = plan.slots[0].export_price
+    if sells_at is not None and export_max_w > 0 and sells_at > plan.threshold:
+        plan.room_wh = sum(max(0.0, min(p.load_wh, house_cap_w * p.hours) - p.house_wh) for p in plan.slots if p.import_price * CHARGE_EFF > sells_at)
+        plan.room_wh += sum(max(0.0, min(export_max_w * p.hours - p.house_wh, out_cap_w * p.hours) - p.export_wh) for p in plan.slots[1:]
+                            if p.export_price is not None and _export_value(p, house_cap_w, export_max_w, out_cap_w) * CHARGE_EFF > sells_at)
     # What to do now is read as shares of the current half-hour, not amounts, so the last seconds of a half-hour (tiny amounts)
     # decide the same as the rest of it and nothing is switched off and on again at every half-hour.
     first = plan.slots[0]
@@ -156,5 +181,6 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
     if first.export_wh > 1e-6 and hours > 0:
         plan.export_now_w = int(round(min(export_max_w, (first.house_wh + first.export_wh) / hours)))
     coverable = min(first.load_wh, house_cap_w * hours)           # what the batteries could run here at most
-    plan.hold_now = coverable > 0 and first.house_wh < 0.5 * coverable and plan.used_wh >= MIN_CHUNK_WH
+    # held for what is planned later; the last of it, planned for this very half-hour, is not kept back until its end
+    plan.hold_now = coverable > 0 and first.house_wh < 0.5 * coverable and plan.used_wh - first.house_wh - first.export_wh >= MIN_CHUNK_WH
     return plan

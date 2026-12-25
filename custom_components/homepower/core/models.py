@@ -107,6 +107,7 @@ class Actual:
     # the setpoint's resolution where it is coarse (GoodWe's eco mode power: 1 % of the inverter's power): a set_power_w read
     # back within half a step of what was asked is the same setpoint (#490)
     set_power_step_w: float | None = None
+    set_power_top_w: int | None = None      # the most its hardware takes as a set point, where that held the last one back (#760)
 
 
 @dataclass(slots=True)

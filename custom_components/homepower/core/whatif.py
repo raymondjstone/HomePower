@@ -30,7 +30,7 @@ def simulate(days: dict[str, dict[str, list[float]]], tariff: dict[str, Any], ca
     for k in sorted(days):
         d = days[k]
         for i in range(48):
-            load, pv = d["load"][i], d["pv"][i] * sun
+            load, pv = d["load"][i] + (d["port"][i] if "port" in d else 0.0), d["pv"][i] * sun     # (and the backup sockets' use, #784)
             rate, cheap = rates[i]
             net = load - pv
             imp = exp = moved = 0.0                                  # `moved`: what the battery has already charged or discharged this half-hour

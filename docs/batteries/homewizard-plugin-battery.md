@@ -13,7 +13,7 @@ HomeWizard's API v2 documentation. HomePower pairs when Test connection is press
 | `soc` | battery `/api/measurement` → `state_of_charge_pct` | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
 | `power_w` | P1 meter `/api/batteries` → `power_w` (+ charging) | — | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
 | `own_kwh` | battery `energy_import_kwh` / `energy_export_kwh` | — | Cycles and the energy check (Insights). |
-| `mode` | `/api/batteries` → `mode` | zero → Auto, standby → Hold, to_full → Charge. | Compared with what HomePower wants, to decide whether to send again. |
+| `mode` | `/api/batteries` → `mode` | zero or predictive → Auto, standby → Hold, to_full → Charge. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 
@@ -29,7 +29,7 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 | Wanted | What HomePower sends |
 |---|---|
-| Auto | `PUT /api/batteries {"mode": "zero"}` |
+| Auto | `PUT /api/batteries` with the mode it had before HomePower changed it (`zero` or `predictive`; `zero` when unknown), and with `zero` the permissions it had (else both). Nothing when it runs by itself already. |
 | Hold | `{"mode": "standby"}` |
 | Charge | `{"mode": "to_full"}` (its own rate) |
 | Discharge | Not offered: on zero they cover the house themselves. |

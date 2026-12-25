@@ -110,9 +110,12 @@ async def main():
     # ---- live Octopus prices (#411)
     pages = {
         "products": {"results": [{"code": "GO-VAR-22-10-14", "display_name": "Octopus Go", "direction": "IMPORT", "available_from": "2022-10-14T00:00:00Z"},
+                                 {"code": "IOG-26", "display_name": "Intelligent Octopus Go", "direction": "IMPORT", "available_from": "2020-01-01T00:00:00Z"},
                                  {"code": "VAR-22-11-01", "display_name": "Flexible Octopus", "direction": "IMPORT", "available_from": "2023-03-28T00:00:00Z"},
                                  {"code": "COSY-22-12-08", "display_name": "Cosy Octopus", "direction": "IMPORT", "available_from": "2022-12-13T00:00:00Z"},
                                  {"code": "FLUX-IMPORT-23-02-14", "display_name": "Octopus Flux Import", "direction": "IMPORT", "available_from": "2023-02-14T00:00:00Z"}]},
+        "IOG-26/day-unit-rates": {"results": [{"value_inc_vat": 34.16, "valid_from": "2020-01-01T00:00:00Z", "valid_to": None}]},
+        "IOG-26/night-unit-rates": {"results": [{"value_inc_vat": 9.9, "valid_from": "2020-01-01T00:00:00Z", "valid_to": None}]},
         "GO-VAR-22-10-14/standard-unit-rates": {"results": [{"value_inc_vat": 9.4, "valid_from": "2020-01-01T00:30:00Z", "valid_to": None}]},
         "GO-VAR-22-10-14/standing-charges": {"results": [{"value_inc_vat": 42.29, "valid_from": "2026-01-01T00:00:00Z", "valid_to": None}]},
         "VAR-22-11-01/standard-unit-rates": {"results": [{"value_inc_vat": 26.6, "valid_from": "2026-01-01T00:00:00Z", "valid_to": None, "payment_method": "DIRECT_DEBIT"}]},
@@ -135,7 +138,7 @@ async def main():
     await coord._refresh_octopus()
     assert "/E-1R-GO-VAR-22-10-14-C/" in "".join(asked)
     lines = coord.octopus_lines()
-    assert set(lines) == {"Octopus Go", "Flexible Octopus"} and lines["Octopus Go"]["standing"] == 0.4229, lines
+    assert set(lines) == {"Octopus Go", "Flexible Octopus", "Intelligent Octopus Go"} and lines["Intelligent Octopus Go"]["cheap"] == 0.099 and lines["Octopus Go"]["standing"] == 0.4229, lines
     coord.octopus_live["tariffs"]["Damaged"] = "x"           # a damaged saved entry, and a window that is no pair: left out
     coord.octopus_live["tariffs"]["Octopus Go"]["windows"].append("junk")
     lines = coord.octopus_lines()
@@ -148,7 +151,7 @@ async def main():
     await coord._refresh_octopus()                       # fresh: not asked again
     assert len(asked) == n
     ov = coord.more_view(now)["octopus"]
-    assert ov["region"] == "C" and ov["region_name"] == "London" and ov["tariffs"] == ["Flexible Octopus", "Octopus Go"] and ov["at"], ov
+    assert ov["region"] == "C" and ov["region_name"] == "London" and ov["tariffs"] == ["Flexible Octopus", "Intelligent Octopus Go", "Octopus Go"] and ov["at"], ov
     save(octopus_region="M")                             # another region: asked at once
     assert coord.octopus_lines() is None and coord.more_view(now)["octopus"]["at"] is None
 
@@ -163,6 +166,7 @@ async def main():
     coord._octo_checked = -1e18
     pages["GO-VAR-22-10-14/standard-unit-rates"] = {"results": []}
     pages["VAR-22-11-01/standard-unit-rates"] = {"results": []}
+    pages["IOG-26/day-unit-rates"] = {"results": []}
     await coord._refresh_octopus()                       # no rate for the day anywhere: what was read before stays
     assert coord.octopus_live["region"] == "C"
     coord._octo_busy = True
@@ -312,6 +316,10 @@ async def main():
     hass.states.async_set("water_heater.tank", "eco", {"temperature": "junk"})
     await coord._release_heat()                          # a target that does not read: not touched, forgotten
     assert not coord.heat_held
+    coord.heat_held["water_heater.tank"] = __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
+    hass.states.async_set("water_heater.tank", "unavailable", {})
+    await coord._release_heat()                          # not answering while HomePower stops: put back by the next start (#827)
+    assert coord.more_dump()["heat"]["water_heater.tank"]["base"] == 50.0
     hass.states.async_remove("water_heater.tank")
     coord.heat_held["water_heater.tank"] = coord.heat_held.get("water_heater.tank") or __import__("custom_components.homepower.core.heatstore", fromlist=["x"]).Held(50.0, 55.0, "boost")
     await coord._release_heat()                          # gone from Home Assistant: forgotten

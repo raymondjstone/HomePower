@@ -43,6 +43,47 @@ def test_a_long_charge_then_a_long_discharge_measure_the_capacity():
     assert log.warning("a", 9000) is None                    # 8 of 9 kWh: fine
 
 
+def test_losses_in_and_out_cancel_whichever_kind_of_run_came_last():
+    """A 10 kWh battery losing 13% each way (as real ones do): charges read 11.5 kWh, discharges 8.7 kWh. The capacity is
+    about 10 whatever the mix, and a week of one kind never pushes the other out."""
+    day = lambda i: f"2026-03-{i:02d}"
+    rows = [[day(1), 8700, -1]] + [[day(i), 11500, 1] for i in range(2, 28)]
+    log = CapacityLog({"a": rows})
+    assert abs(log.measured("a") - 10000) < 50 and len(log.est["a"]) == KEEP + 1 and log.est["a"][0][2] == -1
+    log = CapacityLog({"a": [[day(1), 11500, 1]] + [[day(i), 8700, -1] for i in range(2, 9)]})
+    assert abs(log.measured("a") - 10000) < 50 and CapacityLog(log.dump()).est == log.est
+    # discharging runs only read low on a good battery: no warning until it is lower than that explains
+    assert CapacityLog({"a": [[day(i), 7800, -1] for i in range(1, 9)]}).warning("a", CAP) is None
+    assert "60% of the" in CapacityLog({"a": [[day(i), 6000, -1] for i in range(1, 9)]}).warning("a", CAP)
+    assert "78% of the" in CapacityLog({"a": [[day(i), 7800, 1] for i in range(1, 9)]}).warning("a", CAP)
+    # the runs HomePower measures say which kind they were
+    log = CapacityLog()
+    t, _ = run(log, "a", 20, 80, 2000)
+    log.observe("a", DAY, t, 80, -2000, CAP)
+    t, _ = run(log, "a", 80, 30, -2000, t0=t)
+    log.observe("a", DAY, t, None, None, CAP)
+    assert [r[2] for r in log.est["a"]] == [1, -1]
+
+
+def test_one_kind_of_run_only_has_its_losses_taken_from_the_round_trip():
+    """#795: charged in one go each night and used in short stretches, a 10 kWh battery read 11.4 kWh for good."""
+    def log(wh, kind, round_trip, n=8):
+        x = CapacityLog({"a": [[f"2026-03-{i:02d}", wh, kind] for i in range(1, n + 1)]})
+        x.round_trip = lambda did: round_trip
+        return x
+    assert abs(log(11400, 1, 77.0).measured("a") - 10000) < 50 and abs(log(8770, -1, 77.0).measured("a") - 10000) < 50
+    assert log(11400, 1, None).measured("a") == 11400 and log(11400, 0, 77.0).measured("a") == 11400    # not known: as it is
+    assert log(11400, 1, 77.0, n=2).measured("a") is None
+    # a round trip of 33 % is a socket's idle use, not what a long charge loses: at most 15 % is taken off
+    assert log(10900, 1, 33.0).measured("a") == 9265 and log(10900, 1, 33.0).warning("a", CAP) is None
+    # a battery that has lost capacity is warned about by what it holds, whichever kind of run there is
+    assert "75% of the" in log(8500, 1, 77.0).warning("a", CAP) and "74% of the" in log(6500, -1, 77.0).warning("a", CAP)
+    # with both kinds the losses cancel by themselves
+    both = CapacityLog({"a": [["2026-03-01", 8700, -1], ["2026-03-02", 11500, 1], ["2026-03-03", 11500, 1]]})
+    both.round_trip = lambda did: 50.0
+    assert abs(both.measured("a") - 10000) < 50
+
+
 def test_short_runs_gaps_and_impossible_figures_give_no_estimate():
     log = CapacityLog()
     t, _ = run(log, "a", 40, 60, 2000)                       # 20 points: too short

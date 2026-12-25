@@ -84,6 +84,13 @@ def test_the_next_cheap_start_and_the_greener_hours_step_in_real_time_across_a_c
     assert steps == {1800.0}                       # every half-hour of the coming day, the extra autumn hour included
 
 
+def test_the_next_cheap_quarter_of_an_hour_is_found():
+    from core.goodtime import next_cheap
+    now, cheap = datetime(2026, 12, 9, 12, 2, tzinfo=LON), datetime(2026, 12, 9, 15, 15, tzinfo=LON)
+    for start in (cheap, cheap.replace(minute=10)):                    # a quarter only (#805); one off the quarter, to the minute
+        assert next_cheap(now, lambda t: start <= t < cheap.replace(minute=30)) == start
+
+
 def test_the_overnight_charge_is_sized_to_the_next_cheap_window():
     """With several cheap windows a day (Cosy) the charge has to last until the next one, not a whole day (#730)."""
     at = lambda h, m=0, d=9: datetime(2026, 12, d, h, m, tzinfo=LON)   # noqa: E731

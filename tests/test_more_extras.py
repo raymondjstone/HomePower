@@ -136,6 +136,19 @@ def test_pick_products():
     assert octopus_live.pick_products(None, NOW) == {} and octopus_live.pick_products({"results": "x"}, NOW) == {}
 
 
+def test_day_and_night_rates():
+    """#757: Intelligent Octopus Go has no standard rate since November 2026, only day and night ones."""
+    start, end = octopus_live.day_span(datetime(2026, 12, 10, 15, tzinfo=LON))
+    hours = (("23:30", "05:30"),)
+    day = {"results": [_r(36.12, "2026-01-01T00:00:00Z", "2026-11-04T00:00:00Z"), _r(34.1553, "2026-11-04T00:00:00Z", None)]}
+    night = {"results": [_r(9.9, "2026-11-04T00:00:00Z", None), _r(8.0, "2027-01-01T00:00:00Z", None), _r(1.0, "junk", None),
+                         _r(7.0, "2026-10-01T00:00:00Z", "junk")]}
+    got = octopus_live.two_rates(day, night, start, end, hours)
+    assert got == {"peak": 0.3416, "cheap": 0.099, "windows": [("23:30", "05:30")]}
+    assert octopus_live.lines({"Intelligent Octopus Go": got}) == ["Intelligent Octopus Go; peak=0.3416; cheap=0.099; window=23:30-05:30"]
+    assert octopus_live.two_rates(day, None, start, end, hours) is None and octopus_live.two_rates(day, night, start, end, ()) is None
+
+
 def test_urls():
     assert octopus_live.products_url().startswith("https://api.octopus.energy/v1/products/?brand=OCTOPUS_ENERGY")
     assert "is_variable=true" in octopus_live.products_url()

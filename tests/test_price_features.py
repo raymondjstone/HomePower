@@ -30,8 +30,8 @@ def test_paid_to_import_charges_every_battery_to_full_whatever_the_goals_say():
     res = compute(w)
     assert res.wants["a"] == Desired(Mode.CHARGE, 3000, target_soc=100)
     assert res.reasons["a"].startswith(PAID_REASON) and "-0.050" in res.reasons["a"]
-    assert "b" not in res.wants            # already full
-    assert "c" not in res.wants            # cannot be told to charge
+    assert res.wants["b"].mode is Mode.HOLD   # already full: held, or it would give the house and "a" what they are paid to take
+    assert res.wants["c"].mode is Mode.HOLD   # cannot be told to charge: held too
     assert "d" not in res.wants            # offline
 
 

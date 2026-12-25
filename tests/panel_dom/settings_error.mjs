@@ -58,6 +58,18 @@ R.getElementById("st-offline_after_min").value = "7";
 clickEl(R.querySelector('[data-act="save-settings"][data-id="grid"]'));
 await new Promise((r) => setTimeout(r, 150));
 const sent = saves[0] || {};
+// a number the browser cannot read: nothing is saved and the box is pointed at (#812); one on another sub-tab does not matter
+const unreadable = (x, bad) => { Object.defineProperty(x, "validity", { value: { badInput: bad }, configurable: true }); x.reportValidity = () => { x.told = true; return false; }; };
+const box = R.getElementById("st-offline_after_min"), other = R.querySelector('.setpane[data-sub="prices"] input[type="number"]') || R.getElementById("st-export_price");
+const before = saves.length, save = () => clickEl(R.querySelector('[data-act="save-settings"][data-id="grid"]'));
+unreadable(box, true); save(); await new Promise((r) => setTimeout(r, 50));
+const held = saves.length === before && box.told === true;
+unreadable(box, false); if (!box.closest(".setpane").contains(other)) unreadable(other, true);
+save(); await new Promise((r) => setTimeout(r, 100));
+const ok812 = held && saves.length === before + 1;
+console.log(ok812 ? "ok   a number the browser cannot read is not saved as empty" : `FAIL unreadable number: ${held} ${saves.length - before}`);
+if (!ok812) process.exitCode = 1;
+saves.length = before; unreadable(other, false);
 const ok5 = saves.length === 1 && sent.offline_after_min === "7" && "grid_order" in sent && !("export_price" in sent) && !("load_rules" in sent);
 const kept = R.getElementById("st-export_price").value === "0.15" && [...R.querySelectorAll("#st-rules .r-ent")].some((x) => x.value === "sensor.ev_power")
   && !R.querySelector('.setpane[data-sub="grid"]').hidden && R.getElementById("g-msg-grid").textContent !== ""

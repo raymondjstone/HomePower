@@ -112,6 +112,34 @@ async def main():
         await coord2._async_update_data()
     assert dev2.hold[10064] != 3 and to_i32(dev2.hold[10071], dev2.hold[10072], "big") == 0, dev2.hold[10064]
     print("4 dry run    : a forced battery is still handed back")
+
+    # --- 5: safe mode, and the phone's hand-back while paused, for a battery that does not answer just then; a schedule still wants it
+    coord2.apply_settings({"dry_run": False})
+    await mgr.save_schedule({"id": "s", "name": "s", "device_ids": [], "days": list(range(7)), "start": "00:00", "end": "23:59", "mode": "charge",
+                             "power_w": 1500})
+    drv2 = mgr._adapters["b"][1].driver
+    works = drv2.client.write_register, drv2.client.write_multiple
+    for safe in (True, False):
+        for _ in range(2):
+            coord2._snap.devices["b"].last_apply = None
+            await coord2._async_update_data()
+        assert dev2.hold[10064] == 3, dev2.hold[10064]
+        drv2.client.write_register = drv2.client.write_multiple = boom
+        if safe:
+            await mgr.set_safe(True)
+        else:
+            await mgr.set_paused(True)
+            await coord2.release_all(force=True)
+        await coord2._async_update_data()
+        assert dev2.hold[10064] == 3
+        drv2.client.write_register, drv2.client.write_multiple = works                  # it answers again
+        for _ in range(2):
+            coord2._snap.devices["b"].last_apply = None
+            await coord2._async_update_data()
+        assert dev2.hold[10064] != 3 and not mgr.forced, ("still forced", "safe mode" if safe else "paused", dev2.hold[10064])
+        assert coord2.last_result.reasons["b"].startswith("schedule")                   # (what it would do, were it not for that)
+        await mgr.set_paused(False)
+    print("5 safe mode  : a battery that did not answer is handed back when it does, whatever the plan wants")
     print("E2E_HANDBACK OK")
     await coord2.async_close()
     await mgr.async_close()

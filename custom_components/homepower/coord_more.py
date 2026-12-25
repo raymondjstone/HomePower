@@ -17,6 +17,7 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import heatstore, octopus_live
+from .core.tariff_guess import KNOWN
 from .core.billcheck import BillLog, drift, drift_text, kwh_from, money_from
 from .core.evening import plan_cost, preview_text
 from .core.gauge import GaugeWatch, message as gauge_message
@@ -77,6 +78,8 @@ class MoreMixin:
         carbon_month_kg: Any
         _init_curtail: Any
         curtail_dump: Any
+        _init_prices: Any
+        prices_dump: Any
 
     def _init_more(self, d: dict[str, Any]) -> None:
         self.bill = BillLog(d.get("bill"))
@@ -94,12 +97,13 @@ class MoreMixin:
         self._gauge_new: list[dict[str, Any]] = []
         self._archive_day: str | None = None
         self._good_cache: tuple[float, dict[str, Any]] | None = None
+        self._init_prices(d)                        # the prices known before a restart (#815, coord_prices)
         self._init_curtail(d)                       # limiting plug-in solar output (#498, coord_meters)
 
     def more_dump(self) -> dict[str, Any]:
         return {"bill": self.bill.dump(), "gauge": self.gauge.dump(), "months": self.month_archive.dump(),
                 "heat": {k: {"base": h.base, "set_to": h.set_to, "phase": h.phase} for k, h in self.heat_held.items()},
-                "octopus": self.octopus_live, "curtail": self.curtail_dump()}
+                "octopus": self.octopus_live, "curtail": self.curtail_dump(), "prices": self.prices_dump()}
 
     def _forget_more(self, did: str) -> None:
         self.gauge.forget(did)
@@ -287,6 +291,8 @@ class MoreMixin:
         back: list[tuple[str, float]] = []
         for ent, h in list(self.heat_held.items()):
             st = self.hass.states.get(ent)
+            if st is not None and st.state in ("unavailable", "unknown"):
+                continue                 # not answering now: still held, and saved, so the next start puts it back (#827)
             try:
                 cur = _real(st.attributes.get("temperature")) if st is not None else None
             except (TypeError, ValueError):
@@ -327,6 +333,10 @@ class MoreMixin:
                 try:
                     rates = octopus_live.day_rates(await self._fetch_json(octopus_live.rates_url(code, region, "standard-unit-rates", start, end)),
                                                    start, end, dt_util.DEFAULT_TIME_ZONE)
+                    if rates is None and (hours := next((k.windows for k in KNOWN if k.name == name), None)):
+                        day = await self._fetch_json(octopus_live.rates_url(code, region, "day-unit-rates", start, end))
+                        night = await self._fetch_json(octopus_live.rates_url(code, region, "night-unit-rates", start, end))
+                        rates = octopus_live.two_rates(day, night, start, end, hours)
                     if rates is None:
                         continue
                     rates["standing"] = octopus_live.standing(await self._fetch_json(octopus_live.rates_url(code, region, "standing-charges", start, end)))

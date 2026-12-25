@@ -180,6 +180,12 @@ class SocketLog:
         for old in sorted(self.days)[:-KEEP_DAYS]:
             del self.days[old]
 
+    def move(self, sid: str, to: str) -> None:
+        """A socket now known by another id (#778): its days go with it."""
+        for socks in self.days.values():
+            if sid in socks:
+                socks[to] = socks.pop(sid)
+
     def forget(self, sid: str) -> None:
         for socks in self.days.values():
             socks.pop(sid, None)

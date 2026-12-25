@@ -3,11 +3,12 @@ from __future__ import annotations
 from typing import Any, cast
 
 import logging
+import time
 
 from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import MATCH_ALL, PERCENTAGE, EntityCategory, UnitOfElectricCurrent, UnitOfElectricPotential, UnitOfEnergy, UnitOfPower, UnitOfTemperature
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
@@ -266,7 +267,50 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 
 class _Base(HomePowerEntity, SensorEntity):
-    pass
+    """A sensor written as it changes, but for a change that can wait (`_waits`): that is written within a minute. Each write
+    is a row in Home Assistant's database, and a home with a few batteries wrote some 230,000 a day (#765, #767, #768)."""
+
+    WRITE_EVERY_S = 60
+    _written: tuple[float, bool, Any] | None = None        # when, and what was shown then: available, value
+
+    def _step_w(self) -> int:
+        """Settings > Home Assistant's database: the smallest change of a power that is written at once (0: any)."""
+        return self.coordinator.settings.power_step_w
+
+    def _may_wait(self) -> bool:
+        return self._step_w() > 0 and self.device_class == SensorDeviceClass.POWER
+
+    def _shown(self) -> Any:
+        return self.native_value
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        """Whether this change can wait. Starting and stopping (from or to 0 W) never do."""
+        return bool(0 < abs(value - was) < self._step_w() and value and was)
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        if self._may_wait():
+            available, mono = self.available, time.monotonic()
+            value = self._shown() if available else None
+            if self._written is not None:
+                at, was_available, was = self._written
+                if available == was_available and (value is None) == (was is None) and mono - at < self.WRITE_EVERY_S \
+                        and (value is None or self._waits(value, was)):
+                    return
+            self._written = (mono, available, value)
+        super()._handle_coordinator_update()
+
+
+class _EveryMinute(_Base):
+    """A sensor written at most once a minute. A lifetime total moves by a watt-hour or so every cycle: these alone were some
+    80,000 rows a day (#765). A total misses nothing by it (the next write has it all). One that goes back, or a reading that
+    comes or goes, is written at once."""
+
+    def _may_wait(self) -> bool:
+        return True
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return not (self.state_class == SensorStateClass.TOTAL_INCREASING and value < was)
 
 
 class _AnyBattery(_Base):
@@ -343,6 +387,18 @@ class BatteryTarget(_Base):
         if a is not None and not a.config.extra.get("control_enabled", True):
             return "monitor_only"           # what the plan would want is never sent to it: don't show it as if it were
         return st.desired.mode.value if st.desired else "unmanaged"
+
+    # Its charge level and power move all the time and have sensors of their own: they wait. What HomePower decides does not.
+    def _may_wait(self) -> bool:
+        return True
+
+    def _shown(self) -> Any:
+        v = self.coordinator.devices_view().get(self._did) or {}
+        return str([self.native_value] + [v.get(k) for k in ("decision", "desired_power_w", "mode", "online", "stale", "active_schedules",
+                                                             "override", "last_error")])
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return bool(value == was)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
@@ -527,7 +583,7 @@ class HeatingPower(_LiveReading):
 ANKER_TOTALS = ("charge", "discharge", "load", "grid_in", "grid_out")
 
 
-class AnkerTotal(_LiveReading):
+class AnkerTotal(_EveryMinute, _LiveReading):
     """A Solarbank's own lifetime energy total (Anker 10022-10034): what it has charged and discharged, and what the house
     used, bought and sent to the grid as it measures them."""
 
@@ -612,6 +668,12 @@ class PvString(_LiveReading):
         self._attr_entity_registry_enabled_default = index < 4
         if kind != "power":
             self._attr_entity_category = EntityCategory.DIAGNOSTIC
+
+    def _may_wait(self) -> bool:
+        return self._kind != "power" or super()._may_wait()        # its power is written as every other power is
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return self._kind != "power" or super()._waits(value, was)
 
     @property
     def native_value(self) -> float | None:
@@ -705,7 +767,7 @@ class MeterChannelPower(_MeterBase):
         return None if v is None else round(v)
 
 
-class MeterEnergy(_MeterBase):
+class MeterEnergy(_EveryMinute, _MeterBase):
     """A meter's energy for the Energy dashboard: grid energy imported / exported (an Anker meter's own counters, which
     survive restarts; other meters' grid power added up by HomePower) and the solar energy it measures (added up)."""
 
@@ -746,7 +808,7 @@ class MeterEnergy(_MeterBase):
         return round(self.coordinator.meter.get(f"{gkey}_{'in' if self._kind == 'grid_in' else 'out'}"), 3)
 
 
-class SocketEnergy(_Base):
+class SocketEnergy(_EveryMinute):
     """A socket's energy: what it has drawn, added up by HomePower from its sensor (core/sockets.py). Kept while the socket's
     sensor has no reading: it is a lifetime total."""
 
@@ -794,7 +856,7 @@ class SocketEnergy(_Base):
                 "today_cost": round(d["cost"], 2) if d and d["priced"] > 0 else None}
 
 
-class EnergyTotal(_Base):
+class EnergyTotal(_EveryMinute):
     """Lifetime kWh. Add these to the HA Energy dashboard (battery charged / discharged, grid, solar)."""
 
     _attr_device_class = SensorDeviceClass.ENERGY
@@ -839,7 +901,7 @@ class Savings(_Base):
         return round(self.coordinator.ledger.saved(key), 2) + 0.0   # + 0.0 turns -0.0 into 0.0
 
 
-class MoneyTotal(_Base):
+class MoneyTotal(_EveryMinute):
     """A lifetime money total Home Assistant keeps long-term statistics of: export earnings (every kWh sent to the grid at the
     export price then: usable as the Energy dashboard's export compensation) or the batteries' estimated savings. In Home
     Assistant's own currency (Settings > System > General), so the Energy dashboard accepts it."""
@@ -1016,6 +1078,19 @@ class HomeBattery(_Base):
 
     def _fig(self) -> dict[str, Any]:
         return self.coordinator._combined(self.coordinator.shown_actuals())
+
+    # The card shows the powers in its attributes: they are written as they change, or with the setting as a power sensor's are.
+    def _may_wait(self) -> bool:
+        return self._step_w() > 0
+
+    def _shown(self) -> Any:
+        one = self.extra_state_attributes["batteries"]
+        return (str([self.native_value] + [[b[k] for k in ("id", "name", "soc", "online", "stale", "mode")] for b in one]),
+                [b["power_w"] for b in one])
+
+    def _waits(self, value: Any, was: Any) -> bool:
+        return value[0] == was[0] and all(p == q or (p is not None and q is not None and super(HomeBattery, self)._waits(p, q))
+                                          for p, q in zip(value[1], was[1]))
 
     @property
     def native_value(self) -> float | None:

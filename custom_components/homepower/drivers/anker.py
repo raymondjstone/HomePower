@@ -23,6 +23,7 @@ from ..core.models import Actual, Desired, DeviceConfig, Mode, Pack
 import time
 
 from ..core.anker_x1_map import alarm_texts
+from ..core.reserve import NO_SWITCH, Reserve, percent
 from .discovery import read_serial
 from .stamp import stamp
 from .modbus import ModbusError, ModbusTcpClient, describe_failure, known_down, detect_word_order, from_i32, to_i32, to_text, to_text_low_first, to_u32
@@ -95,7 +96,13 @@ class AnkerModbusDriver:
         # not start the app's schedule again (afewyards/anker-x1-ha, firmware 1.0.19.16): the user is told to choose it in the app
         self.app_mode_handback: tuple[int, float] | None = None
         self._order: str | None = None    # "big" / "little" once detected
+        # Solarbank: the setpoint HomePower sent last, and whether the register gives it back (see _setpoint, #786)
+        self._told: int | None = None
+        self._echo_live: bool | None = None         # True: older firmware, it gives the live power; False: shown to be the setpoint
+        self._echo_seen: set[int] = set()
         self._slow_at = 0.0               # X1: next time to refresh the slowly-changing extras (temperature)
+        self.model: str | None = None       # the model it reports ("X1-H6K-S"), for the hardware report
+        self.rated_w: tuple[int | None, ...] | None = None      # X1: the most it says it can charge / discharge at (W)
         self._firmware: str | None = None
         self._fw_at: float | None = None    # monotonic time the firmware was last read (None: not read here yet, so due)
         self._temp: float | None = None
@@ -187,6 +194,29 @@ class AnkerModbusDriver:
             pairs.append((hold[SETPOINT_REG - REG_HOLD_BASE], hold[SETPOINT_REG - REG_HOLD_BASE + 1]))
             self._order = detect_word_order(pairs)
 
+    def _setpoint(self, sp: int, live: int) -> int:
+        """The setpoint in force (+ discharging). Older Solarbank firmware answers the setpoint register with the live power
+        (Anker, ha-anker-solix-official #202: an E5000 Pro on 1.0.2.51, right on 1.0.3.37), so a battery doing less than it was
+        told (cold, nearly full) seemed not to follow (#786). Only on proof is what was sent taken as in force: the register
+        changing with nobody writing it, always equal to the live power. Once it has given back what was sent while the
+        battery was doing something else, it is the setpoint, and another value is someone else's."""
+        told = self._told
+        if told is None or self.config.extra.get("house_meter"):
+            return sp
+        if sp == told:
+            if abs(sp - live) > 60:
+                self._echo_live = False
+            self._echo_seen.clear()
+            return sp
+        same_way = min(told, 0) - 30 <= sp <= max(told, 0) + 30          # as told, or less of it
+        if self._echo_live is False or not same_way or abs(sp - live) > max(30, abs(live) // 20):
+            self._echo_seen.clear()
+            return sp
+        self._echo_seen.add(sp)
+        if len(self._echo_seen) >= 4:
+            self._echo_live = True
+        return told if self._echo_live else sp
+
     def _avail(self, inp: list[int], addr: int) -> float | None:
         """The charging / discharging power the battery says it can take now (W). 0 is a reading (full or empty, or too cold
         to charge: what to wait for before charging); a negative or impossible figure is none."""
@@ -224,8 +254,8 @@ class AnkerModbusDriver:
         mode_raw = hold[MODE_REG - REG_HOLD_BASE]
         sp = self._i32(hold, SETPOINT_REG, REG_HOLD_BASE)
         if mode_raw != MODE_THIRD_PARTY:
-            mode, set_w = Mode.AUTO, None
-        elif sp == 0:
+            mode, set_w, self._told = Mode.AUTO, None, None
+        elif (sp := self._setpoint(sp, self._i32(inp, 10008))) == 0:
             mode, set_w = Mode.HOLD, 0
         else:
             mode, set_w = (Mode.DISCHARGE if sp > 0 else Mode.CHARGE), abs(sp)
@@ -317,8 +347,23 @@ class AnkerModbusDriver:
             try:
                 self._firmware = to_text_low_first(await self.client.read_input(10112, 6)) or None
                 self._fw_at = now
+                if self.model is None:      # refused: asked again with the next firmware read
+                    self.model = to_text_low_first(await self.client.read_input(10090, 10)) or None
             except ModbusError:
                 pass
+        if self.rated_w is None and self._order is not None and self._in_time():
+            self.rated_w = (None, None)          # asked once: it does not change, and one that refuses it would refuse it again
+            try:
+                await self._read_rated_w()
+            except ModbusError as err:
+                if err.code is None:
+                    self.rated_w = None          # no answer (a moment's timeout): asked again
+
+    async def _read_rated_w(self) -> None:
+        """X1: its rated power (charging) and most active power (discharging), 10124 / 10126 (U32, W); beyond 100 kW is no reading."""
+        r = await self.client.read_input(10124, 4)
+        order = self._order or "little"
+        self.rated_w = tuple(w if 0 < w <= 100_000 else None for w in (to_u32(r[0], r[1], order), to_u32(r[2], r[3], order)))
 
     async def _read_export_limit(self) -> None:
         """X1: its own export limit (10074 mode: 0 off, 1 percent of its rated power 10124, 2 fixed watts; 10075-10076 the
@@ -540,9 +585,9 @@ class AnkerModbusDriver:
         x1 = bool(self.config.extra.get("house_meter"))
         if x1:   # its rated power (charging) and most active power (discharging), 10124 / 10126 (U32, W): 10036 / 10038 follow
             try:  # the command under third-party control (see _decode), so a battery HomePower holds at 0 W would read 40 W
-                r = await self.client.read_input(10124, 4)
-                for key, w in (("max_charge_w", to_u32(r[0], r[1], self._order or "little")), ("max_discharge_w", to_u32(r[2], r[3], self._order or "little"))):
-                    if 0 < w <= 100_000:          # (beyond that is no reading)
+                await self._read_rated_w()
+                for key, w in zip(("max_charge_w", "max_discharge_w"), self.rated_w or ()):
+                    if w:
                         info[key] = w
             except ModbusError:
                 pass
@@ -553,6 +598,7 @@ class AnkerModbusDriver:
                 info[key] = (to_text_low_first(regs) if x1 else to_text(regs)) or None
             except ModbusError:
                 info[key] = None
+        self.model = info["model"] or self.model
         if x1:
             info["firmware"] = self._firmware = a.firmware or None
             try:
@@ -678,19 +724,40 @@ class AnkerModbusDriver:
                     addr += n
         return out
 
-    async def read_registers(self, addrs: list[int]) -> dict[str, int]:
+    async def reserve(self) -> Reserve | None:
+        """A Solarbank's backup reserve (#788), read now: 60002, between the discharge limit (60001) and the charge limit (60000)
+        (60003 says whether it is on, read-only: switched through Anker's cloud, #791). An X1 has it in the cloud alone (manager_reserve)."""
+        if self.config.extra.get("house_meter"):
+            return None
+        regs = await self.read_registers([60000, 60001, 60002, 60003])
+        level, caps = percent(regs.get("60002")), (await self.read_registers([32775])).get("32775")
+        if level is None or (caps is not None and not caps >> 2 & 1):
+            return None
+        on = None if regs.get("60003") is None else regs["60003"] == 1
+        self._limits = (regs.get("60000"), regs.get("60001"), level, bool(on))      # (as fresh for the figures that count down to it)
+        return Reserve(level, percent(regs.get("60001")) or 0, max(1, (percent(regs.get("60000")) or 100) - 1), on=on, locked="" if on is not None else NO_SWITCH)
+
+    def soc_limits(self) -> tuple[int | None, int | None]:
+        """Its charge and discharge limits as last read (None: not known)."""
+        high, low, *_ = self._limits or (None, None)
+        return percent(high), percent(low)
+
+    def kept_back(self) -> int:
+        """The charge its own settings stop it discharging at (its limits, read with the slow readings)."""
+        _, low, reserve, on = self._limits or (None, None, None, False)
+        return max(percent(low) or 0, (percent(reserve) or 0) if on else 0)
+
+    async def set_reserve(self, level: int, on: bool | None = None) -> None:
+        await self.client.write_register(60002, level)
+
+    async def read_registers(self, addrs: list[int], span: int = 20) -> dict[str, int]:
         """Read-only: the current value of the given registers (the holding copy, or the input copy if refused).
-        Nearby addresses are read together; a block the device refuses is retried register by register."""
+        Nearby addresses are read together, `span` at most; a block the device refuses is retried register by register."""
+        from ..core.device_details import blocks, most
+
         out: dict[str, int] = {}
-        todo = sorted(set(int(a) for a in addrs))[:64]
-        runs: list[list[int]] = []
-        for a in todo:
-            if runs and a - runs[-1][-1] <= 3 and a - runs[-1][0] < 20:
-                runs[-1].append(a)
-            else:
-                runs.append([a])
         silent = 0
-        for run in runs:
+        for run in blocks(sorted(set(int(a) for a in addrs))[:most(span)], span):
             if silent >= 3:        # the device ignores these addresses: stop waiting on each one (the connection is shared)
                 break
             left = list(run)
@@ -723,6 +790,8 @@ class AnkerModbusDriver:
     # ----------------------------------------------------------------- write
     async def _set_setpoint(self, watts: int) -> None:
         await self.client.write_multiple(SETPOINT_REG, from_i32(watts, self._order or "big"))
+        self._told = watts
+        self._echo_seen.clear()
 
     async def apply(self, desired: Desired) -> None:
         caps, extra = self.config.caps, self.config.extra
@@ -744,6 +813,10 @@ class AnkerModbusDriver:
                 if self._restore in (None, MODE_THIRD_PARTY):
                     # The mode it had before is not known (it is saved when HomePower takes control, so this is someone
                     # else's third-party control, or a takeover from before that was saved). Never write a made-up mode.
+                    # The power HomePower itself set is taken back, or the battery would go on with it until it is full or empty
+                    # (#825); one that somebody has changed since is theirs.
+                    if self._told and (self._echo_live or self._i32(hold, SETPOINT_REG, REG_HOLD_BASE) == self._told):
+                        await self._set_setpoint(0)
                     if not self._warned_unknown:
                         self._warned_unknown = True
                         _LOGGER.warning("%s: in third-party control, but HomePower does not know the mode it had before, so it is "
@@ -751,6 +824,7 @@ class AnkerModbusDriver:
                                         self.config.device_id)
                     return
                 await self._set_setpoint(0)
+                self._told = None
                 await self._put_back_watchdog()
                 await self.client.write_register(MODE_REG, self._restore)
                 if self.config.extra.get("house_meter") and self._restore in APP_RUN_MODES:

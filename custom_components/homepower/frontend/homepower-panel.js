@@ -6,13 +6,39 @@ const V = new URL(import.meta.url).search;
 // Assistant, an open page keeps running these older files (a custom element cannot be redefined): the server tells the
 // page its tag, and a page whose tag differs reloads itself (see _checkVersion).
 const MY_TAG = new URLSearchParams(V).get("v") || "";
+// A tag is the version and a hash of the files. The same files under another version label (a beta made a release) are not older.
+const filesOf = (tag) => String(tag).split("-").pop();
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
-const FILES = ["overview", "charts", "schedules", "inverters", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "help"];
+const FILES = ["overview", "charts", "schedules", "inverters", "reserve", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "help"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en;
+// One of HomePower's files. A request that fails, or says nothing for a while (a stalled connection), is made again under a
+// new address (a browser may remember a failed one), and the first that arrives is used: one lost request must not leave the
+// page blank until somebody refreshes it. Given up, with the reason, when every try failed or nothing came for a minute.
+let retries = 0;
+const loadFile = (path, get = (url) => import(url), quiet = 8000, giveUp = 60000) => new Promise((resolve, reject) => {
+  let left = 3, open = 0, over = false;
+  const timers = [];
+  const end = (fn, v) => { over = true; timers.forEach(clearTimeout); fn(v); };
+  const go = () => {
+    if (over || !left) return;
+    const again = left-- < 3;
+    open++;
+    const next = setTimeout(go, quiet);
+    timers.push(next);
+    get(path + V + (again ? (V ? "&" : "?") + "retry=" + ++retries : "")).then((m) => { if (!over) end(resolve, m); }, (e) => {
+      if (over) return;
+      open--;
+      clearTimeout(next);
+      if (left) timers.push(setTimeout(go, quiet / 8)); else if (!open) end(reject, e);      // (a second later)
+    });
+  };
+  timers.push(setTimeout(() => end(reject, new Error(`no answer for ${path}`)), giveUp));
+  go();
+});
 const READY = (async () => {
-  const [u, enTexts, ...parts] = await Promise.all([import(`./panel-util.js${V}`), import(`./i18n/en.js${V}`), ...FILES.map((f) => import(`./panel-${f}.js${V}`))]);
+  const [u, enTexts, ...parts] = await Promise.all([loadFile("./panel-util.js"), loadFile("./i18n/en.js"), ...FILES.map((f) => loadFile("./panel-" + f + ".js"))]);
   U = u;
   U.setTexts(enTexts.default, null, enTexts.LANGS);   // English; the user's language is laid over it once known (_useLang)
   ({ MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en } = U);
@@ -48,6 +74,7 @@ class HomePowerPanel extends HTMLElement {
     this._hist = {};
     this._lastSample = 0;
     this._lastRender = 0;
+    this._touched = new Set();      // the settings changed on the page and not saved yet (their fields' ids)
     this._modal = null;
     this._loaded = false;
   }
@@ -136,6 +163,8 @@ class HomePowerPanel extends HTMLElement {
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
+    this.shadowRoot.addEventListener("focusin", (e) => this._fillEntityList(e.target));
+    this.shadowRoot.addEventListener("pointerdown", (e) => this._reserveHold(e));
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
     for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)
     this.shadowRoot.addEventListener("pointerout", (e) => this._plotOut(e));
@@ -152,18 +181,38 @@ class HomePowerPanel extends HTMLElement {
   _subscribe() {
     // the old subscription (if any) is dropped first; it may already be dead (Home Assistant restarted), so failing is fine
     if (this._unsub) this._unsub.then?.((u) => { try { Promise.resolve(u()).catch(() => {}); } catch (e) { /* already gone */ } }, () => {});
-    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); }, { type: "homepower/subscribe" });
+    const p = this._hass.connection.subscribeMessage((ev) => { this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); this._followConfig(ev.config_tag); }, { type: "homepower/subscribe" });
     this._unsub = p;
     Promise.resolve(p).catch(() => { if (this._unsub === p) this._unsub = null; });   // refused (still starting): subscribe again later
   }
+
+  // Something was changed elsewhere (another tab, a phone, the Configure dialog): this page takes it over, so that its next
+  // switch or save does not put the old version back (#780). Not while a form is open (the next update asks again), and what
+  // was changed in Settings here and not saved yet stays.
+  async _followConfig(tag) {
+    if (!tag || !this._loaded || this._modal || this._following || tag === this.data.config_tag) return;
+    this._following = true;
+    try {
+      const data = await this._hass.callWS({ type: "homepower/get" });
+      if (this._modal) return;
+      this.data = data;
+      if (this.tab === "settings") { this._keepForm = this._onlyTouched = true; try { this._render(); } finally { this._keepForm = this._onlyTouched = false; } }
+      else this._tick(true);
+    } catch (e) { /* the next update tries again */ } finally { this._following = false; }
+  }
+
+  _touch(t) { const f = t && t.closest && t.closest('[id^="st-"]'); if (f) this._touched.add(f.id); }
 
   // The server has newer panel files than this page runs (HomePower was updated and Home Assistant restarted): reload the
   // page, which fetches them, so a forced refresh is never needed. Not in the middle of a form (it waits until the form is
   // closed, with a banner meanwhile), and only once for each version: if the browser still hands back the old files, the
   // banner asks for a reload instead of reloading over and over.
   _checkVersion(serverTag) {
-    if (!serverTag || !MY_TAG || serverTag === MY_TAG) { this._staleTag = null; return; }
+    if (!serverTag || !MY_TAG || filesOf(serverTag) === filesOf(MY_TAG)) { this._staleTag = null; return; }
     this._staleTag = serverTag;
+    // Home Assistant still starting: a reload now would leave the user on its launch screen. The next live update asks again.
+    const ha = ((this._hass && this._hass.config) || {}).state;
+    if (ha && ha !== "RUNNING") return;
     let tried = null;
     try { tried = sessionStorage.getItem("homepower.reloadedFor"); } catch (e) { /* storage unavailable */ }
     if (this._modal || tried === serverTag) return;       // shown as a banner (_render); a form open: tried again when it closes
@@ -286,6 +335,7 @@ class HomePowerPanel extends HTMLElement {
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
+    this._reservesDue();
     if (["overview", "flow", "inverters", "meters", "sockets"].includes(this.tab)) this._render();
     else if (["plan", "insights", "diagnostics", "ihd"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
@@ -295,6 +345,7 @@ class HomePowerPanel extends HTMLElement {
     this._lastTabLoad = Date.now();
     this._tabError = null;
     try {
+      if (this.tab === "inverters") this._loadReserves().then(() => { if (this.tab === "inverters" && !this._modal) this._render(); });      // (a battery slow to answer holds nothing up)
       if (this.tab === "meters" || this.tab === "inverters") await this._loadFoundMeters(false);     // Inverters lists found plug-in solar too
       else if (this.tab === "plan") this._preview = await this._hass.callWS({ type: "homepower/preview", hours: 24 });
       else if (this.tab === "settings") this._backups = ((await this._hass.callWS({ type: "homepower/backups" }).catch(() => ({ backups: [] }))).backups) || [];
@@ -329,7 +380,7 @@ class HomePowerPanel extends HTMLElement {
   // ---- rendering -------------------------------------------------------
   _render() {
     const app = this.shadowRoot.getElementById("app");
-    if (!app) return;
+    if (!app || this._rsvDrag) return;                 // (a reserve's handle is being dragged, #788)
     this._lastRender = Date.now();
     const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["inverters", "mdi:home-battery", _t("panel.inverters")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")], ["help", "mdi:help-circle-outline", _t("panel.help")]];
     if (this._loaded) this._rememberTab(tabs.map((x) => x[0]));
@@ -375,7 +426,8 @@ ${esc(where)}</pre></div>`;
     this._lastHtml = html;
     // A header button (Pause, Backup, Away, Safe) redraws the page: keep what was typed into Settings and not yet saved.
     // (Not in the sub-tab just saved (_keepExcept): it shows what was saved, as the backend tidied it.)
-    const keep = (e) => !this._keepExcept || !e.closest(`.setpane[data-sub="${this._keepExcept}"]`);
+    // (After a change made elsewhere (_onlyTouched): only what was changed here, the rest shows the new settings.)
+    const keep = (e) => (!this._keepExcept || !e.closest(`.setpane[data-sub="${this._keepExcept}"]`)) && (!this._onlyTouched || this._touched.has(e.id));
     const typed = this._keepForm && this.tab === "settings" ? [...app.querySelectorAll('[id^="st-"]')].filter((e) => ("value" in e || "checked" in e) && keep(e)).map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]) : null;
     // (and the rows of a list: the load rules added and the grid sources' order, which are not single fields)
     const lists = typed ? this._typedLists(keep) : null;
@@ -480,10 +532,20 @@ ${esc(where)}</pre></div>`;
   // A figure that opens a popup (role="button" on a card, not a real button) opens with Enter or Space too; Escape closes the
   // history popup (only that one: the others may hold unsaved edits).
   _key(e) {
+    if (e.key === "Enter" && e.target && e.target.dataset && e.target.dataset.rsvn) { e.preventDefault(); this._reserveSet(e.target.dataset.rsvn, false); return; }
     if (e.key === "Escape" && this._modal && this.shadowRoot.querySelector(".modal.hist")) { e.preventDefault(); this._closeModal(); return; }
     const t = e.target;
     if (e.key === "Enter" && t && t.id === "set-q") { const first = this.shadowRoot.querySelector("#set-found button"); e.preventDefault(); if (first) first.click(); return; }
     if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button" && t.dataset.act) { e.preventDefault(); t.click(); }
+  }
+
+  // A number the browser cannot read ("1e", or "0,25" where it wants a point) or half a time ("07:--") comes to the page as an empty box: saving would
+  // blank the setting without a word (#812). The browser says at the box what is wrong, and nothing is saved.
+  _unreadable(t) {
+    const scope = t.closest(".modal") || t.closest(".setpane") || t.closest(".card") || this.shadowRoot;
+    const bad = [...scope.querySelectorAll("input")].find((x) => x.validity?.badInput && (!x.checkVisibility || x.checkVisibility()));
+    if (bad) { bad.focus(); bad.reportValidity(); }
+    return !!bad;
   }
 
   async _click(e) {
@@ -491,8 +553,10 @@ ${esc(where)}</pre></div>`;
     if (bg && e.target === bg) return this._closeModal();
     const t = e.target.closest("[data-tab],[data-act]");
     if (!t) return;
-    if (t.dataset.tab) { this._setQ = ""; this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }     // (the settings search starts afresh)
+    this._touch(t);
+    if (t.dataset.tab) { this._setQ = ""; this._touched.clear(); this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }     // (the settings search starts afresh)
     const { act, id } = t.dataset;
+    if (/(^|-)save(-|$)/.test(act || "") && this._unreadable(t)) return;
     const dev = () => this.data.devices.find((d) => d.device_id === id);
     if (/-meter$/.test(act || "") && await this._meterAct(act, t)) return;
     if (/-socket$/.test(act || "") && await this._socketAct(act, t)) return;
@@ -736,6 +800,9 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "battery-details": return this._batteryDetails(id);
+      case "reserve-set": return this._reserveSet(id, false);
+      case "reserve-off": return this._reserveSet(id, true);
+      case "reserve-undo": return this._reserveUndo(id);
       case "setting-set": return this._applySetting(id, t.dataset.key, t.dataset.value);
       case "ha-set": return this._haSet(t.dataset.eid, t.dataset.op);
       case "edit-battery": this._editingId = id; return this._batteryModal(dev(), false);
@@ -764,6 +831,7 @@ ${esc(where)}</pre></div>`;
         });
         const ok = await this._call({ type: "homepower/settings/save", settings: this._collectSettings(id) }, (m) => { msg.style.color = ""; msg.textContent = named(m); });
         if (ok) {
+          for (const k of [...this._touched]) { const e = this.shadowRoot.getElementById(k); if (!e || e.closest(`.setpane[data-sub="${id}"]`)) this._touched.delete(k); }
           this._savedNote = id;     // survives the re-render that follows
           this._keepForm = true; this._keepExcept = id;    // what is typed in the other sub-tabs and not saved yet stays
           try { await this._reload(); } finally { this._keepForm = false; this._keepExcept = null; }
@@ -773,7 +841,7 @@ ${esc(where)}</pre></div>`;
       }
       case "ord-up": { const row = t.closest(".ord"); if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); return; }
       case "ord-down": { const row = t.closest(".ord"); if (row.nextElementSibling) row.parentNode.insertBefore(row.nextElementSibling, row); return; }
-      case "add-rule": { this.shadowRoot.getElementById("st-rules").insertAdjacentHTML("beforeend", this._ruleRow({ block: "discharge" })); return; }
+      case "add-rule": { this._touched.add("st-rules"); this.shadowRoot.getElementById("st-rules").insertAdjacentHTML("beforeend", this._ruleRow({ block: "discharge" })); return; }
       case "del-rule": { t.closest(".rule").remove(); return; }
       case "flag":
         if (await this._call({ type: "homepower/flag", flag: t.dataset.flag, enabled: t.dataset.on === "1" }, (m) => alert(m))) { this.live[t.dataset.flag] = t.dataset.on === "1"; this._keepForm = true; this._render(); this._keepForm = false; }
@@ -814,6 +882,7 @@ ${esc(where)}</pre></div>`;
       case "open-setting": return this._openSetting(t.dataset.k);
       case "tariff-preset": {
         const r = this.shadowRoot;
+        for (const k of ["offpeak_start", "offpeak_end", "offpeak_extra", "dear_windows", "offpeak_auto"]) this._touched.add("st-" + k);
         r.getElementById("st-offpeak_start").value = t.dataset.a; r.getElementById("st-offpeak_end").value = t.dataset.b;
         r.getElementById("st-offpeak_extra").value = t.dataset.x || "";
         const dear = r.getElementById("st-dear_windows");
@@ -822,6 +891,7 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "tariff-lines": {     // the common tariffs (and yours) as comparison lines; lines already there are kept
+        this._touched.add("st-compare_tariffs");
         const box = this.shadowRoot.getElementById("st-compare_tariffs"), have = new Set(box.value.split("\n").map((l) => l.split(";")[0].trim().toLowerCase()).filter(Boolean));
         const add = String(this.live.tariff_lines || "").split("\n").filter((l) => l && !have.has(l.split(";")[0].trim().toLowerCase())).slice(0, Math.max(0, 8 - have.size));   // (8 at most: core/tariffs.py)
         box.value = [box.value.trim(), ...add].filter(Boolean).join("\n");
@@ -904,6 +974,7 @@ ${esc(where)}</pre></div>`;
 
   async _change(e) {
     const t = e.target;
+    this._touch(t);
     if (t.dataset && t.dataset.akind && this._ankerEd) { this._ankerEdRead(); return this._ankerWeekModal(); }   // an Anker slot's kind: its power and level fields follow (#613)
     const day = /^aw-(\d+)-d(\d)$/.exec(t.id || "");                // a day ticked in one group of the Anker editor leaves the others
     if (day && t.checked) { for (const box of this.shadowRoot.querySelectorAll(`[id$="-d${day[2]}"][id^="aw-"]`)) if (box !== t) box.checked = false; return; }
@@ -929,6 +1000,8 @@ ${esc(where)}</pre></div>`;
   }
 
   _input(e) {
+    this._touch(e.target);
+    if (e.target.dataset && (e.target.dataset.rsvr || e.target.dataset.rsvn)) return this._reserveInput(e.target);
     if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();
     if (String(e.target.id || "").startsWith("reg-q-")) this._regFilter(e.target.id.slice(6));

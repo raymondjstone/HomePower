@@ -81,6 +81,7 @@ class ReportsMixin:
         _combined: Any
         _condition_ok: Any
         _cycling: Any
+        _day_ahead: Any
         _event_windows: Any
         _export_better: Any
         _dispatch_found: Any
@@ -90,6 +91,7 @@ class ReportsMixin:
         _forecast_by_day: Any
         _has_solar: Any
         _house_load: Any
+        _whole_draw: Any
         _solar_total: Any
         meters: list[tuple[dict[str, Any], Any]]
         meter_readings: dict[str, Any]
@@ -184,9 +186,9 @@ class ReportsMixin:
             t = later(t, timedelta(minutes=30))          # (real time: the hour the clocks repeat counted, the skipped one not)
             hours += 0.5
         if hours is None:
-            # what the house uses now (the same figure as everywhere: _house_load), not one battery's own load figure
+            # what the house uses now (the same figure as everywhere: _house_load), and the sockets on the batteries' backup ports
             acts = self.shown_actuals()
-            now_w = self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0)
+            now_w = self._whole_draw(acts, self.last_grid, self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0))
             basis = "the load right now"
             hours = wh / now_w if now_w and now_w > 0 else None
         # (rounded as Overview's total usable is shown, to 0.01 then 0.1, so the two figures side by side agree)
@@ -246,6 +248,15 @@ class ReportsMixin:
                     add(f"tested:{did}", bool(t and t.get("ok")), f"{name}: control tested",
                         "" if t and t.get("ok") else ("The last test failed." if t else "Run Test control once to check the battery follows commands."),
                         "test", did)
+            # saved limits far above what the battery says it can do: plans would count on power it does not have (#772)
+            caps = a.config.caps
+            over = [f"{word} {typed} W, but it reports {most} W at most"
+                    for word, typed, most in zip(("charging", "discharging"), (caps.max_charge_w, caps.max_discharge_w),
+                                                 getattr(getattr(a, "driver", None), "rated_w", None) or ())
+                    if most and typed > most * 1.1]
+            if over:
+                add(f"limits:{did}", False, f"{name}: power limits match the battery", f"Its settings say {'; '.join(over)}. Plans and paid "
+                    "export would count on power it does not have: correct it on the Inverters tab (Edit > Limits).", "tab", "inverters")
         for a in self.adapters:
             if not a.config.caps.power_control and a.config.extra.get("control_enabled", True):
                 did, t = a.config.device_id, self.manager.tests.get(a.config.device_id)
@@ -271,7 +282,7 @@ class ReportsMixin:
             fc = self._forecast_by_day(dt_util.now())
             ok = bool(fc)
             add("solar_forecast", ok, "Solar forecast available", "" if ok else
-                "Some batteries have solar panels. Add the Forecast.Solar or Solcast integration (Settings > Devices & services > "
+                "Some batteries have solar panels. Add the Forecast.Solar, Solcast or Open-Meteo Solar Forecast integration (Settings > Devices & services > "
                 "Add integration), or pick a forecast sensor in HomePower's Settings, so overnight charging leaves room for "
                 "the next day's solar. Until then solar is counted as zero.", "tab", "settings", "forecast_entity")
         big = self._big_loads()
@@ -403,9 +414,19 @@ class ReportsMixin:
 
     _IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w])")
 
+    def _known_versions(self) -> set[str]:
+        """The firmware versions the batteries and meters report, now and before: one of four numbers (an X1's 1.0.19.16) looks
+        like an address, and must stay in what is shared (#770)."""
+        found: set[Any] = {st.actual.firmware for st in self._snap.devices.values() if st.actual}
+        if (log := getattr(self, "firmware", None)) is not None:
+            found |= set(log.seen.values()) | {v for rows in log.history.values() for r in rows for v in r[1:]}
+        found |= {r.info.get("firmware") for r in getattr(self, "meter_readings", {}).values()}
+        return {str(v).strip() for v in found if v}
+
     def scrub(self, obj: _T, strict: bool = False) -> _T:
         """Remove what must never be shared from any text: the keys and passwords always, and (strict, for anything the
-        user may paste or attach) also each battery's address and serial number and any IPv4 address. Error messages are
+        user may paste or attach) also each battery's address and serial number and any IPv4 address (a firmware version a
+        battery or meter reports is not one: _known_versions). Error messages are
         where these end up, so this works on every string, however deep."""
         secrets: set[str] = set()
         conns = [a.config.extra.get("connection", {}) for a in self.adapters]
@@ -422,11 +443,12 @@ class ReportsMixin:
                 secrets |= {str(conn[k]) for k in keys if isinstance(conn.get(k), (str, int)) and len(str(conn[k])) >= 4}
         # any case: a serial is kept in capitals (norm_serial) but a battery may give it in small letters in its readings or errors
         hide = re.compile("|".join(re.escape(s) for s in sorted(secrets, key=len, reverse=True)), re.IGNORECASE) if secrets else None
+        versions = self._known_versions() if strict else set()
 
         def clean(text: str) -> str:
             if hide is not None:
                 text = hide.sub("<hidden>", text)
-            return self._IPV4.sub("<ip>", text) if strict else text
+            return self._IPV4.sub(lambda m: m[0] if m[0] in versions else "<ip>", text) if strict else text
 
         def walk(x: Any) -> Any:
             if isinstance(x, str):
@@ -467,6 +489,7 @@ class ReportsMixin:
                                                        "min_soc": a.config.caps.min_soc, "grid_meter": a.config.extra.get("grid_meter", "auto"),
                                                        "solar": a.config.extra.get("solar", "auto"),
                                                        "control_enabled": bool(a.config.extra.get("control_enabled", True))} for a in self.adapters},
+                "meter_delay_s": getattr(getattr(self, "_grid_lag", None), "delay_s", None),     # found out (#823)
                 "readings_log": self.reading_log.dump() if getattr(self, "reading_log", None) is not None else None,
                 # (their entity conditions left out, as entity ids are in the settings: a replay treats them as met)
                 "schedules": [{k: v for k, v in x.items() if "entity" not in k} for x in getattr(self.manager, "schedules", {}).values()],
@@ -512,16 +535,21 @@ class ReportsMixin:
             conn = a.config.extra.get("connection") or {}
             bats.append({
                 "battery": f"battery {n}", "kind": a.config.kind, "driver": a.config.extra.get("driver"),
-                "model": conn.get("model") or a.config.extra.get("model"), "firmware": act.firmware if act else None,
+                "model": conn.get("model") or a.config.extra.get("model") or getattr(drv, "model", None), "firmware": act.firmware if act else None,
                 "limits": {"capacity_wh": c.capacity_wh, "max_charge_w": c.max_charge_w, "max_discharge_w": c.max_discharge_w,
                            "min_soc": c.min_soc, "modes": sorted(m.value for m in c.supported_modes), "sets_watts": c.power_control},
                 "reading": {"online_now": bool(st.actual and st.actual.online), "reports_mode": bool(act and act.mode is not None),
-                            "reports_set_power": bool(act and act.set_power_w is not None), "reports_solar": did in self.manager.pv_seen,
+                            # (on Auto a battery has no set power to report: what Test control read back counts too, #771)
+                            "reports_set_power": bool(act and act.set_power_w is not None) or any(
+                                re.search(r"setpoint=\d", str(s.get("detail") or "")) for s in test.get("steps", [])),
+                            "reports_solar": did in self.manager.pv_seen,
                             "recent_outages": len(getattr(drv, "outages", None) or [])},
                 "control_allowed": bool(a.config.extra.get("control_enabled", True)),
                 "control_test": {"passed": test.get("ok"), "at": test.get("at"),
                                  "steps": [{k: s.get(k) for k in ("name", "ok", "detail", "info")} for s in test.get("steps", [])]} if test else None,
-                "commands_watched": len(results), "commands_worked": sum(1 for r in results if r.get("ok")),
+                # (only watched on a battery that picks its own rate: None for one told its watts, not "0 worked", #771)
+                "commands_watched": None if c.power_control else len(results),
+                "commands_worked": None if c.power_control else sum(1 for r in results if r.get("ok")),
                 "charge_verdict": self.traces.verdict(did) if not c.power_control else None,
                 "measured_charge_w": self.rate_learner.rates.get(did),
                 "followed_plan_pct": plan.get("match_pct"),
@@ -665,6 +693,7 @@ class ReportsMixin:
         day, month = now.strftime("%Y-%m-%d"), now.strftime("%Y-%m")
         rates = self._rates()
         house_w = self._house_now(actuals)
+        ahead = self._day_ahead(rates, now)
         return {
             "devices": out,
             "meters": self.meters_view(), "curtail": self.curtail_view(),
@@ -695,7 +724,8 @@ class ReportsMixin:
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "left_out_weeks": self.health.left_out(a.config.device_id),
                                              "warning": self.health.degraded(a.config.device_id),
-                                             "cycling": self._cycling(a.config.device_id, rates, now),
+                                             "less_used": self.health.less_used(a.config.device_id),
+                                             "cycling": self._cycling(a.config.device_id, rates, now, ahead),
                                              "capacity_wh": self.capacity.measured(a.config.device_id),
                                              "capacity_runs": len(self.capacity.est.get(a.config.device_id, [])),
                                              "set_wh": a.config.caps.capacity_wh,

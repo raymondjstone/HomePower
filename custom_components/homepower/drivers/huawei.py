@@ -8,7 +8,9 @@
   37000 battery state (0 offline, 1 standby, 2 running, 3 fault, 4 sleep), 37001-02 battery power (i32, W, + charging),
   37004 SOC (0.1 %), 37022 battery temperature (i16, 0.1 degC), 37046 / 37048 max charge / discharge power now (u32, W),
   37066 / 37068 lifetime charged / discharged (u32, 0.01 kWh), 37113-14 grid meter power (i32, W, + feeding the grid),
-  37758 rated capacity (u32, Wh), 32064 input (solar) power (i32, W), 30000 model (text, 15), 30015 serial (text, 10)
+  37758 rated capacity (u32, Wh). 37000-37068 are the first battery unit's alone; both units together (an inverter takes two
+  LUNA2000 stacks): 37760 SOC (0.1 %), 37762 state, 37765-66 power (i32, W, + charging), 37780 / 37782 lifetime charged /
+  discharged (u32, 0.01 kWh), used where the inverter answers them (#755). 32064 input (solar) power (i32, W), 30000 model (text, 15), 30015 serial (text, 10)
 
   Control is the battery's forcible charge / discharge: power first (47247 charge or 47249 discharge, u32 W), then the
   period (47083, minutes) and "by time" (47246 = 0), and the mode last (47100: 0 stop, 1 charge, 2 discharge), so the mode
@@ -33,6 +35,7 @@ STATES = {0: "offline", 1: "standby", 2: "running", 3: "fault", 4: "sleep"}
 
 
 class HuaweiDriver(VendorModbusDriver):
+    RESERVE = (47102, 10, 0, 100, 1)    # "Backup power SOC"
     SETTLE_S = 1.5
     REFRESH_S = 240.0
     PROBE_HINT = ("Is Modbus TCP switched on for the inverter (FusionSolar app > Settings > Communication configuration > "
@@ -55,6 +58,11 @@ class HuaweiDriver(VendorModbusDriver):
         meter = await self.optional(self.holding, 37113, 2)
         force = await self.holding(47100, 1)
         power = (await self.holding(47247, 4)) if force[0] in (FORCE_CHARGE, FORCE_DISCHARGE) else None
+        both = await self.optional(self.holding, 37760, 7)
+        if both is not None and both[2] != 0:                    # both units together (state 0: none of it is there)
+            live = [both[2], both[5], both[6], live[3], both[0]]
+            total = await self.optional(self.holding, 37780, 4)
+            tot = total if total is not None else tot
         soc = pct(live[4] / 10)
         q: dict[str, Any] = {"state": STATES.get(live[0], live[0]), "battery_power": s32(live, 1), "soc": soc,
                              "temp": s16(temp[0]) / 10, "max_charge": u32(lim), "max_discharge": u32(lim, 2),
@@ -76,6 +84,9 @@ class HuaweiDriver(VendorModbusDriver):
 
     async def _probe(self) -> dict[str, Any]:
         live = await self.holding(37000, 5)
+        both = await self.optional(self.holding, 37760, 7)
+        if both is not None and both[2] != 0:
+            live = [both[2], both[5], both[6], live[3], both[0]]
         lim = await self.holding(37046, 4)
         cap = await self.optional(self.holding, 37758, 2)
         model = await self.optional(self.holding, 30000, 25)

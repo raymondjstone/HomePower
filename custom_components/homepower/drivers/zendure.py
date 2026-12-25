@@ -115,7 +115,8 @@ class ZendureDriver(LocalHttpDriver):
         if self._sent is None and self.orig is None and mode is not None:
             mode, set_w = Mode.AUTO, None     # not set by HomePower: the device's own setting
         # (its settings saved but nothing sent since: left over from before a restart, read as it is so it is handed back)
-        return Actual(online=True, soc=pct(p.get("electricLevel")),
+        own = num(p.get("chargeMaxLimit" if mode is Mode.CHARGE else "inverseMaxPower"))        # it trims a limit to its own most
+        return Actual(online=True, set_power_top_w=int(own) if own else None, soc=pct(p.get("electricLevel")),
                       power_w=None if into is None or out is None else into - out,
                       ac_w=None if ac_in is None or ac_out is None else ac_out - ac_in, pv_w=num(p.get("solarInputPower")),
                       mode=mode, set_power_w=set_w, temp_c=temp, packs=found)

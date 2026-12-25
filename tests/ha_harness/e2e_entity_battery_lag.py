@@ -88,6 +88,26 @@ async def main():
         await coord._async_update_data()
         assert (MODE, DISCHARGE) in inv.sent, inv.sent
 
+        # unavailable when safe mode is switched on: not taken as handed back, and handed back when it is there again (#829)
+        inv.show(DISCHARGE)
+        await coord._async_update_data()
+        assert "solis" in mgr.forced
+        for e in (MODE, "sensor.soc"):
+            h.hass.states.async_set(e, "unavailable")
+        await mgr.set_safe(True)
+        assert "solis" in mgr.forced
+        await coord._async_update_data()
+        h.hass.states.async_set("sensor.soc", "50"); inv.show(DISCHARGE); inv.sent.clear()
+        coord._snap.devices["solis"].last_apply = None
+        await coord._async_update_data()
+        assert (MODE, NONE) in inv.sent, inv.sent
+        inv.show(NONE)
+        await coord._async_update_data()
+        assert "solis" not in mgr.forced
+        await mgr.set_safe(False)
+        await mgr.set_paused(False)
+        coord.clear_override()
+
         # no Hold, and a charge it is neither charged nor discharged at in a test: said, nothing sent (#565)
         await mgr.save_device({"device_id": "solis", "name": "Solis", "kind": "custom", "capacity_wh": 10000, "max_charge_w": 5000,
                                "max_discharge_w": 5000, "min_soc": 95, "control_enabled": True,

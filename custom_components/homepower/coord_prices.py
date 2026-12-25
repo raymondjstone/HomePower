@@ -12,13 +12,18 @@ from datetime import datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core.clock import later
-from .core.rates import SLOT, RateTable, Slot, infer_offpeak, parse_rates, per_kwh_scale, scaled, to_main_units, unit_kind
+from .core.rates import (SLOT, RateTable, Slot, cut_at, dump_inferred, dump_slots, infer_offpeak, load_inferred, load_slots, parse_rates,
+                         per_kwh_scale, scaled, to_main_units, unit_kind)
 from .core.report import window_drift
 from .core.insights import RECENT_WEEKS
 from .core.sanity import cycling_margin
-from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real
+from .core.tariff_bands import kept
+from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real, answer
 
 BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
+PRICES_EVERY_S = 3600          # a price list asked for by an action (#811): again after this long
+PRICES_RETRY_S = 300           # and after this long when there was none
+EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -34,26 +39,40 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
 
 
+def _lost(st: Any) -> bool:
+    return st is None or st.state in ("unavailable", "unknown")
+
+
 def own_kind(coord: Any, ent: str) -> str | None:
-    """The unit a price sensor itself says its figures are in ("pence" / "main"), None when it does not."""
+    """The unit a price sensor itself says its figures are in ("pence" / "main"), None when it does not. While it gives nothing
+    and its last prices are used, the unit those were in (#800)."""
     st = coord.hass.states.get(ent) if ent else None
+    if _lost(st) and ent in (seen := getattr(coord, "_prices_seen", {})):
+        return cast("str | None", seen[ent][1])
     return unit_kind(st.attributes.get("unit_of_measurement")) if st is not None else None
 
 
 class PricesMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        _floor_pct: Any
         _tariff_checked: Any
         manager: Any
         _tariff_key: tuple[str, Any] | None
         _tariff_busy: bool
         tariff_bands: dict[str, Any] | None
+        _tariff: Any
         _bands_for: str
         _bands_at: float
         _bands_busy: bool
         _carbon_busy: bool
         _carbon_checked: float
         _fetch_json: Any
+        _event_seen: dict[str, float]
         _exp_table: Any
+        _prices_seen: dict[str, tuple[list[Slot], str | None]]   # each price sensor's last prices, and their unit (#800)
+        _price_lists: dict[str, list[Slot]]                      # the lists of price sensors that have none themselves (#811)
+        _price_ask: dict[str, float]
+        _prices_busy: bool
         _glow: Any
         _log: Any
         _measures_house: Any
@@ -177,13 +196,109 @@ class PricesMixin:
         best = greenest_window(slots, now)
         return {"now": carbon_at(slots)(now), "greenest": {"start": best.start.isoformat(), "end": best.end.isoformat(), "g": best.price} if best else None}
 
+    def _listed(self, ent: str, st: Any) -> list[Slot]:
+        """The list asked for a sensor that has only the price now (#811), while it covers this moment."""
+        got = [] if _lost(st) else self._price_lists.get(ent, [])
+        now = dt_util.utcnow()
+        return list(got) if any(x.start <= now < x.end for x in got) else []
+
+    async def _refresh_price_lists(self) -> None:
+        """Hourly: today's and tomorrow's prices of a chosen Nord Pool, Tibber, EnergyZero or easyEnergy sensor. Home Assistant's
+        own integrations give those only through an action (core/price_actions.py)."""
+        from homeassistant.helpers import entity_registry as er
+
+        from .core import price_actions as pa
+
+        if self._prices_busy:
+            return
+        chosen = {e for e in (self._rates_entity(), self.settings.export_rates_entity) if e}
+        for old in set(self._price_lists) - chosen:
+            del self._price_lists[old]
+        self._prices_busy = True
+        try:
+            for ent in chosen:
+                reg, st = er.async_get(self.hass).async_get(ent), self.hass.states.get(ent)
+                if reg is None or reg.config_entry_id is None or st is None or _time.monotonic() < self._price_ask.get(ent, 0.0) \
+                        or not pa.is_price_now(reg.platform, reg.unique_id, st.attributes.get("unit_of_measurement")) \
+                        or not self.hass.services.async_services_for_domain(reg.platform):      # (not started yet)
+                    continue
+                self._price_ask[ent] = _time.monotonic() + PRICES_RETRY_S
+                got = await self._ask_prices(reg, st)
+                if got:
+                    since = dt_util.start_of_local_day()
+                    self._price_lists[ent] = pa.merge(self._price_lists.get(ent, []), got, since)
+                    self._price_ask[ent] = _time.monotonic() + PRICES_EVERY_S
+        except Exception:  # noqa: BLE001 - an extra: the sensor's own price now is used
+            _LOGGER.debug("price list refresh failed", exc_info=True)
+        finally:
+            self._prices_busy = False
+
+    async def _ask_prices(self, reg: Any, st: Any) -> list[Slot]:
+        """A price sensor's prices for today and, from midday, tomorrow; for yesterday too while none covers this moment (a
+        market's day starts an hour into the local one east of it)."""
+        from .core import price_actions as pa
+
+        entry = self.hass.config_entries.async_get_entry(reg.config_entry_id)
+        options = dict(entry.options) if entry is not None else {}
+        names = (st.attributes.get("app_nickname"), reg.name, entry.title if entry is not None else None)
+        now = dt_util.now()
+
+        async def day(add: int) -> list[Slot]:
+            for service, data in pa.requests(reg.platform, reg.unique_id, reg.config_entry_id, options, now.date() + timedelta(days=add)):
+                try:
+                    reply = await answer(self.hass.services.async_call(reg.platform, service, data, blocking=True, return_response=True))
+                    return pa.slots(reg.platform, reg.unique_id, names, reply, dt_util.DEFAULT_TIME_ZONE)
+                except Exception as err:  # noqa: BLE001 - not published yet, its service down, or another version's fields
+                    _LOGGER.debug("no price list from %s.%s: %s", reg.platform, service, err)
+            return []
+
+        got = await day(0)
+        if got and not any(x.start <= now < x.end for x in got):
+            got = pa.merge(await day(-1), got, dt_util.start_of_local_day())
+        return got + await day(1) if got and now.hour >= 12 else got
+
+    def _init_prices(self, d: dict[str, Any]) -> None:
+        """The prices known before a restart: until a price sensor (or its list) is there again they are what is planned with,
+        else a goal charges at any price for the first minutes (#815)."""
+        p_raw = d.get("prices")
+        p: dict[str, Any] = p_raw if isinstance(p_raw, dict) else {}
+        lists, seen = (v if isinstance(v := p.get(k), dict) else {} for k in ("lists", "seen"))
+        self._price_lists = {str(e): got for e, rows in lists.items() if (got := load_slots(rows))}
+        self._prices_seen = {str(e): (load_slots(x.get("slots")), x.get("unit") if x.get("unit") in ("pence", "main") else None)
+                             for e, x in seen.items() if isinstance(x, dict)}
+        # and the tariff a sensor's history shows, for one that gives only the price now
+        self.tariff_bands = kept(p.get("bands"))
+        learned = p.get("learned")
+        if isinstance(learned, dict) and isinstance(learned.get("entity"), str) and (found := load_inferred(learned.get("tariff"))):
+            self._tariff, self._tariff_key, self._tariff_checked = found, (learned["entity"], True), -1e18
+
+    def prices_dump(self) -> dict[str, Any]:
+        """The chosen price sensors' prices still to come, and the tariff learned from their history."""
+        chosen, now = {self._rates_entity(), self.settings.export_rates_entity}, dt_util.utcnow()
+        key = self._tariff_key
+        return {"lists": {e: dump_slots(x, now) for e, x in self._price_lists.items() if e in chosen},
+                "seen": {e: {"slots": dump_slots(x, now), "unit": unit} for e, (x, unit) in self._prices_seen.items() if e in chosen},
+                "bands": self.tariff_bands,
+                "learned": {"entity": key[0], "tariff": dump_inferred(self._tariff)} if self._tariff is not None and key else None}
+
+    def _published(self, ent: str, st: Any, slots: list[Slot]) -> list[Slot]:
+        """A price sensor's prices; while it gives none because it has dropped out (its supplier's service down, say), those it
+        last gave for the time still ahead: a published price holds, and a cheap charge must not end with its sensor (#800)."""
+        if slots:
+            self._prices_seen[ent] = (list(slots), unit_kind(st.attributes.get("unit_of_measurement")))
+            return slots
+        if not _lost(st) or ent not in self._prices_seen:
+            return slots
+        now = dt_util.utcnow()
+        return [x for x in self._prices_seen[ent][0] if x.end > now]
+
     def _base_rates(self) -> RateTable | None:
         s = self.settings
         slots = []
         ent = self._rates_entity()
         st = self.hass.states.get(ent) if ent else None
         if st is not None:
-            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
+            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) or self._listed(ent, st)
             if not slots:  # a plain price sensor: its state is the price right now
                 try:
                     now = dt_util.now()
@@ -192,6 +307,7 @@ class PricesMixin:
                 except (TypeError, ValueError):
                     pass
             slots = scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement")))     # (a price per MWh: per kWh)
+        slots = self._published(ent, st, slots)
         peak, off, a, b = s.price_peak, s.price_offpeak, s.offpeak_start, s.offpeak_end
         inf = self._tariff if s.offpeak_auto and ent else None
         if inf is not None:   # anything the user typed in wins; history only fills the blanks
@@ -256,8 +372,7 @@ class PricesMixin:
         if t is None:
             return peak, off, a, b, dear, dear_w, extra
         s = self.settings
-        st = self.hass.states.get(ent) if ent else None
-        kind = s.rates_unit if s.rates_unit != "auto" else unit_kind(st.attributes.get("unit_of_measurement") if st is not None else None)
+        kind = s.rates_unit if s.rates_unit != "auto" else own_kind(self, ent)
         k = 100.0 if kind == "pence" or (kind is None and slots and abs(slots[0].price) >= 5) else 1.0
 
         def times(ws: list[tuple[str, str]]) -> list[tuple[Any, Any]]:
@@ -277,6 +392,10 @@ class PricesMixin:
         key = (ent, s.offpeak_auto)
         if not (ent and s.offpeak_auto):
             self._tariff, self._tariff_key = None, key
+            return
+        if self.hass.states.get(ent) is None:       # not there (yet): its unit is not known, so nor what its history means (#815)
+            if key != self._tariff_key:
+                self._tariff = None
             return
         if (key == self._tariff_key and _time.monotonic() - self._tariff_checked < TARIFF_REFRESH_S) or self._tariff_busy:
             return
@@ -313,6 +432,8 @@ class PricesMixin:
         ent = self._rates_entity()
         if not ent:
             self.tariff_bands = None
+            return
+        if self.hass.states.get(ent) is None:       # (as in _refresh_tariff; bands of another sensor are not used: band_prices)
             return
         if self._bands_busy or (ent == self._bands_for and _time.monotonic() - self._bands_at < BANDS_EVERY_S):
             return
@@ -361,17 +482,19 @@ class PricesMixin:
         or a plain sensor whose state is the export price right now."""
         ent = self.settings.export_rates_entity
         st = self.hass.states.get(ent) if ent else None
-        if st is None:
-            return None
-        slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
-        if not slots:
-            try:
-                now = dt_util.now()
-                lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
-                slots = [Slot(lo, lo + SLOT, _real(st.state))]
-            except (TypeError, ValueError):
-                return None
-        return RateTable(scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement"))))
+        slots: list[Slot] = []
+        if st is not None:
+            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) or self._listed(ent, st)
+            if not slots:
+                try:
+                    now = dt_util.now()
+                    lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0)
+                    slots = [Slot(lo, lo + SLOT, _real(st.state))]
+                except (TypeError, ValueError):
+                    pass
+            slots = scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement")))
+        slots = self._published(ent, st, slots)
+        return RateTable(slots) if slots else None
 
     def _export_price_now(self, rates: RateTable | None, now: datetime) -> float | None:
         """What exporting a kWh pays right now (main units): the export sensor's slot, else the fixed export price, or the one
@@ -455,13 +578,15 @@ class PricesMixin:
         unit = self._unit(rates)
         horizon = self._plan_horizon(now)
         imp = [Slot(x.start, x.end, to_main_units(x.price, unit)) for x in rates.slots_between(now, now + timedelta(hours=horizon))]
+        if s.engine.export_discharge and self._exp_table is not None:
+            imp = cut_at(imp, self._exp_table.slots)
         keep = int(getattr(s, "export_keep_pct", 0) or 0) if s.engine.export_discharge else 0   # the export setting's floor, only for export
         budget = export_w = house_w = 0.0
         for a in self.adapters:
             act, c = actuals.get(a.config.device_id), a.config.caps
             if not (act and act.online and act.soc is not None and a.config.extra.get("control_enabled", True)):
                 continue
-            budget += max(0.0, act.soc - max(c.min_soc, keep, floor_pct)) / 100 * c.capacity_wh
+            budget += max(0.0, act.soc - max(self._floor_pct(a), keep, floor_pct)) / 100 * c.capacity_wh
             house_w += c.max_discharge_w or 0
             if c.power_control and Mode.DISCHARGE in c.supported_modes and a.config.device_id != s.engine.zero_import_device:
                 export_w += c.max_discharge_w
@@ -497,13 +622,21 @@ class PricesMixin:
 
     def _grid_event_on(self) -> bool:
         """Is a demand-flexibility event running (a saving session)? Any of the chosen entities on: a binary sensor, a calendar
-        while one of its events runs, or an input_boolean."""
+        while one of its events runs, or an input_boolean. One that drops out during its event still counts for EVENT_LOST_S (#803)."""
         from .core.events import all_day
 
+        on, mono = False, _time.monotonic()
         for e in self._event_entities():
             st = self.hass.states.get(e)
             if st is not None and st.state == "on" and not all_day(dict(st.attributes)):
-                return True              # (a calendar is on all day for an all-day entry: that is a note, not a session)
+                self._event_seen[e] = mono
+                on = True                # (a calendar is on all day for an all-day entry: that is a note, not a session)
+            elif _lost(st) and mono - self._event_seen.get(e, -1e18) < EVENT_LOST_S:
+                on = True
+            else:
+                self._event_seen.pop(e, None)
+        if on:
+            return True
         now = dt_util.now()          # an entity that lists the events (not on / off): one of them is running now
         return any(s <= now < e for s, e in self._event_windows())
 
@@ -536,10 +669,15 @@ class PricesMixin:
             return None
         if rates.peak is not None and rates.offpeak is not None and rates.peak != rates.offpeak:
             return price <= to_main_units((rates.peak + rates.offpeak) / 2, self._unit(rates))
-        horizon = [s.price for s in rates.slots_between(now, now + timedelta(hours=24))]
+        # the 24 hours from the start of this price, each price by how long it lasts: the answer changes only when the price
+        # does, not part-way through it as the hours looked at move on (#805)
+        lo = next((s.start for s in rates.slots if s.start <= now < s.end), now).astimezone(now.tzinfo)
+        ahead = rates.slots_between(lo, later(lo, timedelta(hours=24)))
+        horizon = [s.price for s in ahead]
         if len(horizon) < 4 or max(horizon) == min(horizon):
             return rates.in_cheap_window(now.astimezone(dt_util.DEFAULT_TIME_ZONE).time()) if rates.windows else None
-        return to_main_units(sum(horizon) / len(horizon), self._unit(rates)) > price * 1.1
+        mean = sum(s.price * (s.end - s.start).total_seconds() for s in ahead) / sum((s.end - s.start).total_seconds() for s in ahead)
+        return to_main_units(mean, self._unit(rates)) > price * 1.1
 
     def _price_now(self, rates: RateTable | None, now: datetime) -> float | None:
         p = rates.price_at(now) if rates else None
@@ -621,12 +759,20 @@ class PricesMixin:
                 "x1_limit_w": self._x1_export_limit({k: v.actual for k, v in self._snap.devices.items()}),
                 "export_now_w": self.day_plan.export_now_w if getattr(self, "day_plan", None) else None}
 
-    def _cycling(self, did: str, rates: RateTable | None, now: datetime) -> dict[str, Any] | None:
+    def _day_ahead(self, rates: RateTable | None, now: datetime) -> list[float]:
+        """The import prices of the next 24 h, for _cycling: the same for every battery, so worked out once (#766)."""
+        if rates is None:
+            return []
+        unit = self._unit(rates)
+        return [to_main_units(x.price, unit) for x in rates.slots_between(now, now + timedelta(hours=24))]
+
+    def _cycling(self, did: str, rates: RateTable | None, now: datetime, ahead: list[float] | None = None) -> dict[str, Any] | None:
         """What storing a kWh in this battery is worth right now: the cheapest import in the next 24 h against the dearest
         price it could avoid, at this battery's own measured round-trip efficiency (or an 85 % estimate until it has one)."""
         if rates is None:
             return None
-        ahead = [to_main_units(x.price, self._unit(rates)) for x in rates.slots_between(now, now + timedelta(hours=24))]
+        if ahead is None:
+            ahead = self._day_ahead(rates, now)
         if len(ahead) < 2:
             return None
         eff = self.health.overall(did, RECENT_WEEKS)        # its last few judged weeks: one week alone can be off

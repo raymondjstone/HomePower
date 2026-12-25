@@ -16,6 +16,14 @@ p._hass = { states: {} };
 const must = (name, ok) => { console.log(ok ? "ok  " : "FAIL", name); if (!ok) process.exitCode = 1; };
 const hb = p._homeBattery();
 must("home battery card", hb.includes("Home battery") && hb.includes("52%") && hb.includes("16.8 h"));
+{ // what the backup sockets draw counts in how long the batteries last, and is said (#784)
+  const was = p.live.combined;
+  p.live.combined = { ...was, flow_w: 0, load_w: 800, draw_w: 1500, runtime_h: 5.6 };
+  must("lasts at: with the backup sockets", p._homeBattery().includes("lasts at 1.50 kW (house and backup sockets)"));
+  p.live.combined = { ...was, flow_w: 0, load_w: 800, draw_w: 800, runtime_h: 10.5 };
+  must("lasts at: the house alone", p._homeBattery().includes("lasts at 800 W") && !p._homeBattery().includes("backup sockets"));
+  p.live.combined = was;
+}
 must("tariff banner (estimated)", p._tariffBanner().includes("estimated") && p._tariffBanner().includes("goto-tariff"));
 p.data.settings = {}; const keep = p.live.tariff_inferred; p.live.tariff_inferred = null; p.live.price_now = 0.2;
 must("no banner for per-slot prices", p._tariffBanner() === "");
@@ -132,6 +140,12 @@ must("weather text", p._weatherText().includes("-2 °C") && p._weatherText().inc
 const ovw = p._overview();
 must("battery chips: why idle, measured rate, confirm button, charge not working, changes",
   ovw.includes("Why idle") && ovw.includes("measured") && ovw.includes('data-act="confirm-first"') && ovw.includes("Charge not working") && ovw.includes("Settings changed (1)"));
+{ const was = p.live.health, id = p.data.devices[0].device_id, e = [["a", 73], ["b", 70], ["c", 29]];
+  p.live.health = { [id]: { efficiency: e, warning: null, less_used: true } };
+  must("a round trip lower only because less is used is not called steady", /Lower: less goes through it/.test(p._healthCard()) && !/Steady/.test(p._healthCard()));
+  p.live.health = { [id]: { efficiency: e, warning: null, less_used: false } };
+  must("else it is", /Steady/.test(p._healthCard()));
+  p.live.health = was; }
 must("health card shows cycling", p._healthCard().includes("Worth cycling") && p._healthCard().includes("Yes: about"));
 p.live.health.a = { ...p.live.health.a, capacity_wh: 20250, set_wh: 25000, soh: 100 };      // (in Wh: shown in kWh, not divided twice)
 must("health card shows the measured capacity in kWh", p._capacityText(p.live.health.a) === "20.3 kWh of 25.0 kWh (81%), health 100%");
@@ -191,7 +205,7 @@ p.live.alerts = [];
 
 // ---- a battery edit whose save fails keeps testing that battery (its saved secret and open connection), not a new one
 {
-  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds } }) } });
+  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds }, closest: () => null }) } });
   const saved = p._collectBattery; p._collectBattery = (id) => ({ device_id: id || "new", name: "A", kind: "custom", connection: {} });
   const calls = []; p._hass.callWS = async (m) => { calls.push(m); if (m.type === "homepower/device/save") throw new Error("capacity is required"); return {}; };
   p._batteryModal = () => {}; await p._click(btn("edit-battery", { id: "a" }));
@@ -213,7 +227,7 @@ p.live.alerts = [];
 
 // ---- override: a cleared box is "not set" (full power / to full), not 0
 {
-  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds } }) } });
+  const btn = (act, ds = {}) => ({ target: { closest: (sel) => (sel === "[data-close-bg]" ? null : { dataset: { act, ...ds }, closest: () => null }) } });
   const root = p.shadowRoot, qs = root.querySelector, qsa = root.querySelectorAll;
   root.querySelector = (sel) => (sel.includes("o-mode") ? { value: "charge" } : qs(sel));
   root.querySelectorAll = (sel) => (sel.includes("o-dev") ? [{ value: "a" }] : qsa(sel));
@@ -440,11 +454,10 @@ p.live.alerts = [];
   p.data.settings = { ...keepSet, appliance_extras: true };
   const sv = p._settingsView();
   must("settings: the advice section and the new fields", sv.includes("st-losses_report") && sv.includes("st-frost_below_c") && sv.includes("st-storm_number_entity") && sv.includes("st-appliance_energy_entities"));
-  p._hass = { states: { "number.wash_delay": {}, "switch.dish": {}, "sensor.x": {} } };
-  const apc = p._applianceCard();
-  must("appliances: a delay-start number may be picked with the extras on", apc.includes('value="number.wash_delay"') && apc.includes("its own delay start"));
+    const apc = p._applianceCard();
+  must("appliances: a delay-start number may be picked with the extras on", apc.includes('data-dom="switch,input_boolean,number,input_number"') && apc.includes("its own delay start"));
   p.data.settings = keepSet;
-  must("appliances: switches only with the extras off", !p._applianceCard().includes('value="number.wash_delay"'));
+  must("appliances: switches only with the extras off", p._applianceCard().includes('data-dom="switch,input_boolean"'));
   p.live.setup = [{ key: "hint:notify", ok: false, title: "Alerts are not sent to a phone", detail: "", action: "set", target: "settings", setting: "notify_service", value: "notify.mobile_app_x" }];
   must("setup hint: Use this sets the one setting", p._setupCard(false).includes('data-act="setup-set" data-k="notify_service" data-v="notify.mobile_app_x"'));
   p.live = keepLive;

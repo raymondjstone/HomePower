@@ -69,6 +69,9 @@ def test_goal_auto_target_follows_usage_and_is_capped_by_the_set_target():
     r = compute(_goal_world(2000))
     assert any("auto target" in n and "33%" in n for n in r.notes), r.notes       # 10 + 20 * 1.15 = 33
     assert r.wants["a"].mode is Mode.CHARGE and r.wants["a"].target_soc == 33
+    w = _goal_world(2000)
+    w.devices[0].kept_pct = 25                                                    # its own reserve keeps 25 % back (#790): 25 + 23
+    assert compute(w).wants["a"].target_soc == 48
     r = compute(_goal_world(40000))
     assert r.wants["a"].target_soc == 90                                          # never above what the user set
     r = compute(_goal_world(None))
@@ -438,7 +441,11 @@ def test_health_trend_warns_when_packs_drift_apart_or_run_hot():
         h.update(f"2026-11-0{i + 1}", "a", 30.0, (500, 501, 500))
     assert h.warning("a") is None
     h.update("2026-11-08", "a", 31.0, (500, 520, 500))
-    assert "drifted" in h.warning("a")
+    assert h.warning("a") is None                          # one day's highest reading: a moment at the end of a charge (#750)
+    h.update("2026-11-09", "a", 31.0, (500, 501, 500))
+    assert h.warning("a") is None                          # and gone the next day
+    h.update("2026-11-10", "a", 31.0, (500, 520, 500))
+    assert "drifted" in h.warning("a")                     # two of three days: it is not passing
     hot = HealthTrend()
     hot.update("2026-11-01", "a", 70.0, ())
     assert "70" in hot.warning("a") and "70" in hot.warning("a", "2026-11-01")
@@ -535,16 +542,16 @@ def test_outages_seen_by_two_batteries_are_counted_once():
 
 def test_a_slow_pack_drift_is_judged_against_where_it_began():
     from core.insights import HealthTrend
-    # the user's X1: the pack voltage spread (%) each day, about 2.5 for a week, then creeping up to 5.06 on 29 November
-    spread = [2.49, 3.06, 2.5, 2.48, 2.28, 2.47, 2.85, 3.43, 2.85, 4.0, 4.0, 4.32, 4.31, 4.58, 5.06]
+    # the user's X1: the pack voltage spread (%) each day, about 2.5 for a week, then creeping up to 5.06 on 29 November (a second day of it here, #750)
+    spread = [2.49, 3.06, 2.5, 2.48, 2.28, 2.47, 2.85, 3.43, 2.85, 4.0, 4.0, 4.32, 4.31, 4.58, 5.06, 5.06]
     h = HealthTrend()
     for i, sp in enumerate(spread):
         h.update(f"2026-11-{15 + i}", "x1", 30.0, (100.0, 100.0 + sp))     # (packs 100 V and 100 + sp V: about sp % apart)
     assert "drifted apart" in (h.warning("x1") or ""), h.series("x1")      # 5 % against the 2.5 % it began at
     assert "(4.9% voltage spread, usually 2.5%)" in (h.warning("x1") or ""), h.warning("x1")     # (one decimal, as the panel shows)
-    # a whole day back down to the usual: no warning
-    h.update("2026-11-30", "x1", 30.0, (100.0, 102.9))
+    # back down to the usual for two days: no warning
     h.update("2026-12-01", "x1", 30.0, (100.0, 102.9))
+    h.update("2026-12-02", "x1", 30.0, (100.0, 102.9))
     assert h.warning("x1") is None
 
 
@@ -556,3 +563,29 @@ def test_a_half_hour_barely_seen_is_not_learned():
     p.record(t + timedelta(minutes=30), 100)                       # the next half-hour: the last one is over
     kind, i = LoadProfile._slot(t)
     assert p.n[kind][i] == 0
+
+
+def test_backup_sockets_count_in_how_long_the_batteries_last_and_in_the_replay():
+    """What the sockets on a backup port draw is fed by the batteries too, though the house's figure leaves it out (#784)."""
+    from core.insights import UsageHistory
+    from core.tariffs import parse_tariffs
+    from core.whatif import simulate
+
+    b = [BatteryFigures(10000, 50, True, 0, 10)]
+    assert combine(b, 500)["runtime_h"] == 8.0 and combine(b, 500)["draw_w"] == 500
+    c = combine(b, 500, 1000)
+    assert c["runtime_h"] == 4.0 and c["load_w"] == 500 and c["draw_w"] == 1000
+    h = UsageHistory()
+    t = datetime(2026, 12, 1, 12, 0)
+    h.add(t, 0, 0, 0.0, 0.0, 0.0)
+    assert h.days == {}
+    h.add(t, 0.5, 0, 0.2, 0.0)
+    assert "port" not in h.days["2026-12-01"]
+    h.add(t, 0, 0, 0.0, 0.0, 0.3)
+    again = UsageHistory(h.dump())
+    assert again.days["2026-12-01"]["port"][24] == 0.3 and again.dump() == h.dump()
+    bad = h.dump()
+    bad["2026-12-01"]["port"] = [1, 2]
+    assert "port" not in UsageHistory(bad).days["2026-12-01"]
+    got = simulate(again.days, parse_tariffs("Flat; peak=0.2")[0], 0.0, 0.0)
+    assert abs(got["import_kwh"] - 0.5) < 1e-6, got

@@ -227,6 +227,8 @@ async def main():
     assert r["type"] == "create_entry" and pw["driver"] == "tesla_powerwall" and pw["mode_map"] == {} and pw["power_control"] is False, pw
     f = mkflow(mgr)
     r = await f.async_step_add_battery({"name": "GoodWe", "kind": "goodwe"})
+    sign = next(k for k in r["data_schema"].schema if str(k) == "invert_power")
+    assert sign.default() is True                    # its battery power is + discharging (#763)
     r = await f.async_step_entity_details({"capacity_wh": 10000, "max_charge_w": 5000, "max_discharge_w": 5000, "min_soc": 10,
                                            "e_soc": "sensor.gw_soc", "e_power": "sensor.gw_power", "e_mode": "select.gw_mode",
                                            "e_set_power": "number.gw_eco_power"})

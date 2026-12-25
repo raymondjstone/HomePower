@@ -1,5 +1,5 @@
 """The tariff's levels and times from a price sensor's history (#280)."""
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from core.tariff_bands import _windows, as_tariff, bands, from_slots
@@ -93,3 +93,19 @@ def test_bands_from_prices_given_outright():
                                                                {"price": 0.28, "windows": [["07:00", "00:00"]], "hours": 17.0}]}
     assert as_tariff(got)["offpeak"] == 0.15 and from_slots([None] * 48) is None
     assert from_slots([None] * 47 + [0.2])["known_slots"] == 1 and from_slots([i / 100 for i in range(48)])["varies"] is True
+
+
+def test_bands_kept_in_a_file():
+    """Read back after a restart (#815): bands as they were, and nothing else."""
+    from core.rates import InferredTariff, dump_inferred, load_inferred
+    from core.tariff_bands import kept
+    good = {"levels": [{"price": 0.1, "windows": [["23:30", "07:30"]], "hours": 8.0}], "varies": False, "entity": "sensor.p"}
+    assert kept(good) == good
+    level = good["levels"][0]
+    for bad in (None, 3, {}, {**good, "entity": 5}, {**good, "levels": [{**level, "price": float("nan")}]}, {**good, "levels": [{**level, "hours": 30}]},
+                {**good, "levels": [{**level, "windows": [["x", "y"]]}]}, {**good, "levels": [{**level, "windows": [[1, 2]]}]}, {**good, "levels": 4}):
+        assert kept(bad) is None, bad
+    t = InferredTariff(time(0, 30), time(5, 30), 7.0, 28.0, 3.0)
+    assert load_inferred(dump_inferred(t)) == t
+    for bad in (None, [1], ["00:30", "05:30", 1, 2, float("inf")], ["x", "05:30", 1, 2, 3], [None, None, 1, 2, 3]):
+        assert load_inferred(bad) is None, bad

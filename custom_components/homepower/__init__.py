@@ -13,6 +13,7 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import Event, HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.entity_registry import EVENT_ENTITY_REGISTRY_UPDATED
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
@@ -85,6 +86,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
         await coordinator.release_all(closing=True)
 
     entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, _on_stop))
+    entry.async_on_unload(hass.bus.async_listen(EVENT_ENTITY_REGISTRY_UPDATED, manager.on_entity_registry))      # a renamed entity (#778)
 
     try:
         await coordinator.async_config_entry_first_refresh()
@@ -282,7 +284,10 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -
 
 def _remove_panel(hass: HomeAssistant) -> None:
     """HomePower turned off or deleted: its sidebar panel and Lovelace card go. Not on a reload (saving some settings
-    reloads HomePower): the panel stays, so whoever has it open stays in it."""
+    reloads HomePower): the panel stays, so whoever has it open stays in it. The Repairs it raised go too: nothing would
+    clear them any more (#804)."""
+    from .coord_base import clear_repairs
+    clear_repairs(hass)
     try:
         from homeassistant.components import frontend
 

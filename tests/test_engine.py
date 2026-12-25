@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 
 import pytest
@@ -56,6 +57,64 @@ def test_parse_rates_octopus_and_nordpool_shapes():
     assert [x.price for x in parse_rates(npool)] == [0.2, 0.1]
     assert parse_rates({"rates": [{"start": "garbage"}, "x", {"start": "2026-11-10T00:00:00Z", "value": "nan?"}]}) == []
     assert parse_rates(None) == []
+
+
+def test_a_price_without_an_end_or_a_silly_one_never_stops_the_cycle():
+    from datetime import datetime, timedelta, timezone
+    west, east = timezone(timedelta(hours=-5)), timezone(timedelta(hours=13))
+    for tz in (west, east):
+        got = parse_rates({"rates": [{"start": "2026-11-10T00:00:00", "end": "9999-12-31T23:59:59", "value": 0.2},
+                                     {"start": "0001-01-01T00:00:00", "end": "0001-01-01T00:30:00", "value": 9}]}, tz)
+        now = datetime(2026, 12, 1, tzinfo=timezone.utc)
+        assert [x.price for x in got if x.start <= now < x.end] == [0.2]                # open-ended: it holds
+    assert parse_rates({"rates": [{"start": "2026-11-10T00:00:00", "value": 10 ** 400}]}) == []
+
+
+def test_slots_are_cut_where_another_price_changes():
+    """(#814) A half-hour or hour of import price beside quarter-hours of export prices: the plan sells in the best-paid quarters."""
+    from datetime import datetime, timedelta, timezone
+    from core.dayplan import plan_day
+    from core.rates import RateTable, Slot, cut_at
+    t, h, q = datetime(2026, 12, 1, 12, tzinfo=timezone.utc), timedelta(hours=1), timedelta(minutes=15)
+    imp = [Slot(t, t + h, 0.3), Slot(t + h, t + 2 * h, 0.3), Slot(t + 2 * h, t + 3 * h, 0.05)]
+    exp = [Slot(t + i * q, t + (i + 1) * q, 1.0 if i == 6 else 0.02) for i in range(8)]
+    cut = cut_at(imp, exp)
+    assert len(cut) == 9 and cut[0] == Slot(t, t + q, 0.3) and cut[-1] == imp[2]
+    assert sum((x.end - x.start for x in cut), timedelta()) == 3 * h and cut_at(imp, []) == imp
+    plan = plan_day(t, cut, RateTable(exp).price_at, lambda a, b: 0.0, 1000.0, 4000.0, 0.0)
+    assert [(x.start, round(x.export_wh)) for x in plan.slots if x.export_wh > 0] == [(t + 6 * q, 1000)]
+
+
+def test_hundredths_of_other_currencies_are_known():
+    from core.rates import unit_kind
+    for u in ("Rp./kWh", "Rp/kWh", "gr/kWh", "øre/kWh", "ct/kWh", "p/kWh"):
+        assert unit_kind(u) == "pence", u
+    for u in ("CHF/kWh", "PLN/kWh", "zł/kWh", "kr/kWh", "Kr./kWh", "DKK/kWh", "Ft/kWh", "Kč/kWh", "EUR/MWh"):
+        assert unit_kind(u) == "main", u
+
+
+def test_parse_rates_reads_the_lists_of_other_price_integrations():
+    """The shapes as their own code writes them (#805): starts only, at 15, 30 or 60 minutes; one list of the coming prices."""
+    from datetime import datetime, timedelta, timezone
+    t0 = datetime(2026, 11, 10, tzinfo=timezone(timedelta(hours=1)))
+
+    def at(i, step, off=0):
+        return t0 + timedelta(minutes=step * i, seconds=off)
+    for step in (15, 30, 60):
+        n = 1440 // step
+        eds = {"raw_today": [{"hour": at(i, step), "price": i / 10} for i in range(n)], "raw_tomorrow": None}        # Energi Data Service
+        entsoe = {"prices": [{"time": str(at(i, step)), "price": i / 10} for i in range(n)], "prices_today": [{"time": str(t0), "price": 9}]}
+        frank = {"prices": [{"from": at(i, step), "till": at(i + 1, step), "price": i / 10} for i in range(n)]}
+        epex = {"data": [{"start_time": at(i, step).isoformat(), "end_time": at(i + 1, step).isoformat(), "price_per_kwh": i / 10} for i in range(n)]}
+        for a in (eds, entsoe, frank, epex):
+            got = parse_rates(a)
+            assert [(x.start, x.end, x.price) for x in got] == [(at(i, step), at(i + 1, step), i / 10) for i in range(n)], (step, list(a))
+        amber = parse_rates({"forecasts": [{"start_time": at(i, step, 1).isoformat(), "end_time": at(i + 1, step).isoformat(), "per_kwh": i} for i in range(n)]})
+        assert len(amber) == n and amber[-1].price == n - 1
+    # starts only with a gap in them: no price is stretched over it
+    gap = parse_rates({"prices": [{"time": str(at(i, 60)), "price": 1} for i in (0, 1, 5)]})
+    assert [(x.end - x.start).total_seconds() / 60 for x in gap] == [60, 30, 30]
+    assert parse_rates({"data": ["x", {"start_time": "junk"}], "forecasts": 5}) == []
 
 
 def test_a_sensor_giving_the_same_half_hours_twice_prices_each_once():
@@ -139,9 +198,9 @@ def test_peak_shave_discharges_only_the_excess_and_releases():
 
 
 def test_export_guard_trims_discharge_then_charges():
-    trims, charges = export_guard(-5000, 3000, {"a": 2000.0}, [("b", 0.0, 3000, 1.0)])
-    # 5000 export vs 2850 target: excess 2150 -> trim a's 2000, then 150 charge on b
-    assert trims == {"a": 0} and charges == {"b": 150}
+    trims, charges = export_guard(-5200, 3000, {"a": 2000.0}, [("b", 0.0, 3000, 1.0)])
+    # 5200 export vs 2850 target: excess 2350 -> trim a's 2000, then 350 charge on b
+    assert trims == {"a": 0} and charges == {"b": 350}
     assert export_guard(-1000, 3000, {"a": 500.0}, []) == ({}, {})
 
 
@@ -272,7 +331,7 @@ def test_peak_shaving_only_when_enabled_and_over_the_limit():
 
 
 def test_peak_shaving_released_after_the_peak():
-    d = dev(soc=80, mode=Mode.DISCHARGE, set_w=2000, power=-2000, release=True)
+    d = replace(dev(soc=80, mode=Mode.DISCHARGE, set_w=2000, power=-2000, release=True), commanded=Mode.DISCHARGE)
     st = Settings(import_limit_w=7000, peak_shaving=True)
     r = compute(world([d], settings=st, grid_w=6500))        # 8500 W without the battery: still needs help
     assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w == pytest.approx(2000 + (6500 - 6650), abs=2)
@@ -644,7 +703,9 @@ def test_export_limit_trim_stays_while_it_is_needed():
     s = [sched(mode=Mode.DISCHARGE, power=2500)]
     r = compute(world([dev(soc=80, power=-1350)], settings=st, schedules=s, grid_w=-2850))
     assert r.wants["a"].power_w == 1350 and "trimmed" in r.reasons["a"]
-    r = compute(world([dev(soc=80, power=-1350)], settings=st, schedules=s, grid_w=-1000))   # more room: back up to the schedule
+    r = compute(world([dev(soc=80, power=-1350)], settings=st, schedules=s, grid_w=-1000))   # more room: back up to the schedule,
+    assert r.wants["a"].power_w == 2275                                                          # halfway to the room there is (3200 W) first (#823)
+    r = compute(world([dev(soc=80, power=-2275)], settings=st, schedules=s, grid_w=-1925))
     assert r.wants["a"].power_w == 2500
 
 
@@ -717,14 +778,12 @@ def test_goal_with_prices_only_after_its_deadline_says_so():
 
 def test_export_guard_spends_the_room_under_the_limit_once():
     # 600 W limit (570 aimed for); 500 W of solar out; "d" discharges 300 W and is about to be told 3000 W; "c" soaks 3000 W
-    # because the guard told it to. Grid: importing 2200 W. The room under the limit takes "d"'s rise, so "c" must keep soaking
-    # (letting it go as well, as before, put 3270 W out: over five times the limit)
+    # because the guard told it to. Grid: importing 2200 W. The guard's own charging is let go first and the discharge gets the
+    # rest of the room: never both batteries at 3 kW against each other (#819), and never over the limit
     trims, charges = export_guard(2200.0, 600, {"d": 300.0}, [("c", 3000.0, 3000, 1.0)], commanded={"d": 3000.0}, held={"c"})
-    after = 500 + trims.get("d", 3000) - charges.get("c", 0)
-    assert after <= 570 + 1 and charges["c"] >= 2900
-    # the discharge going down instead: the soak is let go by what it no longer needs to take
-    trims, charges = export_guard(-500.0, 600, {"d": 3000.0}, [("c", 3000.0, 3000, 1.0)], commanded={"d": 1000.0}, held={"c"})
-    assert trims == {} and charges["c"] == 930          # 500 + 1000 - 930 = 570: at the limit, not 2000 W of needless soak
+    assert trims == {"d": 70} and charges == {}         # 500 + 70 = 570
+    # the discharge going down instead: the same room, the same answer
+    assert export_guard(-500.0, 600, {"d": 3000.0}, [("c", 3000.0, 3000, 1.0)], commanded={"d": 1000.0}, held={"c"}) == ({"d": 70}, {})
     # a trim rounded to whole watts never takes over a battery that is only charging on its own
     trims, charges = export_guard(-1500.0, 2000, {"a": 1640.0, "b": 2877.0}, [("c", 1752.0, 3000, 1.0)],
                                   commanded={"a": 3000.0, "b": 3000.0}, held=set())
@@ -840,3 +899,28 @@ def test_another_batterys_discharge_going_out_is_not_spare_solar():
     assert r.wants["a"].mode is Mode.HOLD, r.wants["a"]
     r = compute(world([dev(), dev("b", power=-2000)], schedules=[sc], grid_w=-4500.0, now=noon))
     assert (r.wants["a"].mode, r.wants["a"].power_w) == (Mode.CHARGE, 2500)
+
+
+def test_slots_kept_in_a_file_come_back():
+    """The prices known before a restart (#815): those still to come, and nothing that is no slot."""
+    from core.rates import dump_slots, load_slots
+    t = datetime(2026, 10, 25, 0, tzinfo=timezone.utc)
+    slots = [Slot(t + timedelta(minutes=15 * i), t + timedelta(minutes=15 * i + 15), 0.1 * i) for i in range(8)]
+    rows = dump_slots(slots, t + timedelta(minutes=30))
+    assert load_slots(rows) == slots[2:]
+    junk = [None, [1, 2], ["a", 2, 3], [5, 4, 1], [1, 2, float("nan")], [1, 1e30, 1], [0, 10**400, 1]]
+    assert load_slots(junk) == [] and load_slots(None) == [] and load_slots(rows + junk) == slots[2:]
+
+
+@pytest.mark.parametrize("step", (15, 30, 60))
+@pytest.mark.parametrize("ends", (True, False))
+def test_prices_given_as_times_with_a_zone_when_the_clocks_go_back(step, ends):
+    """Nord Pool's custom integration publishes local times, not text: in the hour that comes twice an end can be earlier on the
+    wall clock than its start, and two starts look the same (#817)."""
+    from zoneinfo import ZoneInfo
+    tz, d, n = ZoneInfo("Europe/Stockholm"), datetime(2026, 10, 24, 22, tzinfo=timezone.utc), 25 * 60 // step
+    at = [d + timedelta(minutes=step * i) for i in range(n + 1)]
+    rows = [{"start": at[i].astimezone(tz), **({"end": at[i + 1].astimezone(tz)} if ends else {}), "value": float(i)} for i in range(n)]
+    table = RateTable(parse_rates({"raw_today": rows}, tz), None, None)
+    assert [table.price_at(t.astimezone(tz)) for t in at[:-1]] == [float(i) for i in range(n)]
+    assert [(x.start, x.end) for x in table.slots_between(d.astimezone(tz), at[-1].astimezone(tz))] == list(zip(at, at[1:]))

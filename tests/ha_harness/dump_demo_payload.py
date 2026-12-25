@@ -17,6 +17,8 @@ from custom_components.homepower.coordinator import HomePowerCoordinator
 from custom_components.homepower import websocket_api as H
 
 OUT = sys.argv[1]
+OPTIONS = {"price_peak": 0.285, "price_offpeak": 0.07, "export_price": 0.15, "offpeak_start": "23:30", "offpeak_end": "05:30",
+           "import_limit_w": 14000, "peak_shaving": True}
 
 
 async def main():
@@ -30,7 +32,7 @@ async def main():
         fake.put(10010, 2070)      # the house's use, as the battery that measures the house reports it (grid + solar + batteries)
         srv = await asyncio.start_server(fake.handle, "127.0.0.1", 0)
         ports.append(srv.sockets[0].getsockname()[1])
-    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1, options={},
+    entry = ConfigEntry(data={}, disabled_by=None, discovery_keys={}, domain="homepower", entry_id="e1", minor_version=1, options=OPTIONS,
                         pref_disable_new_entities=False, pref_disable_polling=False, source="user", subentries_data=[],
                         title="HomePower", unique_id="homepower", version=1)
     mgr = HomePowerManager(hass); await mgr.async_load()
@@ -44,8 +46,7 @@ async def main():
         await mgr.save_device({"device_id": did, "name": name, "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": ports[i]},
                                "control_enabled": True, "priority": i, "grid_meter": "yes" if i == 0 else "no"})
         mgr.tests[did] = {"ok": True, "at": dt_util.now().isoformat()}
-    coord.apply_settings({"price_peak": 0.285, "price_offpeak": 0.07, "export_price": 0.15, "offpeak_start": "23:30", "offpeak_end": "05:30",
-                          "import_limit_w": 14000, "peak_shaving": True})
+    coord.apply_settings(OPTIONS)
     await mgr.save_schedule({"id": "Cheap night charge", "start": "23:30", "end": "05:30", "mode": "charge", "power_w": 2000})
     await mgr.save_schedule({"id": "Evening peak", "start": "16:00", "end": "19:00", "mode": "discharge", "power_w": 1500})
     await mgr.save_goal({"id": "Ready for the morning", "target_soc": 90, "by": "07:00", "days": [0, 1, 2, 3, 4, 5, 6]})

@@ -44,6 +44,7 @@ def u64(regs: list[int], i: int = 0) -> int:
 
 class SigenergyDriver(VendorModbusDriver):
     UNIT = 247
+    RESERVE = (40046, 10, 0, 100, 1)    # "[ESS]Backup SOC"
     PROBE_HINT = ("Is the Modbus TCP server switched on for the Sigenergy system (Sigen app, or ask the installer), on port 502 "
                   "with the plant's unit id 247?")
     QUOTA_NAMES = {

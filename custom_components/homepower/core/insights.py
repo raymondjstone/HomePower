@@ -226,11 +226,15 @@ class UsageHistory:
                 try:
                     if isinstance(v.get("load"), list) and isinstance(v.get("pv"), list) and len(v["load"]) == 48 and len(v["pv"]) == 48:      # days recorded before house load was kept have neither
                         self.days[k]["load"], self.days[k]["pv"] = [num(x) for x in v["load"]], [num(x) for x in v["pv"]]
+                        if isinstance(v.get("port"), list) and len(v["port"]) == 48:
+                            self.days[k]["port"] = [num(x) for x in v["port"]]
                 except (TypeError, ValueError):
                     pass                                                               # damaged: that day simply has no load figures
 
-    def add(self, t: datetime, import_kwh: float, export_kwh: float, load_kwh: float = 0.0, pv_kwh: float = 0.0) -> None:
-        if import_kwh <= 0 and export_kwh <= 0 and load_kwh <= 0 and pv_kwh <= 0:
+    def add(self, t: datetime, import_kwh: float, export_kwh: float, load_kwh: float = 0.0, pv_kwh: float = 0.0,
+            port_kwh: float = 0.0) -> None:
+        """`port_kwh`: used by the sockets on the batteries' backup ports, which the house's load leaves out (#784)."""
+        if import_kwh <= 0 and export_kwh <= 0 and load_kwh <= 0 and pv_kwh <= 0 and port_kwh <= 0:
             return
         d = self.days.setdefault(t.strftime("%Y-%m-%d"), {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * 48})
         i = t.hour * 2 + t.minute // 30
@@ -239,11 +243,13 @@ class UsageHistory:
         if "load" in d:              # a day that began before the upgrade stays without load figures: they would be half a day
             d["load"][i] += load_kwh
             d["pv"][i] += pv_kwh
+            if port_kwh > 0:
+                d.setdefault("port", [0.0] * 48)[i] += port_kwh
         for old in sorted(self.days)[:-self.KEEP_DAYS]:
             del self.days[old]
 
     def dump(self) -> dict[str, Any]:
-        return {k: {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv") if n in v} for k, v in self.days.items()}
+        return {k: {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv", "port") if n in v} for k, v in self.days.items()}
 
 
 # ---------------------------------------------------------------- weekly battery health
@@ -383,6 +389,19 @@ class Health:
 
     def degraded(self, did: str, drop: float = 10.0) -> str | None:
         """A message if the latest full week's efficiency fell well below the weeks before it."""
+        fall = self._fall(did, drop)
+        if fall is None or not fall[3]:
+            return None
+        week, latest, base, _more = fall
+        return f"round-trip efficiency fell to {latest:g}% in {week_words(week)} (it was about {round(base)}%)"
+
+    def less_used(self, did: str) -> bool:
+        """Its efficiency fell, but it loses no more energy than before: less goes through it, not a fault (#776)."""
+        fall = self._fall(did)
+        return fall is not None and not fall[3]
+
+    def _fall(self, did: str, drop: float = 10.0) -> tuple[str, float, float, bool] | None:
+        """(the latest week, its efficiency, the usual before it, whether more energy is lost too) when it fell well below."""
         # only weeks measured the same way as the latest: HomePower's counting and the battery's own counters can differ
         # (an X1 under-reporting charging), and a switch from one to the other is no change in the battery
         # nor a week that read 100 %: shown (a little over is rounding), but no battery really gives back all it took, so as a
@@ -396,13 +415,11 @@ class Health:
         # what it draws standing by is lost whatever goes through it: in a week less used that is a bigger share, and the round
         # trip falls with nothing wrong. A battery wearing out loses more energy, not just a bigger share (#736)
         lost = {w: cin - gave for w, cin, gave, _own in self._judged(did)}
-        if lost[eff[-1][0]] < MORE_LOST * median(lost[w] for w, _v in eff[-5:-1]):
-            return None
         *before, (week, latest) = eff[-5:]
         base = median(v for _, v in before)
-        if base - latest >= drop:
-            return f"round-trip efficiency fell to {latest:g}% in {week_words(week)} (it was about {round(base)}%)"
-        return None
+        if base - latest < drop:
+            return None
+        return week, latest, base, lost[week] >= MORE_LOST * median(lost[w] for w, _v in before)
 
     def dump(self) -> dict[str, Any]:
         return {"weeks": self.weeks, "base": self.base, "base_week": self.base_week}
@@ -518,12 +535,13 @@ class HealthTrend:
         settled = [d[k]["spread"] for k in keys[:-1] if k <= cut and d[k]["spread"] is not None]
         if len(settled) >= self.MIN_DAYS:
             before = settled
-        # a day's spread is its highest so far, small just after midnight: the day before still counts, or a standing drift
-        # would be over every midnight and raised again later (#732)
-        yesterday = (date.fromisoformat(keys[-1]) - timedelta(days=1)).isoformat()
-        spreads = [x for x in (last["spread"], (d.get(yesterday) or {}).get("spread")) if x is not None]
-        if spreads and len(before) >= self.MIN_DAYS:
-            base, spread = median(before), max(spreads)
+        # two of the last three days: a day's spread is its highest reading, and one moment (the end of a charge) can double it
+        # in packs that are fine the next day (#750). Today's is small just after midnight, so with only today and yesterday
+        # looked at, a standing drift would be over every midnight and raised again later (#732)
+        newest = date.fromisoformat(keys[-1])
+        spreads = sorted(x for i in range(3) if (x := (d.get((newest - timedelta(days=i)).isoformat()) or {}).get("spread")) is not None)
+        if len(spreads) >= 2 and len(before) >= self.MIN_DAYS:
+            base, spread = median(before), spreads[-2]
             if spread >= max(self.ABS_SPREAD, 2 * base):
                 return f"its battery packs have drifted apart ({spread:.1f}% voltage spread, usually {base:.1f}%)"
         return None
@@ -546,25 +564,27 @@ class BatteryFigures:
     max_charge_w: float = 0.0
 
 
-def combine(items: list[BatteryFigures], load_w: float | None = None) -> dict[str, Any]:
+def combine(items: list[BatteryFigures], load_w: float | None = None, draw_w: float | None = None) -> dict[str, Any]:
     """Totals across every online battery: charge level (capacity weighted), stored and usable energy, flow, and how long
-    the battery would last at the current draw / take to fill."""
+    the battery would last at the current draw / take to fill. `draw_w`: the house and the sockets on the batteries' backup
+    ports, which the house's figure `load_w` leaves out (#784)."""
+    draw_w = load_w if draw_w is None else draw_w
     on: list[Any] = [BatteryFigures(b.capacity_wh, max(0.0, min(100.0, b.soc)), b.online, b.power_w, b.min_soc, b.load_w, b.max_charge_w)
           for b in items if b.online and b.soc is not None and b.capacity_wh > 0]    # a bad reading cannot push totals out of range
     if not on:
         return {"online": 0, "total": len(items), "soc": None, "stored_kwh": None, "usable_kwh": None, "capacity_kwh": None,
-                "flow_w": None, "load_w": load_w, "runtime_h": None, "full_in_h": None}
+                "flow_w": None, "load_w": load_w, "draw_w": draw_w, "runtime_h": None, "full_in_h": None}
     cap = sum(b.capacity_wh for b in on)
     stored = sum(b.capacity_wh * b.soc / 100 for b in on)
     usable = sum(b.capacity_wh * max(0.0, b.soc - b.min_soc) / 100 for b in on)
     flow = sum(b.power_w or 0.0 for b in on)
-    draw = max(0.0, -flow) if flow < -20 else (load_w if load_w and load_w > 20 else None)
+    draw = max(0.0, -flow) if flow < -20 else (draw_w if draw_w and draw_w > 20 else None)
     runtime = usable / draw if draw else None
     room = sum(b.capacity_wh * (100 - b.soc) / 100 for b in on)
     full = room / flow if flow > 20 else None
     return {"online": len(on), "total": len(items), "soc": round(100 * stored / cap, 1), "stored_kwh": round(stored / 1000, 2),
             "usable_kwh": round(usable / 1000, 2), "capacity_kwh": round(cap / 1000, 2), "flow_w": round(flow),
-            "load_w": None if load_w is None else round(load_w),
+            "load_w": None if load_w is None else round(load_w), "draw_w": None if draw_w is None else round(draw_w),
             "runtime_h": None if runtime is None else round(runtime, 1), "full_in_h": None if full is None else round(full, 1)}
 
 

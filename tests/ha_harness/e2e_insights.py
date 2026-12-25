@@ -304,7 +304,7 @@ async def main():
     c3 = HomePowerCoordinator(hass, entry, mgr, *mgr.build())                    # what a restart would build
     assert c3.diverter.on and c3._divert_entity == "switch.immersion"
     mgr.paused = True                                                             # pausing lets go of the load
-    await coord._divert(2200.0, acts, -900.0); await coord._divert(2330.0, acts, -900.0); await asyncio.sleep(0.2)
+    await coord._divert(2200.0, acts, -900.0); await coord._divert(2330.0, acts, -900.0); await asyncio.sleep(0.2); await coord._divert(2340.0, acts, -900.0)
     assert calls[-1] == ("off", "switch.immersion") and mgr.divert_on == ""
     mgr.paused = False
     await coord._divert(2500.0, acts, -900.0); await coord._divert(2630.0, acts, -900.0)

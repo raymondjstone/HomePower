@@ -106,11 +106,12 @@ def test_engine_follows_the_plan_for_export_and_hold():
 
 
 def test_a_battery_told_something_else_takes_no_share_of_the_planned_export():
-    from core.dayplan import DayPlan
+    from core.dayplan import DayPlan, PlanSlot
     from core.models import Desired
     from core.schedule import ScheduleEntry
     peak = T0 + timedelta(hours=3)
-    base = dict(now=peak, settings=Settings(export_discharge=True), day_plan=DayPlan(export_now_w=4000), export_price_now=0.30,
+    slot = PlanSlot(peak, peak + timedelta(minutes=30), 0.3, 0.3, 200, 200, 1800)
+    base = dict(now=peak, settings=Settings(export_discharge=True), day_plan=DayPlan([slot], export_now_w=4000), export_price_now=0.30,
                 buyback_price=0.07)
     r = compute(World(devices=[_dev("a"), _dev("b")], overrides={"a": Desired(Mode.HOLD)}, **base))
     assert r.wants["a"].mode is Mode.HOLD and (r.wants["b"].mode, r.wants["b"].power_w) == (Mode.DISCHARGE, 3000)   # all it can

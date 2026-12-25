@@ -60,6 +60,14 @@ def _settings(entry: ConfigEntry[Any], secrets: bool = False) -> dict[str, Any]:
     return out
 
 
+def _config_tag(mgr: HomePowerManager, entry: ConfigEntry[Any] | None) -> str:
+    """Changes whenever the configuration does: a page left open then fetches it again (#780). Says nothing of what is in it."""
+    import hashlib
+
+    rows = (mgr.devices, mgr.schedules, mgr.goals, mgr.meters, mgr.sockets, mgr.scenes, _settings(entry) if entry else None)
+    return hashlib.sha256(repr(rows).encode()).hexdigest()[:12]
+
+
 def _payload(hass: HomeAssistant) -> dict[str, Any]:
     from . import ASSET_TAG, VERSION               # here, not at the top: __init__ imports this module
 
@@ -67,6 +75,7 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
     return {
         # asset_tag: which panel files this server serves; a page still running older ones reloads itself (homepower-panel.js)
         "versions": {"homepower": VERSION, "home_assistant": HA_VERSION, "asset_tag": ASSET_TAG},
+        "config_tag": _config_tag(mgr, entry),
         "devices": mgr.public_devices(),
         "schedules": list(mgr.schedules.values()),
         "goals": list(mgr.goals.values()),
@@ -88,7 +97,7 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_save_schedule, ws_delete_schedule, ws_save_settings, ws_pause,
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
-                ws_save_goal, ws_delete_goal, ws_trial_start, ws_trial_stop, ws_appliance_plan, ws_appliance_cancel, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_device_setting,
+                ws_save_goal, ws_delete_goal, ws_trial_start, ws_trial_stop, ws_appliance_plan, ws_appliance_cancel, ws_flag, ws_preview, ws_diagnostics, ws_test, ws_device_details, ws_reserves, ws_set_reserve, ws_device_setting,
                 ws_save_scene, ws_delete_scene, ws_apply_scene, ws_export, ws_export_setup, ws_import, ws_hardware_report, ws_hw_report_answer, ws_suppress_alert, ws_dismiss_setup, ws_update_install, ws_pushover_test, ws_pushover_sounds,
                 ws_save_meter, ws_delete_meter, ws_probe_meter, ws_shelly_meters, ws_found_meters,
                 ws_save_socket, ws_delete_socket, ws_socket_candidates,
@@ -137,6 +146,7 @@ async def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConn
             else:
                 try:
                     view = coord.view()
+                    view["config_tag"] = _config_tag(coord.manager, _entry(hass))
                 except Exception:  # noqa: BLE001 - never let a drawing bug escape into Home Assistant's dispatcher every cycle
                     coord._log_failure("live view", "could not build the panel's live view")
                     return
@@ -437,6 +447,23 @@ async def ws_device_details(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 @_guard
 async def ws_device_setting(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     return await _mgr(hass).set_device_setting(msg["device_id"], msg["key"], msg["value"])
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/reserves"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_reserves(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return {"reserves": await _mgr(hass).reserves()}
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/device/reserve", vol.Required("device_id"): str,
+                                  vol.Optional("level"): vol.All(int, vol.Range(min=0, max=100)), vol.Optional("on"): bool})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_set_reserve(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    return await _mgr(hass).set_reserve(msg["device_id"], msg.get("level"), msg.get("on"))
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/device/register_notes", vol.Required("device_id"): str,

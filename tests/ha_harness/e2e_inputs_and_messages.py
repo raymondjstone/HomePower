@@ -19,6 +19,8 @@ async def prices(h):
     put(h, "sensor.price", "0.25")                                  # a plain price sensor: its state is the price now
     assert coord._rates().price_at(now) == 0.25
     put(h, "sensor.price", "unknown")
+    assert coord._rates().price_at(now) == 0.25                     # dropped out: the price of this half-hour still holds (#800)
+    coord._prices_seen.clear()
     assert coord._rates() is None
     coord.apply_settings({"offpeak_extra": "13:00-15:00, 22:00-23:00", "price_peak": 0.3, "price_offpeak": 0.1})
     assert coord._rates().windows[0] == (time(13), time(15)) and len(coord._rates().windows) == 2
@@ -87,6 +89,15 @@ async def prices(h):
     was, coord._tariff_key = coord._tariff, None
     await coord._refresh_tariff()
     assert coord._tariff is not None and abs(coord._tariff.offpeak - was.offpeak) < 1e-9, (coord._tariff, was)
+    h.hass.states.async_remove("sensor.price")                      # a start before the sensor is there (#815): its unit is not known yet
+    await coord._refresh_tariff()
+    assert coord._tariff is not None                                # the same sensor: what was learned stands
+    coord._tariff_key = None
+    await coord._refresh_tariff()
+    assert coord._tariff is None and coord._tariff_key is None      # nothing learned from figures in an unknown unit ...
+    put(h, "sensor.price", "280", unit_of_measurement="GBP/MWh")
+    await coord._refresh_tariff()
+    assert coord._tariff is not None and abs(coord._tariff.offpeak - was.offpeak) < 1e-9      # ... but as soon as it is there
 
     def broken(*a, **kw):
         raise OSError("recorder")
@@ -116,6 +127,11 @@ async def prices(h):
     assert coord.view()["tariff_bands"] == tb
     history.get_significant_states = broken
     await coord._refresh_bands()                                    # not again within the hour
+    h.hass.states.async_remove("sensor.p")
+    coord._bands_at = -1e18
+    await coord._refresh_bands()
+    assert coord.tariff_bands == tb and coord._bands_at == -1e18    # the sensor is not there: asked again as soon as it is
+    put(h, "sensor.p", "28.86", unit_of_measurement="p/kWh")
     coord._bands_at = -1e18
     await coord._refresh_bands()
     assert coord.tariff_bands == tb                                 # the recorder failing: what was shown stays
@@ -212,6 +228,20 @@ async def figures(h):
                                          {"entity": "binary_sensor.heat", "block": "both"},
                                          {"entity": "sensor.gone", "block": "charge"}]})
     assert coord._load_blocks() == {"charge", "discharge"}
+    # a busy load whose sensor drops out is still busy for ten minutes (#799); one seen idle, or never seen busy, is not
+    from custom_components.homepower import coord_inputs as LI
+    heat, ev = "binary_sensor.heat", "sensor.ev"
+
+    def blocks(entity, state):
+        put(h, entity, state, unit_of_measurement="kW") if entity == ev else put(h, entity, state)
+        return coord._load_blocks()
+    assert blocks(heat, "off") == set() and blocks(heat, "unavailable") == set() and blocks(ev, "7.2") == {"charge"}
+    assert blocks(ev, "unavailable") == blocks(ev, "unknown") == blocks(ev, "nan") == {"charge"}
+    assert blocks(ev, "0.1") == set() and blocks(ev, "unavailable") == set() and blocks(ev, "7.2") == {"charge"}
+    h.hass.states.async_remove(ev)
+    assert coord._load_blocks() == {"charge"}
+    coord._load_seen = {k: v - LI.LOAD_LOST_S for k, v in coord._load_seen.items()}
+    assert coord._load_blocks() == set() and coord._load_seen == {}
     put(h, "sensor.exp", "500", unit_of_measurement="W")
     coord.apply_settings({"grid_export_entity": "sensor.exp"})
     assert coord._meter_w("") == -500 and coord._meter_w("sensor.gone") is None and coord._entity_age("sensor.gone") is None

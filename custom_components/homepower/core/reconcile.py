@@ -40,6 +40,9 @@ def diff(desired: Desired, actual: Actual) -> list[Diff]:
         ("target_soc", desired.target_soc, actual.target_soc),
         ("reserve_soc", desired.reserve_soc, actual.reserve_soc),
     ):
+        if name == "power_w" and want is not None and actual.set_power_top_w is not None:
+            want = min(want, actual.set_power_top_w)
+            have = None if have is None else min(have, actual.set_power_top_w)       # held at its hardware's most: sending it again changes nothing (#760)
         if want is not None and have is not None and not _close(name, want, have, actual.set_power_step_w or 0.0):
             out.append(Diff(name, want, have))
     return out

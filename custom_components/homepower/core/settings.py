@@ -46,11 +46,12 @@ DEFAULTS: dict[str, Any] = {
     "solar_curtail": False,          # limit plug-in solar output while exporting costs money or goes over the export limit (#498)
     # from the Anker and EcoFlow apps' analysis: each off until switched on
     "anker_rate_prices": False, "anker_battery_check": False, "eco_overlap_warn": False,
+    "power_step_w": 0,               # a power sensor is written again once it has moved by this much, or after a minute (#768; 0: any change)
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
             "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h",
-            "full_charge_days", "voltage_high", "bill_drift_pct")
+            "full_charge_days", "voltage_high", "bill_drift_pct", "power_step_w")
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c", "payback_cost", "payback_before",
               "bill_standing", "heat_boost_c", "heat_cut_c", "price_dear", "export_price_dear", "export_price_cheap")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "x1_export_limit_plan", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
@@ -309,6 +310,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         raise SettingsError("the frost heater must be a power sensor or a switch")
     if "appliance_energy_entities" in out:
         out["appliance_energy_entities"] = ", ".join(_entity_list(out["appliance_energy_entities"]))
+    if "power_step_w" in out and not 0 <= out["power_step_w"] <= 500:
+        raise SettingsError("power_step_w must be 0-500 W")
     if "base_load_w" in out and not 0 <= out["base_load_w"] <= 50000:
         raise SettingsError("base_load_w must be 0-50000 W")
     for k in ("divert_min_soc", "notify_low_pct", "cheap_soon_below_pct", "event_charge_pct", "export_keep_pct", "carbon_weight", "away_rest_pct"):
@@ -428,6 +431,7 @@ class AppSettings:
     forecast_reserve_pct: int = 50
     dry_run: bool = False          # work everything out and log it, but send no commands
     solar_room: bool = True        # cap overnight charging of batteries with panels to leave room for the solar forecast
+    power_step_w: int = 0          # the smallest change of a power sensor written at once (#768)
     base_load_w: int = 0           # the house's steady use, assumed taken from the batteries outside cheap hours
     base_load_auto: bool = False   # use the base load learnt from the house's recorded use instead (when it is known)
     offpeak_extra: list[Any] = field(default_factory=list)   # further cheap windows [(start, end)]
@@ -590,7 +594,7 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         ev_protect=bool(c["ev_protect"]), monthly_report=bool(c["monthly_report"]),
         losses_report=bool(c["losses_report"]), efficient_first=bool(c["efficient_first"]), peak_import_watch=bool(c["peak_import_watch"]),
         peak_import_notify=bool(c["peak_import_notify"]), sized_charge=bool(c["sized_charge"]), sized_margin_pct=_int_or(c["sized_margin_pct"], 15),
-        base_load_watch=bool(c["base_load_watch"]), setup_hints=bool(c["setup_hints"]), storm_number_entity=c["storm_number_entity"] or "",
+        base_load_watch=bool(c["base_load_watch"]), power_step_w=int(c["power_step_w"]), setup_hints=bool(c["setup_hints"]), storm_number_entity=c["storm_number_entity"] or "",
         storm_below=c["storm_below"], storm_above=c["storm_above"], appliance_extras=bool(c["appliance_extras"]),
         update_button=bool(c["update_button"]), update_betas=bool(c["update_betas"]), update_check_min=_int_or(c["update_check_min"], 15),
         appliance_energy_entities=_entity_list(c["appliance_energy_entities"], strict=False), frost_below_c=c["frost_below_c"],

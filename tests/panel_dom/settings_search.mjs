@@ -15,7 +15,7 @@ globalThis.alert = () => {}; globalThis.confirm = () => true;
 process.on("unhandledRejection", (e) => { console.log("UNHANDLED", e && e.stack); process.exitCode = 1; });
 await import(`${PANEL}?v=1`);
 const el = document.createElement("homepower-panel"); document.body.appendChild(el);
-el.hass = { states: {}, connection: { subscribeMessage: () => Promise.resolve(() => {}) }, callWS: async (m) => m.type === "homepower/get" ? payload.get : {} };
+el.hass = { states: {}, connection: { subscribeMessage: () => Promise.resolve(() => {}) }, callWS: async (m) => ({ "homepower/get": payload.get, "homepower/preview": payload.preview })[m.type] || {} };
 await new Promise((r) => setTimeout(r, 200));
 el.tab = "settings"; el._render(); await el._tabLoad(); await new Promise((r) => setTimeout(r, 50));
 const R = el.shadowRoot;
@@ -74,4 +74,20 @@ for (const [g, fs_] of Object.entries(el._settingGroups)) for (const f of fs_) {
   if (pane() !== g || !R.querySelector(`.card.flash #st-${f.k}`)) lost.push(f.k);
 }
 check(!lost.length, "every setting is found by its name and reached", lost);
+// a field's list of entities is filled when the field is entered, not before (#796), and is there again after a redraw
+el._hass.states = Object.fromEntries(["sensor.grid", "sensor.other", "switch.pump", "binary_sensor.car"].map((e) => [e, { state: "1", attributes: { friendly_name: `The ${e}` } }]));
+el._lastHtml = null; el._render();
+const opts = (id) => [...R.getElementById(id).querySelectorAll("option")].map((o) => o.value).join();
+const lists = [...R.querySelectorAll("datalist")];
+check(lists.length > 15 && lists.every((d) => d.dataset.dom && !d.childElementCount), "no list of entities is drawn before its field is entered", lists.length);
+R.getElementById("st-grid_import_entity").focus();
+check(opts("dl-st-grid_import_entity") === "sensor.grid,sensor.other", "entering the field lists the entities of its kind", opts("dl-st-grid_import_entity"));
+check(R.querySelectorAll("option[value='sensor.grid']").length === 1, "the other fields' lists stay empty");
+el._lastHtml = null; el._render();
+check(R.activeElement && R.activeElement.id === "st-grid_import_entity" && opts("dl-st-grid_import_entity") === "sensor.grid,sensor.other", "a redraw keeps the field and its list");
+press(R.querySelector('[data-act="add-rule"]')); R.querySelector(".r-ent").focus();
+check(opts("dl-rule") === "binary_sensor.car,sensor.grid,sensor.other,switch.pump", "a load rule's list too", opts("dl-rule"));
+el.tab = "plan"; el._render(); await el._tabLoad(); R.getElementById("ap-entity").focus();
+check(opts("ap-switches").split(",")[0] === "switch.pump", "the appliance form's list too", opts("ap-switches"));
+
 process.exit(bad || process.exitCode ? 1 : 0);

@@ -5,7 +5,7 @@ battery out of Zonneplan's own trading. Port 502, unit id 1.
 
   Input registers (FC04): 33133 battery voltage (0.1 V), 33134 battery current (0.1 A), 33135 its direction (0 charging,
   1 discharging), 33139 SOC (%), 33140 SOH (%), 33149-50 battery power (u32, W, a magnitude: the sign is 33135's),
-  33079-80 the inverter's active power (i32, W), 34351 internal temperature (i16, 0.1 degC)
+  33079-80 the inverter's active power (i32, W), 34351 battery's hottest cell (i16, 0.1 degC)
   Holding registers: 43135 remote-control force mode (0 none, 1 charge, 2 discharge), 43136 force charge power and 43129
   force discharge power (10 W a step), 43282 its timeout (minutes, 1-30)
 
@@ -26,7 +26,7 @@ from .vendor_modbus import VendorModbusDriver, pct, s16, s32, u32
 FORCE_NONE, FORCE_CHARGE, FORCE_DISCHARGE = 0, 1, 2
 STEP_W = 10
 TIMEOUT_MIN = 5
-TOP_W = 10000
+TOP_W = 60000                       # above any Solis hybrid (they go to 50 kW); the battery's own limits come first
 
 
 class SolisDriver(VendorModbusDriver):
@@ -37,7 +37,7 @@ class SolisDriver(VendorModbusDriver):
         "battery_voltage": ("Battery voltage", "V", "live"), "battery_current": ("Battery current", "A", "live"),
         "direction": ("Battery current direction", "", "live"), "soc": ("Battery SOC", "%", "live"),
         "soh": ("Battery SOH", "%", "live"), "battery_power": ("Battery power", "W", "live"),
-        "active_power": ("Active power", "W", "live"), "internal_temp": ("Internal temperature", "°C", "live"),
+        "active_power": ("Active power", "W", "live"), "internal_temp": ("Battery max cell temperature", "°C", "live"),
         "force_mode": ("RC force mode", "", "live"), "set_charge": ("Force charge power", "W", "live"),
         "set_discharge": ("Force discharge power", "W", "live")}
 

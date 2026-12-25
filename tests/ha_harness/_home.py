@@ -48,7 +48,7 @@ class Home:
         mgr.coordinator = coord
         _harness.attach(hass, entry, mgr)
         hass.config_entries = SimpleNamespace(
-            async_get_known_entry=lambda i: entry, async_entries=lambda d=None: [entry],
+            async_get_known_entry=lambda i: entry, async_entries=lambda d=None: [entry], async_wait_initialized=lambda: asyncio.sleep(0),
             async_update_entry=lambda e, options=None, **kw: coord.apply_settings(options) or True)
         self.fakes, self.servers = {}, []
         for did in batteries:

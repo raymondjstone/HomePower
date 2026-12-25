@@ -69,6 +69,16 @@ def test_currency_symbol_is_short_and_markup_free():
     assert len(got) <= 8 and not any(c in got for c in "<>&\"'`")
 
 
+def test_power_step_is_off_by_default_and_kept_in_range():
+    from hp.core.settings import build
+    assert build(clean({})).power_step_w == 0
+    assert build(clean({"power_step_w": "20"})).power_step_w == 20
+    assert build(clean({"power_step_w": ""})).power_step_w == 0
+    assert clean({"power_step_w": -1})["power_step_w"] == 0
+    with pytest.raises(SettingsError):
+        clean({"power_step_w": 501})
+
+
 def test_a_nan_price_in_a_rates_entity_is_no_price():
     from core.rates import parse_rates
     slots = parse_rates({"rates": [{"start": "2026-11-10T00:00:00Z", "end": "2026-11-10T00:30:00Z", "value_inc_vat": "nan"},

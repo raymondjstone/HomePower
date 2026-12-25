@@ -52,6 +52,9 @@ triggers:
     entity_id: !input price
     above: !input dear_price
 conditions:
+  # (a price that was only unavailable for a moment did not just become dear)
+  - condition: template
+    value_template: "{{ trigger.from_state is not none and trigger.from_state.state | is_number }}"
   - condition: numeric_state
     entity_id: !input battery
     below: !input low_pct

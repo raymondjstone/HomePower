@@ -8,6 +8,7 @@ export default (U) => {
   // [id, icon, question, answer, where to go: [tab, settings sub-tab or null, button text] or null]
   _helpEntries() {
     return [
+      ...this._helpChanges(),
       ["not-charging", "mdi:battery-clock", _t("help.q_not_charging"), _t("help.a_not_charging"), ["settings", "prices", _t("help.go_tariff")]],
       ["offline", "mdi:lan-disconnect", _t("help.q_offline"), _t("help.a_offline"), ["inverters", null, _t("help.go_inverters")]],
       ["fixed-ip", "mdi:ip-network", _t("help.q_fixed_ip"), _t("help.a_fixed_ip"), null],
@@ -22,6 +23,22 @@ export default (U) => {
       ["plug-in-solar", "mdi:solar-panel", _t("help.q_plug_in_solar"), _t("help.a_plug_in_solar"), ["inverters", null, _t("help.go_inverters")]],
       ["report", "mdi:bug-outline", _t("help.q_report"), _t("help.a_report"), ["diagnostics", null, _t("help.go_diagnostics")]],
     ];
+  },
+
+  // What has changed since the last main release (changes.js, written by tools/changes.py): each issue by its title, with a
+  // link to it. Read when Help is first opened; without it (or with nothing changed yet) the entry is left out.
+  _helpChanges() {
+    if (this._changes === undefined) {
+      this._changes = null;
+      import(`./changes.js${new URL(import.meta.url).search}`).then((m) => { this._changes = m.default; if (this.tab === "help") this._render(); }).catch(() => {});
+    }
+    const c = this._changes;
+    if (!c || !c.items.length) return [];
+    const part = (kind, head) => {
+      const l = c.items.filter((x) => x[2] === kind);
+      return l.length ? `<b>${head}</b><ul class="changes">${l.map(([n, title]) => `<li>${esc(title)} <a href="https://github.com/raymondjstone/HomePower/issues/${+n}" target="_blank" rel="noopener noreferrer">#${+n}</a></li>`).join("")}</ul>` : "";
+    };
+    return [["changes", "mdi:new-box", _t("help.q_changes", { p0: esc(c.since) }), part("new", _t("help.changes_new")) + part("fixed", _t("help.changes_fixed")), null]];
   },
 
   // An entry matches the search when every word typed is in its question or answer (tags left out, case ignored).
@@ -41,7 +58,7 @@ export default (U) => {
       const on = open.has(id);
       return `<div class="card faq${on ? " on" : ""}" data-faq="${id}" ${this._helpMatch(q, a, typed) ? "" : "hidden"}>
         <button class="faq-q" data-act="faq" data-id="${id}" aria-expanded="${on}"><ha-icon icon="${icon}"></ha-icon><span>${q}</span><ha-icon class="chev" icon="${on ? "mdi:chevron-up" : "mdi:chevron-down"}"></ha-icon></button>
-        ${on ? `<div class="faq-a"><p>${a}</p>${go ? `<button class="btn sm" data-act="help-go" data-id="${go[0]}" data-sub="${go[1] || ""}"><ha-icon icon="mdi:arrow-right" style="--mdc-icon-size:16px"></ha-icon>${go[2]}</button>` : ""}</div>` : ""}</div>`;
+        ${on ? `<div class="faq-a"><div class="faq-t">${a}</div>${go ? `<button class="btn sm" data-act="help-go" data-id="${go[0]}" data-sub="${go[1] || ""}"><ha-icon icon="mdi:arrow-right" style="--mdc-icon-size:16px"></ha-icon>${go[2]}</button>` : ""}</div>` : ""}</div>`;
     }).join("");
     const none = all.every(([, , q, a]) => !this._helpMatch(q, a, typed));
     return `<div class="bar-actions"><h2>${_t("help.common_questions")}</h2></div>

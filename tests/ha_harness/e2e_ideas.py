@@ -29,6 +29,17 @@ async def idle_check(h):
     hass.states.async_set("sensor.gone", "0.25")
     chk = {i["key"]: i for i in coord.setup_check()}
     assert "idle_notify" not in chk and "idle_entity:rates_entity" not in chk
+    # limits typed far above what the battery says it can do: said, for the one that is (#772)
+    drv, caps = coord.adapters[0].driver, coord.adapters[0].config.caps
+    key = f"limits:{coord.adapters[0].config.device_id}"
+    assert key not in chk
+    drv.rated_w = (caps.max_charge_w, caps.max_discharge_w // 2)
+    line = next(i for i in coord.setup_check() if i["key"] == key)
+    assert not line["ok"] and line["target"] == "inverters" and f"discharging {caps.max_discharge_w} W, but it reports" in line["detail"] \
+        and "charging " + str(caps.max_charge_w) + " W, but it reports " + str(caps.max_charge_w) not in line["detail"], line
+    drv.rated_w = (None, caps.max_discharge_w)
+    assert key not in {i["key"] for i in coord.setup_check()}
+    drv.rated_w = None
     coord.apply_settings({**coord.config_entry.options, "rates_entity": "", "notify_service": ""})
     await mgr.delete_goal("g")
     await mgr.delete_schedule("s")
@@ -208,6 +219,17 @@ async def shadow(h):
         coord._record_shadow(now, 2000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=300.0)}, coord._rates(), -300.0)
     assert coord.shadow.days[day]["b"]["e"] == 0, coord.shadow.days
     bat.config.caps = real_caps
+    # discharging stops at the battery's own backup reserve, not only at the minimum in HomePower (#790)
+    real_kept, sums = mgr.kept_back, []
+    for kept in (0, 50):
+        mgr.kept_back = lambda did, k=kept: k
+        coord.shadow = type(coord.shadow)()
+        coord.shadow_wants = {"b": Desired(Mode.DISCHARGE, 1000)}
+        for i in range(3):
+            coord._record_shadow(now, 3000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=0.0)}, coord._rates(), 1000.0)
+        sums.append(abs(coord.shadow.days[day]["b"]["e"]))
+    assert sums[0] > 0 and sums[1] == 0, sums
+    mgr.kept_back = real_kept
     # once control is allowed, its would-be figures are no longer shown
     await mgr.save_device({**mgr.devices["b"], "control_enabled": True})
     assert "b" not in coord.view()["shadow"]
@@ -576,6 +598,32 @@ async def appliances(h):
     await coord.cancel_appliance(v7["id"])
     coord.apply_settings({**coord.config_entry.options, "price_peak": 30.0, "price_offpeak": 8.0, "rates_entity": "",
                           "offpeak_start": (now + dtm.timedelta(hours=2)).strftime("%H:%M"), "offpeak_end": (now + dtm.timedelta(hours=5)).strftime("%H:%M")})
+    # tomorrow's prices published after it was asked for: a waiting run moves to a cheaper time, never to a dearer one (#816)
+    from custom_components.homepower.core.rates import RateTable, Slot
+    lo = now.replace(minute=now.minute // 30 * 30, second=0, microsecond=0)
+
+    def table(*prices):
+        t = RateTable([Slot(lo + dtm.timedelta(minutes=30 * i), lo + dtm.timedelta(minutes=30 * i + 30), p) for i, p in enumerate(prices)], None, None)
+        coord._rates = lambda: t
+    real_rates = coord._rates
+    table(0.3, 0.3, 0.25, 0.3)
+    v12 = await coord.plan_appliance("switch.dishwasher", 30, (lo + dtm.timedelta(hours=6)).strftime("%H:%M"))
+    r12, at = coord.appliances[v12["id"]], lambda i: (lo + dtm.timedelta(minutes=30 * i)).isoformat()
+    assert (r12.start, r12.price) == (at(2), 0.25), r12
+    n_calls = len(calls)
+    for prices, want in (((0.3, 0.3, 0.25, 0.3), (at(2), 0.25)), ((0.3, 0.3, 0.25, 0.3, 0.3, 0.1, 0.3), (at(5), 0.1)),
+                         ((0.3, 0.3, 0.25, 0.3, 0.3, 0.2, 0.3), (at(5), 0.1))):
+        table(*prices)
+        await coord._run_appliances(now)
+        assert (r12.start, r12.price) == want and len(calls) == n_calls, (prices, r12)
+    r12.price = 0.5                                                  # (would move) the same prices again: not planned again
+    await coord._run_appliances(now)
+    assert (r12.start, r12.price) == (at(5), 0.5), r12
+    coord._rates = lambda: None                                      # and the prices gone: it stays where it is
+    await coord._run_appliances(now)
+    assert (r12.start, r12.state) == (at(5), "waiting")
+    await coord.cancel_appliance(r12.id)
+    coord._rates = real_rates
     # left on at the end: the run is over without touching the switch
     v6 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"), switch_off=False)
     s6 = dtm.datetime.fromisoformat(v6["start"])
@@ -674,6 +722,40 @@ async def appliances(h):
     v4 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
     await coord._run_appliances(now + dtm.timedelta(hours=5))                          # Home Assistant was down when it was due
     assert coord.appliances[v4["id"]].state == "failed" and "missed" in coord.appliances[v4["id"]].note
+    # a switch that is unavailable takes a command without an error and does nothing (#828): waited for at the start, and tried
+    # again at the end
+    st_on = h.hass.states.get("switch.dishwasher")
+    coord.appliances.clear()
+    calls.clear()
+    hass.services.async_register("homeassistant", "turn_on", lambda call: calls.append(("on", call.data["entity_id"])))
+    hass.services.async_register("homeassistant", "turn_off", lambda call: calls.append(("off", call.data["entity_id"])))
+
+    def reads(state):
+        h.hass.states.async_set("switch.dishwasher", state, st_on.attributes)
+    v13 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+    v14 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+    r13, r14 = coord.appliances[v13["id"]], coord.appliances.pop(v14["id"])
+    t13 = dtm.datetime.fromisoformat(v13["start"])
+    reads("unavailable")
+    await coord._run_appliances(t13)
+    await coord._run_appliances(t13)
+    assert not calls and r13.state == "waiting" and "does not answer" in r13.note, r13
+    reads("off")
+    await coord._run_appliances(t13 + dtm.timedelta(minutes=2))
+    assert calls == [("on", "switch.dishwasher")] and r13.state == "running" and not r13.note, r13
+    reads("unavailable")
+    await coord._run_appliances(t13 + dtm.timedelta(minutes=33))
+    assert len(calls) == 1 and r13.state == "stopping" and "does not answer" in r13.note, r13
+    reads("on")
+    coord._off_tried().clear()
+    await coord._run_appliances(t13 + dtm.timedelta(minutes=34))
+    assert calls[-1] == ("off", "switch.dishwasher") and r13.state == "done", r13
+    coord.appliances[r14.id] = r14
+    reads("unavailable")
+    await coord._run_appliances(dtm.datetime.fromisoformat(v14["start"]))
+    await coord._run_appliances(now + dtm.timedelta(hours=5))
+    assert r14.state == "failed" and "missed" in r14.note and "does not answer" in r14.note, r14
+    reads(st_on.state)
     for i in range(10):
         await coord.plan_appliance("switch.dishwasher", 30, "23:59" if i % 2 else "06:00")
     try:

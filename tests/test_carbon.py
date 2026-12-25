@@ -32,6 +32,9 @@ def test_parse_carbon_reads_the_eso_reply_and_common_shapes():
     assert [(x.start, x.price) for x in s] == [(T, 180.0), (T + H, 150.0)]
     flat = parse_carbon({"forecast": [{"start": "2026-11-10T22:00:00", "value": "90"}]}, timezone(timedelta(hours=1)))
     assert flat == [Slot(T - timedelta(hours=1), T - timedelta(hours=1) + H, 90.0)]       # no end: a half-hour; no zone: local
+    hourly = parse_carbon({"forecast": [{"datetime": (T + 2 * i * H).isoformat(), "value": 90 + i} for i in range(3)]})   # hours without an end
+    assert hourly == [Slot(T + 2 * i * H, T + 2 * (i + 1) * H, 90.0 + i) for i in range(3)]
+    assert parse_carbon({"forecast": [{"start": "2026-11-10T22:00:00", "value": 10 ** 400}]}) == []
     assert parse_carbon(None) == [] and parse_carbon({"data": "x"}) == []
     at = carbon_at(s)
     assert at(T + timedelta(minutes=10)) == 180.0 and at(T + timedelta(hours=5)) is None

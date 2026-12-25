@@ -89,7 +89,7 @@ def test_capacity_leaves_bad_days_out():
     assert c.measured("a") == 5000.0
     c.bad = BadData(parse("a: 2026-11-20 to 2026-11-23"), {"a": "A"})
     assert c.measured("a") is None                     # two good runs left: not enough
-    c.est["a"].append(("2026-12-07", 10000))
+    c.est["a"].append(("2026-12-07", 10000, 0))
     assert c.measured("a") == 10000.0
 
 

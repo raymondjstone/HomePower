@@ -215,6 +215,16 @@ def test_big_load_sensors_finds_uncovered_chargers_and_heat_pumps():
     assert found == ["sensor.evcc_charge_power", "sensor.heat_pump_power", "sensor.ohme_charger_power", "sensor.zappi_power"]
     covered = big_load_sensors(ents, [{"entity": "sensor.zappi_power", "block": "discharge"}, {"entity": "binary_sensor.heat_pump_running"}])
     assert covered == ["sensor.evcc_charge_power", "sensor.ohme_charger_power"]          # a rule on the same device counts
+    # names real chargers have: a Wallbox Pulsar Max (its "max" is the model, not a limit), a go-e Charger, a Tesla Wall Connector
+    real = [("sensor.wallbox_pulsar_max_sn_1_charging_power", "power", "kW"), ("sensor.wallbox_pulsar_max_sn_1_max_available_power", "power", "W"),
+            ("sensor.go_echarger_222819_nrg_12", "power", "W"), ("sensor.tesla_wall_connector_power", "power", "W")]
+    assert big_load_sensors(real, []) == ["sensor.go_echarger_222819_nrg_12", "sensor.tesla_wall_connector_power",
+                                          "sensor.wallbox_pulsar_max_sn_1_charging_power"]
+    for name in ("tesla_wall_connector_total_power", "go_echarger_power_total", "keba_p30_charging_power", "charger_power_active_import",
+                 "daikin_altherma_power", "vaillant_arotherm_electrical_power", "alfen_eve_active_power"):              # (#806)
+        assert big_load_sensors([(f"sensor.{name}", "power", "W")], []) == [f"sensor.{name}"]
+    for name in ("charger_power_offered", "zappi_power_factor", "wallbox_total_energy", "battery_charger_power", "house_total_power"):
+        assert big_load_sensors([(f"sensor.{name}", "power", "W")], []) == []
     assert big_load_sensors([], None) == [] and big_load_sensors([(None, None, None)], [{"x": 1}, "junk"]) == []
 
 

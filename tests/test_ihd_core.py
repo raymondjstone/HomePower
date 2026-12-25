@@ -111,3 +111,31 @@ def test_route():
     assert ihd.mqtt_route([e1, e2, g], "electricitymeter", "9") is None              # two, neither matches
     assert ihd.mqtt_route([e1, g], "electricitymeter", "9") is e1                    # the one there is
     assert ihd.mqtt_route([e1, g], "gasmeter", None) is g
+
+
+def test_todays_usage_never_falls_once_the_day_has_settled():
+    """#793: the DCC's total, behind the display's, does not pull it down; yesterday's total just after midnight does not stay."""
+    def at(d, h, m=0):
+        return datetime(2026, 12, d, h, m)
+    assert ihd.day_total_shown(24.473, at(24, 8, 18), (at(24, 8, 13), 26.271)) == 26.271
+    assert ihd.day_total_shown(26.272, at(24, 8, 23), (at(24, 8, 18), 26.271)) == 26.272
+    assert ihd.day_total_shown(24.473, at(24, 8, 18), None) == 24.473
+    # midnight as it was: yesterday's total goes on for a while, then the day's own
+    shown, seen = None, []
+    for h, m, value in ((0, 0, 31.309), (0, 1, 31.309), (0, 2, 0.05), (1, 59, 9.9), (2, 0, 10.0), (2, 1, 9.5), (8, 0, 26.0), (8, 1, 24.0)):
+        now = at(24, h, m)
+        shown = (now, ihd.day_total_shown(value, now, shown))
+        seen.append(shown[1])
+    assert seen == [31.309, 31.309, 0.05, 9.9, 10.0, 10.0, 26.0, 26.0]
+    assert ihd.day_total_shown(0.1, at(25, 3), shown) == 0.1              # another day's
+
+
+def test_a_display_quiet_from_just_after_midnight_still_starts_the_new_day():
+    """#793: it had sent yesterday's total once more, and was next heard after 02:00."""
+    def msg(h, m, kwh):
+        return ihd.MqttMeterData(received=datetime(2026, 12, 24, h, m), import_day=kwh)
+    q = ihd.merge_meter_data(msg(0, 1, 31.3), msg(3, 0, 12.0), local)
+    assert q.import_day == 12.0 and q.day_reset_on == date(2026, 12, 24)
+    assert ihd.merge_meter_data(q, msg(3, 1, 5.0), local).import_day == 12.0          # after that a dip is a glitch again
+    seen = ihd.merge_meter_data(ihd.merge_meter_data(msg(0, 1, 31.3), msg(0, 5, 0.1), local), msg(1, 50, 9.0), local)
+    assert ihd.merge_meter_data(seen, msg(2, 1, 0.0), local).import_day == 9.0        # the day had begun: a dip

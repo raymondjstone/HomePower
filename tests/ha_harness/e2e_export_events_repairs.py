@@ -65,7 +65,7 @@ async def main():
     await must("homepower/device/save", device={"device_id": "a", "name": "A", "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": p1}})
     await must("homepower/device/control", device_id="a", enabled=True)
     await must("homepower/device/save", device={"device_id": "x", "name": "X", "kind": "anker_x1", "connection": {"host": "127.0.0.1", "port": p2}})
-    mgr.tests["a"] = {"ok": True, "at": "2026-01-01T00:00:00", "steps": [{"name": "sent charge 100 W", "ok": True, "detail": "host 127.0.0.1"}]}
+    mgr.tests["a"] = {"ok": True, "at": "2026-01-01T00:00:00", "steps": [{"name": "sent charge 100 W", "ok": True, "detail": "battery reports mode=charge, setpoint=100; host 127.0.0.1"}]}
     mgr.confirmed.add("a")
     # Fixed tariff: 30p, 7p at night (buy back at 7p); export pays 30p from a plain export price sensor
     hass.states.async_set("sensor.export_price", "30")
@@ -140,6 +140,10 @@ async def main():
     assert "127.0.0.1" not in text and '"A"' not in text and rep["batteries"][0]["battery"] == "battery 1", text[:400]
     b = rep["batteries"][0]
     assert b["kind"] == "anker_e5000_pro" and b["control_test"]["passed"] is True and b["limits"]["sets_watts"] is True
+    # on Auto there is no set power to read, but Test control read one back; its commands are not watched, which is not "none worked" (#771)
+    assert b["reading"]["reports_set_power"] is True and b["commands_watched"] is None and b["commands_worked"] is None, b
+    coord.adapters[0].driver.model = "A-MODEL"
+    assert coord.hardware_report()["batteries"][0]["model"] == "A-MODEL"
     print("report   :", {k: b[k] for k in ("kind", "commands_watched", "followed_plan_pct", "proven")})
 
     # ---- the day plan through real rate sensors: export 15p now but 30p in two hours, so the energy is kept for then
@@ -238,7 +242,7 @@ async def main():
     object.__setattr__(hass.config_entries.async_entries("homepower")[0], "options", {"offpeak_extra": "13:00-14:00"})
     coord._tariff = None
     assert (await tflow.async_step_init({}))["type"] == "abort"
-    coord._tariff = SimpleNamespace(start=_time_of_day(0, 30), end=_time_of_day(5, 30), days=6)
+    coord._tariff = SimpleNamespace(start=_time_of_day(0, 30), end=_time_of_day(5, 30), offpeak=0.07, peak=0.28, days=6)
     assert (await tflow.async_step_init({}))["type"] == "create_entry"
     assert (entry_opts["offpeak_start"], entry_opts["offpeak_end"], entry_opts["offpeak_extra"]) == ("00:30", "05:00", "13:00-14:00"), entry_opts
     print("repairs  : fix flows switch a battery to monitor-only and reset typed cheap hours")

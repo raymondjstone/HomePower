@@ -11,8 +11,12 @@ The tokens are kept by HomePower, never in the battery's settings, so they are n
   Battery   GET /api/measurement {"state_of_charge_pct", "power_w" (+ charging), "cycles", "energy_import_kwh",
                                   "energy_export_kwh"}
 
-There is no power setpoint, only the group's mode: Auto = zero (the batteries keep the P1 meter at zero themselves), Hold =
+There is no power setpoint, only the group's mode: Auto = the mode the group had before HomePower changed it (zero: the
+batteries keep the P1 meter at zero themselves; predictive: HomeWizard's own planning, API 2.3), kept over a restart, Hold =
 standby, Charge = to_full (they charge at their own rate). No Discharge: on zero they discharge to cover the house.
+
+Since API 2.2 a group also has "permissions" (charge_allowed, discharge_allowed). standby empties them, and zero with none
+is standby again, so going back to zero sends them too: the ones it had, else both (#759).
 
 The API is from HomeWizard's API v2 documentation (api-documentation.homewizard.com). Not verified on hardware by HomePower:
 run Test control first.
@@ -29,7 +33,9 @@ from .homewizard_api import HomeWizardClient, HwAuthError, HwPairWaiting, tls_co
 from .local_http import num, pct
 
 MODES = {Mode.AUTO: "zero", Mode.HOLD: "standby", Mode.CHARGE: "to_full"}
-READ_BACK = {v: k for k, v in MODES.items()}
+READ_BACK = {**{v: k for k, v in MODES.items()}, "predictive": Mode.AUTO}
+OWN = ("zero", "predictive")                 # the modes a group runs by itself in
+BOTH = ["charge_allowed", "discharge_allowed"]
 
 
 class HomeWizardBatteryDriver:
@@ -42,7 +48,8 @@ class HomeWizardBatteryDriver:
         "energy_export_kwh": ("Energy export", "kWh", "live")}
 
     def __init__(self, config: DeviceConfig, session: Any, tokens: Callable[[str], str | None] | None = None,
-                 on_token: Callable[[str, str], None] | None = None) -> None:
+                 on_token: Callable[[str, str], None] | None = None, orig: dict[str, Any] | None = None,
+                 on_orig: Callable[[dict[str, Any] | None], None] | None = None) -> None:
         self.config = config
         self._tokens = tokens or (lambda host: None)
         self._on_token = on_token
@@ -53,6 +60,14 @@ class HomeWizardBatteryDriver:
         self._meter: HomeWizardClient | None = None
         self._refused: set[str] = set()
         self._battery: HomeWizardClient | None = None
+        self.orig: dict[str, Any] | None = dict(orig) if isinstance(orig, dict) and orig else None
+        self._on_orig = on_orig
+
+    def remember(self, value: dict[str, Any] | None) -> None:
+        """The group's own mode before HomePower changed it (None: handed back), kept across a restart."""
+        self.orig = value
+        if self._on_orig is not None:
+            self._on_orig(value)
 
     async def close(self) -> None:
         """Nothing to release: Home Assistant's own web session is shared."""
@@ -136,4 +151,19 @@ class HomeWizardBatteryDriver:
         if desired.mode not in MODES:
             raise ValueError(f"cannot {desired.mode.value}")
         meter, _ = await self._clients()
-        await meter._call("PUT", "/api/batteries", {"mode": MODES[desired.mode]})
+        group = await meter._call("GET", "/api/batteries")
+        now = group if isinstance(group, dict) else {}
+        body: dict[str, Any] = {"mode": MODES[desired.mode]}
+        if desired.mode is Mode.AUTO:
+            if self.orig is None and now.get("mode") in OWN:
+                return                              # running by itself already, as the user set it
+            own = self.orig or {}
+            if own.get("mode") in OWN:
+                body["mode"] = own["mode"]
+            if "permissions" in now and body["mode"] == "zero":
+                body["permissions"] = own.get("permissions") or BOTH
+        elif self.orig is None and now.get("mode") in OWN:
+            self.remember({"mode": now["mode"], "permissions": now.get("permissions")})
+        await meter._call("PUT", "/api/batteries", body)
+        if desired.mode is Mode.AUTO and self.orig is not None:
+            self.remember(None)

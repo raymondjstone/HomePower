@@ -10,7 +10,7 @@ import pytest
 from core import strategies
 from core.models import Capabilities, Desired, DeviceConfig, Mode
 from hp.drivers import hoymiles as hoy
-from hp.drivers.homewizard_battery import HomeWizardBatteryDriver
+from hp.drivers.homewizard_battery import BOTH, HomeWizardBatteryDriver
 from hp.drivers.hoymiles import HoymilesDriver, HoymilesError
 from hp.drivers.powerwall import PowerwallDriver, PowerwallError
 
@@ -88,6 +88,46 @@ def test_homewizard_battery_pairs_reads_and_steers():
     hw.fail["/api/batteries"] = Resp(200, {"nothing": 1})
     kept["10.0.0.2"] = "NEW"
     assert not run(d.read()).online and "no Plug-In Batteries" in d.last_error
+
+
+class FakeHw22(FakeHw):
+    """A group with permissions (API 2.2 on), as HomeWizard documents them: standby empties them, zero with none is standby."""
+    def __init__(self, mode="zero", permissions=("charge_allowed", "discharge_allowed")):
+        super().__init__()
+        self.mode, self.perm = mode, list(permissions)
+
+    def request(self, method, url, json=None, **kw):
+        if url.endswith("/api/batteries"):
+            self.asked.append((method, json))
+            if method == "PUT":
+                self.mode = json["mode"]
+                self.perm = json.get("permissions", [] if self.mode in ("standby", "to_full") else self.perm)
+                if self.mode == "zero" and not self.perm:
+                    self.mode = "standby"
+            return Resp(200, {"mode": self.mode, "permissions": self.perm, "power_w": 0, "battery_count": 1})
+        return super().request(method, url, json=json, **kw)
+
+
+def test_homewizard_battery_goes_back_to_its_own_mode():
+    """#759: Auto puts back the group's own mode and permissions; zero alone after standby would stay in standby."""
+    modes = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD})
+    conf = cfg("homewizard_battery", {"host": "10.0.0.2"}, modes)
+    for mode, perm in (("zero", BOTH), ("zero", ["charge_allowed"]), ("predictive", BOTH)):
+        hw, saved = FakeHw22(mode, perm), []
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, on_orig=saved.append)
+        assert run(d.read()).mode is Mode.AUTO
+        run(d.apply(Desired(Mode.AUTO)))
+        assert not [a for a in hw.asked if a[0] == "PUT"]            # already its own: left alone
+        run(d.apply(Desired(Mode.HOLD)))
+        assert saved == [{"mode": mode, "permissions": perm}] and hw.mode == "standby"
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, orig=saved[0], on_orig=saved.append)      # (restarted while held)
+        run(d.apply(Desired(Mode.CHARGE)))
+        run(d.apply(Desired(Mode.AUTO)))
+        assert hw.mode == mode and saved[-1] is None and (mode != "zero" or hw.perm == perm)
+    hw = FakeHw22("standby", [])
+    d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get)
+    run(d.apply(Desired(Mode.AUTO)))                                 # nothing known of what it had
+    assert hw.mode == "zero" and hw.perm == BOTH
 
 
 def test_homewizard_battery_without_a_battery_address_or_counters():
@@ -255,7 +295,7 @@ class FakeHass:
         self.calls.append((domain, service, data))
         eid = data["entity_id"]
         if service == "set_value":
-            self.st[eid] = NS(state=str(data["value"]), attributes={})
+            self.st[eid] = NS(state=str(data["value"]), attributes=getattr(self.st.get(eid), "attributes", {}))
         elif service == "select_option":
             self.st[eid] = NS(state=data["option"], attributes={})
         else:
@@ -288,8 +328,8 @@ def test_powerwall():
     from core.reconcile import diff
     assert diff(Desired(Mode.HOLD, reserve_soc=20), run(d.read())) == []    # #489: a plan's floor is not re-sent every cooldown
     run(d.apply(Desired(Mode.CHARGE, target_soc=90)))
-    assert ("switch", "turn_on", {"entity_id": "switch.pw_grid"}) in hass.calls and hass.st["number.pw_reserve"].state == "90"
-    assert saved[-1]["reserve"] == 20                     # the user's own, not HomePower's
+    assert ("switch", "turn_on", {"entity_id": "switch.pw_grid"}) in hass.calls and hass.st["number.pw_reserve"].state == "100"
+    assert saved[-1]["reserve"] == 20 and saved[-1]["stop"] == 90                     # the user's own, not HomePower's
     run(d.apply(Desired(Mode.AUTO)))
     assert float(hass.st["number.pw_reserve"].state) == 20 and hass.st["select.pw_mode"].state == "autonomous"
     assert hass.st["switch.pw_grid"].state == "off" and saved[-1] is None
@@ -309,6 +349,31 @@ def test_powerwall():
     assert a.soc is None and a.power_w is None
     run(d.apply(Desired(Mode.HOLD)))                      # no charge level: the reserve stays as it was
     assert float(hass.st["number.pw_reserve"].state) == 20
+
+
+def test_a_battery_whose_entities_are_unavailable_is_not_taken_as_handed_back():
+    """Home Assistant takes a command for an unavailable entity without an error and does nothing (#829)."""
+    from hp.drivers.zendure_ha import ZendureHaError
+    hass, saved = FakeHass(pw_states()), []
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}),
+                        hass, on_orig=saved.append)
+    run(d.apply(Desired(Mode.HOLD)))
+    there, sent = dict(hass.st), len(hass.calls)
+    hass.st = {e: NS(state="unavailable", attributes={}) for e in there}
+    with pytest.raises(PowerwallError, match="not handed back"):
+        run(d.apply(Desired(Mode.AUTO)))
+    assert len(hass.calls) == sent and saved[-1]["reserve"] == 20                # the user's own reserve is still known
+    hass.st = there
+    run(d.apply(Desired(Mode.AUTO)))
+    assert float(hass.st["number.pw_reserve"].state) == 20 and saved[-1] is None
+
+    hass, saved = FakeHass(zh_states()), []
+    z = zendure_ha(hass, saved)
+    run(z.apply(Desired(Mode.CHARGE, 300)))
+    hass.st, sent = {e: NS(state="unavailable", attributes={}) for e in hass.st}, len(hass.calls)
+    with pytest.raises(ZendureHaError, match="not handed back"):
+        run(z.apply(Desired(Mode.AUTO)))
+    assert len(hass.calls) == sent and saved[-1] is not None
 
 
 def test_powerwall_with_only_the_required_entities():
@@ -374,6 +439,34 @@ def test_goodwe_small_power_reads_back_as_the_same():
     assert [d.field for d in diff(Desired(Mode.DISCHARGE, 600), a)] == ["power_w"]    # (a real change still differs)
 
 
+def test_powerwall_reserve_is_never_between_80_and_100():
+    """#752: Tesla resets a backup reserve of 81-99 % to 80 %."""
+    modes = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD})
+    hass = FakeHass({**pw_states(), "sensor.pw_charge": NS(state="91.3", attributes={})})
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=modes, extra={"entities": PW_ENT}), hass)
+    run(d.renew())                                                        # nothing held: nothing sent
+    assert hass.calls == []
+    run(d.apply(Desired(Mode.HOLD)))
+    assert hass.st["number.pw_reserve"].state == "100" and hass.st["switch.pw_grid"].state == "off"
+    run(d.apply(Desired(Mode.CHARGE, target_soc=95)))
+    run(d.renew())                                                        # not there yet
+    assert hass.st["number.pw_reserve"].state == "100" and hass.st["switch.pw_grid"].state == "on"
+    hass.st["sensor.pw_charge"] = NS(state="95", attributes={})
+    run(d.renew())
+    assert hass.st["switch.pw_grid"].state == "off" and run(d.read()).mode is Mode.CHARGE
+    n = len(hass.calls)
+    run(d.renew())
+    assert len(hass.calls) == n                                           # said once
+    run(d.apply(Desired(Mode.CHARGE, target_soc=80)))
+    assert hass.st["number.pw_reserve"].state == "80" and "stop" not in d.orig
+    run(d.apply(Desired(Mode.AUTO)))
+    assert float(hass.st["number.pw_reserve"].state) == 20
+    # no grid-charging switch to keep a Hold off the grid: 80 %
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=modes, extra={"entities": {k: PW_ENT[k] for k in ("soc", "power", "reserve")}}), hass)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert hass.st["number.pw_reserve"].state == "80"
+
+
 def test_powerwall_hold_never_charges_from_the_grid():
     """#473: Hold switches grid charging off; Auto puts the user's own setting back."""
     st = pw_states()
@@ -423,7 +516,9 @@ def test_zendure_ha():
     assert hass.calls[-2:] == [("number", "set_value", {"entity_id": "number.hyper_input_limit", "value": 1200}),
                                ("select", "select_option", {"entity_id": "select.hyper_ac_mode", "option": "input"})]
     a = run(d.read())
-    assert a.mode is Mode.CHARGE and a.set_power_w == 1200
+    assert a.mode is Mode.CHARGE and a.set_power_w == a.set_power_top_w == 1200
+    from core.reconcile import diff
+    assert diff(Desired(Mode.CHARGE, 5000), a) == []                                  # (#760) not sent again every cooldown
     run(d.apply(Desired(Mode.DISCHARGE, 700)))
     a = run(d.read())
     assert a.mode is Mode.DISCHARGE and a.set_power_w == 700

@@ -9,9 +9,10 @@ from typing import Any, cast
 from .clock import local_at
 
 SLOT = timedelta(minutes=30)
-_START = ("start", "valid_from", "from", "start_time")
-_END = ("end", "valid_to", "to", "end_time")
-_PRICE = ("value_inc_vat", "value", "price", "value_exc_vat", "rate")
+_START = ("start", "valid_from", "from", "start_time", "hour", "time", "timestamp")
+_END = ("end", "valid_to", "to", "end_time", "till")
+_PRICE = ("value_inc_vat", "value", "price", "value_exc_vat", "rate", "price_per_kwh", "per_kwh")
+_LISTS = ("prices", "data", "forecasts")       # ENTSO-E and Frank Energie, EPEX Spot, Amber
 
 
 @dataclass(frozen=True, slots=True)
@@ -27,14 +28,16 @@ class Slot:
 
 def _dt(v: Any, tz: tzinfo | None = None) -> datetime | None:
     """Parse a timestamp; one without a timezone is read in `tz` (local time), else UTC.
-    Always returns an aware datetime so it can be compared with 'now'."""
+    Always a UTC instant: two times of one zone are compared by the clock on the wall, which goes back in the autumn (#817)."""
     if isinstance(v, str):
         try:
             v = datetime.fromisoformat(v.replace("Z", "+00:00"))
         except ValueError:
             return None
     if isinstance(v, datetime):
-        return v if v.tzinfo is not None else v.replace(tzinfo=tz or timezone.utc)
+        # "no end" (9999) and "never" (0001) as some services write them: turned to UTC they would overflow (#810)
+        t: datetime = v if 1 < v.year < 9999 else v.replace(year=min(max(v.year, 2), 9998))
+        return (t if t.tzinfo is not None else t.replace(tzinfo=tz or timezone.utc)).astimezone(timezone.utc)
     return None
 
 
@@ -45,9 +48,25 @@ def _first(d: dict[str, Any], keys: tuple[Any, ...]) -> Any:
     return None
 
 
+def _missing_ends(items: list[Any], tz: tzinfo | None = None, start: tuple[str, ...] = _START, end: tuple[str, ...] = _END) -> dict[datetime, datetime]:
+    """For a list that gives starts only: each entry lasts until the next one (a quarter of an hour to an hour), the last as
+    long as the one before it."""
+    starts = {s for it in items if isinstance(it, dict) and _first(it, end) is None and (s := _dt(_first(it, start), tz)) is not None}
+    order = sorted(starts, key=lambda t: t.astimezone(timezone.utc))
+    out: dict[datetime, datetime] = {}
+    gap = SLOT
+    for a, b in zip(order, [*order[1:], None]):
+        if b is not None:
+            step = b.astimezone(timezone.utc) - a.astimezone(timezone.utc)
+            gap = step if timedelta() < step <= timedelta(hours=1) else SLOT
+        out[a] = a.astimezone(timezone.utc) + gap
+    return out
+
+
 def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[Slot]:
     """Understands the common shapes: Octopus `rates`, Nord Pool style `raw_today`/`raw_tomorrow`,
-    and `today`/`tomorrow` lists of {start, end, value}."""
+    `today`/`tomorrow` lists of {start, end, value}, Energi Data Service's hours without an end, and one list of the
+    coming prices (ENTSO-E, EPEX Spot, Frank Energie, Amber)."""
     attrs = attrs or {}
     lists: list[list[Any]] = []
     if isinstance(attrs.get("rates"), list):
@@ -56,8 +75,11 @@ def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[
         if isinstance(attrs.get(a), list) and attrs[a] and isinstance(attrs[a][0], dict):
             lists.append(attrs[a] + (attrs.get(b) if isinstance(attrs.get(b), list) else []))
             break
+    if not lists:
+        lists += [attrs[k] for k in _LISTS if isinstance(attrs.get(k), list)][:1]
     out: list[Slot] = []
     for items in lists:
+        ends = _missing_ends(items, tz)
         for it in items:
             if not isinstance(it, dict):
                 continue
@@ -66,11 +88,11 @@ def parse_rates(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[
                 continue
             try:
                 price = float(p)
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 continue
             if price != price or abs(price) == float("inf"):
                 continue                                  # "nan" / "inf": no price (it would wreck the cheapest-slot ordering)
-            e = e if e is not None and e > s else s + SLOT
+            e = e if e is not None and e > s else ends.get(s, s + SLOT)
             out.append(Slot(s.astimezone(timezone.utc), e.astimezone(timezone.utc), price))
     # a sensor giving the same half-hours twice (`rates` and `today`/`tomorrow` both): each moment is priced once, the first
     # list's slot kept. Counted twice, the planner booked a half-hour's charging twice over and the battery finished short (#332)
@@ -243,9 +265,42 @@ def unit_kind(unit: Any) -> str | None:
     cur = u.rsplit("/", 1)[0]
     if u.endswith("/mwh"):
         return "main"
-    if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx"):
+    if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx", "rp", "rp.", "rappen", "gr", "gr.", "grosz"):
         return "pence"
     return "main" if cur else None
+
+
+def cut_at(slots: list[Slot], other: list[Slot]) -> list[Slot]:
+    """The slots, cut wherever `other`'s begin or end: each piece then has one price in both (export prices a quarter of an hour
+    long beside an import tariff in half-hours or hours, #814)."""
+    edges = sorted({t.astimezone(timezone.utc) for x in other for t in (x.start, x.end)})
+    out = []
+    for s in slots:
+        lo = s.start
+        for t in edges:
+            if lo < t < s.end:
+                out.append(Slot(lo, t, s.price))
+                lo = t
+        out.append(Slot(lo, s.end, s.price))
+    return out
+
+
+def dump_slots(slots: list[Slot], since: datetime) -> list[list[float]]:
+    """The slots that end after `since`, to keep in a file: [start, end, price], times as seconds."""
+    return [[s.start.timestamp(), s.end.timestamp(), s.price] for s in slots if s.end > since]
+
+
+def load_slots(rows: Any) -> list[Slot]:
+    """Slots kept by dump_slots; anything that is none is left out."""
+    out = []
+    for r in rows if isinstance(rows, list) else []:
+        try:
+            a, b, p = (float(x) for x in r)
+            if a < b and abs(p) < 1e9:
+                out.append(Slot(datetime.fromtimestamp(a, timezone.utc), datetime.fromtimestamp(b, timezone.utc), p))
+        except (TypeError, ValueError, OverflowError, OSError):
+            continue
+    return out
 
 
 def scaled(slots: list[Slot], k: float) -> list[Slot]:
@@ -267,6 +322,19 @@ class InferredTariff:
     offpeak: float
     peak: float
     days: float        # how much history the guess is based on
+
+
+def dump_inferred(t: InferredTariff) -> list[Any]:
+    return [t.start.isoformat(), t.end.isoformat(), t.offpeak, t.peak, t.days]
+
+
+def load_inferred(v: Any) -> InferredTariff | None:
+    try:
+        a, b, off, peak, days = v
+        nums = [float(x) for x in (off, peak, days)]
+        return InferredTariff(time.fromisoformat(a), time.fromisoformat(b), *nums) if all(abs(x) < 1e6 for x in nums) else None
+    except (TypeError, ValueError):
+        return None
 
 
 def _bucket(t: datetime) -> int:

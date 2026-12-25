@@ -1,5 +1,6 @@
 """What the coordinator and its parts share: timings, the per-battery status record, alert kinds and small helpers."""
 from __future__ import annotations
+from collections.abc import Awaitable
 from typing import Any
 
 import asyncio
@@ -8,6 +9,7 @@ import logging
 from collections import deque
 from dataclasses import dataclass, field
 
+from .const import DOMAIN
 from .core.models import Actual, Desired
 from .core.reconcile import Decision
 
@@ -21,6 +23,7 @@ TARIFF_HISTORY_DAYS = 14
 FORECAST_PLATFORMS = {   # solar forecast integrations found automatically: platform -> (today, tomorrow) unique_id endings
     "forecast_solar": ("energy_production_today", "energy_production_tomorrow"),
     "solcast_solar": ("forecast_today", "forecast_tomorrow"),
+    "open_meteo_solar_forecast": ("energy_production_today", "energy_production_tomorrow"),      # (no key needed, #807)
 }
 GLOW_DOMAIN = "hildebrandglow_dcc"  # ha-hildebrandglow-dcc (raymondjstone fork and HandyHat original)
 KEEPALIVE_EVERY_S = 60
@@ -56,6 +59,18 @@ def repair_id(key: str) -> str:
 
     slug = re.sub(r"[^a-z0-9]+", "_", key.lower()).strip("_")[:60]
     return f"{slug}_{hashlib.sha1(key.encode()).hexdigest()[:8]}"
+
+
+def clear_repairs(hass: Any) -> None:
+    """Drop every problem HomePower filed under Settings > Repairs."""
+    try:
+        from homeassistant.helpers import issue_registry as ir
+
+        for dom, iid in list(ir.async_get(hass).issues):
+            if dom == DOMAIN:
+                ir.async_delete_issue(hass, DOMAIN, iid)
+    except Exception:  # noqa: BLE001 - Repairs unavailable
+        _LOGGER.debug("could not clear old repairs", exc_info=True)
 
 
 def x1_limits_take(state: dict[str, Any], did: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -115,10 +130,22 @@ _PRIVATE_KEY = re.compile(r"ssid|wifi|passw|pwd|mac|sn$|serial|lat$|lon$|lng$|la
 # (sn$: EcoFlow's packSn, bmsSn too; passw, not pass: its bypass settings stay in; lat$, not lat: latestQuotas)
 
 
+ANSWER_S = 60                 # the longest wait for another integration's answer
+
+
+async def answer(asked: Awaitable[Any]) -> Any:
+    """Another integration's answer; one that never comes is an error after a minute, not a refresh stuck until a restart (#813)."""
+    async with asyncio.timeout(ANSWER_S):
+        return await asked
+
+
 def _real(v: Any) -> float:
     """A sensor's number, or ValueError. "nan" and "inf" parse as floats but are no reading: let one through and a forecast,
     price or temperature turns the plan into NaN, which stops the decision engine every cycle."""
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError as err:             # (a whole number of hundreds of digits)
+        raise ValueError("not a finite number") from err
     if f != f or f in (float("inf"), float("-inf")):
         raise ValueError("not a finite number")
     return f

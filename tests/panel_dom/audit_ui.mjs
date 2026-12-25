@@ -73,6 +73,23 @@ if (id) {
   must("a refused delete keeps the dialog open and shows why", !!el._modal && /handed back/.test(el.shadowRoot.getElementById("modal").textContent), el.shadowRoot.getElementById("modal").textContent.slice(-120));
 } else must("a battery exists to test delete", false);
 // the timeline's "now" is Home Assistant's time, not the browser's
+{   // a log line from another day says which day; one of today only its time (#773)
+  const at = (h) => new Date(Date.now() - h * 3600e3).toISOString(), was = el._hass, Real = Date;
+  globalThis.Date = class extends Real { constructor(...a) { super(...(a.length ? a : ["2026-12-24T12:00:00Z"])); } static now() { return Real.parse("2026-12-24T12:00:00Z"); } };
+  try {
+    el._hass = { ...el._hass, config: { time_zone: "Pacific/Auckland" } };       // 25 December, 01:00 there
+    const [now, before] = [el._logTime(at(0.5)), el._logTime(at(2))];
+    must("a log line of today is only a time", /^\d\d:\d\d:\d\d$/.test(now) || /^\d\d:\d\d:\d\d\s?[AP]M$/i.test(now), now);
+    must("one of the day before on the home's clock names the day", /Thu/.test(before) && /24/.test(before), before);
+    must("a line with no time shows none", el._logTime("junk") === "");
+    // yesterday is the calendar's day before, also 00:30 after the clocks went forward (24 hours earlier is the day before that, #774)
+    const haNow = el._haNow, back = Real.prototype.getTime;
+    el._haNow = () => { const d = new Real(2026, 2, 30, 0, 30); d.getTime = () => back.call(d) - 3600e3; return d; };      // a 23-hour Sunday, wherever this runs
+    const segs = el._segmentsToday({ start: "23:00", end: "06:00", days: [6], all_day: false });
+    must("Sunday's overnight schedule shows its Monday morning", JSON.stringify(segs) === "[[0,6]]", JSON.stringify(segs));
+    el._haNow = haNow;
+  } finally { globalThis.Date = Real; el._hass = was; }
+}
 const probe = (tz) => { el._hass = { ...el._hass, config: { time_zone: tz } }; const n = el._haNow(); return n.getHours(); };
 const hourIn = (tz) => +new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date());
 must("the clock follows Home Assistant's time zone", probe("Pacific/Auckland") === hourIn("Pacific/Auckland") && probe("America/Los_Angeles") === hourIn("America/Los_Angeles"));

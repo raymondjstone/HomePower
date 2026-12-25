@@ -3,13 +3,13 @@
 The consumer API (consumer-api.data.n3rgy.com) is keyed by the in-home display's MAC address (16 letters and digits, no
 hyphens), once the home has been signed up on n3rgy's consumer site with it. GET /<fuel>/consumption/1?start=YYYYMMDD&
 end=YYYYMMDD&output=json answers {"values": [{"timestamp": "YYYY-MM-DD HH:MM", "value": <kWh or m³>}, ...]} for each half
-hour (UTC). The data is historic: the DCC's half hours, often hours behind, so there is no power now and it is never the
+hour (UTC), stamped at its END (12:00 is 11:30 to 12:00, as n3rgy's own help says, #758). The data is historic: the DCC's half hours, often hours behind, so there is no power now and it is never the
 grid reading. Electricity in kWh; gas in the unit the answer names (m³ when it names none: the DCC's own)."""
 from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 POLL_S = 30 * 60            # every half hour (a new half hour comes at most that often, usually hours late)
@@ -44,7 +44,7 @@ def _num(v: Any) -> float | None:
 
 
 def values(raw: Any) -> list[tuple[datetime, float]]:
-    """The answer's half hours as (start, value), oldest first; the timestamps are UTC."""
+    """The answer's half hours as (start, value), oldest first; the timestamps are UTC, each the end of its half hour."""
     if not isinstance(raw, dict) or not isinstance(raw.get("values"), list):
         raise N3Error("n3rgy's answer has no readings in it")
     out: dict[datetime, float] = {}
@@ -55,7 +55,7 @@ def values(raw: Any) -> list[tuple[datetime, float]]:
             t = datetime.strptime(r["timestamp"].strip()[:16], "%Y-%m-%d %H:%M").replace(tzinfo=timezone.utc)
         except ValueError:
             continue
-        out[t] = v
+        out[t - timedelta(minutes=30)] = v
     return sorted(out.items())
 
 

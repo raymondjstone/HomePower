@@ -286,6 +286,14 @@ export default (U) => {
     } catch (e) { return d; }          // an unknown zone name: fall back to the browser's clock
   },
 
+  // When a line of a log happened: the time, and for another day on the home's clock which day too (#773).
+  _logTime(at) {
+    const d = new Date(at), day = (x) => x.toLocaleDateString("en-CA", this._tzOpt());
+    if (isNaN(d)) return "";
+    const o = { hour: "2-digit", minute: "2-digit", second: "2-digit" };
+    return d.toLocaleString(U.loc(), this._tzOpt(day(d) === day(new Date()) ? o : { weekday: "short", day: "numeric", month: "short", ...o }));
+  },
+
   _segmentsToday(s) {
     const now = this._haNow();
     const dayOk = (dt) => {
@@ -302,7 +310,7 @@ export default (U) => {
     const hm = (t) => { const [h, m] = t.split(":").map(Number); return h + m / 60; };
     if (s.all_day) return dayOk(now) ? [[0, 24]] : [];
     const a = hm(s.start), b = hm(s.end);
-    const yest = new Date(now.getTime() - 864e5);
+    const yest = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 12);     // (not 24 h ago: a day of a clock change has 23 or 25, #774)
     const out = [];
     if (b > a) { if (dayOk(now)) out.push([a, b]); }
     else { if (dayOk(now)) out.push([a, 24]); if (dayOk(yest)) out.push([0, b]); }

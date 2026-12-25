@@ -293,7 +293,7 @@ export default (U) => {
   _healthCard() {
     const h = (this.live.health || {}), rows = this.data.devices.map((d) => {
       const x = h[d.device_id] || { efficiency: [], warning: null }, e = x.efficiency || [];
-      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : _t("insights.not_enough_history_yet")}${x.left_out_weeks ? ` <span class="sub">(${x.left_out_weeks === 1 ? _t("insights.1_week_left_out_as_bad") : _t("insights.weeks_left_out_as_bad_data", { left_out_weeks: x.left_out_weeks })})</span>` : ""}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : e.length >= 3 ? _t("insights.steady") : "–"}</td><td>${this._cyclingText(x.cycling)}</td><td>${this._capacityText(x)}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td>${e.length ? e.map(([, v]) => v + "%").join(" → ") : _t("insights.not_enough_history_yet")}${x.left_out_weeks ? ` <span class="sub">(${x.left_out_weeks === 1 ? _t("insights.1_week_left_out_as_bad") : _t("insights.weeks_left_out_as_bad_data", { left_out_weeks: x.left_out_weeks })})</span>` : ""}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : x.less_used ? _t("insights.lower_less_used") : e.length >= 3 ? _t("insights.steady") : "–"}</td><td>${this._cyclingText(x.cycling)}</td><td>${this._capacityText(x)}</td></tr>`;
     }).join("");
     if (!rows) return "";
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:heart-pulse"></ha-icon>${_t("insights.battery_health_weekly_round_trip_efficiency")}</h2>
@@ -361,7 +361,7 @@ export default (U) => {
     const tr = this.live.trend || {};
     const rows = this.data.devices.filter((d) => ((tr[d.device_id] || {}).days || []).some((r) => r[1] != null || r[2] != null)).map((d) => {
       const x = tr[d.device_id], f = (i, dp) => x.days.slice(-14).map((r) => (r[i] == null ? "–" : r[i].toFixed(dp))).join(" ");
-      return `<tr><td>${esc(d.name)}</td><td>${f(1, 0)}</td><td>${f(2, 1)}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : _t("insights.steady")}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td>${f(1, 0)}</td><td>${f(2, 1)}</td><td>${x.warning ? `<span style="color:var(--hp-err)">${esc(x.warning)}</span>` : x.days.length >= 5 ? _t("insights.steady") : "–"}</td></tr>`;     // (as many days as the check needs, core/insights.HealthTrend)
     }).join("");
     if (!rows) return "";
     const series = this.data.devices.map((d, i) => ({ key: d.device_id, name: d.name, color: this._color(i), pts: (((tr[d.device_id] || {}).days) || []).filter((r) => r[1] != null).map((r) => ({ t: Date.parse(`${r[0]}T12:00Z`), v: r[1] })) })).filter((s) => s.pts.length >= 2);
@@ -468,7 +468,7 @@ export default (U) => {
   _solarForecastCard() {
     const c = this._solarCmp, sf = this.live.solar_forecast;
     if (!c || !Array.isArray(c.days) || !Array.isArray(c.hours) || (!sf && !c.days.some((r) => r.forecast != null))) return "";
-    const src = { forecast_solar: _t("insights.forecast_solar"), solcast_solar: _t("insights.solcast") }[c.source] || _t("insights.the_solar_forecast");
+    const src = { forecast_solar: _t("insights.forecast_solar"), solcast_solar: _t("insights.solcast"), open_meteo_solar_forecast: _t("insights.open_meteo") }[c.source] || _t("insights.the_solar_forecast");
     const today = c.days.length ? c.days[c.days.length - 1].day : c.day;
     // whole days only: today's measured solar is only what has come so far, against a forecast for the whole day
     const both = c.days.filter((r) => r.day !== today && r.forecast != null && r.actual != null && r.forecast > 0);
@@ -529,7 +529,7 @@ export default (U) => {
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-sync"></ha-icon>${_t("insights.batteries_since_homepower_started_recording")}</h2>
         <div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.charged")}</th><th>${_t("insights.discharged")}</th><th>${_t("insights.round_trip")}</th><th>${_t("insights.cycles")}</th></tr>${rows || ""}</table></div>
         <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.these_are_also_home_assistant_sensors")}</p></div>
-      <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:chart-areaspline"></ha-icon>${_t("insights.history", { rng })}</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}
+      <div class="card" style="margin-top:16px"><h2 style="flex-wrap:wrap"><ha-icon icon="mdi:chart-areaspline"></ha-icon>${_t("insights.history", { rng })}</h2>${this._tabError ? `<div class="err">${esc(this._tabError)}</div>` : ""}
         ${this._lineChart(powerSeries, "W", "power")}<h2 style="margin-top:16px">${_t("insights.charge_level")}</h2>${this._lineChart(socSeries, "%", "soc")}</div>`;
   },
 

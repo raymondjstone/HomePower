@@ -264,6 +264,25 @@ def test_runs_power_and_keep():
     assert len(log.runs["sensor.q"]) == 10 and log.runs["sensor.q"][0]["cost"] is None
 
 
+def test_a_run_goes_on_over_a_restart():
+    """(#809) Restarted at every reading, the runs come out as without; one from long before is closed, not joined."""
+    import json
+    t0 = at(1, 10)
+    plain, saved = RunLog(), RunLog()
+    for i in range(60):
+        for log in (plain, saved):
+            log.power("sensor.p", t0 + timedelta(minutes=i), 1000.0 + 60 * i, 200.0 if i < 20 else 0.0, 60, 0.3)
+            log.energy("sensor.w", t0 + timedelta(minutes=i), 1000.0 + 60 * i, 0.9 if i < 2 else i / 100, 0.2)
+        saved = RunLog(json.loads(json.dumps(saved.dump())))
+        assert saved.dump() == plain.dump(), i
+    assert len(plain.runs["sensor.p"]) == 1 and plain.view("sensor.w")["now"]["kwh"] == pytest.approx(0.59)
+    log = RunLog({"live": {"sensor.p": {"kwh": 1.0, "cost": 0.3, "priced": True, "start": "x", "last_t": 1000.0, "last_v": None}}})
+    log.power("sensor.p", t0, 20000.0, 200.0, 60, 0.3)
+    v = log.view("sensor.p")
+    assert v["runs"][0]["kwh"] == 1.0 and v["now"]["kwh"] < 0.01
+    assert RunLog({"live": []})._live == {} and RunLog({"live": {"a": 5, "b": {}, "c": {"last_t": "nan"}}})._live == {}
+
+
 def test_delay_value():
     now = at(1, 20)
     assert delay_value(now + timedelta(hours=3, minutes=40), now, "h", 0, 24, 1) == (3, "")

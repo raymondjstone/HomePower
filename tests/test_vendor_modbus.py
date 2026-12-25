@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from core.models import Capabilities, Desired, DeviceConfig, Mode
+from core.reconcile import clamp, diff
 from hp.drivers import modbus as modbus_mod
 from hp.drivers.modbus import ModbusError, ModbusTcpClient
 from hp.drivers.vendor_modbus import VendorModbusDriver, pct, s32, text, u32, words32
@@ -17,6 +18,7 @@ from hp.drivers.solax import SolaxDriver
 from hp.drivers.foxess import FoxEssDriver
 from hp.drivers.victron import VictronDriver
 from hp.drivers.sunsynk import MAPS, SunsynkDriver, slot_now
+from hp.drivers.sigenergy import SigenergyDriver
 from hp.drivers.solaredge import SolarEdgeDriver, f32, to_f32, u64
 
 ALL = frozenset(Mode)
@@ -69,11 +71,38 @@ def cfg(driver, conn=None, modes=ALL, max_c=3000, max_d=3000, min_soc=10):
                         extra={"driver": driver, "connection": {"host": "10.0.0.5", "port": 502, **(conn or {})}})
 
 
-def make(cls, fake=None, conn=None, modes=ALL, kept=None, **kw):
+def make(cls, fake=None, conn=None, modes=ALL, kept=None, vebus=None, **kw):
     fake = fake or FakeModbus()
     saved = []
-    d = cls(cfg("x", conn, modes, **kw), client=fake, orig=kept, on_orig=saved.append)
+    d = cls(cfg("x", conn, modes, **kw), client=fake, orig=kept, on_orig=saved.append, **({"vebus": vebus} if vebus else {}))
     return d, fake, saved
+
+
+# ---------------------------------------------------------------- every driver: what it was told reads back as asked
+ROUND_TRIP = [(AlphaEssDriver, {}), (FoxEssDriver, {"model": "h1"}), (FoxEssDriver, {"model": "h3"}), (HuaweiDriver, {}),
+              (MarstekDriver, {"model": "e_v3"}), (MarstekDriver, {"model": "e_v12"}), (SigenergyDriver, {}), (SolarEdgeDriver, {}),
+              (SolaxDriver, {}), (SolisDriver, {}), (SungrowDriver, {}), (SunsynkDriver, {"model": "single"}),
+              (SunsynkDriver, {"model": "three"}), (VictronDriver, {})]
+
+
+@pytest.mark.parametrize("cls,conn", ROUND_TRIP, ids=lambda x: x.__name__ if isinstance(x, type) else x.get("model", ""))
+def test_a_command_is_not_sent_again_for_nothing(cls, conn):
+    """#760: whatever the limits set for a battery, a command it took reads back as no difference."""
+    for cap in (333, 800, 3680, 10600, 60000):
+        fake = FakeModbus()
+        fake.put("i", 5627, [50])                                                  # (Sungrow: rated 5 kW)
+        fake.put("i", 30003, [7])                                                  # (Sigenergy: remote EMS)
+        fake.put("h", MAPS[conn["model"]]["time"] if cls is SunsynkDriver else 60000, [0, 400, 800, 1200, 1600, 2000])
+        d, _, _ = make(cls, fake, conn, max_c=cap, max_d=cap, **({"vebus": FakeModbus()} if cls is VictronDriver else {}))
+        assert run(d.read()).online
+        for mode, w in ((Mode.CHARGE, cap), (Mode.CHARGE, 457), (Mode.CHARGE, None), (Mode.DISCHARGE, cap * 2), (Mode.DISCHARGE, 503),
+                        (Mode.HOLD, None), (Mode.AUTO, None)):
+            if cls is SolisDriver and mode is Mode.HOLD:
+                continue
+            want = clamp(Desired(mode, w), max_charge_w=cap, max_discharge_w=cap, min_soc=10)
+            run(d.apply(want))
+            a = run(d.read())
+            assert a.online and diff(want, a) == [], (cls.__name__, cap, mode, w, a.set_power_w)
 
 
 # ---------------------------------------------------------------- the shared base
@@ -252,6 +281,16 @@ def test_huawei():
     assert fake.writes[-3:] == [(47100, [0]), (47249, [0, 0]), (47083, [0])]
     fake.fail[("h", 37113)] = 2
     assert run(d.read()).grid_w is None
+    # two LUNA2000 stacks: the two together, not the first alone (#755)
+    fake.put("h", 37760, [430, 0, 2, 0, 0, *words32(-4000)])
+    fake.put("h", 37780, [*words32(30000), *words32(20000)])
+    a = run(d.read())
+    assert a.soc == 43 and a.power_w == -4000 and a.own_kwh == (300, 200) and a.status == "running"
+    assert run(d.probe())["power_w"] == -4000
+    fake.fail[("h", 37780)] = 2
+    assert run(d.read()).own_kwh == (123.45, 100.0)
+    fake.fail[("h", 37760)] = 2
+    assert run(d.read()).soc == 51.2
     fake.put("h", 37758, words32(10000))
     fake.put("h", 30000, [0x5355, 0x4E32] + [0] * 13 + [0x4142] + [0] * 9)
     p = run(d.probe())
@@ -432,6 +471,27 @@ def test_foxess(model):
     assert run(d.probe())["model"].startswith("FoxESS")
 
 
+def test_sungrow_no_value_and_rated_power():
+    """#754: 0x7FFFFFFF is no reading; a forced power above the inverter's rating would be refused."""
+    d, fake, _ = make(SungrowDriver, max_c=10600, max_d=10600)
+    none = [0xFFFF, 0x7FFF]
+    fake.put("i", 13022, [555, 990, 231])
+    fake.put("i", 5213, none)
+    fake.put("i", 13007, none + none)
+    a = run(d.read())
+    assert a.online and a.power_w is None and a.grid_w is None and a.load_w is None and a.soc == 55.5
+    fake.put("i", 5627, [100])
+    run(d.apply(Desired(Mode.CHARGE, 10600)))
+    assert (13051, [10000]) in fake.writes
+    a = run(d.read())
+    assert a.set_power_w == a.set_power_top_w == 10000 and diff(Desired(Mode.CHARGE, 10600), a) == []        # (#760)
+    assert [x.field for x in diff(Desired(Mode.CHARGE, 4000), a)] == ["power_w"]
+    d2, fake2, _ = make(SungrowDriver, max_c=10600)
+    fake2.fail[("i", 5627)] = 2
+    run(d2.apply(Desired(Mode.CHARGE, 10600)))
+    assert (13051, [10600]) in fake2.writes
+
+
 # ---------------------------------------------------------------- Victron
 def test_victron():
     fake, vebus, saved = FakeModbus(), FakeModbus(), []
@@ -441,6 +501,7 @@ def test_victron():
     fake.put("h", 842, [(-300) & 0xFFFF, 66])
     fake.put("h", 850, [200])
     fake.put("h", 2902, [1])
+    vebus.fail[("h", 23)] = 2                         # no output power from this Multi: every load taken as being on it
     a = run(d.read())
     assert a.soc == 66 and a.power_w == -300 and a.grid_w == -50 and a.pv_w == 500 and a.load_w == 1200 and a.mode is Mode.AUTO
     run(d.apply(Desired(Mode.CHARGE, 1500)))
@@ -477,6 +538,24 @@ def test_victron():
     assert v1.phases == 1 and v1.vebus.unit == 228
 
 
+def test_victron_leaves_what_is_on_the_grid_side_out_of_the_setpoint():
+    """#753: loads and solar wired before the Multi do not go through it; solar there still counts as solar."""
+    fake, vebus = FakeModbus(), FakeModbus()
+    d = VictronDriver(cfg("victron", {}), client=fake, vebus=vebus)
+    fake.put("h", 811, [1000, 0, 0])
+    fake.put("h", 817, [1800, 0, 0, 500, 0, 0])       # 1500 W of it on the grid side, 300 W on the output
+    fake.put("h", 842, [0, 50])
+    fake.put("h", 850, [200])
+    fake.put("h", 2902, [1])
+    vebus.put("h", 23, [30, 0, 0])
+    assert run(d.read()).pv_w == 1200 and d.last_quota["pv_grid"] == 1000
+    run(d.apply(Desired(Mode.CHARGE, 2000)))
+    assert vebus.writes[-1] == (37, [2100])           # 2000 + 300 - 200
+    vebus.put("h", 23, [(-40) & 0xFFFF, 0, 0])        # solar on the output gives 400 W more than its loads take
+    run(d.apply(Desired(Mode.DISCHARGE, 1000)))
+    assert vebus.writes[-1] == (37, [(-1600) & 0xFFFF])
+
+
 # ---------------------------------------------------------------- SolarEdge
 def _se_battery(fake, soe=55.0, power=-800.0):
     b = [0] * 26
@@ -484,6 +563,28 @@ def _se_battery(fake, soe=55.0, power=-800.0):
     b[10:14] = [*words32(120000, "little"), 0, 0]
     b[14:18] = [*words32(150000, "little"), 0, 0]
     fake.put("h", 57708, b)
+
+
+def test_solaredge_two_batteries_are_one():
+    """#755: storage control steers every battery of the inverter, so all of them are read."""
+    d, fake, _ = make(SolarEdgeDriver)
+    fake.fail[("h", 57666 + 768)] = 2                    # no third
+    _se_battery(fake, soe=40.0, power=-1000.0)
+    first = [fake.h[57708 + k] for k in range(26)]
+    _se_battery(fake, soe=70.0, power=-500.0)
+    fake.put("h", 57708 + 256, [fake.h[57708 + k] for k in range(26)])
+    fake.put("h", 57708, first)
+    info = [0] * 56
+    info[50:52], info[52:54], info[54:56] = to_f32(10000.0), to_f32(5000.0), to_f32(5000.0)
+    fake.put("h", 57616, info)
+    fake.put("h", 57666 + 256, [*to_f32(5000.0), *to_f32(2500.0), *to_f32(2500.0)])
+    p = run(d.probe())
+    assert p["capacity_wh"] == 15000 and p["max_charge_w"] == 7500 and p["max_discharge_w"] == 7500 and p["power_w"] == -1500
+    a = run(d.read())
+    assert a.soc == 50 and a.power_w == -1500 and a.own_kwh == (300, 240)       # (40 % of 10 kWh + 70 % of 5 kWh) / 15
+    fake.fail[("h", 57708 + 256)] = 2                    # the second not answering for a moment
+    a = run(d.read())
+    assert a.soc == 40 and a.own_kwh is None
 
 
 def test_solaredge_float_helpers():
@@ -658,7 +759,6 @@ def test_sunsynk_three_phase_switches_on_today():
 
 # ---------------------------------------------------------------- Sigenergy (#482)
 def test_sigenergy():
-    from hp.drivers.sigenergy import SigenergyDriver
     d, fake, saved = make(SigenergyDriver)
     assert SigenergyDriver.UNIT == 247
     a = [0] * 12

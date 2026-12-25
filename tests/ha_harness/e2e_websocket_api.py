@@ -147,6 +147,12 @@ async def main():
     except Exception as err:
         import voluptuous as _vol
         assert isinstance(err, _vol.Invalid), err
+    # the backup reserve on the battery's card (#788)
+    dev.hold.update({60000: 100, 60001: 10, 60002: 20, 60003: 1})
+    assert (await must("homepower/reserves"))["reserves"]["a"]["level"] == 20
+    assert (await must("homepower/device/reserve", device_id="a", level=35))["reserve"]["level"] == 35 and dev.hold[60002] == 35
+    r = await call("homepower/device/reserve", device_id="a", level=5); assert r[0] == "err" and "between 10 and 99" in str(r), r
+    r = await call("homepower/device/reserve", device_id="a", on=False); assert r[0] == "err" and "cannot be switched" in str(r), r
     await must("homepower/pause", paused=True)                  # paused: HomePower sends nothing, so the mode is the user's to change
     await must("homepower/device/setting", device_id="a", key="work_mode", value=1)
     assert dev.hold[10064] == 1
@@ -186,6 +192,17 @@ async def main():
     from custom_components.homepower.const import SIGNAL_UPDATE
     had = len(out["events"]); async_dispatcher_send(hass, SIGNAL_UPDATE); await asyncio.sleep(0.1)
     assert len(out["events"]) > had, "the live feed did not follow the update signal"
+    # each update says which configuration is in force, so a page left open fetches it again when it was changed elsewhere (#780)
+    async def tag():
+        async_dispatcher_send(hass, SIGNAL_UPDATE); await asyncio.sleep(0.1)
+        return out["events"][-1]["event"]["config_tag"]
+    was = await tag()
+    assert was and was == await tag() == (await call("homepower/get"))[1]["config_tag"]
+    device = mgr.devices["a"]
+    mgr.devices["a"] = {**device, "name": "Changed"}
+    assert await tag() != was
+    mgr.devices["a"] = device
+    assert await tag() == was
     # two pages open: one cycle's view is built once and sent to both (#605); a page's first push is its own, and so is the next cycle
     handler(hass, conn, {"id": 998, "type": "homepower/subscribe"} if schema is False else schema({"id": 998, "type": "homepower/subscribe"}))
     await asyncio.sleep(0.1)
@@ -304,6 +321,11 @@ async def main():
     def usable(soc):
         return sum(max(0.0, min(100.0, soc) - a.config.caps.min_soc) / 100 * a.config.caps.capacity_wh for a in coord.adapters) / 1000
     edge = next(x / 1000 for x in range(30000, 90000) if round(usable(x / 1000), 1) != round(round(usable(x / 1000), 2), 1))   # (rounding once and twice differ)
+    # its own 35 % reserve is kept from everyday use, and is there for a power cut (#790)
+    coord.shown_actual = lambda did: _rep(real_sa(did) or Actual(online=True), online=True, soc=100.0)
+    comb, whole = coord._combined({"a": coord.shown_actual("a")}), coord.readiness()["usable_kwh"]
+    assert mgr.kept_back("a") == 35 and comb["usable_kwh"] == 6.5 and whole == 9.0, (comb, whole)
+    mgr._adapters["a"][1].driver._limits = None
     for soc in (101.0, 47.3, edge):
         coord.shown_actual = lambda did, s=soc: _rep(real_sa(did) or Actual(online=True), online=True, soc=s)
         acts = {a.config.device_id: coord.shown_actual(a.config.device_id) for a in coord.adapters}

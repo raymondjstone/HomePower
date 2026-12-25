@@ -109,7 +109,7 @@ class AnkerCloud:
             out.update({"x-auth-token": str(self.auth["token"]), "gtoken": str(self.auth.get("gtoken") or "")})
         return out
 
-    async def _post(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def _post(self, path: str, body: dict[str, Any], bare: bool = False) -> dict[str, Any]:
         try:
             async with self.session.post(f"{self.base}/{path}", json=body, headers=self._headers(),
                                          timeout=aiohttp.ClientTimeout(total=TIMEOUT_S)) as resp:
@@ -142,6 +142,8 @@ class AnkerCloud:
             raise app.AnkerError("what answered was not Anker's cloud")
         got = answer.get("data")
         if not isinstance(got, dict):
+            if bare:                           # (a save answered with "success" alone)
+                return {}
             raise app.AnkerNoPlan("Anker's cloud gave no data")
         return got
 
@@ -163,18 +165,18 @@ class AnkerCloud:
         if self.on_auth is not None:
             self.on_auth(self.auth)
 
-    async def ask(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
+    async def ask(self, path: str, body: dict[str, Any], bare: bool = False) -> dict[str, Any]:
         """A request: logged in first when there is no token, and once more when the one kept is refused."""
         fresh = not self.auth.get("token") or time.time() > _number(self.auth.get("expires")) - TOKEN_SPARE_S
         if fresh:
             await self.login()
         try:
-            return await self._post(path, body)
+            return await self._post(path, body, bare)
         except _TokenError:
             if fresh:
                 raise
         await self.login()
-        return await self._post(path, body)
+        return await self._post(path, body, bare)
 
     async def sites(self) -> list[app.Site]:
         """The account's sites, each with the schedule its battery has in the app."""
@@ -197,7 +199,7 @@ class AnkerCloud:
 
     async def _x1_command(self, s: app.Site) -> dict[str, Any]:
         got = await self.ask(app.X1_COMMAND, {"station_id": s.site_id, "accuracy": 5})
-        s.plan, s.rate_plan = app.x1_plan(got), got.get("utility_rate_plan")
+        s.plan, s.rate_plan, s.reserve = app.x1_plan(got), got.get("utility_rate_plan"), app.x1_reserve(got)
         return got
 
     async def _tell_x1(self, model: str, serial: str, plan: bytes, mode: int) -> None:
@@ -243,6 +245,26 @@ class AnkerCloud:
             await self._shown(s, want, self._x1_command)
         except app.AnkerError as err:
             raise app.AnkerError(f"the X1 has the change, but the Anker app does not show it ({err})") from err
+
+    async def set_x1_reserve(self, s: app.Site, level: int) -> None:
+        """An X1's reserve for power cuts, saved as the Anker app saves it (the level alone), and read back (#788)."""
+        serial = next(sn for m, sn in s.devices if m.startswith("A510"))
+        await self.ask(app.SET_X1_COMMAND, app.x1_strategy(s.site_id, serial, {"conserve_percent": level}, stamp()))
+        for n in range(SHOWN_TRIES):
+            if n:
+                await asyncio.sleep(SHOWN_WAIT_S)
+            await self._x1_command(s)
+            if s.reserve == level:
+                return
+        raise app.AnkerError("Anker's cloud took the change but does not show it: check the reserve in the Anker app")
+
+    async def set_solarbank_reserve(self, s: app.Site, level: int, on: bool, limits: tuple[int | None, int | None]) -> None:
+        """Switch a Solarbank's backup reserve on (at a level) or off, as the Anker app does: Anker's cloud tells the battery,
+        whose own word over Modbus says whether it has it (#791)."""
+        now = app.soc_param(await self.ask(app.SITE_PARAM, {"site_id": s.site_id, "param_type": app.SOC_PARAM}))
+        if "backup_reserve_switch" not in now:
+            raise app.AnkerError("Anker's cloud gives no backup reserve for this battery, so nothing was changed")
+        await self.ask(app.SET_SITE_PARAM, app.soc_body(s.site_id, now, level, on, limits), True)
 
     async def _shown(self, s: app.Site, want: app.Plan, read: Callable[[app.Site], Any]) -> None:
         """Wait for a change saved to be in what the cloud gives."""

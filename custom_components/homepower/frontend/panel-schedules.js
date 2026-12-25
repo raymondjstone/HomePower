@@ -12,7 +12,7 @@ export default (U) => {
   _log() {
     const ev = (this.live.events || []).slice().reverse().slice(0, 30);
     if (!ev.length) return `<div class="sub" style="color:var(--secondary-text-color)">${_t("schedules.nothing_yet_commands_homepower_sends_to")}</div>`;
-    return `<div class="log">${ev.map(([t, id, m]) => `<div><span class="t">${esc(new Date(t).toLocaleTimeString(U.loc(), this._tzOpt()))}</span> <b>${esc(this._logWho(id))}</b> ${esc(m)}</div>`).join("")}</div>`;
+    return `<div class="log">${ev.map(([t, id, m]) => `<div><span class="t">${esc(this._logTime(t))}</span> <b>${esc(this._logWho(id))}</b> ${esc(m)}</div>`).join("")}</div>`;
   },
 
   // Who an activity line is about: a battery by its name; HomePower itself, the grid, the diverter or an appliance in words

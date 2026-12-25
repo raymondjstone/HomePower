@@ -121,7 +121,7 @@ async def main():
     save(power_eff_report=False, power_eff_first=False, efficient_first=False)
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
-    assert mgr2.advice_data["power_eff"]["2026-12-01"]["b1"]
+    assert mgr2.advice_data["power_eff"]["days"]["2026-12-01"]["b1"]
     print("power eff: ok")
 
     # ---- the usual use follows the temperature (#288): off, the learned use as it is; on, moved by the day's difference
@@ -467,6 +467,8 @@ async def main():
         asked.append(dict(call.data))
         if call.data["entity_id"] == "calendar.broken":
             raise RuntimeError("no such calendar")
+        if call.data["entity_id"] == "calendar.hung":
+            await asyncio.sleep(3600)
         t = dt_util.now()
         return {call.data["entity_id"]: {"events": [
             {"start": (t + timedelta(hours=3)).isoformat(), "end": (t + timedelta(hours=7)).isoformat(), "summary": "Planned work"}]}}
@@ -488,6 +490,12 @@ async def main():
     assert coord._advice_weather_at < 0
     await coord._refresh_advice()
     assert coord._advice_weather["outages_for"] == "calendar.cuts" and coord._outage() is None
+    from custom_components.homepower import coord_base
+    coord_base.ANSWER_S = 0.05
+    save(outage_calendar="calendar.hung")                    # one that never answers: given up, not stuck until a restart (#813)
+    await coord._refresh_advice()
+    assert not coord._advice_busy and asked[-1]["entity_id"] == "calendar.hung" and coord._advice_weather["outages_for"] == "calendar.cuts"
+    coord_base.ANSWER_S = 60
     save(outage_calendar="", outage_lead_h=6)
     print("outages  : ok")
 

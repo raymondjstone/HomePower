@@ -32,6 +32,8 @@ SERVERS = {"eu": "https://ankerpower-api-eu.anker.com", "com": "https://ankerpow
 COM_COUNTRIES = frozenset("DZ LB SY EG LY TN MA JO PS AR AU BR HK IN MX NG NZ RU ZA KR TW US CA".split())
 SITES, EMS_MODE, X1_COMMAND = "power_service/v1/site/get_site_list", "power_service/v2/ems/get_ems_mode", "charging_hes_svc/get_device_command"
 SET_EMS_MODE, SET_X1_COMMAND = "power_service/v2/ems/set_ems_mode", "charging_hes_svc/device_command"
+SITE_PARAM, SET_SITE_PARAM = "power_service/v1/site/get_site_device_param", "power_service/v1/site/set_site_device_param"
+SOC_PARAM = "27"                        # a Solarbank site's charge limits and backup reserve
 MQTT_INFO = "app/devicemanage/get_user_mqtt_info"
 EDIT_MODELS = frozenset({"AE103"})      # those whose save has been seen to reach the battery
 SWITCH_MODES = {"custom": 3, "self": 1}  # the E5000 Pro's modes HomePower switches between (EmsModeType)
@@ -91,6 +93,7 @@ class Site:
     devices: list[tuple[str, str]]         # (model, serial)
     plan: Plan | None = None               # None: none could be read for it
     rate_plan: Any = None                  # the X1's utility_rate_plan, as it came
+    reserve: int | None = None             # an X1's reserve for power cuts (%): only Anker's cloud has it (#788)
 
     @property
     def editable(self) -> bool:
@@ -113,7 +116,7 @@ class Site:
 
 def pack(found: list[Site]) -> list[dict[str, Any]]:
     """What was read, as it is saved: shown after a restart until it has been read again (#557)."""
-    return [{"site_id": s.site_id, "name": s.name, "devices": [list(d) for d in s.devices], "rates": s.rate_plan,
+    return [{"site_id": s.site_id, "name": s.name, "devices": [list(d) for d in s.devices], "rates": s.rate_plan, "reserve": s.reserve,
              "plan": None if s.plan is None else {"mode": s.plan.mode, "days": [
                  [[x.start_min, x.end_min, x.mode, x.power_w, x.soc] for x in day] for day in s.plan.days]}} for s in found]
 
@@ -134,7 +137,7 @@ def unpack(raw: Any) -> list[Site]:
             raise ValueError("not a week")
         return Plan(str(v["mode"]), days)
     try:
-        return [Site(str(s["site_id"]), str(s["name"]), [(str(m), str(sn)) for m, sn in s["devices"]], plan(s["plan"]), s.get("rates")) for s in raw]
+        return [Site(str(s["site_id"]), str(s["name"]), [(str(m), str(sn)) for m, sn in s["devices"]], plan(s["plan"]), s.get("rates"), _int(s.get("reserve"))) for s in raw]
     except (AttributeError, KeyError, TypeError, ValueError, OverflowError):
         return []
 
@@ -368,9 +371,38 @@ def save_body(site_id: str, now: dict[str, Any], info: dict[str, Any], mode_type
             "custom_rate_plan_info": info, "last_mode_type": now["mode_type"], "enable_notify_device": True}
 
 
+def x1_reserve(data: Any) -> int | None:
+    """The reserve in what device_command gives (the app's "reserved energy")."""
+    v = _int(_dict(_dict(data).get("electricity_strategy")).get("conserve_percent"))
+    return v if v is not None and 0 <= v <= 100 else None
+
+
 def x1_body(site_id: str, serial: str, mode: int, info: dict[str, Any], stamp: str) -> dict[str, Any]:
     """device_command's request as the app makes it for a custom plan: the mode and the plan alone, every other part null."""
-    return {"station_id": site_id, "main_sn": serial, "time": stamp, "electricity_strategy": {"mode": mode, "custom_rate_plan_info": info},
+    return x1_strategy(site_id, serial, {"mode": mode, "custom_rate_plan_info": info}, stamp)
+
+
+def soc_param(data: Any) -> dict[str, Any]:
+    """A Solarbank site's charge limits and backup reserve in what get_site_device_param gives (JSON in a string, or as it is)."""
+    got = _dict(data).get("param_data")
+    if isinstance(got, str):
+        try:
+            got = json.loads(got)
+        except ValueError:
+            return {}
+    return _dict(got)
+
+
+def soc_body(site_id: str, now: dict[str, Any], level: int, on: bool, limits: tuple[int | None, int | None]) -> dict[str, Any]:
+    """The save of a Solarbank's backup reserve, as the Anker app sends it: the whole record (`now`, as the cloud has it), with
+    the battery's own charge and discharge limits, so that switching the reserve never changes those."""
+    own = {k: v for k, v in zip(("charge_upper_limit", "discharge_lower_limit"), limits) if v is not None}
+    data = {**now, **own, "backup_reserve_switch": int(on), "backup_reserve": level}
+    return {"site_id": site_id, "param_type": SOC_PARAM, "cmd": 0, "param_data": json.dumps(data, separators=(",", ":"))}
+
+
+def x1_strategy(site_id: str, serial: str, strategy: dict[str, Any], stamp: str) -> dict[str, Any]:
+    return {"station_id": site_id, "main_sn": serial, "time": stamp, "electricity_strategy": strategy,
             **dict.fromkeys(("add_diesel", "screen_setting", "utility_rate_plan", "ack_peak_valley", "advanced_setting", "heat_pump_setting",
                              "cls_reset", "off_grid_switching", "evcharger_setting")), "accuracy": 5, "version": "1.0.0"}
 

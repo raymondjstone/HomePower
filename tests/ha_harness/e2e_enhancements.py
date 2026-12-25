@@ -151,6 +151,7 @@ async def blueprints(h):
              "loads": ["switch.dishwasher"], "trigger_entity": "input_boolean.maintenance"}
     files = sorted(glob.glob(os.path.join(ROOT, "blueprints", "automation", "homepower", "*.yaml")))
     assert len(files) == 3
+    made = {}
     for path in files:
         bp = Blueprint(load_yaml(path), path=path, expected_domain="automation", schema=BLUEPRINT_SCHEMA)
         cfg = BlueprintInputs(bp, {"use_blueprint": {"path": os.path.basename(path), "input": {k: v for k, v in given.items() if k in bp.inputs}}}).async_substitute()
@@ -159,7 +160,86 @@ async def blueprints(h):
         cv.SCRIPT_SCHEMA(cfg["actions"])
         if "conditions" in cfg:
             cv.CONDITIONS_SCHEMA(cfg["conditions"])
+        made[os.path.basename(path)] = {**cfg, "alias": os.path.basename(path)}
     print("blueprint: all three valid in Home Assistant")
+    await blueprints_run(h, made)
+
+
+async def blueprints_run(h, made):
+    """#761: run in Home Assistant. A price sensor unavailable for a moment switches nothing off and sends nothing twice."""
+    from homeassistant import loader
+    from homeassistant.helpers import condition, config_validation as cv, script, trigger
+
+    hass, sent, switched = h.hass, [], []
+
+    async def notify(call):
+        sent.append(call.data["message"])
+
+    async def turn(call):
+        for eid in call.data["entity_id"]:
+            switched.append((call.service, eid))
+            hass.states.async_set(eid, call.service[5:])
+    hass.services.async_register("notify", "notify", notify)
+    for s in ("turn_on", "turn_off"):
+        hass.services.async_register("homeassistant", s, turn)
+    price, bat, load = "sensor.homepower_electricity_price_now", "sensor.homepower_home_battery", "switch.dishwasher"
+
+    async def at(value):
+        hass.states.async_set(price, value)
+        for _ in range(12):
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.05)
+    hass.states.async_set(bat, "20")
+    hass.states.async_set(load, "on")
+    await at("0.25")
+    if loader.DATA_INTEGRATIONS not in hass.data:
+        loader.async_setup(hass)
+    for helper in (trigger, condition):          # (as Home Assistant's own start does: newer releases need it, 2026.12)
+        await helper.async_setup(hass)
+    stops = []
+
+    async def start(cfg):
+        """What the automation component does with one: its triggers, conditions and (one run at a time) its actions."""
+        variables = cfg.get("variables") or {}
+        checks = [await condition.async_from_config(hass, await condition.async_validate_condition_config(hass, c))
+                  for c in cv.CONDITIONS_SCHEMA(cfg.get("conditions") or [])]
+        runs = script.Script(hass, await script.async_validate_actions_config(hass, cv.SCRIPT_SCHEMA(cfg["actions"])),
+                             cfg["alias"], "automation", script_mode="single", max_exceeded="SILENT")
+
+        async def fired(run_variables, context=None):
+            given = {**variables, **run_variables}
+            if all((c.async_check(variables=given) if hasattr(c, "async_check") else c(hass, given)) for c in checks):
+                hass.async_create_task(runs.async_run(given, context))
+        stops.append(await trigger.async_initialize_triggers(
+            hass, await trigger.async_validate_trigger_config(hass, cv.TRIGGER_SCHEMA(cfg["triggers"])), fired, "automation",
+            cfg["alias"], lambda *a, **k: None))
+    await start(made["paid_to_import.yaml"])
+    await start(made["low_before_dear.yaml"])
+    await at("unavailable")
+    await at("0.25")
+    assert sent == [] and switched == [], (sent, switched)
+    hass.states.async_set(load, "off")
+    await at("-0.02")
+    assert len(sent) == 1 and "paid" in sent[0] and switched == [("turn_on", load)], (sent, switched)
+    await at("unavailable")
+    await at("-0.01")
+    assert len(sent) == 1 and len(switched) == 1, (sent, switched)
+    await at("0.1")
+    assert switched[1:] == [("turn_off", load)], switched
+    await at("0.35")
+    assert len(sent) == 2 and "dear period" in sent[1], sent
+    await at("unavailable")
+    await at("0.35")
+    assert len(sent) == 2, sent
+    hass.states.async_set(load, "on")                    # already on by the user's own hand: not switched off after
+    await at("-0.02")
+    await at("unavailable")
+    await at("-0.02")
+    await at("0.1")
+    assert len(switched) == 2 and len(sent) == 3, (sent, switched)
+    for stop in stops:
+        stop()
+    print("blueprint: run in Home Assistant; a sensor's blip changes nothing")
 
 
 async def anker_sensors():

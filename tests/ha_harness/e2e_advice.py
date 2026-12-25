@@ -180,6 +180,22 @@ async def main():
 
     # ---- backup mode from a number
     assert not coord._storm_number_on()
+    # an entity that says "storm" and then drops out does not end backup mode; "off" does, and so do 12 hours (#798)
+    ent = "binary_sensor.warning"
+    save(storm_entity=ent)
+    assert not coord.backup_active                                                # not there yet: nothing said
+    def says(state):
+        hass.states.async_set(ent, state) if state else hass.states.async_remove(ent)
+        return coord.backup_active
+    assert [says(x) for x in ("off", "unavailable", "on", "unavailable", "unknown", None, "off", "unavailable")] == [False, False, True, True, True, True, False, False]
+    assert says("on") and says("unavailable") and coord.backup_by() == "storm"
+    seen = coord._event_state["storm_seen"]
+    coord._event_state["storm_seen"] = [ent, (dt_util.utcnow() - timedelta(hours=11)).isoformat()]
+    assert coord.backup_active
+    for gone in ([ent, (dt_util.utcnow() - timedelta(hours=13)).isoformat()], [ent, "junk"], [ent, "2026-01-01"], [ent], 5, ["binary_sensor.other", seen[1]]):
+        coord._event_state["storm_seen"] = gone                                   # too long ago, a damaged save, another entity
+        assert not coord.backup_active and "storm_seen" not in coord._event_state, gone
+    save(storm_entity="")
     save(storm_number_entity="sensor.lightning")
     assert not coord._storm_number_on()                                         # no level set
     save(storm_below=20.0)
@@ -218,6 +234,9 @@ async def main():
     assert not coord._away_long(t0) and coord._event_state["away_since"] == t0.isoformat()          # away from now
     assert not coord._away_long(t0 + _dt.timedelta(hours=5))                                         # an afternoon out
     assert coord._away_long(t0 + _dt.timedelta(hours=24))                                            # a day: rested
+    hass.states.async_set("zone.home", "unavailable")                                                # a dropout: still away (#801)
+    assert coord._away_long(t0 + _dt.timedelta(hours=24)) and coord._event_state["away_since"] == t0.isoformat()
+    hass.states.async_set("zone.home", "0")
     coord._event_state["away_since"] = "not a time"
     assert not coord._away_long(t0) and coord._event_state["away_since"] == t0.isoformat()          # a damaged one: from now
     coord._event_state["away_since"] = "2026-12-16T13:00:00"
@@ -261,6 +280,23 @@ async def main():
     assert w["gust_for"] == "weather.home" and w["gust"] == 81 and w["low"] == -2.0 and w["energy_price"] == "sensor.price", w
     await coord._refresh_advice()                                          # within the hour: not asked again
     assert len(calls) == 6, calls
+    # the forecast fails for an hour: the gust and the night's low last given still count (#802), a gust for 12 hours at most
+    async def nothing(call: ServiceCall):
+        return {}
+    hass.services.async_register("weather", "get_forecasts", nothing, supports_response=SupportsResponse.ONLY)
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
+    w = coord._advice_weather
+    assert w["gust"] == 81 and w["low"] == -2.0 and coord._storm_number_on()
+    w["gust_at"] -= timedelta(hours=13)
+    w["night"] = "2000-01-01"
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
+    assert coord._advice_weather["gust"] is None and coord._advice_weather["low"] is None
+    hass.services.async_register("weather", "get_forecasts", forecasts, supports_response=SupportsResponse.ONLY)
+    coord._advice_weather_at = -1e18
+    await coord._refresh_advice()
+    assert coord._advice_weather["gust"] == 81
     coord._advice_weather_at = -1e18
     save(storm_number_entity="weather.broken", weather_entity="weather.broken")
     prefs = {"energy_sources": [{"type": "grid", "flow_from": []}]}
@@ -397,6 +433,9 @@ async def main():
     save(appliance_extras=True)
     run = (await call("homepower/appliance/plan", entity_id="number.wash_delay", minutes=120, by="07:00", switch_off=True))[1]
     assert run["state"] == "done" and "delay start set to" in run["note"] and set_calls[-1]["entity_id"] == "number.wash_delay", (run, set_calls)
+    hass.states.async_set("number.gone_delay", "unavailable", {"unit_of_measurement": "h", "min": 0, "max": 24, "step": 1})
+    told = await call("homepower/appliance/plan", entity_id="number.gone_delay", minutes=120, by="07:00", switch_off=True)
+    assert told[0] == "err" and "unavailable" in told[2] and set_calls[-1]["entity_id"] == "number.wash_delay", told      # not said to be set (#828)
     # the cheapest start further off than the appliance can delay: set to its longest, and said (#266)
     cheap_at = (dt_util.now() + timedelta(hours=4)).replace(minute=0, second=0, microsecond=0)
     save(price_peak=0.3, price_offpeak=0.1, offpeak_start=f"{cheap_at:%H:%M}", offpeak_end=f"{cheap_at + timedelta(hours=3):%H:%M}")
@@ -417,7 +456,7 @@ async def main():
     # ---- kept over a restart, and forgotten with the battery
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
-    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "cross", "full", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "octopus", "curtail"} and mgr2.advice_data["losses"]
+    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "cross", "full", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "octopus", "curtail", "prices"} and mgr2.advice_data["losses"]
     coord.set_config([], [], [])
     assert all("a" not in d for d in coord.losses.days.values())
     srv.close()

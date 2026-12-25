@@ -50,6 +50,19 @@ async def main():
     # its line in the event log says it is silenced, so it does not read as new after a restart (#635); another's does not
     assert coord._alert_line(kx, "raised", "m") == "ALERT (silenced): m" and coord._alert_line(kb, "raised", "m") == "ALERT: m"
     assert coord._alert_line(kx, "cleared", "m") == "resolved: m"
+    # one that comes and goes is written once a day, in short, so it does not push everything else out of the log (#775)
+    def lines():
+        return [e[2] for e in coord._snap.events if e[1] == "who"]
+    for _ in range(3):
+        coord._log_alert("who", kx, "raised", "It is so. Do this about it.")
+        coord._log_alert("who", kx, "cleared", "It is so. Do this about it.")
+    assert lines() == ["ALERT (silenced): It is so", "resolved: It is so"], lines()
+    coord._silent_lines[kx] = (coord._silent_lines[kx][0] - 90000, False)                # a day later
+    coord._log_alert("who", kx, "raised", "It is so. Do this about it.")
+    assert len(lines()) == 3, lines()
+    for _ in range(2):
+        coord._log_alert("who", kb, "raised", "B. More.")                                # not silenced: always, and whole
+    assert lines()[3:] == ["ALERT: B. More."] * 2, lines()
     # ...and the same alarm on another battery is not suppressed
     await raise_(kb, f"B reports: {alarm}.")
     assert issues() and any(s == "phone" and m.startswith("B reports") for s, _i, m in sent), sent

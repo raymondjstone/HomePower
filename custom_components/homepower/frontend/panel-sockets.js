@@ -15,7 +15,7 @@ export default (U) => {
     if (!socks.length) return head + `<div class="card empty"><ha-icon icon="mdi:power-socket-uk"></ha-icon><h3>${_t("sockets.no_sockets_yet")}</h3>${_t("sockets.a_socket_is_a_sensor_home")}<button class="btn pri" data-act="add-socket">${_t("sockets.add_a_socket")}</button></div>`;
     const flow = (this.live && this.live.socket_flow) || null;
     const sum = flow ? `<div class="card" style="margin-bottom:12px"><div class="chips"><span class="chip">${_t("sockets.sockets_now")} <b>${fmtW(flow.measured_w)}</b></span>${flow.other_w != null ? `<span class="chip" title="${_t("sockets.the_house_s_use_the_sockets")}">${_t("sockets.unallocated")} <b>${fmtW(flow.other_w)}</b></span>` : ""}${this.live.house_w != null ? `<span class="chip">${_t("sockets.house")} <b>${fmtW(this.live.house_w)}</b></span>` : ""}</div>
-      ${flow.over ? `<p class="hint" style="font-size:13px;color:#b45309;margin:8px 0 0">${_t("sockets.the_sockets_add_up_to_more")}</p>` : ""}</div>` : "";
+      ${flow.over ? `<p class="hint" style="font-size:13px;color:var(--hp-warn);margin:8px 0 0">${_t("sockets.the_sockets_add_up_to_more")}</p>` : ""}</div>` : "";
     const cards = socks.map((s) => {
       const r = live[s.socket_id] || {};
       const state = r.pending ? `<span class="chip">${_t("sockets.waiting_for_the_first_reading")}</span>`
@@ -91,7 +91,7 @@ export default (U) => {
     const watts = /^kw$/i.test(unit) ? v * 1000 : v;
     const neg = !isNaN(v) && (inv ? -watts : watts) < -15 && /^k?w$/i.test(unit);
     const counter = /^[km]?wh$/i.test(unit);
-    box.innerHTML = hint(`${_t("sockets.reads_now", { p0: esc(st.state), p1: unit ? " " + esc(unit) : "", p2: neg ? ` <span style="color:#b45309">${_t("sockets.below_0_tick_reverse_if_it")}</span>` : "", p3: counter ? _t("sockets.an_energy_counter_its_power_is") : "" })}`);
+    box.innerHTML = hint(`${_t("sockets.reads_now", { p0: esc(st.state), p1: unit ? " " + esc(unit) : "", p2: neg ? ` <span style="color:var(--hp-warn)">${_t("sockets.below_0_tick_reverse_if_it")}</span>` : "", p3: counter ? _t("sockets.an_energy_counter_its_power_is") : "" })}`);
     const name = r.getElementById("sk-name");
     if (name && !name.value && st.attributes && st.attributes.friendly_name) name.value = String(st.attributes.friendly_name).replace(/\s+(power|energy|consumption)$/i, "");
   },

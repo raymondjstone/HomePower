@@ -14,16 +14,17 @@ LONDON = ZoneInfo("Europe/London")
 
 
 def half_hours(start_utc, n, value=0.5):
-    return [{"timestamp": (start_utc + timedelta(minutes=30 * i)).strftime("%Y-%m-%d %H:%M"), "value": value} for i in range(n)]
+    """n half hours from start_utc, stamped at their ends as n3rgy does (#758)"""
+    return [{"timestamp": (start_utc + timedelta(minutes=30 * (i + 1))).strftime("%Y-%m-%d %H:%M"), "value": value} for i in range(n)]
 
 
 def test_mac_and_values():
     assert n3.clean_mac("01-23-45-67-89-ab-cd-ef") == "0123456789ABCDEF" and n3.clean_mac(" 01:23:45:67:89:AB:CD:EF ") == "0123456789ABCDEF"
     assert n3.clean_mac("0123") is None and n3.clean_mac("0123456789ABCDEG") is None and n3.clean_mac("") is None
-    rows = n3.values({"values": [{"timestamp": "2026-12-04 00:30", "value": "0.25"}, {"timestamp": "2026-12-04 00:00", "value": 0.5},
-                                 {"timestamp": "2026-12-04 00:00", "value": 0.75}, {"timestamp": "bad", "value": 1},
-                                 {"timestamp": 5, "value": 1}, {"timestamp": "2026-12-04 01:00", "value": None}, "junk",
-                                 {"timestamp": "2026-12-04 01:30", "value": True}]})
+    rows = n3.values({"values": [{"timestamp": "2026-12-04 01:00", "value": "0.25"}, {"timestamp": "2026-12-04 00:30", "value": 0.5},
+                                 {"timestamp": "2026-12-04 00:30", "value": 0.75}, {"timestamp": "bad", "value": 1},
+                                 {"timestamp": 5, "value": 1}, {"timestamp": "2026-12-04 01:30", "value": None}, "junk",
+                                 {"timestamp": "2026-12-04 02:00", "value": True}]})
     assert rows == [(datetime(2026, 12, 4, 0, 0, tzinfo=timezone.utc), 0.75), (datetime(2026, 12, 4, 0, 30, tzinfo=timezone.utc), 0.25)]
     for bad in (None, {}, {"values": "x"}):
         with pytest.raises(n3.N3Error):

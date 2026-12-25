@@ -13,6 +13,10 @@ There is no power setpoint, so control is coarse, as for EcoFlow's cloud batteri
   Auto    the backup reserve, operation mode and grid-charging switch as they were before HomePower changed them (kept
           across a restart)
 
+Tesla takes a backup reserve of 0-80 % or 100 %: anything between is reset to 80 % (NetZero's API notes, #752), which would
+drain a battery held at 92 % to 80 %. So a Hold above 80 % is a reserve of 100 % (with grid charging off only solar adds to it),
+and a charge to 81-99 % is one to 100 % whose grid charging is switched off when the target is reached.
+
 Tesla's battery power sensor reads + while discharging; HomePower turns it round (+ charging). A kW sensor is read as W.
 """
 from __future__ import annotations
@@ -23,11 +27,13 @@ import logging
 import math
 
 from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.reserve import IN_USE, Reserve, percent
 from ..core.strategies import BAD, num
 
 _LOGGER = logging.getLogger(__name__)
 
 SELF = "self_consumption"
+TOP_RESERVE = 80              # the highest backup reserve below 100 % that Tesla takes
 
 
 class PowerwallError(Exception):
@@ -104,10 +110,36 @@ class PowerwallDriver:
     async def _call(self, domain: str, service: str, data: dict[str, Any]) -> None:
         await self.hass.services.async_call(domain, service, data, blocking=True)
 
+    async def reserve(self) -> Reserve | None:
+        """The backup reserve (#788): the user's own, which is the saved one while HomePower has it raised."""
+        now = percent(num(self._value("reserve")))
+        if now is None:
+            return None
+        if self.orig is not None:
+            return Reserve(percent(self.orig.get("reserve")), raised=now, locked=IN_USE)
+        return Reserve(now, note="Tesla takes 0-80 % or 100 %.")
+
+    def kept_back(self) -> int:
+        return percent(num(self._value("reserve")) if self.orig is None else self.orig.get("reserve")) or 0
+
+    async def set_reserve(self, level: int, on: bool | None = None) -> None:
+        if TOP_RESERVE < level < 100:
+            raise ValueError(f"Tesla takes a reserve of 0-{TOP_RESERVE} % or 100 %")
+        await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": level})
+
+    async def renew(self) -> None:
+        """Each cycle while HomePower may write: a charge to 81-99 % has its grid charging switched off at the target."""
+        stop, soc = num((self.orig or {}).get("stop")), num(self._value("soc"))
+        if stop is not None and soc is not None and soc >= stop and self._value("grid_charge") == "on":
+            await self._call("switch", "turn_off", {"entity_id": self.ent["grid_charge"]})
+
     async def apply(self, desired: Desired) -> None:
         if desired.mode not in self.config.caps.supported_modes:
             raise ValueError(f"cannot {desired.mode.value}")
         if desired.mode is Mode.AUTO:
+            # unavailable, its entities take the commands without an error and do nothing: not handed back, tried again (#829)
+            if not (await self.read()).online:
+                raise PowerwallError(f"not handed back: {self.last_error}")
             o = self.orig or {}
             if o.get("reserve") is not None:
                 await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": o["reserve"]})
@@ -125,7 +157,13 @@ class PowerwallDriver:
             reserve = max(self.config.caps.min_soc, int(math.ceil(soc))) if soc is not None else int(own.get("reserve") or 0)
         else:
             reserve = int(desired.target_soc or 100)
-        self.remember({**{k: v for k, v in own.items() if k != "held"}, "held": desired.mode.value})
+        kept: dict[str, Any] = {**{k: v for k, v in own.items() if k not in ("held", "stop")}, "held": desired.mode.value}
+        if TOP_RESERVE < reserve < 100:
+            if desired.mode is Mode.CHARGE:
+                kept["stop"] = reserve
+            # (held with no switch to keep it off the grid: 80 %, rather than buying the rest at any price)
+            reserve = 100 if desired.mode is Mode.CHARGE or self.ent.get("grid_charge") else TOP_RESERVE
+        self.remember(kept)
         if self.ent.get("mode") and self._value("mode") != SELF:
             await self._call("select", "select_option", {"entity_id": self.ent["mode"], "option": SELF})
         grid_on = desired.mode is Mode.CHARGE              # Hold: never from the grid, whatever the user's own setting

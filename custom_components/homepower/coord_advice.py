@@ -10,6 +10,7 @@ Part of HomePowerCoordinator (coordinator.py), kept in its own file so each file
 the coordinator itself and use its state."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, cast
 
 import time as _time
@@ -23,7 +24,7 @@ from .core.meter import unit_key
 from .core.models import Actual
 from .core.rates import RateTable, to_main_units
 from .core.weather import to_celsius
-from .coord_base import _LOGGER, _real
+from .coord_base import _LOGGER, _real, answer
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -36,6 +37,7 @@ if TYPE_CHECKING:
     from .manager import HomePowerManager
 
 HINTS_EVERY_S = 300          # the setup hints (each a look through Home Assistant's sensors) are worked out at most this often
+LOST_H = 12                   # an entity that said "storm" or "away" and then drops out still counts for this long (#798, #801)
 STORM_HOLD_S = 3600          # backup mode from a number stays on this long after the number last said "storm"
 WEATHER_EVERY_S = 3600       # the forecast for gusts and the night's low is asked for at most this often
 FROST_GUESS_H = 6            # with no cold night recorded yet, a heater's power is assumed to run this long
@@ -64,6 +66,7 @@ class AdviceMixin:
         _rates: Any
         _combined: Any
         _house_now: Any
+        _floor_pct: Any
         _usage_wh: Any
         _forecast_by_day: Any
         _state_temp: Any
@@ -89,6 +92,7 @@ class AdviceMixin:
         self.out_log = OutLog(d.get("out_log"))             # each battery's lifetime energy out by day, for the warranty (#291)
         self._advice_last: dict[str, float] = {}          # meter totals at the last cycle (each step's energy is the difference)
         self._advice_wall: float | None = None
+        self._paid_per_kwh: dict[str, float] = {}         # what this cycle's charging cost each battery (0 for its share of solar)
         self._storm_until = -1e18
         self._advice_weather: dict[str, Any] = {}          # from the hourly forecast: gusts, the night's low, Energy's price sensor
         self._advice_weather_at = -1e18
@@ -135,13 +139,14 @@ class AdviceMixin:
             if act is None or not act.online:
                 continue
             stored = act.soc / 100 * c.capacity_wh / 1000 if act.soc is not None and c.capacity_wh > 0 else None
-            self.losses.add(day, did, wall, d_in, d_out, stored, act.power_w, self.ledger.stored_cost(did) if d_in > 0 else None)
+            self.losses.add(day, did, wall, d_in, d_out, stored, act.power_w, self._paid_per_kwh.get(did))
             self.power_eff.add(day, did, wall, stored, act.power_w, d_in, d_out)
             kwh, own = self._lifetime_out(did, act)
             self.out_log.add(day, did if own else f"{did}|hp", kwh)     # (the two counts kept apart: they are not comparable)
             if act.soc is not None:
-                usable += max(0.0, act.soc - c.min_soc) / 100 * c.capacity_wh / 1000
-                causes[did] = import_cause(act.soc, c.min_soc, act.power_w, c.max_discharge_w)
+                floor = self._floor_pct(a)
+                usable += max(0.0, act.soc - floor) / 100 * c.capacity_wh / 1000
+                causes[did] = import_cause(act.soc, floor, act.power_w, c.max_discharge_w)
         grid_kwh = self._step("grid_in")
         self.peak_import.add(now, grid_kwh, price, self._cheap_now, usable, causes)
         socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale") else r.get("w"))
@@ -250,6 +255,30 @@ class AdviceMixin:
         except (TypeError, ValueError):
             return None
 
+    def _storm_entity_on(self) -> bool:
+        """The entity that turns backup mode on: only "off" (or anything else it says) ends the storm (#798)."""
+        return self._held_on("storm_seen", self.settings.storm_entity, lambda state: state == "on")
+
+    def _held_on(self, key: str, ent: str, is_on: Callable[[str], bool]) -> bool:
+        """Is an entity on? One that was on and is then unavailable, unknown or gone is still taken as on for LOST_H, over a
+        restart too (`key`: where that is kept in the event state)."""
+        now = dt_util.utcnow()
+        st = self.hass.states.get(ent) if ent else None
+        lost = st is None or st.state in ("unavailable", "unknown")
+        if st is not None and not lost and is_on(st.state):
+            self._event_state[key] = [ent, now.isoformat()]
+            return True
+        seen = self._event_state.get(key)
+        if seen is None:
+            return False
+        try:
+            if ent and lost and seen[0] == ent and timedelta() <= now - datetime.fromisoformat(seen[1]) < timedelta(hours=LOST_H):
+                return True
+        except (TypeError, ValueError, IndexError, KeyError):       # a damaged save
+            pass
+        self._event_state.pop(key, None)
+        return False
+
     def _storm_number_on(self) -> bool:
         s = self.settings
         if not s.storm_number_entity or (s.storm_below is None and s.storm_above is None):
@@ -285,10 +314,14 @@ class AdviceMixin:
             return
         self._advice_busy, self._advice_weather_at = True, _time.monotonic()
         try:
-            now, out = dt_util.now(), cast("dict[str, Any]", {})
+            now, out, was = dt_util.now(), cast("dict[str, Any]", {}), self._advice_weather
             if gusts:
                 out["gust"] = max_gust(await self._forecast_list(s.storm_number_entity, "hourly"), now)
-                out["gust_for"] = s.storm_number_entity
+                out["gust_for"], out["gust_at"] = s.storm_number_entity, now
+                # no forecast this hour (the service is down, as in a storm it may be): the last one still counts for a while (#802)
+                if out["gust"] is None and was.get("gust") is not None and was.get("gust_for") == s.storm_number_entity \
+                        and now - was["gust_at"] < timedelta(hours=LOST_H):
+                    out["gust"], out["gust_at"] = was["gust"], was["gust_at"]
             if frost:
                 night = date.fromisoformat(night_of(now) or now.date().isoformat())
                 low = None
@@ -299,11 +332,14 @@ class AdviceMixin:
                 wst = self.hass.states.get(s.weather_entity)
                 unit = (wst.attributes.get("temperature_unit") if wst is not None else None) or "°C"
                 out["night"], out["low"] = night.isoformat(), None if low is None else round(to_celsius(low, unit), 1)
+                out["low_for"] = s.weather_entity
+                if low is None and was.get("night") == out["night"] and was.get("low_for") == s.weather_entity:
+                    out["low"] = was.get("low")          # no forecast this hour: what it last said of this night (#802)
             if s.outage_calendar:              # planned power cuts (#293): the next two weeks of the calendar
                 try:
-                    reply = await self.hass.services.async_call(
+                    reply = await answer(self.hass.services.async_call(
                         "calendar", "get_events", {"entity_id": s.outage_calendar, "start_date_time": now.isoformat(),
-                                                   "end_date_time": (now + timedelta(days=14)).isoformat()}, blocking=True, return_response=True)
+                                                   "end_date_time": (now + timedelta(days=14)).isoformat()}, blocking=True, return_response=True))
                     out["outages"], out["outages_for"] = calendar_spans(reply, s.outage_calendar), s.outage_calendar
                 except Exception:  # noqa: BLE001 - a calendar that cannot be read: the last cuts read are kept
                     _LOGGER.debug("planned power cuts unavailable from %s", s.outage_calendar, exc_info=True)
@@ -318,8 +354,8 @@ class AdviceMixin:
 
     async def _forecast_list(self, entity: str, kind: str) -> list[Any]:
         try:
-            reply = await self.hass.services.async_call("weather", "get_forecasts", {"entity_id": entity, "type": kind},
-                                                        blocking=True, return_response=True)
+            reply = await answer(self.hass.services.async_call("weather", "get_forecasts", {"entity_id": entity, "type": kind},
+                                                               blocking=True, return_response=True))
             return list((cast("dict[str, Any]", reply or {}).get(entity) or {}).get("forecast") or [])
         except Exception:  # noqa: BLE001 - not every weather entity gives every kind of forecast
             _LOGGER.debug("weather forecast (%s) unavailable for %s", kind, entity, exc_info=True)
@@ -434,7 +470,7 @@ class AdviceMixin:
         end, hours = after
         use = self._usage_wh(end, hours)
         cap = sum(a_.config.caps.capacity_wh for a_ in self.adapters) / 1000
-        floor = round(sum(a_.config.caps.min_soc * a_.config.caps.capacity_wh for a_ in self.adapters) / (cap * 1000)) if cap else 0
+        floor = round(sum(self._floor_pct(a_) * a_.config.caps.capacity_wh for a_ in self.adapters) / (cap * 1000)) if cap else 0
         solar = self._forecast_by_day(now).get(end.date().isoformat())
         s = self.settings
         target = sized_target(None if use is None else use / 1000, solar, s.engine.forecast_share, cap, floor, s.sized_margin_pct)
