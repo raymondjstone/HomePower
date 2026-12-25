@@ -217,6 +217,9 @@ for (const tab of tabs) {
   must(`phone, tab ${tab}: names on the day chart and the history buttons are whole (#782)`, !cut.length, cut.join(", "));
   must(`phone, tab ${tab}: renders and fits the width`, info.cards > 0 && !info.overflowX && !info.wide.length, JSON.stringify({ overflowX: info.overflowX, wide: info.wide }));
   await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
+  await page.setViewportSize({ width: 320, height: 640 });       // a small phone, or one with larger text (#858)
+  must(`narrow phone, tab ${tab}: fits the width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2));
+  await page.setViewportSize({ width: 390, height: 844 });
 }
 
 // the Anker app's schedule editor (#618) on a phone: every slot's fields fit the width, for an E5000 Pro and an X1
