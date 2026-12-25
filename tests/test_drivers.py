@@ -1065,6 +1065,18 @@ def test_setting_changes_ignore_live_figures():
     assert all(_PRIVATE_KEY.search(k) for k in ("wifiPassword", "pwd", "gpsLat", "longitude", "bmsSn", "ipAddr"))
 
 
+def test_ecoflow_state_of_health_stays_between_live_updates():
+    """#846: sent over the live feed only; each full reading (without it) made the sensor unknown again."""
+    import asyncio
+    d = eco(dict(ES5000))
+    assert asyncio.run(d.read()).soh is None
+    d.merge_push({"cmsBattSoh": 99.0})
+    for new, want in (({}, 99.0), ({"soh": 0}, 99.0), ({"soh": 98}, 98.0), ({}, 98.0)):
+        d.api, d._cache, d._pushed = FakeApi({**ES5000, **new}), None, 0.0
+        assert asyncio.run(d.read()).soh == want
+    assert d.changes == []
+
+
 def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():
     """#314: with live updates, a change arriving in a push is folded in at once; the next poll would see no difference."""
     import asyncio

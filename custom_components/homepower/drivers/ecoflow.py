@@ -506,6 +506,8 @@ class EcoFlowStreamDriver:
             return self._cache[1] if self._cache else Actual(online=False)
         try:
             q = normalise(await self.api.quota(self.sn))
+            if q and self._soh(q) is None and (soh := self._soh(self._state)) is not None:
+                q = {**q, "soh": soh}          # sent over the live feed only: the last one stays (#846)
             self._note_changes(self._state, q)
             self._state, self._polled, self._pushed = dict(q), time.monotonic(), 0.0
             self.last_quota, self.last_error, self.auth_failed = q, None, False
