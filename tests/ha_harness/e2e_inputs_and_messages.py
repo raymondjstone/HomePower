@@ -241,6 +241,16 @@ async def figures(h):
     assert blocks(ev, "0.9") == {"charge"} and blocks(ev, "0.7") == set() == blocks(ev, "0.9") and blocks(ev, "7.2")      # (about 1 kW: #843)
     h.hass.states.async_remove(ev)
     assert coord._load_blocks() == {"charge"}
+    # Home Assistant restarts while the car charges, and its charger loads later than HomePower: still busy (#852)
+    from custom_components.homepower.coordinator import HomePowerCoordinator
+    h.mgr.advice_data = coord.advice_dump()
+    again = HomePowerCoordinator(h.hass, h.entry, h.mgr, *h.mgr.build())
+    again.apply_settings({"load_rules": [{"entity": ev, "above_w": 1000, "block": "charge"}]})
+    assert again._load_blocks() == {"charge"}
+    again.apply_settings({"load_rules": [], "ev_protect": True})                 # (found by itself before: not among the sensors now)
+    assert again._load_blocks() == {"discharge"}
+    again.apply_settings({"load_rules": [{"entity": ev, "above_w": 1000, "block": "charge"}], "ev_protect": True})
+    assert again._load_blocks() == {"charge"}
     coord._load_seen = {k: v - LI.LOAD_LOST_S for k, v in coord._load_seen.items()}
     assert coord._load_blocks() == set() and coord._load_seen == {}
     put(h, "sensor.exp", "500", unit_of_measurement="W")

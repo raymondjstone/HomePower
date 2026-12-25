@@ -340,11 +340,12 @@ class ReportsMixin:
                              or bool(s.export_rates_entity))
 
     def _big_loads(self) -> list[str]:
-        """EV-charger / heat-pump power sensors no load rule covers (looked for at most every 5 minutes)."""
+        """EV-charger / heat-pump power sensors no load rule covers (looked for at most every 5 minutes, and every 30 s in the
+        first quarter of an hour, while other integrations are still loading, #852)."""
         now = _time.monotonic()
         cache = getattr(self, "_big_cache", None)
-        if cache is not None and now - cache[0] < 300 and cache[1] == repr(self.settings.load_rules):
-            return cast("list[str]", cache[2])
+        if cache is not None and now - cache[0] < (300 if now - cache[3] > 900 else 30) and cache[1] == repr(self.settings.load_rules):
+            return list(cache[2])
         from .core.loads import big_load_sensors
 
         try:
@@ -354,8 +355,8 @@ class ReportsMixin:
         except Exception:  # noqa: BLE001 - only a suggestion
             _LOGGER.debug("big-load search failed", exc_info=True)
             found = []
-        self._big_cache = (now, repr(self.settings.load_rules), found)
-        return found
+        self._big_cache = (now, repr(self.settings.load_rules), found, now if cache is None else cache[3])
+        return list(found)
 
     def pv_view(self, did: str) -> dict[str, Any] | None:
         """One X1's solar strings for the panel: live volts, amps and watts with each string's health."""

@@ -126,7 +126,11 @@ class InputsMixin:
         was, seen, mono = self._load_seen, {}, _time.monotonic()
         rules = list(self.settings.load_rules)
         if getattr(self.settings, "ev_protect", False):
-            rules += [{"entity": e, "above_w": 1000, "block": "discharge"} for e in self._big_loads()]
+            found = self._big_loads()
+            # (one that was busy and has gone with its integration is not found among the sensors now, #852)
+            found += [e for e, w in was if w == 1000 and e not in found and e not in {r["entity"] for r in rules}
+                      and ((st := self.hass.states.get(e)) is None or st.state == "unavailable")]
+            rules += [{"entity": e, "above_w": 1000, "block": "discharge"} for e in found]
         for r in rules:
             st, key = self.hass.states.get(r["entity"]), (r["entity"], r.get("above_w"))
             active: bool | None = None                 # None: no reading

@@ -18,6 +18,7 @@ from datetime import date, datetime, timedelta
 
 from homeassistant.util import dt as dt_util
 
+from .core import recent
 from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, import_cause,
                           max_gust, night_low, night_of, outage_window, peak_text, sized_target, storm_from_number, yearly_cost)
 from .core.meter import unit_key
@@ -93,8 +94,10 @@ class AdviceMixin:
         self._advice_last: dict[str, float] = {}          # meter totals at the last cycle (each step's energy is the difference)
         self._advice_wall: float | None = None
         self._paid_per_kwh: dict[str, float] = {}         # what this cycle's charging cost each battery (0 for its share of solar)
-        self._storm_until = -1e18
-        self._advice_weather: dict[str, Any] = {}          # from the hourly forecast: gusts, the night's low, Energy's price sensor
+        # _advice_weather is from the hourly forecast: gusts, the night's low, Energy's price sensor, planned power cuts
+        self._advice_weather: dict[str, Any]
+        self._load_seen, self._event_seen, self._storm_until, self._advice_weather = recent.load(
+            d.get("recent"), dt_util.utcnow(), _time.monotonic())
         self._advice_weather_at = -1e18
         self._advice_busy = False
         self.frost_view: dict[str, Any] = {}
@@ -104,7 +107,9 @@ class AdviceMixin:
     def advice_dump(self) -> dict[str, Any]:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
                 "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump(),
-                "out_log": self.out_log.dump(), **self.extras_dump()}
+                "out_log": self.out_log.dump(), "recent": recent.dump(dt_util.utcnow(), _time.monotonic(), self._load_seen,
+                                                                      self._event_seen, self._storm_until, self._advice_weather),
+                **self.extras_dump()}
 
     def _forget_advice(self, did: str) -> None:
         self.losses.forget(did)
