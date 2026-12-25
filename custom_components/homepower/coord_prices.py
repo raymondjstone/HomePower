@@ -68,6 +68,7 @@ class PricesMixin:
         _carbon_checked: float
         _fetch_json: Any
         _event_seen: dict[str, float]
+        _dispatch_last: tuple[str, list[Any]]
         _exp_table: Any
         _prices_seen: dict[str, tuple[list[Slot], str | None]]   # each price sensor's last prices, and their unit (#800)
         _price_lists: dict[str, list[Slot]]                      # the lists of price sensors that have none themselves (#811)
@@ -120,20 +121,33 @@ class PricesMixin:
         return table
 
     def _dispatches(self) -> list[Any]:
-        """The coming Intelligent Octopus dispatches from the chosen entity (Settings > Tariff), as (start, end) instants."""
+        """The coming Intelligent Octopus dispatches from the chosen entity (Settings > Tariff), as (start, end) instants. While
+        it gives no reading, those it last listed (#853)."""
         from .core.dispatch import dispatch_windows
 
         ent = getattr(self.settings, "dispatch_entity", "")
         st = self.hass.states.get(ent) if ent else None
-        return dispatch_windows(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) if st is not None else []
+        found = dispatch_windows(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) if st is not None else []
+        if ent and not found and _lost(st):
+            return list(self._dispatch_last[1]) if self._dispatch_last[0] == ent else []
+        self._dispatch_last = (ent, found)
+        return found
 
     def _dispatching(self) -> bool:
-        """Is an Intelligent Octopus dispatch running now (the entity is on, or now is inside one it lists)?"""
+        """Is an Intelligent Octopus dispatch running now (the entity is on, or now is inside one it lists)? One that drops out
+        while on still counts for EVENT_LOST_S: the batteries must not be let into the car meanwhile (#853)."""
         from .core.dispatch import running
 
         ent = getattr(self.settings, "dispatch_entity", "")
         st = self.hass.states.get(ent) if ent else None
-        return st is not None and (st.state == "on" or running(self._dispatches(), dt_util.utcnow()))
+        if not ent:
+            return False
+        mono = _time.monotonic()
+        if st is not None and st.state == "on":
+            self._event_seen[ent] = mono
+        elif not _lost(st):
+            self._event_seen.pop(ent, None)
+        return mono - self._event_seen.get(ent, -1e18) < EVENT_LOST_S or running(self._dispatches(), dt_util.utcnow())
 
     def _dispatch_found(self) -> str:
         """The Octopus Energy integration's dispatching sensor, when there is one and none is chosen yet (shown in Settings)."""

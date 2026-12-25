@@ -50,6 +50,17 @@ async def dispatches(h):
     assert coord._dispatching()
     hass.states.async_set(DISPATCH, "off", {})
     assert not coord._dispatching()
+    # it drops out while on: still running for a while, and the slots it listed stand (#853)
+    from custom_components.homepower import coord_prices as CP
+    hass.states.async_set(DISPATCH, "on", wins)
+    assert coord._dispatching() and coord._dispatches()
+    hass.states.async_set(DISPATCH, "unavailable", {})
+    assert coord._dispatching() and coord._dispatches() and coord._rates().price_at(now) == 0.07
+    coord._event_seen[DISPATCH] -= CP.EVENT_LOST_S
+    assert coord._dispatching()                                   # (now is inside one it listed)
+    hass.states.async_remove(DISPATCH)
+    coord._dispatch_last = ("binary_sensor.other", coord._dispatch_last[1])
+    assert not coord._dispatching() and coord._dispatches() == []
     # a rates sensor and no cheap rate typed in: the cheapest coming slot is the dispatch's price
     hass.states.async_set(DISPATCH, "on", wins)
     hass.states.async_set("sensor.agile", "20", {"rates": [slot(now - timedelta(minutes=30), 0.5, 20.0), slot(now, 0.5, 25.0), slot(now + timedelta(hours=2), 0.5, 12.0)]})

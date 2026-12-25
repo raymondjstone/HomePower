@@ -96,7 +96,7 @@ class AdviceMixin:
         self._paid_per_kwh: dict[str, float] = {}         # what this cycle's charging cost each battery (0 for its share of solar)
         # _advice_weather is from the hourly forecast: gusts, the night's low, Energy's price sensor, planned power cuts
         self._advice_weather: dict[str, Any]
-        self._load_seen, self._event_seen, self._storm_until, self._advice_weather = recent.load(
+        self._load_seen, self._event_seen, self._storm_until, self._advice_weather, self._dispatch_last = recent.load(
             d.get("recent"), dt_util.utcnow(), _time.monotonic())
         self._advice_weather_at = -1e18
         self._advice_busy = False
@@ -108,7 +108,8 @@ class AdviceMixin:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
                 "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump(),
                 "out_log": self.out_log.dump(), "recent": recent.dump(dt_util.utcnow(), _time.monotonic(), self._load_seen,
-                                                                      self._event_seen, self._storm_until, self._advice_weather),
+                                                                      self._event_seen, self._storm_until, self._advice_weather,
+                                                                      self._dispatch_last),
                 **self.extras_dump()}
 
     def _forget_advice(self, did: str) -> None:
