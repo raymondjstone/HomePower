@@ -11,7 +11,7 @@ Everything here only records and works out figures; the coordinator decides what
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from math import ceil
 from statistics import median
 from typing import Any
@@ -514,7 +514,8 @@ def outage_window(spans: list[tuple[datetime, datetime, str]], now: datetime, le
     if not ahead:
         return None
     a, b, name = ahead[0]
-    active = a - timedelta(hours=lead_h) <= now
+    # (in UTC: taken off the local time, the hours before it are one out over a clock change, #857)
+    active = a.astimezone(timezone.utc) - timedelta(hours=lead_h) <= now
     return {"start": a.isoformat(), "end": b.isoformat(), "summary": name, "active": active, "under_way": a <= now}
 
 

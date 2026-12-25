@@ -338,3 +338,14 @@ def test_a_level_that_only_moves_up_and_down_is_no_standby_loss():
         log.add("2026-12-01", "a", i * 10.0, 0, 0, 5.0 + 0.005 * (i % 2) - i * 0.0001, 0.0, None)      # 0.2 kWh lost in all
         log.add("2026-12-01", "b", i * 10.0, 0, 0, 5.0 + i * 0.0001, 0.0, None)                        # rising: no loss
     assert [log.view(x, "2026-12-02")["days"][0]["idle_kwh"] for x in ("a", "b")] == [pytest.approx(0.2, abs=0.02), 0.0]
+
+
+def test_the_hours_before_a_planned_cut_are_real_ones_over_a_clock_change():
+    """#857: an all-day cut on 30 March, 24 hours of notice: the clocks go forward on the 29th."""
+    from zoneinfo import ZoneInfo
+
+    from core.advice import calendar_spans, outage_window
+    london = ZoneInfo("Europe/London")
+    spans = calendar_spans({"c": {"events": [{"start": "2026-03-30", "end": "2026-03-31", "summary": "x"}]}}, "c")
+    active = [outage_window(spans, datetime(2026, 3, 28, h, m, tzinfo=london), 24)["active"] for h, m in ((22, 59), (23, 1))]
+    assert active == [False, True]
