@@ -326,6 +326,19 @@ def test_load_rule_holds_a_battery_on_its_own_control():
     assert mode(feeding, grid_w=4000.0, overrides={"a": Desired(Mode.AUTO)}) is Mode.AUTO                # the user's own word
 
 
+def test_a_dull_day_reserve_holds_a_battery_on_its_own_control():
+    """#844: not only the discharging HomePower asked for stops at the reserve."""
+    def told(soc, held=False, **kw):
+        d = dev(soc=soc, power=0.0 if held else -800.0, mode=Mode.HOLD if held else Mode.AUTO, release=held)
+        r = compute(world([replace(d, commanded=Mode.HOLD) if held else d], **{"reserve_floor_pct": 40, "grid_w": 0.0, **kw}))
+        return (r.wants["a"].mode, r.reasons["a"]) if "a" in r.wants else None
+    at = (Mode.HOLD, "held at the reserve of 40%")
+    assert told(41) == told(20) == told(42.5, True, grid_w=800.0) == told(41, grid_w=None) == at
+    assert told(43) is None and told(5, reserve_floor_pct=0) is None and told(None) is None
+    assert told(41, True, grid_w=-900.0)[0] is Mode.AUTO and told(43.5, True, grid_w=800.0)[0] is Mode.AUTO    # solar to spare; charged
+    assert told(12, reserve_floor_pct=10) is None                                   # (no higher than its own minimum)
+
+
 def test_backup_mode_charges_to_reserve_and_raises_discharge_floor():
     st = Settings(import_limit_w=None, backup_pct=50)
     r = compute(world([dev(soc=30)], settings=st, backup_active=True))

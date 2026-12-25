@@ -77,7 +77,7 @@ def test_a_battery_at_its_goal_is_kept_there_when_nothing_clearly_cheaper_comes_
     slightly = table(lambda t: .25 if t < T0 + timedelta(hours=1) else .24)
     assert compute(world([dev(soc=80)], rates=slightly, goals=goal)).reasons["a"] == GOAL    # 4 % cheaper later: the losses are more
     # below a reserve raised for a dull day, the same
-    assert compute(world([dev(soc=20)], rates=FLAT, goals=[Goal("g", frozenset(), 20, time(7))], reserve_floor_pct=35)).reasons["a"] == GOAL
+    assert compute(world([dev(soc=20)], rates=FLAT, goals=[Goal("g", frozenset(), 20, time(7))], reserve_floor_pct=35)).reasons["a"] == "held at the reserve of 35%"
     # cheaper hours to come, but the goal needs all of them: what is given now would be bought back now as well
     full = [Goal("g", frozenset(), 100, time(1))]
     ends = table(lambda t: .28 if t < T0 + timedelta(hours=2) else .07)

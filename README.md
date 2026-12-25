@@ -1075,7 +1075,7 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   battery is told to charge from the grid does not count: that is cut to the room under the limit instead.
 - **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
 - **Overall caps** on total charge and total discharge power across all batteries. A battery that picks its own charge rate only
-  charges when the cap has room for its full rate.
+  charges when the cap has room for its full rate. They limit what HomePower tells the batteries: one on its own control follows the house.
 - **Charge-level limits:** each battery's minimum charge is respected with a margin so it does not flap on and off.
 - **Protect loads:** don't charge and/or discharge while a chosen entity is on or above a power (EV charger, heat pump...).
   The setup check points out the power sensor of a common EV charger (evcc, zappi, Ohme, Wallbox, Tesla, KEBA, Easee, Hypervolt,
@@ -1379,7 +1379,7 @@ small), so a card has something to show the day it is switched on.
 - **Frost protection**: on a night whose forecast low (the weather entity in Settings > Cold weather) is below the level
   you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
   power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
-  Like the other reserves it applies to batteries HomePower controls.
+  Like the other reserves it applies to batteries HomePower controls; one on its own control is held at the reserve.
 - **Planned power cuts** (Settings > Backup & away): pick a calendar whose events are planned power cuts (type in the
   network operator's notice, or use a calendar integration that carries them). From the hours you set (6 by default)
   before each cut until it ends, backup mode is on, so the batteries go into the cut topped up to the backup reserve and

@@ -19,7 +19,7 @@ from .dayplan import ROUND_TRIP, DayPlan
 from .events import GOAL_ID as EVENT_GOAL_ID
 from .goals import Goal, next_deadline
 from .insights import auto_target_soc
-from .grid import PEAK_MARGIN, apply_load_rules, backup_desired, export_guard, peak_shave, split_power
+from .grid import BACKUP_MARGIN, PEAK_MARGIN, apply_load_rules, backup_desired, export_guard, peak_shave, split_power
 from .limits import apply_totals, charge_ceiling, soc_guard
 from .models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from .report import hold_for_dearer
@@ -625,17 +625,23 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             guarded = apply_load_rules(guarded, w.load_blocks)
         res.wants[did] = guarded
 
-    # ---- 3b. a battery on its own control follows the house, and would run the car as well: held while such a load is busy (#843).
-    # Not with solar to spare beyond the load (it goes into the battery), nor while it charges itself; not with the grid down.
-    if "discharge" in w.load_blocks:
+    # ---- 3b. a battery on its own control follows the house, and would run the car as well, or go below a reserve kept for a
+    # dull day or a frosty night: held while such a load is busy (#843) and at that reserve (#844). Not with solar to spare (it
+    # goes into the battery), nor while it charges itself; not with the grid down.
+    if "discharge" in w.load_blocks or w.reserve_floor_pct:
         for d in w.devices:
             did, caps, wanted = d.config.device_id, d.config.caps, res.wants.get(d.config.device_id)
             if (wanted is not None and (wanted.mode is not Mode.AUTO or res.reasons[did] in ("manual override", "backup reserve"))
                     or not d.controllable or not d.actual.online or d.actual.off_grid or Mode.HOLD not in caps.supported_modes):
                 continue
-            is_held, flow = d.commanded is Mode.HOLD, d.actual.power_w or 0.0
+            is_held, flow, soc = d.commanded is Mode.HOLD, d.actual.power_w or 0.0, d.actual.soc
+            reserve = (w.reserve_floor_pct > caps.min_soc and soc is not None        # (released a little higher than it is held)
+                       and soc < w.reserve_floor_pct + BACKUP_MARGIN + (1 if is_held else 0))
+            if "discharge" not in w.load_blocks and not reserve:
+                continue
             if is_held or flow < -50 if before is None else flow <= 50 and before > (-150 if is_held else 50):
-                res.wants[did], res.reasons[did] = Desired(Mode.HOLD), LOAD_REASON
+                res.wants[did] = Desired(Mode.HOLD)
+                res.reasons[did] = LOAD_REASON if "discharge" in w.load_blocks else f"held at the reserve of {w.reserve_floor_pct}%"
 
     # ---- 4. grid guards for batteries nobody has instructed (not on a reading too old to steer by: stuck on export, the
     # export guard would charge from the grid for good; on import, peak shaving would discharge to the floor)
