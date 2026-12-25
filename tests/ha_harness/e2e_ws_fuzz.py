@@ -109,6 +109,5 @@ async def main():
     assert not bad, sorted(bad)
     assert TALLY.get("ok", 0) > 500 and TALLY.get("err", 0) > 100, TALLY        # junk that got past the schemas, both ways
     print("E2E WS FUZZ OK", TALLY)
-    sys.stdout.flush(); os._exit(0)
 
 asyncio.run(main())

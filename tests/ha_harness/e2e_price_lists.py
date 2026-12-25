@@ -176,7 +176,6 @@ async def main():
     print("restart  : the prices known before it are used until the sensor is back")
     print("other    : a plain sensor is left alone, the lists go")
     print("E2E_PRICE_LISTS OK")
-    os._exit(0)
 
 
 asyncio.run(main())

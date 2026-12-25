@@ -616,6 +616,9 @@ async def appliances(h):
         table(*prices)
         await coord._run_appliances(now)
         assert (r12.start, r12.price) == want and len(calls) == n_calls, (prices, r12)
+    r12.price = 0.5                                                  # (would move) the same prices again: not planned again
+    await coord._run_appliances(now)
+    assert (r12.start, r12.price) == (at(5), 0.5), r12
     coord._rates = lambda: None                                      # and the prices gone: it stays where it is
     await coord._run_appliances(now)
     assert (r12.start, r12.state) == (at(5), "waiting")
