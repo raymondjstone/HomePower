@@ -322,7 +322,7 @@ export default (U) => {
     const urls = (this._csvUrls ||= new Map());          // one blob per distinct content: not a new one (never freed) on every refresh
     if (!urls.has(csv)) {
       if (urls.size >= 12) { const [k, u] = urls.entries().next().value; URL.revokeObjectURL(u); urls.delete(k); }
-      urls.set(csv, URL.createObjectURL(new Blob([csv], { type: "text/csv" })));
+      urls.set(csv, URL.createObjectURL(U.csvBlob(csv)));
     }
     return `<a class="btn sm" download="${esc(file)}" href="${urls.get(csv)}">${_t("insights.download_csv")}</a>`;
   },

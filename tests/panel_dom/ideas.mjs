@@ -204,6 +204,7 @@ check((await blob.text()) === `"'=HYPERLINK(""x"")","-0.41","'@a","+1","Go","-2"
   URL.createObjectURL = (b) => { regBlob = b; return "blob:r"; };
   await el._showRegisters(dev.device_id);
   URL.createObjectURL = realUrl; el._hass.callWS = ws;
+  check([...new Uint8Array(await regBlob.arrayBuffer())].slice(0, 3).join() === "239,187,191", "a CSV says it is UTF-8, so Excel shows accents and the pound sign (#845)");
   const line = (await regBlob.text()).split("\n")[1];
   // the list's filter still works once the tab has been left and drawn again (#705)
   el.tab = "diagnostics"; el._diag = { devices: { [dev.device_id]: { name: "A", driver: "anker_modbus" } } }; el._render(); el.tab = "help"; el._render(); el.tab = "diagnostics"; el._render();

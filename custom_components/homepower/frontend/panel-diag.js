@@ -177,7 +177,7 @@ export default (U) => {
     const csv = [_t("diag.register_name_access_type_holding_input"), ...rows.map((x) => [x.a, x.nm, x.acc, x.kind, x.h ?? "", x.i ?? "", x.t, x.d, x.lb].map(U.csvCell).join(","))].join("\n");      // (a register's text or a note like a formula is not run)
     const urls = (this._regUrls ||= {});
     if (urls[id]) URL.revokeObjectURL(urls[id]);            // the previous listing's download: freed, not kept for the life of the page
-    const url = (urls[id] = URL.createObjectURL(new Blob([csv], { type: "text/csv" })));
+    const url = (urls[id] = URL.createObjectURL(U.csvBlob(csv)));
     const dev = (this.data.devices.find((d) => d.device_id === id) || {}).name || id;
     this._regRows = this._regRows || {}; this._regRows[id] = rows;
     const body = (this._regBody ||= {})[id] = (only, q) => rows.filter((x) => (!only || x.nm) && (!q || `${x.a} ${x.nm} ${x.t} ${x.lb}`.toLowerCase().includes(q))).map((x) =>
