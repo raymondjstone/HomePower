@@ -265,6 +265,8 @@ def unit_kind(unit: Any) -> str | None:
     cur = u.rsplit("/", 1)[0]
     if u.endswith("/mwh"):
         return "main"
+    if str(unit).strip().startswith("GBp"):          # (the financial code for pence; GBP is pounds, #856)
+        return "pence"
     if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx", "rp", "rp.", "rappen", "gr", "gr.", "grosz"):
         return "pence"
     return "main" if cur else None

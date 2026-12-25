@@ -89,6 +89,7 @@ def test_hundredths_of_other_currencies_are_known():
     from core.rates import unit_kind
     for u in ("Rp./kWh", "Rp/kWh", "gr/kWh", "øre/kWh", "ct/kWh", "p/kWh"):
         assert unit_kind(u) == "pence", u
+    assert unit_kind("GBp/kWh") == unit_kind(" GBp / kWh") == "pence" and unit_kind("GBP/kWh") == unit_kind("gbp/kWh") == "main"        # (#856)
     for u in ("CHF/kWh", "PLN/kWh", "zł/kWh", "kr/kWh", "Kr./kWh", "DKK/kWh", "Ft/kWh", "Kč/kWh", "EUR/MWh"):
         assert unit_kind(u) == "main", u
 
