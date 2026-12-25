@@ -127,6 +127,7 @@ GOAL_TOLERANCE_PTS = 1.5   # an idle battery this close to a goal's target is le
 ROUND_TRIP = 0.85          # energy back out of a battery for each unit put in (charge and discharge losses together)
 EXPORT_REASON = "paid export"
 EVENT_REASON = "grid event"
+LOAD_REASON = "held: a protected load is running"
 PAID_REASON = "paid to import"
 SOAK_REASON = "export price below zero"
 DISPATCH_REASON = "Intelligent Octopus dispatch (the house is on the cheap rate)"
@@ -623,6 +624,18 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         if res.reasons[did] not in ("manual override", "backup reserve"):
             guarded = apply_load_rules(guarded, w.load_blocks)
         res.wants[did] = guarded
+
+    # ---- 3b. a battery on its own control follows the house, and would run the car as well: held while such a load is busy (#843).
+    # Not with solar to spare beyond the load (it goes into the battery), nor while it charges itself; not with the grid down.
+    if "discharge" in w.load_blocks:
+        for d in w.devices:
+            did, caps, told = d.config.device_id, d.config.caps, res.wants.get(d.config.device_id)
+            if (told is not None and (told.mode is not Mode.AUTO or res.reasons[did] in ("manual override", "backup reserve"))
+                    or not d.controllable or not d.actual.online or d.actual.off_grid or Mode.HOLD not in caps.supported_modes):
+                continue
+            is_held, flow = d.commanded is Mode.HOLD, d.actual.power_w or 0.0
+            if is_held or flow < -50 if before is None else flow <= 50 and before > (-150 if is_held else 50):
+                res.wants[did], res.reasons[did] = Desired(Mode.HOLD), LOAD_REASON
 
     # ---- 4. grid guards for batteries nobody has instructed (not on a reading too old to steer by: stuck on export, the
     # export guard would charge from the grid for good; on import, peak shaving would discharge to the floor)

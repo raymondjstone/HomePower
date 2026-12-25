@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 
 
 # where each kind of grid source is set up in the panel (the setup check sends you there while it is silent, #539)
+LOAD_LEAVE = 0.8          # a busy load is over below this share of its rule's power
 LOAD_LOST_S = 600        # a busy load whose sensor drops out still counts as busy for this long (#799)
 _GRID_TAB = {"sensor": "settings", "meter": "meters", "battery": "inverters", "cloud": "inverters", "glow": "ihd", "ihd": "ihd"}
 
@@ -130,7 +131,8 @@ class InputsMixin:
                 # the threshold is in watts: a charger reporting 7.2 kW must count as 7200 W, or the rule never fires
                 scale = {"kw": 1000.0, "mw": 1e6, "milliw": 0.001}.get(unit_key(st.attributes.get("unit_of_measurement")), 1.0)
                 try:
-                    active = _real(st.state) * scale > r["above_w"]
+                    # (busy until it is clearly below: one that draws about that much would switch the batteries each cycle, #843)
+                    active = _real(st.state) * scale > r["above_w"] * (LOAD_LEAVE if key in was else 1.0)
                 except (TypeError, ValueError):
                     pass
             else:

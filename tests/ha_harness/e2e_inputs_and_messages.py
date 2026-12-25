@@ -238,6 +238,7 @@ async def figures(h):
     assert blocks(heat, "off") == set() and blocks(heat, "unavailable") == set() and blocks(ev, "7.2") == {"charge"}
     assert blocks(ev, "unavailable") == blocks(ev, "unknown") == blocks(ev, "nan") == {"charge"}
     assert blocks(ev, "0.1") == set() and blocks(ev, "unavailable") == set() and blocks(ev, "7.2") == {"charge"}
+    assert blocks(ev, "0.9") == {"charge"} and blocks(ev, "0.7") == set() == blocks(ev, "0.9") and blocks(ev, "7.2")      # (about 1 kW: #843)
     h.hass.states.async_remove(ev)
     assert coord._load_blocks() == {"charge"}
     coord._load_seen = {k: v - LI.LOAD_LOST_S for k, v in coord._load_seen.items()}

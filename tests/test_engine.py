@@ -308,6 +308,24 @@ def test_load_rule_blocks_discharge_but_not_override():
     assert r.wants["a"].mode is Mode.DISCHARGE
 
 
+def test_load_rule_holds_a_battery_on_its_own_control():
+    """#843: self-use follows the house, the car included."""
+    def mode(d, **kw):
+        r = compute(world([d], load_blocks=kw.pop("blocks", {"discharge"}), **kw))
+        return r.wants["a"].mode if "a" in r.wants else None
+    feeding = dev(power=-3000.0)
+    held = replace(dev(mode=Mode.HOLD, release=True), commanded=Mode.HOLD)
+    assert mode(feeding, grid_w=4000.0) is mode(feeding) is mode(held, grid_w=7000.0) is mode(held) is Mode.HOLD
+    assert mode(held, grid_w=7000.0, blocks=set()) is mode(held, grid_w=-500.0) is Mode.AUTO             # over, or solar to spare
+    assert mode(held, grid_w=-100.0) is Mode.HOLD and mode(dev(), grid_w=-100.0) is None                 # (no switching around nothing)
+    assert mode(feeding, grid_w=4000.0, blocks={"charge"}) is None
+    assert mode(dev(power=2000.0), grid_w=9000.0) is None                                                # charging itself
+    assert mode(dev(power=-3000.0, controllable=False), grid_w=4000.0) is None
+    assert mode(replace(feeding, actual=replace(feeding.actual, off_grid=True)), grid_w=None) is None    # it runs the house
+    assert mode(feeding, grid_w=4000.0, schedules=[sched(mode=Mode.AUTO, power=None)]) is Mode.HOLD
+    assert mode(feeding, grid_w=4000.0, overrides={"a": Desired(Mode.AUTO)}) is Mode.AUTO                # the user's own word
+
+
 def test_backup_mode_charges_to_reserve_and_raises_discharge_floor():
     st = Settings(import_limit_w=None, backup_pct=50)
     r = compute(world([dev(soc=30)], settings=st, backup_active=True))
