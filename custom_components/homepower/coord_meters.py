@@ -17,6 +17,7 @@ from .coord_base import _LOGGER, OFFLINE_ALERT_AFTER_S, OTHER_SOLAR, _cancelling
 from .drivers.local_http import err_words
 
 if TYPE_CHECKING:
+    from .core.insights import Diverter
     from homeassistant.core import HomeAssistant
 
     from .core.alerts import AlertTracker
@@ -51,6 +52,7 @@ class CoordMetersMixin:
         _live_grid: Any
         _grid_taken: Any
         grid_shift: float
+        diverter: Diverter
 
     def set_meters(self, meters: list[tuple[dict[str, Any], Any]]) -> None:
         """The smart meters to read (manager.build_meters): readings of a removed meter are forgotten."""
@@ -355,6 +357,9 @@ class CoordMetersMixin:
         srcs = self._limiters()
         if not srcs and not held:
             return
+        load = self.hass.states.get(s.divert_entity) if s.divert_entity and self.diverter.starting else None
+        if load is not None and load.state != "unavailable":
+            return                 # the spare solar is about to go to the surplus load: not cut from under it (#839)
         exp = self._export_price_now(rates, now)          # (its own price: import prices need not be known, #713)
         active = bool(s.solar_curtail and not getattr(self, "paused", False) and not s.dry_run)
         allow = curtail.allowance(active, exp, s.engine.export_limit_w)

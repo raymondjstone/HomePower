@@ -643,6 +643,11 @@ class Diverter:
         self._since: float | None = None
         self._want: bool | None = None
 
+    @property
+    def starting(self) -> bool:
+        """There is spare solar for it: it goes on once that has lasted HOLD_S."""
+        return self._want is True and not self.on
+
     def decide(self, now_s: float, soc: float | None, grid_w: float | None, export_w: int, min_soc: int, cheap: bool = False) -> str | None:
         """Returns "on" / "off" when the switch should change, else None. grid_w: + importing, - exporting.
         `cheap`: it is a cheap-rate period, so the load may run (and keeps running) whatever the sun is doing."""

@@ -265,7 +265,37 @@ async def solar_limit(h):
                     c._curtail_at = -1e18
                     await c._curtail_solar(None, 40000.0, None)
                     assert not c._curtail_sent                # (a damaged one, and a meter that is gone)
-    c.meters, c.settings = [], replace(c.settings, solar_curtail=False)
+    # with a surplus load as well: it gets the solar, rather than the limit cutting it before the load has started (#839)
+    dev.update(limit=800.0, sent=[], loses=0)
+    lag, scale, unit, step, load = 0, 1.0, "W", 1, {"on": False}
+    c._init_curtail({})
+    c.settings = replace(c.settings, divert_entity="switch.i", divert_export_w=300, divert_min_soc=50)
+    c.diverter = type(c.diverter)()
+    c._export_price_now = lambda rates, now: -0.05
+    hass.services.async_register("homeassistant", "turn_on", lambda call: load.__setitem__("on", True))
+    c._curtail_grid = lambda: 150.0 + 600.0 * load["on"] - solar()
+    for t in range(0, 1800, 10):
+        dev["now"] = t
+        while dev["sent"] and dev["sent"][0][0] <= t:
+            dev["limit"] = dev["sent"].pop(0)[1]
+        show()
+        hass.states.async_set("switch.i", "on" if load["on"] else "off")
+        await c._divert(float(t), {}, c._curtail_grid())
+        await c._curtail_solar(None, float(t), None)
+        await hass.async_block_till_done()
+    assert load["on"] and dev["limit"] > 700, (load, dev)
+    load["on"], c.diverter = False, type(c.diverter)()         # ... but a load that does not answer is not waited for
+    hass.states.async_set("switch.i", "unavailable")
+    for t in range(1800, 2400, 10):
+        dev["now"] = t
+        while dev["sent"] and dev["sent"][0][0] <= t:
+            dev["limit"] = dev["sent"].pop(0)[1]
+        show()
+        await c._divert(float(t), {}, c._curtail_grid())
+        await c._curtail_solar(None, float(t), None)
+        await hass.async_block_till_done()
+    assert not load["on"] and dev["limit"] == 150, (load, dev)
+    c.meters, c.settings = [], replace(c.settings, solar_curtail=False, divert_entity="")
     print("limit    : the solar limit is back at the user's own, late, lost or in coarse steps")
 
 
