@@ -160,6 +160,17 @@ async def run_and_sun(h):
                 minutes.append(s / 60)
         assert minutes[0] == 12 and last - 1 < minutes[-1] <= last + 1 and len(minutes) == round((minutes[-1] - minutes[0]) * 6) + 1, (sun_ends, minutes[0], minutes[-1])
         assert c.appliances["r"].state == "done" and not c.diverter.on and not h.mgr.divert_on
+    # its diverter's power: all it takes while the run has it on, back to its lowest afterwards
+    power = []
+    hass.services.async_register("number", "set_value", lambda call: power.append(call.data["value"]))
+    c.settings = replace(c.settings, divert_power_entity="number.d")
+    for state, now, want in (("running", 5e4, 3000), ("done", 5.1e4, 0)):
+        c.appliances["r"].state = state
+        hass.states.async_set("number.d", "0" if state == "running" else "3000", {"min": 0, "max": 3000, "step": 50})
+        await c._divert(now, {}, 900.0)
+        await hass.async_block_till_done()
+        assert power[-1] == want, power
+    c.settings = replace(c.settings, divert_power_entity="")
     # stopping HomePower: a run's switch is left on (the run goes on after the restart), the spare solar's is not
     for running in (True, False):
         c.appliances["r"].state = "running" if running else "done"

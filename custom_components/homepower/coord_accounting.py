@@ -127,8 +127,10 @@ class AccountingMixin:
             self.hass.async_create_task(self.manager.save_runtime())
             left = act == "off" and s.divert_entity not in self._divert_told_off
             self._log("divert", f"{s.divert_entity} left on for its appliance run (no surplus)" if left else f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
-        # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import
-        await self._divert_power(now_s, self.diverter.on, grid, cheap and soc is not None, act == "on")
+        # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import, and
+        # while an appliance run has the load on (left at its lowest, the run would heat nothing, #840)
+        run = self.run_has(s.divert_entity)
+        await self._divert_power(now_s, self.diverter.on or run, grid, run or cheap and soc is not None, act == "on")
 
     async def _divert_off(self, ent: str, now_s: float) -> None:
         """The surplus load switched off, and remembered until its switch reads off: one that does not answer at that moment
