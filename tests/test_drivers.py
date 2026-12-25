@@ -1077,6 +1077,25 @@ def test_ecoflow_state_of_health_stays_between_live_updates():
     assert d.changes == []
 
 
+def test_ecoflow_charge_level_keeps_the_live_feeds_decimals():
+    """#850: the cloud's whole number replaced them every five minutes: 99.7, 100, 99.7..."""
+    import asyncio
+    d = eco({"soc": 100, "powGetBpCms": 0})
+
+    def poll(soc):
+        d.api, d._cache, d._pushed = FakeApi({"soc": soc, "powGetBpCms": 0}), None, 0.0
+        return asyncio.run(d.read()).soc
+    assert poll(100) == 100
+    d.merge_push({"f32ShowSoc": 99.7})
+    assert poll(100) == poll(100) == 99.7 and poll(98) == 98 and poll(98.4) == 98.4        # (another level: the cloud's)
+    d.merge_push({"f32ShowSoc": 97.6})
+    d._fine = (97.6, d._fine[1] - 1000)
+    assert poll(98) == 98                                              # the live feed long quiet
+    d.merge_push({"f32ShowSoc": 98.0})
+    d.merge_push({"powGetBpCms": 5})
+    assert d._fine is None and poll(98) == 98
+
+
 def test_ecoflow_a_setting_changed_in_a_live_update_is_listed():
     """#314: with live updates, a change arriving in a push is folded in at once; the next poll would see no difference."""
     import asyncio

@@ -230,6 +230,9 @@ def _first(q: dict[str, Any], *keys: str, positive: bool = False) -> float | Non
     return None
 
 
+FINE_LEVEL_S = 900.0       # the live feed's charge level stands this long beside the cloud's whole number
+
+
 class EcoFlowStreamDriver:
     logs_link = True         # logs its own read failures and recovery
     auth_failed = False      # EcoFlow refused the account keys at the last read
@@ -259,6 +262,7 @@ class EcoFlowStreamDriver:
         self.hub = hub                  # shared live (MQTT) connection for this account, or None
         self._state: dict[str, Any] = {}          # last full reading with live updates merged in
         self._pushed = 0.0              # when a live update last arrived
+        self._fine: tuple[float, float] | None = None       # its charge level with decimals, and when that came (live feed)
         self._polled = 0.0              # when the full reading was last fetched
         self.data_at = 0.0              # when the reading read() last returned was taken (a cached one can be minutes old)
         self._orig_val = dict(orig) if orig else None   # STREAM 5000: reserve switch/level and mode before HomePower changed them
@@ -350,6 +354,9 @@ class EcoFlowStreamDriver:
         self._state.update(flat)
         self.last_quota = dict(self._state)
         self._pushed = time.monotonic()
+        level = self._level(self._state) if self._level(flat) is not None else None
+        if level is not None:
+            self._fine = (level, self._pushed) if level != int(level) else None
 
     @staticmethod
     def _mode(reserve: float | None, soc: float | None, min_soc: float | None) -> Mode:
@@ -364,11 +371,27 @@ class EcoFlowStreamDriver:
         return Mode.AUTO
 
     @staticmethod
+    def _level(q: dict[str, Any]) -> float | None:
+        return next((float(q[k]) for k in ("f32ShowSoc", "soc", "cmsBattSoc") if isinstance(q.get(k), (int, float)) and 0 < q[k] <= 100), None)
+
+    def _with_live(self, q: dict[str, Any]) -> dict[str, Any]:
+        """A full reading from the cloud, with what only the live feed says kept: the state of health (#846), and the charge
+        level's decimals while the cloud's whole number agrees with them (#850)."""
+        kept: dict[str, Any] = {}
+        if q and self._soh(q) is None and (soh := self._soh(self._state)) is not None:
+            kept["soh"] = soh
+        level = self._level(q)
+        if (self._fine is not None and level is not None and level == int(level) and abs(level - self._fine[0]) < 1
+                and time.monotonic() - self._fine[1] < FINE_LEVEL_S):
+            kept["f32ShowSoc"] = self._fine[0]
+        return {**q, **kept}
+
+    @staticmethod
     def _decode(q: dict[str, Any], min_soc: float | None = None) -> Actual:
         reserve = _first(q, "backupReverseSoc")
         if reserve is None and q.get("backupSocOnOff"):
             reserve = _first(q, "backupSoc")      # STREAM 5000 series: the same reserve, behind an on/off switch
-        soc = next((float(q[k]) for k in ("f32ShowSoc", "soc", "cmsBattSoc") if isinstance(q.get(k), (int, float)) and 0 < q[k] <= 100), None)
+        soc = EcoFlowStreamDriver._level(q)
         if soc is None:
             soc = _guess(q, r"soc", _BAD_SOC, positive=True)
         # Newer STREAM models (e.g. the AC 5000) report sysEnergyStreamReport-bpSoc / bpPwr / gridPwr / pvPwr / loadPwr.
@@ -505,9 +528,7 @@ class EcoFlowStreamDriver:
                 self.data_at = self._cache[0]          # backing off: do not ask again yet (the last reading, as old as it is)
             return self._cache[1] if self._cache else Actual(online=False)
         try:
-            q = normalise(await self.api.quota(self.sn))
-            if q and self._soh(q) is None and (soh := self._soh(self._state)) is not None:
-                q = {**q, "soh": soh}          # sent over the live feed only: the last one stays (#846)
+            q = self._with_live(normalise(await self.api.quota(self.sn)))
             self._note_changes(self._state, q)
             self._state, self._polled, self._pushed = dict(q), time.monotonic(), 0.0
             self.last_quota, self.last_error, self.auth_failed = q, None, False

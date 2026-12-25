@@ -97,8 +97,8 @@ class LossLog:
         if stored_kwh is not None and power_w is not None and abs(power_w) < IDLE_W:
             if last is not None and 0 < wall - last[1] <= MAX_STEP_S:
                 r["idle_s"] = (r.get("idle_s") or 0.0) + wall - last[1]       # how long it sat idle: its drain is per hour of that
-                if stored_kwh < last[0]:
-                    r["idle"] = (r["idle"] or 0.0) + last[0] - stored_kwh
+                # its net fall: a level that moves a tenth up and down loses nothing (only the falls gave 9 % a day, #849)
+                r["idle"] = (r["idle"] or 0.0) + last[0] - stored_kwh
             self._idle[did] = (stored_kwh, wall)
         _trim(self.days, self.KEEP_DAYS)
 
@@ -124,7 +124,7 @@ class LossLog:
             rows.append({"day": day, "in_kwh": round(r["in"] or 0.0, 2), "out_kwh": round(r["out"] or 0.0, 2),
                          "loss_kwh": None if loss is None else round(loss, 2),
                          "cost": None if loss is None or price is None else round(loss * price, 3),
-                         "idle_kwh": round(r["idle"] or 0.0, 2), "idle_h": round((r.get("idle_s") or 0.0) / 3600, 2)})
+                         "idle_kwh": round(max(0.0, r["idle"] or 0.0), 2), "idle_h": round((r.get("idle_s") or 0.0) / 3600, 2)})
         if not rows:
             return {"days": [], "loss_kwh_day": None, "cost_day": None, "idle_kwh_day": None, "share": None,
                     "left_out": left_out} if left_out else None

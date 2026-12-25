@@ -25,14 +25,14 @@ def test_losses_day_and_view():
     for i in range(3):                                                    # idle, drifting down 0.1 a step
         log.add("2026-12-01", "a", 180.0 + 60 * i, 0.0, 0.0, 5.3 - 0.1 * i, 3, None)
     log.add("2026-12-01", "a", 400.0, 0.0, 0.0, 5.0, 3, None)           # a long gap: not drain
-    log.add("2026-12-01", "a", 430.0, 0.0, 0.0, 5.2, 3, None)           # rising while idle: no drain, the new level kept
+    log.add("2026-12-01", "a", 430.0, 0.0, 0.0, 5.2, 3, None)           # rising while idle: taken off again (#849)
     log.add("2026-12-01", "b", 0.0, 1.0, 0.0, None, None, 0.2)          # level never known: no loss
     log.add("2026-12-02", "a", 500.0, 0.0, 0.0, 5.0, 0, None)
     v = log.view("a", "2026-12-02")
     d = v["days"][0]
     assert d["in_kwh"] == 2.0 and d["out_kwh"] == 1.5 and d["loss_kwh"] == pytest.approx(0.3) and d["cost"] == pytest.approx(0.03)
     assert d["idle_h"] == pytest.approx(round(250 / 3600, 2))           # idle from 180 s to 430 s
-    assert d["idle_kwh"] == pytest.approx(0.3) and v["share"] == pytest.approx(15.0) and v["cost_day"] == pytest.approx(0.03)
+    assert d["idle_kwh"] == pytest.approx(0.1) and v["share"] == pytest.approx(15.0) and v["cost_day"] == pytest.approx(0.03)
     vb = log.view("b", "2026-12-02")
     assert vb["loss_kwh_day"] is None and vb["cost_day"] is None and vb["share"] is None and vb["days"][0]["cost"] is None
     assert log.view("c", "2026-12-02") is None and log.view("a", "2026-12-01") is None     # today is not over
@@ -329,3 +329,12 @@ def test_calendar_spans_and_outage_window():
     nxt = outage_window(spans, at(8, 14), 6)
     assert nxt["summary"] == "all day" and nxt["start"] == "2026-12-10T00:00:00+00:00" and not nxt["active"]
     assert outage_window(spans, at(11, 1), 6) is None
+
+
+def test_a_level_that_only_moves_up_and_down_is_no_standby_loss():
+    """#849: only the falls were added up."""
+    log = LossLog()
+    for i in range(2000):
+        log.add("2026-12-01", "a", i * 10.0, 0, 0, 5.0 + 0.005 * (i % 2) - i * 0.0001, 0.0, None)      # 0.2 kWh lost in all
+        log.add("2026-12-01", "b", i * 10.0, 0, 0, 5.0 + i * 0.0001, 0.0, None)                        # rising: no loss
+    assert [log.view(x, "2026-12-02")["days"][0]["idle_kwh"] for x in ("a", "b")] == [pytest.approx(0.2, abs=0.02), 0.0]
