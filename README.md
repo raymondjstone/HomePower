@@ -563,7 +563,8 @@ the expensive hours, the zero-import battery's too. It never holds while solar i
 window are priced at the cheap rate, so goals and the day plan can use them and everything that asks "is it cheap now?"
 counts them. Only Octopus's own smart charging counts: a bump charge you ask for in the app is billed at the normal rate,
 so it is left out, as the Octopus Energy integration does. While a dispatch runs, the batteries are held (the zero-import battery too), so they are not emptied into the
-car while the house is on the cheap rate anyway.
+car while the house is on the cheap rate anyway. If the sensor drops out during a dispatch, they stay held for 10 minutes more, or to
+the end of the slot it had listed.
 
 **Below-zero prices** (optional, off by default; Agile "plunge" slots): while you are paid to import, every battery that can
 charge fills up whatever the goals say, and the Solar surplus switch is turned on. While exporting would cost money (an export
@@ -1383,7 +1384,8 @@ small), so a card has something to show the day it is switched on.
 - **Planned power cuts** (Settings > Backup & away): pick a calendar whose events are planned power cuts (type in the
   network operator's notice, or use a calendar integration that carries them). From the hours you set (6 by default)
   before each cut until it ends, backup mode is on, so the batteries go into the cut topped up to the backup reserve and
-  keep it. The calendar is read every hour; nothing is sent outside Home Assistant.
+  keep it. The calendar is read every hour, and while it does not answer the cuts last read stand (also over a restart);
+  nothing is sent outside Home Assistant.
 - **Voice** (Settings > Advice and extras, English): ask Assist "what is the battery level", "how long would the
   batteries last" (the same cautious figure as *If the grid went down now*), "start / stop backup mode" or "pause / resume
   HomePower". Switching it on writes HomePower's sentences to `custom_sentences/en/homepower.yaml` in your configuration

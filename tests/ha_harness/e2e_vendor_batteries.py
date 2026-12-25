@@ -2,6 +2,7 @@
 HomePower (never in the battery's settings), and a battery's password is never sent to the panel, a backup or diagnostics."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
+import sys
 
 import custom_components.homepower.manager as M
 from custom_components.homepower.core.serde import device_from_dict
@@ -25,11 +26,15 @@ CLASSES = {"alphaess": "AlphaEssDriver", "huawei_luna2000": "HuaweiDriver", "mar
            "hoymiles_hibattery": "HoymilesDriver", "tesla_powerwall": "PowerwallDriver",
            "apsystems_ezhi": "EzhiDriver"}
 
+LOADED = set(sys.modules)          # what importing HomePower alone loads
 
 async def main():
     h = await _home.Home().start(batteries=())
     mgr, coord = h.mgr, h.coord
     try:
+        # their modules are loaded with the integration, off the event loop: Home Assistant reports a late one as a blocking call (#854)
+        late = [d for d, (cls, _needs) in M.VENDOR_DRIVERS.items() if cls.__module__ not in LOADED]
+        assert late == [], late
         # every profile builds its own driver
         for kind, conn in {**CONN, "apsystems_ezhi": {"host": "10.0.0.18"}}.items():
             cfg = device_from_dict({"device_id": kind, "name": kind, "kind": kind, "capacity_wh": 5000, "max_charge_w": 2000,

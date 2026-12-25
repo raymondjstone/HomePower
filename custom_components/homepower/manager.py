@@ -41,23 +41,25 @@ from .drivers.ecoflow import EcoFlowApi, EcoFlowError, EcoFlowStreamDriver
 from .drivers.ecoflow_modbus import EcoFlowModbusDriver
 from .drivers.ecoflow_live import EcoFlowLive
 from .drivers.apsystems import EzhiDriver
-
-# driver -> (module, class, what it is built with): modbus (orig), http (session + orig), homewizard (session + tokens),
-# hass (Home Assistant), hass+orig
-VENDOR_DRIVERS: dict[str, tuple[str, str, str]] = {
-    "alphaess": ("alphaess", "AlphaEssDriver", "modbus"), "huawei": ("huawei", "HuaweiDriver", "modbus"),
-    "marstek": ("marstek", "MarstekDriver", "modbus"), "solis": ("solis", "SolisDriver", "modbus"),
-    "sungrow": ("sungrow", "SungrowDriver", "modbus"), "solax": ("solax", "SolaxDriver", "modbus"),
-    "foxess": ("foxess", "FoxEssDriver", "modbus"), "victron": ("victron", "VictronDriver", "modbus"),
-    "sunsynk": ("sunsynk", "SunsynkDriver", "modbus"), "solaredge": ("solaredge", "SolarEdgeDriver", "modbus"),
-    "sigenergy": ("sigenergy", "SigenergyDriver", "modbus"),
-    "zendure": ("zendure", "ZendureDriver", "http"), "sessy": ("sessy", "SessyDriver", "http"),
-    "indevolt": ("indevolt", "IndevoltDriver", "http"),
-    "homewizard_battery": ("homewizard_battery", "HomeWizardBatteryDriver", "homewizard"),
-    "hoymiles": ("hoymiles", "HoymilesDriver", "hass"), "tesla_powerwall": ("powerwall", "PowerwallDriver", "hass+orig"),
-    "zendure_ha": ("zendure_ha", "ZendureHaDriver", "hass+orig"),
-}
 from .drivers.modbus_generic import GenericModbusDriver
+from .drivers.alphaess import AlphaEssDriver
+from .drivers.foxess import FoxEssDriver
+from .drivers.homewizard_battery import HomeWizardBatteryDriver
+from .drivers.hoymiles import HoymilesDriver
+from .drivers.huawei import HuaweiDriver
+from .drivers.indevolt import IndevoltDriver
+from .drivers.marstek import MarstekDriver
+from .drivers.powerwall import PowerwallDriver
+from .drivers.sessy import SessyDriver
+from .drivers.sigenergy import SigenergyDriver
+from .drivers.solaredge import SolarEdgeDriver
+from .drivers.solax import SolaxDriver
+from .drivers.solis import SolisDriver
+from .drivers.sungrow import SungrowDriver
+from .drivers.sunsynk import SunsynkDriver
+from .drivers.victron import VictronDriver
+from .drivers.zendure import ZendureDriver
+from .drivers.zendure_ha import ZendureHaDriver
 from .manager_anker import AnkerMixin
 from .manager_ecoflow_app import EcoFlowAppMixin
 from .manager_details import DetailsMixin
@@ -78,6 +80,18 @@ if TYPE_CHECKING:
 
 
 _LOGGER = logging.getLogger(__name__)
+
+# driver -> (class, what it is built with): modbus (orig), http (session + orig), homewizard (session + tokens),
+# hass (Home Assistant), hass+orig
+VENDOR_DRIVERS: dict[str, tuple[Any, str]] = {
+    "alphaess": (AlphaEssDriver, "modbus"), "huawei": (HuaweiDriver, "modbus"), "marstek": (MarstekDriver, "modbus"),
+    "solis": (SolisDriver, "modbus"), "sungrow": (SungrowDriver, "modbus"), "solax": (SolaxDriver, "modbus"),
+    "foxess": (FoxEssDriver, "modbus"), "victron": (VictronDriver, "modbus"), "sunsynk": (SunsynkDriver, "modbus"),
+    "solaredge": (SolarEdgeDriver, "modbus"), "sigenergy": (SigenergyDriver, "modbus"), "zendure": (ZendureDriver, "http"),
+    "sessy": (SessyDriver, "http"), "indevolt": (IndevoltDriver, "http"),
+    "homewizard_battery": (HomeWizardBatteryDriver, "homewizard"), "hoymiles": (HoymilesDriver, "hass"),
+    "tesla_powerwall": (PowerwallDriver, "hass+orig"), "zendure_ha": (ZendureHaDriver, "hass+orig"),
+}
 
 
 BATTERY_SENSOR_SUFFIXES = ("soc", "power", "solar", "target", "efficiency", "cycles", "pv_total", "soh", "measured_capacity",
@@ -292,11 +306,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         return HaEntityAdapter(self.hass, cfg)
 
     def _vendor_driver(self, driver: str, cfg: DeviceConfig) -> Any:
-        """The drivers of #450-#468, each from its own module (imported when first used)."""
-        import importlib
-
-        module, name, needs = VENDOR_DRIVERS[driver]
-        cls = getattr(importlib.import_module(f".drivers.{module}", __package__), name)
+        """The drivers of #450-#468."""
+        cls, needs = VENDOR_DRIVERS[driver]
         did = cfg.device_id
         kept = {"orig": self.ecoflow_orig.get(did), "on_orig": partial(self._keep_orig, did)}
         if needs == "modbus":
