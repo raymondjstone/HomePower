@@ -39,6 +39,7 @@ if TYPE_CHECKING:
 
 HEAT_EVERY_S = 60.0            # heating targets looked at at most once a minute
 HEAT_TIMEOUT_S = 10.0
+HEAT_SETTLE_S = 900.0          # how long a heater (a cloud thermostat is asked every few minutes) may still show its old target
 BILL_FROM_START_MIN = 15       # HomePower's day counts as whole when its first step came within this many minutes of midnight
 MORNING_H = 8                  # the once-a-day judgements (bill, panels) and the year's report are sent from this hour
 GOOD_CACHE_S = 5.0             # the good-time figures, shared by the entities that update together
@@ -90,6 +91,7 @@ class MoreMixin:
         self.heat_held: dict[str, heatstore.Held] = {k: h for k, v in heat.items() if isinstance(k, str) and (h := heatstore.held_from(v))}
         self._heat_skip: dict[str, str] = {}
         self._heat_at = -1e18
+        self._heat_sent: dict[str, tuple[float, float, heatstore.Held | None]] = {}    # target before the last one sent, when, held if it was a put-back
         self.octopus_live: dict[str, Any] = octopus_live.clean(d.get("octopus"))
         self._octo_busy = False
         self._octo_checked = -1e18
@@ -236,19 +238,20 @@ class MoreMixin:
         dear = rates is not None and rates.dear is not None and rates.in_dear_window(now.astimezone(dt_util.DEFAULT_TIME_ZONE).time())
         ph = None if hold_off else heatstore.phase(price, ahead, self._cheap_now, self._paid_now, dear)
         jobs: list[tuple[str, float, str, heatstore.Held | None]] = []
+        prior: dict[str, float] = {}
         for ent in list(dict.fromkeys([*s.heat_entities, *self.heat_held])):
             mine = ent in s.heat_entities
             st = self.hass.states.get(ent)
             if st is None:
                 continue
-            if st.state == "off":                     # switched off by the user: not switched on by a new target, and theirs
-                if self.heat_held.pop(ent, None) is not None:
-                    self._log("heat", f"{ent} switched off: left as it is")
-                continue
+            if st.state == "off":        # switched off by the user: not switched on by a new target. What HomePower changed is still
+                continue                 # its own to put back once it is on: forgotten, the raised target became the user's (#831)
             try:
                 cur = _real(st.attributes.get("temperature"))
             except (TypeError, ValueError):
                 cur = None
+            if self._heat_settling(ent, cur, wall):
+                continue
             lo, hi = _num(st.attributes.get("min_temp")), _num(st.attributes.get("max_temp"))
             inc = _num(st.attributes.get("target_temp_step"))
             # a thermostat only while it heats: raised in a cool (or auto) mode it would cool less while cheap, and lowered
@@ -266,16 +269,33 @@ class MoreMixin:
             else:
                 self.heat_held[ent] = held
             if want is not None:
+                prior[ent] = cast("float", cur)            # (a target that does not read gives nothing to set)
                 jobs.append((ent, want, {heatstore.BOOST: "raised (cheap)", heatstore.CUT: "lowered (dearest hours)"}.get(held.phase if held else "", "put back"), before))
         # sent together: a heater slow to answer holds the cycle (and the batteries' control) up once, not once per heater
         done = await asyncio.gather(*(self._set_heat(ent, want) for ent, want, _, _ in jobs))
         for (ent, want, what, before), ok in zip(jobs, done):
             if ok:
+                self._heat_sent[ent] = (prior[ent], wall, before if ent not in self.heat_held else None)
                 self._log("heat", f"{ent} target {what}: {want:g}")
             elif before is None:          # not set: tried again next time, rather than taken for the user's own change
                 self.heat_held.pop(ent, None)
             else:                         # a target that could not be put back stays HomePower's, to be put back next time
                 self.heat_held[ent] = before
+
+    def _heat_settling(self, ent: str, cur: float | None, wall: float) -> bool:
+        """The heater still shows the target it had before the last one sent: its integration reads it only every few minutes.
+        Not taken for the user's own change meanwhile (#832). One put back that never shows it is put back again."""
+        sent = self._heat_sent.get(ent)
+        if sent is None or cur is None:
+            return False
+        before, at, put_back = sent
+        if abs(cur - before) <= heatstore.EPS:
+            if wall - at < HEAT_SETTLE_S:
+                return True
+            if put_back is not None:
+                self.heat_held[ent] = put_back
+        del self._heat_sent[ent]
+        return False
 
     async def _set_heat(self, ent: str, temp: float) -> bool:
         try:
@@ -291,15 +311,16 @@ class MoreMixin:
         back: list[tuple[str, float]] = []
         for ent, h in list(self.heat_held.items()):
             st = self.hass.states.get(ent)
-            if st is not None and st.state in ("unavailable", "unknown"):
-                continue                 # not answering now: still held, and saved, so the next start puts it back (#827)
+            if st is not None and st.state in ("unavailable", "unknown", "off"):
+                continue                 # not answering now, or off: still held, and saved, so the next start puts it back (#827)
             try:
                 cur = _real(st.attributes.get("temperature")) if st is not None else None
             except (TypeError, ValueError):
                 cur = None
             inc = _num(st.attributes.get("target_temp_step")) if st is not None else None
-            if cur is not None and st is not None and st.state != "off" and heatstore.is_ours(cur, h, inc) \
-                    and abs(cur - h.base) > heatstore.EPS:
+            sent = self._heat_sent.get(ent)
+            late = cur is not None and sent is not None and abs(cur - sent[0]) <= heatstore.EPS      # (the new target not shown yet, #832)
+            if cur is not None and (late or heatstore.is_ours(cur, h, inc) and abs(cur - h.base) > heatstore.EPS):
                 back.append((ent, h.base))
             else:
                 self.heat_held.pop(ent, None)

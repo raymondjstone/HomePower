@@ -674,7 +674,8 @@ async def appliances(h):
     # its time up, but the switch will not go off: tried again until it goes, and given up long after the deadline
     coord._rates = lambda: None
     v9 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
-    v10 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
+    hass.states.async_set("switch.washer", "off")
+    v10 = await coord.plan_appliance("switch.washer", 30, (now + dtm.timedelta(minutes=10)).strftime("%H:%M"))
     coord._rates = real_rates
     t9 = max(dtm.datetime.fromisoformat(v9["start"]), dtm.datetime.fromisoformat(v10["start"]))
     await coord._run_appliances(t9)

@@ -114,8 +114,8 @@ class AccountingMixin:
             self._divert_restored = False
             if load.state == "off" and self.diverter.on:      # it went off after all: free to be switched on again (#826)
                 self.diverter.on, self.manager.divert_on = False, ""
-        if act == "on" and load is not None and load.state == "unavailable":
-            self.diverter.on, act = False, None         # its switch does not answer: not taken as running, tried again (#826)
+        if act == "on" and (load is None or load.state == "unavailable"):
+            self.diverter.on, act = False, None         # its switch does not answer (#826), or is not there yet (#834): tried again
         if act:
             if act == "on":
                 self._divert_told_off.pop(s.divert_entity, None)

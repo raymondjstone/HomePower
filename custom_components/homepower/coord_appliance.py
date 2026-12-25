@@ -116,13 +116,17 @@ class ApplianceMixin:
         run = self.appliances.get(run_id)
         if run is None or run.state not in ap.ACTIVE:
             raise ValueError("no such run is waiting")
-        if run.state in ("running", "stopping") and run.switch_off and not await self._switch_appliance(run, "off"):
+        if run.state in ("running", "stopping") and run.switch_off and not self._shared(run) and not await self._switch_appliance(run, "off"):
             # not "cancelled" while the appliance may still be running: it is tried again each minute, and the panel says so
             run.note = f"cancelled, but {run.note}"
             await self.manager.save_runtime()
             raise ValueError(f"{run.note}: {run.entity_id} may still be on")
         run.state, run.note = "done", "cancelled"
         await self.manager.save_runtime()
+
+    def _shared(self, run: ap.Run) -> bool:
+        """Another run has the same switch on: it is not switched off under it (#833)."""
+        return any(r.state == "running" and r.entity_id == run.entity_id and r.id != run.id for r in self.appliances.values())
 
     def _silent(self, entity_id: str) -> bool:
         """Unavailable (or gone): Home Assistant takes a command for it and does nothing, without an error (#828)."""
@@ -197,7 +201,10 @@ class ApplianceMixin:
                 run.state, run.note = "failed", ("missed: it could no longer finish in time"
                                                    + (f" ({NO_ANSWER})" if run.note == NO_ANSWER else ""))
                 continue
-            if what == "finish":
+            if what == "finish" or what == "off" and self._shared(run):
+                if run.state == "stopping":
+                    self._off_tried().pop(run.id, None)
+                    run.note = "cancelled" if run.note.startswith("cancelled") else ""
                 run.state = "done"
                 continue
             if what == "give_up":
