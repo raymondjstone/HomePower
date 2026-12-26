@@ -26,6 +26,7 @@ class OwnCounters:
 
     def __init__(self, data: Any = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[float]]]] = {}
+        self._missing_on: dict[str, str] = {}
         for did, days in (data.items() if isinstance(data, dict) else ()):
             if not isinstance(days, dict):
                 continue
@@ -35,10 +36,19 @@ class OwnCounters:
                     kept[str(day)] = {k: _pair(rec[k]) for k in ("own0", "hp0", "own", "hp")}
             if kept:
                 self.days[str(did)] = kept        # type: ignore[assignment]
+                missing = days.get("missing_on")
+                if isinstance(missing, str) and is_day(missing):
+                    self._missing_on[str(did)] = missing
 
     def update(self, day: str, did: str, own: tuple[float, float] | None, hp: tuple[float, float]) -> None:
-        if own is None or _pair(own) is None:
+        if own is None:
+            kept = self.days.get(did)
+            if kept and day > max(kept):
+                self._missing_on[did] = max(day, self._missing_on.get(did, day))
             return
+        if _pair(own) is None:
+            return
+        self._missing_on.pop(did, None)
         own_l, hp_l = [float(own[0]), float(own[1])], [float(hp[0]), float(hp[1])]
         days = self.days.setdefault(did, {})
         rec = days.get(day)
@@ -57,14 +67,21 @@ class OwnCounters:
 
     def forget(self, did: str) -> None:
         self.days.pop(did, None)
+        self._missing_on.pop(did, None)
 
-    def latest(self, days: tuple[str, ...]) -> dict[str, tuple[float, float]]:
-        """Each battery's own totals as last kept on the newest of these days it reported them (#695)."""
-        return {did: (kept[day]["own"][0], kept[day]["own"][1])
-                for did, kept in self.days.items() if (day := max((d for d in days if d in kept), default=None)) is not None}
+    def latest(self, days: tuple[str, ...] | None = None) -> dict[str, tuple[float, float]]:
+        """The latest saved totals unless the battery was read without them on a later day."""
+        out = {}
+        for did, kept in self.days.items():
+            day = max(kept if days is None else (d for d in days if d in kept), default=None)
+            if day is not None and day >= self._missing_on.get(did, day):
+                charged, discharged = kept[day]["own"]
+                out[did] = (charged, discharged)
+        return out
 
     def dump(self) -> dict[str, Any]:
-        return self.days
+        return {did: {**days, **({"missing_on": self._missing_on[did]} if did in self._missing_on else {})}
+                for did, days in self.days.items()}
 
     def rows(self, did: str, n: int = 7) -> list[dict[str, Any]]:
         """The last n days: what the battery counted and what HomePower counted (kWh), and HomePower's share of it."""

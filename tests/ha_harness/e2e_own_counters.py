@@ -5,10 +5,12 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests"), os.path.dirname(__file__)]
 
 import asyncio
+from datetime import timedelta
 import conftest  # noqa: F401
 import _harness  # noqa: F401
 import _home
 from custom_components.homepower import coord_accounting
+from homeassistant.util import dt as dt_util
 
 
 async def main():
@@ -45,6 +47,19 @@ async def main():
     again = HomePowerCoordinator(h.hass, h.entry, h.mgr, *h.mgr.build())
     assert again._own_last["a"][0] == (1234.5, 987.6), again._own_last
     assert Cycles(again, h.entry, "a", "A", 10000).native_value == round(987.6 / again.adapters[0].config.caps.capacity_wh * 1000, 1)
+    again.stop_listening()
+    last_day = max(h.mgr.own_check_data["a"])
+    older_day = (dt_util.now() - timedelta(days=3)).strftime("%Y-%m-%d")
+    h.mgr.own_check_data = {"a": {older_day: h.mgr.own_check_data["a"][last_day]}}
+    again = HomePowerCoordinator(h.hass, h.entry, h.mgr, *h.mgr.build())
+    assert again._own_last["a"][0] == (1234.5, 987.6), again._own_last
+    again.stop_listening()
+
+    restored_own = again.own_counters
+    restored_own.update(dt_util.now().strftime("%Y-%m-%d"), "a", None, (0.0, 0.0))
+    h.mgr.own_check_data = restored_own.dump()
+    again = HomePowerCoordinator(h.hass, h.entry, h.mgr, *h.mgr.build())
+    assert "a" not in again._own_last, again._own_last
     again.stop_listening()
     # a battery that is offline for long has not stopped reporting them
     real_wait, coord_accounting.OWN_COUNTERS_WAIT_S = coord_accounting.OWN_COUNTERS_WAIT_S, 0.0

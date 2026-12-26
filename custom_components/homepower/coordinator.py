@@ -174,11 +174,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.pv_health = PvHealth(getattr(manager, "pv_health_data", None))   # X1: each solar string against the others
         from .core.tracking import Availability, OwnCounters
         self.own_counters = OwnCounters(getattr(manager, "own_check_data", None))       # its own kWh counters against HomePower's
-        # the counters as last kept (today or yesterday) stand until the battery reports them again: without them its cycles
-        # fell to HomePower's own count for a minute or two at every restart (#695)
-        today = dt_util.now()
-        self._own_last = {did: (own, self._began) for did, own in self.own_counters.latest(
-            tuple(d.strftime("%Y-%m-%d") for d in (today - timedelta(days=1), today))).items()}
+        # After a restart the last reported counters stand, even after several days offline (#695, #878).
+        self._own_last = {did: (own, self._began) for did, own in self.own_counters.latest().items()}
         self.availability = Availability(getattr(manager, "availability_data", None))   # how much of each day it could be read
         from .core.tracking import ReadingLog
         self.reading_log = ReadingLog()                             # the last day of readings, for the debug file (tools/replay.py)

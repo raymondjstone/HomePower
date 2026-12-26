@@ -50,6 +50,30 @@ def test_matching_counters_a_quiet_day_and_a_counter_reset_are_not_a_gap():
     assert OwnCounters("junk").days == {} and OwnCounters({"a": {"d": {"own0": "x"}}}).days == {}
 
 
+def test_restore_old_counters_until_a_later_read_without_them():
+    own = OwnCounters()
+    own.update("2026-11-27", "a", (100.0, 80.0), (30.0, 20.0))
+    own.update("2026-11-28", "a", (110.0, 89.0), (40.0, 29.0))
+    own.update("2026-11-26", "b", (12.0, 10.0), (2.0, 1.0))
+
+    assert OwnCounters(own.dump()).latest() == {"a": (110.0, 89.0), "b": (12.0, 10.0)}
+    own.update("2026-11-28", "a", None, (40.0, 29.0))
+    assert OwnCounters(own.dump()).latest()["a"] == (110.0, 89.0)
+
+    own.update("2026-12-01", "a", (float("nan"), 89.0), (40.0, 29.0))
+    assert OwnCounters(own.dump()).latest()["a"] == (110.0, 89.0)
+
+    own.update("2026-12-01", "a", None, (40.0, 29.0))
+    restored = OwnCounters(own.dump())
+    assert restored.latest() == {"b": (12.0, 10.0)}
+    assert restored.rows("a") == own.rows("a")
+
+    restored.update("2026-12-01", "a", (115.0, 92.0), (45.0, 32.0))
+    assert OwnCounters(restored.dump()).latest()["a"] == (115.0, 92.0)
+    restored.forget("a")
+    assert "a" not in restored.dump()
+
+
 def test_the_batterys_own_round_trip():
     oc = OwnCounters()
     oc.update("2026-11-28", "a", (100.0, 80.0), (0.0, 0.0))
