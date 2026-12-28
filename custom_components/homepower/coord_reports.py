@@ -464,10 +464,15 @@ class ReportsMixin:
             conns += [{"serial": one.strip()} for r in getattr(self, "meter_readings", {}).values() if r.info.get("serial")
                       for one in str(r.info["serial"]).split(",")]
         # (a connection's device_id: a Hoymiles' id from its MQTT topics, its serial; not HomePower's own battery ids, #655)
-        keys = ("access_key", "secret_key", "password", "token") + (("host", "battery_host", "sn", "serial", "mac", "device_id") if strict else ())
+        # the logins of the IHD tab and of the vendors' apps (#1052)
+        for conf in (getattr(self.manager, "ihd_conf", None) or {}).values():
+            conns += [x for x in (conf if isinstance(conf, list) else [conf]) if isinstance(x, dict)]
+        conns += list((getattr(self.manager, "hw_tokens", None) or {}).values())
+        keys = ("access_key", "secret_key", "password", "token", "key") + (("host", "battery_host", "sn", "serial", "mac", "device_id", "username", "account", "system_id")
+                                                                           if strict else ())
         for conn in conns:
             if isinstance(conn, dict):
-                secrets |= {str(conn[k]) for k in keys if isinstance(conn.get(k), (str, int)) and len(str(conn[k])) >= 4}
+                secrets |= {str(conn[k]) for k in keys if isinstance(conn.get(k), (str, int)) and len(str(conn[k])) >= 4 and conn[k] != "admin"}      # (a user name that is nobody's, and a word our own texts use)
         # any case: a serial is kept in capitals (norm_serial) but a battery may give it in small letters in its readings or errors
         hide = re.compile("|".join(re.escape(s) for s in sorted(secrets, key=len, reverse=True)), re.IGNORECASE) if secrets else None
         versions = self._known_versions() if strict else set()
