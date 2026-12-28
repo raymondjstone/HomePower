@@ -1097,6 +1097,8 @@ def test_a_batterys_own_sun_is_not_taken_off_the_import_limit():
         a = dev(power=3000.0, mode=Mode.CHARGE, set_w=3000)
         a = replace(a, actual=replace(a.actual, pv_w=pv), commanded=Mode.CHARGE)
         assert compute(world([a], settings=lim, schedules=sc, grid_w=4000.0)).wants["a"].power_w == 3000
+        # 500 W over: 500 W less, however much of it is its own sun
+        assert compute(world([a], settings=lim, schedules=sc, grid_w=4500.0)).wants["a"].power_w == 2500, pv
     # one that charges from its panels by itself is not shared under the limit: it gives the others no room
     b = dev("b", power=2500.0)
     b = replace(b, actual=replace(b.actual, pv_w=2500.0))
@@ -1127,3 +1129,34 @@ def test_a_battery_at_its_own_charge_limit_leaves_its_share_to_the_others():
     assert told([limited(88.0, held=True)], schedules=[sched(power=2000)])["a"][0] is Mode.CHARGE
     # nor is the sun kept for one that is not answering
     assert told([dev(online=False), other], schedules=[sched(power=None, source="solar")], grid_w=-2000.0)["b"] == (Mode.CHARGE, 2000)
+
+
+def test_shares_go_by_the_room_below_each_batterys_limit():
+    """Of a total, and of what is over the export limit: by the room left, up to a battery's own limit (#1047)."""
+    from dataclasses import replace as _replace
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+
+    def at(did: str, soc: float, limit=None):
+        d = dev(did, soc=soc, cap=10000)
+        return DevIn(d.config, _replace(d.actual, limits=(limit, 10, 10, False) if limit else None), controllable=True)
+
+    def told(devs, **kw):
+        return {k: v.power_w for k, v in compute(world(devs, now=now, **kw)).wants.items()}
+    total = {"schedules": [sched(power=None, total_power_w=4000)]}
+    assert told([at("a", 80.0), at("b", 40.0)], **total) == {"a": 1000, "b": 3000}
+    assert told([at("a", 70.0, 90), at("b", 40.0)], **total) == {"a": 1000, "b": 3000}
+    over = {"settings": Settings(export_limit_w=1000), "grid_w": -3500.0}
+    shares = told([at("a", 70.0, 90), at("b", 40.0)], **over)
+    assert abs(shares["b"] - 3 * shares["a"]) < 10 and shares["a"] > 500, shares
+    # every one of them full, and the sun out: all wait, nothing is divided by none
+    solar = compute(world([at("a", 90.0, 90), at("b", 100.0)], now=now, schedules=[sched(power=None, source="solar")], grid_w=-2000.0))
+    assert solar.wants["a"].mode is Mode.HOLD
+
+
+def test_importing_that_pays_asks_nothing_of_a_battery_at_its_limit():
+    from dataclasses import replace as _replace
+    d = dev(soc=90.0)
+    for limit, soc, charges in ((90, 90.0, False), (90, 89.0, True), (None, 90.0, True), (None, None, False)):
+        x = DevIn(d.config, _replace(d.actual, soc=soc, limits=(limit, 10, 10, False) if limit else None), controllable=True)
+        r = compute(world([x], settings=Settings(paid_import=True), price_now=-0.05, rates=RateTable(peak=-0.05, offpeak=-0.05)))
+        assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, (limit, soc, r.wants)
