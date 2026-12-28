@@ -133,6 +133,42 @@ async def runs(h):
     c._off_tried().clear()
     await c._run_appliances(T0 + timedelta(minutes=2))        # one still to be switched off: over, now that another run needs it
     assert state["on"] and (c.appliances["0"].state, c.appliances["0"].note) == ("done", "cancelled"), c.appliances
+    # cancelled while its slow switch is still being switched on: off again, and it stays cancelled (#1083)
+    for ends, others in ((True, False), (False, False), (True, True)):
+        plan((0, 90))
+        switch(False)(None)
+        asked, go = asyncio.Event(), asyncio.Event()
+
+        async def slow_on(call):
+            asked.set()
+            await go.wait()
+            if not ends:
+                raise RuntimeError("no such plug")
+            switch(True)(call)
+        hass.services.async_register("homeassistant", "turn_on", slow_on)
+        cycle = asyncio.create_task(c._run_appliances(T0))
+        await asked.wait()
+        await c.cancel_appliance("0")
+        if others:
+            c.appliances["1"].state = "running"                   # another run needs the switch on meanwhile
+        go.set()
+        await cycle
+        assert (c.appliances["0"].state, c.appliances["0"].note) == ("done", "cancelled") and state["on"] is others, (ends, others, state, c.appliances["0"])
+    plan((0,))                                                # ... and will not switch off either: tried again until it does
+    asked.clear()
+    go.clear()
+    ends = True
+    cycle = asyncio.create_task(c._run_appliances(T0))
+    await asked.wait()
+    await c.cancel_appliance("0")
+    hass.services.async_remove("homeassistant", "turn_off")
+    go.set()
+    await cycle
+    assert c.appliances["0"].state == "stopping" and c.appliances["0"].note.startswith("cancelled, but could not switch off"), c.appliances["0"]
+    hass.services.async_register("homeassistant", "turn_off", switch(False))
+    c._off_tried().clear()
+    await c._run_appliances(T0 + timedelta(minutes=2))
+    assert (c.appliances["0"].state, c.appliances["0"].note, state["on"]) == ("done", "cancelled", False), c.appliances["0"]
     c.appliances.clear()
     print("runs     : two with one switch last to the end of the later one")
 

@@ -316,6 +316,14 @@ async def trial(h):
     v = await coord.start_trial("b", 1)
     assert v["stage"] == "hold" and mgr.devices["b"]["control_enabled"] and "b" in mgr.confirmed
     assert coord.overrides["b"][0].mode is Mode.HOLD
+    was, coord.trials = coord.trials, {}
+    try:
+        with mgr._leaving("b"):
+            await coord.start_trial("b", 1)
+        raise AssertionError("started while it is handed back")
+    except ValueError as err:
+        assert "still being handed back" in str(err) and not coord.trials, err
+    coord.trials = was
     try:
         await coord.start_trial("b", 1)
         raise AssertionError("two at once")

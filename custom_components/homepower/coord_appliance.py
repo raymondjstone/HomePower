@@ -153,7 +153,7 @@ class ApplianceMixin:
             if how == "off":     # left on, it may run for hours at any price: tried again until it goes (a moment's outage)
                 self._off_tried()[run.id] = _time.monotonic()
                 run.state, run.note = "stopping", f"could not switch off: {str(err) or 'no answer'}; trying again"
-            else:
+            elif run.note != "cancelled":            # (cancelled meanwhile: it stays that)
                 run.state, run.note = "failed", f"could not switch on: {str(err) or 'no answer'}"
             return False
 
@@ -225,7 +225,13 @@ class ApplianceMixin:
                 self._off_tried().pop(run.id, None)
                 continue
             was_cancelled = run.note.startswith("cancelled")
-            if await self._switch_appliance(run, what):
+            went = await self._switch_appliance(run, what)
+            if what == "on" and run.note == "cancelled":        # cancelled while its switch was being turned on (#1083)
+                run.state = "done"
+                if went and not self._shared(run) and not await self._switch_appliance(run, "off"):
+                    run.note = f"cancelled, but {run.note}"
+                continue
+            if went:
                 if run.state == "stopping":
                     self._off_tried().pop(run.id, None)
                     run.note = "cancelled" if was_cancelled else "switched off late"

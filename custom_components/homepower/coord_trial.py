@@ -61,6 +61,8 @@ class TrialMixin:
         cur = self.trials.get(device_id)
         if cur is not None and cur.active:
             raise ValueError(f"a trial of {a.config.name} is already running")
+        if self.manager.being_let_go(device_id):
+            raise ValueError(f"{a.config.name} is still being handed back to its own control: try again in a moment")     # (#1083)
         act = self.shown_actual(device_id)
         if act is None or not act.online:
             raise ValueError(f"{a.config.name} is not reporting: a trial needs its readings")
