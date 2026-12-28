@@ -194,3 +194,12 @@ def test_a_one_off_schedule_whose_date_has_passed():
     whole = {**s, "all_day": True}
     assert schedule_warnings(whole, DEVS, now + timedelta(hours=4)) == [] and schedule_warnings(whole, DEVS, now + timedelta(hours=5))
     assert schedule_warnings({**s, "on_date": None}, DEVS, now) == [] == schedule_warnings({**s, "on_date": "someday"}, DEVS, now)
+
+
+def test_a_goal_names_each_battery_that_cannot_charge():
+    """Beside one that can, it was left out without a word (#1045)."""
+    can = {"device_id": "a", "name": "A", "supported_modes": ["auto", "charge", "hold"], "control_enabled": True, "power_control": True, "min_soc": 10}
+    cannot, watched = {**can, "device_id": "b", "name": "B", "supported_modes": ["auto", "hold"]}, {**can, "device_id": "c", "name": "C", "control_enabled": False}
+    goal = {"device_ids": [], "target_soc": 80, "source": "grid"}
+    assert goal_warnings(goal, [can, cannot, watched]) == ["B cannot charge on command, so this goal does nothing to it."]
+    assert len(goal_warnings(goal, [cannot])) == 1 and goal_warnings({**goal, "device_ids": ["a"]}, [can, cannot]) == []

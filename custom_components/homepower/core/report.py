@@ -129,6 +129,9 @@ def goal_warnings(g: dict[str, Any], devices: list[dict[str, Any]]) -> list[str]
     able = [d for d in picked if "charge" in set(d.get("supported_modes") or ["charge"]) and d.get("control_enabled") is not False]
     if any(d.get("control_enabled") is not False for d in picked) and not able:
         out.append("None of the batteries this goal covers can charge on command, so it cannot be met.")
+    elif able:
+        out += [f"{_name(d)} cannot charge on command, so this goal does nothing to it."          # (#1045)
+                for d in picked if d not in able and d.get("control_enabled") is not False]
     for d in able:
         if g.get("source") == "solar" and d.get("power_control") is False:
             out.append(f"{_name(d)} picks its own charging power, so HomePower cannot make it follow your spare solar: this goal does nothing "
