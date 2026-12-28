@@ -330,6 +330,10 @@ async def main():
     assert dg["decisions"] and dg["decisions"][0]["name"] and "inputs" in dg["decisions"][0], dg.get("decisions")
     b = await must("homepower/backups/now"); assert b["backups"], b
     name = b["backups"][0]["name"]
+    folder = mgr._backup_dir
+    mgr._backup_dir = lambda: os.path.join(folder(), name)                  # a disk that refuses: said in words (#1030)
+    r = await call("homepower/backups/now"); assert r[0] == "err" and "the copy could not be written" in str(r), r
+    mgr._backup_dir = folder
     res = await must("homepower/backups/restore", name=name); assert res["skipped"] == [], res
     r = await call("homepower/backups/restore", name="../../etc/passwd"); assert r[0] == "err", r
     coord.apply_settings({"compare_tariffs": "Go; peak=0.30; cheap=0.10; window=00:30-05:30; export=0.05"})

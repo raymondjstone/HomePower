@@ -6,6 +6,7 @@ from typing import Any
 import logging
 import json
 import os
+import threading
 from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
@@ -170,7 +171,15 @@ async def _backup_if_missing(hass: HomeAssistant, manager: HomePowerManager, ent
         _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
 
 
+BACKUP_LOCK = threading.Lock()        # one copy is written at a time: the daily one and Back up now share the day's file (#1030)
+
+
 def _write_backup(folder: str, data: dict[str, Any], day: str | None = None, only_if_missing: bool = False) -> None:
+    with BACKUP_LOCK:
+        _write_backup_file(folder, data, day, only_if_missing)
+
+
+def _write_backup_file(folder: str, data: dict[str, Any], day: str | None, only_if_missing: bool) -> None:
     """Write the copy for `day` (Home Assistant's date; the system date if not given) and delete the oldest beyond the
     newest BACKUPS_KEPT. With only_if_missing, a copy already made that day is left as it is."""
     from datetime import date

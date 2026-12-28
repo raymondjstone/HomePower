@@ -1,6 +1,6 @@
 """What happens when something is refused or broken: the Configure forms, the manager, restore, and removal."""
 import _home  # noqa: F401 - sets up the paths first
-import asyncio, tempfile
+import asyncio, json, tempfile
 from pathlib import Path
 from types import SimpleNamespace
 import custom_components.homepower as hp
@@ -212,6 +212,10 @@ async def removal():
     for day in range(3, 12):
         hp._write_backup(str(tmp), {}, f"2026-01-{day:02d}")
     assert len(hp.backup_files(tmp)) == hp.BACKUPS_KEPT
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as pool:                                      # the daily copy and Back up now at once (#1030)
+        list(pool.map(lambda i: hp._write_backup(str(tmp), {"n": [i] * 5000}, "2026-02-01"), range(60)))
+    assert len(json.loads((tmp / "homepower-2026-02-01.json").read_text(encoding="utf8"))["n"]) == 5000
 
     h = await _home.Home().start()
     hass = h.hass

@@ -538,8 +538,11 @@ async def ws_backup_now(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     entry = _entry(hass)
     mgr = _mgr(hass)
     from homeassistant.util import dt as dt_util
-    await hass.async_add_executor_job(_write_backup, mgr._backup_dir(), mgr.export_all(dict(entry.options) if entry else {}),
-                                      dt_util.now().date().isoformat())
+    try:
+        await hass.async_add_executor_job(_write_backup, mgr._backup_dir(), mgr.export_all(dict(entry.options) if entry else {}),
+                                          dt_util.now().date().isoformat())
+    except OSError as err:          # full, read-only...: in words, not "Unknown error" (#1030)
+        raise ValidationError(f"the copy could not be written: {err.strerror or 'the disk refused it'}") from err
     return {"backups": await mgr.list_backups()}
 
 

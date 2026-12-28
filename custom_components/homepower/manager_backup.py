@@ -63,10 +63,11 @@ class BackupMixin:
         def run() -> list[dict[str, Any]]:
             from pathlib import Path
 
-            from . import backup_files
+            from . import BACKUP_LOCK, backup_files
 
             d = Path(self._backup_dir())
-            return [{"name": p.name, "size": p.stat().st_size} for p in sorted(backup_files(d), reverse=True)] if d.is_dir() else []
+            with BACKUP_LOCK:        # (not while the oldest is being deleted)
+                return [{"name": p.name, "size": p.stat().st_size} for p in sorted(backup_files(d), reverse=True)] if d.is_dir() else []
 
         return await self.hass.async_add_executor_job(run)
 
