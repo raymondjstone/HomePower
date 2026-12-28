@@ -88,6 +88,8 @@ main{padding:16px 24px;margin:0 auto}
 .plot{display:flex;margin:8px 0 2px}
 .plot-y{position:relative;width:58px;flex:none}
 .plot-y span{position:absolute;right:6px;transform:translateY(-50%);font-size:11px;color:var(--secondary-text-color);white-space:nowrap}
+#tip{position:fixed;left:12px;right:12px;bottom:calc(12px + var(--safe-area-inset-bottom,0px));z-index:30;max-width:560px;max-height:50vh;overflow:auto;margin:0 auto;box-sizing:border-box;white-space:pre-line;overflow-wrap:anywhere;font-size:14px;line-height:1.45;padding:12px 16px;border-radius:10px;border:1px solid var(--divider-color,#ddd);background:var(--card-background-color,#fff);color:var(--primary-text-color,#111);box-shadow:0 4px 16px rgba(0,0,0,.3)}
+#tip[hidden]{display:none}
 .plot-main{flex:1;min-width:0;position:relative;touch-action:pan-y pinch-zoom}
 .plot-cur{position:absolute;top:0;left:0;width:0;border-left:1px dashed var(--secondary-text-color,#6b7280);pointer-events:none;z-index:1}
 .plot-tip{position:absolute;top:4px;z-index:2;pointer-events:none;background:var(--card-background-color,#fff);color:var(--primary-text-color,#111);border:1px solid var(--divider-color,#ddd);border-radius:6px;padding:4px 8px;font-size:12px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.18);margin-left:8px}

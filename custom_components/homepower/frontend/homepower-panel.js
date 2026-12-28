@@ -185,13 +185,15 @@ class HomePowerPanel extends HTMLElement {
       this._shell(pre(`HomePower's panel could not load (${e.message || e}). This usually clears after a refresh; if not, restart Home Assistant.`), true);
       return;
     }
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="app"></div><div id="modal"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="app"></div><div id="modal"></div><div id="tip" role="status" hidden></div>`;
     // Whatever is drawn (pages, dialogs, the parts of the battery form filled in later), each field's label is linked to it.
     if (!this._labelObs && typeof MutationObserver !== "undefined") {
       this._labelObs = new MutationObserver(() => { this._linkLabels(this.shadowRoot); this._plotRehover(); });
       this._labelObs.observe(this.shadowRoot, { childList: true, subtree: true });
     }
     this.shadowRoot.addEventListener("click", (e) => this._click(e));
+    this.shadowRoot.addEventListener("pointerdown", (e) => { this._finger = e.pointerType === "touch"; });
+    this.shadowRoot.addEventListener("click", (e) => this._tipTap(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
     this.shadowRoot.addEventListener("focusin", (e) => this._fillEntityList(e.target));
@@ -623,6 +625,16 @@ ${esc(where)}</pre></div>`;
     const bad = [...scope.querySelectorAll("input")].find((x) => x.validity?.badInput && (!x.checkVisibility || x.checkVisibility()));
     if (bad) { bad.focus(); bad.reportValidity(); }
     return !!bad;
+  }
+
+  // A label's explanation (its title) appears when the mouse rests on it, which a finger cannot do: a tap shows it at the foot of
+  // the page, until the next tap (#1080). Buttons and fields keep their own tap.
+  _tipTap(e) {
+    const box = this.shadowRoot.getElementById("tip"), el = this._finger ? e.target.closest("[title]") : null;
+    const text = el && !e.target.closest("button,a,input,select,textarea,label,summary,[data-act],[data-tab]") ? el.getAttribute("title") : "";
+    const shut = !text || (!box.hidden && box.textContent === text);
+    box.textContent = shut ? "" : text;
+    box.hidden = shut;
   }
 
   async _click(e) {

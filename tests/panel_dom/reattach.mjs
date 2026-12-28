@@ -117,4 +117,17 @@ if (fld) {
   must("and the page itself", own.shadowRoot.innerHTML.includes(":host([safe]) header{border-top"));
   box.remove();
 }
+// a label's explanation, which the mouse shows by resting on it, comes with a tap of a finger (#1080)
+{
+  const p = el, box = p.shadowRoot.getElementById("tip"), at = p.shadowRoot.getElementById("app");
+  at.innerHTML = `<span class="chip" id="t1" title="Why: 1 < 2\nsecond line"><i id="in">Why idle</i></span><button id="t2" title="Move earlier">x</button><span id="t3">plain</span>`;
+  const tapOn = (id, kind = "touch") => { const el = at.querySelector("#" + id);
+    const d = new w.Event("pointerdown", { bubbles: true, composed: true }); d.pointerType = kind; el.dispatchEvent(d); el.dispatchEvent(new w.Event("click", { bubbles: true, composed: true })); };
+  must("nothing shown at first", box.hidden);
+  tapOn("in"); must("a tap shows the label's text", !box.hidden && box.textContent === "Why: 1 < 2\nsecond line", box.textContent);
+  tapOn("in"); must("the same again hides it", box.hidden && box.textContent === "");
+  tapOn("in"); tapOn("t2"); must("a button keeps its own tap", box.hidden);
+  tapOn("in"); tapOn("t3"); must("a tap elsewhere hides it", box.hidden);
+  tapOn("in", "mouse"); must("a mouse has the text already", box.hidden);
+}
 process.exit(failures ? 1 : 0);
