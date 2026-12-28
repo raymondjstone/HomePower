@@ -114,6 +114,9 @@ class HomePowerCard extends HTMLElement {
     const stamp = st ? `${st.last_updated}|${st.state}` : "";
     if (this._drawn && this._drawn.st === st && this._drawn.stamp === stamp && this._drawn.cfg === this._config && this._drawn.loc === LOCAL) return;   // Home Assistant calls hass for every state change anywhere: only redraw when ours changed
     this._drawn = { st, stamp, cfg: this._config, loc: LOCAL };   // (loc: a second card on the page redraws in the language another card loaded)
+    const own = Object.keys(LOCAL).length > 0;
+    this.lang = own ? LANG : "en";                    // English text is laid out as English, whatever Home Assistant's direction (#1031)
+    if (own) this.removeAttribute("dir"); else this.dir = "ltr";
     let body;
     const want = this._config.battery, low = String(want || "").trim().toLowerCase();     // (any case, as a name typed in Settings)
     const one = st && want ? (st.attributes.batteries || []).find((b) => String(b.id || "").toLowerCase() === low || String(b.name || "").toLowerCase() === low) : null;

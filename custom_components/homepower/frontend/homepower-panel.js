@@ -114,6 +114,7 @@ class HomePowerPanel extends HTMLElement {
     const lang = (h && ((h.locale && h.locale.language) || h.language)) || "en";
     if (lang === this._lang) return;
     this._lang = lang;
+    this.lang = "en"; this.dir = "ltr";             // English text is laid out as English, whatever Home Assistant's direction (#1031)
     let local = null;
     try {
       await READY;
@@ -124,6 +125,7 @@ class HomePowerPanel extends HTMLElement {
     }
     if (this._lang !== lang) return;                // changed again while this one loaded
     U.setTexts(null, local);
+    if (local) { this.lang = lang; this.removeAttribute("dir"); }      // a translation: Home Assistant's own direction
     if (this._loaded) this._render();
   }
 

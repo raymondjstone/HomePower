@@ -66,6 +66,7 @@ el.hass = { states: { "sensor.homepower_home_battery": silent } };
 must("the sensor known goes unavailable: no reading, not 'no sensor found'", /no battery online/.test(el.shadowRoot.textContent) && !/sensor found/.test(el.shadowRoot.textContent), el.shadowRoot.textContent);
 two.hass = { states: { "sensor.homepower_home_battery": silent } };
 must("one battery's card then: not 'no battery called'", /no battery online/.test(two.shadowRoot.textContent) && !/battery called/.test(two.shadowRoot.textContent), two.shadowRoot.textContent);
+must("the card's English is marked and laid out as English, whatever Home Assistant's direction (#1031)", el.lang === "en" && el.dir === "ltr" && two.dir === "ltr", el.outerHTML.slice(0, 80));
 const late = document.createElement("homepower-card"); document.body.appendChild(late); late.setConfig({});
 const entities = { "light.x": { entity_id: "light.x", platform: "hue" }, "sensor.renamed": { entity_id: "sensor.renamed", platform: "homepower", translation_key: "home_battery" } };
 late.hass = { entities, states: { "sensor.renamed": { ...silent, entity_id: "sensor.renamed" } } };
