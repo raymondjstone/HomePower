@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 from test_drivers import FakeAnker
 from homeassistant.config_entries import ConfigEntryState
+from homeassistant.data_entry_flow import AbortFlow
 from custom_components.homepower import autodiscover, runtime
 from custom_components.homepower import _add_discovered
 from custom_components.homepower.config_flow import HomePowerConfigFlow
@@ -59,6 +60,26 @@ async def main():
     d = mgr.devices["blank"]
     assert (d["capacity_wh"], d["max_charge_w"], d["max_discharge_w"], d["min_soc"]) == (5120, 1200, 1200, 10), d
     print("details  : asked only for what the battery did not report")
+
+    # ---- waiting to be added and found again: at the same address it stays as it is, at another the new one takes its place (#1070)
+    waiting, gone = {"flow_id": "w1", "context": {}}, []
+    def progress(*_a, match_context=None, **_k):
+        ok = "w1" not in gone and all(waiting["context"].get(k) == v for k, v in (match_context or {}).items())
+        return [waiting] if ok else []
+    hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=progress, async_abort=gone.append)
+    f = flow_for(hass)
+    await f.async_step_integration_discovery(found(port_b, "MOVED001"))
+    waiting["context"] = f.context
+    for port, taken in ((port_b, False), (port_b + 1, True)):
+        f = flow_for(hass)
+        try:
+            r = await f.async_step_integration_discovery(found(port, "MOVED001"))
+        except AbortFlow as err:
+            r = {"type": err.reason}
+        assert (r["type"], gone) == (("form", ["w1"]) if taken else ("already_in_progress", [])), (port, r, gone)
+    assert r["description_placeholders"]["host"] == f"127.0.0.1:{port_b + 1}", r
+    hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=lambda *a, **k: [])
+    print("moved    : a battery waiting to be added is offered at the address it has now")
 
     # ---- two found batteries given the same name do not overwrite each other
     f = flow_for(hass)

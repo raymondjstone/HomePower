@@ -102,7 +102,12 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _discovered(self, found: dict[str, Any]) -> config_entries.ConfigFlowResult:
         vendor, host, port, serial = found["vendor"], found["host"], int(found.get("port") or 502), norm_serial(found.get("serial"))
-        await self.async_set_unique_id(f"{vendor}_{serial}" if serial else f"{vendor}_{host}:{port}")
+        uid, at = f"{vendor}_{serial}" if serial else f"{vendor}_{host}:{port}", f"{host}:{port}"
+        for flow in self._async_in_progress(include_uninitialized=True, match_context={"unique_id": uid}):
+            # already waiting to be added, but found at another address: this one takes its place (#1070)
+            if (flow["context"].get("title_placeholders") or {}).get("at", at) != at:
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
+        await self.async_set_unique_id(uid)
         self._abort_if_unique_id_configured()         # the user chose Ignore for this battery before
         home = self._home()
         if home is not None and not home.options.get("auto_discover", True):
@@ -118,7 +123,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                         pass
                 return self.async_abort(reason="battery_known")
         self._found = {**found, "port": port, "serial": serial}
-        self.context["title_placeholders"] = {"name": discovered_name(vendor, found.get("model"), serial)}
+        self.context["title_placeholders"] = {"name": discovered_name(vendor, found.get("model"), serial), "at": at}
         return await self.async_step_discovery_confirm()
 
     def _kind_field(self) -> dict[Any, Any]:
