@@ -252,7 +252,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             return
         frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)  # clear stale registration
         # the page keeps clear of a phone's status bar itself (#1078): newer Home Assistant versions are told, older ones leave it
-        own = {"handle_safe_area": True} if "handle_safe_area" in signature(panel_custom.async_register_panel).parameters else {}
+        own: dict[str, Any] = {"handle_safe_area": True} if "handle_safe_area" in signature(panel_custom.async_register_panel).parameters else {}
         await panel_custom.async_register_panel(
             hass,
             webcomponent_name="homepower-panel",
