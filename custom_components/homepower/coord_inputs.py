@@ -12,7 +12,7 @@ import time as _time
 
 from homeassistant.util import dt as dt_util
 
-from .core.meter import unit_key, watts_per
+from .core.meter import watts_per
 from .core.meters import MeterReading
 from .core.models import Actual, battery_ac_w, battery_pv_used
 from .const import DOMAIN

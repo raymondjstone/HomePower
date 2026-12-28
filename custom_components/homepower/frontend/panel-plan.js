@@ -563,7 +563,7 @@ export default (U) => {
   },
 
   _goalModal(g, isNew) {
-    const devs = this.data.devices, sel = new Set(g.device_ids);
+    const sel = new Set(g.device_ids);
     this._openModal(`<div class="overlay" data-close-bg><div class="modal" role="dialog" aria-label="${_t("plan.goal")}">
       <h2>${isNew ? _t("plan.add_goal") : _t("plan.edit_goal")}</h2><p class="lead">${_t("plan.be_at_a_charge_level_by")}</p>
       <div class="f"><label>${_t("plan.name")}</label><input type="text" id="gl-name" value="${esc(g.id)}" placeholder="${_t("plan.e_g_ready_for_the_morning")}"></div>
