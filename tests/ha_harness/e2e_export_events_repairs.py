@@ -4,7 +4,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
 import asyncio, json, tempfile
-from datetime import timedelta
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -179,9 +179,9 @@ async def main():
     assert any("before grid event" in n for n in coord.last_result.notes) or coord.last_result.allocs, coord.last_result.notes
     assert all(a.end <= start.astimezone(a.end.tzinfo) for a in coord.last_result.allocs)
     pv3 = await must("homepower/preview")
-    assert len(pv3["events"]) == 1 and pv3["events"][0]["start"].startswith(start.strftime("%Y-%m-%dT%H:%M")), pv3["events"]
+    assert len(pv3["events"]) == 1 and datetime.fromisoformat(pv3["events"][0]["start"]) == start, pv3["events"]
     ran = {d: [x for x in rows if x["source"] == "grid event"] for d, rows in pv3["segments"].items()}      # (in the batteries' rows too, #950)
-    assert any(ran.values()) and all(len(x) == 1 and x[0]["mode"] == "discharge" and x[0]["start"][:16] == pv3["events"][0]["start"][:16]
+    assert any(ran.values()) and all(len(x) == 1 and x[0]["mode"] == "discharge" and datetime.fromisoformat(x[0]["start"]) == start
                                      for x in ran.values() if x), ran
     print("event    : charge planned before", start.strftime("%H:%M"), "in", len(coord.last_result.allocs), "half-hours")
 
