@@ -5,13 +5,14 @@ edits; the serial learned over HomePower's own connection when a battery is offl
 timing (the first scan after start-up, the 12-hourly one, switched off, and a scan that fails never reaching control)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
+import inspect
 import json
 from types import SimpleNamespace
 
 from test_drivers import FakeAnker
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import AbortFlow
-from custom_components.homepower import autodiscover, runtime
+from custom_components.homepower import autodiscover, runtime, websocket_api
 from custom_components.homepower import _add_discovered
 from custom_components.homepower.config_flow import HomePowerConfigFlow
 from custom_components.homepower.core.serde import ValidationError
@@ -80,6 +81,24 @@ async def main():
     assert r["description_placeholders"]["host"] == f"127.0.0.1:{port_b + 1}", r
     hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=lambda *a, **k: [])
     print("moved    : a battery waiting to be added is offered at the address it has now")
+
+    # ---- a battery added in the panel is no longer offered (#1071): by its serial, or by its address when none is known
+    d = mgr.devices["a"]
+    offers = {"w1": ("anker_NOTMINE1", f"127.0.0.1:{port_a + 7}"), "w2": (f"anker_127.0.0.1:{port_a}", f"127.0.0.1:{port_a}"),
+              "w3": (None, None), "w4": ("anker_NOTMINE2", f"[fe80::1]:{port_a}"), "w5": (f"ecoflow_127.0.0.1:{port_a}", f"127.0.0.1:{port_a}")}
+    gone = []
+    hass.config_entries.flow = SimpleNamespace(async_abort=gone.append, async_progress_by_handler=lambda *a, **k: [
+        {"flow_id": k, "context": {"unique_id": u, **({"title_placeholders": {"name": "x", "at": at}} if at else {})}} for k, (u, at) in offers.items()])
+    save, said = inspect.unwrap(websocket_api.ws_save_device), []
+    conn = SimpleNamespace(send_result=lambda i, r=None: said.append(r), send_error=lambda *a: said.append(a))
+    msg = {"id": 1, "type": "homepower/device/save", "device": d, "new": False}
+    await save(hass, conn, msg)
+    assert said[0]["device_id"] == "a" and gone == ["w2"], (said, gone)
+    hass.config_entries.flow = None                    # (the offers cannot be had: the battery is saved all the same)
+    await save(hass, conn, msg)
+    assert said[1]["device_id"] == "a", said
+    hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=lambda *a, **k: [])
+    print("offered  : a battery added in the panel is no longer offered")
 
     # ---- two found batteries given the same name do not overwrite each other
     f = flow_for(hass)

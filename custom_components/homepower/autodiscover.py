@@ -50,6 +50,17 @@ def enabled(entry: ConfigEntry[Any]) -> bool:
     return bool(entry.options.get("auto_discover", True))
 
 
+def withdraw_offers(hass: HomeAssistant, manager: HomePowerManager) -> None:
+    """The batteries HomePower has now are no longer offered under Discovered: one just added in the panel may be (#1071)."""
+    for flow in hass.config_entries.flow.async_progress_by_handler(DOMAIN):
+        context = flow["context"]
+        vendor, _, serial = str(context.get("unique_id") or "").partition("_")
+        at = str((context.get("title_placeholders") or {}).get("at") or "")
+        host, _, port = at.rpartition(":")
+        if host and match_known(manager.devices, vendor, host, int(port), None if serial == at else serial)[0] is not None:
+            hass.config_entries.flow.async_abort(flow["flow_id"])
+
+
 def _now(manager: HomePowerManager, did: str, conn: dict[str, Any]) -> dict[str, Any] | None:
     """A battery's settings as they are after a wait, to put what was found into: they may have been changed meanwhile. None when
     it was removed, or its address (`conn`: its connection before) is another one now (#1058)."""

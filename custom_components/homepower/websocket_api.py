@@ -1,6 +1,7 @@
 """Websocket API used by the HomePower sidebar panel."""
 from __future__ import annotations
 
+import logging
 import weakref
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
@@ -11,6 +12,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ._schema import vol
+from .autodiscover import withdraw_offers
 from .const import DOMAIN, SIGNAL_UPDATE
 from .core.meters import catalogue as meter_catalogue, circuit_sockets
 from .core.profiles import catalogue
@@ -18,6 +20,8 @@ from .core.serde import ValidationError, check_watts
 from .core.settings import DEFAULTS, SettingsError, clean
 from .runtime import running_manager
 from .drivers.local_http import err_words
+
+_LOGGER = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -206,6 +210,10 @@ def _guard(fn: _Command) -> Callable[[HomeAssistant, websocket_api.ActiveConnect
 @_guard
 async def ws_save_device(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     d = await _mgr(hass).save_device(msg["device"], new=msg["new"])
+    try:
+        withdraw_offers(hass, _mgr(hass))
+    except Exception:  # noqa: BLE001 - the battery is saved: a card left under Discovered does not make that an error
+        _LOGGER.debug("could not take a battery's offer back", exc_info=True)
     return _mgr(hass).public_device(d)         # (its secret key or password never goes back to the browser, #699)
 
 
