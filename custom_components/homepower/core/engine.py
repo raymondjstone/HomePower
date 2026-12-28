@@ -48,6 +48,7 @@ class DevIn:
     has_solar: bool | None = None   # panels attached to this battery? None = not known
     heats: bool = False         # heats itself when asked for full power in the cold (its option, and not found otherwise: #689)
     kept_pct: int = 0           # what its own backup reserve keeps back from everyday use (#790)
+    out: bool = False           # takes no orders now: offline for a while, or protecting itself (#1051)
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
 
 
@@ -268,7 +269,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
         devs = [d for d in w.devices if g.covers(d.config.device_id) and (d.controllable or show_watched) and d.actual.online and d.actual.soc is not None
                 and Mode.CHARGE in d.config.caps.supported_modes and d.config.caps.max_charge_w > 0]
         if not devs:
-            if any(g.covers(d.config.device_id) and (d.controllable or show_watched) for d in w.devices):
+            if any(g.covers(d.config.device_id) and (d.controllable or show_watched or d.out) for d in w.devices):
                 res.notes.append(f"goal '{g.id}': none of its batteries can charge right now (offline, or charge control is not "
                                  "supported: check the battery's control settings)")
             continue
@@ -416,8 +417,21 @@ def compute(w: World) -> Result:
     instruction that is never sent must not take its share of the total charge limit, a goal's power or the import / export
     headroom from the batteries HomePower does control. What its schedules, goals and so on WOULD tell a monitor-only battery
     (never the guards: peak shaving, export limiting, holds, paid export) is filled in afterwards, to show; a battery
-    HomePower was holding is still handed back."""
-    res = _compute(w)
+    HomePower was holding is still handed back. In the same way the others are decided without a battery that takes no orders
+    now (#1051); its own are what they would be if it took them, for when it does."""
+    out = {d.config.device_id for d in w.devices if d.out and d.controllable}
+    res = _compute(w if not out else replace(w, devices=[replace(d, controllable=False) if d.config.device_id in out else d for d in w.devices]))
+    if out:
+        own = _compute(w)
+        for did in out:
+            for part in (res.wants, res.reasons, res.guard_held):
+                part.pop(did, None)
+            if did in own.wants:
+                res.wants[did], res.reasons[did], res.guard_held[did] = own.wants[did], own.reasons[did], own.guard_held.get(did, False)
+        res.heating = res.heating - out | own.heating & out
+        res.allocs += [a for a in own.allocs if a.device_id in out]
+        if len(out) == len(w.devices):
+            res.notes = own.notes
     watched = {d.config.device_id for d in w.devices if not d.controllable}
     if not watched:
         return res
@@ -612,11 +626,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         res.wants[did] = Desired(Mode.HOLD)
         waiting.add(did)
 
-    # At its own charge limit a battery takes nothing more: that is its target too, or its share of the spare solar, of a total or
+    # Full, or at its own charge limit, a battery takes nothing more: that is its target too, or its share of the spare solar, of a total or
     # of the import limit would be lost to the others (#1047)
     for did, order in list(res.wants.items()):
-        top_pct = _full_at(by_id[did])
-        if order.mode is Mode.CHARGE and top_pct < 100 and (order.target_soc is None or order.target_soc > top_pct):
+        d, top_pct = by_id[did], _full_at(by_id[did])
+        if (order.mode is Mode.CHARGE and (order.target_soc is None or order.target_soc > top_pct)
+                and (top_pct < 100 or d.guard_held or (d.actual.soc or 0) >= 100)):       # (full without a limit is full too)
             res.wants[did] = replace(order, target_soc=top_pct)
 
     # Down at its own discharge limit or reserve it gives nothing: another that is told to discharge gives its share (#1050). With
