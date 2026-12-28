@@ -424,7 +424,8 @@ class InputsMixin:
         2. else, with no grid reading, what the smart meters that measure the house's use read (added up: one per building or
            supply);
         3. else what a battery that measures the whole house reports (the one you said does first);
-        4. else the largest load any battery reports."""
+        4. else the largest load any battery reports.
+        A battery's 0 is no reading of the house in 3 and 4: no house uses nothing, a battery giving its output nothing says it (#1029)."""
         if grid is not None:
             on = [a for a in actuals.values() if a.online]
             # each battery's AC side (its own solar and its battery together): what it says, else its solar less its charging.
@@ -441,9 +442,9 @@ class InputsMixin:
             return sum(house)
         for local in (True, False):
             for _did, a in self._house_batteries(actuals, local):
-                if a.online and a.load_w is not None and a.load_w >= 0:
+                if a.online and a.load_w is not None and a.load_w > 0:
                     return a.load_w
-        reported = [a.load_w for a in actuals.values() if a.online and a.load_w is not None and a.load_w >= 0]
+        reported = [a.load_w for a in actuals.values() if a.online and a.load_w is not None and a.load_w > 0]
         return max(reported) if reported else None
 
     def _whole_draw(self, actuals: dict[str, Actual], grid: float | None, house_w: float | None) -> float | None:

@@ -248,9 +248,9 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
     if not w.goals:
         return out
     if w.rates is None and any(g.enabled and g.source != "solar" for g in w.goals):
-        res.notes.append("goals need price data: set a rates entity or a fixed tariff")
+        res.notes.append("Goals need price data: set a rates entity or a fixed tariff")
     if w.settings.carbon_weight > 0 and w.carbon_at is None:
-        res.notes.append("lowest-carbon charging is on but there is no carbon forecast yet: goals use the cheapest half-hours")
+        res.notes.append("Lowest-carbon charging is on but there is no carbon forecast yet: goals use the cheapest half-hours")
     # (the one due first is planned first: what it takes of the house limit is not there for the next, #1018)
     due = [(t, g) for g in w.goals if g.enabled and not (w.rates is None and g.source == "grid") and (t := next_deadline(g, w.now)) is not None]
     for deadline, g in sorted(due, key=lambda x: x[0]):
