@@ -12,6 +12,7 @@ p.live = { devices: { a: { online: true, soc: 60, power_w: -500 }, b: { online: 
   combined: { online: 2, total: 2, soc: 52, stored_kwh: 10.4, usable_kwh: 8.4, capacity_kwh: 20, flow_w: -500, load_w: 800, runtime_h: 16.8, full_in_h: null },
   daily: { self_consumption: 82.5, cheap_share: 64 }, health: { a: { efficiency: [["w1", 90], ["w2", 88], ["w3", 71]], warning: "round-trip efficiency fell to 71%" }, b: { efficiency: [], warning: null } },
   energy: {}, tariff_inferred: { start: "00:00", end: "08:00", days: 5 } };
+p.ownerDocument = { defaultView: { history: { state: null, pushState() {} } } };
 p._hass = { states: {} };
 const must = (name, ok) => { console.log(ok ? "ok  " : "FAIL", name); if (!ok) process.exitCode = 1; };
 const hb = p._homeBattery();

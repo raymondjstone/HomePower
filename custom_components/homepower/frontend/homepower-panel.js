@@ -140,6 +140,7 @@ class HomePowerPanel extends HTMLElement {
     if (this._unsub) { this._unsub.then?.((u) => u(), () => {}); this._unsub = null; }
     clearInterval(this._timer);
     this._timer = null;
+    if (this._onBack) this._win.removeEventListener("popstate", this._onBack);
   }
 
   // On a phone whose screen goes behind the status bar, the notch and the bottom edge, the page keeps clear of them itself (the
@@ -153,6 +154,9 @@ class HomePowerPanel extends HTMLElement {
   // Home Assistant may detach the panel (a hidden tab) and attach the same element again later: pick the live feed up again.
   connectedCallback() {
     this._keepClear();
+    this._win.addEventListener("popstate", this._onBack ||= () => this._back());
+    this._goingBack = false;
+    this._formLeft();                     // (the page loaded again with a form open: the step made for it goes)
     if (!this._parts || this._timer || !this._hass) return;          // still starting (_init sets it all up) or never left
     this._timer = setInterval(() => this._tick(false), 2000);
     if (!this._loaded) return;            // left before the first load worked: the timer retries it, then subscribes
@@ -523,8 +527,29 @@ ${esc(where)}</pre></div>`;
     const app = this.shadowRoot.getElementById("app");
     if (!this._modal) { this._opener = focusPlace(app, this.shadowRoot.activeElement); this._modalEdited = false; }
     this._modal = true;
+    this._formStep();
     app.toggleAttribute("inert", true);
     this._modalHtml(html);
+  }
+
+  // A phone's Back button closes the form, as it does Home Assistant's own dialogs, rather than leave the page (#1086): an open
+  // form is a step in the browser's history, which goes again when the form closes another way.
+  get _win() { return this.ownerDocument.defaultView; }
+
+  _formStep() { if (!this._win.history.state?.homepowerForm) this._win.history.pushState({ homepowerForm: true }, ""); }
+
+  _formLeft() {
+    if (this._modal || this._goingBack || !this.isConnected || !this._win.history.state?.homepowerForm) return;
+    this._goingBack = true;
+    this._win.history.back();
+  }
+
+  _back() {
+    const own = this._goingBack;
+    this._goingBack = false;
+    if (!this._modal || this._win.history.state?.homepowerForm) return;    // (a Home Assistant dialog over the form closed)
+    if (own || this._modalEdited) this._formStep();            // a form opened meanwhile, or changed and not saved (as Escape): it stays
+    else this._closeModal();
   }
 
   // What the open form shows, drawn (again): the same control keeps the keyboard, else the form itself has it.
@@ -544,6 +569,7 @@ ${esc(where)}</pre></div>`;
     app.toggleAttribute("inert", false);
     this._render();
     focusAgain(app, opener);
+    setTimeout(() => this._formLeft(), 0);                    // (not when another form opens straight after)
     if (this._staleTag) this._checkVersion(this._staleTag);
   }
 

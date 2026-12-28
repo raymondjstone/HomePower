@@ -39,6 +39,34 @@ for (const [tab, act] of [["inverters", "add-battery"], ["inverters", "edit-batt
   must(`${act}: the keyboard is back on the button that opened it`, isOn(act), String(at() && at().outerHTML).slice(0, 120));
 }
 
+// a phone's Back button (#1086): the form is a step in the history; Back closes it and the page stays
+const H = w.history, back = async () => { H.back(); await wait(60); }, inForm = () => !!(H.state && H.state.homepowerForm);
+await wait(60);
+must("closed another way, the form's step in the history is gone", !inForm());
+await open("inverters", "add-battery");
+must("an open form is a step in the history", inForm());
+await back();
+must("Back closes the form", !$(".modal") && !inForm() && isOn("add-battery"));
+await open("inverters", "add-battery");
+{ const n = $("#b-name"); n.value = "Loft"; fire(n, "input"); }
+await back();
+must("Back does not throw away what was typed", !!$(".modal") && $("#b-name").value === "Loft" && inForm());
+$('.modal [data-act="close"]').click(); await wait(60);
+must("Cancel then closes it, and leaves no step behind", !$(".modal") && !inForm());
+await open("inverters", "add-battery");
+el._closeModal(); el.shadowRoot.querySelector('#app [data-act="add-battery"]').click(); await wait(60);
+must("a form opened straight after another stays", !!$(".modal") && inForm());
+el._closeModal(); await wait(5); el.shadowRoot.querySelector('#app [data-act="add-battery"]').click(); await wait(60);
+must("...also while the first one's step is going", !!$(".modal") && inForm());
+H.pushState({ dialog: "more-info" }, ""); await back();
+must("a Home Assistant dialog over the form closed: the form stays", !!$(".modal"));
+el.remove(); await back();
+must("Back while the page is not shown is not the page's", !!$(".modal"));
+document.body.appendChild(el); el._closeModal(); await wait(60);
+H.pushState({ homepowerForm: true }, "");
+el.remove(); document.body.appendChild(el); await wait(60);
+must("loaded again with a form's step left: it goes", !inForm());
+
 // typed in: Escape does not throw it away; Cancel does, and the next form starts afresh
 await open("inverters", "add-battery");
 const name = $("#b-name"); name.focus(); name.value = "Loft"; fire(name, "input");
