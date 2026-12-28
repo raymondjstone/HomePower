@@ -231,6 +231,15 @@ async def shadow(h):
         coord._record_shadow(now, 2000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=300.0)}, coord._rates(), -300.0)
     assert coord.shadow.days[day]["b"]["e"] == 0, coord.shadow.days
     bat.config.caps = real_caps
+    # ... and charging at its own charge limit (#1059)
+    full = {}
+    for limits in (None, (51, 10, None, False)):
+        coord.shadow = type(coord.shadow)()
+        coord.shadow_wants = {"b": Desired(Mode.CHARGE, 60000)}
+        for i in range(12):
+            coord._record_shadow(now, 2500.0 + i * 60, {"b": Actual(online=True, soc=50.0, power_w=0.0, limits=limits)}, coord._rates(), 300.0)
+        full[limits is None] = coord.shadow.offset["b"]
+    assert 0 < full[False] <= bat.config.caps.capacity_wh / 1e5 + 1e-9 < full[True], full
     # discharging stops at the battery's own backup reserve, not only at the minimum in HomePower (#790)
     real_kept, sums = mgr.kept_back, []
     for kept in (0, 50):
@@ -288,6 +297,9 @@ async def trial(h):
         raise AssertionError("a trial with no power reading")
     except ValueError as err:
         assert "no power reading" in str(err) and not mgr.devices["b"]["control_enabled"], err
+    coord.shown_actual = lambda did: Actual(online=True, soc=80, power_w=0.0, limits=(80, 10, None, False))
+    assert (await coord.start_trial("b", 1))["mode"] == "discharge", "at its own charge limit: full (#1054)"
+    await coord.stop_trial("b", False)
     coord.shown_actual = shown
     v = await coord.start_trial("b", 1)
     assert v["stage"] == "hold" and mgr.devices["b"]["control_enabled"] and "b" in mgr.confirmed

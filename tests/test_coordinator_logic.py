@@ -1635,4 +1635,9 @@ def test_quiet_hours_say_nothing_about_what_came_to_nothing(monkeypatch):
         quiet[0] = False
         await c._flush_quiet(cx.dt_util.now())
         assert sent == [("tariffdrift", True), ("tariffdrift", False)]
+        await c._phone("cross_day", "yesterday", True)       # one with no end: each is news, the newest is kept
+        quiet[0] = True
+        await c._phone("cross_day", "today", True)
+        await c._phone("cross_day", "today, later", True)
+        assert c._quiet_held == {"cross_day": ("today, later", True)}
     asyncio.run(run())
