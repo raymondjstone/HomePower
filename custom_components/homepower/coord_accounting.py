@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 import time
 from datetime import datetime
 
+from .core.engine import own_charge_limit
 from .core.models import Actual, Desired, Mode
 from .core.insights import RECENT_WEEKS, Diverter
 from .core.rates import RateTable, to_main_units
@@ -479,7 +480,8 @@ class AccountingMixin:
                 w = 0.0 if want.mode is Mode.HOLD or full else float(rate) * (1 if want.mode is Mode.CHARGE else -1)
                 if want.mode is Mode.HOLD and not caps.power_control:
                     w = max(0.0, act.power_w or 0.0)      # Hold through the reserve: its own panels still charge it
-            self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, self._floor_pct(a), price, exp, grid)
+            self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, self._floor_pct(a), price, exp, grid,
+                            own_charge_limit(act) or 100.0)
 
     def _watch_traces(self, wall: float, now: datetime, actuals: dict[str, Actual]) -> None:
         for did, act in actuals.items():

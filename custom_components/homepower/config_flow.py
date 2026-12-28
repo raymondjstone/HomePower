@@ -197,7 +197,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 answered = True
                 mine += [d for d in cloud if (c := d.get("connection") or {}).get("sn") in found and c.get("region", "eu") == region]
             try:
-                for dev in mine:
+                for dev in [now for d in mine if (now := mgr.devices.get(d["device_id"]))]:       # (as they are after the wait, #1058)
                     await mgr.save_device({**dev, "connection": {**dev["connection"], **keys}})
                 if mine:
                     return self.async_abort(reason="reauth_successful")

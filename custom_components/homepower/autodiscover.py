@@ -50,13 +50,22 @@ def enabled(entry: ConfigEntry[Any]) -> bool:
     return bool(entry.options.get("auto_discover", True))
 
 
+def _now(manager: HomePowerManager, did: str, conn: dict[str, Any]) -> dict[str, Any] | None:
+    """A battery's settings as they are after a wait, to put what was found into: they may have been changed meanwhile. None when
+    it was removed, or its address (`conn`: its connection before) is another one now (#1058)."""
+    dev = manager.devices.get(did)
+    here = (dev or {}).get("connection") or {}
+    return dev if all(here.get(k) == conn.get(k) for k in ("host", "port")) else None
+
+
 async def learn_serials(manager: HomePowerManager) -> None:
     """Anker batteries saved before serials were kept: read each one's serial over HomePower's own connection, so a later move
     to another address is recognised."""
     coord = manager.coordinator
     for a in list(getattr(coord, "adapters", []) or []):
         dev = manager.devices.get(a.config.device_id)
-        if not dev or dev.get("driver") != "anker_modbus" or (dev.get("connection") or {}).get("serial"):
+        conn = (dev or {}).get("connection") or {}
+        if not dev or dev.get("driver") != "anker_modbus" or conn.get("serial"):
             continue
         reader = getattr(getattr(a, "driver", None), "read_serial", None)
         if reader is None:
@@ -65,9 +74,9 @@ async def learn_serials(manager: HomePowerManager) -> None:
             serial = norm_serial(await asyncio.wait_for(reader(), 10))
         except Exception:  # noqa: BLE001 - offline or busy: try again at the next scan
             continue
-        if serial:
+        if serial and (now := _now(manager, a.config.device_id, conn)) is not None:
             try:
-                await manager.save_device({**dev, "connection": {**dev["connection"], "serial": serial}})
+                await manager.save_device({**now, "connection": {**now["connection"], "serial": serial}})
             except ValidationError:
                 _LOGGER.debug("could not save the serial of %s", a.config.device_id, exc_info=True)
 
@@ -161,9 +170,9 @@ async def learn_device_serials(manager: HomePowerManager, silent: Iterable[str] 
             serial = norm_serial((await asyncio.wait_for(manager.probe(dev), 15)).get("serial"))
         except Exception:  # noqa: BLE001 - not answering, or its driver reads no serial: tried again at the next scan
             continue
-        if serial:
+        if serial and (now := _now(manager, did, conn)) is not None:
             try:
-                await manager.save_device({**dev, "connection": {**conn, "serial": serial}})
+                await manager.save_device({**now, "connection": {**now["connection"], "serial": serial}})
             except ValidationError:
                 _LOGGER.debug("could not save the serial of %s", did, exc_info=True)
 
@@ -193,7 +202,9 @@ async def follow_moved(manager: HomePowerManager, did: str, skip: set[str]) -> s
         except Exception:  # noqa: BLE001 - another device on that port: not this battery
             continue
         if norm_serial(info.get("serial")) == serial:
-            await manager.save_device({**dev, "connection": {**conn, "host": host}})
+            if (now := _now(manager, did, conn)) is None:
+                return None
+            await manager.save_device({**now, "connection": {**now["connection"], "host": host}})
             _LOGGER.info("%s is now at %s:%s; its address was updated", did, host, port)
             return host
     return None

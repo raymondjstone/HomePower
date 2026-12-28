@@ -5,6 +5,7 @@ edits; the serial learned over HomePower's own connection when a battery is offl
 timing (the first scan after start-up, the 12-hourly one, switched off, and a scan that fails never reaching control)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
+import json
 from types import SimpleNamespace
 
 from test_drivers import FakeAnker
@@ -348,6 +349,20 @@ async def main():
         assert await autodiscover.follow_moved(fm, "ez", {"192.168.7.21"}) == "192.168.7.23"
         assert [h for _d, h in probes] == ["192.168.7.22", "192.168.7.23"] and all(d == "ez-moved" for d, _h in probes), probes
         assert fm.devices["ez"]["connection"] == {"host": "192.168.7.23", "serial": "EZ123"}, fm.devices["ez"]
+        # settings changed while it was looked for are kept, a battery removed or moved by hand meanwhile is left alone (#1058)
+        base = {"device_id": "ez", "driver": "apsystems_ezhi", "name": "Old", "connection": {"host": "192.168.7.20", "serial": "EZ123"}}
+        def meanwhile(change):
+            async def probe(raw):
+                change()
+                return await fprobe(raw)
+            fm.devices["ez"], fm.probe = json.loads(json.dumps(base)), probe
+            return autodiscover.follow_moved(fm, "ez", {"192.168.7.21", "192.168.7.22"})
+        assert await meanwhile(lambda: fm.devices["ez"].update(name="New")) == "192.168.7.23"
+        assert fm.devices["ez"]["name"] == "New" and fm.devices["ez"]["connection"]["host"] == "192.168.7.23", fm.devices["ez"]
+        assert await meanwhile(lambda: fm.devices.pop("ez", None)) is None and "ez" not in fm.devices, "not brought back"
+        assert await meanwhile(lambda: fm.devices["ez"].update(connection={"host": "192.168.7.99"})) is None
+        assert fm.devices["ez"]["connection"] == {"host": "192.168.7.99"}, fm.devices["ez"]
+        fm.devices["ez"], fm.probe = json.loads(json.dumps(base)), fprobe
         # nothing with its serial: left where it was
         fm.devices["ez"]["connection"]["host"] = "192.168.7.20"; answers.pop("192.168.7.23")
         assert await autodiscover.follow_moved(fm, "ez", set()) is None and fm.devices["ez"]["connection"]["host"] == "192.168.7.20"
