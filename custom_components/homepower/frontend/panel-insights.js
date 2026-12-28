@@ -240,6 +240,10 @@ export default (U) => {
       + row(_t("insights.solar_production"), e.solar, _t("insights.all_your_solar_the_batteries_panels"), solarChip(e.solar, e.solar_used))
       + row(_t("insights.solar_production_or_this_instead"), e.solar_used, _t("insights.the_part_of_that_solar_actually"), solarChip(e.solar_used, e.solar))
       + Object.entries(e.batteries || {}).map(([d, b]) => row(_t("insights.battery_energy_going_in"), b.in, esc(names[d] || d)) + row(_t("insights.battery_energy_coming_out"), b.out, esc(names[d] || d))).join("");
+    // its power and charge level (#1073): HomePower's battery power is + while charging, which the dashboard calls Inverted
+    const all = this.data.entity_ids, power = Object.entries(all.devices || {});
+    rows += row(_t("insights.grid_power"), all.grid_power, _t("insights.choose_standard"))
+      + power.map(([d, b]) => row(_t("insights.battery_power"), b.power, _t("insights.choose_inverted", { name: esc(names[d] || d) })) + row(_t("insights.battery_state_of_charge"), b.soc, _t("insights.where_your_home_assistant_asks", { name: esc(names[d] || d) }))).join("");
     const warn = [];
     if (prefs) {
       // what each slot of the dashboard holds: the grid's energy in, out, and the solar sources
@@ -249,6 +253,13 @@ export default (U) => {
           for (const f of [...(src.flow_from || []), src]) if (f.stat_energy_from) slot.from.add(f.stat_energy_from);
           for (const f of [...(src.flow_to || []), src]) if (f.stat_energy_to) slot.to.add(f.stat_energy_to);
         } else if (src.type === "solar" && src.stat_energy_from) slot.solar.add(src.stat_energy_from);
+      }
+      // (chosen as Inverted, the dashboard makes a sensor of its own from it: stat_rate is then that one)
+      const plain = (src) => (src.power_config || {}).stat_rate || (src.power_config ? null : src.stat_rate);
+      for (const src of prefs.energy_sources || []) {
+        const mine = src.type === "battery" && power.find(([, b]) => b.power && b.power === plain(src));
+        if (mine) warn.push(_t("insights.battery_power_is_in_backwards", { name: names[mine[0]] || mine[0] }));
+        if (src.type === "grid" && all.grid_power && (src.power_config || {}).stat_rate_inverted === all.grid_power) warn.push(_t("insights.grid_power_is_in_backwards"));
       }
       const others = (set, mine) => [...set].filter((x) => x !== mine).map((x) => nm(x));
       if (slot.from.has(e.grid_in) && others(slot.from, e.grid_in).length) warn.push(_t("insights.your_energy_dashboard_s_grid_consumption", { p0: others(slot.from, e.grid_in).join(", ") }));

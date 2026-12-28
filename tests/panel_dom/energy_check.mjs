@@ -91,6 +91,22 @@ check(/solar energy used and sensor\.x1_pv_energy/.test(card("Energy dashboard")
 check(/using the other/.test(card("Energy dashboard").textContent), "solar energy used in it: the plain solar row is not shown as missing");
 el._energyPrefs = { energy_sources: [{ type: "solar", stat_energy_from: "sensor.hp_solar" }] }; el._render();
 check(/using the other/.test(card("Energy dashboard").textContent) && !/both HomePower's solar/.test(card("Energy dashboard").textContent), "solar energy in it: the solar-used row is not shown as missing either");
+// the dashboard's power sensors (#1073): which to pick, and which way round each is to be read
+{
+  const was = el.data;
+  el.data = { ...el.data, entity_ids: { ...el.data.entity_ids, grid_power: "sensor.hp_grid_power", devices: { [id]: { power: "sensor.hp_a_power", soc: "sensor.hp_a_soc" }, solar_only: {} } } };
+  const shown = (bat, grid = {}) => { el._energyPrefs = { energy_sources: [{ type: "grid", stat_energy_from: "sensor.hp_grid_in", ...grid }, { type: "battery", stat_energy_from: "sensor.hp_a_out", ...bat }] }; el._render(); return card("Energy dashboard"); };
+  const back = (c) => [/shows charging as discharging/.test(c.textContent), /shows buying as selling/.test(c.textContent)].join();
+  const c = shown({});
+  check(/sensor\.hp_a_power/.test(c.textContent) && /choose Inverted/.test(c.textContent) && /sensor\.hp_a_soc/.test(c.textContent) && /sensor\.hp_grid_power/.test(c.textContent), "the power and charge level sensors are listed");
+  check(back(c) === "false,false", "neither in it: no warning");
+  check(back(shown({ stat_rate: "sensor.hp_a_power" })) === "true,false", "the battery's power as it is: backwards");
+  check(back(shown({ stat_rate: "sensor.hp_a_power", power_config: { stat_rate: "sensor.hp_a_power" } })) === "true,false", "chosen as Standard: backwards");
+  const ok = shown({ stat_rate: "sensor.energy_battery_made", power_config: { stat_rate_inverted: "sensor.hp_a_power" } }, { stat_rate: "sensor.hp_grid_power" });
+  check(back(ok) === "false,false" && [...ok.querySelectorAll("tr")].filter((r) => /hp_a_power|hp_grid_power/.test(r.textContent)).every((r) => r.querySelector(".chip.ok")), "Inverted, and the grid's as it is: right, and shown as in it");
+  check(back(shown({}, { stat_rate: "sensor.made", power_config: { stat_rate_inverted: "sensor.hp_grid_power" } })) === "false,true", "the grid's as Inverted: backwards");
+  el.data = was;
+}
 el._energyPrefs = null; el._render();
 check(/could not read your Energy dashboard/.test(card("Energy dashboard").textContent), "without the dashboard's set-up it still lists the sensors");
 
