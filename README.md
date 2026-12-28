@@ -280,7 +280,8 @@ send alerts to, savings from before with no system cost for payback, the bill ch
 heating and hot water as storage with both its rise and its drop at 0 degrees, a backup mode number with no level (or a
 level with no number), a reserve for frosty nights without its temperature, heater or weather entity, a postcode for power
 cuts with no network operator, choosing half-hours by carbon with no carbon forecast, and a notify service or chosen
-entity that no longer exists, a load rule's or a schedule's condition included (judged once Home Assistant has finished starting).
+entity that no longer exists or has been unavailable for a day (its integration is off or removed), a load rule's or a schedule's
+condition included (judged once Home Assistant has finished starting).
 
 ### Batteries found automatically
 

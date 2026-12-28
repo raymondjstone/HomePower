@@ -29,6 +29,18 @@ async def idle_check(h):
     hass.states.async_set("sensor.gone", "0.25")
     chk = {i["key"]: i for i in coord.setup_check()}
     assert "idle_notify" not in chk and "idle_entity:rates_entity" not in chk
+    # kept by Home Assistant as unavailable, its integration gone: after a day, or an hour when no integration has claimed it (#1040)
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+    real = dt_util.utcnow
+    for attrs, hours, said in (({}, 23, False), ({}, 25, True), ({"restored": True}, 0.5, False), ({"restored": True}, 2, True)):
+        hass.states.async_remove("sensor.gone")
+        hass.states.async_set("sensor.gone", "unavailable", attrs)
+        dt_util.utcnow = lambda h=hours: real() + timedelta(hours=h)
+        keys = {i["key"] for i in coord.setup_check()}
+        dt_util.utcnow = real
+        assert ("idle_dead:rates_entity" in keys) is said and "idle_entity:rates_entity" not in keys, (attrs, hours, keys)
+    hass.states.async_set("sensor.gone", "0.25")
     # limits typed far above what the battery says it can do: said, for the one that is (#772)
     drv, caps = coord.adapters[0].driver, coord.adapters[0].config.caps
     key = f"limits:{coord.adapters[0].config.device_id}"

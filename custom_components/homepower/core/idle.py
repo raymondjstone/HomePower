@@ -40,10 +40,17 @@ def _covers(ids: Iterable[str], all_ids: set[str]) -> set[str]:
 
 def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: Iterable[dict[str, Any]],
                   schedules: Iterable[dict[str, Any]], exists: Callable[[str], bool],
-                  service_exists: Callable[[str], bool], has_export_price: bool, read_only: Collection[str] = ()) -> list[Idle]:
+                  service_exists: Callable[[str], bool], has_export_price: bool, read_only: Collection[str] = (),
+                  dead: Callable[[str], bool] = lambda _e: False) -> list[Idle]:
     """Everything switched on that has nothing to work with. `s` is the AppSettings; goals and schedules are the stored
-    dicts (id, name, device_ids, enabled); `controllable` = batteries HomePower may send commands to; `read_only` = those that take none at all."""
+    dicts (id, name, device_ids, enabled); `controllable` = batteries HomePower may send commands to; `read_only` = those that take none at all;
+    `dead` = is this entity there, but unavailable for so long that its integration must be off (#1040)."""
     out: list[Idle] = []
+
+    def why(e: str) -> str:
+        """What is wrong with an entity ("" when nothing is)."""
+        return "is not in Home Assistant (renamed or removed)" if not exists(e) else (
+            "has long been unavailable (its integration may be off or removed)" if dead(e) else "")
     for kind, rows in (("goal", goals), ("schedule", schedules)):
         for r in rows:
             if not r.get("enabled", True):
@@ -60,9 +67,9 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
                 out.append(Idle(f"idle_{kind}:{r.get('id')}", f"The {kind} '{name}' names no battery that exists",
                                 f"The batteries it was set up for have been removed. Edit the {kind} and pick batteries."))
             cond = str(r.get("condition_entity") or "")
-            if kind == "schedule" and cond and not exists(cond):       # (#1039)
+            if kind == "schedule" and cond and (bad := why(cond)):       # (#1039)
                 out.append(Idle(f"idle_condition:{r.get('id')}", f"The schedule '{name}' waits for a sensor that is not there",
-                                f"It runs only while '{cond}' is on, which is not in Home Assistant (renamed or removed), so it never runs. "
+                                f"It runs only while '{cond}' is on, which {bad}, so it never runs. "
                                 "Edit the schedule and pick it again."))
     eng = s.engine
     if eng.export_discharge and not has_export_price:
@@ -144,10 +151,10 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_carbon", "Choosing by carbon has no carbon forecast",
                         "Goals should choose half-hours by the grid's carbon, but nothing gives its forecast, so they go by price alone. Pick a "
                         "carbon intensity sensor or allow the National Grid's forecast in Settings, or set the share to 0.", "carbon_weight"))
-    if lost := sorted({str(r["entity"]) for r in s.load_rules if not exists(str(r["entity"]))}):
-        out.append(Idle("idle_rules", "A load rule's sensor not found",
-                        f"{', '.join(lost)} {'is' if len(lost) == 1 else 'are'} not in Home Assistant (renamed or removed), so the batteries are "
-                        "not kept from that load. Pick it again in Settings > Protect loads, or delete the rule.", "load_rules"))
+    if lost := {e: bad for r in s.load_rules if (bad := why(e := str(r["entity"])))}:
+        out.append(Idle("idle_rules", "A load rule's sensor not found" if any(not exists(e) for e in lost) else "A load rule's sensor is unavailable",
+                        f"{'; '.join(f'{e} {bad}' for e, bad in sorted(lost.items()))}: the batteries are not kept from that load. "
+                        "Pick it again in Settings > Protect loads, or delete the rule.", "load_rules"))
     svc = s.notify_service
     if svc and not service_exists(svc):
         out.append(Idle("idle_notify", "The notify service does not exist",
@@ -169,4 +176,8 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
             out.append(Idle(f"idle_entity:{attr}", f"{label} not found",
                             f"'{ent}' is not in Home Assistant (renamed or removed), so this setting does nothing. Pick it "
                             "again in Settings.", PANEL_KEY.get(attr, attr)))
+        if ent := ", ".join(e for e in names if exists(e) and dead(e)):
+            out.append(Idle(f"idle_dead:{attr}", f"{label} unavailable",
+                            f"'{ent}' has long been unavailable (its integration may be off or removed), so this setting does nothing. Look at it "
+                            "in Home Assistant, or pick another in Settings.", PANEL_KEY.get(attr, attr)))
     return out

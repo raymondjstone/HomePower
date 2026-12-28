@@ -344,9 +344,15 @@ class ReportsMixin:
             dom, _, name = svc.partition(".")
             return not running or self.hass.services.has_service(dom, name)
 
+        def dead(e: str) -> bool:
+            """Unavailable for a day, or for an hour with no integration behind it: Home Assistant only knows it from before (#1040)."""
+            st = self.hass.states.get(e) if running else None
+            return st is not None and st.state == "unavailable" and (
+                dt_util.utcnow() - st.last_changed).total_seconds() > (3600 if st.attributes.get("restored") else 86400)
+
         return idle_settings(s, all_ids=ids, controllable=ctl, read_only=read_only, goals=list(self.manager.goals.values()),
                              schedules=list(self.manager.schedules.values()),
-                             exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists,
+                             exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists, dead=dead,
                              has_export_price=any(getattr(s, k, None) is not None for k in ("export_price", "export_price_dear", "export_price_cheap"))
                              or bool(s.export_rates_entity))
 

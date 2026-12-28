@@ -3,10 +3,11 @@ from core.idle import idle_settings
 from core.settings import build
 
 
-def run(cfg=None, *, ids=("a", "b"), ctl=("a",), goals=(), schedules=(), missing=(), services=("notify.phone",), export=False, read_only=()):
+def run(cfg=None, *, ids=("a", "b"), ctl=("a",), goals=(), schedules=(), missing=(), services=("notify.phone",), export=False, read_only=(), dead=()):
     s = build(cfg or {})
     found = idle_settings(s, all_ids=set(ids), controllable=set(ctl), goals=list(goals), schedules=list(schedules),
-                          exists=lambda e: e not in missing, service_exists=lambda v: v in services, has_export_price=export, read_only=set(read_only))
+                          exists=lambda e: e not in missing, service_exists=lambda v: v in services, has_export_price=export, read_only=set(read_only),
+                          dead=lambda e: e in dead)
     return {x.key: x for x in found}
 
 
@@ -128,4 +129,14 @@ def test_the_sensors_of_load_rules_and_schedules_are_looked_for():
     out = run(cfg, schedules=[sc, {**sc, "id": "s2", "enabled": False}], missing=("sensor.car", "binary_sensor.cheap"))
     assert set(out) == {"idle_rules", "idle_condition:s1"} and out["idle_rules"].setting == "load_rules"
     assert "sensor.car is not" in out["idle_rules"].detail and "'binary_sensor.cheap'" in out["idle_condition:s1"].detail
-    assert "sensor.car, switch.oven are not" in run(cfg, missing=("sensor.car", "switch.oven"))["idle_rules"].detail
+    two = run(cfg, missing=("sensor.car",), dead=("switch.oven",))["idle_rules"]
+    assert "sensor.car is not in" in two.detail and "switch.oven has long been unavailable" in two.detail and "not found" in two.title
+
+
+def test_an_entity_long_unavailable_is_named():
+    """Home Assistant keeps the entities of an integration that is gone, as unavailable (#1040)."""
+    cfg = {"storm_entity": "binary_sensor.storm", "heat_entities": "water_heater.tank, climate.hall", "load_rules": [{"entity": "sensor.car", "block": "both"}]}
+    sc = {"id": "s1", "name": "Night", "device_ids": ["a"], "condition_entity": "binary_sensor.cheap"}
+    out = run(cfg, schedules=[sc], dead=("binary_sensor.storm", "climate.hall", "sensor.car", "binary_sensor.cheap"))
+    assert set(out) == {"idle_dead:storm_entity", "idle_dead:heat_entities", "idle_rules", "idle_condition:s1"}
+    assert "'climate.hall' has" in out["idle_dead:heat_entities"].detail and "unavailable" in out["idle_rules"].title and "unavailable" in out["idle_condition:s1"].detail
