@@ -613,6 +613,7 @@ class BatteryFigures:
     load_w: float | None = None
     max_charge_w: float = 0.0
     one_way: float = 1.0       # the part of the energy kept going in, and again coming out (measured; 1 until it is)
+    full_pct: float = 100.0    # where it stops charging: its own charge limit, if it has one (#1046)
 
 
 def combine(items: list[BatteryFigures], load_w: float | None = None, draw_w: float | None = None) -> dict[str, Any]:
@@ -620,7 +621,7 @@ def combine(items: list[BatteryFigures], load_w: float | None = None, draw_w: fl
     the battery would last at the current draw / take to fill. `draw_w`: the house and the sockets on the batteries' backup
     ports, which the house's figure `load_w` leaves out (#784). What each battery loses on the way counts in both (#877)."""
     draw_w = load_w if draw_w is None else draw_w
-    on: list[Any] = [BatteryFigures(b.capacity_wh, max(0.0, min(100.0, b.soc)), b.online, b.power_w, b.min_soc, b.load_w, b.max_charge_w, b.one_way)
+    on: list[Any] = [BatteryFigures(b.capacity_wh, max(0.0, min(100.0, b.soc)), b.online, b.power_w, b.min_soc, b.load_w, b.max_charge_w, b.one_way, b.full_pct)
           for b in items if b.online and b.soc is not None and b.capacity_wh > 0]    # a bad reading cannot push totals out of range
     if not on:
         return {"online": 0, "total": len(items), "soc": None, "stored_kwh": None, "usable_kwh": None, "capacity_kwh": None,
@@ -631,7 +632,7 @@ def combine(items: list[BatteryFigures], load_w: float | None = None, draw_w: fl
     flow = sum(b.power_w or 0.0 for b in on)
     draw = max(0.0, -flow) if flow < -20 else (draw_w if draw_w and draw_w > 20 else None)
     runtime = sum(b.capacity_wh * max(0.0, b.soc - b.min_soc) / 100 * b.one_way for b in on) / draw if draw else None
-    room = sum(b.capacity_wh * (100 - b.soc) / 100 / b.one_way for b in on)
+    room = sum(b.capacity_wh * max(0.0, b.full_pct - b.soc) / 100 / b.one_way for b in on)
     full = room / flow if flow > 20 else None
     return {"online": len(on), "total": len(items), "soc": round(100 * stored / cap, 1), "stored_kwh": round(stored / 1000, 2),
             "usable_kwh": round(usable / 1000, 2), "capacity_kwh": round(cap / 1000, 2), "flow_w": round(flow),

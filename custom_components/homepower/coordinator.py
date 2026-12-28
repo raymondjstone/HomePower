@@ -21,7 +21,7 @@ from .core.clock import later
 from .core.cold import HeatWatch, ZeroSeen
 from .core.energy import EnergyMeter, Ledger
 from .core.dayplan import ROUND_TRIP
-from .core.engine import DevIn, Result, World, compute
+from .core.engine import DevIn, Result, World, compute, own_charge_limit
 from .core.goals import Goal
 from .core.models import Actual, Desired, Mode, heating_w
 from .core.meter import MeterReader, possible
@@ -505,7 +505,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 continue
             c = a.config.caps
             items.append(BatteryFigures(c.capacity_wh, act.soc, act.online, act.power_w, self._floor_pct(a), act.load_w, c.max_charge_w,
-                                        self._one_way(a.config.device_id)))
+                                        self._one_way(a.config.device_id), own_charge_limit(act) or 100))
         # the house's use, worked out as everywhere else (_house_load): not just the largest load any battery reports
         load = self._house_load(actuals, self.last_grid, self._solar_total(actuals) or 0.0)
         return combine(items, load, self._whole_draw(actuals, self.last_grid, load))
