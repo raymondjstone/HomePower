@@ -73,7 +73,7 @@ def test_window_drift_ignores_small_differences_and_wrap_around_midnight():
 
 
 def test_startup_summary():
-    assert startup_summary({"a": 0}, []) == "Started. Restored nothing to restore (a fresh start)."
+    assert startup_summary({"a": 0}, []) == "Started. Nothing to restore (a fresh start)."
     s = startup_summary({"learned charge rates": 2, "x": 0}, ["Eco"])
     assert "2 learned charge rates" in s and "Could not reach: Eco" in s
     assert startup_summary({}, ["Eco"], ["X1", "Pro"]).endswith("Could not reach: Eco. X1, Pro did not answer at the start but have since.")

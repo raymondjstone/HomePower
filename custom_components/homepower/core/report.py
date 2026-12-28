@@ -168,7 +168,7 @@ def startup_summary(restored: dict[str, int], unreachable: list[str], later: lis
     """One line after a restart: what HomePower picked up again, and which batteries it could not reach (`later`: those of
     them that have answered since, so the line still read later does not say a battery working now is out of reach)."""
     bits = [f"{n} {what}" for what, n in restored.items() if n]
-    text = "Started. Restored " + (", ".join(bits) if bits else "nothing to restore (a fresh start)") + "."
+    text = f"Started. Restored {', '.join(bits)}." if bits else "Started. Nothing to restore (a fresh start)."
     if unreachable:
         text += " Could not reach: " + ", ".join(unreachable) + "."
     if later:
