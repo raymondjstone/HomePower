@@ -337,12 +337,13 @@ def test_scrub_removes_keys_always_and_addresses_and_serials_when_strict():
     assert "hj7ab12cd34" not in out.lower() and out.count("<hidden>") == 2, out
     assert "hj7ab12cd34" in c.scrub("hj7ab12cd34"), "not strict: the user's own screen keeps it"
     # the logins of the IHD tab and of the vendors' apps too (#1052)
-    c.manager.ihd_conf = {"anker": {"username": "me@example.com", "password": "ankerpass1", "server": "eu"}, "octopus": {"account": "A-1234ABCD", "key": "sk_live_x1"},
+    c.manager.ihd_conf = {"anker": {"username": "me@example.com", "password": "ankerpass1", "server": "eu", "auth": {"auth_token": "0123456789abcdef", "ok": True, "where": "eu"}}, "octopus": {"account": "A-1234ABCD", "key": "sk_live_x1"},
                           "homewizard": [{"host": "p1.lan", "token": "hwtok99"}, "junk"], "tibber": None, "geo": {"username": "admin", "system_id": "sys-778"}}
     c.manager.hw_tokens = {"10.0.0.5": {"token": "plugtoken5"}}
     text = "me@example.com ankerpass1 A-1234ABCD sk_live_x1 p1.lan hwtok99 sys-778 plugtoken5 the admin password"
     assert c.scrub(text) == "me@example.com <hidden> A-1234ABCD <hidden> p1.lan <hidden> sys-778 <hidden> the admin password"
     assert c.scrub(text, strict=True) == "<hidden> " * 8 + "the admin password"
+    assert c.scrub("eu 0123456789abcdef") == "eu <hidden>"
     c.manager.ihd_conf, c.manager.hw_tokens = {}, {}
     c.adapters, c.manager.devices = [], {}
     assert c.scrub("nothing kept", strict=True) == "nothing kept"

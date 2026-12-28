@@ -466,7 +466,8 @@ class ReportsMixin:
         # (a connection's device_id: a Hoymiles' id from its MQTT topics, its serial; not HomePower's own battery ids, #655)
         # the logins of the IHD tab and of the vendors' apps (#1052)
         for conf in (getattr(self.manager, "ihd_conf", None) or {}).values():
-            conns += [x for x in (conf if isinstance(conf, list) else [conf]) if isinstance(x, dict)]
+            mine = [x for x in (conf if isinstance(conf, list) else [conf]) if isinstance(x, dict)]
+            conns += mine + [{"token": v} for x in mine if isinstance(x.get("auth"), dict) for v in x["auth"].values() if isinstance(v, str) and len(v) >= 12]
         conns += list((getattr(self.manager, "hw_tokens", None) or {}).values())
         keys = ("access_key", "secret_key", "password", "token", "key") + (("host", "battery_host", "sn", "serial", "mac", "device_id", "username", "account", "system_id")
                                                                            if strict else ())
