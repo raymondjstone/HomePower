@@ -198,7 +198,7 @@ export default (U) => {
 
   // Watch a few registers live (read-only): change one setting in the vendor app and see which register moves.
   _watchStop() {
-    if (this._watch && this._watch.timer) { clearInterval(this._watch.timer); this._watch.timer = null; }
+    if (this._watch) { clearInterval(this._watch.timer); this._watch.timer = null; this._watch.on = false; }
     const s = this.shadowRoot && this.shadowRoot.getElementById("watch-state");
     if (s && this._watch) s.textContent = _t("diag.stopped");
   },
@@ -228,14 +228,18 @@ export default (U) => {
       for (let a = +m[1]; a <= +(m[2] || m[1]) && addrs.length <= 64; a++) addrs.push(a);
     }
     if (!addrs.length || addrs.length > 64) { state.textContent = _t("diag.choose_between_1_and_64_registers"); return; }
-    const w = (this._watch = { id, addrs, first: null, last: null, log: [], names: null, notes: await this._loadNotes(id), timer: null, busy: false });
+    const w = (this._watch = { id, addrs, first: null, last: null, log: [], names: null, notes: {}, timer: null, busy: false, on: true });
+    state.textContent = _t("diag.starting");
+    w.notes = await this._loadNotes(id);
+    if (!w.on) return;                  // stopped, or started again, meanwhile (#1042)
     const tick = async () => {
-      if (w.busy || this._watch !== w) return;
+      if (w.busy || !w.on) return;
       const s = () => root.getElementById("watch-state");
       if (this.tab !== "diagnostics" || !root.getElementById("watch-res-" + id)) { clearInterval(w.timer); w.timer = null; return; }
       w.busy = true;
       try {
         const r = await this._hass.callWS({ type: "homepower/device/registers", device_id: id, addresses: addrs, names: !w.names });
+        if (!w.on) return;              // (stopped while it was on its way: nothing is watched any more)
         if (r.names) w.names = r.names;
         const now = r.values, t = new Date().toLocaleTimeString(U.loc(), this._tzOpt()), moved = new Set();
         if (!w.first) w.first = { ...now };
@@ -252,7 +256,6 @@ export default (U) => {
       }
       w.busy = false;
     };
-    state.textContent = _t("diag.starting");
     w.timer = setInterval(tick, 3000);
     tick();
   },

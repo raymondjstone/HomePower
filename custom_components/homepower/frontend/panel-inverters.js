@@ -219,7 +219,7 @@ export default (U) => {
         ${spec.entities.map((f) => `<div class="f"><label>${esc(f.label)}${f.req ? " *" : ""}</label><input type="text" id="e-${f.k}" list="dl-${f.k}" value="${esc(ent[f.k] || "")}" placeholder="${f.domains[0]}.…" autocomplete="off">${this._entityList(`dl-${f.k}`, f.domains)}</div>`).join("")}
         ${spec.fixed_sign ? "" : `<label style="display:flex;gap:8px;align-items:center;margin-top:8px"><input type="checkbox" id="b-invchk" ${(keepValues ? d.invert_power : spec.sign_flipped) ? "checked" : ""}>${_t("batteries.power_sensor_reports_discharging_as_positive")}</label>`}
         ${spec.mode_map.length ? `<h3>${_t("batteries.mode_names")}</h3><div class="two">${spec.mode_map.map((m) => `<div class="f"><label>${esc(m.label)}${m.optional ? _t("batteries.optional") : ""}</label><select id="mm-${m.k}"></select></div>`).join("")}</div>` : ""}`;
-      this._pendingModes = (keepValues && d.mode_map) || {};
+      this._pendingModes = (keepValues && d.mode_map) || {}; this._pendingEnts = ent;
       this._fillModeSelects(pid);
     }
   },
@@ -232,7 +232,9 @@ export default (U) => {
       const eid = (r.getElementById("e-" + m.entity) || {}).value;
       const st = this._hass.states[eid];
       const opts = (st && st.attributes.options) || [];
-      const cur = sel.value || (this._pendingModes || {})[m.k] || "";
+      // what is picked stays, but not the names of an entity that is no longer the one chosen (#1041)
+      const was = sel.value || (this._pendingModes || {})[m.k] || "", saved = (this._pendingEnts || {})[m.entity] === eid;
+      const cur = saved || !opts.length || opts.includes(was) ? was : "";
       const all = [...new Set([...opts, ...(cur && !opts.includes(cur) ? [cur] : [])])];
       const guess = cur || (m.rx ? all.find((o) => new RegExp(m.rx, "i").test(o)) : "") || "";
       sel.innerHTML = `<option value="">${m.optional ? _t("batteries.not_used") : all.length ? _t("batteries.choose") : _t("batteries.pick_the_select_entity_first")}</option>` + all.map((o) => `<option ${o === guess ? "selected" : ""}>${esc(o)}</option>`).join("");

@@ -135,6 +135,46 @@ must("GoodWe: its power is + discharging, so the box for that starts ticked (#76
   el._hass = was;
 }
 
+// another device picked: the mode names of the one before do not stay (#1041); a saved battery's do, also one its entity lacks now
+{
+  const was = el._hass, mode = (options) => ({ state: options[0], attributes: { options } });
+  el._hass = { ...was, states: { "select.a_mode": mode(["general", "eco_charge", "eco_discharge"]), "select.b_mode": mode(["General mode", "Eco charge mode"]) }, entities: {}, devices: {} };
+  await pick("goodwe");
+  const modeKey = el._spec("goodwe").mode_map[0].entity, box = root.getElementById("e-" + modeKey), names = () => el._collectBattery(null).mode_map;
+  const choose = (v) => { box.value = v; box.dispatchEvent(new w.Event("change", { bubbles: true, composed: true })); };
+  choose("select.a_mode"); const first = names();
+  choose("select.b_mode"); const second = names();
+  must("the first entity's mode names are found", Object.values(first).includes("eco_charge"), JSON.stringify(first));
+  must("the next entity's are found in their place, none of the first's left", Object.values(second).every((x) => !x || ["General mode", "Eco charge mode"].includes(x)) && Object.values(second).some(Boolean), JSON.stringify(second));
+  const saved = Object.fromEntries(Object.keys(second).map((k) => [k, "Old name"]));
+  el._modal = null; el._render();
+  el._batteryModal({ device_id: "gw", name: "GW", kind: "goodwe", capacity_wh: 5000, max_charge_w: 1000, max_discharge_w: 1000, min_soc: 10, priority: 0, entities: { [modeKey]: "select.b_mode" }, mode_map: saved, connection: {}, control_enabled: true }, false);
+  await wait(20);
+  must("a saved battery keeps the names it was saved with", Object.values(names()).every((x) => x === "Old name"), JSON.stringify(names()));
+  el._modal = null; el._render(); el._hass = was;
+}
+
+// Diagnostics > Watch registers (#1042): Stop holds, whatever was on its way, and only one watch runs
+{
+  const was = el._hass, id = payload.get.devices[0].device_id, wsWas = was.callWS; let reads = 0, notes = [], answers = [];
+  el._hass = { ...was, callWS: (m) => (m.type === "homepower/device/register_notes" ? new Promise((r) => notes.push(() => r({ notes: {} })))
+    : m.type === "homepower/device/registers" ? (reads++, new Promise((r) => answers.push(() => r({ values: { 10000: reads }, names: { 10000: ["Status", "", ""] } })))) : wsWas(m)) };
+  el.tab = "diagnostics"; el._render();
+  const box = document.createElement("div"); box.id = "scan-" + id; if (!root.getElementById("scan-" + id)) root.appendChild(box);
+  el._watchRegisters(id);
+  const state = () => root.getElementById("watch-state").textContent, timers = new Set(), si = globalThis.setInterval, ci = globalThis.clearInterval;
+  globalThis.setInterval = (f, t) => { const h = si(f, t); timers.add(h); return h; }; globalThis.clearInterval = (h) => { timers.delete(h); ci(h); };
+  const flush = async (l) => { l.splice(0).forEach((f) => f()); await wait(5); };
+  el._watchStart(id); await wait(5); el._watchStop(); await flush(notes);
+  must("Stop right after Start: nothing is read", reads === 0 && !timers.size, `${reads} ${timers.size}`);
+  el._watchStart(id); el._watchStart(id); await wait(5); await flush(notes);
+  must("Start pressed twice: one watch", reads === 1 && timers.size === 1, `${reads} ${timers.size}`);
+  await flush(answers); must("it watches", /1/.test(state()) && el._watch.last[10000] === 1, state());
+  el._watchStop(); const stopped = state(); el._watchStart(id); await wait(5); await flush(notes); el._watchStop(); await flush(answers);
+  must("Stop with a reading on its way still says stopped", state() === stopped && !timers.size, state());
+  globalThis.setInterval = si; globalThis.clearInterval = ci; el._hass = was; el.tab = "inverters"; el._render();
+}
+
 // a power entity in kW is shown in W, and the grid figure only ever comes from the server (the meter may be a kWh counter)
 el.hass = { ...el._hass, states: { "sensor.p": { state: "-1.25", attributes: { unit_of_measurement: "kW" } }, "sensor.kwh": { state: "8123", attributes: { unit_of_measurement: "kWh" } } } };
 const kw = el._reading({ device_id: "x", entities: { power: "sensor.p" } });
