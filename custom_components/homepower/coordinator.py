@@ -867,11 +867,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # it is energy that never flowed, the diverted load would run from the grid for as long as it stayed stuck on export, and
         # a monitor-only battery's would-be cost would be priced at the export rate while it read as exporting
         live = grid if self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S else None
-        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, live, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, live), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._run_appliances(now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
+        steps: tuple[Callable[[], Any], ...] = (lambda: self._account(now, wall, actuals, live, rates), lambda: self._check_alerts(mono, adapters), lambda: self._learn_rates(adapters), lambda: self._watch_advice(now, wall, actuals, rates), lambda: self._advice_messages(now), lambda: self._record_plan(now, actuals), lambda: self._record_shadow(now, wall, actuals, rates, live), lambda: self._watch_trials(now, actuals), lambda: self._watch_firmware(now, actuals), lambda: self._outside(self._run_appliances, now), lambda: self._watch_traces(wall, now, actuals), lambda: self._check_tariff_drift(wall),
                      lambda: self._check_events(now, wall, actuals, rates), lambda: self._watch_pv(now, mono, actuals),
-                     lambda: self._divert(mono, actuals, live), lambda: self._sync_x1_limits(mono, adapters),
-                     lambda: self._note_solar(now), lambda: self._heat_storage(now, wall, rates),
-                     lambda: self._curtail_solar(now, wall, rates))
+                     lambda: self._outside(self._divert, mono, actuals, live), lambda: self._outside(self._sync_x1_limits, mono, adapters),
+                     lambda: self._note_solar(now), lambda: self._outside(self._heat_storage, now, wall, rates),
+                     lambda: self._outside(self._curtail_solar, now, wall, rates))
         for i, step in enumerate(steps):
             try:   # accounting / alerts are secondary: a bug there must not stop control
                 r = step()
@@ -886,6 +886,13 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             except Exception:  # noqa: BLE001
                 self._log_failure("save", "could not save HomePower state")
         return self._snap
+
+    async def _outside(self, step: Callable[..., Awaitable[None]], *args: Any) -> None:
+        """A cycle's step that sets something besides the batteries' mode (a load, a heater, a limit): not once HomePower is
+        stopping, which waits for one going on now before it puts everything back (#1063)."""
+        async with self._outside_lock():
+            if not getattr(self, "_closing", False):
+                await step(*args)
 
     async def _renew(self, adapters: list[DeviceAdapter]) -> None:
         """A command that runs out on the battery's side (a dispatch, a remote-control timeout) sent again before it does, only
@@ -1287,6 +1294,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if closing:
             self._closing = True               # at once: no cycle starts sending from here on
         got = await self.hold_sending(HANDBACK_TIMEOUT_S if closing else None)     # (Home Assistant waits for this at shutdown)
+        set_out = closing and await self._hold(self._outside_lock(), HANDBACK_TIMEOUT_S, "a load, heater or limit was still being set")
         try:
             if closing:
                 await self._release_diverter()
@@ -1300,18 +1308,22 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                     _LOGGER.warning("could not put the solar output limits back while stopping", exc_info=True)
             await self._release_all(force)
         finally:
+            if set_out:
+                self._outside_lock().release()
             if got:
                 self._send_lock().release()
 
     async def hold_sending(self, limit: float | None = None) -> bool:
         """Wait for the commands going out now and keep new ones from starting, for at most so long. True: the caller has the
         send lock, and lets it go."""
-        limit = APPLY_TIMEOUT_S + READ_TIMEOUT_S if limit is None else limit
+        return await self._hold(self._send_lock(), APPLY_TIMEOUT_S + READ_TIMEOUT_S if limit is None else limit, "a command was still going out")
+
+    async def _hold(self, lock: asyncio.Lock, limit: float, still: str) -> bool:
         try:
-            await asyncio.wait_for(self._send_lock().acquire(), limit)
+            await asyncio.wait_for(lock.acquire(), limit)
             return True
         except TimeoutError:
-            _LOGGER.warning("a command was still going out after %s s; handing the batteries back anyway", limit)
+            _LOGGER.warning("%s after %s s; handing the batteries back anyway", still, limit)
             return False
 
     async def _release_diverter(self) -> None:
@@ -1337,6 +1349,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 await self._divert_set(power, 0.0, False, None)
         except Exception:  # noqa: BLE001 - stopping must still finish; remembered, so the next start switches it off
             _LOGGER.warning("could not switch %s off while stopping", ent, exc_info=True)
+
+    def _outside_lock(self) -> asyncio.Lock:
+        lock: asyncio.Lock | None = getattr(self, "_outside_lock_obj", None)
+        if lock is None:
+            lock = self._outside_lock_obj = asyncio.Lock()
+        return lock
 
     def _send_lock(self) -> asyncio.Lock:
         lock = getattr(self, "_send_lock_obj", None)

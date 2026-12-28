@@ -70,6 +70,52 @@ async def main():
         assert coord.leaving == {"a"}
     assert not coord.leaving
 
+    # HomePower stops while a cycle is still going: what its later steps set (heating, a load, limits) is not set after everything
+    # has been put back, and what is on its way already is put back once it is there (#1063)
+    async def slow_heat(c):
+        await asyncio.sleep(0.2)
+        hass.states.async_set(c.data["entity_id"], "eco", {"temperature": c.data["temperature"], "min_temp": 40, "max_temp": 60})
+    hass.services.async_register("water_heater", "set_temperature", slow_heat)
+    loads = []
+    hass.services.async_register("homeassistant", "turn_on", lambda c: loads.append(c.data["entity_id"]))
+    coord.apply_settings({"heat_entities": "water_heater.tank", "heat_boost_c": 5, "price_peak": 0.3, "price_offpeak": 0.05,
+                          "offpeak_start": "00:00", "offpeak_end": "23:59", "divert_entity": "switch.immersion"})
+    from custom_components.homepower.core.heatstore import BOOST
+    coord._cheap_now = True
+    for early in (True, False):              # stopped before the cycle reaches the heating; while the raise is on its way
+        coord._closing, coord._heat_at = False, -1e18
+        coord.heat_held.clear(); coord._heat_sent.clear()
+        hass.states.async_set("water_heater.tank", "eco", {"temperature": 50, "min_temp": 40, "max_temp": 60})
+        go = asyncio.Event()
+        real, at = coord._check_alerts, coord._heat_storage
+
+        async def held(*a, **k):
+            await go.wait()
+
+        async def heat(now, wall, rates):
+            coord._cheap_now = True
+            await at(now, wall, rates)
+        coord._check_alerts, coord._heat_storage = held, heat
+        cycle = asyncio.create_task(coord._async_update_data())
+        await asyncio.sleep(0.3)
+        if not early:
+            go.set()
+            while "water_heater.tank" not in coord.heat_held:
+                await asyncio.sleep(0.01)
+            assert coord.heat_held["water_heater.tank"].phase == BOOST
+        stop = asyncio.create_task(coord.release_all(closing=True))
+        await asyncio.sleep(0.05 if early else 0)
+        if early:
+            await stop
+            go.set()
+        await asyncio.gather(cycle, stop)
+        await hass.async_block_till_done()
+        await asyncio.sleep(0.3)
+        assert hass.states.get("water_heater.tank").attributes["temperature"] == 50 and not coord.heat_held, (early, hass.states.get("water_heater.tank"), coord.heat_held)
+        coord._check_alerts, coord._heat_storage = real, at
+    coord._closing = False
+    print("stopping : nothing set after it was put back")
+
     # a command that never finishes does not hold the hand-back up for good
     CO.APPLY_TIMEOUT_S = CO.READ_TIMEOUT_S = 0.05
     logging.getLogger("custom_components.homepower").setLevel(logging.ERROR)
