@@ -359,7 +359,7 @@ export default (U) => {
         <div class="presets"><button class="btn sm" data-act="backup-now"><ha-icon icon="mdi:content-save"></ha-icon>${_t("settings.back_up_now")}</button></div>`;
       if (f.t === "rules") {
         const rows = (s.load_rules || []).map((r) => this._ruleRow(r)).join("");
-        return `<div class="f"><label>${esc(f.label)}</label><div id="st-rules">${rows}</div><div><button class="btn sm" data-act="add-rule">${_t("settings.add_rule")}</button></div></div>`;
+        return `<div class="f"><label>${esc(f.label)}</label><div id="st-load_rules">${rows}</div><div><button class="btn sm" data-act="add-rule">${_t("settings.add_rule")}</button></div></div>`;
       }
       const dl = f.t === "entity" ? `list="dl-st-${f.k}"` : "", opts = f.t === "entity" ? this._entityList(`dl-st-${f.k}`, f.dom) : "";
       const type = f.t === "num" ? "number" : f.t === "time" ? "time" : "text";
@@ -464,7 +464,7 @@ export default (U) => {
   // Before a redraw that keeps what was typed: the load rules' rows as they are on the page (a row with no entity yet too,
   // which a save leaves out) and the grid sources' order; only those `keep` accepts (not the sub-tab just saved)
   _typedLists(keep) {
-    const r = this.shadowRoot, out = {}, rules = r.getElementById("st-rules"), ord = r.getElementById("st-grid_order");
+    const r = this.shadowRoot, out = {}, rules = r.getElementById("st-load_rules"), ord = r.getElementById("st-grid_order");
     if (rules && keep(rules)) out.load_rules = [...rules.querySelectorAll(".rule")].map((row) => ({ entity: row.querySelector(".r-ent").value, above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value }));
     if (ord && keep(ord)) out.grid_order = this._collectSettings("grid").grid_order;
     return out;
@@ -472,7 +472,7 @@ export default (U) => {
 
   // After a redraw that keeps what was typed: the load rules' rows and the grid sources' order as they were on the page
   _restoreLists(was) {
-    const r = this.shadowRoot, rules = r.getElementById("st-rules");
+    const r = this.shadowRoot, rules = r.getElementById("st-load_rules");
     if (rules && Array.isArray(was.load_rules)) rules.innerHTML = was.load_rules.map((x) => this._ruleRow({ ...x, above_w: x.above_w === "" ? null : x.above_w })).join("");
     const ord = r.getElementById("st-grid_order");
     if (ord && typeof was.grid_order === "string") {
@@ -490,7 +490,7 @@ export default (U) => {
     const r = this.shadowRoot, out = {};
     for (const f of (group ? (this._settingGroups || {})[group] : this._settingKeys) || []) {
       if (f.t === "rules") {
-        out[f.k] = [...r.querySelectorAll("#st-rules .rule")].map((row) => ({ entity: row.querySelector(".r-ent").value.trim(), above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value })).filter((x) => x.entity);
+        out[f.k] = [...r.querySelectorAll("#st-load_rules .rule")].map((row) => ({ entity: row.querySelector(".r-ent").value.trim(), above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value })).filter((x) => x.entity);
         continue;
       }
       const el = r.getElementById("st-" + f.k);

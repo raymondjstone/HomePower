@@ -146,7 +146,7 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
     if s.dno_postcode and not s.dno:
         out.append(Idle("idle_dno", "Power cuts have no network operator",
                         "Your postcode is set, but not which network operator to ask, so no power cuts are looked for. Pick it in "
-                        "Settings > Power cuts, or clear the postcode.", "dno"))
+                        "Settings > Power cuts (UK only), or clear the postcode.", "dno"))
     if eng.carbon_weight and not s.carbon_entity and not s.carbon_online:
         out.append(Idle("idle_carbon", "Choosing by carbon has no carbon forecast",
                         "Goals should choose half-hours by the grid's carbon, but nothing gives its forecast, so they go by price alone. Pick a "

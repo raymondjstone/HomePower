@@ -52,7 +52,7 @@ R.getElementById("st-export_price").value = "0.15";                     // typed
 clickEl(R.querySelector('[data-act="settings-sub"][data-id="backup"]'));
 const onBackup = !R.querySelector('.setpane[data-sub="backup"]').hidden && R.querySelector('.setpane[data-sub="grid"]').hidden && el._setSub === "backup";
 clickEl(R.querySelector('[data-act="add-rule"]'));
-R.querySelector("#st-rules .rule:last-child .r-ent").value = "sensor.ev_power";   // a rule added, not saved
+R.querySelector("#st-load_rules .rule:last-child .r-ent").value = "sensor.ev_power";   // a rule added, not saved
 clickEl(R.querySelector('[data-act="settings-sub"][data-id="grid"]'));
 R.getElementById("st-offline_after_min").value = "7";
 clickEl(R.querySelector('[data-act="save-settings"][data-id="grid"]'));
@@ -71,7 +71,7 @@ console.log(ok812 ? "ok   a number the browser cannot read is not saved as empty
 if (!ok812) process.exitCode = 1;
 saves.length = before; unreadable(other, false);
 const ok5 = saves.length === 1 && sent.offline_after_min === "7" && "grid_order" in sent && !("export_price" in sent) && !("load_rules" in sent);
-const kept = R.getElementById("st-export_price").value === "0.15" && [...R.querySelectorAll("#st-rules .r-ent")].some((x) => x.value === "sensor.ev_power")
+const kept = R.getElementById("st-export_price").value === "0.15" && [...R.querySelectorAll("#st-load_rules .r-ent")].some((x) => x.value === "sensor.ev_power")
   && !R.querySelector('.setpane[data-sub="grid"]').hidden && R.getElementById("g-msg-grid").textContent !== ""
   && R.getElementById("st-offline_after_min").value === String(payload.get.settings.offline_after_min ?? "");     // (the saved sub-tab shows what was stored)
 const all = el._collectSettings();
@@ -88,19 +88,19 @@ el.hass = { ...el._hass, callWS: async (m) => {
   if (m.type === "homepower/pushover/sounds") return { sounds: { a: "A" } }; if (m.type === "homepower/backups/now") return { backups: [] }; return {}; } };
 el._render();
 clickEl(R.querySelector('[data-act="add-rule"]'));
-const nRules = R.querySelectorAll("#st-rules .rule").length;
-R.querySelector("#st-rules .rule:last-child .r-above").value = "1500";            // a threshold typed before the entity
+const nRules = R.querySelectorAll("#st-load_rules .rule").length;
+R.querySelector("#st-load_rules .rule:last-child .r-above").value = "1500";            // a threshold typed before the entity
 R.getElementById("st-export_price").value = "0.21";
 clickEl(R.querySelector('[data-act="save-settings"][data-id="solar"]'));
 await new Promise((r) => setTimeout(r, 150));
-const blankKept = R.querySelectorAll("#st-rules .rule").length === nRules && R.querySelector("#st-rules .rule:last-child .r-above").value === "1500";
-console.log(blankKept ? "ok   a load rule with no entity yet stays after another sub-tab's save" : "FAIL blank load rule lost: " + R.querySelectorAll("#st-rules .rule").length + "/" + nRules);
+const blankKept = R.querySelectorAll("#st-load_rules .rule").length === nRules && R.querySelector("#st-load_rules .rule:last-child .r-above").value === "1500";
+console.log(blankKept ? "ok   a load rule with no entity yet stays after another sub-tab's save" : "FAIL blank load rule lost: " + R.querySelectorAll("#st-load_rules .rule").length + "/" + nRules);
 let redrawKeeps = true;
 for (const act of ["pushover-sounds", "backup-now"]) {
   R.getElementById("st-export_price").value = "0.3" + act.length;
   const b = document.createElement("button"); b.dataset.act = act;
   await el._click({ target: b });
-  if (R.getElementById("st-export_price").value !== "0.3" + act.length || R.querySelectorAll("#st-rules .rule").length !== nRules) { redrawKeeps = false; console.log("FAIL lost after " + act); }
+  if (R.getElementById("st-export_price").value !== "0.3" + act.length || R.querySelectorAll("#st-load_rules .rule").length !== nRules) { redrawKeeps = false; console.log("FAIL lost after " + act); }
 }
 if (redrawKeeps) console.log("ok   Pushover sounds and Back up now keep what was typed");
 // every sub-tab saves on its own without an error, each sending only its own settings
