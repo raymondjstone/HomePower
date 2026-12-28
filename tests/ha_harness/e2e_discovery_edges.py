@@ -63,16 +63,21 @@ async def main():
     print("details  : asked only for what the battery did not report")
 
     # ---- waiting to be added and found again: at the same address it stays as it is, at another the new one takes its place (#1070)
-    waiting, gone = {"flow_id": "w1", "context": {}}, []
+    waiting, gone, with_other = {"flow_id": "w1", "context": {}}, [], False
     def progress(*_a, match_context=None, **_k):
         ok = "w1" not in gone and all(waiting["context"].get(k) == v for k, v in (match_context or {}).items())
-        return [waiting] if ok else []
+        other = {"flow_id": "w2", "context": {"unique_id": "anker_OTHER", "source": "integration_discovery", "title_placeholders": {"at": "10.0.0.9:502"}}}
+        ok2 = with_other and all(other["context"].get(k) == v for k, v in (match_context or {}).items())       # (another battery's card stays)
+        return [*([waiting] if ok else []), *([other] if ok2 else [])]
     hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=progress, async_abort=gone.append)
     f = flow_for(hass)
     await f.async_step_integration_discovery(found(port_b, "MOVED001"))
     waiting["context"] = f.context
-    for port, taken in ((port_b, False), (port_b + 1, True)):
-        f = flow_for(hass)
+    known = waiting["context"]
+    for port, taken in ((port_b + 1, None), (port_b, False), (port_b + 1, True)):
+        # (None: that one has only just begun, and has no address yet)
+        waiting["context"] = {k: v for k, v in known.items() if k != "title_placeholders"} if taken is None else known
+        f, with_other = flow_for(hass), True
         try:
             r = await f.async_step_integration_discovery(found(port, "MOVED001"))
         except AbortFlow as err:
@@ -83,7 +88,7 @@ async def main():
     print("moved    : a battery waiting to be added is offered at the address it has now")
 
     # ---- a battery added in the panel is no longer offered (#1071): by its serial, or by its address when none is known
-    d = mgr.devices["a"]
+    d = dict(mgr.devices["a"])
     offers = {"w1": ("anker_NOTMINE1", f"127.0.0.1:{port_a + 7}"), "w2": (f"anker_127.0.0.1:{port_a}", f"127.0.0.1:{port_a}"),
               "w3": (None, None), "w4": ("anker_NOTMINE2", f"[fe80::1]:{port_a}"), "w5": (f"ecoflow_127.0.0.1:{port_a}", f"127.0.0.1:{port_a}")}
     gone = []
@@ -94,6 +99,11 @@ async def main():
     msg = {"id": 1, "type": "homepower/device/save", "device": d, "new": False}
     await save(hass, conn, msg)
     assert said[0]["device_id"] == "a" and gone == ["w2"], (said, gone)
+    gone.clear()       # (offered by its address alone, and its serial known since: the same battery)
+    await save(hass, conn, {**msg, "device": {**d, "connection": {**d["connection"], "serial": "KNOWNSINCE"}}})
+    assert gone == ["w2"], gone
+    await save(hass, conn, msg)
+    said[1:] = []
     hass.config_entries.flow = None                    # (the offers cannot be had: the battery is saved all the same)
     await save(hass, conn, msg)
     assert said[1]["device_id"] == "a", said

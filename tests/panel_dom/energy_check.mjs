@@ -105,6 +105,8 @@ check(/using the other/.test(card("Energy dashboard").textContent) && !/both Hom
   const ok = shown({ stat_rate: "sensor.energy_battery_made", power_config: { stat_rate_inverted: "sensor.hp_a_power" } }, { stat_rate: "sensor.hp_grid_power" });
   check(back(ok) === "false,false" && [...ok.querySelectorAll("tr")].filter((r) => /hp_a_power|hp_grid_power/.test(r.textContent)).every((r) => r.querySelector(".chip.ok")), "Inverted, and the grid's as it is: right, and shown as in it");
   check(back(shown({}, { stat_rate: "sensor.made", power_config: { stat_rate_inverted: "sensor.hp_grid_power" } })) === "false,true", "the grid's as Inverted: backwards");
+  el.data = { ...el.data, entity_ids: { ...el.data.entity_ids, grid_power: undefined } };
+  check(back(shown({}, { stat_rate: "sensor.my_grid" })) === "false,false", "no grid power sensor of HomePower's: nothing to be backwards");
   el.data = was;
 }
 el._energyPrefs = null; el._render();
