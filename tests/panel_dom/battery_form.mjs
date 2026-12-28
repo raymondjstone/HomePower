@@ -187,7 +187,7 @@ must("GoodWe: its power is + discharging, so the box for that starts ticked (#76
   must("Stop right after Start: nothing is read", reads === 0 && !timers.size, `${reads} ${timers.size}`);
   el._watchStart(id); el._watchStart(id); await wait(5); await flush(notes);
   must("Start pressed twice: one watch", reads === 1 && timers.size === 1, `${reads} ${timers.size}`);
-  await flush(answers); must("it watches", /1/.test(state()) && el._watch.last[10000] === 1, state());
+  await flush(answers); must("it watches", /updated/.test(state()) && el._watch.last[10000] === 1, state());
   el._watchStop(); const stopped = state(); el._watchStart(id); await wait(5); await flush(notes); el._watchStop(); await flush(answers);
   must("Stop with a reading on its way still says stopped", state() === stopped && !timers.size, state());
   globalThis.setInterval = si; globalThis.clearInterval = ci; el._hass = was; el.tab = "inverters"; el._render();
