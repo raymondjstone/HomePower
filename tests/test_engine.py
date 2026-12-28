@@ -1087,3 +1087,17 @@ def test_an_override_comes_first_under_the_power_limits_and_what_they_cut_is_sai
     assert run(1000, scheds=[sched(start=time(0), end=time(4), devs=["b"])])["b"][0] is Mode.HOLD                # the goal's battery is first in the list
     assert run(4000, scheds=[sched(start=time(0), end=time(4), devs=["b"])])["b"][1:] == (
         1000, "schedule 's' (less than asked: the power limits in Settings)")
+
+
+def test_a_batterys_own_sun_is_not_taken_off_the_import_limit():
+    """House 3,000 W, 2,000 W of sun, 3,000 W of charging: the grid gives 4,000 W, the limit. The same whether the panels are on
+    the battery's own inverter or on another one (#1035)."""
+    lim, sc = Settings(import_limit_w=4000), [sched(power=3000, devs=("a",))]
+    for pv in (None, 2000.0):
+        a = dev(power=3000.0, mode=Mode.CHARGE, set_w=3000)
+        a = replace(a, actual=replace(a.actual, pv_w=pv), commanded=Mode.CHARGE)
+        assert compute(world([a], settings=lim, schedules=sc, grid_w=4000.0)).wants["a"].power_w == 3000
+    # one that charges from its panels by itself is not shared under the limit: it gives the others no room
+    b = dev("b", power=2500.0)
+    b = replace(b, actual=replace(b.actual, pv_w=2500.0))
+    assert compute(world([dev(power=0.0), b], settings=lim, schedules=sc, grid_w=3000.0)).wants["a"].power_w == 1000

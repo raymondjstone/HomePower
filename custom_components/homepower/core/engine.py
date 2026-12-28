@@ -788,7 +788,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # Batteries told to charge from the grid (a goal, a schedule, paid import; not from spare solar): on its own control another
     # battery sees that charging as the house's use and gives it its own energy, which only goes round with the losses (#821)
     # (nor, with peak shaving, when the import limit leaves nothing to charge with: the house needs the others to stay under it)
-    ceiling_w = charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net)   # (old: the limit itself)
+    # All that a battery told to charge takes is shared out again under the limit, what comes from its own panels too: left out here,
+    # its own sun was taken off the limit (#1035). One charging from its panels by itself is not in the sharing, and gives no room.
+    panels_w = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices if x.actual.online
+                   and (y := res.wants.get(x.config.device_id)) is not None and y.mode is Mode.CHARGE)
+    ceiling_w = charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net + panels_w)   # (old: the limit itself)
     # Less room is kept to at once, more of it is taken up half at a time: a meter one reading behind shows room that the batteries'
     # last change has already used (or room that is gone), and taking all of it swings the charging up and down for good (#823)
     told = sum(d.actual.set_power_w if d.actual.set_power_w is not None else max(0.0, d.actual.power_w or 0.0)
