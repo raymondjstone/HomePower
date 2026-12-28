@@ -10,10 +10,10 @@ Solis's hybrid Modbus document (input registers FC04, holding FC03 / FC16), as t
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 33139 (%) | The average with a second battery's (34278). | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `soh` | 33140 (%) | — | `… state of health` sensor. |
-| `power_w` | 33149–33150 (s32, W) with the direction 33135; a second battery's 34368 (34291: its direction) added | 0 charging, 1 discharging; its own sign, which some firmware gives, is not used. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
-| `pv_w` | 33057 (u32, W) | — | `… solar power` sensor, the house's use. |
+| `soc` | 33139 (%) | The average with a second battery's (34278). | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `soh` | 33140 (%) | — | `… State of health` sensor. |
+| `power_w` | 33149–33150 (s32, W) with the direction 33135; a second battery's 34368 (34291: its direction) added | 0 charging, 1 discharging; its own sign, which some firmware gives, is not used. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `pv_w` | 33057 (u32, W) | — | `… Solar power` sensor, the house's use. |
 | `pv_ext_w` | 33314–33315 (i32, W), meter 2 | Only when 33300's high byte is 3 ("grid + PV inverter") and meter 2 has a voltage (33302); below 0 (the inverter's standby use at night) counts as 0. | The house's use. |
 | `temp_c` | 34350 (0.1 °C), its coldest cell | The hottest (34351) where that reads 0. | Battery temperature (cold-weather checks, health trend). |
 

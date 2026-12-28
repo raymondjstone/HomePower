@@ -64,7 +64,7 @@ async def main():
         row = entities.async_get(entity_id)
         assert row and row.unique_id == uid and row.device_id == battery.id, (uid, row)
     names = {s: hass.states.get(before[s]).attributes["friendly_name"] for s in before}
-    assert names == {"e1_a_soc": "HomePower A charge", "e1_energy_bat_a_in": "HomePower A energy charged"}, names
+    assert names == {"e1_a_soc": "HomePower A Charge", "e1_energy_bat_a_in": "HomePower A Energy charged"}, names
     fresh = entities.async_get_entity_id("sensor", "homepower", "e1_b_soc")
     assert fresh == "sensor.homepower_b_charge", fresh                     # new batteries are named as before too
     system = entities.async_get(entities.async_get_entity_id("sensor", "homepower", "e1_battery_power"))

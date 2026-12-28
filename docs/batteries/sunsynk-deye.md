@@ -10,11 +10,11 @@ The register maps from kellerza/sunsynk (MIT) and Deye's Modbus document. Regist
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 184 / 588 (%) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | 190 / 590 (s16, W, + discharging) | Turned round. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | 184 / 588 (%) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | 190 / 590 (s16, W, + discharging) | Turned round. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `grid_w` | 172 / 619, the external clamp (s16, W, + import); without one 169 / 625, the inverter's grid port | The clamp counts once it has read anything but 0, or with the load limit on "zero export to CT". Some 16 and 18 kW single-phase firmware gives a tenth of it, so from 15 kW it is the house's grid figure only if you say so. | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
 | `load_w` | 178 / 653 (W) | — | House load when no other meter gives it. |
-| `pv_w` | 186 to 189 / 672 to 675 (W), added up | Inputs 3 and 4 only on larger models. | `… solar power` sensor, solar used. |
+| `pv_w` | 186 to 189 / 672 to 675 (W), added up | Inputs 3 and 4 only on larger models. | `… Solar power` sensor, solar used. |
 | `temp_c` | 182 / 586 (0.1 °C − 100) | — | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 72–75 / 516–519 (0.1 kWh) | — | Cycles and the energy check (Insights). |
 | `mode, set_power_w` | What HomePower set for the program slot in force | Another slot → Auto, set again. | Compared with what HomePower wants, to decide whether to send again. |

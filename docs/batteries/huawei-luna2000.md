@@ -10,9 +10,9 @@ Huawei's SUN2000 Modbus interface definitions, as the huawei-solar library (wlcr
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 37760 (0.1 %, both battery units), else 37004 (the first unit) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | 37765 (s32, W, + charging, both units), else 37001 | — | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
-| `pv_w` | 32064 (s32, W) | Inverter DC input. | `… solar power` sensor, solar used. |
+| `soc` | 37760 (0.1 %, both battery units), else 37004 (the first unit) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | 37765 (s32, W, + charging, both units), else 37001 | — | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `pv_w` | 32064 (s32, W) | Inverter DC input. | `… Solar power` sensor, solar used. |
 | `grid_w` | 37113 (s32, W, + export) | Turned round (+ import). | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
 | `temp_c` | 37022 (0.1 °C) | — | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 37066 / 37068 (0.01 kWh) and the second unit's 37753 / 37755, added up | Both needed. 37780 / 37782 only where the second unit's are not answered. | Cycles and the energy check (Insights). |

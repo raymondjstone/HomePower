@@ -10,13 +10,13 @@ Sungrow's hybrid Modbus document, as the mkaiser Sungrow-SHx-Inverter-Modbus-Hom
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 13022 (0.1 %) | Of the window between the lowest and highest charge set in the inverter: 0 % is that lowest. | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `soh` | 13023 (0.1 %) | — | `… state of health` sensor. |
+| `soc` | 13022 (0.1 %) | Of the window between the lowest and highest charge set in the inverter: 0 % is that lowest. | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `soh` | 13023 (0.1 %) | — | `… State of health` sensor. |
 | `temp_c` | 13024 (0.1 °C) | — | Battery temperature (cold-weather checks, health trend). |
-| `power_w` | 5213 (s32, W, + discharging) where present | Turned round.  0x7FFFFFFF (no value, as while the inverter restarts) is unknown. Where the inverter refuses it: 13021 with 13000's charging and discharging bits. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `power_w` | 5213 (s32, W, + discharging) where present | Turned round.  0x7FFFFFFF (no value, as while the inverter restarts) is unknown. Where the inverter refuses it: 13021 with 13000's charging and discharging bits. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `load_w` | 13007 (s32, W) | — | House load when no other meter gives it. |
 | `grid_w` | 13009 (s32, W, + export) | Turned round. | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
-| `pv_w` | 5016 (u32, W) | — | `… solar power` sensor, solar used. |
+| `pv_w` | 5016 (u32, W) | — | `… Solar power` sensor, solar used. |
 | `own_kwh` | 13040 / 13026 (0.1 kWh) | — | Cycles and the energy check (Insights). |
 | `avail_charge_w`, `avail_discharge_w` | 5634 / 5635 (A) × 13019 (0.1 V) | Whole hundreds of watts; 0 is not reported. | The most a charge asks for now; the available power sensors. |
 

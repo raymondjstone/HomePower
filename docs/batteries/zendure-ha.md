@@ -19,10 +19,10 @@ Zendure-HA's source (read for the entities only, no code taken).
 
 | HomePower field | Taken from (Zendure-HA entity) | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | Battery (SoC) (`electricLevel`, %) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | Battery Charge Power − Battery Discharge Power (`outputPackPower` − `packInputPower`, W) | + charging; kW → W. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | Battery (SoC) (`electricLevel`, %) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | Battery Charge Power − Battery Discharge Power (`outputPackPower` − `packInputPower`, W) | + charging; kW → W. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `ac_w` | Output Home Power − Grid Input Power (optional) | + into the house. | The house figure. |
-| `pv_w` | Solar Input Power (optional) | — | `… solar power` sensor, solar used. |
+| `pv_w` | Solar Input Power (optional) | — | `… Solar power` sensor, solar used. |
 | `mode, set_power_w` | AC Operation Mode (`input` / `output`), AC Input Limit, Output Limit | Auto unless HomePower set it. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in Zendure-HA, with units, and the Zendure

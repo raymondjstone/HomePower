@@ -484,7 +484,7 @@
         "name": "Stored energy"
       },
       "target": {
-        "name": "target",
+        "name": "Target",
         "state": {
           "auto": "Auto",
           "charge": "Charge",
@@ -499,13 +499,13 @@
         "name": "Grid power"
       },
       "charge": {
-        "name": "charge"
+        "name": "Charge"
       },
       "battery_device_power": {
-        "name": "power"
+        "name": "Power"
       },
       "solar_power": {
-        "name": "solar power"
+        "name": "Solar power"
       },
       "pv_total": {
         "name": "PV input power"
@@ -532,10 +532,10 @@
         "name": "Solar energy used"
       },
       "energy_charged": {
-        "name": "energy charged"
+        "name": "Energy charged"
       },
       "energy_discharged": {
-        "name": "energy discharged"
+        "name": "Energy discharged"
       },
       "savings_today": {
         "name": "Savings today"
@@ -553,16 +553,16 @@
         "name": "Electricity price now"
       },
       "efficiency": {
-        "name": "round-trip efficiency"
+        "name": "Round-trip efficiency"
       },
       "cycles": {
-        "name": "cycles"
+        "name": "Cycles"
       },
       "state_of_health": {
-        "name": "state of health"
+        "name": "State of health"
       },
       "measured_capacity": {
-        "name": "measured capacity"
+        "name": "Measured capacity"
       },
       "home_battery": {
         "name": "Home battery"
@@ -577,13 +577,13 @@
         "name": "Solar power (other inverter)"
       },
       "meter_grid_power": {
-        "name": "grid power"
+        "name": "Grid power"
       },
       "meter_solar_power": {
-        "name": "solar power"
+        "name": "Solar power"
       },
       "meter_house_power": {
-        "name": "house power"
+        "name": "House power"
       },
       "meter_ct1_power": {
         "name": "CT1 power"
@@ -595,25 +595,25 @@
         "name": "House energy used"
       },
       "meter_grid_energy_imported": {
-        "name": "grid energy imported"
+        "name": "Grid energy imported"
       },
       "meter_grid_energy_exported": {
-        "name": "grid energy exported"
+        "name": "Grid energy exported"
       },
       "meter_solar_energy": {
-        "name": "solar energy"
+        "name": "Solar energy"
       },
       "meter_house_energy": {
-        "name": "house energy"
+        "name": "House energy"
       },
       "socket_energy": {
         "name": "{name} energy"
       },
       "battery_temperature": {
-        "name": "battery temperature"
+        "name": "Battery temperature"
       },
       "operating_status": {
-        "name": "operating status",
+        "name": "Operating status",
         "state": {
           "on_grid": "On grid",
           "off_grid": "Off grid",
@@ -622,31 +622,31 @@
         }
       },
       "available_charge_power": {
-        "name": "available charging power"
+        "name": "Available charging power"
       },
       "available_discharge_power": {
-        "name": "available discharging power"
+        "name": "Available discharging power"
       },
       "backup_port_power": {
-        "name": "backup port power"
+        "name": "Backup port power"
       },
       "heating_power": {
-        "name": "battery heating power"
+        "name": "Battery heating power"
       },
       "own_total_charge": {
-        "name": "its total charged"
+        "name": "Its total charged"
       },
       "own_total_discharge": {
-        "name": "its total discharged"
+        "name": "Its total discharged"
       },
       "own_total_load": {
-        "name": "its total house use"
+        "name": "Its total house use"
       },
       "own_total_grid_in": {
-        "name": "its total grid import"
+        "name": "Its total grid import"
       },
       "own_total_grid_out": {
-        "name": "its total grid export"
+        "name": "Its total grid export"
       },
       "house_power": {
         "name": "House power"

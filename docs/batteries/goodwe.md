@@ -10,8 +10,8 @@ The integration's operation mode select and eco mode numbers. The eco mode power
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | Battery state of charge sensor | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | Battery power sensor | It is + discharging: turned round (the form's box starts ticked). | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | Battery state of charge sensor | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | Battery power sensor | It is + discharging: turned round (the form's box starts ticked). | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `mode` | Operation mode select | Eco discharge stands for Discharge and Hold: unknown. | Compared with what HomePower wants, to decide whether to send again. |
 | `set_power_w` | Eco mode power (%) | × the larger of max charge / discharge. |  |
 

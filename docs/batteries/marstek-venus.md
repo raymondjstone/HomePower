@@ -10,8 +10,8 @@ Marstek's Venus Modbus register list (and the maps the community Marstek integra
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 32104 (E v1/v2, A, D) or 34002 (0.1 %, E v3) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | 32102 (s32) / 30001 (s16), W | + charging. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | 32104 (E v1/v2, A, D) or 34002 (0.1 %, E v3) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | 32102 (s32) / 30001 (s16), W | + charging. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `ac_w` | 32202 (s32) / 30006 (s16), W | — | The house figure (`core/models.battery_ac_w`). |
 | `temp_c` | 35011, its coldest cell (0.1 °C; 1 °C on E v1/v2) | The hottest (35010) or its electronics' (35000) where it has none. | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 33000–33003 (0.01 kWh) | Both needed. | Cycles and the energy check (Insights). |

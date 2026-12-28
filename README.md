@@ -1698,7 +1698,7 @@ sensors there.
 
 - Whole system: battery power, stored energy, grid power, house power (what the house uses now), always-on load not on a
   socket (with Settings > Advice and extras > always-on load on), electricity price now (in Home Assistant's own currency, e.g.
-  GBP/kWh, so the Energy dashboard can use it as the current price), savings today, savings this month, home
+  GBP/kWh, so the Energy dashboard can use it as the current price), savings today and savings this month (in that currency too), home
   battery (all batteries as one, with totals in its attributes), solar self-consumption today (the share of the solar the
   inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy
@@ -1721,7 +1721,7 @@ sensors there.
 - Per battery: charge, power, solar power (the battery's own reading, the same figure as the side panel's *Solar* chip;
   a Solarbank's PV power; on an X1 the total of its PV inputs, the same as *PV input power*), target (what HomePower wants it to do, with the reason in its attributes), energy charged,
   energy discharged, round-trip efficiency (over the weeks the Health card keeps, about six months, leaving out weeks marked as bad data; until a week has been judged, over this week so far, what the battery still holds counted; unknown for its first few kWh. HomePower's counting on the battery's AC side; the battery's own lifetime counters count at its cells and read near 100 %, so they are used only while HomePower's counting misses energy, as the Energy check shows) and cycles (from the battery's own lifetime discharge counter where it reports one). In the Energy dashboard, add each battery under *Battery systems* with
-  its *energy charged* as "energy going in" and *energy discharged* as "energy coming out". While a battery's readings
+  its *Energy charged* as "energy going in" and *Energy discharged* as "energy coming out". While a battery's readings
   are only stale (see *Readings stale*), its sensors keep their last good value and its target sensor's `stale` attribute
   is true; once it is shown Offline its charge, power, solar and PV sensors
   become unavailable (its energy totals and cycles stay).
