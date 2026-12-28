@@ -319,7 +319,8 @@ const setLocale = (hass) => {
   const l = (hass && hass.locale) || {}, lang = String(l.language || (hass && hass.language) || "en");
   let want = /^en\b/i.test(lang) ? (l.date_format === "MDY" ? "en-US" : "en-GB") : lang;
   try { new Intl.DateTimeFormat(want); } catch (e) { want = "en-GB"; }       // (a language the browser cannot write)
-  LOC = want;
+  const clock = { 12: "h12", 24: "h23" }[l.time_format];                      // the clock chosen in the profile (#1085)
+  LOC = clock ? new Intl.Locale(want, { hourCycle: clock }).toString() : want;
 };
 const loc = () => LOC;
 
