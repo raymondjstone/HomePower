@@ -7,6 +7,7 @@ import logging
 import json
 import os
 import threading
+from inspect import signature
 from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
@@ -250,6 +251,8 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             # would send whoever has HomePower open to the default dashboard
             return
         frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)  # clear stale registration
+        # the page keeps clear of a phone's status bar itself (#1078): newer Home Assistant versions are told, older ones leave it
+        own = {"handle_safe_area": True} if "handle_safe_area" in signature(panel_custom.async_register_panel).parameters else {}
         await panel_custom.async_register_panel(
             hass,
             webcomponent_name="homepower-panel",
@@ -259,6 +262,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             sidebar_icon="mdi:home-battery",
             require_admin=True,
             config={},
+            **own,
         )
         _LOGGER.info("HomePower panel registered at /%s", PANEL_URL)
     except Exception as err:  # noqa: BLE001 - UI is optional

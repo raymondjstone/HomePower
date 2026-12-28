@@ -51,6 +51,8 @@ const pre = (s) => s;
 
 // What shows while the parts and the first data load (no dependency on the parts' styles).
 const SHELL_CSS = `:host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,Roboto,sans-serif))}
+:host([safe]){box-sizing:border-box;padding:0 var(--safe-area-content-inset-right,var(--safe-area-inset-right,0px)) var(--safe-area-inset-bottom,0px) var(--safe-area-content-inset-left,var(--safe-area-inset-left,0px))}
+:host([safe]) header{border-top:var(--safe-area-inset-top,0px) solid transparent}
 header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff)}
 h1{font-size:20px;font-weight:500;margin:0;display:flex;align-items:center;gap:8px}
 .wait{display:flex;flex-direction:column;align-items:center;gap:14px;padding:64px 16px;color:var(--secondary-text-color);text-align:center}
@@ -129,7 +131,7 @@ class HomePowerPanel extends HTMLElement {
     if (this._loaded) this._render();
   }
 
-  set panel(v) {}
+  set panel(v) { this._panel = v; if (this.isConnected) this._keepClear(); }
 
   set route(v) {}
 
@@ -140,8 +142,17 @@ class HomePowerPanel extends HTMLElement {
     this._timer = null;
   }
 
+  // On a phone whose screen goes behind the status bar, the notch and the bottom edge, the page keeps clear of them itself (the
+  // top bar's colour fills the space above it, also when scrolled): #1078. Not in a dashboard, whose own toolbar is above it,
+  // nor inside a Home Assistant that already left that room (its files new, itself not restarted yet).
+  _keepClear() {
+    const box = this.parentElement;
+    this.toggleAttribute("safe", !!(this._panel && this._panel.config && this._panel.config._panel_custom) && !(box && box.style.paddingTop));
+  }
+
   // Home Assistant may detach the panel (a hidden tab) and attach the same element again later: pick the live feed up again.
   connectedCallback() {
+    this._keepClear();
     if (!this._parts || this._timer || !this._hass) return;          // still starting (_init sets it all up) or never left
     this._timer = setInterval(() => this._tick(false), 2000);
     if (!this._loaded) return;            // left before the first load worked: the timer retries it, then subscribes

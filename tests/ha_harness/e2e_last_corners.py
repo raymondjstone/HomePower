@@ -36,6 +36,13 @@ async def panel_ok():
         static.extend(paths)
     hass.http = SimpleNamespace(async_register_static_paths=register_static)
     frontend.async_remove_panel = lambda *a, **kw: None
+    asked = []
+
+    async def newer(hass, handle_safe_area=False, **kw):
+        asked.append(handle_safe_area)
+
+    async def older(hass, webcomponent_name, frontend_url_path, module_url, sidebar_title, sidebar_icon, require_admin, config):
+        asked.append("older")
     panel_custom.async_register_panel = nothing
     frontend.add_extra_js_url = lambda hass, url: extra.append(url)
     try:
@@ -44,6 +51,11 @@ async def panel_ok():
         # the cards' file is offered with the static files, before the first battery read, not later with the panel (#691)
         early = list(extra)
         await hp._async_register_panel(hass)
+        # the page keeps clear of a phone's status bar itself: said to a Home Assistant that asks, and only to one (#1078)
+        for register in (newer, older):
+            panel_custom.async_register_panel = register
+            await hp._async_register_panel(hass)
+        assert asked == [True, "older"], asked
     finally:
         (hp._notify, W.async_register, hass.http, frontend.async_remove_panel,
          panel_custom.async_register_panel, frontend.add_extra_js_url) = real
