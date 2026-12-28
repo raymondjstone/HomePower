@@ -61,6 +61,13 @@ must("a sparse chart's first reading", !sp.querySelector(".plot-tip").hidden && 
 const out = new w.Event("pointerout", { bubbles: true, composed: true }); out.relatedTarget = null;
 sp.querySelector("svg").dispatchEvent(out);
 must("hidden when the pointer leaves", [...app.querySelectorAll(".plot-tip")].every((x) => x.hidden) && p._hoverAt === null);
+// a finger lifted: the values stay to be read, and go at the next tap elsewhere (#1079)
+move(sp, 100);
+const lift = new w.Event("pointerout", { bubbles: true, composed: true }); lift.pointerType = "touch"; lift.relatedTarget = null;
+sp.querySelector("svg").dispatchEvent(lift);
+must("a finger lifted: the values stay", !sp.querySelector(".plot-tip").hidden);
+const tap = new w.Event("pointerdown", { bubbles: true, composed: true }); tap.pointerType = "touch"; tap.clientX = 0; app.dispatchEvent(tap);
+must("a tap elsewhere hides them", sp.querySelector(".plot-tip").hidden);
 const inside = new w.Event("pointerout", { bubbles: true, composed: true }); inside.relatedTarget = sp.querySelector(".plot-cur");
 move(sp, 100); sp.querySelector("svg").dispatchEvent(inside);
 must("moving within the chart keeps it", !sp.querySelector(".plot-tip").hidden);

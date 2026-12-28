@@ -93,6 +93,7 @@ export default (U) => {
   },
 
   _plotOut(e) {
+    if (e.pointerType === "touch") return;        // a finger lifted: the values stay, to be read, until something else is tapped (#1079)
     const el = e.target && e.target.closest ? e.target.closest(".plot-main[data-plot]") : null;
     if (el && !(e.relatedTarget && el.contains(e.relatedTarget))) this._plotHide();
   },
