@@ -267,6 +267,17 @@ class ReportsMixin:
             if over:
                 add(f"limits:{did}", False, f"{name}: power limits match the battery", f"Its settings say {'; '.join(over)}. Plans and paid "
                     "export would count on power it does not have: correct it on the Inverters tab (Edit > Limits).", "tab", "inverters")
+            elif act is not None and act.online and str(a.config.extra.get("driver") or "") == "anker_modbus" and not a.config.extra.get("house_meter"):
+                # a Solarbank says what it takes just now, less when cold or nearly full: added then, that odd figure (1039 W) was
+                # filled in as its most. A round one may be the user's own choice, and is left alone (#1064)
+                less = [f"{word} {typed} W, and it offers {can:.0f} W now"
+                        for word, typed, can in zip(("charging", "discharging"), (caps.max_charge_w, caps.max_discharge_w),
+                                                    (act.avail_charge_w, act.avail_discharge_w))
+                        if can and typed % 50 and can > typed * 1.1]
+                if less:
+                    add(f"limits:{did}", False, f"{name}: power limits match the battery", f"Its settings say {'; '.join(less)}. The limit "
+                        "was probably filled in while the battery was cold or nearly full and took less: correct it on the Inverters "
+                        "tab (Edit > Limits).", "tab", "inverters")
         for a in self.adapters:
             if not a.config.caps.power_control and a.config.extra.get("control_enabled", True):
                 did, t = a.config.device_id, self.manager.tests.get(a.config.device_id)

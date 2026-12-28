@@ -254,7 +254,9 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
 
 1. **Add a battery** (panel > Inverters > Add battery, or Configure > Add battery). Anker batteries are found by a network scan;
    EcoFlow batteries are listed from your account once you enter your keys. Capacity, power limits and minimum charge are
-   read from the battery itself where it reports them. Batteries on your network may also simply turn up as **discovered**
+   read from the battery itself where it reports them. (An Anker Solarbank reports the power it takes *just now*, which is
+   less while it is cold or nearly full: if it was added then, the setup check on the Plan tab says so once it offers more, and
+   you can put it right under Edit > Limits.) Batteries on your network may also simply turn up as **discovered**
    in Settings > Devices & services: see [Batteries found automatically](#batteries-found-automatically).
 2. **Check the readings.** A new battery is **monitor-only**: HomePower reads and shows it but sends no commands.
 3. **Allow control** on the battery when you are ready, then run **Test control** (Diagnostics). The test sends a tiny,

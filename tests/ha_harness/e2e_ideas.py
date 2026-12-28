@@ -52,6 +52,17 @@ async def idle_check(h):
     drv.rated_w = (None, caps.max_discharge_w)
     assert key not in {i["key"] for i in coord.setup_check()}
     drv.rated_w = None
+    # added while it was cold: it offers clearly more than the odd figure filled in then (#1064); a round one is the user's own
+    from dataclasses import replace
+    cfg, did = coord.adapters[0].config, coord.adapters[0].config.device_id
+    act = coord._snap.devices[did].actual
+    coord._snap.devices[did].actual = replace(act, avail_charge_w=2500.0, avail_discharge_w=2500.0)
+    for typed, extra, said in ((1039, {}, True), (2400, {}, False), (1500, {}, False), (1039, {"house_meter": True}, False)):
+        coord.adapters[0].config = replace(cfg, caps=replace(caps, max_charge_w=typed, max_discharge_w=1500), extra={**cfg.extra, **extra})
+        line = next((i for i in coord.setup_check() if i["key"] == key), None)
+        assert (line is not None) is said, (typed, extra, line)
+        assert not said or "charging 1039 W, and it offers 2500 W now" in line["detail"] and "discharging" not in line["detail"], line
+    coord.adapters[0].config, coord._snap.devices[did].actual = cfg, act
     coord.apply_settings({**coord.config_entry.options, "rates_entity": "", "notify_service": ""})
     await mgr.delete_goal("g")
     await mgr.delete_schedule("s")
