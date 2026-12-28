@@ -426,6 +426,9 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
                 a = await m.read()
                 assert a.totals["charge"] == 1234.5 and a.totals["discharge"] == 1100.0 and a.totals["load"] == 3001.0
                 assert a.totals["grid_in"] == 500.0
+                for k in m._tot_low:                                          # lower for over an hour: another battery is there now (#1076)
+                    m._tot_low[k] -= 3601
+                assert set(m._tot_low) == {"discharge"} and (await m.read()).totals["discharge"] == 1099.0 and not m._tot_low
                 for x in (10022, 10024, 10026, 10030, 10034):
                     dev.put(x, 0)
                 fresh = AnkerModbusDriver(cfg(dev.port))
