@@ -1,6 +1,8 @@
 """Per battery, per day: how its own lifetime counters compare with what HomePower counted (readings missed?), and how much
 of the time it could be read (dropouts). No Home Assistant imports."""
 from __future__ import annotations
+
+from datetime import date
 from typing import Any
 
 from .energy import is_day
@@ -107,11 +109,12 @@ class OwnCounters:
         if len(done) < 2 or not all(short(r) for r in done):
             return None
         last = done[-1]
+        when = f"{date.fromisoformat(last['day']):%d-%m-%Y}"          # (day first, #1033)
         if last["counted_pct"] < GAP_SHARE * 100:
-            head = (f"HomePower counted only {last['counted_pct']}% of the energy the battery itself counted on {last['day']} "
+            head = (f"HomePower counted only {last['counted_pct']}% of the energy the battery itself counted on {when} "
                     f"({last['hp_in'] + last['hp_out']:.1f} of {last['own_in'] + last['own_out']:.1f} kWh in and out), two days running: ")
         else:     # its charging alone
-            head = (f"HomePower counted only {last['in_pct']}% of the charging the battery itself counted on {last['day']} "
+            head = (f"HomePower counted only {last['in_pct']}% of the charging the battery itself counted on {when} "
                     f"({last['hp_in']:.1f} of {last['own_in']:.1f} kWh in), two days running: ")
         if all(r["out_pct"] is not None and r["out_pct"] >= 90 and r["in_pct"] is not None and r["in_pct"] < GAP_SHARE * 100 for r in done):
             # discharging matches and only charging is short: its power reading under-reports charging (a firmware fault
