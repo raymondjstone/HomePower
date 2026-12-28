@@ -815,7 +815,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             st.decision, diffs = decide(st.desired, st.actual, now=mono, last_apply=None if fresh else st.last_apply,
                                         cooldown_s=self.settings.cooldown_s)
             if st.decision is Decision.SKIP_PROTECTED:
-                self._log_unsent(did, st, "protected", st.desired, f"protection active, not overriding: {diffs}")
+                self._log_unsent(did, st, "protected", st.desired, f"the battery's own protection is active: {st.desired.mode.value}"
+                                 f"{f' {st.desired.power_w} W' if st.desired.power_w else ''} not sent")
             elif st.decision is Decision.APPLY:
                 to_send.append((a, self._apply_and_verify(a, st, st.desired, diffs)))
             elif st.decision is Decision.OK:

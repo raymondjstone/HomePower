@@ -154,6 +154,9 @@ async def main():
     coord._entity_age = lambda ent: 900.0                                                                   # ...but it has stopped updating
     await coord._async_update_data()
     item = {i["key"]: i for i in coord.view()["setup"]}["grid_fresh"]
+    was, coord.grid_source = coord.grid_source, ""              # (where it came from is not known any more: said without a name, #1074)
+    assert {i["key"]: i for i in coord.view()["setup"]}["grid_fresh"]["detail"].startswith("The grid reading is ")
+    coord.grid_source = was
     print("grid     :", coord.grid_source, coord.grid_age_s, "|", item["detail"][:60])
     assert not item["ok"] and "15 min old" in item["detail"]
     # ...and is not added up as energy (a sensor stuck on its last value: energy that never flowed, #308)
