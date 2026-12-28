@@ -290,7 +290,7 @@ export default (U) => {
           <div class="chips">${ch}${r.grid_w != null ? `<span class="chip">${_t("meters.grid", { p0: fmtW(Math.abs(r.grid_w)), p1: r.grid_w >= 0 ? _t("meters.import") : _t("meters.export") })}</span>` : ""}${r.solar_w != null ? `<span class="chip">${_t("meters.solar", { p0: fmtW(r.solar_w) })}</span>` : ""}${r.house_w != null ? `<span class="chip">${_t("meters.house", { p0: fmtW(r.house_w) })}</span>` : ""}</div>
           ${r.grid_w != null ? hint(_t("meters.check_the_grid_figure_says_import")) : ""}</div>`
         : `<div class="err">${_t("meters.no_reading_2", { p0: esc(r.error || (this._meterSolar ? _t("meters.the_inverter_did_not_answer") : _t("meters.the_meter_did_not_answer"))) })}</div>`;
-      if (info.model && !this.shadowRoot.getElementById("mt-name").value) this.shadowRoot.getElementById("mt-name").value = info.model;
+      if (box.isConnected && info.model && !this.shadowRoot.getElementById("mt-name").value) this.shadowRoot.getElementById("mt-name").value = info.model;
     } catch (e) { box.innerHTML = `<div class="err">${this._meterSolar ? _t("meters.could_not_read_the_inverter", { p0: esc(e.message || e) }) : _t("meters.could_not_read_the_meter", { p0: esc(e.message || e) })}</div>`; }
   },
 

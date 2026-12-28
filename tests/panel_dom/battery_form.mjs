@@ -267,4 +267,33 @@ must("a second click shows it again", lines() === 2 && top() === full);
   el.tab = "inverters"; el._lastHtml = null; el._render();
   must("the Inverters card's buttons wrap", root.querySelector('[data-act="edit-battery"]').parentElement.style.flexWrap === "wrap");
 }
+// a slow answer to Test, or to an account's list, comes when another battery's form is open: it stays out of it (#1067)
+{
+  const was = el._hass, wsWas = was.callWS, late = [];
+  el._hass = { ...was, callWS: (m) => (/^homepower\/(probe|discover\/ecoflow)$/.test(m.type) ? new Promise((res, rej) => late.push({ res, rej })) : wsWas(m)) };
+  const click = (sel) => root.querySelector(sel).dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true }));
+  const pick = async (id) => { const k = root.getElementById("b-kind"); k.value = id; k.dispatchEvent(new w.Event("change", { bubbles: true, composed: true })); await wait(20); };
+  const open = async (id) => { el._closeModal(); el.tab = "inverters"; el._render(); click('[data-act="add-battery"]'); await wait(20); await pick(id); };
+  const val = (id) => root.getElementById(id).value, info = { capacity_wh: 9990, max_charge_w: 2500, max_discharge_w: 2400, min_soc: 7, model: "First" };
+  const test = async (host) => { root.getElementById("c-host").value = host; el._testBattery(""); await wait(5); };
+  const answer = async (how, x) => { late.shift()[how](x); await wait(10); };
+  await open("anker_e5000_pro"); await test("10.0.0.1"); await answer("res", info);
+  must("the battery tested fills its own form", val("b-cap") === "9990" && val("b-name") === "First", val("b-cap"));
+  await open("anker_e5000_pro"); await test("10.0.0.1");
+  await open("anker_x1"); await answer("res", info);
+  must("another form opened meanwhile: not filled", val("b-cap") === "" && val("b-name") === "" && root.getElementById("b-test").innerHTML === "", val("b-cap"));
+  await test("10.0.0.2"); root.getElementById("c-host").value = "10.0.0.3"; await answer("res", info);
+  must("another address typed meanwhile: not filled, and no longer connecting", val("b-cap") === "" && root.getElementById("b-test").innerHTML === "", val("b-cap"));
+  await test("10.0.0.3"); root.getElementById("c-host").value = "10.0.0.4"; await answer("rej", new Error("no"));
+  must("nor its error shown", root.getElementById("b-test").innerHTML === "");
+  await test("10.0.0.4"); await answer("rej", new Error("no answer"));
+  must("the error of what is typed is", root.getElementById("b-test").textContent.includes("no answer"));
+  for (const how of ["res", "rej"]) {
+    await open("ecoflow_stream_ac"); root.getElementById("c-access_key").value = "k"; root.getElementById("c-secret_key").value = "s"; el._findEco(); await wait(5);
+    await open("ecoflow_stream_pro"); const list = root.getElementById("c-sn").innerHTML;
+    await answer(how, how === "res" ? { devices: [{ sn: "OTHER1", name: "x", online: true }] } : new Error("bad key"));
+    must(`an account's list for a form since closed (${how})`, root.getElementById("c-sn").innerHTML === list && !root.textContent.includes("bad key"));
+  }
+  el._closeModal(); el._hass = was;
+}
 process.exit(failures ? 1 : 0);

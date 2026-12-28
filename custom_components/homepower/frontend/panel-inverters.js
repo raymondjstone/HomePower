@@ -319,27 +319,37 @@ export default (U) => {
     const r = this.shadowRoot, v = (k) => r.getElementById("c-" + k).value.trim();
     if (!v("access_key") || !v("secret_key")) return this._err(_t("batteries.enter_the_access_key_and_secret"));
     this._err("");
+    const list = r.getElementById("c-sn");
     try {
       const { devices } = await this._hass.callWS({ type: "homepower/discover/ecoflow", region: v("region"), access_key: v("access_key"), secret_key: v("secret_key") });
-      r.getElementById("c-sn").innerHTML = devices.length
+      if (!list.isConnected) return;                 // (another form, or type, meanwhile)
+      list.innerHTML = devices.length
         ? devices.map((d) => `<option value="${esc(d.sn)}">${esc(d.name)} (${esc(d.sn)})${d.online ? "" : _t("batteries.offline")}</option>`).join("")
         : `<option value="">${_t("batteries.no_batteries_on_that_account")}</option>`;
-    } catch (e) { this._err(e.message || String(e)); }
+    } catch (e) { if (list.isConnected) this._err(e.message || String(e)); }
   },
 
   async _testBattery(origId) {
     const r = this.shadowRoot, box = r.getElementById("b-test");
     box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:8px">${_t("batteries.connecting")}</div>`;
-    const d = this._collectBattery(origId);
+    const d = this._collectBattery(origId), what = (x) => JSON.stringify([x.kind, x.connection]);
+    // an answer for a form closed meanwhile, or for another type or address than is in it now, is not this battery's (#1067)
+    const same = () => {
+      if (!box.isConnected) return false;
+      if (what(this._collectBattery(origId)) === what(d)) return true;
+      box.innerHTML = "";
+      return false;
+    };
     try {
       const info = await this._hass.callWS({ type: "homepower/probe", device: { kind: d.kind, device_id: origId || "", connection: d.connection } });
+      if (!same()) return;
       const p = info.power_w;
       box.innerHTML = `<div class="card" style="margin-top:8px;border-color:#16a34a"><b style="color:var(--hp-ok)">${_t("batteries.connected")}</b> · ${esc(info.model || "battery")}${info.serial ? " · " + esc(info.serial) : ""}
         <div class="chips">${info.capacity_wh ? `<span class="chip">${(info.capacity_wh / 1000).toFixed(1)} kWh</span>` : ""}<span class="chip">${_t("batteries.charge", { p0: info.soc != null ? Math.round(info.soc) + "%" : "–" })}</span>${info.max_charge_w || info.max_discharge_w ? `<span class="chip">${_t("batteries.up_to_w_in_w_out", { p0: info.max_charge_w || "?", p1: info.max_discharge_w || "?" })}</span>` : ""}<span class="chip">${p == null ? "–" : Math.abs(p) < 20 ? _t("batteries.idle") : (p > 0 ? _t("batteries.charging") : _t("batteries.discharging")) + fmtW(Math.abs(p))}</span>${info.grid_w != null ? `<span class="chip">${_t("batteries.grid", { p0: fmtW(Math.abs(info.grid_w)), p1: info.grid_w > 0 ? _t("batteries.import") : _t("batteries.export") })}</span>` : ""}${info.pv_w != null ? `<span class="chip">${_t("batteries.solar", { p0: fmtW(info.pv_w) })}</span>` : ""}</div></div>`;
       const fill = (id, val) => { const el = r.getElementById(id); if (el && !el.value && val) el.value = val; };
       fill("b-cap", info.capacity_wh); fill("b-mc", info.max_charge_w); fill("b-md", info.max_discharge_w); fill("b-min", info.min_soc);
       if (!r.getElementById("b-name").value && info.model) r.getElementById("b-name").value = info.model;
-    } catch (e) { box.innerHTML = `<div class="err">${_t("batteries.could_not_read_the_battery", { p0: esc(e.message || e) })}</div>`; }
+    } catch (e) { if (same()) box.innerHTML = `<div class="err">${_t("batteries.could_not_read_the_battery", { p0: esc(e.message || e) })}</div>`; }
   },
 
   };
