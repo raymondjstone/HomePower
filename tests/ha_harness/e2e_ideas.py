@@ -57,7 +57,8 @@ async def idle_check(h):
     cfg, did = coord.adapters[0].config, coord.adapters[0].config.device_id
     act = coord._snap.devices[did].actual
     coord._snap.devices[did].actual = replace(act, avail_charge_w=2500.0, avail_discharge_w=2500.0)
-    for typed, extra, said in ((1039, {}, True), (2400, {}, False), (1500, {}, False), (1039, {"house_meter": True}, False)):
+    for typed, extra, said in ((1039, {}, True), (2400, {}, False), (1500, {}, False), (1039, {"house_meter": True}, False),
+                               (2391, {}, False), (1039, {"driver": "marstek"}, False)):
         coord.adapters[0].config = replace(cfg, caps=replace(caps, max_charge_w=typed, max_discharge_w=1500), extra={**cfg.extra, **extra})
         line = next((i for i in coord.setup_check() if i["key"] == key), None)
         assert (line is not None) is said, (typed, extra, line)
