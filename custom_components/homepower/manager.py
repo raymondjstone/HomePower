@@ -610,6 +610,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             self.paused = self.safe = True
             if self.coordinator:
                 await self.coordinator.release_all(force=True)     # even if already paused: safe mode means handed back
+                if not self.safe:
+                    return                                 # switched off again meanwhile: the last thing asked counts (#1081)
             await self.set_paused(True)
             self.safe = True                               # set_paused(True) leaves it alone, but be explicit
             await self._save()

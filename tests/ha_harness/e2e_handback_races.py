@@ -66,6 +66,17 @@ async def main():
     await mgr.set_safe(False)
     await coord.async_refresh()
     assert mode() == 3, "the first command after Safe mode waited for the cooldown"
+    # switched on and off again while the batteries are still being handed back: off, as asked last (#1081)
+    await coord._send_lock().acquire()
+    on = asyncio.create_task(mgr.set_safe(True))
+    while not coord._send_lock()._waiters:
+        await asyncio.sleep(0.01)
+    await mgr.set_safe(False)
+    coord._send_lock().release()
+    await on
+    assert not mgr.safe and not mgr.paused, "Safe mode came back on by itself"
+    await coord.async_refresh()
+    assert mode() == 3
     with mgr._leaving("a"), mgr._leaving("a"):                   # (deleted while its control is being switched off)
         assert coord.leaving == {"a"}
     assert not coord.leaving
