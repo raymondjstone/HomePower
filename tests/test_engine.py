@@ -1160,3 +1160,22 @@ def test_importing_that_pays_asks_nothing_of_a_battery_at_its_limit():
         x = DevIn(d.config, _replace(d.actual, soc=soc, limits=(limit, 10, 10, False) if limit else None), controllable=True)
         r = compute(world([x], settings=Settings(paid_import=True), price_now=-0.05, rates=RateTable(peak=-0.05, offpeak=-0.05)))
         assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, (limit, soc, r.wants)
+
+
+def test_a_battery_down_at_its_own_reserve_leaves_its_share_to_the_others():
+    """20 % kept back in its own app, 10 % its minimum here: at 20 % it gives nothing, so another gives its share (#1050)."""
+    def told(low, high=60.0, off=False, **kw):
+        a = replace(dev(soc=low, cap=5000, held=kw.pop("held", False)), kept_pct=20)
+        return {k: (v.mode, v.power_w) for k, v in compute(world([a, dev("b", soc=high, cap=5000, online=not off)], **kw)).wants.items()}
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+    total = {"now": now, "schedules": [sched(mode=Mode.DISCHARGE, power=None, total_power_w=3000)]}
+    assert told(20.0, **total) == {"a": (Mode.HOLD, None), "b": (Mode.DISCHARGE, 3000)}
+    assert told(21.0, **total)["a"][0] is Mode.DISCHARGE and told(21.0, held=True, **total)["a"][0] is Mode.HOLD
+    assert told(22.0, held=True, **total)["a"][0] is Mode.DISCHARGE
+    assert told(20.0, 10.0, **total)["a"][0] is Mode.DISCHARGE, "no other to give it: told as before"
+    assert told(20.0, off=True, **total)["a"][0] is Mode.DISCHARGE
+    each = {"now": now, "schedules": [sched(mode=Mode.DISCHARGE, power=3000)], "settings": Settings(discharge_cap_w=3000)}
+    assert told(20.0, **each)["b"] == (Mode.DISCHARGE, 3000)
+    shave = {"settings": Settings(import_limit_w=3000, peak_shaving=True), "grid_w": 5500.0}
+    assert "a" not in told(20.0, **shave) and told(20.0, **shave)["b"][1] > 2500
+    assert told(20.0, 10.0, **shave)["a"][1] > 2500, "the only one there is"

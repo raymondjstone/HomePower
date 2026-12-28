@@ -198,6 +198,12 @@ def _full_at(d: DevIn) -> int:
     return own_charge_limit(d.actual) or 100
 
 
+def _spent(d: DevIn) -> bool:
+    """Is it down at its own discharge limit or reserve (let go a little higher than it is held)?"""
+    soc, margin = d.actual.soc, SOC_MARGIN if d.guard_held or d.commanded is Mode.HOLD else 0.5
+    return d.kept_pct > 0 and soc is not None and soc < d.kept_pct + margin
+
+
 def _given(w: World, devs: list[DevIn]) -> float:
     """The part of these batteries' stored energy that comes out again, by their size (#877)."""
     cap = sum(d.config.caps.capacity_wh for d in devs)
@@ -613,6 +619,15 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         if order.mode is Mode.CHARGE and top_pct < 100 and (order.target_soc is None or order.target_soc > top_pct):
             res.wants[did] = replace(order, target_soc=top_pct)
 
+    # Down at its own discharge limit or reserve it gives nothing: another that is told to discharge gives its share (#1050). With
+    # no other it is told all the same: not every battery keeps to its reserve when told to discharge.
+    givers = [d for d in w.devices if d.actual.online and (x := res.wants.get(d.config.device_id)) is not None and x.mode is Mode.DISCHARGE]
+    if any(not _spent(d) and d.actual.soc is not None and d.actual.soc > _floor(d.config.caps, w) for d in givers):
+        for d in givers:
+            if _spent(d) and res.reasons[d.config.device_id] != "manual override":
+                order = res.wants[d.config.device_id]
+                res.wants[d.config.device_id] = replace(order, reserve_soc=max(order.reserve_soc or 0, d.kept_pct))
+
     # ---- 2. schedules that share one total across several batteries
     groups: dict[str, list[str]] = {}
     for did, e in entries.items():
@@ -759,6 +774,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                         and (drawn > S.import_limit_w * PEAK_MARGIN or d.commanded is Mode.DISCHARGE)):
                     cands.append((d.config.device_id, max(0.0, -(d.actual.power_w or 0.0)), c.max_discharge_w,
                                   max(c.capacity_wh * _soc(d) / 100, 1.0) * w.wear.get(d.config.device_id, 1.0)))
+            cands = [c for c in cands if not _spent(by_id[c[0]])] or cands       # (one that gives nothing last, #1050)
             for did, p in peak_shave(drawn, S.import_limit_w, cands).items():
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
                 res.reasons[did] = "peak shaving"

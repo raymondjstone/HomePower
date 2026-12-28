@@ -1475,7 +1475,7 @@ small), so a card has something to show the day it is switched on.
   battery charging from the grid while another runs the house would look the same.
 - **Full-charge reminder** (Settings > Advice and extras): a message when a battery has not reached 100 % for the days you
   set (LFP batteries' charge readings drift unless they are full now and then), and in Insights the day each was last
-  full. A battery capped below 100 % in its own app (a Solarbank's or an EcoFlow's charge limit) counts as full at its cap. It is not asked to charge beyond it either, and its share of the spare solar, of a schedule's total or of the import limit goes to the other batteries. Optionally the room kept for solar is let off an overdue battery until it gets there.
+  full. A battery capped below 100 % in its own app (a Solarbank's or an EcoFlow's charge limit) counts as full at its cap. It is not asked to charge beyond it either, and its share of the spare solar, of a schedule's total or of the import limit goes to the other batteries. In the same way one that is down at the discharge limit or reserve set in its own app leaves its share of a discharge to the others. Optionally the room kept for solar is let off an overdue battery until it gets there.
 - **Idle drain** (with Battery losses on): the drain while idle as a cost per year at the day's average price, and
   optionally a message when a battery's drain per hour idle over the last 3 days is half as much again as the days before
   (and 5 W more). Per hour idle, so a battery that simply sat idle longer (held full for a few days) is not flagged.
