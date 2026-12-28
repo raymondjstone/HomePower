@@ -156,7 +156,6 @@ def test_tasks_on_different_days_do_not_clash_and_times_are_read_to_the_minute()
 
 
 def test_one_off_tasks_clash_on_their_day_only():
-    from datetime import date, timedelta
     pack = lambda d: d.day | d.month << 5 | d.year << 9  # noqa: E731
     once = lambda n, d, a=600, b=660: E([(2, 0, n), (3, 0, 1), (5, 0, 4), (6, 0, pack(d)), (7, 2, packed((a, b)))])  # noqa: E731
     today, soon = DAY, DAY + timedelta(days=3)
