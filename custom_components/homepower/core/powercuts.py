@@ -283,7 +283,7 @@ def parse(dno: str, pages: list[bytes]) -> list[Cut]:
     """The operator's answer (its pages, for Scottish Power) as rows; ValueError when it is not a list of power cuts."""
     try:
         return _READ[dno](pages)
-    except (ValueError, RecursionError) as err:          # (bad JSON and bad text are ValueErrors too; nested without end)
+    except (ValueError, RecursionError, csv.Error) as err:      # (bad JSON and bad text are ValueErrors too; nested without end)
         raise _no_list(dno) from err
 
 

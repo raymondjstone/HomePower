@@ -205,3 +205,10 @@ def test_settings():
     s = build({"dno": "gone", "dno_postcode": "junk"})
     assert (s.dno, s.dno_postcode) == ("", "")
     assert export_setup([], [], [], [], {"dno": "SP", "dno_postcode": "EH14 2BN", "dno_all": True, "currency": "£"})["settings"] == {"currency": "£"}
+
+
+def test_a_national_grid_answer_the_table_reader_gives_up_on_is_said_plainly():
+    """The csv module's own error is no ValueError (#1057)."""
+    for raw in (b"<html><script>" + b"x" * 140000 + b"</script>", b"Incident ID,Planned,Postcodes\nA\rB,false,EH14 2BN\n"):
+        with pytest.raises(ValueError, match="something other than its list of power cuts"):
+            pc.parse("NG", [raw])
