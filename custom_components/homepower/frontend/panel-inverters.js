@@ -1,4 +1,15 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class). */
+// "a|b(c|d)|e" as [a, b(c|d), e]: the choices of a pattern, not those within brackets
+const topAlternatives = (rx) => {
+  const out = [""]; let deep = 0, esc = false;
+  for (const ch of rx || "") {
+    if (ch === "|" && !deep && !esc) { out.push(""); continue; }
+    if (!esc && (ch === "(" || ch === ")")) deep += ch === "(" ? 1 : -1;
+    esc = !esc && ch === "\\"; out[out.length - 1] += ch;
+  }
+  return out.filter(Boolean);
+};
+
 export default (U) => {
   const { MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en, fixedIpHint } = U;
   return {
@@ -248,7 +259,10 @@ export default (U) => {
     for (const f of this._spec(pid).entities) {
       const cands = ents.filter((e) => f.domains.includes(e.split(".")[0]));
       const name = (e) => `${e} ${(this._hass.states[e] || { attributes: {} }).attributes.friendly_name || ""}`;
-      const best = f.rx ? cands.find((e) => new RegExp(f.rx, "i").test(name(e))) : null;
+      // the words in order, best first ("Percentage charged" before "Battery charged"), and nothing whose unit cannot be right (#1043)
+      const unit = (e) => ((this._hass.states[e] || {}).attributes || {}).unit_of_measurement;
+      const fits = (e) => !unit(e) || (f.k === "soc" ? unit(e) === "%" : !f.domains.includes("sensor") || /^[mkM]?W$/.test(unit(e)));
+      const best = topAlternatives(f.rx).map((rx) => cands.find((e) => fits(e) && new RegExp(rx, "i").test(name(e)))).find(Boolean);
       if (best) r.getElementById("e-" + f.k).value = best;
     }
     this._fillModeSelects(pid);

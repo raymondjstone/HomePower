@@ -154,6 +154,24 @@ must("GoodWe: its power is + discharging, so the box for that starts ticked (#76
   el._modal = null; el._render(); el._hass = was;
 }
 
+// auto-fill picks the best match, not the first listed, and by its unit (#1043): Tesla's own names, the misleading ones first
+{
+  const was = el._hass, list = [["sensor.site_battery_charged", "Battery charged", "kWh"], ["sensor.site_battery_discharged", "Battery discharged", "kWh"], ["sensor.site_max_charge_power", "Max charge power", "W"],
+    ["sensor.site_percentage_charged", "Percentage charged", "%"], ["sensor.site_battery_power", "Battery power", "kW"], ["sensor.site_grid_power", "Grid power", "kW"], ["sensor.site_solar_power", "Solar power", "kW"],
+    ["number.site_off_grid_reserve", "Off-grid reserve", "%"], ["number.site_backup_reserve", "Backup reserve", "%"], ["select.site_operation_mode", "Operation mode"], ["switch.site_allow_charging_from_grid", "Allow charging from grid"]];
+  const fill = async (kind, rows) => {
+    el._hass = { ...was, states: Object.fromEntries(rows.map(([e, n, u]) => [e, { state: "1", attributes: { friendly_name: "My Home " + n, ...(u ? { unit_of_measurement: u } : {}) } }])),
+      entities: Object.fromEntries(rows.map(([e]) => [e, { entity_id: e, device_id: "site" }])), devices: { site: { id: "site", name: "My Home" } } };
+    await pick(kind); el._autofill("site"); return el._collectBattery(null).entities;
+  };
+  const got = await fill("tesla_powerwall", list);
+  must("Tesla: each field gets its own entity, whatever the order", JSON.stringify([got.soc, got.power, got.reserve, got.mode, got.grid_charge, got.grid, got.solar]) === JSON.stringify(["sensor.site_percentage_charged",
+    "sensor.site_battery_power", "number.site_backup_reserve", "select.site_operation_mode", "switch.site_allow_charging_from_grid", "sensor.site_grid_power", "sensor.site_solar_power"]), JSON.stringify(got));
+  const local = await fill("tesla_powerwall", [["sensor.pw_max_charge_power", "Max charge power", "kW"], ["sensor.pw_charge", "Charge", "%"]]);
+  must("Powerwall: the charge, not the most it charges at", local.soc === "sensor.pw_charge", JSON.stringify(local));
+  el._hass = was;
+}
+
 // Diagnostics > Watch registers (#1042): Stop holds, whatever was on its way, and only one watch runs
 {
   const was = el._hass, id = payload.get.devices[0].device_id, wsWas = was.callWS; let reads = 0, notes = [], answers = [];
