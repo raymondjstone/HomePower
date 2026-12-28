@@ -836,6 +836,7 @@ export default {
  "insights.add_these_in_settings_dashboards_energy": "Add these in Settings > Dashboards > Energy. Each smart meter also has its own grid and solar energy sensors (on its device): use those instead of HomePower's whole-house ones if you prefer the meter's own figures, never both.{p0}",
  "insights.advice_only_the_batteries_are_monitor": "Advice only: the batteries are monitor-only, so set this level in their own app.",
  "insights.all_your_solar_the_batteries_panels": "All your solar: the batteries' panels and any measured by a smart meter",
+ "insights.already": "already",
  "insights.already_giving_all_it_can": "already giving all it can",
  "insights.always_on_load": "Always-on load",
  "insights.an_estimate_95_one_way_efficiency": "An estimate: with the losses measured on your batteries (5% each way until they are), all of them as one, and none of HomePower's other rules (limits, forecast, goals). It needs a few days of recorded load and solar, which HomePower keeps from this version on.",
