@@ -238,3 +238,25 @@ def test_a_step_that_can_never_be_judged_ends():
     good = t.dump()
     assert tr.load({"a": good})["a"] == t
     assert tr.load({"a": {**good, "tries": "x"}}) == {} and tr.load({"a": {**good, "skipped": -1}}) == {}
+
+
+def test_a_battery_at_its_own_charge_limit_is_full():
+    """80 % set in its app (#1054): nothing to judge a charge on, so it is tested with a discharge; held there by HomePower or not."""
+    def at(soc, power=0.0, low=10):
+        return Actual(online=True, soc=soc, power_w=power, limits=(80, low, None, False))
+    assert tr.own_range(at(50)) == (10.0, 80.0) and tr.own_range(Actual(online=True)) == (0.0, 100.0) == tr.own_range(Actual(online=True, limits=(None, None, None, False)))
+    assert tr.start("a", 7, T0, CAPS, 75, tr.own_range(at(75))).mode == "discharge"
+    assert tr.start("a", 7, T0, CAPS, 60, tr.own_range(at(60))).mode == "charge"
+    assert tr.start("a", 7, T0, CAPS, 75, (70.0, 80.0)).mode == "", "neither way to go"
+    for sent in (500, 0):
+        t = tr.start("a", 7, T0, CAPS, 60)
+        t.stage = "charge"
+        for m in range(1, 61):
+            tr.observe(t, T0 + timedelta(minutes=m), at(80), CAPS, sent_w=sent)
+        assert t.mode == "discharge" and t.stage != "failed", sent
+    # down at its own discharge limit it turns round to charge
+    t = tr.start("a", 7, T0, CAPS, 95)
+    t.stage = "charge"
+    for m in range(1, 61):
+        tr.observe(t, T0 + timedelta(minutes=m), at(31, low=30), CAPS, sent_w=500)
+    assert t.mode == "charge"

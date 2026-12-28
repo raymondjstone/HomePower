@@ -76,13 +76,20 @@ def load(raw: Any) -> dict[str, Trial]:
     return out
 
 
-def start(did: str, days: int, now: datetime, caps: Capabilities, soc: float | None) -> Trial:
+def own_range(act: Actual) -> tuple[float, float]:
+    """The charge levels (lowest, highest) the battery's own app keeps it between, where it reports them (0-100 where not) (#1054)."""
+    high, low = (act.limits[0], act.limits[1]) if act.limits else (None, None)
+    return (float(low) if isinstance(low, (int, float)) and 0 <= low < 100 else 0.0,
+            float(high) if isinstance(high, (int, float)) and 0 < high <= 100 else 100.0)
+
+
+def start(did: str, days: int, now: datetime, caps: Capabilities, soc: float | None, own: tuple[float, float] = (0.0, 100.0)) -> Trial:
     """A new trial. The guided step after Hold charges if the battery has room, else discharges if it has charge to spare,
     else is skipped."""
     s = 50.0 if soc is None else soc
-    if Mode.CHARGE in caps.supported_modes and caps.max_charge_w > 0 and s < 90:
+    if Mode.CHARGE in caps.supported_modes and caps.max_charge_w > 0 and s < own[1] - 10:
         mode, pw = "charge", min(TEST_W, caps.max_charge_w)
-    elif Mode.DISCHARGE in caps.supported_modes and caps.max_discharge_w > 0 and caps.power_control and s > caps.min_soc + 15:
+    elif Mode.DISCHARGE in caps.supported_modes and caps.max_discharge_w > 0 and caps.power_control and s > max(caps.min_soc, own[0]) + 15:
         mode, pw = "discharge", min(TEST_W, caps.max_discharge_w)
     else:
         mode, pw = "", 0
@@ -117,12 +124,16 @@ def _cannot(t: Trial, act: Actual, caps: Capabilities, sent_w: int | None) -> bo
     it was held instead (too cold to charge: `sent_w` 0). Such readings are left out; a step with too few left starts again."""
     if t.stage != "charge":
         return False
-    if sent_w == 0:
-        return True
+    return sent_w == 0 or _spent(t, act, caps)
+
+
+def _spent(t: Trial, act: Actual, caps: Capabilities) -> bool:
+    """Full for a charge step (or at its own charge limit), or at its lowest for a discharge one: HomePower holds it then."""
     soc = act.soc
     if soc is None:
         return False
-    return soc >= FULL_PCT if t.mode == "charge" else soc <= caps.min_soc + 2
+    low, high = own_range(act)
+    return soc >= min(FULL_PCT, high) if t.mode == "charge" else soc <= max(caps.min_soc, low) + 2
 
 
 def _next(t: Trial, now: datetime, name: str, ok: bool, detail: str) -> None:
@@ -160,11 +171,11 @@ def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, pla
             return None
         name = "Hold for an hour" if t.stage == "hold" else f"{t.mode.capitalize()} at {t.power_w} W for an hour"
         if t.n + t.offline < MIN_READINGS:
-            if (t.stage == "charge" and act is not None and act.online and act.soc is not None and sent_w != 0
-                    and _cannot(t, act, caps, sent_w)):
+            if (t.stage == "charge" and act is not None and act.online and act.soc is not None
+                    and _spent(t, act, caps)):
                 # full (or at its lowest) now: the same step would only be left unjudged again, for ever (#326). It turns
                 # round, as the trial's start would choose now; with no other way to go it is skipped
-                again = start(t.device_id, t.days, now, caps, act.soc)
+                again = start(t.device_id, t.days, now, caps, act.soc, own_range(act))
                 if again.mode:
                     t.mode, t.power_w = again.mode, again.power_w
                     hold_step(t, now)

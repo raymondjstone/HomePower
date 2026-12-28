@@ -67,7 +67,7 @@ class TrialMixin:
         if act.power_w is None:
             raise ValueError(f"{a.config.name} gives no power reading: a trial needs one to see what it does")
         now = dt_util.now()
-        t = tr.start(device_id, days, now, a.config.caps, act.soc)
+        t = tr.start(device_id, days, now, a.config.caps, act.soc, tr.own_range(act))
         dev = self.manager.devices.get(device_id) or {}
         if not dev.get("control_enabled", True):
             await self.manager.save_device({**dev, "control_enabled": True})     # (a refusal here leaves no trial behind)
