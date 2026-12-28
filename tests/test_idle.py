@@ -118,3 +118,14 @@ def test_settings_half_filled_in():
     assert only.setting == "weather_entity" and "Cold weather" in only.detail and "temperature" not in only.detail
     assert run({"storm_number_entity": "sensor.gusts", "storm_above": 60, "frost_entity": "switch.heater", "frost_below_c": 0, "weather_entity": "weather.home",
                 "dno": "UKPN", "dno_postcode": "AB1 2CD", "carbon_weight": 40, "carbon_online": True}) == {}
+
+
+def test_the_sensors_of_load_rules_and_schedules_are_looked_for():
+    """A rule for the car charger, or a schedule's condition, whose sensor is gone does nothing (#1039)."""
+    cfg = {"load_rules": [{"entity": "sensor.car", "above_w": 1000, "block": "discharge"}, {"entity": "switch.oven", "block": "both"}]}
+    sc = {"id": "s1", "name": "Night", "device_ids": ["a"], "condition_entity": "binary_sensor.cheap"}
+    assert run(cfg, schedules=[sc]) == {}
+    out = run(cfg, schedules=[sc, {**sc, "id": "s2", "enabled": False}], missing=("sensor.car", "binary_sensor.cheap"))
+    assert set(out) == {"idle_rules", "idle_condition:s1"} and out["idle_rules"].setting == "load_rules"
+    assert "sensor.car is not" in out["idle_rules"].detail and "'binary_sensor.cheap'" in out["idle_condition:s1"].detail
+    assert "sensor.car, switch.oven are not" in run(cfg, missing=("sensor.car", "switch.oven"))["idle_rules"].detail

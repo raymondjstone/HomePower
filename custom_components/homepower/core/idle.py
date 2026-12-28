@@ -59,6 +59,11 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
             elif all_ids and not covered:
                 out.append(Idle(f"idle_{kind}:{r.get('id')}", f"The {kind} '{name}' names no battery that exists",
                                 f"The batteries it was set up for have been removed. Edit the {kind} and pick batteries."))
+            cond = str(r.get("condition_entity") or "")
+            if kind == "schedule" and cond and not exists(cond):       # (#1039)
+                out.append(Idle(f"idle_condition:{r.get('id')}", f"The schedule '{name}' waits for a sensor that is not there",
+                                f"It runs only while '{cond}' is on, which is not in Home Assistant (renamed or removed), so it never runs. "
+                                "Edit the schedule and pick it again."))
     eng = s.engine
     if eng.export_discharge and not has_export_price:
         out.append(Idle("idle_export", "Paid export has no export price",
@@ -139,6 +144,10 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_carbon", "Choosing by carbon has no carbon forecast",
                         "Goals should choose half-hours by the grid's carbon, but nothing gives its forecast, so they go by price alone. Pick a "
                         "carbon intensity sensor or allow the National Grid's forecast in Settings, or set the share to 0.", "carbon_weight"))
+    if lost := sorted({str(r["entity"]) for r in s.load_rules if not exists(str(r["entity"]))}):
+        out.append(Idle("idle_rules", "A load rule's sensor not found",
+                        f"{', '.join(lost)} {'is' if len(lost) == 1 else 'are'} not in Home Assistant (renamed or removed), so the batteries are "
+                        "not kept from that load. Pick it again in Settings > Protect loads, or delete the rule.", "load_rules"))
     svc = s.notify_service
     if svc and not service_exists(svc):
         out.append(Idle("idle_notify", "The notify service does not exist",

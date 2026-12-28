@@ -317,7 +317,7 @@ class ReportsMixin:
                 "the export limit need a live reading (over 5 minutes old, they wait): pick a faster grid sensor in Settings, or add a smart meter on the grid connection (Meters tab) and put it first in "
                 "Settings > Grid meter.", "tab", "settings", "grid_order")
         for x in self._idle_settings():
-            tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith("idle_schedule") else "settings"
+            tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith(("idle_schedule", "idle_condition")) else "settings"
             add(x.key, False, x.title, x.detail, "tab", tab, x.setting)
         if s.setup_hints:       # what Home Assistant has that HomePower does not use, each offered as one setting (#260)
             try:
