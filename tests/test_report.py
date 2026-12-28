@@ -180,3 +180,17 @@ def test_a_goal_that_does_nothing_to_a_battery_is_said_so():
         said = goal_warnings({"target_soc": 80, "source": source}, [{"device_id": "a", "name": "A", "supported_modes": [m.value for m in modes],
                                                                      "power_control": power, "control_enabled": True, "min_soc": 10}])
         assert bool(said) == (not told), (sorted(modes), power, source, told, said)
+
+
+def test_a_one_off_schedule_whose_date_has_passed():
+    """Saved, it never runs: said (#1044). One whose window runs past midnight, or that is under way, still does."""
+    from datetime import datetime, timedelta, timezone
+    s = {"device_ids": ["a"], "mode": "hold", "start": "17:00", "end": "20:00", "on_date": "2026-12-28"}
+    now = datetime(2026, 12, 28, 19, 59, tzinfo=timezone.utc)
+    assert schedule_warnings(s, DEVS, now) == [] == schedule_warnings(s, DEVS)
+    assert "(28-12-2026) has passed" in schedule_warnings(s, DEVS, now + timedelta(minutes=1))[0]
+    night, later = {**s, "start": "23:30", "end": "05:30"}, now + timedelta(hours=9)         # (04:59 the next morning)
+    assert schedule_warnings(night, DEVS, later) == [] and schedule_warnings(night, DEVS, later + timedelta(hours=1))
+    whole = {**s, "all_day": True}
+    assert schedule_warnings(whole, DEVS, now + timedelta(hours=4)) == [] and schedule_warnings(whole, DEVS, now + timedelta(hours=5))
+    assert schedule_warnings({**s, "on_date": None}, DEVS, now) == [] == schedule_warnings({**s, "on_date": "someday"}, DEVS, now)

@@ -988,10 +988,12 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
     # ------------------------------------------------------------------ views
     def warnings_for(self, kind: str, row: dict[str, Any]) -> list[str]:
         """Plain-language heads-ups about a schedule or goal that has just been saved (it is saved either way)."""
+        from homeassistant.util import dt as dt_util
+
         from .core.report import goal_warnings, schedule_warnings
 
         devs = [{**d, "kept_pct": self.kept_back(d["device_id"])} for d in self.public_devices()]
-        return (schedule_warnings if kind == "schedule" else goal_warnings)(row, devs)
+        return schedule_warnings(row, devs, dt_util.now()) if kind == "schedule" else goal_warnings(row, devs)
 
     def public_devices(self) -> list[dict[str, Any]]:
         """Devices for the UI: secrets are never sent to the browser."""

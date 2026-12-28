@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Any
 
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 from math import sqrt
 from statistics import mean
 
@@ -80,11 +80,23 @@ def _monitor_only(row: dict[str, Any], by_id: dict[str, Any]) -> list[str]:
             for i in (row.get("device_ids") or []) if i in by_id and by_id[i].get("control_enabled") is False]
 
 
-def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]]) -> list[str]:
+def _is_past(s: dict[str, Any], now: datetime) -> bool:
+    """A one-off schedule whose only window has ended (`now` in local time)."""
+    try:
+        day, a, b = date.fromisoformat(str(s["on_date"])), str(s.get("start") or "00:00"), str(s.get("end") or "23:59")
+        end = datetime.combine(day, time.fromisoformat("00:00" if s.get("all_day") else b))
+        return end + timedelta(days=1 if s.get("all_day") or b <= a else 0) <= now.replace(tzinfo=None)
+    except (KeyError, ValueError, OverflowError):
+        return False
+
+
+def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]], now: datetime | None = None) -> list[str]:
     """Things worth telling the user about right after they save a schedule (it is still saved)."""
     by_id = {d["device_id"]: d for d in devices}
     mode, out = s.get("mode"), _monitor_only(s, by_id)
     picked = _picked(s, by_id, out)
+    if now is not None and s.get("on_date") and _is_past(s, now):
+        out.append(f"Its date ({date.fromisoformat(s['on_date']):%d-%m-%Y}) has passed, so this schedule never runs.")       # (#1044)
     if (mode in ("charge", "discharge") and s.get("power_w") == 0 and not s.get("total_power_w")
             and (mode == "discharge" or s.get("source", "grid") != "both")):
         # (grid + solar charging still takes the spare solar on top of its 0 W)
