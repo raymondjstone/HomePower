@@ -395,6 +395,27 @@ must("...Test with no answer: the inverter did not answer", /No reading: the inv
 el._hass.callWS = async (q) => { if (q.type === "homepower/meter/probe") throw new Error("boom"); return callWas3(q); };
 click('[data-act="test-meter"]'); await wait(30);
 must("...Test failing: could not read the inverter", /Could not read the inverter: boom/.test(root.getElementById("mt-test").textContent), root.getElementById("mt-test").textContent);
+// its answer comes when another address, kind or form is there: it stays out of it (#1075)
+{
+  const late = [], box = () => root.getElementById("mt-test"), name = () => root.getElementById("mt-name");
+  el._hass.callWS = (q) => (q.type === "homepower/meter/probe" ? new Promise((res, rej) => late.push({ res, rej })) : callWas3(q));
+  const test = async (host) => { root.getElementById("mc-host").value = host; click('[data-act="test-meter"]'); await wait(5); };
+  const ok = { online: true, solar_w: 300, channels: {}, info: { model: "EZ1-M" } };
+  el._closeModal(); el._meterModal({ kind: "apsystems_ez1", name: "", channels: [], connection: {} }, true); await wait(30);
+  await test("192.168.1.61"); late.shift().res(ok); await wait(10);
+  must("Test names the inverter tested", name().value === "EZ1-M" && box().textContent.includes("Reading"), box().textContent);
+  name().value = "";
+  await test("192.168.1.61"); root.getElementById("mc-host").value = "192.168.1.62"; late.shift().res(ok); await wait(10);
+  must("another address typed meanwhile: not shown, not named", name().value === "" && box().innerHTML === "", box().innerHTML);
+  await test("192.168.1.62"); root.getElementById("mc-host").value = "192.168.1.63"; late.shift().rej(new Error("late")); await wait(10);
+  must("nor its error", box().innerHTML === "", box().innerHTML);
+  await test("192.168.1.63"); name().value = "Shed roof"; late.shift().res(ok); await wait(10);
+  must("a name typed meanwhile changes nothing: still its own answer", name().value === "Shed roof" && box().textContent.includes("EZ1-M"), box().textContent);
+  const kind = root.getElementById("mt-kind"); kind.value = [...kind.options].map((x) => x.value).find((x) => (el._meterCat.kinds[x] || {}).driver === "anker_meter"); kind.dispatchEvent(new w.Event("change", { bubbles: true, composed: true })); await wait(20);
+  must("another kind picked: the result before goes", box().innerHTML === "", box().innerHTML);
+  await test("192.168.1.64"); el._closeModal(); late.shift().rej(new Error("late")); await wait(10);
+  must("a form since closed: nothing thrown", true);
+}
 el._hass.callWS = callWas3;
 el._closeModal();
 el.tab = "meters"; el._render(); click('[data-act="add-meter"]'); await wait(40);

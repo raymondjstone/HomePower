@@ -280,9 +280,18 @@ export default (U) => {
   async _testMeter() {
     const box = this.shadowRoot.getElementById("mt-test"), m = this._collectMeter();
     if (!m.name) m.name = "test";
+    // an answer for a form closed meanwhile, or for another meter than is in it now, is not this meter's (#1075)
+    const what = (x) => JSON.stringify({ ...x, meter_id: 0, name: "" });
+    const asked = what(m), same = () => {
+      if (!box.isConnected) return false;
+      if (what(this._collectMeter()) === asked) return true;
+      box.innerHTML = "";
+      return false;
+    };
     box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:8px">${this._meterSolar ? _t("meters.reading_the_inverter") : _t("meters.reading_the_meter")}</div>`;
     try {
       const r = await this._hass.callWS({ type: "homepower/meter/probe", meter: m });
+      if (!same()) return;
       const ch = Object.entries(r.channels || {}).map(([key, w]) => { const c = m.channels.find((x) => x.key === key || x.entity === key) || {}; return `<span class="chip">${esc(c.label || key)} ${w == null ? "–" : fmtW(w)}</span>`; }).join("");
       const info = r.info || {};
       box.innerHTML = r.online
@@ -290,8 +299,8 @@ export default (U) => {
           <div class="chips">${ch}${r.grid_w != null ? `<span class="chip">${_t("meters.grid", { p0: fmtW(Math.abs(r.grid_w)), p1: r.grid_w >= 0 ? _t("meters.import") : _t("meters.export") })}</span>` : ""}${r.solar_w != null ? `<span class="chip">${_t("meters.solar", { p0: fmtW(r.solar_w) })}</span>` : ""}${r.house_w != null ? `<span class="chip">${_t("meters.house", { p0: fmtW(r.house_w) })}</span>` : ""}</div>
           ${r.grid_w != null ? hint(_t("meters.check_the_grid_figure_says_import")) : ""}</div>`
         : `<div class="err">${_t("meters.no_reading_2", { p0: esc(r.error || (this._meterSolar ? _t("meters.the_inverter_did_not_answer") : _t("meters.the_meter_did_not_answer"))) })}</div>`;
-      if (box.isConnected && info.model && !this.shadowRoot.getElementById("mt-name").value) this.shadowRoot.getElementById("mt-name").value = info.model;
-    } catch (e) { box.innerHTML = `<div class="err">${this._meterSolar ? _t("meters.could_not_read_the_inverter", { p0: esc(e.message || e) }) : _t("meters.could_not_read_the_meter", { p0: esc(e.message || e) })}</div>`; }
+      if (info.model && !this.shadowRoot.getElementById("mt-name").value) this.shadowRoot.getElementById("mt-name").value = info.model;
+    } catch (e) { if (same()) box.innerHTML = `<div class="err">${this._meterSolar ? _t("meters.could_not_read_the_inverter", { p0: esc(e.message || e) }) : _t("meters.could_not_read_the_meter", { p0: esc(e.message || e) })}</div>`; }
   },
 
   // Clicks in the meters section and its form; true when the action was one of these.
@@ -337,7 +346,7 @@ export default (U) => {
   },
 
   _meterChange(t) {
-    if (t.id === "mt-kind") { this._renderMeterForm(t.value); return true; }
+    if (t.id === "mt-kind") { this.shadowRoot.getElementById("mt-test").innerHTML = ""; this._renderMeterForm(t.value); return true; }
     if (t.id === "mt-shelly") { this._renderShellyChannels(t.value); return true; }
     return false;
   },
