@@ -88,5 +88,22 @@ el._touched.add("st-bad_data");
 root.querySelector('[data-tab="overview"]').dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true })); await wait(30);
 must("leaving the tab forgets what was typed", el._touched.size === 0);
 
+// a slow load that fails, or answers, after another tab or day was picked (#1069)
+{
+  const was = el._hass, wsWas = was.callWS, late = [];
+  el._hass = { ...was, callWS: (m) => (/^homepower\/(preview|solar_forecast)$/.test(m.type) ? new Promise((res, rej) => late.push({ m, res, rej })) : wsWas(m)) };
+  const tab = async (t) => { root.querySelector(`[data-tab="${t}"]`).dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true })); await wait(40); };
+  await tab("plan"); await tab("insights");
+  late.splice(late.findIndex((x) => x.m.type === "homepower/preview"), 1)[0].rej(new Error("no plan")); await wait(20);
+  must("one tab's error is not shown on another", !el._tabError && !root.textContent.includes("no plan"), el._tabError);
+  await tab("plan"); late.pop().rej(new Error("no plan")); await wait(20);
+  must("a tab's own error is", el._tabError === "no plan" && root.textContent.includes("no plan"));
+  late.length = 0; el.tab = "insights";
+  el._solarDay = "2026-12-01"; el._tabLoad(); await wait(40); el._solarDay = "2026-12-02"; el._tabLoad(); await wait(40);
+  late.find((x) => x.m.day === "2026-12-02").res({ which: 2 }); await wait(20); late.find((x) => x.m.day === "2026-12-01").res({ which: 1 }); await wait(20);
+  must("the day picked last is the one shown", (el._solarCmp || {}).which === 2, JSON.stringify(el._solarCmp));
+  el._solarCmp = null; el._solarDay = null; el._hass = was;
+}
+
 console.log(failures ? `FAILED: ${failures}` : "OK: a page left open follows the configuration");
 process.exit(failures ? 1 : process.exitCode || 0);

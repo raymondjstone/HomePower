@@ -370,6 +370,7 @@ class HomePowerPanel extends HTMLElement {
     if (this._modal) return;
     this._lastTabLoad = Date.now();
     this._tabError = null;
+    const no = (this._tabLoads = (this._tabLoads || 0) + 1);      // (another tab, or day, picked while this is still loading: #1069)
     try {
       if (this.tab === "inverters") this._loadReserves().then(() => { if (this.tab === "inverters" && !this._modal) this._render(); });      // (a battery slow to answer holds nothing up)
       if (this.tab === "meters" || this.tab === "inverters") await this._loadFoundMeters(false);     // Inverters lists found plug-in solar too
@@ -381,9 +382,11 @@ class HomePowerPanel extends HTMLElement {
         this._energyPrefs = await this._hass.callWS({ type: "energy/get_prefs" }).catch(() => null);   // the Energy dashboard's set-up
         await this._loadHistory();
         this._tariffs = await this._hass.callWS({ type: "homepower/tariffs/compare", days: 30 }).catch((e) => ({ error: e.message || String(e) }));
-        this._solarCmp = await this._hass.callWS({ type: "homepower/solar_forecast", days: 30, ...(this._solarDay ? { day: this._solarDay } : {}) }).catch(() => null);
+        const day = this._solarDay;
+        const cmp = await this._hass.callWS({ type: "homepower/solar_forecast", days: 30, ...(day ? { day } : {}) }).catch(() => null);
+        if (day === this._solarDay) this._solarCmp = cmp;
       }
-    } catch (e) { this._tabError = e.message || String(e); }
+    } catch (e) { if (no === this._tabLoads) this._tabError = e.message || String(e); }
     if (!this._modal) this._render();
   }
 
