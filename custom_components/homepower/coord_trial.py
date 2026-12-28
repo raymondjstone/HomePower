@@ -112,7 +112,8 @@ class TrialMixin:
         """Each cycle: judge every running trial's step, move it on, or end it. Not while paused or in a test run: nothing
         is sent then, so the battery cannot follow anything, and a guided step starts again afterwards."""
         for did, t in list(self.trials.items()):
-            if t.hand_back and not t.active:       # a hand-back whose save failed: tried again (paused or not: it sends nothing)
+            if t.hand_back and not t.active and not self.manager.being_let_go(did):
+                # a hand-back whose save failed: tried again (paused or not: it sends nothing); not one still going on (#1082)
                 try:
                     await self._trial_hand_back(did)
                     self._log(did, "trial of control: handed back to its own control (the earlier try had failed)")

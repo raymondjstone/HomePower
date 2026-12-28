@@ -411,6 +411,9 @@ async def trial(h):
     await coord._watch_trials(dt_util.now(), on(0.0))                     # still failing: still to do
     assert t3.hand_back and mgr.devices["b"]["control_enabled"]
     mgr.save_device = real_save
+    with mgr._leaving("b"):                                               # one still going on is not a failed one (#1082)
+        await coord._watch_trials(dt_util.now(), on(0.0))
+    assert t3.hand_back and mgr.devices["b"]["control_enabled"]
     await coord._watch_trials(dt_util.now(), on(0.0))
     assert not t3.hand_back and not mgr.devices["b"]["control_enabled"]
     # switching control on refused: no trial is left behind
