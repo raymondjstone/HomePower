@@ -116,7 +116,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if mgr is not None:
             did, update = match_known(mgr.devices, vendor, host, port, serial)
             if did is not None:
-                if update is not None:        # the same battery at a new address (or now with its serial): put it right
+                if update is not None and not mgr.being_let_go(did):        # the same battery at a new address (or now with its serial): put it right
                     try:
                         await mgr.save_device(update)
                     except ValidationError:

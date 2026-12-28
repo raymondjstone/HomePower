@@ -118,6 +118,8 @@ class MetersMixin:
         if old is not None and old != m and self.coordinator is not None:
             # an output limit HomePower lowered goes back first, through the meter as it was (#498; never raises)
             await self.coordinator.release_curtail(m["meter_id"])
+            if self.meters.get(m["meter_id"]) is not old:
+                return m                # saved again, or deleted, meanwhile: the last thing asked counts (#1082)
         self.check_not_a_socket([c.get("entity") for c in m.get("channels", []) if c.get("entity") not in had],
                                 "a solar inverter's reading" if solar_only(m) else "a smart meter's reading")
         gone = self._circuit_ids()
@@ -153,7 +155,7 @@ class MetersMixin:
         if self.coordinator is not None:                 # an output limit HomePower lowered goes back first (#498; never raises)
             await self.coordinator.release_curtail(meter_id)
         gone = self._circuit_ids()
-        self.meters.pop(meter_id)
+        self.meters.pop(meter_id, None)             # (deleted twice at once: gone already)
         self._drop_circuits(gone - self._circuit_ids())
         self._forget_suppressed(meter_id)
         self._remove_meter_entities(meter_id)

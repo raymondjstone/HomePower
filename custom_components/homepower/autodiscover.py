@@ -63,7 +63,9 @@ def withdraw_offers(hass: HomeAssistant, manager: HomePowerManager) -> None:
 
 def _now(manager: HomePowerManager, did: str, conn: dict[str, Any]) -> dict[str, Any] | None:
     """A battery's settings as they are after a wait, to put what was found into: they may have been changed meanwhile. None when
-    it was removed, or its address (`conn`: its connection before) is another one now (#1058)."""
+    it was removed, is being let go (#1082), or its address (`conn`: its connection before) is another one now (#1058)."""
+    if manager.being_let_go(did):
+        return None
     dev = manager.devices.get(did)
     here = (dev or {}).get("connection") or {}
     return dev if all(here.get(k) == conn.get(k) for k in ("host", "port")) else None
@@ -119,7 +121,7 @@ async def scan_once(hass: HomeAssistant, entry: ConfigEntry[Any], manager: HomeP
         host, port, serial = f["host"], int(f.get("port") or 502), norm_serial(f.get("serial"))
         did, update = match_known(manager.devices, "anker", host, port, serial)
         if did is not None:
-            if update is not None:
+            if update is not None and not manager.being_let_go(did):
                 try:
                     await manager.save_device(update)
                     _LOGGER.info("%s is now at %s:%s; its address was updated", did, host, port)

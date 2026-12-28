@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Any, cast
 import asyncio
 import sys
 import time as _time
-from collections import deque
+from collections import Counter, deque
 from dataclasses import replace as _replace
 from datetime import datetime, timedelta
 
@@ -149,7 +149,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # them can land after it. Once closing (unload, reload, shutdown) no cycle sends anything again.
         self._send_lock_obj: asyncio.Lock | None = None
         self._closing = False
-        self.leaving: set[str] = set()      # batteries being deleted, or whose control is being switched off: sent nothing (#742)
+        self.leaving: Counter[str] = Counter()      # batteries being deleted, or whose control is being switched off: sent nothing (#742)
         self.solar_log = SolarForecastLog(getattr(manager, "solar_forecast_data", None))   # forecast per day, for forecast vs actual
         self.solar_hours: dict[str, list[float]] = {}    # latest hourly solar forecast (kWh per local hour) by day
         self.forecast_source: str | None = None          # which forecast integration is used

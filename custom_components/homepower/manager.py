@@ -694,14 +694,20 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
     def _leaving(self, device_id: str) -> Iterator[None]:
         """While a battery's control is being given up (deleted, control switched off): no cycle sends it anything."""
         c = self.coordinator
-        if c is None or device_id in c.leaving:
+        if c is None:
             yield
             return
-        c.leaving.add(device_id)
+        c.leaving[device_id] += 1              # (counted: two at once, and the first one done does not end the other's)
         try:
             yield
         finally:
-            c.leaving.discard(device_id)
+            c.leaving[device_id] -= 1
+            if c.leaving[device_id] <= 0:
+                del c.leaving[device_id]
+
+    def being_let_go(self, device_id: str) -> bool:
+        """Its control is being given up right now: nothing but the user changes its settings meanwhile (#1082)."""
+        return self.coordinator is not None and device_id in self.coordinator.leaving
 
     def _check_new_device(self, raw: dict[str, Any]) -> None:
         check_new_device(raw, self.devices)
@@ -743,6 +749,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         old = self.devices.get(d["device_id"])
         with self._leaving(d["device_id"]) if self._letting_go(old, d) else nullcontext():
             await self._let_go(old, d)
+            if self.devices.get(d["device_id"]) is not old:
+                return d            # saved again, or deleted, while it was handed back: the last thing asked counts (#1082)
             await self._store_device(d, old)
         if new:                                    # (one added another way gets its sample when HomePower next starts)
             await self.seed_warranty()
