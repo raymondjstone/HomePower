@@ -139,6 +139,20 @@ async def main():
     held = dict(coord.curtail_held)
     assert set(held) == {"balcony"} and ez["limit"] == 100, (held, ez)              # the biggest first: 600 - 500 W
     assert coord.view()["curtail"]["balcony"]["limit_w"] == 100 and coord.view()["curtail"]["balcony"]["why"] == "price"
+    # a battery on its own control hides the house's use from the grid reading: what it gives counts, and later what it can store (#1055)
+    from types import SimpleNamespace as NS
+    from custom_components.homepower.core.models import Actual, Desired, Mode
+    real_ads, bat = coord.adapters, NS(actual=Actual(online=True, soc=60, power_w=-1200.0), desired=None)
+    coord.adapters = [NS(config=NS(device_id="b", caps=NS(max_charge_w=3000), extra={}))]
+    assert coord._curtail_batteries(2060.0) == 0.0                                 # (nothing known of it yet)
+    coord._snap.devices["b"] = bat
+    assert coord._curtail_batteries(2060.0) == 1200.0 and coord._curtail_batteries(2700.0) == 1700.0
+    bat.desired = Desired(Mode.HOLD)
+    assert coord._curtail_batteries(2700.0) == 0.0, "held: more sun would not go into it"
+    bat.desired, bat.actual = Desired(Mode.AUTO), Actual(online=True, soc=88, power_w=0.0, limits=(90, 10, None, False))
+    assert coord._curtail_batteries(2700.0) == 0.0, "full, at its own charge limit"
+    coord.adapters = real_ads
+    del coord._snap.devices["b"]
     # a slow meter: the reading from before the cut does not cut again; the next one, with what a battery has taken since, is used (#739)
     coord.grid_age_s = 20.0
     assert coord._curtail_grid() is None

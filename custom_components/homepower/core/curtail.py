@@ -8,7 +8,8 @@ through OpenDTU, a Zendure SolarFlow with no battery pack, or any inverter whose
 
 and only by what is still exported after the batteries have taken what they can: the grid reading is what is left, so a
 battery soaking up the solar leaves nothing to cut. A cut waits for the excess to be seen on two checks in a row (the batteries'
-own control gets its turn first), and the limit goes back up step by step as the house takes more or the batteries have room,
+own control gets its turn first), and the limit goes back up step by step as the house takes more (a battery on its own control
+that gives the house what it takes hides it from the grid reading: its discharge counts, #1055) or the batteries have room,
 then back to the user's own limit when there is no reason left, on a pause, in a test run, with the setting off and when
 HomePower stops.
 
@@ -29,6 +30,8 @@ MIN_STEP_PCT = 3.0           # (of the inverter's most output)
 OURS_TOL_W = 10.0
 OURS_TOL_PCT = 2.0
 EVERY_S = 30.0               # how often the limits are looked at
+ROOM_STEP_W = 500.0          # what it goes up by at most in one check for a battery to store
+ROOM_AFTER_S = 600.0         # not for this long after a cut: that battery may not take it in after all
 SETTLE_S = 300.0             # how long an inverter (or its integration) may still show the limit it had before the last one sent
 
 
@@ -105,9 +108,18 @@ def back_to(inv: Inverter, h: Held) -> float:
     return h.base if h.base is not None else inv.max_w
 
 
+def battery_use(power_w: float | None, soc: float | None, full_pct: float, max_charge_w: float, may_store: bool) -> float:
+    """What a battery on its own control would do with more sun: give the house less of its own, and store some, a step at a time."""
+    if power_w is None:
+        return 0.0
+    room = may_store and soc is not None and soc <= full_pct - 5
+    return max(0.0, -power_w) + (min(ROOM_STEP_W, max(0.0, max_charge_w - max(0.0, power_w))) if room else 0.0)
+
+
 def decide(allow: float | None, grid_w: float | None, inverters: list[Inverter], held: dict[str, Held],
-           over: int) -> tuple[list[tuple[str, float]], dict[str, Held], int]:
+           over: int, unmet_w: float = 0.0) -> tuple[list[tuple[str, float]], dict[str, Held], int]:
     """One check: (the limits to set now, meter id -> W; what is held afterwards; the checks in a row with too much export).
+    `unmet_w`: what more sun would be used for, though the grid reading does not show it (`battery_use`).
     A limit that is set is held before it is sent: the caller puts back what was held when sending fails."""
     held = dict(held)
     by_id = {i.id: i for i in inverters}
@@ -141,8 +153,8 @@ def decide(allow: float | None, grid_w: float | None, inverters: list[Inverter],
             actions.append((inv.id, round(target)))
             left -= max(0.0, giving - target)
         return actions, held, over
-    if excess < -RAISE_UNDER_W:
-        room = -excess - RAISE_UNDER_W / 2
+    if excess - unmet_w < -RAISE_UNDER_W:
+        room = unmet_w - excess - RAISE_UNDER_W / 2
         for mid, h in list(held.items()):
             one = by_id.get(mid)
             if one is None or room <= 0:
