@@ -625,7 +625,7 @@ def combine(items: list[BatteryFigures], load_w: float | None = None, draw_w: fl
           for b in items if b.online and b.soc is not None and b.capacity_wh > 0]    # a bad reading cannot push totals out of range
     if not on:
         return {"online": 0, "total": len(items), "soc": None, "stored_kwh": None, "usable_kwh": None, "capacity_kwh": None,
-                "flow_w": None, "load_w": load_w, "draw_w": draw_w, "runtime_h": None, "full_in_h": None}
+                "flow_w": None, "load_w": load_w, "draw_w": draw_w, "runtime_h": None, "full_in_h": None, "full_pct": None}
     cap = sum(b.capacity_wh for b in on)
     stored = sum(b.capacity_wh * b.soc / 100 for b in on)
     usable = sum(b.capacity_wh * max(0.0, b.soc - b.min_soc) / 100 for b in on)
@@ -637,7 +637,8 @@ def combine(items: list[BatteryFigures], load_w: float | None = None, draw_w: fl
     return {"online": len(on), "total": len(items), "soc": round(100 * stored / cap, 1), "stored_kwh": round(stored / 1000, 2),
             "usable_kwh": round(usable / 1000, 2), "capacity_kwh": round(cap / 1000, 2), "flow_w": round(flow),
             "load_w": None if load_w is None else round(load_w), "draw_w": None if draw_w is None else round(draw_w),
-            "runtime_h": None if runtime is None else round(runtime, 1), "full_in_h": None if full is None else round(full, 1)}
+            "runtime_h": None if runtime is None else round(runtime, 1), "full_in_h": None if full is None else round(full, 1),
+            "full_pct": round(sum(b.capacity_wh * b.full_pct for b in on) / cap, 1)}
 
 
 # ---------------------------------------------------------------- scenes

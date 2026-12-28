@@ -13,6 +13,7 @@ from datetime import date, datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core.meter import in_kwh
+from .core.engine import own_charge_limit
 from .core.models import Actual
 from .core.rates import RateTable
 from .core.solar_forecast import compare_days, compare_hours, hours_by_day, remaining_kwh
@@ -341,7 +342,7 @@ class ForecastMixin:
         for did, cfg in solar.items():
             cap_kwh = cfg.caps.capacity_wh / 1000
             pct = charge_ceiling_pct(cap_kwh, max(cfg.caps.min_soc, self.manager.kept_back(did)), t0, SolarDay(sun[0], sun[1], solar_share[did]),
-                                     base_share.get(did, 0.0), battery_pays)
+                                     base_share.get(did, 0.0), battery_pays, own_charge_limit(actuals[did]) or 100 if did in actuals else 100)
             info["batteries"][did] = {"name": cfg.name, "solar_kwh": round(solar_share[did], 2), "ceiling": pct}
             if pct < 100 and self._full_due(did, now):       # overdue a full charge (#360): no room kept, so it gets there
                 info["batteries"][did]["full_due"] = True

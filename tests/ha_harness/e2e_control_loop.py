@@ -126,6 +126,17 @@ async def main():
         ad.read, ad.apply = real_read, real_apply
     assert not res["ok"] and not sent and "grid is down" in res["steps"][-1]["detail"], (res, sent)
     print("test     : refused while the grid is down; nothing sent")
+    # at its own charge limit it would take no charge: tried with a discharge (#1047)
+    async def at_its_limit():
+        return _Act(online=True, soc=80, power_w=0, limits=(80, 10, None, False))
+    ad.read, ad.apply = at_its_limit, no_apply
+    real_sleep = asyncio.sleep
+    asyncio.sleep = lambda s, *a: real_sleep(0)
+    try:
+        await coord.test_control("garage")
+    finally:
+        ad.read, ad.apply, asyncio.sleep = real_read, real_apply, real_sleep
+    assert sent[0][0].mode is Mode.DISCHARGE, sent
     print("view keys:", sorted(coord.view())[:8], "...")
     # safe mode pauses before it hands back, so a cycle running in between cannot force a battery again
     order, real = [], coord.release_all

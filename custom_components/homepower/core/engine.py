@@ -160,7 +160,7 @@ def _can_discharge(d: DevIn, above: int) -> bool:
 
 def _can_charge(d: DevIn) -> bool:
     caps, act = d.config.caps, d.actual
-    return (act.online and act.soc is not None and act.soc < 100 and Mode.CHARGE in caps.supported_modes
+    return (act.online and act.soc is not None and act.soc < _full_at(d) and Mode.CHARGE in caps.supported_modes
             and caps.max_charge_w > 0)
 
 
@@ -191,6 +191,11 @@ def own_charge_limit(act: Actual) -> int | None:
     """The charge limit the battery itself is set to (Solarbank, in the Anker app), where it reports one."""
     lim = act.limits[0] if act.limits else None
     return int(lim) if isinstance(lim, (int, float)) and not isinstance(lim, bool) and 0 < lim <= 100 else None
+
+
+def _full_at(d: DevIn) -> int:
+    """Where this battery is full: at its own charge limit, where it has one."""
+    return own_charge_limit(d.actual) or 100
 
 
 def _given(w: World, devs: list[DevIn]) -> float:
@@ -601,6 +606,13 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         res.wants[did] = Desired(Mode.HOLD)
         waiting.add(did)
 
+    # At its own charge limit a battery takes nothing more: that is its target too, or its share of the spare solar, of a total or
+    # of the import limit would be lost to the others (#1047)
+    for did, order in list(res.wants.items()):
+        top_pct = _full_at(by_id[did])
+        if order.mode is Mode.CHARGE and top_pct < 100 and (order.target_soc is None or order.target_soc > top_pct):
+            res.wants[did] = replace(order, target_soc=top_pct)
+
     # ---- 2. schedules that share one total across several batteries
     groups: dict[str, list[str]] = {}
     for did, e in entries.items():
@@ -618,7 +630,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             if stop.mode is not mode:
                 continue      # at its floor, or at its target: held below (step 3), so the others give the whole total
             soc = 50.0 if soc is None else soc
-            weight = c.capacity_wh * ((100 - soc) if mode is Mode.CHARGE else soc) / 100
+            weight = c.capacity_wh * ((_full_at(by_id[did]) - soc) if mode is Mode.CHARGE else soc) / 100
             items.append((did, max(weight, 1.0), c.max_charge_w if mode is Mode.CHARGE else c.max_discharge_w))
         for did, p in split_power(cast(int, e.total_power_w), items).items():   # only entries with a total are grouped
             old = res.wants[did]
@@ -638,6 +650,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         # nor is a battery's discharge going out: charging with it only moves energy between batteries, with the losses (#707); its
         # own neither, still going out as it is told to charge: it would charge from the grid until the next reading (#818)
         given = sum(max(0.0, -(o.actual.power_w or 0.0)) for o in w.devices if o.actual.online)
+        # the sun is shared by those that can take it: not one at its target, or not answering (#1047)
+        sharing = sum(1 for o in w.devices if o.config.device_id in trackers and o.actual.online
+                      and soc_guard(res.wants[o.config.device_id], o.actual.soc, o.config.caps, held=o.guard_held).mode is Mode.CHARGE) or 1
         for did in trackers:
             source, d, old = src[did], by_id[did], res.wants[did]
             caps = d.config.caps
@@ -663,7 +678,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 continue
             own = max(0.0, d.actual.power_w or 0.0)
             export = -(w.grid_w - fixed) - given               # what the house is sending out of its solar, ignoring deliberate charging
-            surplus = max(0.0, min(own + export / len(trackers), float(caps.max_charge_w)))
+            surplus = max(0.0, min(own + export / sharing, float(caps.max_charge_w)))
             cur = d.actual.set_power_w if d.actual.mode is Mode.CHARGE and d.actual.set_power_w else 0
             # started a little later than it is stopped (told to charge counts, its reading may be behind): no flapping around nothing
             if surplus < (30 if cur or d.commanded is Mode.CHARGE else SOLAR_START_W):
@@ -764,11 +779,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             for d in free + spare:
                 c = d.config.caps
                 if ((d.config.device_id not in res.wants or d in spare) and Mode.CHARGE in c.supported_modes and c.max_charge_w > 0 and c.power_control
-                        and _soc(d) < 98 and "charge" not in w.load_blocks
+                        and _soc(d) < min(98, _full_at(d)) and "charge" not in w.load_blocks
                         # (trimmed to nothing first, and only then charged: straight from one to the other, a reading behind sends it back)
                         and d.commanded is not Mode.DISCHARGE):
                     chargers.append((d.config.device_id, max(0.0, d.actual.power_w or 0.0), c.max_charge_w,
-                                     max(c.capacity_wh * (100 - _soc(d)) / 100, 1.0)))
+                                     max(c.capacity_wh * (_full_at(d) - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
             trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w)
@@ -777,7 +792,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)
                 res.reasons[did] += " (trimmed for export limit)"
             for did, p in charges.items():
-                res.wants[did] = Desired(Mode.CHARGE, p, target_soc=100)
+                res.wants[did] = Desired(Mode.CHARGE, p, target_soc=_full_at(by_id[did]))
                 res.reasons[did] = "export limit"
 
     # ---- 4b. hold charge back: a battery kept as reserve, and everything during cheap-rate hours

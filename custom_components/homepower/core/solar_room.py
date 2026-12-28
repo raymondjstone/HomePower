@@ -78,10 +78,13 @@ def max_start_kwh(capacity_kwh: float, floor_kwh: float, t0: datetime, day: Sola
 
 
 def charge_ceiling_pct(capacity_kwh: float, min_soc: float, t0: datetime, day: SolarDay, base_kw: float,
-                       battery_pays: Callable[[datetime], bool]) -> int:
-    """max_start_kwh as a whole-percent charge level (rounded down, never below the battery's minimum)."""
-    floor = capacity_kwh * min_soc / 100
-    e0 = max_start_kwh(capacity_kwh, floor, t0, day, base_kw, battery_pays)
+                       battery_pays: Callable[[datetime], bool], full_pct: float = 100) -> int:
+    """max_start_kwh as a whole-percent charge level (rounded down, never below the battery's minimum). `full_pct`: its own charge
+    limit, below which the room has to be (#1049). 100: no room needed."""
+    top, floor = capacity_kwh * full_pct / 100, capacity_kwh * min(min_soc, full_pct) / 100
+    e0 = max_start_kwh(top, floor, t0, day, base_kw, battery_pays)
+    if e0 >= top:
+        return 100
     return max(int(min_soc), min(100, math.floor(e0 / capacity_kwh * 100 + 1e-4))) if capacity_kwh > 0 else 100
 
 

@@ -1155,7 +1155,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                         else "it reports its own protection (calibrating, or a fault)") + ": test again once that has ended"):
                 return {"ok": False, "steps": steps}
             soc = before.soc if before.soc is not None else 50
-            if Mode.CHARGE in caps.supported_modes and soc < 95:
+            if Mode.CHARGE in caps.supported_modes and soc < min(95, own_charge_limit(before) or 100):     # (at its own limit it takes nothing, #1047)
                 want = Desired(Mode.CHARGE, min(self._test_watts(a), caps.max_charge_w or 100))
             elif Mode.DISCHARGE in caps.supported_modes and soc > max(caps.min_soc, 15) + 5:
                 want = Desired(Mode.DISCHARGE, min(self._test_watts(a), caps.max_discharge_w or 100))

@@ -1101,3 +1101,29 @@ def test_a_batterys_own_sun_is_not_taken_off_the_import_limit():
     b = dev("b", power=2500.0)
     b = replace(b, actual=replace(b.actual, pv_w=2500.0))
     assert compute(world([dev(power=0.0), b], settings=lim, schedules=sc, grid_w=3000.0)).wants["a"].power_w == 1000
+
+
+def test_a_battery_at_its_own_charge_limit_leaves_its_share_to_the_others():
+    """Limited to 90 % in its own app and at it: nothing of a total, the import limit, the sun or the export limit is kept for it (#1047)."""
+    from dataclasses import replace as _replace
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+
+    def limited(soc: float, **kw):
+        d = dev(soc=soc, cap=5000, **kw)
+        return DevIn(d.config, _replace(d.actual, limits=(90, 10, 10, False)), guard_held=d.guard_held, controllable=True)
+
+    def told(devs, **kw):
+        return {k: (v.mode, v.power_w) for k, v in compute(world(devs, now=now, **kw)).wants.items()}
+    full, other = limited(90.0), dev("b", soc=40.0, cap=5000)
+    assert told([full, other], schedules=[sched(power=None, total_power_w=3000)]) == {"a": (Mode.HOLD, None), "b": (Mode.CHARGE, 3000)}
+    assert told([full, other], schedules=[sched(power=3000)], settings=Settings(import_limit_w=3500), grid_w=300.0)["b"] == (Mode.CHARGE, 3000)
+    assert told([full, other], schedules=[sched(power=None, source="solar")], grid_w=-2000.0) == {"a": (Mode.HOLD, None), "b": (Mode.CHARGE, 2000)}
+    assert "a" not in told([full, other], settings=Settings(export_limit_w=1000), grid_w=-3500.0)
+    # with room below its limit it takes its part, and stops at the limit; the same battery without a limit goes on
+    r = compute(world([limited(60.0), other], now=now, schedules=[sched(power=2000)]))
+    assert (r.wants["a"].mode, r.wants["a"].target_soc, r.wants["b"].target_soc) == (Mode.CHARGE, 90, None)
+    # stopped there, it does not start again for a point lost
+    assert told([limited(89.0, held=True)], schedules=[sched(power=2000)])["a"][0] is Mode.HOLD
+    assert told([limited(88.0, held=True)], schedules=[sched(power=2000)])["a"][0] is Mode.CHARGE
+    # nor is the sun kept for one that is not answering
+    assert told([dev(online=False), other], schedules=[sched(power=None, source="solar")], grid_w=-2000.0)["b"] == (Mode.CHARGE, 2000)
