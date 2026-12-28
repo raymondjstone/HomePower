@@ -3,10 +3,11 @@
 Tariffs are typed one per line in Settings, in main currency units per kWh:
     Name; peak=0.28; cheap=0.07; window=00:30-05:30, 13:00-16:00; dear=0.40; dear_window=16:00-19:00; export=0.15; standing=0.45
 `cheap` and `window` are optional (a flat tariff), and so are `dear` and `dear_window` (a third, peak rate in its hours:
-Flux, Cosy, #421); `export` and `standing` (per day) default to 0. `peak` is the standard rate, the one the rest of the day."""
+Flux, Cosy, #421); a decimal comma reads too (#1084). `export` and `standing` (per day) default to 0. `peak` is the standard rate, the one the rest of the day."""
 from __future__ import annotations
 from typing import Any
 
+import re
 from datetime import time
 from math import isfinite
 
@@ -38,13 +39,9 @@ def parse_tariffs(text: str) -> list[dict[str, Any]]:
             raise ValueError(f"'{name}': unknown field {sorted(unknown)[0]} (use peak, cheap, window, dear, dear_window, export, standing)")
         if "peak" not in kv:
             raise ValueError(f"'{name}': peak=... is required")
-        try:
-            peak = float(kv["peak"])
-            cheap = float(kv["cheap"]) if "cheap" in kv else None
-            dear = float(kv["dear"]) if "dear" in kv else None
-            export, standing = float(kv.get("export", 0)), float(kv.get("standing", 0))
-        except (ValueError, TypeError) as err:
-            raise ValueError(f"'{name}': a price is not a number") from err
+        price = {k: _price(name, k, kv[k]) for k in ("peak", "cheap", "dear", "export", "standing") if k in kv}
+        peak, cheap, dear = price["peak"], price.get("cheap"), price.get("dear")
+        export, standing = price.get("export", 0.0), price.get("standing", 0.0)
         try:
             windows, dear_windows = _windows(kv.get("window", "")), _windows(kv.get("dear_window", ""))
         except ValueError as err:                  # (it says which part: '13:00 16:00' is not a time range, '25:00' not a time)
@@ -65,6 +62,15 @@ def parse_tariffs(text: str) -> list[dict[str, Any]]:
     if len(out) > MAX_TARIFFS:
         raise ValueError(f"at most {MAX_TARIFFS} tariffs")
     return out
+
+
+def _price(name: str, key: str, text: str) -> float:
+    """A price as typed: 0.28, with a decimal comma (0,28) or a currency sign before it too (#1084)."""
+    t = text.lstrip("£€$ ")
+    try:
+        return float(t.replace(",", ".") if re.fullmatch(r"[-+]?\d*,\d+", t) else t)
+    except ValueError as err:
+        raise ValueError(f"'{name}': {key}={text[:20]} is not a number (a price looks like 0.28)") from err
 
 
 def _windows(text: str) -> list[tuple[time, time]]:

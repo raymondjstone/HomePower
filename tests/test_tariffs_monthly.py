@@ -1,4 +1,6 @@
 """Each tariff's cost month by month, and when another one has been cheaper for long enough to say so (core/tariffs.py)."""
+import pytest
+
 from core.tariffs import monthly, parse_tariffs
 
 
@@ -51,3 +53,13 @@ def test_a_compared_tariff_whose_cheap_window_starts_where_it_ends_is_refused():
 
     with pytest.raises(ValueError, match="different times"):
         parse_tariffs("Go; peak=0.27; cheap=0.08; window=13:00-13:00")
+
+
+def test_a_price_with_a_decimal_comma_or_a_currency_sign():
+    """0,28 as much of Europe writes it (#1084)."""
+    [t] = parse_tariffs("Go; peak=0,28; cheap=€0,07; window=00:30-05:30, 13:00-16:00; export=£ 0.15; standing=,45")
+    assert (t["peak"], t["cheap"], t["export"], t["standing"], len(t["windows"])) == (0.28, 0.07, 0.15, 0.45, 2)
+    assert parse_tariffs("Neg; peak=-0,02")[0]["peak"] == -0.02
+    for bad in ("1,234.5", "0,28,1", "", "x"):
+        with pytest.raises(ValueError, match="standing=.* is not a number"):
+            parse_tariffs(f"Go; peak=0.28; standing={bad}")

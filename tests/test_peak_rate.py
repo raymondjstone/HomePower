@@ -96,7 +96,7 @@ def test_compared_tariffs_can_have_a_peak_rate_in_its_hours():
     for bad, says in (("X; peak=0.3; dear=0.4", "dear=... and dear_window"), ("X; peak=0.3; dear_window=16:00-19:00", "dear=... and dear_window"),
                       ("X; peak=0.3; dear=0.4; dear_window=16:00-16:00", "different times"), ("X; peak=0.3; dear=nan; dear_window=16:00-19:00", "a number"),
                       ("X; peak=0.3; dear=5000; dear_window=16:00-19:00", "within"), ("X; peak=0.3; dear=0.4; dear_window=4pm", "'4pm' is not a time range"),
-                      ("X; peak=0.3x; dear=0.4; dear_window=16:00-19:00", "a price is not a number"),
+                      ("X; peak=0.3x; dear=0.4; dear_window=16:00-19:00", "peak=0.3x is not a number"),
                       ("X; peak=0.3; tea=1", "dear_window")):
         with pytest.raises(ValueError, match=says):
             parse_tariffs(bad)
