@@ -111,12 +111,14 @@ class AccountingMixin:
             return
         # While paused, or in a test run (#859), HomePower switches nothing on, and lets go of the load if it is running.
         idle = self.paused or s.dry_run
-        soc = None if idle else self._combined(self.shown_actuals())["soc"]   # a short read failure does not flip the load
+        home = self._combined(self.shown_actuals())         # a short read failure does not flip the load
+        soc = None if idle else home["soc"]
+        enough = min(s.divert_min_soc, int((home.get("full_pct") or 100) - 1))        # at their own charge limits they are full (#1053)
         # what the batteries export (paid export at a peak) is not spare solar: added back, so only solar's export runs the load (#610)
         if grid is not None:
             grid += sum(max(0.0, -(a.power_w or 0.0)) for a in actuals.values() if a.online)
         cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not idle)
-        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=cheap)
+        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, enough, cheap=cheap)
         load = self.hass.states.get(s.divert_entity)
         if self._divert_restored and load is not None and load.state in ("on", "off"):
             self._divert_restored = False

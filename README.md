@@ -1102,7 +1102,7 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   produce well (a blown fuse, a pulled connector, a failed optimiser), or when its share of the day's solar is under 60% of
   its usual share two days running (new shading, dirt, a failing panel). The usual share needs three days with at least
   1 kWh of solar; a string never seen above 30 V counts as unused.
-- **Solar-surplus load:** switch on a chosen switch (an immersion heater, for example) while the home battery is full and
+- **Solar-surplus load:** switch on a chosen switch (an immersion heater, for example) while the home battery is full (or at the charge limit set in the batteries' own app) and
   you are exporting more than a set power, and off again when it would need grid power. It is released while HomePower is
   paused.
 

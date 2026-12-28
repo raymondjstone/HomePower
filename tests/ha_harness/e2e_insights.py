@@ -343,6 +343,14 @@ async def main():
     coord.apply_settings({"divert_entity": ""})                                   # cleared while on: the load is released
     await coord._divert(2140.0, acts, -900.0); await asyncio.sleep(0.2)
     assert calls[-1] == ("off", "switch.immersion") and not coord.diverter.on
+    # batteries that stop at 90 % are full at 90 %, below the level asked for (#1053)
+    coord.apply_settings({**divert, "divert_min_soc": 95})
+    for limit, on in ((100.0, False), (90.0, True)):
+        coord._combined = lambda acts, limit=limit: {"soc": 90.0, "full_pct": limit, "online": 1, "total": 1}
+        await coord._divert(4000.0, acts, -900.0); await coord._divert(4130.0, acts, -900.0)
+        assert coord.diverter.on is on, limit
+    coord._combined = real_comb
+    coord.apply_settings({"divert_entity": ""}); await coord._divert(4200.0, acts, -900.0); await asyncio.sleep(0.2)
 
     # --- daily summary fires once, and heads-up state survives a restart
     sent.clear()
