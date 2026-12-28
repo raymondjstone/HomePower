@@ -75,6 +75,18 @@ def clear_repairs(hass: Any) -> None:
         _LOGGER.debug("could not clear old repairs", exc_info=True)
 
 
+def clear_notifications(hass: Any) -> None:
+    """Take down the alerts HomePower has on Home Assistant's notifications (not where an export was saved)."""
+    try:
+        from homeassistant.components import persistent_notification as pn
+
+        for nid in list(pn._async_get_or_create_notifications(hass)):
+            if nid.startswith(("homepower_alert_", "homepower_phone_failed", "homepower_pushover_failed", "homepower_discovered")):
+                pn.async_dismiss(hass, nid)
+    except Exception:  # noqa: BLE001 - only tidying up
+        _LOGGER.debug("could not take old notifications down", exc_info=True)
+
+
 def x1_limits_take(state: dict[str, Any], did: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """The X1 limits HomePower wrote for a battery ({"export": W}) and what those slots had before ({"export": [mode, W]}),
     taken out of the saved state (put them back with x1_limits_keep). Kept as flag keys so they survive a restart:

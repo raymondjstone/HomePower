@@ -63,9 +63,16 @@ async def panel_ok():
     from homeassistant.helpers import issue_registry as ir
     assert h.coord._repair("offline:a", "A is offline", True) and [d for d, _ in ir.async_get(hass).issues] == [hp.DOMAIN]
     ir.async_create_issue(hass, "other", "x", is_fixable=False, severity=ir.IssueSeverity.WARNING, translation_key="x")
+    from homeassistant.components import persistent_notification as pn
+    for nid in ("homepower_alert_offline:a", "homepower_phone_failed", "homepower_export", "someone_elses"):
+        pn.async_create(hass, "text", notification_id=nid)
     hp._remove_panel(hass)                                     # (turned off: it goes; HA's own removal, nothing left behind)
     assert PANEL_URL not in hass.data[frontend.DATA_PANELS]
     assert [d for d, _ in ir.async_get(hass).issues] == ["other"]               # its Repairs with it (#804), no one else's
+    assert set(pn._async_get_or_create_notifications(hass)) == {"homepower_export", "someone_elses"}          # its alerts too (#1066)
+    was, pn._async_get_or_create_notifications = pn._async_get_or_create_notifications, None
+    hp._remove_panel(hass)                                     # (a Home Assistant that keeps them another way: nothing breaks)
+    pn._async_get_or_create_notifications = was
     print("panel    : set up when Home Assistant's web parts are there")
     await h.stop()
 
