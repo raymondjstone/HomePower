@@ -1545,6 +1545,7 @@ def test_the_day_plan_leaves_the_reserve_out_of_what_it_plans_with():
     assert c._day_plan(table, t0, act).budget_wh == 5000
     assert c._day_plan(table, t0, act, 40).budget_wh == 2000
     assert c._day_plan(table, t0, act, 80).budget_wh == 0
+    assert c._day_plan(table, t0, {"a": Actual(online=True, soc=60.0, protected=True)}).budget_wh == 0, "calibrating: it gives nothing (#1051)"
     c.manager.kept["a"] = 20                                             # the battery's own reserve (#790)
     assert c._day_plan(table, t0, act).budget_wh == 4000 and c._day_plan(table, t0, act, 40).budget_wh == 2000
 

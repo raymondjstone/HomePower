@@ -626,7 +626,7 @@ class PricesMixin:
         budget = export_w = house_w = 0.0
         for a in self.adapters:
             act, c = actuals.get(a.config.device_id), a.config.caps
-            if not (act and act.online and act.soc is not None and a.config.extra.get("control_enabled", True)):
+            if not (act and act.online and not act.protected and act.soc is not None and a.config.extra.get("control_enabled", True)):
                 continue
             budget += max(0.0, act.soc - max(self._floor_pct(a), keep, floor_pct)) / 100 * c.capacity_wh * self._one_way(a.config.device_id)      # (as it comes out, #877)
             house_w += c.max_discharge_w or 0
