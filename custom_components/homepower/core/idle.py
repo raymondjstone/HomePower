@@ -113,6 +113,32 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_weather", "Cold-weather target has no forecast",
                         "It needs tomorrow's temperature: pick a weather entity or a temperature sensor in Settings > Cold "
                         "weather, or allow Open-Meteo.", "weather_entity"))
+    # the same of what was half filled in (#1038)
+    levels = s.storm_below is not None or s.storm_above is not None
+    if s.storm_number_entity and not levels:
+        out.append(Idle("idle_storm_number", "The backup mode number has no level",
+                        "A number to start backup mode by is chosen, but no level below or above which to start it, so it never does. Set "
+                        "one in Settings > Backup & away, or clear the number.", "storm_above"))
+    elif levels and not s.storm_number_entity:
+        out.append(Idle("idle_storm_number", "The backup mode level has no number to watch",
+                        "A level to start backup mode at is set, but no sensor to compare it with, so it never starts by it. Pick one in "
+                        "Settings > Backup & away, or clear the level.", "storm_number_entity"))
+    if s.frost_below_c is not None or s.frost_entity:
+        lacks = [(k, t) for k, t, there in (("frost_below_c", "the temperature to keep it below", s.frost_below_c is not None),
+                                            ("frost_entity", "the frost heater", bool(s.frost_entity)),
+                                            ("weather_entity", "a weather entity for the night's forecast", bool(s.weather_entity))) if not there]
+        if lacks:
+            out.append(Idle("idle_frost", "The reserve for frosty nights is not complete",
+                            f"It keeps nothing back without {' and '.join(t for _, t in lacks)}. Set it in Settings > "
+                            f"{'Cold weather' if lacks[0][0] == 'weather_entity' else 'Frost protection'}, or clear the rest.", lacks[0][0]))
+    if s.dno_postcode and not s.dno:
+        out.append(Idle("idle_dno", "Power cuts have no network operator",
+                        "Your postcode is set, but not which network operator to ask, so no power cuts are looked for. Pick it in "
+                        "Settings > Power cuts, or clear the postcode.", "dno"))
+    if eng.carbon_weight and not s.carbon_entity and not s.carbon_online:
+        out.append(Idle("idle_carbon", "Choosing by carbon has no carbon forecast",
+                        "Goals should choose half-hours by the grid's carbon, but nothing gives its forecast, so they go by price alone. Pick a "
+                        "carbon intensity sensor or allow the National Grid's forecast in Settings, or set the share to 0.", "carbon_weight"))
     svc = s.notify_service
     if svc and not service_exists(svc):
         out.append(Idle("idle_notify", "The notify service does not exist",

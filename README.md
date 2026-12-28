@@ -277,7 +277,9 @@ charging before a grid event with no event entity, a surplus load with no switch
 load, a zero-import battery that cannot be controlled, a cold-weather target with no forecast, the idle drain message with
 the losses report off, letting the room for solar off with no full-charge reminder period, quiet hours with no phone to
 send alerts to, savings from before with no system cost for payback, the bill check's cost sensor with no import sensor,
-heating and hot water as storage with both its rise and its drop at 0 degrees, and a notify service or chosen
+heating and hot water as storage with both its rise and its drop at 0 degrees, a backup mode number with no level (or a
+level with no number), a reserve for frosty nights without its temperature, heater or weather entity, a postcode for power
+cuts with no network operator, choosing half-hours by carbon with no carbon forecast, and a notify service or chosen
 entity that no longer exists (judged once Home Assistant has finished starting).
 
 ### Batteries found automatically

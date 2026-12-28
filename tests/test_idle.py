@@ -67,7 +67,8 @@ def test_a_list_of_grid_event_entities_is_looked_for_one_by_one():
 
 
 def test_storm_number_frost_and_outage_entities_are_checked():
-    out = run({"storm_number_entity": "sensor.strikes", "frost_entity": "switch.heater", "outage_calendar": "calendar.cuts"},
+    out = run({"storm_number_entity": "sensor.strikes", "frost_entity": "switch.heater", "outage_calendar": "calendar.cuts",
+               "storm_below": 5, "frost_below_c": 0, "weather_entity": "weather.home"},
               missing=("sensor.strikes", "switch.heater", "calendar.cuts"))
     assert set(out) == {"idle_entity:storm_number_entity", "idle_entity:frost_entity", "idle_entity:outage_calendar"}
 
@@ -104,3 +105,16 @@ def test_routed_notify_services_are_looked_for():
     assert set(out) == {"idle_routes"} and "notify.gone, notify.old are not" in out["idle_routes"].detail
     assert "notify.old is not" in run({"notify_routes": "urgent: notify.old"})["idle_routes"].detail
     assert run({"notify_routes": "urgent: notify.phone, pushover"}) == {}
+
+
+def test_settings_half_filled_in():
+    """What needs a second setting that is missing (#1038)."""
+    out = run({"storm_number_entity": "sensor.lightning", "frost_entity": "switch.heater", "dno_postcode": "AB1 2CD", "carbon_weight": 40})
+    assert {k: x.setting for k, x in out.items()} == {"idle_storm_number": "storm_above", "idle_frost": "frost_below_c", "idle_dno": "dno",
+                                                      "idle_carbon": "carbon_weight"}
+    assert "temperature" in out["idle_frost"].detail and "weather entity" in out["idle_frost"].detail and "Frost protection" in out["idle_frost"].detail
+    assert run({"storm_below": 5})["idle_storm_number"].setting == "storm_number_entity"
+    only = run({"frost_entity": "switch.heater", "frost_below_c": 0})["idle_frost"]
+    assert only.setting == "weather_entity" and "Cold weather" in only.detail and "temperature" not in only.detail
+    assert run({"storm_number_entity": "sensor.gusts", "storm_above": 60, "frost_entity": "switch.heater", "frost_below_c": 0, "weather_entity": "weather.home",
+                "dno": "UKPN", "dno_postcode": "AB1 2CD", "carbon_weight": 40, "carbon_online": True}) == {}
