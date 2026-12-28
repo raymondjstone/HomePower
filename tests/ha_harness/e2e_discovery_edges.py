@@ -359,7 +359,7 @@ async def main():
     await h.stop()
     # ---- a battery other than Anker's that the router moved: found again by its serial on its old network (#536)
     saved_devs, probes = [], []
-    fm = SimpleNamespace(devices={
+    fm = SimpleNamespace(being_let_go=lambda did: False, devices={
         "ez": {"device_id": "ez", "driver": "apsystems_ezhi", "connection": {"host": "192.168.7.20", "serial": "EZ123"}},
         "mb": {"device_id": "mb", "driver": "ecoflow_modbus", "connection": {"host": "192.168.7.30", "port": "x"}},
         "hn": {"device_id": "hn", "driver": "zendure", "connection": {"host": "solarflow.lan", "serial": "Z1"}},
