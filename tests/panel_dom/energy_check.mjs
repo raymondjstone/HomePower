@@ -109,6 +109,8 @@ check(/using the other/.test(card("Energy dashboard").textContent) && !/both Hom
   check(back(shown({}, { stat_rate: "sensor.my_grid" })) === "false,false", "no grid power sensor of HomePower's: nothing to be backwards");
   el.data = was;
 }
+// the font of the theme in use, by the name the frontend gives it now (#1077)
+check([...el.shadowRoot.querySelectorAll("style")].some((s) => /font-family:var\(--ha-font-family-body,/.test(s.textContent)), "the page uses the theme's font");
 el._energyPrefs = null; el._render();
 check(/could not read your Energy dashboard/.test(card("Energy dashboard").textContent), "without the dashboard's set-up it still lists the sensors");
 
