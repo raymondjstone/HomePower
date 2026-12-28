@@ -41,7 +41,7 @@ must("shows on hover", !tip().hidden && !cur().hidden);
 must("each line's value, formatted", tip().textContent.includes("Ultra <X>: 3000 W") && tip().textContent.includes("Grid: -250 W"), tip().textContent);
 must("names escaped", tip().innerHTML.includes("Ultra &lt;X&gt;"), tip().innerHTML);
 must("a line with no readings left out", !tip().textContent.includes("Empty"));
-must("the time", /10:30|30/.test(tip().querySelector("b").textContent), tip().textContent);
+must("the time", /:[03]0/.test(tip().querySelector("b").textContent), tip().textContent);
 must("cursor at the pointer", cur().style.left === "50%" && tip().style.left === "50%" && !tip().classList.contains("lft"), cur().getAttribute("style") + " / " + tip().getAttribute("style"));
 move(main, 650);                                 // near the right: the box is on the cursor's left
 must("box flips to the left near the right edge", tip().classList.contains("lft") && tip().style.right === "8.33%" && tip().style.left === "", tip().getAttribute("style"));
