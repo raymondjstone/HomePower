@@ -30,8 +30,6 @@ MIN_STEP_PCT = 3.0           # (of the inverter's most output)
 OURS_TOL_W = 10.0
 OURS_TOL_PCT = 2.0
 EVERY_S = 30.0               # how often the limits are looked at
-ROOM_STEP_W = 500.0          # what it goes up by at most in one check for a battery to store
-ROOM_AFTER_S = 600.0         # not for this long after a cut: that battery may not take it in after all
 SETTLE_S = 300.0             # how long an inverter (or its integration) may still show the limit it had before the last one sent
 
 
@@ -108,18 +106,10 @@ def back_to(inv: Inverter, h: Held) -> float:
     return h.base if h.base is not None else inv.max_w
 
 
-def battery_use(power_w: float | None, soc: float | None, full_pct: float, max_charge_w: float, may_store: bool) -> float:
-    """What a battery on its own control would do with more sun: give the house less of its own, and store some, a step at a time."""
-    if power_w is None:
-        return 0.0
-    room = may_store and soc is not None and soc <= full_pct - 5
-    return max(0.0, -power_w) + (min(ROOM_STEP_W, max(0.0, max_charge_w - max(0.0, power_w))) if room else 0.0)
-
-
 def decide(allow: float | None, grid_w: float | None, inverters: list[Inverter], held: dict[str, Held],
            over: int, unmet_w: float = 0.0) -> tuple[list[tuple[str, float]], dict[str, Held], int]:
     """One check: (the limits to set now, meter id -> W; what is held afterwards; the checks in a row with too much export).
-    `unmet_w`: what more sun would be used for, though the grid reading does not show it (`battery_use`).
+    `unmet_w`: what batteries on their own control give the house, which more sun would give it instead (#1055).
     A limit that is set is held before it is sent: the caller puts back what was held when sending fails."""
     held = dict(held)
     by_id = {i.id: i for i in inverters}

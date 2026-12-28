@@ -17,7 +17,6 @@ from .coord_base import _LOGGER, OFFLINE_ALERT_AFTER_S, OTHER_SOLAR, _cancelling
 from .drivers.local_http import err_words
 
 if TYPE_CHECKING:
-    from .adapters.base import DeviceAdapter
     from .coord_base import Snapshot
     from .core.insights import Diverter
     from homeassistant.core import HomeAssistant
@@ -55,7 +54,6 @@ class CoordMetersMixin:
         _grid_taken: Any
         grid_shift: float
         diverter: Diverter
-        adapters: list[DeviceAdapter]
         _snap: Snapshot
 
     def set_meters(self, meters: list[tuple[dict[str, Any], Any]]) -> None:
@@ -335,7 +333,7 @@ class CoordMetersMixin:
         self._curtail_at = -1e18
         self._curtail_over = 0
         self._curtail_set = -1e18           # (the clock when a limit was last changed)
-        self._curtail_cut = -1e18           # (when one was last turned down)
+        self._curtail_lock = asyncio.Lock()
         self._curtail_why = ""
         self._curtail_code = ""
 
@@ -367,6 +365,10 @@ class CoordMetersMixin:
         return live + self.grid_shift
 
     async def _curtail_solar(self, now: Any, wall: float, rates: Any) -> None:
+        async with self._curtail_lock:             # (a limit on its way is noted before anything is put back, #1060)
+            await self._curtail_check(now, wall, rates)
+
+    async def _curtail_check(self, now: Any, wall: float, rates: Any) -> None:
         """Every half minute: plug-in solar turned down while exporting does harm, and back up afterwards (core/curtail.py)."""
         from .core import curtail
 
@@ -413,7 +415,7 @@ class CoordMetersMixin:
             del self._curtail_sent[mid]
         for mid in [m for m in held if m not in srcs]:
             held.pop(mid)        # (removed, or no longer limited: delete_meter / save_meter put its limit back, or could not)
-        actions, new_held, self._curtail_over = curtail.decide(allow, self._curtail_grid(), invs, held, self._curtail_over, self._curtail_batteries(wall))
+        actions, new_held, self._curtail_over = curtail.decide(allow, self._curtail_grid(), invs, held, self._curtail_over, self._curtail_batteries())
         names = {m["meter_id"]: m["name"] for m, _src in self.meters}
         for mid, watts in actions:
             try:
@@ -426,8 +428,6 @@ class CoordMetersMixin:
                     new_held.pop(mid, None)                 # never set: nothing to put back
                 continue
             self._curtail_set = _time.monotonic()
-            if mid in new_held and (mid not in held or watts < held[mid].set_to):
-                self._curtail_cut = wall
             was = next(i.limit_w for i in invs if i.id == mid)
             if was is None or abs(was - watts) <= 1:
                 self._curtail_sent.pop(mid, None)
@@ -437,18 +437,13 @@ class CoordMetersMixin:
             self._log("solar", f"{names.get(mid, mid)} output {what}")
         self.curtail_held = new_held
 
-    def _curtail_batteries(self, wall: float) -> float:
-        """What the batteries on their own control would do with more sun than there is now (#1055)."""
-        from .core import curtail
-        from .core.engine import own_charge_limit
-
-        use, may_store = 0.0, wall - self._curtail_cut >= curtail.ROOM_AFTER_S
-        for a in self.adapters:
-            st = self._snap.devices.get(a.config.device_id)
-            act = st.actual if st is not None else None
-            if act is None or not act.online or act.protected or st is None or st.desired is not None and st.desired.mode is not Mode.AUTO:
-                continue
-            use += curtail.battery_use(act.power_w, act.soc, own_charge_limit(act) or 100, a.config.caps.max_charge_w, may_store)
+    def _curtail_batteries(self) -> float:
+        """What the batteries on their own control give the house now, hidden from the grid reading (#1055)."""
+        use = 0.0
+        for st in self._snap.devices.values():
+            act = st.actual
+            if act is not None and act.online and not act.protected and (st.desired is None or st.desired.mode is Mode.AUTO):
+                use += max(0.0, -(act.power_w or 0.0))
         return use
 
     def _curtail_late(self, mid: str, lim: float | None, wall: float) -> bool:
@@ -475,6 +470,10 @@ class CoordMetersMixin:
     async def release_curtail(self, only: str | None = None) -> None:
         """Every output limit HomePower lowered put back (or one meter's, `only`, before it is removed). A limit that cannot be
         put back stays held (and saved), to be put back next time."""
+        async with self._curtail_lock:
+            await self._curtail_put_back(only)
+
+    async def _curtail_put_back(self, only: str | None) -> None:
         from .core import curtail
 
         held: dict[str, curtail.Held] = getattr(self, "curtail_held", {})

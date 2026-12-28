@@ -139,19 +139,17 @@ async def main():
     held = dict(coord.curtail_held)
     assert set(held) == {"balcony"} and ez["limit"] == 100, (held, ez)              # the biggest first: 600 - 500 W
     assert coord.view()["curtail"]["balcony"]["limit_w"] == 100 and coord.view()["curtail"]["balcony"]["why"] == "price"
-    # a battery on its own control hides the house's use from the grid reading: what it gives counts, and later what it can store (#1055)
+    # a battery on its own control hides the house's use from the grid reading: what it gives counts (#1055)
     from types import SimpleNamespace as NS
     from custom_components.homepower.core.models import Actual, Desired, Mode
-    real_ads, bat = coord.adapters, NS(actual=Actual(online=True, soc=60, power_w=-1200.0), desired=None)
-    coord.adapters = [NS(config=NS(device_id="b", caps=NS(max_charge_w=3000), extra={}))]
-    assert coord._curtail_batteries(2060.0) == 0.0                                 # (nothing known of it yet)
+    bat = NS(actual=Actual(online=True, soc=60, power_w=-1200.0), desired=None)
+    assert coord._curtail_batteries() == 0.0
     coord._snap.devices["b"] = bat
-    assert coord._curtail_batteries(2060.0) == 1200.0 and coord._curtail_batteries(2700.0) == 1700.0
-    bat.desired = Desired(Mode.HOLD)
-    assert coord._curtail_batteries(2700.0) == 0.0, "held: more sun would not go into it"
-    bat.desired, bat.actual = Desired(Mode.AUTO), Actual(online=True, soc=88, power_w=0.0, limits=(90, 10, None, False))
-    assert coord._curtail_batteries(2700.0) == 0.0, "full, at its own charge limit"
-    coord.adapters = real_ads
+    assert coord._curtail_batteries() == 1200.0
+    bat.desired = Desired(Mode.DISCHARGE, 1200)
+    assert coord._curtail_batteries() == 0.0, "told to: that is not the house's use"
+    bat.desired, bat.actual = Desired(Mode.AUTO), Actual(online=True, soc=60, power_w=400.0)
+    assert coord._curtail_batteries() == 0.0, "charging"
     del coord._snap.devices["b"]
     # a slow meter: the reading from before the cut does not cut again; the next one, with what a battery has taken since, is used (#739)
     coord.grid_age_s = 20.0
@@ -275,6 +273,30 @@ async def main():
         await check()
     assert coord.curtail_held.get("balcony")
     print("refused  : a refused limit is tried again, never lost")
+
+    # ---- the meter removed while its limit is on its way: noted first, then put back (#1060)
+    await coord.release_curtail("balcony")
+    assert ez["limit"] == 800 and "balcony" not in coord.curtail_held
+    coord._curtail_set, coord._curtail_over = -1e18, 1     # (one check of export already: the next one cuts)
+    src = next(x for m, x in coord.meters if m["meter_id"] == "balcony")
+    real_set = src.limit_set
+    async def slow_set(w):
+        await asyncio.sleep(0.3)
+        await real_set(w)
+    src.limit_set = slow_set
+    asked = len(ez["asked"])
+    cutting = asyncio.ensure_future(check())
+    await asyncio.sleep(0.15)
+    assert not cutting.done() and not any("setMaxPower" in a for a in ez["asked"][asked:])           # (on its way)
+    await coord.release_curtail("balcony")
+    await cutting
+    assert any("setMaxPower" in a for a in ez["asked"][asked:]), ez["asked"][asked:]
+    del src.limit_set
+    assert ez["limit"] == 800 and "balcony" not in coord.curtail_held, (ez, coord.curtail_held)
+    coord._curtail_set = -1e18
+    for _ in range(2):
+        await check()
+    assert coord.curtail_held.get("balcony")
 
     # ---- paused right after a cut the inverter does not show yet (its radio is slow): put back at once, not waited for (#835)
     cut = ez["limit"]

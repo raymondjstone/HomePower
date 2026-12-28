@@ -876,7 +876,7 @@ not as an inverter gone.
 
 **Limit plug-in solar output** (Settings, off by default): while exporting costs money (a negative export price) or goes
 over your export limit, HomePower turns the inverter's output limit down by what is still exported after the batteries
-have taken what they can, turns it up again as the house or a battery can use more, and puts your own limit back afterwards, when paused, in a test run, when the meter is edited or
+have taken what they can, turns it up again as the house uses more (also while a battery is what runs it), and puts your own limit back afterwards, when paused, in a test run, when the meter is edited or
 removed and when HomePower stops. It uses only limits kept in the inverter's working memory, changes them at most once every half
 minute, and leaves alone a limit you change yourself. The meter card shows *Output limited to … W* while it holds one.
 
