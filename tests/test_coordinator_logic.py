@@ -1604,3 +1604,35 @@ def test_two_batteries_on_one_solar_inverter_count_it_once():
         c.adapters = [types.SimpleNamespace(config=replace(eco_cfg(), device_id=d, extra={"driver": driver})) for d in ("a", "b")]
         return c._ext_solar({d: Actual(online=True, pv_ext_w=w) for d, w in (("a", 1500.0), ("b", 1480.0))})
     assert seen("anker_modbus") == 1500 and seen("sessy") == 2980
+
+
+def test_quiet_hours_say_nothing_about_what_came_to_nothing(monkeypatch):
+    """Raised and ended while quiet, also in the moment the quiet ends; or on the phone, gone and back: no message (#1056)."""
+    from hp import coord_extras as cx
+    from hp.core.alerts import Often
+
+    c = object.__new__(Coord)
+    c._often, c._quiet_held, c._quiet_sent, c._restored_sent, sent = Often(), {}, set(), set(), []
+    quiet = [True]
+
+    async def send(key, message, raised):
+        sent.append((key, raised))
+    monkeypatch.setattr(cx.dt_util, "utcnow", lambda: datetime(2026, 12, 1, tzinfo=timezone.utc), raising=False)
+    c._phone_send, c._held_now = send, lambda key, now=None: quiet[0]
+
+    async def run():
+        await c._phone("tariffdrift", "prices moved", True)
+        quiet[0] = False                                     # the quiet hours end; the same cycle finds it over
+        await c._phone("tariffdrift", "prices moved", False)
+        assert sent == [] and not c._quiet_held
+        await c._phone("tariffdrift", "prices moved", True)
+        quiet[0] = True
+        await c._phone("tariffdrift", "prices moved", False)
+        assert c._quiet_held == {"tariffdrift": ("prices moved", False)}
+        await c._phone("tariffdrift", "prices moved", True)
+        assert not c._quiet_held and sent == [("tariffdrift", True)], "still on the phone from before"
+        await c._phone("tariffdrift", "prices moved", False)
+        quiet[0] = False
+        await c._flush_quiet(cx.dt_util.now())
+        assert sent == [("tariffdrift", True), ("tariffdrift", False)]
+    asyncio.run(run())

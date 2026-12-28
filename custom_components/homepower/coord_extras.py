@@ -239,6 +239,10 @@ class ExtrasMixin:
 
     async def _phone_now(self, key: str, message: str, raised: bool) -> None:
         """... or once the quiet hours are over."""
+        held = self._quiet_held.get(key)
+        if held is not None and held[1] is not raised and raised is (key in self._quiet_sent):
+            del self._quiet_held[key]          # raised and resolved while quiet, or gone and back: nothing to say (#1056)
+            return
         if key.split(":", 1)[0] in URGENT_KINDS or not self._held_now(key):
             self._quiet_held.pop(key, None)
             await self._phone_send(key, message, raised)
@@ -246,9 +250,6 @@ class ExtrasMixin:
             return
         if key in TIMELY_KEYS:
             return                             # out of date by the time the quiet hours end: not sent at all
-        if not raised and key in self._quiet_held and key not in self._quiet_sent:
-            del self._quiet_held[key]          # raised and resolved while quiet: nothing to say
-            return
         self._quiet_held[key] = (message, raised)
 
     def _phone_taken_down(self, key: str) -> None:
