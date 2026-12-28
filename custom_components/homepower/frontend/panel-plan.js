@@ -409,7 +409,7 @@ export default (U) => {
     t.disabled = false;
     if (res === false) return;                            // (why is in the form, which stays open)
     show(res);
-    this._closeModal();
+    this._formDone(t);
     if (this.tab === "inverters" && act !== "anker-week-save") this._loadReserves().then(() => this._render());      // (they were waiting for it, #792)
   },
 
@@ -478,7 +478,7 @@ export default (U) => {
     t.disabled = false;
     if (res === false) return;                            // (why is in the form, which stays open)
     show(res);
-    this._closeModal();
+    this._formDone(t);
   },
 
   _planView() {

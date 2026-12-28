@@ -296,4 +296,29 @@ must("a second click shows it again", lines() === 2 && top() === full);
   }
   el._closeModal(); el._hass = was;
 }
+// a slow save whose form was cancelled meanwhile: the form opened since stays, with what was typed; an error is told on its own (#1068)
+{
+  const was = el._hass, wsWas = was.callWS, late = [], told = [], alertWas = globalThis.alert;
+  globalThis.alert = (m) => told.push(m);
+  el._hass = { ...was, callWS: (m) => (/\/(save|delete|override)$/.test(m.type) ? new Promise((res, rej) => late.push({ res, rej })) : wsWas(m)) };
+  const click = async (sel) => { root.querySelector(sel).dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true })); await wait(20); };
+  const forms = {
+    schedule: ["schedules", '[data-act="add-schedule"]', () => { root.getElementById("s-name").value = "Mine"; }, "save-schedule"],
+    battery: ["inverters", '[data-act="add-battery"]', () => { root.getElementById("b-name").value = "Mine"; }, "save-battery"],
+  };
+  for (const [name, [tab, add, fill, save]] of Object.entries(forms)) for (const how of ["res", "rej"]) {
+    el._closeModal(); el.tab = tab; el._lastHtml = null; el._render();
+    await click(add); fill(); await click(`#modal [data-act="${save}"]`);
+    must(`${name}: the save is on its way`, late.length === 1, late.length);
+    await click('#modal [data-act="close"]');
+    el.tab = "inverters"; el._render(); await click('[data-act="add-battery"]'); root.getElementById("b-name").value = "Second";
+    told.length = 0; late.shift()[how](how === "res" ? {} : new Error("not saved")); await wait(30);
+    must(`${name} saved (${how}): the form opened since stays`, (root.getElementById("b-name") || {}).value === "Second");
+    must(`${name} (${how}): an error is not put in it`, !root.getElementById("m-err").textContent && told.join() === (how === "rej" ? "not saved" : ""), told.join());
+    el._closeModal(); el.tab = tab; el._render(); await click(add); fill(); await click(`#modal [data-act="${save}"]`);
+    late.shift()[how](how === "res" ? {} : new Error("not saved")); await wait(30);
+    must(`${name} (${how}): its own form closes when saved, else says why`, how === "res" ? !root.querySelector("#modal .modal") : root.getElementById("m-err").textContent === "not saved");
+  }
+  el._closeModal(); el._hass = was; globalThis.alert = alertWas;
+}
 process.exit(failures ? 1 : 0);

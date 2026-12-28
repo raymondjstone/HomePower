@@ -396,7 +396,7 @@ export default (U) => {
         const res = await this._call({ type: pair ? "homepower/ihd/homewizard/pair" : "homepower/ihd/homewizard/save", host, name, ...(pair ? {} : { meter_id: t.dataset.id || "" }) }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "add-octo": case "edit-octo": this._octoModal(); return true;
       case "add-n3": case "edit-n3": this._n3Modal(); return true;
@@ -409,7 +409,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/geo/save", username, password }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-geo":
         if (!confirm(_t("ihd.geo_remove_confirm"))) return true;
@@ -423,7 +423,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/tibber/save", host, password, node }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-tb":
         if (!confirm(_t("ihd.tb_remove_confirm"))) return true;
@@ -436,7 +436,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/n3rgy/save", mac }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-n3":
         if (!confirm(_t("ihd.n3_remove_confirm"))) return true;
@@ -449,7 +449,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/octopus/save", account, key }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-octo":
         if (!confirm(_t("ihd.octo_remove_confirm"))) return true;
@@ -467,7 +467,7 @@ export default (U) => {
           mqtt: !!(r.getElementById("ihd-mqtt") || {}).checked, prefix: v("ihd-prefix") }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-ihd":
         if (!confirm(_t("ihd.remove_the_glow_account_from_homepower"))) return true;

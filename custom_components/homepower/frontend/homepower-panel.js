@@ -531,6 +531,9 @@ ${esc(where)}</pre></div>`;
     if (this._staleTag) this._checkVersion(this._staleTag);
   }
 
+  // What button t was pressed for is done: its form closes. A form closed meanwhile and another opened: that one stays (#1068).
+  _formDone(t) { if (t.closest("#modal")) this._closeModal(); else this._render(); }
+
   // Something in the open form was changed: Escape no longer closes it. (Not by looking about in it, nor by what is saved at once.)
   _noteEdit(t, act) {
     if (this._modal && t.closest && t.closest("#modal") && !/^(close|edit-battery|battery-details|hist.*|socdur|setting-set|ha-set)$/.test(act || "")) this._modalEdited = true;
@@ -570,8 +573,12 @@ ${esc(where)}</pre></div>`;
   }
 
   async _call(msg, errTarget, wantResult) {
+    const box = this.shadowRoot.getElementById("m-err");
     try { const res = await this._hass.callWS(msg); return wantResult ? res : true; }
-    catch (e) { (errTarget || ((m) => this._err(m)))(e.message || String(e)); return false; }
+    catch (e) {      // (the form it is about closed meanwhile: told on its own, not in another form)
+      (errTarget || ((m) => { if (box && box.isConnected === false) alert(m); else this._err(m); }))(e.message || String(e));
+      return false;
+    }
   }
 
   // What the dashboard at this address holds: "page" (the Home Power page card, whatever else was added), "none" (nothing saved, or
@@ -646,7 +653,7 @@ ${esc(where)}</pre></div>`;
         const num = (id) => { const v = r.getElementById(id).value.trim(); return v === "" ? null : +v; };     // a cleared box means "not set", not 0
         if (!(await this._call({ type: "homepower/override", device_ids: ids, mode, power_w: moving ? num("o-pw") : null,
               target_soc: charging ? num("o-soc") : null, minutes: +r.getElementById("o-min").value }))) return;
-        return this._closeModal();
+        return this._formDone(t);
       }
       case "safe": {
         const next = !this.data.safe;
@@ -716,14 +723,14 @@ ${esc(where)}</pre></div>`;
         if (orig) s.enabled = (this.data.schedules.find((x) => x.id === orig) || {}).enabled !== false;
         const saved = await this._call({ type: "homepower/schedule/save", schedule: s, new: orig !== s.id, ...(orig && orig !== s.id ? { was: orig } : {}) }, undefined, true);
         if (!saved) return;
-        await this._reload(); this._closeModal();
+        await this._reload(); this._formDone(t);
         if ((saved.warnings || []).length) alert(_t("panel.saved_but_note") + saved.warnings.join("\n\n"));
         return;
       }
       case "del-schedule":
         if (!confirm(_t("panel.delete_schedule", { id }))) return;
         if (!(await this._call({ type: "homepower/schedule/delete", schedule_id: id }))) return;      // an error stays on screen (the dialog stays open)
-        await this._reload(); return this._closeModal();
+        await this._reload(); return this._formDone(t);
       case "add-battery": {
         this._editingId = null;                    // a cancelled edit must not leak its id into a new battery's test
         const first = (this._cat.profiles[0] || {}).id || "custom";
@@ -867,13 +874,13 @@ ${esc(where)}</pre></div>`;
         if (!d.name) return this._err(_t("panel.give_the_battery_a_name"));
         if (!t.dataset.id && this.data.devices.some((x) => x.device_id === d.device_id)) return this._err(_t("panel.a_battery_with_that_name_already"));
         if (!(await this._call({ type: "homepower/device/save", device: d, new: !t.dataset.id }))) return;     // the dialog stays open: Test still tests this battery
-        this._editingId = null;
-        await this._reload(); return this._closeModal();
+        if (t.closest("#modal")) this._editingId = null;
+        await this._reload(); return this._formDone(t);
       }
       case "del-battery":
         if (!confirm(_t("panel.remove_this_battery_from_homepower_the"))) return;
         if (!(await this._call({ type: "homepower/device/delete", device_id: id }))) return;          // e.g. "could not be handed back": say so, do not close
-        await this._reload(); return this._closeModal();
+        await this._reload(); return this._formDone(t);
       case "settings-sub": return this._settingsSub(id);
       case "settings-found": return this._settingFound(t.dataset.k, t.dataset.i);
       case "powercuts-refresh": return this._pcRefresh(t);
@@ -912,14 +919,14 @@ ${esc(where)}</pre></div>`;
         if (orig) g.enabled = ((this.data.goals || []).find((x) => x.id === orig) || {}).enabled !== false;
         const saved = await this._call({ type: "homepower/goal/save", goal: g, new: orig !== g.id, ...(orig && orig !== g.id ? { was: orig } : {}) }, undefined, true);
         if (!saved) return;
-        await this._reload(); this._closeModal(); this._tabLoad();
+        await this._reload(); this._formDone(t); this._tabLoad();
         if ((saved.warnings || []).length) alert(_t("panel.saved_but_note") + saved.warnings.join("\n\n"));
         return;
       }
       case "del-goal":
         if (!confirm(_t("panel.delete_goal", { id }))) return;
         if (!(await this._call({ type: "homepower/goal/delete", goal_id: id }))) return;
-        await this._reload(); this._closeModal(); return this._tabLoad();
+        await this._reload(); this._formDone(t); return this._tabLoad();
       case "range": this._range = t.dataset.r; return this._tabLoad();
       case "solar-day": this._solarDay = t.dataset.day || null; return this._tabLoad();
       case "setup-test": this.tab = "diagnostics"; this._render(); await this._tabLoad(); return this._runTest(id);
@@ -963,12 +970,12 @@ ${esc(where)}</pre></div>`;
         if (!sc.name) return this._err(_t("panel.give_the_scene_a_name"));
         if (orig !== sc.name && (this.data.scenes || []).some((x) => x.name === sc.name)) return this._err(_t("panel.a_scene_with_that_name_already"));
         if (!(await this._call({ type: "homepower/scene/save", scene: sc, new: orig !== sc.name, ...(orig && orig !== sc.name ? { was: orig } : {}) }, (m) => this._err(m)))) return;
-        await this._reload(); return this._closeModal();
+        await this._reload(); return this._formDone(t);
       }
       case "del-scene":
         if (!confirm(_t("panel.delete_scene", { id }))) return;
         if (!(await this._call({ type: "homepower/scene/delete", name: id }))) return;
-        await this._reload(); return this._closeModal();
+        await this._reload(); return this._formDone(t);
       case "do-export": {
         const keys = this.shadowRoot.getElementById("bk-secrets").checked, msg = this.shadowRoot.getElementById("bk-msg");
         const dump = await this._call({ type: "homepower/export", include_secrets: keys }, (m) => { msg.textContent = m; }, true);

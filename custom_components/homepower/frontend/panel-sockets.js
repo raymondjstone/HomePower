@@ -120,12 +120,12 @@ export default (U) => {
         if (!this._socketEditing && (this.data.sockets || []).some((x) => x.socket_id === s.socket_id)) { this._err(_t("sockets.a_socket_with_that_name_already")); return true; }
         if (!(await this._call({ type: "homepower/socket/save", socket: s, new: !this._socketEditing }))) return true;
         this._socketEditing = null;
-        await this._reload(); this._closeModal(); return true;
+        await this._reload(); this._formDone(t); return true;
       }
       case "del-socket":
         if (!confirm(_t("sockets.remove_this_socket_from_homepower_the"))) return true;
         if (!(await this._call({ type: "homepower/socket/delete", socket_id: id }))) return true;
-        await this._reload(); this._closeModal(); return true;
+        await this._reload(); this._formDone(t); return true;
     }
     return false;
   },

@@ -326,12 +326,12 @@ export default (U) => {
         this._meterEditing = null;
         // one that is now of solar alone, or no longer, is on the other tab (#499): go there, where its card is
         if ((this.tab === "meters" || this.tab === "inverters") && this._solarOnly(m) !== (this.tab === "inverters")) this.tab = this._solarOnly(m) ? "inverters" : "meters";
-        await this._reload(); await this._loadFoundMeters(false); this._closeModal(); return true;
+        await this._reload(); await this._loadFoundMeters(false); this._formDone(t); return true;
       }
       case "del-meter":
         if (!confirm(this._meterSolar ? _t("meters.remove_this_solar_inverter_from_homepower") : _t("meters.remove_this_smart_meter_from_homepower"))) return true;
         if (!(await this._call({ type: "homepower/meter/delete", meter_id: id }))) return true;
-        await this._reload(); await this._loadFoundMeters(false); this._closeModal(); return true;     // a removed meter can be offered again
+        await this._reload(); await this._loadFoundMeters(false); this._formDone(t); return true;     // a removed meter can be offered again
     }
     return false;
   },
