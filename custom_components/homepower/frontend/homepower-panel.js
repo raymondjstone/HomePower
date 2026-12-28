@@ -361,7 +361,7 @@ class HomePowerPanel extends HTMLElement {
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
     this._reservesDue();
-    if (["overview", "flow", "inverters", "meters", "sockets", "powercuts"].includes(this.tab)) this._render();
+    if (["overview", "flow", "schedules", "inverters", "meters", "sockets", "powercuts"].includes(this.tab)) this._render();
     else if (this.tab === "settings") this._pcPatch();
     else if (["plan", "insights", "diagnostics", "ihd"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }

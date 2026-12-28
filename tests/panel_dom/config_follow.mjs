@@ -49,6 +49,11 @@ box.checked = false; box.dispatchEvent(new w.Event("change", { bubbles: true, co
 await wait(30);
 must("switching it off here keeps the times set there", saved.length === 1 && saved[0].start === "03:00" && saved[0].enabled === false, JSON.stringify(saved));
 
+// the Schedules tab is open: a schedule changed elsewhere is drawn, not only fetched (#1062)
+change("two-b", { schedules: [{ ...sched, start: "04:10", end: "05:20", enabled: false }] });
+await live("two-b");
+must("the open Schedules tab shows it", root.textContent.includes("04:10 – 05:20") && !root.querySelector('[data-toggle="night"]').checked);
+
 // a form is open: it waits, and the update after it closes brings the change
 const before = gets;
 change("three", { schedules: [{ ...sched, start: "05:00", end: "06:00" }] });
