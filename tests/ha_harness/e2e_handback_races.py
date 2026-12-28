@@ -126,7 +126,14 @@ async def main():
     go_on.set()
     await first
     assert mgr.meters["m"]["name"] == "Second", mgr.meters
-    await mgr.delete_meter("m")
+    go_on.clear()                                               # deleted twice at once: no error
+    coord.release_curtail = slow_back
+    twice = [asyncio.create_task(mgr.delete_meter("m")) for _ in range(2)]
+    await asyncio.sleep(0.02)
+    go_on.set()
+    await asyncio.gather(*twice)
+    coord.release_curtail = real_back
+    assert "m" not in mgr.meters
     with mgr._leaving("a"), mgr._leaving("a"):                   # (deleted while its control is being switched off)
         assert coord.leaving == {"a": 2}
     assert not coord.leaving

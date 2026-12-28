@@ -139,6 +139,9 @@ async def main():
     r = await flow_for(hass).async_step_integration_discovery(found(port_b + 7, "BLANK001"))
     mgr.save_device = real_save
     assert r["reason"] == "battery_known" and mgr.devices["blank"]["connection"]["port"] == port_b, r
+    with mgr._leaving("blank"):                   # its control is being given up just now: left alone, the next scan does it (#1082)
+        r = await flow_for(hass).async_step_integration_discovery(found(port_b + 7, "BLANK001"))
+    assert r["reason"] == "battery_known" and mgr.devices["blank"]["connection"]["port"] == port_b, r
 
     # ---- HomePower set up but not running (it failed to start): nothing is added behind its back
     real_running = runtime.running
@@ -209,6 +212,9 @@ async def main():
     mgr.discover_anker = discover
     entry_off = SimpleNamespace(options={"auto_discover": False})
     assert await autodiscover.scan_once(hass, entry_off, mgr) == [] and not asked, "switched off: nothing is scanned"
+    with mgr._leaving("a"):                       # (its control is being given up: left to the next scan, #1082)
+        await autodiscover.scan_once(hass, entry, mgr)
+    assert mgr.devices["a"]["connection"]["host"] == "127.0.0.1"
     mgr.save_device = refuse
     await autodiscover.scan_once(hass, entry, mgr)
     mgr.save_device = real_save

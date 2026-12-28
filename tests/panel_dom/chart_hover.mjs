@@ -1,4 +1,5 @@
 // Hovering a line chart shows the time and each line's value there, and keeps it through a redraw (#279).
+import fs from "fs";
 import { JSDOM } from "jsdom";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -87,6 +88,9 @@ const a = p._socChart(p.data.devices, "overview"), b = p._socChart(p.data.device
 must("charge charts keyed apart", a.includes('data-plot="soc:overview"') && b.includes('data-plot="soc:details"'));
 const fl = p._flowChart();
 must("the power chart can be hovered", fl.includes('class="plot-main" data-plot='));
+
+const css = fs.readFileSync(path.join(HERE, "..", "..", "custom_components", "homepower", "frontend", "panel-util.js"), "utf8");
+must("a sideways drag is the chart's, up and down the page's", /\.plot-main\{[^}]*touch-action:pan-y pinch-zoom/.test(css));
 
 console.log(failures ? `${failures} FAILED` : "chart hover OK");
 process.exitCode = failures ? 1 : 0;
