@@ -120,7 +120,7 @@ DRIVERS: dict[str, dict[str, Any]] = {
             "Dongle parameter settings > Modbus TCP > Enable (unrestricted)), or ask the installer. Unit id 1 (some setups: 0 or 16). "
             "Only one Modbus client at a time: switch off any other integration that talks to it over Modbus.")},
         "marstek": {"modes": ALL_MODES, "connection": _net(502, 1) + [_sel("model", "Model", "e_v12", [
-                ("e_v12", "Venus E v1/v2"), ("e_v3", "Venus E v3"), ("a", "Venus A"), ("d", "Venus D")])], "setup_help": (
+                ("e_v12", "Venus E v1/v2"), ("e_v3", "Venus E v3 / E Max"), ("a", "Venus A"), ("d", "Venus D")])], "setup_help": (
             "Connect a Modbus TCP gateway (an Elfin-EW11 or similar) to the Venus's RS485 port, or switch on the Venus E v3's own "
             "Modbus TCP. HomePower switches the battery to RS485 control while it holds it and back to its own mode on Auto.")},
         "solis": {"modes": [A, C, D], "connection": _net(502, 1), "setup_help": (

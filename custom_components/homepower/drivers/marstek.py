@@ -5,7 +5,7 @@ Port 502, unit id 1. The register map differs by version (the "model" connection
 
   version   SOC                  battery power (+ charging)   AC power (+ giving power out)
   e_v12     32104 (%)            32102-03 (i32, W)            32202-03 (i32, W)
-  e_v3      34002 (0.1 %)        30001 (i16, W)               30006 (i16, W)
+  e_v3      34002 (0.1 %)        30001 (i16, W)               30006 (i16, W)     (the E Max too, by a scan of one: marstek_venus_modbus #315)
   a, d      32104 (%)            30001 (i16, W)               30006 (i16, W)
 
   All: 33000 / 33002 lifetime charged / discharged (32-bit, 0.01 kWh), 35000 internal temperature (its electronics, 0.1 degC), 35010 / 35011

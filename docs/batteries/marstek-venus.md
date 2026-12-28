@@ -2,7 +2,8 @@
 
 Profile `marstek_venus` · driver `marstek` · connection: **local Modbus TCP** (a gateway on its RS485 port, or the Venus E v3's own; port 502, unit id 1).
 
-Marstek's Venus Modbus register list (and the maps the community Marstek integrations use). The model chosen picks the map.
+Marstek's Venus Modbus register list (and the maps the community Marstek integrations use). The model chosen picks the map. A **Venus E Max**
+uses the Venus E v3's (from a scan of one in marstek_venus_modbus's issue #315; not tried with HomePower): choose "Venus E v3 / E Max".
 
 **Not verified on hardware by HomePower yet:** run Test control before relying on it. The register map / API is from the vendor's documentation and the integrations named below (read for the protocol only, no code taken).
 
