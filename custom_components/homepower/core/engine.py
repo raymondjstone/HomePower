@@ -808,6 +808,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         # the sun is shared by those that can take it: not one at its target, or not answering (#1047)
         sharing = sum(1 for o in w.devices if o.config.device_id in trackers and o.actual.online
                       and soc_guard(res.wants[o.config.device_id], o.actual.soc, o.config.caps, held=o.guard_held).mode is Mode.CHARGE) or 1
+        # What they take now and what goes out, together: held, one with its own panels may still take in their sun, which is not spare
+        # while the house has to buy that much (it was started on it, came down to nothing in a few steps, and so on all day, #1181)
+        left = (fixed - w.grid_w - given + sum(max(0.0, by_id[t].actual.power_w or 0.0) for t in trackers if by_id[t].actual.online)
+                if w.grid_w is not None else 0.0)
         for did in trackers:
             source, d, old = src[did], by_id[did], res.wants[did]
             caps = d.config.caps
@@ -837,7 +841,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             surplus = max(0.0, min(own + export / sharing, float(caps.max_charge_w)))
             cur = d.actual.set_power_w if d.actual.mode is Mode.CHARGE and d.actual.set_power_w else 0
             # started a little later than it is stopped (told to charge counts, its reading may be behind): no flapping around nothing
-            if surplus < (30 if cur or d.commanded is Mode.CHARGE else SOLAR_START_W):
+            if surplus < (30 if cur or d.commanded is Mode.CHARGE else SOLAR_START_W) or d.commanded is Mode.HOLD and left < SOLAR_START_W:
                 surplus = 0.0
             elif cur and abs(surplus - cur) < 50:
                 surplus = float(cur)                           # small changes do not re-send the command

@@ -1,4 +1,5 @@
 """A goal's battery that waits, or gets next to nothing, while the others are on their own control."""
+from dataclasses import replace
 from datetime import datetime, time, timezone
 
 import pytest
@@ -69,3 +70,16 @@ def test_solar_only_shares_the_sun_with_the_battery_that_keeps_the_grid_at_zero(
     # without spare sun it waits, and does not keep the other from running the house
     wants = compute(World(NOON, [bat("a", 50.0), bat("b", 50.0)], Settings(zero_import_device="a"), grid_w=500.0, **kw)).wants
     assert wants["a"].mode is Mode.DISCHARGE
+
+
+def test_solar_only_is_not_started_on_a_batterys_own_sun_that_the_house_needs():
+    """Held, it still took in its own panels' sun: told to charge at less and less, held again, and so on every reading (#1181)."""
+    sched = ScheduleEntry("s", frozenset(), time(0), time(23), Desired(Mode.CHARGE), source="solar")
+
+    def held(pv, grid, mode=Mode.HOLD, power=None):
+        one = bat("a", 50.0, mode, pv if power is None else power)
+        one = replace(one, actual=replace(one.actual, pv_w=pv), has_solar=True)
+        return compute(World(NOON, [one, bat("b", 50.0, Mode.HOLD)], Settings(), schedules=[sched], grid_w=grid)).wants["a"]
+    assert held(1500.0, 2200.0).mode is Mode.HOLD
+    assert (held(1500.0, 300.0).mode, held(1500.0, 300.0).power_w) == (Mode.CHARGE, 1350), "there is some to spare"
+    assert held(1500.0, 1000.0, Mode.CHARGE, 1500.0).mode is Mode.CHARGE, "one that charges comes down as before"
