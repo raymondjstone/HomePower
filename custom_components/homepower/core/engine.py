@@ -128,6 +128,7 @@ class Result:
 
 SELL_START_PTS = 5         # paid export starts only when this much can be bought back cheaply before a goal is due (it goes on with SOC_MARGIN)
 KEEP_POWER = 1.5           # a goal lowers a battery's charging power only when it is more than this many times what is needed
+KEEP_TOTAL = 0.995         # batteries sharing a limit keep their split of it only while they use it all (but for rounding)
 KEEP_LESS = 1.25          # (selling may also go on at this much less than planned)
 GOAL_TOLERANCE_PTS = 1.5   # an idle battery this close to a goal's target is left alone (see the goal planning below)
 EXPORT_REASON = "paid export"
@@ -365,9 +366,10 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     res.notes.append(f"goal '{g.id}': cannot fully reach {target}% by {deadline:%H:%M} on {names.get(did, did)}")
         if g.source != "grid" and w.export_better:
             res.notes.append(f"goal '{g.id}': exporting pays more than storing right now, so spare solar is left to export")
+        steady = _same_split(allocs, devs, w.now)
         for d in devs:
             did = d.config.device_id
-            p = power_now(allocs, did, w.now)
+            p = steady.get(did) or power_now(allocs, did, w.now)
             if p > 0 and not charging_now(d) and _crumb(allocs, d, w.now):
                 p = 0
             # What it charges at already does, while it is enough and not much more: worked out again from a level read in whole per
@@ -392,6 +394,16 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
 def charging_now(d: DevIn) -> bool:
     """It charges, or was told to (not every battery reports its mode)."""
     return d.actual.mode is Mode.CHARGE or d.commanded is Mode.CHARGE
+
+
+def _same_split(allocs: list[Alloc], devs: list[DevIn], now: datetime) -> dict[str, int]:
+    """What the batteries charge at, while together it is what the plan gives them and each has about its share of it: split
+    again by levels read in whole per cent, a limit two of them share went to and fro between them at every reading (#1163)."""
+    plan = {d.config.device_id: power_now(allocs, d.config.device_id, now) for d in devs}
+    cur = {d.config.device_id: _set_to(Mode.CHARGE, d) if d.config.caps.power_control else plan[d.config.device_id] if charging_now(d) else 0 for d in devs}
+    total = sum(plan.values())
+    near = all(p / KEEP_LESS <= cur[k] <= p * KEEP_POWER for k, p in plan.items())      # (with nothing planned for one: only while it has nothing)
+    return cur if sum(p > 0 for p in plan.values()) > 1 and near and KEEP_TOTAL * total <= sum(cur.values()) <= total else {}
 
 
 def _crumb(allocs: list[Alloc], d: DevIn, now: datetime) -> bool:

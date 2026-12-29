@@ -224,3 +224,45 @@ def test_spread_and_flat_out_do_not_take_turns():
             told = {k: power_now(allocs, k, now) for k in caps}
             seen.append(frozenset(k for k, p in told.items() if p))
         assert sum(a != b for a, b in zip(seen, seen[1:])) <= 1, seen
+
+
+def test_a_shared_limit_is_not_split_again_at_every_reading():
+    """What two batteries have of the limit stays as it is while it is about their share, and all of it (#1163)."""
+    from datetime import datetime, time, timezone
+
+    from core.engine import DevIn, Settings, World, compute
+    from core.goals import Goal
+    from core.models import Actual, Capabilities, DeviceConfig, Mode
+    from core.rates import RateTable
+    now = datetime(2026, 12, 2, 1, 40, tzinfo=timezone.utc)
+
+    def told(socs, powers):
+        devs = [DevIn(DeviceConfig(k, k, "x", Capabilities(c, w, w, 10)),
+                      Actual(True, soc=s, power_w=float(p), mode=Mode.CHARGE if p else Mode.AUTO, set_power_w=p), commanded=Mode.CHARGE if p else None)
+                for (k, c, w), s, p in zip((("small", 5000, 3000), ("big", 25000, 6000)), socs, powers)]
+        w = World(now, devs, Settings(), goals=[Goal("g", frozenset(), 80, time(5, 30), max_power_w=5000)], grid_w=5300.0, price_scale=0.01,
+                  rates=RateTable([], peak=29.0, offpeak=14.0, offpeak_start=time(1, 30), offpeak_end=time(2, 30)))
+        got = compute(w).wants
+        return got["small"].power_w, got["big"].power_w
+    fresh = told((60.0, 74.0), (0, 0))
+    assert sum(fresh) in (4999, 5000)
+    small = fresh[0] * 11 // 10                                       # a tenth off its share by now: left as it is
+    assert told((60.0, 74.0), (small, 5000 - small)) == (small, 5000 - small)
+    assert told((60.0, 74.0), (small, 4800 - small)) != (small, 4800 - small)      # not all of the limit used
+    assert sum(told((60.0, 74.0), (small, 4800 - small))) >= 4999
+    far = fresh[0] // 2                                               # half its share: split again
+    assert told((60.0, 74.0), (far, 5000 - far))[0] > far * 1.2
+
+
+def test_none_is_stopped_for_less_than_a_point_of_the_largest_battery():
+    """Whole per cents say no better: 127 Wh out of 17 kWh stopped two of the three that were charging (#1163)."""
+    from datetime import datetime, timedelta, timezone
+
+    from core.planner import Need, plan_charge, power_now
+    from core.rates import Slot
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    slots = [Slot(now + timedelta(minutes=30 * i), now + timedelta(minutes=30 * i + 30), 14.0) for i in range(8)]
+    needs = [Need("c", 94.0, 3800, 1200, 100, efficiency=0.86), Need("d", 90.0, 10000, 2500, 100, True, 0.88, charging=True, set_w=2500),
+             Need("a", 64.0, 5000, 3000, 100, efficiency=0.85, charging=True, set_w=3000), Need("b", 17.0, 25000, 6000, 100, efficiency=0.9, charging=True, set_w=6000)]
+    allocs, _ = plan_charge(now, slots[-1].end, needs, slots, 5000)
+    assert all(power_now(allocs, k, now) for k in "dab")

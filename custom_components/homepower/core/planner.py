@@ -106,7 +106,9 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
         # had them take turns (#1156)
         def stopped(way: tuple[list[Alloc], dict[str, float]]) -> set[str]:
             return {k for k in now_on if not power_now(way[0], k, now)}
-        short, costs = sum(plan[1].values()) + CARRY_ON_WH, _cost(plan[0], key)
+        # (a level read in whole per cent may be this far out: one point of the largest, #1163)
+        margin = max(CARRY_ON_WH, *(n.capacity_wh / 100 / (n.efficiency or efficiency) for n in needs))
+        short, costs = sum(plan[1].values()) + margin, _cost(plan[0], key)
         plan = next((x for x in ways if stopped(x) < stopped(plan) and sum(x[1].values()) <= short and _cost(x[0], key) - costs <= CARRY_ON_COST * abs(costs)), plan)
     return plan
 
