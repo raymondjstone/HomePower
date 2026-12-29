@@ -1293,3 +1293,14 @@ def test_a_full_battery_is_held_while_importing_pays():
     assert told(dev(soc=100.0, modes=modes, release=True)).wants["a"].mode is Mode.AUTO
     assert "a" not in told(dev(soc=96.0, modes=modes)).wants and told(dev(soc=94.0, modes=modes)).wants["a"].mode is Mode.CHARGE
     assert told(replace(dev(soc=96.0, modes=modes), commanded=Mode.CHARGE)).wants["a"].mode is Mode.CHARGE, "one that charges goes on to full"
+
+
+def test_a_battery_that_cannot_be_held_is_charged_a_little_above_the_backup_reserve():
+    """Let go at the reserve it gave the house a point, was charged again, and so on for as long as the reserve was kept (#1183)."""
+    def told(soc, commanded=None, modes=(Mode.CHARGE, Mode.AUTO, Mode.DISCHARGE), pct=60):
+        x = replace(dev(soc=soc, modes=modes, release=commanded is not None), commanded=commanded)
+        return compute(world([x], settings=Settings(backup_pct=pct), backup_active=True)).wants.get("a")
+    assert told(59.0).mode is Mode.CHARGE and told(60.0) is None and told(62.0) is None
+    assert (told(61.0, Mode.CHARGE).mode, told(61.0, Mode.CHARGE).target_soc) == (Mode.CHARGE, 63)
+    assert told(63.0, Mode.CHARGE).mode is Mode.AUTO and told(99.0, Mode.CHARGE, pct=100).target_soc == 100
+    assert told(61.0, Mode.CHARGE, tuple(Mode)).mode is Mode.HOLD, "one that can be held is"

@@ -586,7 +586,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         exports, so it must not take a share of the planned export power from the batteries that do."""
         did = d.config.device_id
         return (did in w.overrides or did in goal_plan or bool(w.grid_event and d.actual.online)
-                or (w.backup_active and backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, d.config.caps, d.commanded is Mode.HOLD) is not None)
+                or (w.backup_active and backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, d.config.caps, d.commanded is Mode.HOLD,
+                                                           d.commanded is Mode.CHARGE) is not None)
                 or resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away) is not None)
     if S.export_discharge and w.day_plan is not None:
         exporters = [d for d in w.devices if d.config.device_id != S.zero_import_device and "discharge" not in w.load_blocks
@@ -637,7 +638,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         if did in w.overrides:
             want, reason = w.overrides[did], "manual override"
-        elif w.backup_active and (b := backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, caps, d.commanded is Mode.HOLD)):
+        elif w.backup_active and (b := backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, caps, d.commanded is Mode.HOLD,
+                                                         d.commanded is Mode.CHARGE)):
             want, reason = b, "backup reserve"
         elif w.grid_event and d.controllable and d.actual.online:
             # A saving session or similar: every battery that can runs the house (and exports) down to its floor, and nothing

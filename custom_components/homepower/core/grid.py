@@ -138,14 +138,17 @@ def apply_load_rules(d: Desired, blocks: set[str]) -> Desired:
 BACKUP_MARGIN = 2   # points above the reserve where the battery is held, so it settles there instead of dipping under and being topped up again
 
 
-def backup_desired(soc: float | None, pct: int, caps: Capabilities, held: bool = False) -> Desired | None:
+def backup_desired(soc: float | None, pct: int, caps: Capabilities, held: bool = False, charging: bool = False) -> Desired | None:
     """Backup mode: top the battery up to the reserve (charging allowed only if the model can), then keep it from falling
     below it: just above the reserve it is held, so the reserve stays instead of being used and bought back again. `held`: it is
-    held now, and let go a point higher than it is held, or it changed on every step over the line (#1154)."""
+    held now, and let go a point higher than it is held, or it changed on every step over the line (#1154). `charging`: it is charged now; one that cannot be held goes on to a little above
+    the reserve, or it was started for every point it gave the house (#1183)."""
     if soc is None:
         return None
     if soc < pct and Mode.CHARGE in caps.supported_modes:
         return Desired(Mode.CHARGE, caps.max_charge_w, target_soc=pct)
+    if charging and soc < (top := min(100, pct + BACKUP_MARGIN + 1)) and Mode.CHARGE in caps.supported_modes and Mode.HOLD not in caps.supported_modes:
+        return Desired(Mode.CHARGE, caps.max_charge_w, target_soc=top)
     if soc < pct + BACKUP_MARGIN + (1 if held else 0) and Mode.HOLD in caps.supported_modes:
         # also below the reserve when it cannot be told to charge: left alone it would run itself down further
         return Desired(Mode.HOLD, reserve_soc=pct)
