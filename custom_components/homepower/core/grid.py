@@ -145,7 +145,8 @@ def backup_desired(soc: float | None, pct: int, caps: Capabilities, held: bool =
     the reserve, or it was started for every point it gave the house (#1183)."""
     if soc is None:
         return None
-    if soc < pct and Mode.CHARGE in caps.supported_modes:
+    # (held: not for a reading that goes back and forth over the edge of a point, #1184)
+    if soc < pct - (1 if held else 0) and Mode.CHARGE in caps.supported_modes:
         return Desired(Mode.CHARGE, caps.max_charge_w, target_soc=pct)
     if charging and soc < (top := min(100, pct + BACKUP_MARGIN + 1)) and Mode.CHARGE in caps.supported_modes and Mode.HOLD not in caps.supported_modes:
         return Desired(Mode.CHARGE, caps.max_charge_w, target_soc=top)

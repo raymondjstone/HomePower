@@ -185,7 +185,8 @@ def _zero_import(w: World, dev: DevIn) -> Desired:
     # another battery charging from its own panels never passes the house meter, so only the rest of its charging is "other charge"
     other_charge = sum(max(0.0, (o.actual.power_w or 0.0) - max(0.0, o.actual.pv_w or 0.0)) for o in w.devices if o is not dev and o.actual.online)
     cur = act.set_power_w or 0
-    signed_cur = cur if act.mode is Mode.DISCHARGE else -cur if act.mode is Mode.CHARGE else 0
+    does = act.mode if act.mode is not None or dev.commanded is None or not act.could_be(dev.commanded) else dev.commanded
+    signed_cur = cur if does is Mode.DISCHARGE else -cur if does is Mode.CHARGE else 0
     sp = setpoint(
         w.grid_w, own_net_discharge_w=-(act.power_w or 0.0), other_charge_w=other_charge,
         max_discharge_w=caps.max_discharge_w, max_charge_w=caps.max_charge_w, current_set_w=signed_cur,
@@ -293,8 +294,9 @@ def _buy_back(free: list[tuple[float, float]], wh: float) -> float | None:
 
 
 def _set_to(mode: Mode, d: DevIn) -> int:
-    """The power a battery told to charge (or discharge) is set to (0 = not told to, or it does not say)."""
-    told = d.commanded is mode and d.actual.mode is mode
+    """The power a battery told to charge (or discharge) is set to (0 = not told to, or it does not say). One that does not
+    report its mode does what it was told, as far as anyone knows (#1184)."""
+    told = d.commanded is mode and d.actual.could_be(mode)
     return min(int(d.actual.set_power_w or 0), d.config.caps.max_charge_w if mode is Mode.CHARGE else d.config.caps.max_discharge_w) if told else 0
 
 
@@ -848,7 +850,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             own = max(0.0, d.actual.power_w or 0.0)
             export = -(w.grid_w - fixed) - given               # what the house is sending out of its solar, ignoring deliberate charging
             surplus = max(0.0, min(own + export / sharing, float(caps.max_charge_w)))
-            cur = d.actual.set_power_w if d.actual.mode is Mode.CHARGE and d.actual.set_power_w else 0
+            cur = d.actual.set_power_w if d.actual.set_power_w and (d.actual.mode is Mode.CHARGE or d.commanded is Mode.CHARGE and d.actual.could_be(Mode.CHARGE)) else 0
             # started a little later than it is stopped (told to charge counts, its reading may be behind): no flapping around nothing
             if surplus < (30 if cur or d.commanded is Mode.CHARGE else SOLAR_START_W) or d.commanded is Mode.HOLD and left < SOLAR_START_W:
                 surplus = 0.0
@@ -966,7 +968,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                     res.reasons[did] += " (trimmed for export limit)"
             # what they were asked for last time: a battery slow to follow still shows what it was asked for before that
             given_w = sum(0.0 if (d := by_id[did]).commanded not in (None, Mode.DISCHARGE) else float(d.actual.set_power_w)
-                          if d.commanded and d.actual.mode is Mode.DISCHARGE and d.actual.set_power_w else now for did, now in discharging.items())
+                          if d.commanded and (d.actual.mode is Mode.DISCHARGE or d.commanded is Mode.DISCHARGE and d.actual.could_be(Mode.DISCHARGE)) and d.actual.set_power_w else now for did, now in discharging.items())
             chargers, held = [], set()
             # Batteries selling (or held beside one that sells) take in what the sun alone sends over the limit too: the guard
             # charges only once every discharge is trimmed to nothing, and all of them on Hold would let it go out (#819)

@@ -30,6 +30,7 @@ from .core.capacity import CapacityLog
 from .core.insights import RECENT_WEEKS, BatteryFigures, DailyStats, Diverter, GridEvents, Health, HealthTrend, LoadProfile, PlanLog, UsageHistory, combine, drop_impossible
 from .core.rates import RateTable, to_main_units
 from .core.report import charge_efficiency, startup_summary
+from .core.steady import SteadySoc
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
 from .core.sanity import ChargeWatch, CommandBudget, RateLearner, next_unconfirmed
@@ -166,6 +167,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._start_slow: set[str] = set()        # batteries whose first read after the start ran out of time: said at info (#646)
         self.rate_learner = RateLearner(manager.charge_rates)   # real charge rate of batteries that pick their own
         self.budget = CommandBudget()                       # daily cap on commands to cloud batteries
+        self._steady_soc = SteadySoc()                      # the charge levels decided with: no flicker, no short gaps (#1184)
         self.zero_seen = ZeroSeen()                         # a temperature of 0 °C that is a real one (#994)
         self.heat_watch = HeatWatch()                        # cold batteries asked to heat themselves (#689)
         self.charge_watch = ChargeWatch()                    # told to charge but nothing happens
@@ -376,6 +378,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self._forget_advice(gone)
             self._why_sig.pop(gone, None)
             self.zero_seen.forget(gone)
+            self._steady_soc.forget(gone)
         kinds = {a.config.device_id: a.config.kind for a in self.adapters}
         for a in adapters:
             if kinds.get(a.config.device_id, a.config.kind) != a.config.kind:        # another make under the same name: its 0 °C may be no reading (#1027)
@@ -740,9 +743,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if event != self.grid_event:
             self.grid_event = event
             self._log("events", "grid event started: batteries discharge and nothing charges from the grid" if event else "grid event ended")
+        # (what is shown, recorded and warned about stays the reading itself)
+        level = {did: _replace(act, soc=self._steady_soc.level(did, act.soc, mono)) if act.online else act for did, act in actuals.items()}
         reserve_floor, backup = max(self._forecast_floor(now), self._frost_floor(now)), self.backup_active
         try:
-            self.day_plan = self._day_plan(rates, now, actuals, max(reserve_floor, self.settings.engine.backup_pct if backup else 0))
+            self.day_plan = self._day_plan(rates, now, level, max(reserve_floor, self.settings.engine.backup_pct if backup else 0))
         except Exception:  # noqa: BLE001 - without a plan the simpler rules apply
             self._log_failure("day plan", "day plan failed; using the simpler rules this cycle")
             self.day_plan = None
@@ -758,7 +763,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             backup_active=backup, away=self.away, away_long=self._away_long(now), load_blocks=self._load_blocks(), reserve_floor_pct=reserve_floor,
             grid_fresh=self.grid_age_s is None or self.grid_age_s <= GRID_STALE_AFTER_S,
             rates=rates, forecast_kwh=self._goal_forecast(now), forecast_by_day=self._forecast_by_day(now), sunsets=self._sunsets(now), cheap_now=self._is_cheap(rates, now, self._price_now(rates, now)),
-            devices=[DevIn(self._effective_config(a.config), actuals[a.config.device_id],
+            devices=[DevIn(self._effective_config(a.config), level[a.config.device_id],
                            self._snap.devices[a.config.device_id].release_pending,
                            self._snap.devices[a.config.device_id].guard_held,
                            bool(a.config.extra.get("control_enabled", True)), self._has_solar(a.config),

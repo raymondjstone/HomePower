@@ -1,0 +1,61 @@
+"""The charge level the decisions are made with: no flicker, no short gaps (#1184)."""
+import sys
+from dataclasses import replace
+from datetime import datetime, time, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parents[1] / "custom_components" / "homepower"))
+from core.engine import DevIn, Settings, World, _set_to, compute  # noqa: E402
+from core.goals import Goal  # noqa: E402
+from core.grid import backup_desired  # noqa: E402
+from core.models import Actual, Capabilities, DeviceConfig, Mode  # noqa: E402
+from core.steady import SteadySoc  # noqa: E402
+
+
+def test_a_level_on_the_edge_of_a_point_does_not_go_back_and_forth():
+    s = SteadySoc()
+    seen = [s.level("a", x, 60.0 * k) for k, x in enumerate([58, 59, 60, 59, 60, 59, 60, 61, 60, 61])]
+    assert seen == [58, 59, 60, 60, 60, 60, 60, 61, 61, 61]
+
+
+def test_a_real_turn_is_followed():
+    s = SteadySoc()
+    assert [s.level("a", x, k) for k, x in enumerate([59, 60, 58, 57])] == [59, 60, 58, 57], "more than a point back is no flicker"
+    assert s.level("a", 58, 10) == 57 and s.level("a", 58, 309) == 57 and s.level("a", 58, 310) == 58, "a point back that stays counts"
+    assert s.level("a", 59, 311) == 59, "and from then on it goes that way"
+
+
+def test_a_gap_is_bridged_for_a_short_while_only():
+    s = SteadySoc()
+    assert s.level("a", None, 0) is None
+    assert s.level("a", 40, 10) == 40 and s.level("a", None, 130) == 40 and s.level("a", None, 131) is None
+    assert s.level("a", 39, 400) == 39 and s.level("a", 40, 401) == 40, "after a long gap there is nothing to compare it with"
+    s.forget("a")
+    assert s.level("a", None, 402) is None
+
+
+def test_the_backup_reserve_waits_for_more_than_the_edge_of_a_point():
+    caps = Capabilities(10000, 3000, 3000, 10)
+    assert backup_desired(59, 60, caps).mode is Mode.CHARGE
+    assert backup_desired(59, 60, caps, held=True).mode is Mode.HOLD and backup_desired(58, 60, caps, held=True).mode is Mode.CHARGE
+
+
+def test_a_battery_that_does_not_report_its_mode_does_what_it_was_told():
+    """The sharing of a limit and the solar steps were remembered only for one that says it charges, so they started afresh each time."""
+    def dev(mode, commanded, maybe=(), did="a"):
+        return DevIn(DeviceConfig(did, did, "x", Capabilities(10000, 3000, 3000, 10)),
+                     Actual(True, soc=50.0, power_w=1200.0, mode=mode, maybe=maybe, set_power_w=1200), commanded=commanded, release_pending=True)
+    assert _set_to(Mode.CHARGE, dev(None, Mode.CHARGE)) == 1200 == _set_to(Mode.CHARGE, dev(None, Mode.CHARGE, (Mode.CHARGE, Mode.HOLD)))
+    assert _set_to(Mode.CHARGE, dev(None, None)) == 0 == _set_to(Mode.CHARGE, dev(None, Mode.CHARGE, (Mode.AUTO, Mode.HOLD)))
+
+    def told(x, grid, zero=None):
+        w = World(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), [x], Settings(zero_import_device=zero), grid_w=grid,
+                  goals=[] if zero else [Goal("g", frozenset(), 100, time(18), source="solar")])
+        return compute(w).wants["a"]
+    for zero, grid in ((None, -30.0), ("a", -30.0), ("a", 30.0)):
+        a, b = (told(dev(m, Mode.CHARGE), grid, zero) for m in (Mode.CHARGE, None))
+        assert (a.mode, a.power_w) == (b.mode, b.power_w), (zero, grid)
+    assert told(dev(None, Mode.CHARGE), -30.0).power_w == 1200, "a small change is not sent"
+    selling = replace(dev(None, Mode.DISCHARGE), actual=replace(dev(None, None).actual, power_w=-1200.0))
+    known = replace(selling, actual=replace(selling.actual, mode=Mode.DISCHARGE))
+    assert [told(x, 300.0, "a").power_w for x in (selling,)] == [told(x, 300.0, "a").power_w for x in (known,)]
