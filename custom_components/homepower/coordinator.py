@@ -985,6 +985,19 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         for k in [k for k in self._event_state if k.startswith((f"x1lim:{device_id}:", f"x1orig:{device_id}:"))]:
             del self._event_state[k]
 
+    def _schedule_refresh(self) -> None:
+        """The next cycle, also with Home Assistant's "Enable polling for updates" off for HomePower: this steers batteries, and
+        without it one told to charge or hold stayed that way for good, unsaid (#1106)."""
+        entry = self.config_entry
+        if entry is None or not entry.pref_disable_polling:
+            super()._schedule_refresh()
+            return
+        self.config_entry = None                      # (what the timer asks about the switch; back before anything else runs)
+        try:
+            super()._schedule_refresh()
+        finally:
+            self.config_entry = entry
+
     # ------------------------------------------------------------------ weather (cold-day target)
 
     def _startup_check(self, actuals: dict[str, Actual]) -> None:
