@@ -307,6 +307,7 @@ class PeakImport:
     when, the most that was stored meanwhile, and how often each battery was in each state (CAUSES)."""
 
     KEEP_DAYS = 14
+    LEAST_KWH = 0.05        # less in a day is a moment's lag: nothing to explain, and too few readings to say why (#1129)
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, Any]] = {}
@@ -356,7 +357,7 @@ class PeakImport:
     def view(self, days: int = 7) -> list[dict[str, Any]]:
         return [{"day": d, "kwh": round(r["kwh"], 2), "cost": round(r["cost"], 3), "stored_kwh": round(r["stored"], 1),
                  "price": round(r["price"], 4), "from": r["from"], "causes": {did: self.main_cause(r, did) for did in r["causes"]}}
-                for d, r in sorted(self.days.items())[-days:]]
+                for d, r in sorted(self.days.items())[-days:] if r["kwh"] >= self.LEAST_KWH]
 
 
 def peak_text(r: dict[str, Any], names: dict[str, str], currency: str) -> str:

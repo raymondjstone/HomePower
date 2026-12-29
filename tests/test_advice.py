@@ -371,3 +371,13 @@ def test_the_hours_before_a_planned_cut_are_real_ones_over_a_clock_change():
     spans = calendar_spans({"c": {"events": [{"start": "2026-03-30", "end": "2026-03-31", "summary": "x"}]}}, "c")
     active = [outage_window(spans, datetime(2026, 3, 28, h, m, tzinfo=london), 24)["active"] for h, m in ((22, 59), (23, 1))]
     assert active == [False, True]
+
+
+def test_a_few_watt_hours_at_the_standard_rate_are_not_a_day_to_explain():
+    # #1129: "0 kWh" today, with every battery judged by one reading
+    p = PeakImport()
+    now = datetime(2026, 12, 29, 7, 34)
+    p.add(now, 0.004, 0.2886, False, 35.3, {"a": "fixed_output"})
+    assert p.view() == [] and p.days["2026-12-29"]["kwh"] == 0.004
+    p.add(now, 0.046, 0.2886, False, 35.3, {"a": "fixed_output"})
+    assert [(r["day"], r["kwh"]) for r in p.view()] == [("2026-12-29", 0.05)]
