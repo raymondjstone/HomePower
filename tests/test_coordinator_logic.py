@@ -1198,6 +1198,18 @@ def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
     c.settings.divert_entity, state["switch.b"] = "switch.b", "off"
     go(1400, 1420, 3000.0)
     assert state[ent] == "off" and not c.manager.divert_on
+    # one that does not go on is told again once a minute too (#1148); switched off by the user once it ran, it stays off
+    sent.clear()
+    stuck.append(1)
+    go(1420, 1740, -2000.0)
+    assert 3 <= sent.count("turn_on") <= 4 and state["switch.b"] == "off" and "still off" in logs[-1]
+    stuck.clear()
+    go(1740, 1820, -2000.0)
+    assert state["switch.b"] == "on" and c._divert_told_on is None
+    state["switch.b"] = "off"
+    sent.clear()
+    go(1820, 2000, -2000.0)
+    assert not sent and state["switch.b"] == "off"
     # after a restart: remembered as on, and its switch reads off: switched on again while there is spare solar
     c.settings.divert_entity, c._divert_entity, c._divert_restored = ent, ent, True
     c.diverter.on, c.manager.divert_on, state[ent] = True, ent, "unavailable"

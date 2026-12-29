@@ -104,7 +104,7 @@ class AccountingMixin:
         if self._divert_entity and self._divert_entity != s.divert_entity:      # setting changed or cleared: release the old load
             if self.diverter.on:
                 await self._divert_off(self._divert_entity, now_s)
-            self.diverter = Diverter()
+            self.diverter, self._divert_told_on = Diverter(), None
         self._divert_entity = s.divert_entity
         await self._divert_left_on(now_s)
         if not s.divert_entity:
@@ -131,12 +131,15 @@ class AccountingMixin:
             if act == "on":
                 self._divert_told_off.pop(s.divert_entity, None)
                 await self._switch(s.divert_entity, True)
+                self._divert_told_on = now_s
                 self.manager.divert_on = s.divert_entity
             else:
                 await self._divert_off(s.divert_entity, now_s)
             self.hass.async_create_task(self.manager.save_runtime())
             left = act == "off" and s.divert_entity not in self._divert_told_off
             self._log("divert", f"{s.divert_entity} left on for its appliance run (no surplus)" if left else f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
+        elif self._divert_told_on is not None:
+            await self._divert_left_off(s.divert_entity, load, now_s)
         # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import, and
         # while an appliance run has the load on (left at its lowest, the run would heat nothing, #840)
         run = self.run_has(s.divert_entity)
@@ -151,6 +154,17 @@ class AccountingMixin:
             return
         self._divert_told_off[ent] = now_s
         await self._switch(ent, False)
+
+    _divert_told_on: float | None = None           # told to switch on and not seen on yet: when
+
+    async def _divert_left_off(self, ent: str, load: Any, now_s: float) -> None:
+        """A load told to switch on that still reads off is told again, once a minute (#1148). Seen on, and then off: the user's."""
+        if not self.diverter.on or load is not None and load.state == "on":
+            self._divert_told_on = None
+        elif load is not None and load.state == "off" and now_s - (self._divert_told_on or 0.0) >= DIVERT_AGAIN_S:
+            self._log("divert", f"{ent} still off after it was switched on: switched on again")
+            self._divert_told_on = now_s
+            await self._switch(ent, True)
 
     async def _divert_left_on(self, now_s: float) -> None:
         """A load told to switch off that still reads on is told again, once a minute."""
