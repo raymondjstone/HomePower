@@ -189,6 +189,10 @@ async def main():
     assert "G" not in mgr.goals and "G new" in mgr.goals
     await must("homepower/goal/delete", goal_id="G new"); await must("homepower/schedule/delete", schedule_id="S1")
     await must("homepower/schedule/delete", schedule_id="S2")
+    # what came along unseen with a pasted address or name is left out, in whatever is sent (#1123)
+    plain, seen = [await must("homepower/probe", device={"kind": "anker_e5000_pro", "connection": {**conn_cfg, "host": h}})
+                   for h in ("127.0.0.1", "\u200e127.0.0.1\u202c")]
+    assert plain == seen, seen
     bad = await call("homepower/device/save", device={"device_id": "x", "name": "X", "kind": "anker_e5000_pro", "connection": {}})
     assert bad[0] == "err", bad
     # adding (new) a battery whose id is taken is refused: the existing one is not overwritten

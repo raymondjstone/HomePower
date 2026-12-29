@@ -122,3 +122,13 @@ def test_an_address_as_it_is_pasted():
     for typed in ("my battery", "192,168,1,5", "me@10.0.0.1", "10.0.0.5/status", "x" * 254):
         with pytest.raises(ValidationError, match="must be an IP address or a host name"):
             anker(typed)
+
+
+def test_what_is_copied_along_unseen_is_left_out():
+    # #1123: a zero-width space or a direction mark pasted with an address; the joiners some alphabets and emoji need stay
+    from core.address import tidy, without_unseen
+
+    assert tidy("\u200bhttp://192.168.1.5/\u200e") == "192.168.1.5"
+    farsi, family = "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\U0001f468\u200d\U0001f469"
+    assert without_unseen({"id": 7, "d": {"key": "\ufeffAB\u00adC", "on": True, "l": ["\u2066x\u2069", None, farsi, family]}}) == \
+        {"id": 7, "d": {"key": "ABC", "on": True, "l": ["x", None, farsi, family]}}

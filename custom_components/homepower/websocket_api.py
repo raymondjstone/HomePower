@@ -14,6 +14,7 @@ from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from ._schema import vol
 from .autodiscover import withdraw_offers
 from .const import DOMAIN, SIGNAL_UPDATE
+from .core.address import without_unseen
 from .core.meters import catalogue as meter_catalogue, circuit_sockets
 from .core.profiles import catalogue
 from .core.serde import ValidationError, check_watts
@@ -194,7 +195,7 @@ async def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConn
 def _guard(fn: _Command) -> Callable[[HomeAssistant, websocket_api.ActiveConnection, dict[str, Any]], Coroutine[Any, Any, None]]:
     async def wrapper(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
         try:
-            result = await fn(hass, msg)
+            result = await fn(hass, without_unseen(msg))
         except ValidationError as err:
             connection.send_error(msg["id"], "invalid", str(err))
             return
