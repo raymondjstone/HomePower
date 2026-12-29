@@ -144,6 +144,7 @@ main{padding:16px 24px;margin:0 auto}
 .fbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--divider-color);margin-bottom:8px}.fbar i{display:block;height:100%;transition:width .6s}
 @media (prefers-reduced-motion:reduce){.fglow.on{animation-duration:4s}}
 /* Windows' high contrast replaces every colour: what only its colour tells keeps it, and the open tab alone is underlined */
+@media print{:host{-webkit-print-color-adjust:exact;print-color-adjust:exact}.card{break-inside:avoid}h2,h3{break-after:avoid}}
 @media (forced-colors:active){.dot,.sw,.seg,.seg2,.fsoc i,.fbar i,.switch i,.switch i:before{forced-color-adjust:none}nav button{border-bottom-color:Canvas}nav button.on{border-bottom-color:Highlight}}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card-background-color);border:1px solid var(--warning-color,#b45309);border-left-width:5px;border-radius:12px;padding:12px 16px;margin-bottom:16px}
 .banner .t{flex:1;min-width:200px}

@@ -226,6 +226,13 @@ for (const tab of tabs) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
+// printed, the plan's bars and the charts' keys keep their colours, which browsers otherwise leave out (#1110)
+await page.emulateMedia({ media: "print" });
+const ink = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();
+  return [...p.shadowRoot.querySelectorAll(".seg, .sw, .dot")].map((e) => getComputedStyle(e).printColorAdjust); });
+must("printed with its colours (#1110)", ink.length > 0 && ink.every((x) => x === "exact"), ink.slice(0, 5).join(" "));
+await page.emulateMedia({ media: null });
+
 // a time or date field is as tall as the text field beside it, whatever button the browser puts in it (#1109)
 const tall = await page.evaluate(() => {
   const p = window.__panel, box = document.createElement("div"); p.shadowRoot.appendChild(box);
