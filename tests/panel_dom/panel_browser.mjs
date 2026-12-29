@@ -226,6 +226,22 @@ for (const tab of tabs) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
+// what was scrolled stays where it is when readings draw the page again, and the chosen tab is in view (#1115)
+await page.setViewportSize({ width: 390, height: 844 });
+const kept = await page.evaluate(async () => {
+  const p = window.__panel, R = p.shadowRoot, nav = () => R.querySelector("nav"), log = () => R.querySelector(".log"), out = {};
+  const wait = () => new Promise((r) => setTimeout(r, 60)), again = () => { p._lastHtml = null; p._render(); };
+  p.tab = "overview"; p.live = { ...p.live, events: Array.from({ length: 60 }, (_, i) => ["2026-12-29T05:20:00+00:00", "events", `line ${i}`]) }; again();
+  nav().scrollLeft = 120; log().scrollTop = 40; await wait(); again(); await wait();
+  out.same = [nav().scrollLeft, log().scrollTop];
+  p.tab = "diagnostics"; again(); await wait();
+  const seen = () => { const n = nav().getBoundingClientRect(), b = nav().querySelector(".on").getBoundingClientRect(); return b.left >= n.left - 1 && b.right <= n.right + 1; };
+  out.far = seen(); p.tab = "overview"; again(); await wait(); out.back = seen(); out.fresh = log().scrollTop;
+  return out;
+});
+must("scrolled boxes keep their place when the page is drawn again (#1115)", kept.same[0] === 120 && kept.same[1] === 40, JSON.stringify(kept));
+must("the chosen tab is in view, near or far; another tab's lists start at the top (#1115)", kept.far && kept.back && kept.fresh === 0, JSON.stringify(kept));
+
 // printed, the plan's bars and the charts' keys keep their colours, which browsers otherwise leave out (#1110)
 await page.emulateMedia({ media: "print" });
 const ink = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();

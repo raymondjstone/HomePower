@@ -81,6 +81,16 @@ const reachScrollers = (root) => {
     if (head) b.setAttribute("aria-label", head.textContent.trim());
   }
 };
+// The boxes on the page that scroll by themselves (the row of tabs, wide tables, lists), each under a name it has again once the page is
+// drawn anew: its class and its card's heading. Those scrolled keep their place (#1115).
+const scrollers = (box) => {
+  const seen = {};
+  return [...box.querySelectorAll("nav,.tblw,.log,.set-res,[style*='overflow:auto']")].map((e) => {
+    const k = `${e.className || e.localName}|${(e.closest(".card")?.querySelector("h2,h3") || {}).textContent || ""}`;
+    seen[k] = (seen[k] || 0) + 1;
+    return [`${k}|${seen[k]}`, e];
+  });
+};
 const focusAgain = (box, place) => { if (place && place.what.startsWith("DIV")) reachScrollers(box); const e = place && focusAlike(box, place.what)[place.nth]; if (e) e.focus({ preventScroll: true }); return !!e; };
 const FOCUS_BY = ["id", "data-act", "data-id", "data-tab", "data-k", "data-dir", "data-flag", "data-i", "data-chart", "data-key", "data-m", "data-r", "data-h"];
 
@@ -485,9 +495,19 @@ ${esc(where)}</pre></div>`;
     const place = focusPlace(app, this.shadowRoot.activeElement);
     // Open sections (<details>) stay open: readings redraw the page every few seconds, which would otherwise shut them again.
     const opened = new Map([...app.querySelectorAll("details")].map((e) => [(e.querySelector("summary") || {}).textContent, e.open]));
+    const scrolled = new Map(scrollers(app).filter(([k, e]) => (e.scrollLeft || e.scrollTop) && (this._drawnTab === this.tab || k.startsWith("nav|"))).map(([k, e]) => [k, [e.scrollLeft, e.scrollTop]]));
     app.innerHTML = html;
     for (const e of app.querySelectorAll("details")) { const k = (e.querySelector("summary") || {}).textContent; if (opened.has(k)) e.open = opened.get(k); }
     focusAgain(app, place);
+    if (scrolled.size) for (const [k, e] of scrollers(app)) if (scrolled.has(k)) [e.scrollLeft, e.scrollTop] = scrolled.get(k);
+    if (this._drawnTab !== this.tab) {                 // another tab: its button in view, when the row of tabs is wider than the screen
+      this._drawnTab = this.tab;
+      const nav = app.querySelector("nav"), on = nav && nav.querySelector(".on");
+      if (on) {
+        const n = nav.getBoundingClientRect(), b = on.getBoundingClientRect();
+        if (b.right > n.right) nav.scrollLeft += b.right - n.right + 24; else if (b.left < n.left) nav.scrollLeft -= n.left - b.left + 24;
+      }
+    }
     if (typed) { const now = [...app.querySelectorAll('[id^="st-"]')]; for (const [id, v] of typed) { const e = now.find((x) => x.id === id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } } }
     if (lists) this._restoreLists(lists);
     for (const [id, v] of apTyped) { const e = app.querySelector("#" + id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } }
