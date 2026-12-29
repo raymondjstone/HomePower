@@ -30,5 +30,10 @@ for (const sel of [".hint", "p.sub", "div.sub"]) {
 if (!/,textarea\{/.test(css)) bad.push("textarea has not the boxes' style");      // (a white box in a dark theme, #959)
 if (!/\.empty \.btn ha-icon\{--mdc-icon-size:20px;opacity:1\}/.test(sheet)) bad.push("a button on an empty page has the page's big faded icon");      // (#961)
 if (!/button\.btn,a\.btn\{[^}]*vertical-align:middle\}/.test(sheet)) bad.push("a button with an icon sits higher than one without");      // (#967)
+// Home Assistant (2026.12) paints a theme's background once, behind every panel: one of our own on the host would cover it (#1176)
+for (const f of ["homepower-panel.js", "panel-util.js"]) {
+  const hosts = [...fs.readFileSync(path.join(FRONT, f), "utf8").matchAll(/:host\{([^}]*)\}/g)].map((m) => m[1]);
+  if (!hosts.some((r) => r.includes("min-height:100vh")) || hosts.some((r) => /(^|;)background/.test(r))) bad.push(`${f}: the panel paints its own background`);
+}
 console.log(bad.length || n < 80 ? `FAILED (${n} inputs): ${bad.join(", ")}` : `OK: ${n} inputs, all styled`);
 process.exit(bad.length || n < 80 ? 1 : 0);

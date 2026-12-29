@@ -50,7 +50,7 @@ READY.catch(() => {});      // shown on the page by _init
 const pre = (s) => s;
 
 // What shows while the parts and the first data load (no dependency on the parts' styles).
-const SHELL_CSS = `:host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,Roboto,sans-serif))}
+const SHELL_CSS = `:host{display:block;color:var(--primary-text-color);min-height:100vh;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,Roboto,sans-serif))}
 :host([safe]){box-sizing:border-box;padding:0 var(--safe-area-content-inset-right,var(--safe-area-inset-right,0px)) var(--safe-area-inset-bottom,0px) var(--safe-area-content-inset-left,var(--safe-area-inset-left,0px))}
 :host([safe]) header{border-top:var(--safe-area-inset-top,0px) solid transparent}
 header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff)}
