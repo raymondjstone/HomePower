@@ -1,7 +1,9 @@
 """Batteries that share a house import limit are all charged at the cheap rate where there is room for it (#724)."""
 from datetime import datetime, timedelta, timezone
 
-from core.planner import Need, plan_charge
+import pytest
+
+from core.planner import Need, _plan, plan_charge, power_now
 from core.rates import Slot
 
 NOW = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
@@ -139,3 +141,34 @@ def test_dear_half_hours_are_taken_after_the_cheap_ones_first_then_just_before_t
     flat = [Slot(s.start, s.end, 0.2) for s in SLOTS]
     allocs, _ = plan_charge(NOW, SLOTS[-1].end, [Need("a", 90, 20000, 2000, 100)], flat, None)
     assert min(a.start for a in allocs) == NOW                                               # one price all day: as soon as possible
+
+
+@pytest.mark.parametrize("makes", [
+    [(6000, 3000, False), (6000, 3000, False)],                             # two alike, power can be set
+    [(6000, 2500, True), (6000, 2500, True)],                               # at their own rate only
+    [(10000, 2500, False), (5000, 2500, True)],
+])
+@pytest.mark.parametrize("spread", [False, True])
+def test_batteries_that_share_a_limit_do_not_swap_places_all_night(makes, spread):
+    """The limit is enough for one at a time: the one that charges carries on, though the other needs more by now (#1156)."""
+    soc, on, changes = [31.0, 30.0], [False, False], 0
+    slots = [Slot(NOW + i * HALF, NOW + (i + 1) * HALF, 0.07) for i in range(20)]
+    for minute in range(0, 600):
+        now = NOW + timedelta(minutes=minute)
+        needs = [Need(f"b{i}", int(soc[i]), cap, most, 90, fixed_rate=fixed, charging=on[i]) for i, (cap, most, fixed) in enumerate(makes)]
+        allocs, _ = plan_charge(now, slots[-1].end, needs, slots, 3000, spread=spread)
+        power = [power_now(allocs, f"b{i}", now) for i in (0, 1)]
+        assert sum(power) <= 3000
+        changes += sum((p > 0) != was for p, was in zip(power, on))
+        on = [p > 0 for p in power]
+        soc = [min(100.0, x + p / 60 * .92 / makes[i][0] * 100) for i, (x, p) in enumerate(zip(soc, power))]
+    assert min(soc) >= 89 and changes <= 12, (soc, changes)
+
+
+def test_one_that_needs_much_longer_goes_before_the_one_that_is_charging():
+    # least time to spare first: an hour more counts, a few minutes more do not stop what is charging (#1156)
+    def first(slow_soc):
+        needs = [Need("slow", slow_soc, 4000, 1000, 100), Need("quick", 30, 10000, 3000, 100, charging=True)]
+        allocs, _ = _plan(SLOTS[8].start, SLOTS[16].start, needs, SLOTS[8:16], 3000, 0.92, share=False, tight=True)
+        return power_at(allocs, SLOTS[8], "slow")
+    assert first(20) == 1000 and first(39) == 0            # 3.5 h and 2.65 h, against 2.54 h
