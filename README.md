@@ -1773,7 +1773,8 @@ Batteries are named by their ID, shown as *Battery ID (for actions)* in each bat
 takes one ID or a list. A mistyped ID is refused with a message rather than ignored, and so is an override that no battery
 could carry out (each one monitor-only, or unable to take that mode).
 
-**Dashboard card (optional):** `type: custom:homepower-card` shows the home battery. It finds the sensor by itself;
+**Dashboard card (optional):** `type: custom:homepower-card` shows the home battery. Home Assistant also
+offers it when you add one of HomePower's battery sensors to a dashboard *by entity*. It finds the sensor by itself;
 `entity:`, `title:` and `show_batteries:` are optional (all but `entity:` can be set in the dashboard editor's form). `battery: <name or id>` shows one battery instead (for a wall
 tablet beside it): its charge, power, mode, whether it is monitor-only, and what it is doing and why.
 

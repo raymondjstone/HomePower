@@ -35,6 +35,18 @@ must("its own change redraws", el.shadowRoot.innerHTML.includes("40%") && el.sha
   must("editor: the batteries by name", JSON.stringify(by.battery.selector.select.options) === JSON.stringify([{ value: "<b>Garage</b>", label: "<b>Garage</b>" }, { value: "Shed", label: "Shed" }]), JSON.stringify(by.battery));
   must("editor: every field has its label", f.schema.every((x) => f.computeLabel(x) && !f.computeLabel(x).startsWith("card.")) && f.computeHelper(by.battery) && !f.computeHelper(by.title));
 }
+// the card picker, by entity (#1113)
+{
+  const ask = window.customCards.find((c) => c.type === "homepower-card").getEntitySuggestion;
+  const home = { ...sensor, attributes: { ...sensor.attributes, batteries: [{ id: "x1", name: "Garden X1" }, { id: "big_x1", name: "Big" }] } };
+  const hass = { states: { "sensor.homepower_home_battery": home }, entities: { "sensor.a": { platform: "homepower", device_id: "d1" }, "sensor.b": { platform: "homepower", device_id: "d2" },
+    "sensor.c": { platform: "homepower", device_id: "d0" }, "sensor.other": { platform: "demo", device_id: "d1" } },
+    devices: { d0: { identifiers: [["homepower", "ENTRY"]] }, d1: { identifiers: [["homepower", "ENTRY_x1"]] }, d2: { identifiers: [["homepower", "ENTRY_big_x1"]] } } };
+  const got = (id, h = hass) => { const r = ask(h, id); return r && (r.config.battery || "all") + r.config.type; };
+  must("suggested for the home battery sensor", got("sensor.homepower_home_battery") === "allcustom:homepower-card");
+  must("suggested with its battery", got("sensor.a") === "Garden X1custom:homepower-card" && got("sensor.b") === "Bigcustom:homepower-card", got("sensor.a") + got("sensor.b"));
+  must("not suggested for anything else", [got("sensor.c"), got("sensor.other"), got("light.x"), got("sensor.a", { states: {} }), got("sensor.a", { states: hass.states })].every((x) => x === null));
+}
 // one battery only (battery: name or id)
 const one = { ...sensor, last_updated: "t3", attributes: { ...sensor.attributes, batteries: [
   { id: "x1", name: "Garden X1", soc: 71, power_w: 1500, online: true, mode: "charge", reason: "goal 'Morning': cheapest slots", capacity_kwh: 10, monitor_only: false },

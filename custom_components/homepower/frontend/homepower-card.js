@@ -237,6 +237,18 @@ class HomePowerDashboardStrategy extends HTMLElement {
 }
 if (!customElements.get("ll-strategy-dashboard-homepower")) customElements.define("ll-strategy-dashboard-homepower", HomePowerDashboardStrategy);
 
+// Home Assistant's card picker, "by entity": the card for a HomePower sensor (#1113). A battery's own sensor gets that battery's
+// card (its device is known by the battery's id), the home battery sensor the card of the whole home, any other sensor none.
+function suggestCard(hass, entityId) {
+  const home = Object.values(hass.states).find((s) => s.attributes && s.attributes.homepower === true && Array.isArray(s.attributes.batteries));
+  if (!home) return null;
+  if (home.entity_id === entityId) return { config: { type: "custom:homepower-card" } };
+  const e = (hass.entities || {})[entityId], d = e && e.platform === "homepower" && (hass.devices || {})[e.device_id];
+  const ids = ((d && d.identifiers) || []).filter((x) => x[0] === "homepower").map((x) => String(x[1]));
+  const b = home.attributes.batteries.find((x) => ids.some((i) => i.slice(i.indexOf("_") + 1) === x.id));      // (its id: the entry's, "_", the battery's)
+  return b ? { config: { type: "custom:homepower-card", battery: b.name } } : null;
+}
+
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === "homepower-page-card")) {
   window.customCards.push({ type: "homepower-page-card", name: pre("Home Power page"),
@@ -244,5 +256,5 @@ if (!window.customCards.some((c) => c.type === "homepower-page-card")) {
 }
 if (!window.customCards.some((c) => c.type === "homepower-card")) {
   // preview: the card picker draws it from the live sensor (a home with no HomePower sensor yet sees the card's own message)
-  window.customCards.push({ type: "homepower-card", name: pre("HomePower battery"), preview: true, description: pre("All your batteries as one: charge, flow, and how long it will last.") });
+  window.customCards.push({ type: "homepower-card", name: pre("HomePower battery"), preview: true, getEntitySuggestion: suggestCard, description: pre("All your batteries as one: charge, flow, and how long it will last.") });
 }
