@@ -295,3 +295,48 @@ def test_who_keeps_its_share_of_a_limit():
     assert _same_split(flat_out, [dev("a", 2500), dev("b", 0, fixed=True)], now) == {}              # b is to start
     assert _same_split(flat_out, [dev("a", 2500), dev("b", 1500, fixed=True)], now) == {"a": 2500, "b": 1500}
     assert _same_split([], [dev("a", 2400), dev("b", 1600)], now) == {}
+
+
+def _guarded(discharging, commanded, chargers=(), held=None, grid=-1425.0, limit=1500, **kw):
+    from core.grid import export_guard
+    return export_guard(grid, limit, discharging, chargers, commanded, held, **kw)
+
+
+def test_a_battery_that_is_selling_is_not_cut_for_one_that_would_start():
+    """An all but empty battery took the sale from a full one for minutes, whenever the sun had put a point or two back (#1167)."""
+    full = {"full": 3000.0, "scrap": 3000.0}
+    for discharging in ({"full": 2925.0, "scrap": 0.0}, {"scrap": 0.0, "full": 2925.0}):
+        trims, _ = _guarded(discharging, full)
+        assert trims == {"scrap": 0, "full": 2925}
+    trims, _ = _guarded({"a": 2000.0, "b": 925.0}, {"a": 2000.0, "b": 2000.0})      # cut already: it stays the one that is cut
+    assert trims == {"b": 925}
+    trims, _ = _guarded({"small": 500.0, "big": 2000.0}, {"small": 500.0, "big": 5000.0})
+    assert trims == {"big": 2000}                                                    # not the small one, which gives all it is asked for
+
+
+def test_the_emptier_of_two_that_start_selling_together_is_cut():
+    from datetime import datetime, timezone
+
+    from core.engine import DevIn, Settings, World, compute
+    from core.models import Actual, Capabilities, DeviceConfig, Mode
+
+    def orders(a, b):
+        devs = [DevIn(DeviceConfig(k, k, "x", Capabilities(10000, 3000, 3000, 10)), Actual(True, soc=s, power_w=0.0)) for k, s in (("a", a), ("b", b))]
+        got = compute(World(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), devs, Settings(export_discharge=True, export_limit_w=1500), grid_w=1500.0,
+                            export_price_now=.25, buyback_price=.1)).wants
+        return {k: x.power_w if x.mode is Mode.DISCHARGE else 0 for k, x in got.items()}
+    assert orders(90.0, 40.0)["b"] < orders(90.0, 40.0)["a"] and orders(40.0, 90.0)["a"] < orders(40.0, 90.0)["b"]
+
+
+def test_charging_under_the_export_limit_is_not_split_again_at_every_reading():
+    """Two batteries traded some 100 W to and fro every other minute, all day (#1168)."""
+    def split(cur, room, held=("a", "b"), most=None):
+        chargers = [(k, float(c), 6000, float(r)) for k, c, r in zip("ab", cur, room)]
+        return _guarded({}, {}, chargers, set(held), most=most)[1]
+    assert split((1600, 1400), (1500, 1500)) == {"a": 1600, "b": 1400}
+    assert split((2100, 900), (1500, 1500)) == {"a": 1500, "b": 1500}               # far from fair now
+    assert split((1600, 1400), (1500, 1500), most=2000) == {"a": 1000, "b": 1000}   # less than that is allowed in all: split again
+    assert split((1100, 900), (1500, 1500), most=2000) == {"a": 1100, "b": 900}     # what the limit cuts it to is what is kept
+    assert split((1600, 1400), (1500, 1500), held=("a",)) == {"a": 1600}            # one that only charges by itself is no part of it
+    chargers = [("a", 1600.0, 6000, 1500.0), ("b", 1400.0, 6000, 1500.0)]
+    assert _guarded({}, {}, chargers, {"a", "b"}, grid=-1925.0)[1] == {"a": 1750, "b": 1750}     # more to take in

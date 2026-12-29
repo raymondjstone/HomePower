@@ -876,7 +876,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
                 res.reasons[did] = "peak shaving"
         if S.export_limit_w:
-            discharging = {did: max(0.0, -(by_id[did].actual.power_w or 0.0)) for did, x in res.wants.items()
+            # (the emptiest first: of two alike the first is trimmed first, #1167)
+            discharging = {did: max(0.0, -(by_id[did].actual.power_w or 0.0)) for did, x in sorted(res.wants.items(), key=lambda kv: by_id[kv[0]].actual.soc or 0.0)
                            if x.mode is Mode.DISCHARGE and res.reasons[did] != "manual override" and by_id[did].actual.online
                            and by_id[did].actual.power_w is not None}      # unknown is not 0: trimming from 0 would flap
             commanded = {did: float(cast(int, res.wants[did].power_w) if res.wants[did].power_w is not None else by_id[did].config.caps.max_discharge_w)
@@ -919,7 +920,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                      max(c.capacity_wh * (_full_at(d) - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w, turning)
+            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w, turning, S.charge_cap_w)
             for did, p in trims.items():
                 old = res.wants[did]
                 res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)
