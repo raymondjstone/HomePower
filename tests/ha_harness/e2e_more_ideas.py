@@ -478,6 +478,12 @@ async def main():
     V._remove = real_remove
     V.forget_intents(hass)
     assert V._Handler(coord, V.LEVEL).slot_schema is None and V._Handler(coord, V.PAUSE).slot_schema is not None
+    from homeassistant.helpers import llm                       # offered to an AI assistant with what each is for (#1114)
+    try:
+        said = [llm.IntentTool(k, V._Handler(coord, k)).description for k in V.INTENTS]
+        assert len(set(said)) == 4 and not any("Execute Home Assistant" in x for x in said), said
+    except TypeError:                                            # (another release's arguments)
+        assert all(V._Handler(coord, k).description for k in V.INTENTS)
     print("voice    : ok")
 
     # ---- planned power cuts from a calendar (#293): backup mode from the lead time until the cut ends

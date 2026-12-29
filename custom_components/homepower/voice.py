@@ -95,9 +95,18 @@ def reply(kind: str, coord: HomePowerCoordinator, state: str | None = None) -> s
     return "HomePower is paused." if state == "on" else "HomePower is running again."
 
 
+# what an AI assistant is told of each: Home Assistant offers the intents to it as tools (#1114)
+ABOUT = {
+    LEVEL: "How full the home batteries are together: charge in percent and energy stored in kilowatt hours",
+    RUNTIME: "How long the home batteries would run the house if the grid went down now",
+    BACKUP: "Switches HomePower's backup mode on or off: on, the home batteries are kept charged for a power cut",
+    PAUSE: "Pauses HomePower (state on) or lets it run again (state off): paused, it sends the home batteries no commands",
+}
+
+
 class _Handler(intent.IntentHandler):
     def __init__(self, coord: HomePowerCoordinator, kind: str) -> None:
-        self.coord, self.intent_type = coord, kind
+        self.coord, self.intent_type, self.description = coord, kind, ABOUT[kind]
 
     @property
     def slot_schema(self) -> dict[Any, Any] | None:      # (a property in Home Assistant's own handlers)
