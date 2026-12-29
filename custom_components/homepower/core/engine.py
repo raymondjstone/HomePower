@@ -356,10 +356,14 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                 wait = GOAL_WAIT_PTS if sunny and _later_wh(slots, d, w.now) >= WAIT_ROOM * GOAL_WAIT_PTS / 100 * d.config.caps.capacity_wh else GOAL_TOLERANCE_PTS
                 return float(tgt(d)) if not charging_now(d) and 0 < short < wait else _soc(d)
 
-            # (one held until its charging may go on keeps its place too: the others run the house and are soon the emptier ones, #1178)
+            # (while charging is stopped, one held until it may go on keeps its place: the others run the house and are soon the
+            # emptier ones, #1178)
+            spare = charge_ceiling(w.settings.charge_cap_w, w.settings.import_limit_w, w.grid_w if w.grid_fresh else None,
+                                   sum(meter_net_w(x.actual) for x in w.devices if x.actual.online))
+            waiting = "charge" in w.load_blocks or spare is not None and spare < SOLAR_START_W
             needs = [Need(d.config.device_id, soc_for_plan(d), d.config.caps.capacity_wh, d.config.caps.max_charge_w, tgt(d),
                           not d.config.caps.power_control, w.efficiency.get(d.config.device_id), d.config.priority,
-                          charging_now(d) or d.commanded is Mode.HOLD, _set_to(Mode.CHARGE, d)) for d in devs]
+                          charging_now(d) or waiting and d.commanded is Mode.HOLD, _set_to(Mode.CHARGE, d)) for d in devs]
             # By the published prices alone, though last night's say a cheap night is to come (#912, tried and measured on 214 days of
             # real Agile prices): waiting for it cost 1 to 3 % more, the battery filled at midday's cheap hour carries the dear evening.
             if not slots:

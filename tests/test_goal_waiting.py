@@ -1,6 +1,7 @@
 """A goal's battery that waits, or gets next to nothing, while the others are on their own control."""
 from datetime import datetime, time, timezone
 
+import pytest
 from core.engine import DevIn, Settings, World, compute
 from core.goals import Goal
 from core.models import Actual, Capabilities, DeviceConfig, Mode
@@ -21,15 +22,16 @@ def told(devs, grid, goal, price=None, rates=FLAT, **settings):
                          load_blocks={"charge"} if goal.id == "blocked" else set()))
 
 
-def test_the_battery_held_until_charging_may_go_on_keeps_its_place():
+@pytest.mark.parametrize("goal_id,load,limits", [("blocked", 1500.0, {}), ("g", 3200.0, {"import_limit_w": 3000, "peak_shaving": True})])
+def test_the_battery_held_until_charging_may_go_on_keeps_its_place(goal_id, load, limits):
     """The others run the house meanwhile and are soon the emptier ones: they took turns at being held (#1178)."""
-    goal = Goal("blocked", frozenset(), 100, time(14), max_power_w=1000)
+    goal = Goal(goal_id, frozenset(), 100, time(14), max_power_w=1000)
     cheap_soon = RateTable(peak=0.30, offpeak=0.10, offpeak_start=time(13), offpeak_end=time(14))
     soc, mode, changes = {"a": 80.0, "b": 80.5, "c": 81.0}, dict.fromkeys("abc"), 0
     for _ in range(40):
         gives = [k for k in soc if mode[k] is None]
-        power = {k: -1500.0 / len(gives) if k in gives else 0.0 for k in soc}
-        wants = told([bat(k, float(int(soc[k])), mode[k], power[k]) for k in soc], 0.0 if gives else 1500.0, goal, rates=cheap_soon).wants
+        power = {k: -load / len(gives) if k in gives else 0.0 for k in soc}
+        wants = told([bat(k, float(int(soc[k])), mode[k], power[k]) for k in soc], 0.0 if gives else load, goal, rates=cheap_soon, **limits).wants
         for k in soc:
             now = wants[k].mode if k in wants and wants[k].mode is not Mode.AUTO else None
             changes += now is not mode[k]
