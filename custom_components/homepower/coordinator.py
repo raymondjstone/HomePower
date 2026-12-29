@@ -1381,7 +1381,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 await asyncio.wait_for(a.apply(Desired(Mode.AUTO)), HANDBACK_TIMEOUT_S)   # one hung battery must not hold up the rest
                 st.last_applied = None        # what is asked of it next is a new command: no cooldown (#742)
                 self._set_release(a.config.device_id, st, False)     # handed back: not "held from before" at the next start
-                self._log(a.config.device_id, "released to the device's own control on shutdown")
+                self._log(a.config.device_id, "handed back to its own control" + (" (HomePower stopping)" if getattr(self, "_closing", False) else ""))
             except Exception as err:  # noqa: BLE001 - flag stays set; the control loop keeps retrying, and so does the next start
                 self._retry_handback.add(a.config.device_id)
                 _LOGGER.warning("release failed for %s: %s", a.config.device_id, err)
