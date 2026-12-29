@@ -204,6 +204,11 @@ def _full_at(d: DevIn) -> int:
     return own_charge_limit(d.actual) or 100
 
 
+def _topped(d: DevIn) -> bool:
+    """Is it as good as full?"""
+    return d.actual.soc is not None and d.actual.soc >= _full_at(d) - SOC_MARGIN
+
+
 def _spent(d: DevIn) -> bool:
     """Is it down at its own discharge limit or reserve (let go a little higher than it is held)?"""
     soc, margin = d.actual.soc, SOC_MARGIN if d.guard_held or d.commanded is Mode.HOLD else 0.5
@@ -637,7 +642,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 continue
         elif (e := resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away)) is not None:
             want, reason, entries[did] = e.desired, f"schedule '{e.id}'", e
-        elif paid and _can_charge(d):
+        elif paid and _can_charge(d) and not (d.commanded is Mode.HOLD and _topped(d)):      # (one held full is not topped up for a trifle)
             want, reason = (Desired(Mode.CHARGE, caps.max_charge_w, target_soc=100),
                             f"{PAID_REASON}: the price is {cast(float, w.price_now):.3f} a kWh")
         elif did in goal_plan:
@@ -988,6 +993,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # (what they take is more than the spare solar: none of it is left to go out while the others are held)
     bought = (alone + sum(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w for did, x in res.wants.items()
                           if x.mode is Mode.CHARGE) if buying and alone is not None else None)
+    # (what the house and every battery told to charge take, less the sun: with this much to buy, own sun is no reason to give any)
+    to_buy = None if alone is None else alone + sum(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w
+                                                    for did, x in res.wants.items() if x.mode is Mode.CHARGE)
     # (not at a dear price, with neither a dearer one coming nor anything lost by refilling: there it had better run the house)
     worth_keeping = (w.price_now is None or w.price_later_max is None or w.buyback_price is None
                      or w.price_later_max * 0.9 > w.price_now or w.price_now * 0.9 <= w.buyback_price)
@@ -996,6 +1004,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         did, caps = d.config.device_id, d.config.caps
         # (a little sun is no reason to let it empty itself into the car, #927)
         solar_about = sun_about(d) and not (w.dispatching and feeds_load(d))
+        if (paid and did not in res.wants and d.controllable and d.actual.online and Mode.HOLD in caps.supported_modes and not w.grid_event
+                and _topped(d) and (not solar_about or to_buy is not None and to_buy >= (-50 if d.release_pending else 50))):
+            # full while importing pays: on its own control it gave the house its charge, at a loss, and was filled again a minute
+            # later, over and over, with the batteries under one limit taking turns (#1177)
+            res.wants[did], res.reasons[did] = Desired(Mode.HOLD), f"{PAID_REASON}: full, and held so that the house uses the grid"
+            continue
         if (did in res.wants or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes
                 or solar_about and (bought is None or bought < (-50 if d.release_pending else 50)) or w.grid_event):     # during a grid event stored energy is meant to be used, not held
             continue

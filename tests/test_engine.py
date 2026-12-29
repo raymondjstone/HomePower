@@ -1267,3 +1267,24 @@ def test_the_others_are_decided_without_a_battery_that_takes_no_orders():
     for devs in ([off, b], [off]):
         r = compute(world(devs, now=now, goals=[Goal("g", frozenset({"a"}), 100, time(23, 30))], rates=RateTable(peak=0.3, offpeak=0.1)))
         assert any("none of its batteries can charge right now" in n for n in r.notes), r.notes
+
+
+def test_a_full_battery_is_held_while_importing_pays():
+    """On its own control it ran the house from its charge and was filled again a minute later, over and over (#1177)."""
+    def told(*xs, load=500.0, pv=0.0):
+        # (what the meter reads: the house less the sun, with the batteries as they are)
+        kw = {"grid_w": load - pv + sum(x.actual.power_w or 0.0 for x in xs), "rates": RateTable(peak=-0.05, offpeak=-0.05)}
+        return compute(world(list(xs), settings=Settings(paid_import=True), price_now=-0.05, **kw))
+    full = dev(soc=100.0, mode=Mode.CHARGE, set_w=3000, release=True)
+    r = told(full)
+    assert r.wants["a"].mode is Mode.HOLD and "importing" not in r.reasons["a"] and r.reasons["a"].startswith("paid to import: full")
+    held = replace(dev(soc=98.5, release=True), commanded=Mode.HOLD)
+    assert told(held).wants["a"].mode is Mode.HOLD, "not topped up for a trifle"
+    assert told(replace(held, commanded=Mode.CHARGE)).wants["a"].mode is Mode.CHARGE
+    assert told(replace(held, actual=replace(held.actual, soc=97.0))).wants["a"].mode is Mode.CHARGE
+    # its own sun: held where the house and the others take more than that, else left to give what the battery cannot store
+    sunny = replace(full, actual=replace(full.actual, pv_w=2000.0), has_solar=True)
+    assert told(sunny, load=4000.0, pv=2000.0).wants["a"].mode is Mode.HOLD
+    assert told(sunny, load=500.0, pv=2000.0).wants["a"].mode is Mode.AUTO
+    r = told(sunny, dev("b", soc=40.0), load=500.0, pv=2000.0)
+    assert (r.wants["a"].mode, r.wants["b"].mode) == (Mode.HOLD, Mode.CHARGE)
