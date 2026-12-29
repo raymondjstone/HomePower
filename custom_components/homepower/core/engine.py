@@ -135,6 +135,7 @@ GOAL_WAIT_PTS = 3.5        # ... and this close while as good a price comes with
 WAIT_ROOM = 4
 LAST_PTS = 1.25            # a point of charge, with what is lost charging it
 EXPORT_REASON = "paid export"
+SUN_AGAIN = timedelta(hours=20)      # a goal due no sooner than this has a day's sun before it
 OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its power may be cut back when it is held: left to charge it
 EVENT_REASON = "grid event"
 LOAD_REASON = "held: a protected load is running"
@@ -389,8 +390,12 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     res.notes.append(f"goal '{g.id}': cannot fully reach {target}% by {deadline:%H:%M} on {names.get(did, did)}")
         if g.source != "grid" and w.export_better:
             res.notes.append(f"goal '{g.id}': exporting pays more than storing right now, so spare solar is left to export")
-        if g.source != "grid" and not w.export_better:
-            for d in devs:          # what is sold below the target the sun would only put back, with the losses: round and round, all afternoon (#1164)
+        # What is sold below the target the sun would only put back, with the losses: round and round, all afternoon (#1164). Due only
+        # after another day's sun, it may be sold in the dear evening, and the goal takes no sun in meanwhile (#1169).
+        later = deadline - w.now >= SUN_AGAIN
+        selling = later and _sells_now(w)
+        if g.source != "grid" and not w.export_better and not later:
+            for d in devs:
                 kept[d.config.device_id] = max(kept.get(d.config.device_id, 0), _sun_top(d, target))
         steady = _same_split(allocs, devs, w.now)
         for d in devs:
@@ -410,7 +415,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             # a grid slot always beats another goal's solar-only entry: that one may draw nothing at all, and the deadline would be missed
             if p > 0 and (did not in out or out[did][2] == "solar" or p > (out[did][0].power_w or 0)):
                 out[did] = (Desired(Mode.CHARGE, p, target_soc=tgt(d)), f"goal '{g.id}'", "both" if g.source == "both" else "grid")
-            elif (p <= 0 and g.source != "grid" and not w.export_better and did not in out
+            elif (p <= 0 and g.source != "grid" and not w.export_better and not selling and did not in out
                   and _soc(d) < (top := _sun_top(d, target)) - (0 if d.commanded is Mode.CHARGE else GOAL_TOLERANCE_PTS)
                   and d.config.caps.power_control):
                 # no grid slot right now: take whatever solar would otherwise be exported (and nothing from the grid), up to the
@@ -423,6 +428,13 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
 def charging_now(d: DevIn) -> bool:
     """It charges, or was told to (not every battery reports its mode)."""
     return d.actual.mode is Mode.CHARGE or d.commanded is Mode.CHARGE
+
+
+def _sells_now(w: World) -> bool:
+    """Is it a time to sell stored energy, by the day plan or, without one, by the prices now?"""
+    if not w.settings.export_discharge:
+        return False
+    return w.day_plan.export_now_w > 0 if w.day_plan is not None else export_pays(w.export_price_now, w.buyback_price, w.settings.wear_cost, w.round_trip)
 
 
 def _sun_top(d: DevIn, target: int) -> int:
