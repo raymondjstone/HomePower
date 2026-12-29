@@ -65,7 +65,7 @@ async def main():
     await must("homepower/device/save", device={"device_id": "a", "name": "A", "kind": "anker_e5000_pro", "connection": {"host": "127.0.0.1", "port": p1}})
     await must("homepower/device/control", device_id="a", enabled=True)
     await must("homepower/device/save", device={"device_id": "x", "name": "X", "kind": "anker_x1", "connection": {"host": "127.0.0.1", "port": p2}})
-    mgr.tests["a"] = {"ok": True, "at": "2026-01-01T00:00:00", "steps": [{"name": "sent charge 100 W", "ok": True, "detail": "battery reports mode=charge, setpoint=100; host 127.0.0.1"}]}
+    mgr.tests["a"] = {"ok": True, "at": "2026-01-01T00:00:00", "steps": [{"name": "sent charge 100 W", "ok": True, "detail": "the battery reports charge, set to 100 W; host 127.0.0.1"}]}
     mgr.confirmed.add("a")
     # Fixed tariff: 30p, 7p at night (buy back at 7p); export pays 30p from a plain export price sensor
     hass.states.async_set("sensor.export_price", "30")

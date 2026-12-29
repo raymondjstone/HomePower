@@ -584,7 +584,7 @@ class ReportsMixin:
                 "reading": {"online_now": bool(st.actual and st.actual.online), "reports_mode": bool(act and act.mode is not None),
                             # (on Auto a battery has no set power to report: what Test control read back counts too, #771)
                             "reports_set_power": bool(act and act.set_power_w is not None) or any(
-                                re.search(r"setpoint=\d", str(s.get("detail") or "")) for s in test.get("steps", [])),
+                                re.search(r"(?:setpoint=|, set to )\d", str(s.get("detail") or "")) for s in test.get("steps", [])),
                             "reports_solar": did in self.manager.pv_seen,
                             "recent_outages": len(getattr(drv, "outages", None) or [])},
                 "control_allowed": bool(a.config.extra.get("control_enabled", True)),

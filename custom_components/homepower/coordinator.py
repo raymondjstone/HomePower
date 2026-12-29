@@ -80,6 +80,10 @@ def _stop(task: asyncio.Task[Actual]) -> None:
         task.exception()
 
 
+def _reports(act: Actual) -> str:
+    return f"the battery reports {act.mode.value}" if act.mode else "the battery does not say its mode"
+
+
 class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, MoreMixin, UpdatesMixin, PowerCutsMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
@@ -1193,7 +1197,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                         drv._cache = None
                     held = await within(a.read())
                 step("sent hold", held.mode is Mode.HOLD,
-                     f"after {waited_h} s the battery reports mode={held.mode.value if held.mode else '?'} (Hold raises its backup reserve to the current charge level)")
+                     f"after {waited_h} s {_reports(held)} (Hold raises its backup reserve to the current charge level)")
             await within(a.apply(want))
             after, waited = None, 0
             # through another integration's entities: some show a new value only at their next refresh (Solis: up to 30 s, #562)
@@ -1211,7 +1215,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 after = await within(a.read())
             ok_mode, ok_pw = follows(after)
             step(f"sent {want.mode.value}" + (f" {want.power_w} W" if want.power_w and caps.power_control else ""), ok_mode and ok_pw,
-                 f"battery reports mode={after.mode.value if after.mode else '?'}, setpoint={None if after.set_power_w is None else round(after.set_power_w)}")
+                 _reports(after) + (", no set power" if after.set_power_w is None else f", set to {round(after.set_power_w)} W"))
             if slow and want.mode is Mode.CHARGE:
                 if drv is not None and hasattr(drv, "_cache"):
                     drv._cache = None
@@ -1254,7 +1258,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                     drv._cache = None
                 final = await within(a.read())
             ok_back = final.could_be(Mode.AUTO)
-            step("handed back", ok_back, f"battery reports mode={final.mode.value if final.mode else '?'}")
+            step("handed back", ok_back, _reports(final))
             if ok_back:
                 self._set_release(device_id, self._snap.devices[device_id], False)
         except Exception as err:  # noqa: BLE001 - report, then still try to hand back
