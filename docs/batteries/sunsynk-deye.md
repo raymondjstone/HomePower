@@ -18,6 +18,7 @@ The register maps from kellerza/sunsynk (MIT) and Deye's Modbus document. Regist
 | `temp_c` | 182 / 586 (0.1 °C − 100) | — | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 72–75 / 516–519 (0.1 kWh) | — | Cycles and the energy check (Insights). |
 | `mode, set_power_w` | What HomePower set for the program slot in force | Another slot → Auto, set again. | Compared with what HomePower wants, to decide whether to send again. |
+| `grid_metered` | 16 (rated power) | From 15 kW up, single-phase: its grid readings are not used for the house. | The house's grid figure. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

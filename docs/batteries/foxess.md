@@ -14,6 +14,7 @@ FoxESS's Modbus protocol for H1 / H3, as the foxess_modbus integration defines i
 | `power_w` | 31022 / 31036 (s16, W, + discharging) | Turned round. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `pv_w` | 31002 + 31005, or 39280 + 39282 (+ 39284 + 39286) on the H1 G2 and newer KH (W) | Strings 3 and 4 of an older KH are not read. | `… Solar power` sensor, the house's use. |
 | `temp_c` | 31023 / 31037 (0.1 °C) | — | Battery temperature (cold-weather checks, health trend). |
+| `mode, set_power_w` | 44000 remote control on / off, 44002 its power | Off → Auto. On: what HomePower sent while the power is still that; else 0 → Hold, and the sign gives Charge / Discharge. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

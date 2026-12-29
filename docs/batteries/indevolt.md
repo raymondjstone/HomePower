@@ -16,7 +16,7 @@ Indevolt's local API document. At least a second between requests; HomePower rea
 | `pv_w` | point 1501 (W) | — | `… Solar power` sensor, solar used. |
 | `own_kwh` | points 6006 / 6007 (kWh) | Both needed. | Cycles and the energy check (Insights). |
 | `temp_c` | point 9012, else 7605 (°C; first generation: pack 1) | — | Battery temperature (cold-weather checks, health trend). |
-| `mode` | 7101 energy mode (4 = realtime) and what HomePower sent | — | Compared with what HomePower wants, to decide whether to send again. |
+| `mode, set_power_w` | 7101 energy mode (4 = realtime) and what HomePower sent | — | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

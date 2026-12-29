@@ -36,6 +36,8 @@ meter to "no"), and its external meter can be added as a smart meter of its own 
 | `firmware` | Input 10112, 6 registers of text, low byte first (every 6 h) |  | Firmware-change notice with what to re-check; picks the scale of its energy counters; Diagnostics. |
 | `own_kwh` | Input 10262–10265: lifetime charged / discharged | 0.01 kWh on firmware 1.0.16/17/19/20.x, 0.1 kWh on 1.0.18.x; on any other firmware **not read** (no guessing). | Cycles sensor and wear-aware sharing; the energy check (and its own round-trip figure); round-trip efficiency (sensor and weekly Health) only while HomePower's counting is shown to miss energy. |
 | `limits`, `eps_w`, `totals` | — | Solarbank only: not read on the X1. | — |
+| `export_limit_w` | Holding 10074–10076, its own export limit (every 5 min) | Percent of 10124, or watts; off → none. | Plans for paid export (Settings > Paid export, optional). |
+| `pack_v` | Each pack's voltage (from `packs`) | Packs that give none are left out. | Health trend (pack voltage spread). |
 
 ## Identity (setup / probe)
 

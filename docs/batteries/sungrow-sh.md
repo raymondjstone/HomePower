@@ -19,6 +19,7 @@ Sungrow's hybrid Modbus document, as the mkaiser Sungrow-SHx-Inverter-Modbus-Hom
 | `pv_w` | 5016 (u32, W) | — | `… Solar power` sensor, solar used. |
 | `own_kwh` | 13040 / 13026 (0.1 kWh) | — | Cycles and the energy check (Insights). |
 | `avail_charge_w`, `avail_discharge_w` | 5634 / 5635 (A) × 13019 (0.1 V) | Whole hundreds of watts; 0 is not reported. | The most a charge asks for now; the available power sensors. |
+| `mode, set_power_w` | 13049 EMS mode, 13050 command, 13051 power | Not in forced EMS → Auto; stop, or a power of 0 → Hold. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

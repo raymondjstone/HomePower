@@ -15,6 +15,7 @@ SolaX's Modbus protocol (Gen4 / Gen5 remote control), as the homeassistant-solax
 | `temp_c` | 0x0018 (°C) | The colder of the two where there is a second (0x0131). | Battery temperature (cold-weather checks, health trend). |
 | `pv_w` | 0x000A + 0x000B (W) | Gen5, Gen6: inputs 3 and 4 as well (0x0124; Gen6 also 0x002C to 0x0030). | `… Solar power` sensor, solar used. |
 | `grid_w` | 0x0046 (s32, W, + export) | Turned round. | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
+| `mode, set_power_w` | What HomePower sent last | After a restart: Auto, so it is sent again. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

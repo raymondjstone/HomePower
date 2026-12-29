@@ -16,6 +16,8 @@ uses the Venus E v3's (from a scan of one in marstek_venus_modbus's issue #315; 
 | `ac_w` | 32202 (s32) / 30006 (s16), W | — | The house figure (`core/models.battery_ac_w`). |
 | `temp_c` | 35011, its coldest cell (0.1 °C; 1 °C on E v1/v2) | The hottest (35010) or its electronics' (35000) where it has none. | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 33000–33003 (0.01 kWh) | Both needed. | Cycles and the energy check (Insights). |
+| `inner_temp_c` | 35000 (0.1 °C) | — | Health trend (running hot). |
+| `mode, set_power_w` | 42000 RS485 control, 42010 forced mode, 42020 / 42021 charge / discharge power | RS485 control off → Auto; on with nothing forced → Hold. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

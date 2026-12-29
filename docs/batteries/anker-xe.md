@@ -32,6 +32,7 @@ lifetime totals are not read, until it is known.
 | `own_kwh` | Input 10262–10265: lifetime charged / discharged, 0.1 kWh (once a minute) | Both 0 means the firmware does not keep them (not reported). These count at the cells (charging about 10 % below the AC side, discharging about 15 % above, seen on an E5000 Pro). | Cycles sensor and wear-aware sharing; the energy check (and its own round-trip figure); round-trip efficiency (sensor and weekly Health) only while HomePower's counting is shown to miss energy. |
 | `totals` | Input 10022 charge, 10024 discharge, 10026 load, 10030 grid import, 10034 grid export: 32-bit, 0.1 kWh | Never allowed to go down; a first value or a jump over 5 kWh is taken only when the next read agrees; not read until the word order is known. | `… own total …` sensors (TOTAL_INCREASING, for the Energy dashboard). |
 | `firmware`, `alarms`, `packs`, `inner_temp_c`, `pv_strings`, `pv_total_w`, `off_grid`, `grid_metered` | — | X1 only: not read on this model. | — |
+| `eps_w` | Input 10233–10234, signed 32-bit W: what the off-grid (backup) port gives now (read every cycle) | A model that refuses the register is not asked again; any other failure leaves it unknown this cycle. | `… Backup port power` sensor; the battery card on Overview ("backup" figure). |
 
 ## Identity (read when the battery is added or probed)
 

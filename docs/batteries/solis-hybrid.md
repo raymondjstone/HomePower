@@ -16,6 +16,8 @@ Solis's hybrid Modbus document (input registers FC04, holding FC03 / FC16), as t
 | `pv_w` | 33057 (u32, W) | — | `… Solar power` sensor, the house's use. |
 | `pv_ext_w` | 33314–33315 (i32, W), meter 2 | Only when 33300's high byte is 3 ("grid + PV inverter") and meter 2 has a voltage (33302); below 0 (the inverter's standby use at night) counts as 0. | The house's use. |
 | `temp_c` | 34350 (0.1 °C), its coldest cell | The hottest (34351) where that reads 0. | Battery temperature (cold-weather checks, health trend). |
+| `inner_temp_c` | 34351 (0.1 °C) | — | Health trend (running hot). |
+| `mode, set_power_w` | 43135 force mode, 43136 / 43129 charge / discharge power (10 W) | None forced → Auto. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

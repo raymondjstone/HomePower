@@ -19,6 +19,8 @@ AlphaESS's own Modbus register list (holding registers, FC03 / FC16), as the alp
 | `soh` | 0x011B (0.1 %) | — | `… State of health` sensor. |
 | `own_kwh` | 0x0120 / 0x0122 (u32, 0.1 kWh) | Both needed. | Cycles and the energy check (Insights). |
 | `mode, set_power_w` | dispatch block 0x0880–0x088A | Dispatch on: its power and direction. | Compared with what HomePower wants, to decide whether to send again. |
+| `inner_temp_c` | 0x0110 (0.1 °C), its hottest cell | — | Health trend (running hot). |
+| `avail_charge_w`, `avail_discharge_w` | 0x012C / 0x012D (W) | — | The most a charge asks for now; the available-power sensors. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

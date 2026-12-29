@@ -17,6 +17,8 @@ Huawei's SUN2000 Modbus interface definitions, as the huawei-solar library (wlcr
 | `temp_c` | 37022 (0.1 °C) | — | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 37066 / 37068 (0.01 kWh) and the second unit's 37753 / 37755, added up | Both needed. 37780 / 37782 only where the second unit's are not answered. | Cycles and the energy check (Insights). |
 | `mode, set_power_w` | 47100 forcible mode, 47247 / 47249 powers | — | Compared with what HomePower wants, to decide whether to send again. |
+| `avail_charge_w`, `avail_discharge_w` | 37046 / 37048 (u32, W) | — | The most a charge asks for now; the available-power sensors. |
+| `status` | 37762 (both units), else 37000 | — | `… Operating status` sensor. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 
