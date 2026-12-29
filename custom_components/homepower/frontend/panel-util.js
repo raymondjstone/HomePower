@@ -47,6 +47,7 @@ const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g
 
 const CSS = `
 :host{color-scheme:light;--hp-ok:#166534;--hp-warn:#b45309;--hp-err:#b91c1c;--hp-auto:#1d4ed8;--hp-charge:#15803d;--hp-discharge:#b45309;--hp-hold:#4b5563;--hp-solar:#ca8a04;--hp-gas:#c2410c}
+ha-icon{display:inline-flex;vertical-align:middle;min-width:var(--mdc-icon-size,24px);min-height:var(--mdc-icon-size,24px)}
 :host([dark]){color-scheme:dark;--hp-ok:#4ade80;--hp-warn:#fbbf24;--hp-err:#f87171;--hp-auto:#60a5fa;--hp-charge:#4ade80;--hp-discharge:#fbbf24;--hp-hold:#9ca3af;--hp-solar:#fde047;--hp-gas:#fb923c}
 :host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,Roboto,sans-serif))}
 *{box-sizing:border-box}

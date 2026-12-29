@@ -269,6 +269,11 @@ const typing = await page.evaluate(() => {
 });
 must("a field on the page being typed in holds the readings back (#1116)", JSON.stringify(typing) === "[false,true,false,false]", JSON.stringify(typing));
 
+// an icon has its room before its picture is there (here it never comes), so that nothing moves when it does (#1120)
+const icons = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();
+  return [...p.shadowRoot.querySelectorAll("nav ha-icon, main ha-icon")].filter((e) => e.closest("[hidden]") === null).map((e) => [e.getBoundingClientRect().width, parseFloat(getComputedStyle(e).getPropertyValue("--mdc-icon-size")) || 24]); });
+must("icons have their room from the start (#1120)", icons.length > 5 && icons.every(([w, s]) => w >= s - 0.5), JSON.stringify(icons.slice(0, 6)));
+
 // printed, the plan's bars and the charts' keys keep their colours, which browsers otherwise leave out (#1110)
 await page.emulateMedia({ media: "print" });
 const ink = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();
