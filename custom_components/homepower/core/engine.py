@@ -398,6 +398,15 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             for d in devs:
                 kept[d.config.device_id] = max(kept.get(d.config.device_id, 0), _sun_top(d, target))
         steady = _same_split(allocs, devs, w.now)
+        # The goal due first keeps what it takes of the house limit now, also on batteries this goal charges too: another one put on
+        # top went over it, and the limit then stopped the battery that the first goal could spare least (#1173)
+        room: int | None = None
+        has: dict[str, int] = {}
+        for a in res.allocs:
+            if a.goal != g.id and a.start <= w.now < a.end:
+                has[a.device_id] = max(has.get(a.device_id, 0), a.power_w)
+        if any(d.config.device_id in has for d in devs) and (limit := _house_ceiling(w, devs, deadline)) is not None:
+            room = max(0, limit - sum(has.values()))
         for d in devs:
             did = d.config.device_id
             p = steady.get(did) or power_now(allocs, did, w.now)
@@ -412,6 +421,10 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             # Nor faster for the last point of charge, which is read only once it is there, where the next half-hour costs no more (#1165).
             elif 0 < cur < p and tgt(d) - _soc(d) <= 1 and _can_wait(d, p - cur, slots, allocs, w.now):
                 p = cur
+            if room is not None and (more := p - has.get(did, 0)) > 0:
+                more = min(more, room) if d.config.caps.power_control or more <= room else 0
+                p = has.get(did, 0) + more if has.get(did, 0) + more >= MIN_POWER_W else 0
+                room -= more if p else 0
             # a grid slot always beats another goal's solar-only entry: that one may draw nothing at all, and the deadline would be missed
             if p > 0 and (did not in out or out[did][2] == "solar" or p > (out[did][0].power_w or 0)):
                 out[did] = (Desired(Mode.CHARGE, p, target_soc=tgt(d)), f"goal '{g.id}'", "both" if g.source == "both" else "grid")
