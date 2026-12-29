@@ -441,7 +441,7 @@ p.live.alerts = [];
   must("more: bill check (#410)", mx.includes("Bill check") && mx.includes("12.5 / 10") && mx.includes("(+25%)") && mx.includes("Further apart than 10%") && mx.includes("(not counted whole)"));
   must("more: panels against the forecast (#415)", mx.includes("Panels against the forecast") && mx.includes("0.7 of the forecast") && mx.includes("worth a look") && mx.includes("11-01: 0.9"));
   must("more: charge readings (#416)", mx.includes("Charge readings") && mx.includes("jumped 31% to 22%") && mx.includes("sat at 5% while 1.2 kWh flowed") && mx.includes("Garage &lt;b&gt;"));
-  must("more: year in review (#419)", mx.includes("Year in review") && mx.includes("2026 (3 months recorded)") && mx.includes("01-2026") && !mx.includes("null") && mx.includes("<td>02-2026</td><td>–</td><td>–</td><td>–</td>"));
+  must("more: year in review (#419)", mx.includes("Year in review") && mx.includes("2026 (3 months recorded)") && mx.includes("01-2026") && !mx.includes("null") && mx.includes("<td class=\"nw\">02-2026</td><td>–</td><td>–</td><td>–</td>"));
   const stx = p._settingsView();
   must("more: settings fields (#410-#419)", ["st-bill_kwh_entity", "st-heat_entities", "st-preview_time", "st-notify_routes", "st-octopus_region", "st-good_time_sensors", "do-export-setup"].every((k) => stx.includes(k)));
   must("more: heating now (#413)", stx.includes("water_heater.tank raised to 55 (your own 50)"));

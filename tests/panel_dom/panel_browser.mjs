@@ -223,6 +223,8 @@ for (const tab of tabs) {
     const put = [...window.__panel.shadowRoot.querySelectorAll(".chk .it > div, .card h2, .legend button.lg")].map((e) => { const n = document.createTextNode("Solarbatterie_Dachgeschosswohnung"); e.prepend(n); return n; });
     const fits = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2;
     put.forEach((n) => n.remove()); return fits; }));
+  must(`narrow phone, tab ${tab}: dates in tables stay on one line (#1119)`, await page.evaluate(() => [...window.__panel.shadowRoot.querySelectorAll(".tbl td")]
+    .filter((e) => /^\d\d-\d\d-\d{4}$/.test(e.textContent.trim())).every((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length === 1; })));
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
