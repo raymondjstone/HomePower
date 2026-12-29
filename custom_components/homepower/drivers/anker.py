@@ -92,6 +92,7 @@ class AnkerModbusDriver:
         self._warned_unknown = False                   # logged once that a hand-back was skipped (original mode unknown)
         self._restore_val: int | None = int(orig["restore"]) if isinstance(orig, dict) and isinstance(orig.get("restore"), int) else None
         # X1: the comms watchdog it had before HomePower set its own (put back on hand-back, saved with the work mode)
+        self._watchdog_left: int | None = None         # the user's own, where putting it back was refused (#1147)
         self._watchdog_orig: int | None = int(orig["watchdog"]) if isinstance(orig, dict) and isinstance(orig.get("watchdog"), int) else None
         # X1: handed back to a mode the Anker app runs (16 dynamic tariff, 20 app-managed) and when (monotonic). Writing it does
         # not start the app's schedule again (afewyards/anker-x1-ha, firmware 1.0.19.16): the user is told to choose it in the app
@@ -168,9 +169,11 @@ class AnkerModbusDriver:
             now = (await self.client.read_holding(WATCHDOG_REG, 1))[0]
             if now == WATCHDOG_SECONDS and now != self._watchdog_orig:     # still HomePower's: put the user's back
                 await self.client.write_register(WATCHDOG_REG, self._watchdog_orig)
+            self._watchdog_left = None
         except ModbusError as err:
             if err.code is None:
                 raise                   # no answer: the whole hand-back is retried
+            self._watchdog_left = self._watchdog_orig
             _LOGGER.warning("%s: could not put the comms watchdog back: %s", self.config.device_id, err)
 
     async def close(self) -> None:
@@ -850,7 +853,10 @@ class AnkerModbusDriver:
                 except ModbusError as err:
                     if err.code is None:
                         raise
+                    wd = self._watchdog_left
                     _LOGGER.warning("%s: could not read the comms watchdog, so it will not be put back: %s", self.config.device_id, err)
+            if wd == WATCHDOG_SECONDS and self._watchdog_left is not None:
+                wd = self._watchdog_left        # still HomePower's own
             self._watchdog_orig = wd
             self._restore = cur_mode
             self.app_mode_handback = None

@@ -367,3 +367,23 @@ def test_a_register_map_battery_says_why_it_is_offline():
     assert not run(drv.read()).online and drv.last_error == "its answer was shorter than asked for"
     c.fail = None
     assert run(drv.read()).online and drv.last_error is None
+
+
+def test_an_x1_watchdog_refused_on_hand_back_is_put_back_at_the_next_one():
+    """#1147: HomePower's own 600 s was saved as the user's at the next takeover."""
+    for unreadable in (False, True):
+        c = Units({MODE_REG: 1, WATCHDOG_REG: 77})
+        drv = anker(c, extra={"watchdog": True})
+        run(drv.apply(Desired(Mode.HOLD)))
+        c.refuse = {WATCHDOG_REG}
+        run(drv.apply(Desired(Mode.AUTO)))
+        assert c.regs[WATCHDOG_REG] == WATCHDOG_SECONDS and c.regs[MODE_REG] == 1
+        c.refuse = {WATCHDOG_REG} if unreadable else set()
+        run(drv.apply(Desired(Mode.HOLD)))
+        c.refuse = set()
+        run(drv.apply(Desired(Mode.AUTO)))
+        assert c.regs[WATCHDOG_REG] == 77
+        c.regs[WATCHDOG_REG] = WATCHDOG_SECONDS                                    # put back: from now on 600 s is the user's own
+        run(drv.apply(Desired(Mode.HOLD)))
+        run(drv.apply(Desired(Mode.AUTO)))
+        assert c.regs[WATCHDOG_REG] == WATCHDOG_SECONDS
