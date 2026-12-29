@@ -145,9 +145,11 @@ async def main():
     coord.release_all = watch
     await mgr.set_safe(True)
     assert order == [(True, True)] and mgr.paused and mgr.safe, order
+    assert coord.view()["safe"] and coord.view()["paused"]        # (an open page follows it, #1088)
     coord.release_all = real
     await mgr.set_safe(False)
     assert not mgr.paused and not mgr.safe
+    assert not coord.view()["safe"]
     print("safe     : paused before handing back")
     # a manual override is kept over a restart (saved with the runtime state, read back by a new manager)
     from custom_components.homepower.core.models import Desired

@@ -54,6 +54,15 @@ change("two-b", { schedules: [{ ...sched, start: "04:10", end: "05:20", enabled:
 await live("two-b");
 must("the open Schedules tab shows it", root.textContent.includes("04:10 – 05:20") && !root.querySelector('[data-toggle="night"]').checked);
 
+// the switches at the top follow what was switched elsewhere (#1088)
+for (const [flag, on, off] of [["safe", "Leave safe mode", "Safe mode"], ["paused", "Resume control", "Pause control"], ["backup", "Backup: ON", "Backup mode"], ["away", "Away: ON", "Away mode"]]) {
+  const said = () => [...root.querySelectorAll("header button")].map((b) => b.textContent);
+  push({ ...payload.get.live, config_tag: "two-b", [flag]: true }); await wait(30);
+  must(`${flag} on elsewhere shows here`, said().includes(on) && !said().includes(off), said().join(" | "));
+  push({ ...payload.get.live, config_tag: "two-b", [flag]: false }); await wait(30);
+  must(`...and off`, said().includes(off) && !said().includes(on), said().join(" | "));
+}
+
 // a form is open: it waits, and the update after it closes brings the change
 const before = gets;
 change("three", { schedules: [{ ...sched, start: "05:00", end: "06:00" }] });

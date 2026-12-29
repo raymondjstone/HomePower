@@ -756,7 +756,7 @@ class ReportsMixin:
             "house_w": house_w,
             "grid_w": self.last_grid, "grid_source": self.grid_source, "grid_silent": list(self.grid_silent), "grid_age_s": None if self.grid_age_s is None else round(self.grid_age_s),
             "now": now.isoformat(),
-            "paused": self.paused, "backup": self.backup_active, "backup_by": self.backup_by(), "away": self.away,
+            "paused": self.paused, "safe": bool(getattr(self.manager, "safe", False)), "backup": self.backup_active, "backup_by": self.backup_by(), "away": self.away,
             "alerts": sorted(self.alerts.active() - set(getattr(self.manager, "suppressed", {}))), "notes": self.last_result.notes,
             "suppressed": self._suppressed_view(),
             "alert_text": {k: v for k in self.alerts.active() if (v := self._alert_msgs.get(k))},   # each alert in full (the Copy button)
