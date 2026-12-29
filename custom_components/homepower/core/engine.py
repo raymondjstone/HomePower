@@ -455,7 +455,10 @@ def _crumb(allocs: list[Alloc], d: DevIn, now: datetime) -> bool:
     mine = [a for a in allocs if a.device_id == d.config.device_id]
     here = sum(a.power_w * (a.end - max(a.start, now)).total_seconds() / 3600 for a in mine if a.start <= now < a.end)
     ends = max((a.end for a in mine if a.start <= now < a.end), default=now)
-    return here < SOC_MARGIN / 100 * d.config.caps.capacity_wh and any(a.start > ends for a in mine) and not any(a.start == ends for a in mine)
+    if goes_on := [a.price for a in mine if a.start == ends]:
+        # (then only at a dearer price, and only the point that a level on the edge comes and goes by, #1166)
+        return here < LAST_PTS / 100 * d.config.caps.capacity_wh and min(goes_on) < max((a.price for a in mine if a.start <= now < a.end), default=0.0)
+    return here < SOC_MARGIN / 100 * d.config.caps.capacity_wh and any(a.start > ends for a in mine)
 
 
 def _house_ceiling(w: World, devs: list[DevIn], deadline: datetime) -> int | None:

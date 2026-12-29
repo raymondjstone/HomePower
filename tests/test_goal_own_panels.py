@@ -62,3 +62,20 @@ def test_what_can_wait_for_the_next_half_hour(next_price, gap, booked, waits):
     assert not _can_wait(d, 2000, slots, allocs, NOON)                                  # more than a point of charge
     assert not _can_wait(d, 200, slots[:1], [], NOON) and not _can_wait(d, 200, slots, [], NOON - half)
     assert _later_wh(slots, d, NOON) == (3000 if next_price == 30 else 0) and _later_wh(slots, d, NOON - half) == _later_wh([], d, NOON) == 0
+
+
+@pytest.mark.parametrize("minute, capacity, starts", [(50, 5000, False), (50, 1000, True), (0, 5000, False)])
+def test_a_level_on_the_edge_of_a_point_does_not_start_and_stop_it(minute, capacity, starts):
+    """58 % and nothing due before the cheap half-hours, 57 % and one point due in the dear one: every other minute (#1166)."""
+    from core.engine import _crumb
+    half, start = timedelta(minutes=30), NOON.replace(hour=14)
+    d = DevIn(DeviceConfig("b", "b", "x", Capabilities(capacity, 1200, 1200, 10)), Actual(True, soc=57.0, power_w=0.0))
+    now = start + timedelta(minutes=minute % 30)
+    w = 50 * 3600 / (start + half - now).total_seconds()                                # 50 Wh due in this half-hour
+    allocs = [Alloc("b", now, start + half, round(w), 24.0), Alloc("b", start + half, start + 2 * half, 1200, 18.0)]
+    assert _crumb(allocs, d, now) is not starts
+    assert _crumb(allocs[:1], d, now) is False                                          # its last: it is what there is
+    more = [Alloc("b", now, start + half, round(w * 1.5), 24.0), allocs[1]]
+    assert _crumb(more, d, now) is False                                                # more than a point: it starts
+    same = [allocs[0], Alloc("b", start + half, start + 2 * half, 1200, 24.0)]
+    assert _crumb(same, d, now) is False                                                # no dearer than the next: it may as well start
