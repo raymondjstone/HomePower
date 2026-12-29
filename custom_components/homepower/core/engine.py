@@ -901,6 +901,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             for did, p in peak_shave(drawn, S.import_limit_w, cands).items():
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
                 res.reasons[did] = "peak shaving"
+                if not _spent(by_id[did]):          # (one told to discharge that gives nothing would keep its share of the discharge limit, #1174)
+                    for other, x in res.wants.items():
+                        if x.mode is Mode.DISCHARGE and _idle_spent(by_id[other]) and res.reasons[other] != "manual override":
+                            res.wants[other] = Desired(Mode.HOLD, reserve_soc=x.reserve_soc)
+                            res.reasons[other] += f" (held: down at its own reserve of {by_id[other].kept_pct}%)"
         if S.export_limit_w:
             # (the emptiest first: of two alike the first is trimmed first, #1167)
             discharging = {did: max(0.0, -(by_id[did].actual.power_w or 0.0)) for did, x in sorted(res.wants.items(), key=lambda kv: by_id[kv[0]].actual.soc or 0.0)

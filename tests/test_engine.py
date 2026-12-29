@@ -1195,6 +1195,18 @@ def test_at_its_reserve_a_battery_on_hold_or_told_by_hand():
     assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].reserve_soc is None, "the user's own order goes out as it is"
 
 
+def test_told_to_discharge_at_its_reserve_it_leaves_the_limit_to_one_that_shaves():
+    """A schedule has only the empty one: beside a battery that shaves the peak it kept most of the discharge limit (#1174)."""
+    def told(soc=20.0, by_hand=False, other=60.0):
+        order = {"overrides": {"a": Desired(Mode.DISCHARGE, 2000)}} if by_hand else {"schedules": [replace(sched(mode=Mode.DISCHARGE, power=2000), device_ids=frozenset("a"))]}
+        return compute(world([replace(dev(soc=soc), kept_pct=20), dev("b", soc=other)], now=datetime(2026, 6, 9, 21, 30, tzinfo=UTC), grid_w=5500.0,
+                             settings=Settings(import_limit_w=3000, peak_shaving=True, discharge_cap_w=2500), **order))
+    r = told()
+    assert r.wants["a"].mode is Mode.HOLD and r.reasons["a"].endswith("(held: down at its own reserve of 20%)") and r.wants["b"].power_w == 2500
+    assert told(soc=50.0).wants["a"].power_w == told(by_hand=True).wants["a"].power_w == 2000
+    assert told(other=10.0).wants["a"].power_w == 2000, "no other to give it"
+
+
 def test_one_that_gives_nothing_does_not_hold_the_others():
     """At its own reserve it sells nothing and has no charge to give; one that discharges all the same does (#1152)."""
     now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
