@@ -40,4 +40,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 Remote control (57348 = 4) is switched on first: the remote-control registers apply only in it.
 
+## Backup reserve
+
+Holding 57352, the reserved energy for backup: a float, %, 0–100. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

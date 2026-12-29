@@ -38,4 +38,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Hold | Forcible charge at 0 W. |
 | Auto | 47100 = 0 (stop), 47249 = 0, 47083 = 0. |
 
+## Backup reserve
+
+Holding 47102, *Backup power SOC*: 0.1 %, 0–100 %. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

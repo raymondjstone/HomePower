@@ -45,4 +45,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 Remote EMS is switched on before the control mode is written: the control mode applies only in it. Remote EMS left on after a
 restart reads as the mode its control mode says, so it is handed back.
 
+## Backup reserve
+
+Holding 40046, *[ESS] Backup SOC*: 0.1 %, 0–100 %. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

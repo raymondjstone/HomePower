@@ -59,7 +59,7 @@ lifetime totals are not read, until it is known.
 Settings sheet (`core/device_settings.py`): operating mode (only the modes in the battery's own mode mask, input 32774),
 charging limit 60000 (80–100 %), discharge limit 60001 (0–20 %), backup reserve 60002 (only while the reserve switch 60003 is
 on; kept between the discharge and charge limits); setting mask 32775 decides which are offered. The reserve switch itself is
-read-only (set in the Anker app).
+read-only here: it is set in the Anker app, or on the battery's card on the Inverters tab with your Anker login.
 
 ## Home Assistant sensors for this battery
 

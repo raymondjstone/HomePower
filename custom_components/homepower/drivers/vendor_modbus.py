@@ -63,6 +63,7 @@ def coldest(low: float | None, high: float | None) -> float | None:
 SUN_W = 50.0             # solar worth taking into account
 SUN_REFRESH_S = 9.0      # with it, a command worked out from it is worked out again this often
 FULL_PCT = 98.0          # from here a battery takes hardly any surplus
+KEPT_EVERY_S = 600.0     # the reserve set in the inverter is read this often, and at once after a change from here
 
 
 def ac_side(mode: Mode, watts: int, solar_w: float | None, house_w: float | None, soc: float | None) -> int:
@@ -100,6 +101,7 @@ class VendorModbusDriver:
         self._on_orig = on_orig
         self._held: Desired | None = None     # the last command sent while HomePower holds the battery (None: handed back)
         self._sent_at = 0.0
+        self._kept, self._kept_at = 0, float("-inf")      # the charge its own reserve keeps back, and when that was read (#1137)
         self._top: int | None = None          # the hardware's most, where the battery's limit is set above it (#760)
 
     async def close(self) -> None:
@@ -156,6 +158,26 @@ class VendorModbusDriver:
             await self.client.write_multiple(addr, [value])
         else:
             await self.client.write_register(addr, value)
+        self._kept_at = float("-inf")
+
+    def kept_back(self) -> int:
+        """The charge (%) its own reserve keeps back from everyday use, as last read; 0 where it gives none."""
+        return self._kept
+
+    def _keeps(self, r: Reserve) -> int:
+        return r.level or 0
+
+    async def _read_kept(self) -> None:
+        """The reserve with the slow readings (#1137). A miss leaves the last one: it never makes the battery offline."""
+        if time.monotonic() - self._kept_at < KEPT_EVERY_S:
+            return
+        self._kept_at = time.monotonic()
+        try:
+            got = await self.reserve()
+        except (ModbusError, ValueError) as err:
+            _LOGGER.debug("%s: its backup reserve could not be read: %s", self.config.device_id, err)
+            return
+        self._kept = 0 if got is None else self._keeps(got)
 
     # ------------------------------------------------------------------ to be provided
     async def _read(self) -> Actual:
@@ -183,6 +205,8 @@ class VendorModbusDriver:
             _LOGGER.debug("%s read failed: %s", self.config.device_id, err)
             return Actual(online=False, gone=known_down(err))
         self.last_error = None
+        if actual.online:
+            await self._read_kept()
         return actual if self._top is None else replace(actual, set_power_top_w=self._top)
 
     async def probe(self) -> dict[str, Any]:

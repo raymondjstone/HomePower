@@ -1309,7 +1309,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **Home battery view:** one card on Overview (and the optional dashboard card) shows all batteries as one: total charge,
   stored and usable energy, flow, and how long it will last or take to fill (with what the batteries lose on the way in and
   out, once their round trip has been measured, and up to a battery's own charge limit where it has one). Usable is what is above each battery's minimum, or
-  above its own backup reserve where that is higher (read from Anker, EcoFlow STREAM and Tesla batteries).
+  above its own backup reserve where that is higher (read from Anker, EcoFlow STREAM, Tesla, FoxESS, Huawei, Sigenergy, Sungrow, SolarEdge and Victron batteries).
   Paid export, holding for dearer hours, goals that follow your usual use and the overnight charge size leave that reserve out too.
 - **Priority:** when a total power limit does not leave enough for every battery, the one with the lower priority number gets
   its power first. To keep a battery until the others have run down, use the Reserve role:

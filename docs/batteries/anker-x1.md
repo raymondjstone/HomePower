@@ -114,4 +114,9 @@ PV1–PV8 `… PVn voltage`, `… PVn current`, `… PVn power` (V × A).
   documents and Home Assistant integrations name them (`core/device_details.py`), so anything not described here can still be seen.
 * All readings go into the bug-report file with serial numbers, addresses and keys removed.
 
+## Backup reserve
+
+The X1 has its reserve in Anker's cloud only, not in a register: with your Anker login (the one for its schedules) it is
+read and changed on its card on the Inverters tab, up to 80 %, the highest the app's own slider is known to give.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

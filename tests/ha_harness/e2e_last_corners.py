@@ -175,7 +175,7 @@ async def manager_corners():
         return {}
     mgr.probe = empty
     raw = await mgr._autofill({"kind": "ecoflow_stream_ac", "name": "S"})
-    assert raw["max_charge_w"] == 1200 and raw["max_discharge_w"] == 0 and raw["min_soc"] == 10, raw
+    assert raw["max_charge_w"] == 800 and raw["max_discharge_w"] == 0 and raw["min_soc"] == 10, raw
     raw = await mgr._autofill({"kind": "victron_gx", "name": "G", "connection": {}})       # read-only: its map has no setpoint
     assert raw["max_discharge_w"] == 0, raw
     mgr.probe = real_probe

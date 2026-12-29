@@ -38,4 +38,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 After a restart while held, ESS mode 3 with HomePower's saved ESS mode reads as Hold, so it is handed back; ESS mode 3 set by another tool reads as unknown and is left alone.
 
+## Backup reserve
+
+Holding 2901, ESS *Minimum SOC (unless grid fails)*: 0.1 %, in steps of 5 % (written with function 6). Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

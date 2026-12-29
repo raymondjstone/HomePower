@@ -32,4 +32,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Hold | The same with its solar, up to the house's use (31016; H3 31029-31): the surplus charges the battery, or goes out when it is full. |
 | Auto | 44000 = 0. |
 
+## Backup reserve
+
+Holding 41011, *Min SoC (On Grid)*: whole %, 10–100. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

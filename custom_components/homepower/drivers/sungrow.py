@@ -116,6 +116,9 @@ class SungrowDriver(VendorModbusDriver):
             return replace(got, note="The inverter's backup mode is off: it keeps this charge back only while that is on.")
         return got
 
+    def _keeps(self, r: Reserve) -> int:
+        return 0 if r.note else super()._keeps(r)            # (its backup mode is off: nothing is kept back)
+
     async def _command(self, desired: Desired) -> None:
         w = self.client.write_register
         if desired.mode is Mode.AUTO:

@@ -37,4 +37,9 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Hold | 13050 = 0xCC (stop) in forced EMS. |
 | Auto | 13050 = 0xCC, then 13049 = the EMS mode it had (self-consumption if it is forced and the mode it had is unknown; an EMS mode HomePower never changed is left as it is). |
 
+## Backup reserve
+
+Holding 13099, *Battery Reserved SoC for Backup*: whole %, 0–100 (written with function 6). Holding 13074 says whether the
+inverter's backup mode is on (0x55 = off): it keeps the charge back only while that is on, and the card says so. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

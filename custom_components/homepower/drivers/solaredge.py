@@ -160,6 +160,7 @@ class SolarEdgeDriver(VendorModbusDriver):
 
     async def set_reserve(self, level: int, on: bool | None = None) -> None:
         await self.client.write_multiple(RESERVED, to_f32(level))
+        self._kept_at = float("-inf")
 
     async def _set(self, cur: list[int], addr: int, values: list[int]) -> None:
         """Write a setting only when it differs from what the inverter holds (they are kept in its memory)."""

@@ -33,4 +33,9 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Auto | Backup reserve, operation mode and grid charging back as they were. |
 | Discharge | Not offered. |
 
+## Backup reserve
+
+The integration's backup reserve number: Tesla takes 0–80 % or 100 %. Read when the Inverters tab asks for it, and written only when you change it on the battery's card there. While HomePower has it raised for a Hold or a
+charge, the card shows your own level and it cannot be changed. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
+
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).
