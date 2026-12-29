@@ -111,7 +111,7 @@ class LossLog:
     def view(self, did: str, today: str, days: int = 7) -> dict[str, Any] | None:
         """The last `days` whole days (today left out: it is not over) and their averages; None with no whole day yet."""
         rows: list[dict[str, Any]] = []
-        left_out = 0
+        left_out, paid, priced = 0, 0.0, 0.0
         for day in sorted(d for d in self.days if d < today)[-days:]:
             r = self.days[day].get(did)
             if r is None:
@@ -121,6 +121,7 @@ class LossLog:
                 continue
             loss = self._loss(r)
             price = (r["cost"] or 0.0) / r["priced"] if r["priced"] else None
+            paid, priced = paid + (r["cost"] or 0.0), priced + (r["priced"] or 0.0)
             rows.append({"day": day, "in_kwh": round(r["in"] or 0.0, 2), "out_kwh": round(r["out"] or 0.0, 2),
                          "loss_kwh": None if loss is None else round(loss, 2),
                          "cost": None if loss is None or price is None else round(loss * price, 3),
@@ -136,6 +137,7 @@ class LossLog:
                 "loss_kwh_day": round(sum(x["loss_kwh"] for x in known) / len(known), 2) if known else None,
                 "cost_day": round(sum(x["cost"] for x in costed) / len(costed), 3) if costed else None,
                 "idle_kwh_day": round(sum(x["idle_kwh"] for x in rows) / len(rows), 2),
+                "charge_price": round(paid / priced, 5) if priced else None,       # what a kWh going in cost: putting back what drained away costs that
                 # more lost than went in: the rest came out of what it already held (standby drain, its own column), so a share
                 # of what went in says nothing ("153.8% of what went in", #399)
                 "share": round(100 * lost / put_in, 1) if put_in >= 0.5 and lost <= put_in else None,

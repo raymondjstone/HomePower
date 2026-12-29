@@ -100,6 +100,17 @@ async def main():
     assert coord._full_due("a", now) is False                         # only with the room let off
     v = coord.extras_view(now, flat)
     assert v["full_charge"]["a"]["overdue"] and v["idle_year"]["a"] is not None and v["idle_year"]["a"] > 0, v
+    # #1130: at what its charging cost (0.10), as its losses are; the average price only while that is not known
+    drain = coord.losses.view("a", today)["idle_kwh_day"]
+    assert abs(v["idle_year"]["a"] - drain * 0.1 * 365) < 0.05, (v["idle_year"], drain)
+    kept = {d: dict(r["a"]) for d, r in coord.losses.days.items() if "a" in r}
+    for r in coord.losses.days.values():
+        if "a" in r:
+            r["a"]["cost"], r["a"]["priced"] = 0.0, 0.0
+    dearer = coord.extras_view(now, flat)["idle_year"]["a"]
+    assert abs(dearer - drain * coord._avg_price(flat, now) * 365) < 0.05, dearer
+    for d, r in kept.items():
+        coord.losses.days[d]["a"] = r
     save(full_charge_lift=True)
     assert coord._full_due("a", now)
     coord.full_charge.observe("a", 100, today)                        # full again: the reminder is taken down

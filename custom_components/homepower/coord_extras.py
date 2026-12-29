@@ -360,7 +360,8 @@ class ExtrasMixin:
             out["full_charge_days"], out["full_charge_lift"] = s.full_charge_days, s.full_charge_lift
         if s.losses_report:
             price = self._avg_price(rates, now)
-            out["idle_year"] = {did: yearly(v.get("idle_kwh_day"), price) for did in names if (v := self.losses.view(did, today))}
+            out["idle_year"] = {did: yearly(v.get("idle_kwh_day"), price if v.get("charge_price") is None else v["charge_price"])
+                                for did in names if (v := self.losses.view(did, today))}      # (priced as its losses are, #1130)
         if s.payback_cost:
             days = sorted(d for d in self.ledger.days if d < today)[-PAYBACK_RATE_DAYS:]
             rate = sum(self.ledger.saved(d) for d in days) / len(days) if len(days) >= 7 else None
