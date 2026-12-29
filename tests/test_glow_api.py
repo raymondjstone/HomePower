@@ -106,6 +106,7 @@ def test_odd_answers():
         assert G._stamp(1e20) is None and G._stamp(float("nan")) is None and G._stamp(True) is None and G._stamp(0).year == 1970
         assert G._parse_single_reading("x") is None and G._parse_iso_datetime(5) is None and G._parse_iso_datetime("soon") is None
         assert G._parse_iso_datetime("2026-01-01T00:00:00").tzinfo == UTC and G._as_float(float("inf")) is None
+        assert G._parse_iso_datetime("2026-07-01T01:00:00+01:00") == G._parse_iso_datetime("2026-07-01T00:00:00Z")      # (its own offset kept)
         assert G._parse_tariff({"plan": [{"planDetail": "x"}]}) is None
     run(t)
 
