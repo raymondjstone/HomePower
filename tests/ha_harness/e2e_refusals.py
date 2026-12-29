@@ -240,6 +240,11 @@ async def removal():
     real_job, hass.async_add_executor_job = hass.async_add_executor_job, fails
     await hp._backup_if_missing(hass, h.mgr, h.entry)                         # a failed safety copy never stops anything
     hass.async_add_executor_job = real_job
+    from homeassistant.components import persistent_notification as pn
+    notes = pn._async_get_or_create_notifications(hass)
+    assert "no disk" in notes["homepower_backup"]["message"], notes            # said, not only logged (#1101)
+    await hp._backup_if_missing(hass, h.mgr, h.entry)
+    assert "homepower_backup" not in notes                                    # written again: gone
     hp._notify(None, "k", "m")
     print("removal  : survives a battery or disk that will not cooperate")
     await h.stop()

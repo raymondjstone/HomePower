@@ -93,6 +93,19 @@ def clear_notifications(hass: Any) -> None:
         _LOGGER.debug("could not take old notifications down", exc_info=True)
 
 
+def tell_limits_left(hass: Any, device_id: str, name: str) -> None:
+    """An X1 deleted, or HomePower removed, with the limits HomePower wrote still in the inverter: the user is told."""
+    try:
+        from homeassistant.components import persistent_notification
+
+        persistent_notification.async_create(
+            hass, f"HomePower could not take the import/export limits it set off {name} before letting go of it: "
+            "the X1 did not answer or did not take the change. Check them in the Anker app.",
+            title="HomePower", notification_id=f"homepower_x1_limits_{device_id}")
+    except Exception:  # noqa: BLE001 - what it is about goes on without it
+        _LOGGER.debug("could not create the notification", exc_info=True)
+
+
 def tell_still_held(hass: Any, names: list[str]) -> None:
     """Batteries HomePower had set and could not hand back, and never will now (deleted, or HomePower removed): the user is
     told, not only the log (#1100)."""

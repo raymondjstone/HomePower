@@ -70,7 +70,11 @@ async def main():
     dev.hold[10076] = 3000
     await m1._save()
     srv.close(); await srv.wait_closed()
+    from homeassistant.components import persistent_notification as pn
+    notes = pn._async_get_or_create_notifications(hass)
+    notes.clear()
     await HP._release_x1_limits_on_remove(hass)
+    assert "Anker app" in notes["homepower_x1_limits_x1"]["message"]          # the user is told, not only the log (#1101)
     m2 = HomePowerManager(hass); await m2.async_load()
     print("offline  :", sorted(k for k in m2.event_state if k.startswith(("x1lim:", "x1orig:"))))
     assert {"x1lim:x1:export:3000", "x1orig:x1:export:2:6000"} <= set(m2.event_state)

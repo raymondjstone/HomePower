@@ -126,11 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     # A daily safety copy of batteries, schedules, goals, scenes and settings (no secrets), newest 7 kept.
     async def _backup(_now: datetime | None = None) -> None:
-        try:
-            await hass.async_add_executor_job(_write_backup, hass.config.path("homepower_backups"),
-                                              manager.export_all(dict(entry.options)), dt_util.now().date().isoformat(), False, True)
-        except Exception:  # noqa: BLE001 - a failed safety copy must never affect control
-            _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
+        await _backup_now(hass, manager, entry)
 
     entry.async_on_unload(async_track_time_interval(hass, _backup, timedelta(days=1)))
     # A restart more often than daily would otherwise mean no copy is ever written: make today's now if it is missing.
@@ -165,15 +161,23 @@ BACKUPS_KEPT = 7
 
 
 async def _backup_if_missing(hass: HomeAssistant, manager: HomePowerManager, entry: ConfigEntry) -> None:
+    await _backup_now(hass, manager, entry, only_if_missing=True)
+
+
+async def _backup_now(hass: HomeAssistant, manager: HomePowerManager, entry: ConfigEntry, only_if_missing: bool = False) -> None:
+    from homeassistant.components import persistent_notification
     from homeassistant.util import dt as dt_util
 
     folder = hass.config.path("homepower_backups")
     day = dt_util.now().date().isoformat()          # Home Assistant's date, not the operating system's (a UTC container)
     try:
         # everything that touches the disk runs in the executor, the check for today's copy included
-        await hass.async_add_executor_job(_write_backup, folder, manager.export_all(dict(entry.options)), day, True, True)
-    except Exception:  # noqa: BLE001 - a failed safety copy must never affect control
+        await hass.async_add_executor_job(_write_backup, folder, manager.export_all(dict(entry.options)), day, only_if_missing, True)
+        persistent_notification.async_dismiss(hass, "homepower_backup")
+    except Exception as err:  # noqa: BLE001 - a failed safety copy must never affect control
         _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
+        _notify(hass, "backup", "HomePower could not write its daily safety copy (the homepower_backups folder in the Home Assistant config folder): "
+                f"{err or type(err).__name__}. Control goes on as normal. Check that there is room on the disk; it is tried again every day.")
 
 
 BACKUP_LOCK = threading.Lock()        # one copy is written at a time: the daily one and Back up now share the day's file (#1030)
@@ -351,7 +355,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
     there before (an installer's limit, or off). On a restart or reload they stay, so they still hold while HA is down."""
     import asyncio
 
-    from .coord_base import x1_limits_keep, x1_limits_take
+    from .coord_base import tell_limits_left, x1_limits_keep, x1_limits_take
 
     mgr = HomePowerManager(hass)
     await mgr.async_load()
@@ -384,6 +388,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
                 expected = isinstance(err, (ConnectionError, RuntimeError, OSError, asyncio.TimeoutError, ModbusError))
                 _LOGGER.warning("HomePower removed, but the import/export limits it wrote into %s could not be taken off (%s): "
                                 "check them in the Anker app", did, err or type(err).__name__, exc_info=not expected)
+                tell_limits_left(hass, did, drv.config.name)
             finally:
                 x1_limits_keep(state, did, mine, orig)      # whatever is still HomePower's stays recorded
     finally:

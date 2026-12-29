@@ -43,7 +43,7 @@ from .coord_base import (  # noqa: F401 - shared names, also re-exported from co
     TARIFF_HISTORY_DAYS, FORECAST_PLATFORMS, GLOW_DOMAIN, KEEPALIVE_EVERY_S, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S,
     UNCONFIRMED_ALERT_AFTER, GRID_SLOW_AFTER_S, GRID_STALE_AFTER_S, ACTION_PAUSE, ACTION_HAND_BACK, FORCING_REASONS,
     REPAIR_KINDS, repair_id, DeviceStatus, x1_limits_take, x1_limits_keep, Snapshot, _PRIVATE_KEY, _real, MONEY_SAVED, MONEY_EXPORT,
-    _cancelling,
+    _cancelling, tell_limits_left,
 )
 from .coord_prices import PricesMixin
 from .coord_alerts import AlertsMixin
@@ -981,15 +981,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             expected = isinstance(err, (OSError, asyncio.TimeoutError, ModbusError))
             _LOGGER.warning("could not take HomePower's limits off %s (%s); check them in the Anker app", device_id,
                             err or type(err).__name__, exc_info=not expected)
-            try:                            # the battery is being deleted: nothing will retry, so the user must be told
-                from homeassistant.components import persistent_notification
-
-                persistent_notification.async_create(
-                    self.hass, f"HomePower could not take the import/export limits it set off {a.config.name} before it was "
-                    "deleted (the X1 did not answer). Check them in the Anker app.",
-                    title="HomePower", notification_id=f"homepower_x1_limits_{device_id}")
-            except Exception:  # noqa: BLE001
-                _LOGGER.debug("could not create the notification", exc_info=True)
+            tell_limits_left(self.hass, device_id, a.config.name)       # it is being deleted: nothing will retry
         for k in [k for k in self._event_state if k.startswith((f"x1lim:{device_id}:", f"x1orig:{device_id}:"))]:
             del self._event_state[k]
 
