@@ -245,11 +245,11 @@ click('[data-act="add-circuit-meter"]'); await wait(20);
 must("adding a circuit keeps what was typed in the others", root.getElementById("mt-circ-0").value === "sensor.oven_power" && root.getElementById("mt-circ-name-0").value === "Oven" && !!root.getElementById("mt-circ-1"));
 root.getElementById("mt-circ-1").value = "sensor.inverter_power";
 root.getElementById("mt-circ-inv-1").checked = true;
-root.getElementById("mt-house").value = "sensor.oven_power";
+root.getElementById("mt-house").value = "";
 root.getElementById("mt-name").value = "Sub";
 m = el._collectMeter();
-must("Other: the house sensor, then the circuits (a sensor used already left out; an unnamed one named after its sensor)",
-  JSON.stringify(m.channels) === JSON.stringify([{ entity: "sensor.oven_power", label: "House", role: "house", invert: false },
+must("Other: the circuits (an unnamed one named after its sensor)",
+  JSON.stringify(m.channels) === JSON.stringify([{ entity: "sensor.oven_power", label: "Oven", role: "circuit", invert: false },
     { entity: "sensor.inverter_power", label: "Inverter power", role: "circuit", invert: true }]), JSON.stringify(m.channels));
 el._closeModal();
 el._meterModal({ meter_id: "sub", name: "Sub", kind: "entities", channels: [{ key: "sensor.oven_power", entity: "sensor.oven_power", label: "Oven", role: "circuit", invert: false },
@@ -476,6 +476,13 @@ for (const [id, box, want] of [["pv", "mt-shelly", "gone1"], ["xm", "mc-battery"
 el._meterModal({ meter_id: "xm", name: "X1 meter", kind: "anker_x1_meter", connection: { battery: "gx1" }, channels: [] }, false, false); await wait(30);
 must("an X1 that is there is not said to be missing", root.getElementById("mc-battery").value === "gx1" && !/not found now/.test(root.getElementById("mc-battery").textContent)
   && new Set([...root.getElementById("mc-battery").options].map((o) => o.value)).size === root.getElementById("mc-battery").options.length);
+el._closeModal();
+
+// a sensor chosen for two things goes to the server, which refuses it: it was left out without a word (#1141)
+el._meterModal({ kind: "entities", name: "Two", channels: [], connection: {} }, true, false); await wait(40);
+root.getElementById("mt-grid").value = root.getElementById("mt-solar").value = root.getElementById("mt-house").value = "sensor.inverter_power";
+el._meterCircuits = [{ entity: "sensor.inverter_power", label: "", invert: false }]; el._renderCircuitRows();
+must("a sensor chosen twice is sent twice, not dropped", el._collectMeter().channels.map((c) => c.role + c.entity).join() === ["grid", "solar", "house", "circuit"].map((x) => x + "sensor.inverter_power").join());
 el._closeModal();
 
 // Settings: the switch, off by default, sent with the rest

@@ -607,3 +607,9 @@ def test_an_x1s_meter_does_not_wait_long_for_an_x1_that_is_failing(monkeypatch):
         assert not r.online and not drv.read_pending.cancelled()
         return time.monotonic() - t
     assert asyncio.run(took("no reply")) < 0.3 <= asyncio.run(took(None)) + 0.05
+
+
+def test_a_sensor_chosen_twice_is_refused_by_name():
+    with pytest.raises(ValidationError, match="sensor.power is chosen twice"):
+        meter_from_dict({"meter_id": "m", "name": "M", "kind": "entities", "channels": [
+            {"entity": "sensor.power", "role": "grid"}, {"entity": "sensor.house", "role": "house"}, {"entity": "sensor.power", "role": "circuit"}]})

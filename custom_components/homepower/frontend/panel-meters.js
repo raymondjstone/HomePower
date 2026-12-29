@@ -263,13 +263,13 @@ export default (U) => {
       if (kind === "shelly") out.ha_device = v("mt-shelly");
     } else {
       if (v("mt-grid")) out.channels.push({ entity: v("mt-grid"), label: _t("meters.grid_2"), role: "grid", invert: !!(r.getElementById("mt-grid-inv") || {}).checked });
-      if (v("mt-solar") && v("mt-solar") !== v("mt-grid")) out.channels.push({ entity: v("mt-solar"), label: _t("meters.solar_2"), role: "solar", invert: false });
-      const taken = () => new Set(out.channels.map((c) => c.entity));
+      if (v("mt-solar")) out.channels.push({ entity: v("mt-solar"), label: _t("meters.solar_2"), role: "solar", invert: false });
+      // (one chosen twice is sent as it is: the server refuses it and says which, #1141)
       if (v("mt-limit")) { out.limit_entity = v("mt-limit"); if (v("mt-rated")) out.rated_w = +v("mt-rated"); }
-      if (v("mt-house") && !taken().has(v("mt-house"))) out.channels.push({ entity: v("mt-house"), label: _t("meters.house_2"), role: "house", invert: !!(r.getElementById("mt-house-inv") || {}).checked });
+      if (v("mt-house")) out.channels.push({ entity: v("mt-house"), label: _t("meters.house_2"), role: "house", invert: !!(r.getElementById("mt-house-inv") || {}).checked });
       this._keepCircuitRows();
       for (const c of this._meterCircuits || []) {
-        if (!c.entity || taken().has(c.entity)) continue;
+        if (!c.entity) continue;
         const st = (this._hass && this._hass.states && this._hass.states[c.entity]) || null;
         out.channels.push({ entity: c.entity, label: c.label || (st && st.attributes && st.attributes.friendly_name) || c.entity, role: "circuit", invert: c.invert });
       }

@@ -294,8 +294,9 @@ def meter_from_dict(raw: Any) -> dict[str, Any]:
         if not isinstance(chans, list):
             raise ValidationError("the meter's channels are not valid")
         out["channels"] = [_channel(c, True, {}) for c in chans]
-        if len({c["key"] for c in out["channels"]}) != len(out["channels"]):
-            raise ValidationError("the same sensor is listed twice")
+        keys = [c["key"] for c in out["channels"]]
+        if twice := next((k for k in keys if keys.count(k) > 1), None):
+            raise ValidationError(f"{twice} is chosen twice on this meter: each sensor can measure one thing")
         if device := _field_text(raw.get("ha_device"), "Home Assistant device")[:64]:
             out["ha_device"] = device       # the Shelly picked in the form (to list its channels again when editing)
         if limit := _field_text(raw.get("limit_entity"), "output limit"):
