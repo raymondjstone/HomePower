@@ -164,7 +164,7 @@ async def blueprints(h):
     from homeassistant.helpers import config_validation as cv
     from homeassistant.util.yaml import load_yaml
 
-    given = {"battery": "sensor.homepower_home_battery", "price": "sensor.homepower_electricity_price_now", "notify": "notify.notify",
+    given = {"battery": "sensor.homepower_home_battery", "price": "sensor.homepower_electricity_price_now", "notify": "notify.persistent_notification",
              "loads": ["switch.dishwasher"], "trigger_entity": "input_boolean.maintenance"}
     files = sorted(glob.glob(os.path.join(ROOT, "blueprints", "automation", "homepower", "*.yaml")))
     assert len(files) == 3
@@ -196,7 +196,7 @@ async def blueprints_run(h, made):
         for eid in call.data["entity_id"]:
             switched.append((call.service, eid))
             hass.states.async_set(eid, call.service[5:])
-    hass.services.async_register("notify", "notify", notify)
+    hass.services.async_register("notify", "persistent_notification", notify)
     for s in ("turn_on", "turn_off"):
         hass.services.async_register("homeassistant", s, turn)
     price, bat, load = "sensor.homepower_electricity_price_now", "sensor.homepower_home_battery", "switch.dishwasher"
@@ -254,6 +254,15 @@ async def blueprints_run(h, made):
     await at("-0.02")
     await at("0.1")
     assert len(switched) == 2 and len(sent) == 3, (sent, switched)
+    # the message's action is gone (a phone removed): what was chosen is still switched on, and off again (#1094)
+    hass.states.async_set(load, "off")
+    await at("0.1")
+    switched.clear()
+    hass.services.async_remove("notify", "persistent_notification")
+    await at("-0.02")
+    assert switched == [("turn_on", load)], switched
+    await at("0.1")
+    assert switched[1:] == [("turn_off", load)], switched
     for stop in stops:
         stop()
     print("blueprint: run in Home Assistant; a sensor's blip changes nothing")

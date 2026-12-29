@@ -42,7 +42,7 @@ blueprint:
     notify:
       name: Notify
       description: The notification action to send it with, for example notify.mobile_app_my_phone.
-      default: notify.notify
+      default: notify.persistent_notification
       selector:
         text:
 mode: single
