@@ -78,7 +78,9 @@ def test_status():
     assert mwh["used_pct"] == 50.0 and mwh["reached"] == cyc["reached"]
     assert [r["reached"] for r in status(t, date(2031, 1, 1), 15000.0, 5000, None)[1:]] == [None, None]
     assert status(t, date(2031, 1, 1), 15000.0, 5000, 0.0001)[1]["reached"] is None      # a century away: not given
-    assert status(t, date(2031, 1, 1), 40000.0, 5000, 1.0)[1]["reached"] == "2031-01-01"
+    assert status(t, date(2031, 1, 1), 40000.0, 5000, 1.0)[1]["passed"]
+    nearly = status(Terms("a", mwh=10.0), date(2031, 1, 1), 9996.0, 5000, 1.0)[0]      # 100.0 % as rounded, but not there yet (#1032)
+    assert nearly["used_pct"] == 100.0 and not nearly["passed"] and nearly["reached"] == "2031-01-05"
     assert status(t, date(2031, 1, 1), None, 5000, 1.0)[1] == {"kind": "cycles", "limit": 6000.0, "used_pct": None, "reached": None}
     assert [r["kind"] for r in status(Terms("a", cycles=10.0), date(2031, 1, 1), 1.0, 0, 1.0)] == []
 

@@ -24,7 +24,7 @@ const get = clone(payload.get);
 const did = (get.devices[0] || {}).device_id, L = get.live;
 L.advice = { ...(L.advice || {}),
   payback: { cost: 6000, saved: 1500, pct: 25, left: 4500, rate_day: 2, paid_back: false, date: "2033-02-03" },
-  warranty: { batteries: { [did]: { limits: [{ kind: "years", limit: 10, used_pct: 9.5, reached: "2036-01-15" }, { kind: "cycles", limit: 100, used_pct: 124.1, reached: "2026-12-28" }], own_counter: true, out_kwh: 1, rate_kwh_day: 1 } }, unmatched: [] },
+  warranty: { batteries: { [did]: { limits: [{ kind: "years", limit: 10, used_pct: 9.5, reached: "2036-01-15" }, { kind: "cycles", limit: 100, used_pct: 124.1, passed: true, reached: "2026-12-28" }], own_counter: true, out_kwh: 1, rate_kwh_day: 1 } }, unmatched: [] },
   losses: { [did]: { days: [{ day: "2026-12-01", in_kwh: 5, out_kwh: 4, loss_kwh: 0.8, cost: 0.11, idle_kwh: 0.1 }] } },
   peak_import: [{ day: "2026-12-01", kwh: 0.8, cost: 0.23, stored_kwh: 25, price: 0.289, from: "22:00", causes: {} }],
   soiling: { weeks: [{ week: "2026-W49", ratio: 0.9 }, { week: "2026-W50", ratio: 0.8 }], recent: 0.8, usual: 0.9, drop_pct: 11, flagged: false } };
