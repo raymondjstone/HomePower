@@ -1,5 +1,13 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.38", items: [
+  [1159, "Export limit during a grid event: an empty battery is told to charge and handed back every cycle", "fixed"],
+  [1158, "Hold for dearer hours: the battery is held and let go every few minutes in a half-hour the plan covers in part", "fixed"],
+  [1157, "A little sun on one battery's panels switches off every hold on the other batteries", "fixed"],
+  [1156, "Two batteries sharing a power limit swap places every few minutes while a goal charges them", "fixed"],
+  [1155, "Export limit: a battery that is charging and is told to discharge breaks the limit, every other cycle with its own panels", "fixed"],
+  [1154, "Backup reserve: a battery at the edge of the reserve is held and let go again on every 1 % step", "fixed"],
+  [1153, "The frost reserve, and what paid export keeps for the house, ignore a battery's own backup reserve", "fixed"],
+  [1152, "A battery that can give nothing still counts for the others: a reserve battery stays held, and a saving session is left to the grid", "fixed"],
   [1151, "Schedules chart: 'All charging' ignored the total charge limit", "fixed"],
   [1150, "Appliance run: a switch that did go on, but whose command failed or timed out, was left on", "fixed"],
   [1149, "Heating as storage: a target that arrived although its command timed out was raised again and never fully put back", "fixed"],
