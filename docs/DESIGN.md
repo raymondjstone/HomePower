@@ -23,9 +23,11 @@ panel (frontend/*.js)  <- websocket API (websocket_api.py, admin only) ->  manag
                      coordinator (coordinator.py + coord_*.py): the 10 s control loop
                      read all batteries -> decide (core/engine.py, pure) -> send and verify commands
                                                                               |
-                     DeviceAdapter (adapters/)  ->  drivers/: Anker Modbus TCP, EcoFlow cloud API (+ optional MQTT live
-                                                    feed), EcoFlow local Modbus, generic Modbus map, or Home Assistant
-                                                    entities of another integration ("Other battery")
+                     DeviceAdapter (adapters/)  ->  drivers/: Modbus TCP (Anker, EcoFlow STREAM 5000, and the inverters that
+                                                    share vendor_modbus.py), a battery's own local API (local_http.py and
+                                                    others), Home Assistant's MQTT (Hoymiles), EcoFlow's cloud API (+ optional
+                                                    MQTT live feed), a generic Modbus map, or Home Assistant entities of
+                                                    another integration ("Other battery")
 ```
 - `core/` is pure Python with no Home Assistant imports, so the decision logic is unit- and fuzz-tested on its own.
 - A loaded HomePower keeps its manager and coordinator on its config entry (`runtime.py`, `entry.runtime_data`).
