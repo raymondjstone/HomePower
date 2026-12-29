@@ -78,7 +78,7 @@ export default (U) => {
           statistic_ids: list, period: hours <= 24 ? "5minute" : "hour", types: ["mean"], units: { power: "W", energy: "kWh" } });
       }
     } catch (e) {
-      if (token === this._histToken && this._histKey === key) this._histBody(`<div class="sub" style="color:var(--secondary-text-color)">${_t("history.history_is_not_available", { p0: esc(e.message || String(e)) })}</div>`);
+      if (token === this._histToken && this._histKey === key) this._histBody(`<div class="sub" style="color:var(--secondary-text-color)">${_t("history.history_is_not_available", { p0: esc(U.errText(e)) })}</div>`);
       return;
     }
     if (token !== this._histToken || this._histKey !== key || !this._modal) return;     // closed, or another range asked for since

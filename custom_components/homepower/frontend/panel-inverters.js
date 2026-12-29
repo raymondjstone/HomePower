@@ -312,7 +312,7 @@ export default (U) => {
       box.innerHTML = found.length
         ? `<div class="chips" style="margin-top:8px">${found.map((f) => `<button class="btn sm" data-act="pick-host" data-host="${esc(f.host)}" data-port="${f.port}">${esc(f.host)} · ${esc(f.model || _t("batteries.anker_battery"))} · ${Math.round(f.soc)}%</button>`).join("")}</div>`
         : `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:6px">${_t("batteries.nothing_found_check_modbus_tcp_is")}</div>`;
-    } catch (e) { box.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; }
+    } catch (e) { box.innerHTML = `<div class="err">${esc(U.errText(e))}</div>`; }
   },
 
   async _findEco() {
@@ -326,7 +326,7 @@ export default (U) => {
       list.innerHTML = devices.length
         ? devices.map((d) => `<option value="${esc(d.sn)}">${esc(d.name)} (${esc(d.sn)})${d.online ? "" : _t("batteries.offline")}</option>`).join("")
         : `<option value="">${_t("batteries.no_batteries_on_that_account")}</option>`;
-    } catch (e) { if (list.isConnected) this._err(e.message || String(e)); }
+    } catch (e) { if (list.isConnected) this._err(U.errText(e)); }
   },
 
   async _testBattery(origId) {
@@ -349,7 +349,7 @@ export default (U) => {
       const fill = (id, val) => { const el = r.getElementById(id); if (el && !el.value && val) el.value = val; };
       fill("b-cap", info.capacity_wh); fill("b-mc", info.max_charge_w); fill("b-md", info.max_discharge_w); fill("b-min", info.min_soc);
       if (!r.getElementById("b-name").value && info.model) r.getElementById("b-name").value = info.model;
-    } catch (e) { if (same()) box.innerHTML = `<div class="err">${_t("batteries.could_not_read_the_battery", { p0: esc(e.message || e) })}</div>`; }
+    } catch (e) { if (same()) box.innerHTML = `<div class="err">${_t("batteries.could_not_read_the_battery", { p0: esc(U.errText(e)) })}</div>`; }
   },
 
   };

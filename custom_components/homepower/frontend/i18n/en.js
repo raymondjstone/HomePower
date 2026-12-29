@@ -2401,6 +2401,7 @@ export default {
  "sockets.today_by_half_hour": "Today by half hour",
  "sockets.unallocated": "Unallocated",
  "sockets.waiting_for_the_first_reading": "Waiting for the first reading",
+ "util.connection_lost": "The connection to Home Assistant is lost (is it restarting?). Try again once it is back.",
  "util.day_fri": "Fri",
  "util.day_mon": "Mon",
  "util.day_sat": "Sat",

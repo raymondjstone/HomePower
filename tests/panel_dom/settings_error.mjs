@@ -25,6 +25,12 @@ await new Promise((r) => setTimeout(r, 100));
 const shown = el.shadowRoot.getElementById("g-msg-grid").textContent;
 const ok = shown.startsWith('"Show a battery offline after (minutes)" must be 1-1440') && !shown.includes("offline_after_min");
 console.log(ok ? "ok   a refused save names the field by its label" : "FAIL message: " + shown);
+// Home Assistant away: its client answers with the whole reply, or a bare number, not an Error (#1093)
+{ const was = el._hass.callWS; const got = [];
+  for (const bad of [{ type: "result", success: false, error: { code: 3, message: "Connection lost" } }, 3]) {
+    el._hass.callWS = () => Promise.reject(bad); await el._call({ type: "x" }, (m) => got.push(m)); }
+  el._hass.callWS = was; const okc = got.length === 2 && got.every((m) => m.startsWith("The connection to Home Assistant is lost"));
+  console.log(okc ? "ok   a lost connection is said in words" : "FAIL lost connection: " + got.join(" | ")); if (!okc) process.exitCode = 1; }
 el._hass.config = { time_zone: "America/Los_Angeles" };
 const day = el._today();
 const ok2 = /^\d{4}-\d\d-\d\d$/.test(day);

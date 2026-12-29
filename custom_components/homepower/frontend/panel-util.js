@@ -324,10 +324,18 @@ const setLocale = (hass) => {
 };
 const loc = () => LOC;
 
+// Why a call failed, in words. While the connection is down Home Assistant's client answers with its whole reply
+// ({type: "result", error: {code: 3}}) or the bare number 3, which read "[object Object]" and "3" (#1093).
+const errText = (e) => {
+  const _t = t, x = (e && e.error) || e;
+  if (x === 3 || (x && x.code === 3)) return _t("util.connection_lost");
+  return (x && x.message) || String(x);
+};
+
 // one CSV cell, quoted; text that starts like a formula (a name typed as "=...", a register's text), not a number, is
 // prefixed with ' so a spreadsheet shows it rather than runs it
 // (with the mark that says it is UTF-8: without it Excel shows "Küche" and a £ sign as other letters, #845)
 const csvBlob = (csv) => new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
 const csvCell = (c) => { let s = String(c ?? ""); if (/^[=+\-@\t\r]/.test(s) && !isFinite(Number(s))) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
 
-export { MODES, SERIES, UNITS, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc };
+export { MODES, SERIES, UNITS, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };

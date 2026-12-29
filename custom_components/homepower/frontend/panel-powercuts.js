@@ -45,7 +45,7 @@ export default (U) => {
     btn.disabled = true;
     try {
       this.live.powercuts = await this._hass.callWS({ type: "homepower/powercuts/refresh" });
-    } catch (e) { err = e.message || String(e); }
+    } catch (e) { err = U.errText(e); }
     // (the button was changed by hand: drawn again even when it would be the same. In Settings only its own part is: a page drawn
     // again loses what is typed)
     this._pcHtml = null;

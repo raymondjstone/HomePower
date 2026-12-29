@@ -281,7 +281,7 @@ class HomePowerPanel extends HTMLElement {
       this._loaded = true;
       this._loadError = null;                       // a later success clears an earlier failure
     } catch (e) {
-      this._loadError = e.message || String(e);
+      this._loadError = U.errText(e);
     }
     this._render();
   }
@@ -398,12 +398,12 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "insights") {
         this._energyPrefs = await this._hass.callWS({ type: "energy/get_prefs" }).catch(() => null);   // the Energy dashboard's set-up
         await this._loadHistory();
-        this._tariffs = await this._hass.callWS({ type: "homepower/tariffs/compare", days: 30 }).catch((e) => ({ error: e.message || String(e) }));
+        this._tariffs = await this._hass.callWS({ type: "homepower/tariffs/compare", days: 30 }).catch((e) => ({ error: U.errText(e) }));
         const day = this._solarDay;
         const cmp = await this._hass.callWS({ type: "homepower/solar_forecast", days: 30, ...(day ? { day } : {}) }).catch(() => null);
         if (day === this._solarDay) this._solarCmp = cmp;
       }
-    } catch (e) { if (no === this._tabLoads) this._tabError = e.message || String(e); }
+    } catch (e) { if (no === this._tabLoads) this._tabError = U.errText(e); }
     if (!this._modal) this._render();
   }
 
@@ -452,7 +452,7 @@ class HomePowerPanel extends HTMLElement {
       if (String(e) !== this._lastDrawError) { this._lastDrawError = String(e); console.error("HomePower: could not draw the", this.tab, "tab", e); }
       const where = ((e && e.stack) || "").split("\n").slice(0, 3).join("\n");
       body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>${_t("panel.this_tab_could_not_be_shown")}</h3>
-        <p>${_t("panel.something_in_the_current_readings_tripped", { p0: esc(this.tab) })}</p><pre style="white-space:pre-wrap;text-align:left;font-size:12px">${esc(String((e && e.message) || e))}
+        <p>${_t("panel.something_in_the_current_readings_tripped", { p0: esc(this.tab) })}</p><pre style="white-space:pre-wrap;text-align:left;font-size:12px">${esc(U.errText(e))}
 ${esc(where)}</pre></div>`;
     }
     const paused = !!this.data.paused;
@@ -618,7 +618,7 @@ ${esc(where)}</pre></div>`;
     const box = this.shadowRoot.getElementById("m-err");
     try { const res = await this._hass.callWS(msg); return wantResult ? res : true; }
     catch (e) {      // (the form it is about closed meanwhile: told on its own, not in another form)
-      (errTarget || ((m) => { if (box && box.isConnected === false) alert(m); else this._err(m); }))(e.message || String(e));
+      (errTarget || ((m) => { if (box && box.isConnected === false) alert(m); else this._err(m); }))(U.errText(e));
       return false;
     }
   }
@@ -628,7 +628,7 @@ ${esc(where)}</pre></div>`;
   async _dashboardHas(url, say) {
     let c;
     try { c = await this._hass.callWS({ type: "lovelace/config", url_path: url }); }
-    catch (e) { if (e && e.code === "config_not_found") return "none"; say((e && e.message) || String(e)); return "error"; }
+    catch (e) { if (e && e.code === "config_not_found") return "none"; say(U.errText(e)); return "error"; }
     if (c && c.strategy && c.strategy.type === "custom:homepower") return "none";
     return JSON.stringify(c || {}).includes('"custom:homepower-page-card"') ? "page" : "other";
   }
@@ -805,7 +805,7 @@ ${esc(where)}</pre></div>`;
           const res = await this._hass.callWS({ type: "homepower/whatif", days: 30, base: { reserve: inn.br, cheap: inn.bc },
             alt: { reserve: inn.ar, cheap: inn.ac, add_kwh: inn.ak, solar_pct: inn.as } });    // (#363: more battery, more solar)
           this._whatif = { in: inn, ran: inn, result: res };     // (ran: what the result is for, whatever is typed after)
-        } catch (e) { this._whatif = { in: inn, error: e.message || String(e) }; }
+        } catch (e) { this._whatif = { in: inn, error: U.errText(e) }; }
         return this._render();
       }
       case "watch-start": return this._watchStart(id);

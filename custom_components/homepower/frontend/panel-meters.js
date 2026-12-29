@@ -71,7 +71,7 @@ export default (U) => {
       const r = await this._hass.callWS({ type: "homepower/meter/found", scan });
       this._meterFound = (r && r.found) || [];
       if (scan) this._meterScanned = true;
-    } catch (e) { if (scan) alert(e.message || String(e)); }      // (asked for by hand: said, and what was found before stays)
+    } catch (e) { if (scan) alert(U.errText(e)); }      // (asked for by hand: said, and what was found before stays)
   },
 
   // An Anker meter's own figures (the Gen 2's, or the X1's copy of its meter): each phase, voltage, power factor and its kWh
@@ -193,7 +193,7 @@ export default (U) => {
       box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color)">${_t("meters.looking_for_shelly_meters_in_home")}</div>`;
       let devs = [];
       try { devs = ((await this._hass.callWS({ type: "homepower/meter/shelly" })) || {}).devices || []; }
-      catch (e) { box.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; return; }
+      catch (e) { box.innerHTML = `<div class="err">${esc(U.errText(e))}</div>`; return; }
       const kindNow = r.getElementById("mt-kind");
       if (!kindNow || kindNow.value !== kind || !box.isConnected) return;      // another kind picked (or the form closed) meanwhile
       // the one it reads is not there now (disabled, say): it stays, with its channels as saved, never another Shelly instead (#973)
@@ -300,7 +300,7 @@ export default (U) => {
           ${r.grid_w != null ? hint(_t("meters.check_the_grid_figure_says_import")) : ""}</div>`
         : `<div class="err">${_t("meters.no_reading_2", { p0: esc(r.error || (this._meterSolar ? _t("meters.the_inverter_did_not_answer") : _t("meters.the_meter_did_not_answer"))) })}</div>`;
       if (info.model && !this.shadowRoot.getElementById("mt-name").value) this.shadowRoot.getElementById("mt-name").value = info.model;
-    } catch (e) { if (same()) box.innerHTML = `<div class="err">${this._meterSolar ? _t("meters.could_not_read_the_inverter", { p0: esc(e.message || e) }) : _t("meters.could_not_read_the_meter", { p0: esc(e.message || e) })}</div>`; }
+    } catch (e) { if (same()) box.innerHTML = `<div class="err">${this._meterSolar ? _t("meters.could_not_read_the_inverter", { p0: esc(U.errText(e)) }) : _t("meters.could_not_read_the_meter", { p0: esc(U.errText(e)) })}</div>`; }
   },
 
   // Clicks in the meters section and its form; true when the action was one of these.

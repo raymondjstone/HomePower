@@ -124,7 +124,7 @@ export default (U) => {
     set(`<div class="sub">${_t("diag.reading_registers_read_only_this_can")}</div>`);
     let now;
     try { now = await this._hass.callWS({ type: "homepower/device/scan", device_id: id }); }
-    catch (e) { return set(`<div class="bad">${esc(e.message || e)}</div>`); }
+    catch (e) { return set(`<div class="bad">${esc(U.errText(e))}</div>`); }
     if (!compare) {
       this._scans[id].base = now;
       const n = Object.keys(now.holding).length + Object.keys(now.input).length;
@@ -156,7 +156,7 @@ export default (U) => {
     put(`<div class="sub">${_t("diag.reading_every_register_read_only_this")}</div>`);
     let r;
     try { r = await this._hass.callWS({ type: "homepower/device/scan", device_id: id }); }
-    catch (e) { return put(`<div class="bad">${esc(e.message || e)}</div>`); }
+    catch (e) { return put(`<div class="bad">${esc(U.errText(e))}</div>`); }
     const names = r.names || {}, notes = await this._loadNotes(id), addrs = [...new Set([...Object.keys(r.holding), ...Object.keys(r.input)])].sort((a, b) => a - b);
     const text = (a) => {   // text registers (model, serial, software version) hold two characters each: low byte first on an X1, high byte first on a Solarbank
       const nm = (names[a] || [""])[0], v = r.input[a] ?? r.holding[a];
@@ -252,7 +252,7 @@ export default (U) => {
         if (s()) s().textContent = _t("diag.watching_registers_updated", { length: addrs.length, t });
       } catch (e) {
         clearInterval(w.timer); w.timer = null;
-        if (s()) s().textContent = e.message || String(e);
+        if (s()) s().textContent = U.errText(e);
       }
       w.busy = false;
     };
@@ -286,7 +286,7 @@ export default (U) => {
     try {
       const r = await this._hass.callWS({ type: "homepower/device/test", device_id: id });
       html = `<div><b class="${r.ok ? "ok" : "bad"}">${r.ok ? _t("diag.passed_the_battery_follows_homepower_s") : _t("diag.failed")}</b></div>` + r.steps.map((x) => `<div class="${x.ok ? "ok" : x.info ? "" : "bad"}">${x.ok ? "✔" : x.info ? "ℹ" : "✘"} ${esc(x.name)}${x.detail ? ` <span class="sub" style="color:var(--secondary-text-color)">- ${esc(x.detail)}</span>` : ""}</div>`).join("");
-    } catch (e) { html = `<div class="bad">${esc(e.message || e)}</div>`; }
+    } catch (e) { html = `<div class="bad">${esc(U.errText(e))}</div>`; }
     (this._tests ||= {})[id] = html;
     const el2 = this.shadowRoot.getElementById("test-" + id);
     if (el2) el2.innerHTML = html;

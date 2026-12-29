@@ -26,7 +26,7 @@ export default (U) => {
     this._openModal(this._detailsHtml(d, null, null));
     const [dg, det] = await Promise.all([
       this._hass.callWS({ type: "homepower/diagnostics" }).then((r) => (r.devices || {})[id] || false).catch(() => false),
-      this._hass.callWS({ type: "homepower/device/details", device_id: id }).catch((e) => ({ error: e.message || String(e) })),
+      this._hass.callWS({ type: "homepower/device/details", device_id: id }).catch((e) => ({ error: U.errText(e) })),
     ]);
     if (this._detail !== mine) return;      // another battery's sheet was opened while this one was loading
     this._detail = { d, dg, det };
@@ -86,7 +86,7 @@ export default (U) => {
       const r = await this._hass.callWS({ type: "homepower/device/setting", device_id: id, key, value });
       if ((r.settings || []).length) x.det.settings = x.det.settings.map((o) => r.settings.find((n) => n.key === o.key) || o);      // the new values, keeping any control the reply did not mention
       msg[key] = { text: r.pending ? _t("details.sent_ecoflow_s_cloud_applies_it") : _t("details.saved_the_battery_now_reports_this") };
-    } catch (e) { msg[key] = { err: true, text: e.message || String(e) }; }
+    } catch (e) { msg[key] = { err: true, text: U.errText(e) }; }
     this._paintDetails();
   },
 
@@ -102,7 +102,7 @@ export default (U) => {
     else return;
     msg[eid] = { text: _t("details.sending") }; this._paintDetails();
     try { await this._hass.callService(dom, service, data); msg[eid] = { text: _t("details.sent") }; }
-    catch (e) { msg[eid] = { err: true, text: e.message || String(e) }; }
+    catch (e) { msg[eid] = { err: true, text: U.errText(e) }; }
     this._paintDetails();
     setTimeout(() => this._paintDetails(), 1500);      // Home Assistant has the new state by then
   },
