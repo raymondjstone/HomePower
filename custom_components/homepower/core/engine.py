@@ -791,10 +791,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     trackers = [did for did, s in src.items() if did in res.wants and res.wants[did].mode is Mode.CHARGE and s in ("solar", "both")
                 and by_id[did].config.caps.power_control]
     # The battery that keeps the grid at zero shares the sun with them: each left out what the other took, so both took all of it
-    # and "solar only" bought as much again from the grid (#1180)
+    # and "solar only" bought as much again from the grid (#1180). (Not beside one that may buy as well: the others have
+    # no sun to spare then, as all of it goes to that one.)
     zero = S.zero_import_device
     if (zero in res.wants and zero not in src and res.wants[zero].mode is Mode.CHARGE and res.reasons[zero] == "zero-import"
-            and by_id[zero].config.caps.power_control and any(src[t] == "solar" for t in trackers)):
+            and by_id[zero].config.caps.power_control and trackers and all(src[t] == "solar" for t in trackers)):
         src[zero] = "solar"
         trackers.append(zero)
     if trackers:
@@ -828,6 +829,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                     res.wants[did] = Desired(Mode.HOLD, reserve_soc=old.reserve_soc)
                     res.reasons[did] += label
 
+            if source == "solar" and from_goal and "charge" in w.load_blocks:
+                idle()      # (told to charge it was held by the load rule, had no sun to spare then, was let go, and so on, #1182)
+                continue
             if w.grid_w is None or not w.grid_fresh or not d.actual.online:
                 # Without a live grid reading the surplus is unknown: solar-only waits (never imports), grid+solar uses its fixed power.
                 if source == "solar":

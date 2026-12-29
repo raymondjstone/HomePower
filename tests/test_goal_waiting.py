@@ -83,3 +83,19 @@ def test_solar_only_is_not_started_on_a_batterys_own_sun_that_the_house_needs():
     assert held(1500.0, 2200.0).mode is Mode.HOLD
     assert (held(1500.0, 300.0).mode, held(1500.0, 300.0).power_w) == (Mode.CHARGE, 1350), "there is some to spare"
     assert held(1500.0, 1000.0, Mode.CHARGE, 1500.0).mode is Mode.CHARGE, "one that charges comes down as before"
+
+
+def test_a_solar_only_goal_leaves_the_battery_alone_while_a_load_rule_stops_charging():
+    """It was held and let go in turn, at every reading, for as long as the rule stopped charging (#1182)."""
+    goal = Goal("blocked", frozenset(), 90, time(18), source="solar")
+    assert told([bat("a", 50.0), bat("b", 60.0)], -200.0, goal).wants == {}
+    assert told([bat("a", 50.0, Mode.CHARGE, 800.0)], -200.0, goal).wants["a"].mode is Mode.AUTO, "handed back"
+    grid = Goal("blocked", frozenset(), 90, time(18), source="grid")
+    assert told([bat("a", 50.0)], -200.0, grid).wants["a"].mode is Mode.HOLD, "one that charges from the grid waits"
+
+
+def test_beside_one_that_may_buy_as_well_the_zero_import_battery_takes_its_sun_as_ever():
+    """b buys 1000 W on purpose; what the zero-import battery takes in of the 800 W to spare is not cut for it (#1180)."""
+    goal = Goal("g", frozenset({"b"}), 90, time(14), max_power_w=1000, source="both")
+    r = told([bat("a", 50.0, Mode.CHARGE, 800.0), bat("b", 50.0, Mode.CHARGE, 1000.0)], 1000.0, goal, zero_import_device="a")
+    assert (r.wants["a"].power_w, r.wants["b"].power_w) == (800, 1000), r.wants
