@@ -205,6 +205,11 @@ def _spent(d: DevIn) -> bool:
     return d.kept_pct > 0 and soc is not None and soc < d.kept_pct + margin
 
 
+def _idle_spent(d: DevIn) -> bool:
+    """Down at its own limit and giving nothing, whatever it is told (one that gives all the same is counted as giving, #1152)."""
+    return _spent(d) and (d.actual.power_w or 0.0) > -50
+
+
 def _given(w: World, devs: list[DevIn]) -> float:
     """The part of these batteries' stored energy that comes out again, by their size (#877)."""
     cap = sum(d.config.caps.capacity_wh for d in devs)
@@ -480,6 +485,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     if S.export_discharge and w.day_plan is not None:
         exporters = [d for d in w.devices if d.config.device_id != S.zero_import_device and "discharge" not in w.load_blocks
                      and _can_discharge(d, sell_to(d)) and not taken(d)]
+        exporters = [d for d in exporters if not _idle_spent(d)] or exporters       # (one that gives nothing takes no share, #1152)
         # started only with something worth sending out, then carried on until nothing is planned: a little at a time, started
         # and stopped every time the charge level or the plan moves a point, is only wear (#820)
         worth_wh = SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in exporters)
@@ -596,7 +602,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     #  * with spare solar going out while selling pays and more stored energy could not earn more later: it would take in a little,
     #    sell that, and so on all day long, with the losses and the wear (#820). One with its own panels too, where Hold sends their
     #    sun straight out as selling does: told its watts, and with room in its inverter for them (#911). Else they are left to charge it.
-    selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON))]
+    # (one down at its own reserve sells nothing: held for it, the others left the house to the grid, #1152)
+    selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON))
+               and not _idle_spent(by_id[did])]
     sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
     alone = before
     sun_pays = not paid and (w.grid_event or S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost, w.round_trip))
@@ -790,7 +798,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                         and (drawn > S.import_limit_w * PEAK_MARGIN or d.commanded is Mode.DISCHARGE)):
                     cands.append((d.config.device_id, max(0.0, -(d.actual.power_w or 0.0)), c.max_discharge_w,
                                   max(c.capacity_wh * _soc(d) / 100, 1.0) * w.wear.get(d.config.device_id, 1.0)))
-            cands = [c for c in cands if not _spent(by_id[c[0]])] or cands       # (one that gives nothing last, #1050)
+            # (one that gives nothing last, #1050, and not at all beside another told to discharge: it would take a share of the
+            # discharge limit from that one, #1152)
+            others = any(x.mode is Mode.DISCHARGE and not _idle_spent(by_id[did]) for did, x in res.wants.items())
+            cands = [x for x in cands if not _spent(by_id[x[0]])] or [x for x in cands if not (others and _idle_spent(by_id[x[0]]))]
             for did, p in peak_shave(drawn, S.import_limit_w, cands).items():
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
                 res.reasons[did] = "peak shaving"
@@ -829,8 +840,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     # ---- 4b. hold charge back: a battery kept as reserve, and everything during cheap-rate hours
     def others_have_charge(margin: int) -> bool:
-        return any(o.config.extra.get("role") != "reserve" and o.actual.online and o.actual.soc is not None
-                   and o.actual.soc > _floor(o.config.caps, w) + SOC_MARGIN + margin for o in w.devices)
+        # (charge it can give now: not one protecting itself, nor what its own backup reserve keeps, #1152)
+        return any(o.config.extra.get("role") != "reserve" and o.actual.online and not o.out and o.actual.soc is not None
+                   and o.actual.soc > max(_floor(o.config.caps, w), o.kept_pct) + SOC_MARGIN + margin for o in w.devices)
 
     # Batteries told to charge from the grid (a goal, a schedule, paid import; not from spare solar): on its own control another
     # battery sees that charging as the house's use and gives it its own energy, which only goes round with the losses (#821)

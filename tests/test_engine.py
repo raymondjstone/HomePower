@@ -1195,6 +1195,30 @@ def test_at_its_reserve_a_battery_on_hold_or_told_by_hand():
     assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].reserve_soc is None, "the user's own order goes out as it is"
 
 
+def test_one_that_gives_nothing_does_not_hold_the_others():
+    """At its own reserve it sells nothing and has no charge to give; one that discharges all the same does (#1152)."""
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+    spent = replace(dev(soc=20.0), kept_pct=20)
+    gives = replace(spent, actual=replace(spent.actual, power_w=-900.0))
+    own = dev("b")                                              # runs the house by itself: cannot be told to discharge
+    own = replace(own, config=replace(own.config, caps=replace(own.config.caps, supported_modes=frozenset({Mode.AUTO, Mode.HOLD}))))
+    event = {"now": now, "grid_event": True, "grid_w": 0.0}
+    assert "b" not in compute(world([spent, own], **event)).wants
+    assert compute(world([gives, own], **event)).wants["b"].mode is Mode.HOLD, "it gives: the other would charge from that"
+    kept = dev("b")
+    kept = replace(kept, config=replace(kept.config, extra={"role": "reserve"}))
+    for other, held in ((replace(spent, actual=replace(spent.actual, soc=22.0)), False), (dev(soc=60.0), True), (replace(dev(soc=60.0), out=True), False)):
+        assert ("b" in compute(world([other, kept], now=now)).wants) is held, other
+    # paid export planned for 2000 W: all of it from the one that has something to sell
+    from core.dayplan import DayPlan
+
+    class Plan(DayPlan):
+        to_sell_wh = 5000.0
+    sell = {"now": now, "settings": Settings(export_discharge=True), "day_plan": Plan(export_now_w=2000), "export_price_now": 0.4, "buyback_price": 0.1}
+    r = compute(world([spent, dev("b")], **sell))
+    assert r.wants["b"].power_w == 2000 and r.wants.get("a", Desired(Mode.HOLD)).mode is not Mode.DISCHARGE, r.wants
+
+
 def test_beside_a_battery_that_takes_no_orders_nothing_is_said_or_planned_twice():
     now, rates = datetime(2026, 6, 9, 21, 30, tzinfo=UTC), RateTable(peak=0.3, offpeak=0.1)
     off, b = replace(dev(online=False), out=True), dev("b")

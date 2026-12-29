@@ -1,5 +1,6 @@
 """Randomised worlds: whatever the inputs, the engine must never break a safety invariant."""
 import random
+from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 
 from core.dayplan import DayPlan
@@ -125,6 +126,35 @@ def test_engine_invariants_hold_for_random_worlds():
                 raise AssertionError(f"{ctx}: forced battery {d.config.device_id} neither instructed nor released")
         # guard_held is only reported for instructed batteries
         assert set(r.guard_held) <= set(r.wants) | set(by)
+
+
+def test_a_battery_that_can_give_nothing_changes_nothing_for_the_others():
+    """Protecting itself, or down at its own backup reserve: the others are told what they would be without it (#1050, #1051, #1152)."""
+    rng, said = random.Random(5), 0
+    for n in range(6000):
+        w = rand_world(rng)
+        i = rng.randrange(len(w.devices))
+        d, protects = w.devices[i], rng.random() < 0.5
+        did, caps = d.config.device_id, d.config.caps
+        if len(w.devices) < 2 or w.settings.zero_import_device == did or did in w.overrides:
+            continue
+        act = replace(d.actual, online=True, power_w=0.0, set_power_w=None, mode=Mode.HOLD)
+        if protects:
+            idle = replace(d, controllable=True, release_pending=False, guard_held=False, out=True, actual=replace(act, soc=80, protected=True))
+        else:
+            caps = replace(caps, max_charge_w=0, max_discharge_w=3000, min_soc=10, supported_modes=frozenset({Mode.AUTO, Mode.HOLD, Mode.DISCHARGE}))
+            idle = replace(d, controllable=True, release_pending=False, kept_pct=40, actual=replace(act, soc=40), config=replace(d.config, caps=caps))
+        rest = [o for o in w.devices if o is not d]
+        if not all(o.actual.online and o.actual.soc is not None for o in rest):
+            continue                    # (with nobody else to give it, it is told all the same: #1050)
+        got = compute(replace(w, devices=[idle if o is d else o for o in w.devices]))
+        alone = compute(replace(w, devices=rest))
+        for o in rest:
+            k = o.config.device_id
+            if o.controllable:          # (one that is only watched is shown what it would be told beside the other)
+                assert got.wants.get(k) == alone.wants.get(k), f"world #{n}: {k}, {got.reasons.get(k)} / {alone.reasons.get(k)}"
+                said += k in alone.wants
+    assert said > 1000
 
 
 def test_guards_only_worlds_and_charge_ceiling():
