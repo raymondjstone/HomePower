@@ -402,7 +402,7 @@ def test_one_goes_flat_out_now_where_another_would_end_short_and_leaves_what_oth
     two = SLOTS[8:10]
     allocs, unmet = plan_charge(two[0].start, two[1].end, needs, two, 3000)
     mine = next(a for a in allocs if a.device_id == "set")
-    assert unmet and mine.power_w == 3000 and mine.end < two[0].end
+    assert unmet and mine.power_w == 3000 and mine.end == two[0].end          # (whole half-hours: the engine looks for what follows on)
     allocs, unmet = plan_charge(two[0].start, two[1].end, needs, two, 3000, left={two[0].start: 2000})
     assert unmet and power_now(allocs, "set", two[0].start) == 2000
 

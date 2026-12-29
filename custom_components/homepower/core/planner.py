@@ -117,8 +117,9 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
 
 
 def _flat_out(now: datetime, allocs: list[Alloc], needs: list[Need], ceiling_w: int, left: dict[datetime, int]) -> list[Alloc]:
-    """The same energy in this half-hour, sooner, where the limit has room for it: the time left over is for a battery that would
-    end short. Charging at half power through the half-hour, the rest of the limit went unused (#1171)."""
+    """What is planned for this half-hour is done sooner, where the limit has room for it: the time left over is for a battery that
+    would end short. Charging at half power through the half-hour, the rest of the limit went unused (#1171). (Booked for all of the
+    half-hour, as one that picks its own rate is.)"""
     present = [a for a in allocs if a.start <= now < a.end]
     room = min([ceiling_w, *(left[a.start] for a in present if a.start in left)]) - sum(a.power_w for a in present)
     out = [a for a in allocs if a not in present]
@@ -126,7 +127,7 @@ def _flat_out(now: datetime, allocs: list[Alloc], needs: list[Need], ceiling_w: 
     for a in present:
         more = max(0, min(room, most.get(a.device_id, 0) - a.power_w))
         room -= more
-        out.append(replace(a, power_w=a.power_w + more, end=a.start + (a.end - a.start) * a.power_w / (a.power_w + more)) if more else a)
+        out.append(replace(a, power_w=a.power_w + more))
     return sorted(out, key=lambda a: (a.start, a.device_id))
 
 
