@@ -247,13 +247,19 @@ export default (U) => {
     const warn = [];
     if (prefs) {
       // what each slot of the dashboard holds: the grid's energy in, out, and the solar sources
-      const slot = { from: new Set(), to: new Set(), solar: new Set() };
+      const slot = { from: new Set(), to: new Set(), solar: new Set() }, bat = { in: new Set(), out: new Set() };
       for (const src of prefs.energy_sources || []) {
         if (src.type === "grid") {
           for (const f of [...(src.flow_from || []), src]) if (f.stat_energy_from) slot.from.add(f.stat_energy_from);
           for (const f of [...(src.flow_to || []), src]) if (f.stat_energy_to) slot.to.add(f.stat_energy_to);
         } else if (src.type === "solar" && src.stat_energy_from) slot.solar.add(src.stat_energy_from);
+        else if (src.type === "battery") { bat.out.add(src.stat_energy_from); bat.in.add(src.stat_energy_to); }
       }
+      // one of HomePower's own in another's place: counted backwards, or as something it is not (#1126)
+      const misplaced = (id, label, own) => { if (id && !own.has(id) && [...Object.values(slot), ...Object.values(bat)].some((s) => s.has(id))) warn.push(_t("insights.sensor_in_the_wrong_slot", { name: nm(id), slot: label })); };
+      misplaced(e.grid_in, _t("insights.grid_consumption"), slot.from); misplaced(e.grid_out, _t("insights.return_to_grid"), slot.to);
+      for (const id of [e.solar, e.solar_used]) misplaced(id, _t("insights.solar_production"), slot.solar);
+      for (const b of Object.values(e.batteries || {})) { misplaced(b.in, _t("insights.battery_energy_going_in"), bat.in); misplaced(b.out, _t("insights.battery_energy_coming_out"), bat.out); }
       // (chosen as Inverted, the dashboard makes a sensor of its own from it: stat_rate is then that one)
       const plain = (src) => (src.power_config || {}).stat_rate || (src.power_config ? null : src.stat_rate);
       for (const src of prefs.energy_sources || []) {

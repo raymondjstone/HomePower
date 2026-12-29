@@ -1093,6 +1093,7 @@ export default {
  "insights.saved": "Saved",
  "insights.saved_this_month": "Saved this month",
  "insights.saved_today": "Saved today",
+ "insights.sensor_in_the_wrong_slot": "{name} is in the wrong place in your Energy dashboard: it belongs under {slot}.",
  "insights.settings_advice_and_extras_can_use": "Settings > Advice and extras can use the most efficient battery first.",
  "insights.soiling_chance": "The days differ so much from the forecast that this may be chance.",
  "insights.soiling_flagged": "Fallen: worth a look at the panels.",

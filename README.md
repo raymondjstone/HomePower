@@ -1708,7 +1708,7 @@ sensors there.
   inverters passed on that was not exported: clipped solar is left out), cheap-rate share of grid import today.
 - For the Energy dashboard's optional **power sensors**: HomePower's *grid power* as **Standard**, each battery's *power* as
   **Inverted** (it is positive while charging). Insights > *Energy dashboard* lists them and warns when one is in it the
-  wrong way round.
+  wrong way round, or when an energy sensor is in another's place (a battery's *in* and *out* swapped, say).
 - Energy counters for the **Energy dashboard** (Insights > *Energy dashboard* lists which goes where): grid energy
   imported and exported (while a Glow display's local feed is live, what the supplier's meter itself counts; else the
   grid reading added up), solar energy, and **house
