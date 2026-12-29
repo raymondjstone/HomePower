@@ -1633,7 +1633,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Protect loads | Entities that block charging and/or discharging while busy; keep the batteries out of EV chargers and heat pumps found automatically |
 | Alerts & heads-ups | Extra notify service, battery full, battery low level, cheap-rate-soon warning and its level, daily summary time, weekly digest, monthly report, clocks about to change, quiet hours for phone messages |
 | Pushover | Send alerts by Pushover, its user key and API token (not needed with Home Assistant's own Pushover integration), device, sound and priority |
-| Solar surplus | The switch to run, export needed, minimum home battery charge, a number that follows the spare solar (a diverter's power) |
+| Solar surplus | The switch to run, export needed (50 W at least; a cleared box means the usual 500 W), minimum home battery charge, a number that follows the spare solar (a diverter's power) |
 | Power cuts (UK only) | Your postcode, your network operator, show every live fault and planned cut. See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
 | EcoFlow | Live feed (see below) |
 | Anker app | Fill blank prices from the rate plan in the app, wait for the battery's own answer when a schedule is saved |

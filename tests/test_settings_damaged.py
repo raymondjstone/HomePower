@@ -51,3 +51,26 @@ def test_only_a_key_that_can_name_an_alert_can_be_silenced():
     from core.alerts import silenceable
     assert silenceable("offline:e") and silenceable("tariffdrift")
     assert not any(silenceable(k) for k in ("", "x", 5, None, "a:" + "b" * 300))
+
+
+def test_a_cleared_box_is_the_usual_figure_where_0_would_defeat_the_setting():
+    # #1132: cleared, the export the surplus load needs became 0 W, and it ran from the battery at night
+    from core.settings import BLANK_IS_USUAL, DEFAULTS, build, clean
+
+    for blank in (None, ""):
+        got = clean({k: blank for k in BLANK_IS_USUAL})
+        assert got == {k: DEFAULTS[k] for k in BLANK_IS_USUAL}
+        s = build({**DEFAULTS, **got})
+        assert (s.divert_export_w, s.divert_min_soc, s.engine.backup_pct, s.cheap_soon_below_pct, s.offline_after_min) == (500, 95, 50, 60, 5)
+    assert clean({"divert_export_w": 0, "backup_reserve_pct": 0}) == {"divert_export_w": 0, "backup_reserve_pct": 0}       # a 0 typed is kept
+    assert clean({"import_limit_w": "", "export_limit_w": None}) == {"import_limit_w": 0, "export_limit_w": 0}             # here 0 is "none"
+
+
+def test_a_surplus_load_needs_a_surplus_even_at_0_w():
+    from core.insights import Diverter
+
+    d = Diverter()
+    for t in range(0, 600, 30):
+        assert d.decide(t, 100, 0.0, 0, 95) is None and d.decide(t, 100, -40.0, 0, 95) is None      # a battery covering the house
+    assert not d.starting
+    assert [d.decide(t, 100, -60.0, 0, 95) for t in (1000, 1130)] == [None, "on"]

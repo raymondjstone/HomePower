@@ -192,6 +192,13 @@ def parse_windows(v: str, same_ok: bool = False) -> list[tuple[time, time]]:
     return out
 
 
+# a cleared box means the usual figure here, not 0: 0 % of the solar forecast, no reserve in backup mode, or a surplus load that needs
+# no surplus (#1132). For the others 0 is "none" or "no limit"
+BLANK_IS_USUAL = frozenset({"forecast_use_pct", "update_check_min", "voltage_high", "bill_drift_pct", "heat_boost_c", "heat_cut_c", "sized_margin_pct",
+                            "divert_export_w", "divert_min_soc", "backup_reserve_pct", "forecast_reserve_pct", "cheap_soon_below_pct", "cooldown_s",
+                            "outage_lead_h", "offline_after_min"})
+
+
 def clean(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate/normalise user-supplied settings; unknown keys are dropped. Partial updates allowed."""
     out: dict[str, Any] = {}
@@ -199,18 +206,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         if k not in DEFAULTS:
             continue
         try:
-            if k == "forecast_use_pct" and v in (None, ""):
-                out[k] = 100                      # a cleared box means "as it is", not "ignore the solar"
-            elif k == "update_check_min" and v in (None, ""):
-                out[k] = 15                       # a cleared box: the usual quarter of an hour
-            elif k == "voltage_high" and v in (None, ""):
-                out[k] = 253                      # a cleared box: the usual UK upper limit (230 V + 10 %)
-            elif k == "bill_drift_pct" and v in (None, ""):
-                out[k] = 10                       # a cleared box: the usual tolerance
-            elif k in ("heat_boost_c", "heat_cut_c") and v in (None, ""):
-                out[k] = DEFAULTS[k]              # a cleared box: the usual step
-            elif k == "sized_margin_pct" and v in (None, ""):
-                out[k] = 15                       # a cleared box: the usual margin, not none
+            if k in BLANK_IS_USUAL and v in (None, ""):
+                out[k] = DEFAULTS[k]
             elif k == "forecast_use_pct" and float(v) < 0:
                 out[k] = -1                       # refused below (not quietly turned into 0)
             elif k in INT_KEYS:

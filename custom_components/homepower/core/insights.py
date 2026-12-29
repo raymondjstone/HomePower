@@ -690,6 +690,7 @@ class Diverter:
     need the grid. Both directions must hold for HOLD_S so a passing cloud or a kettle does not toggle it."""
 
     HOLD_S = 120
+    LEAST_W = 50       # a battery covering the house keeps the grid at 0 W: that is no surplus, whatever export is asked for (#1132)
 
     def __init__(self) -> None:
         self.on = False
@@ -709,7 +710,7 @@ class Diverter:
         elif soc is None or grid_w is None:
             want = False if self.on else None          # no data: release the load rather than leave it running blind
         elif not self.on:
-            want = True if (soc >= min_soc and -grid_w >= export_w) else None
+            want = True if (soc >= min_soc and -grid_w >= max(export_w, self.LEAST_W)) else None
         else:
             want = False if (grid_w > 100 or soc < min_soc - 5) else None
         if want is None or want == self.on:
