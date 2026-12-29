@@ -485,7 +485,11 @@ def _same_split(allocs: list[Alloc], devs: list[DevIn], now: datetime) -> dict[s
         own = [a for a in mine if a.device_id == k]
         wh = sum(a.power_w * (a.end - max(a.start, now)).total_seconds() for a in own) / 3600
         return cur[k] * hours * KEEP_LESS >= wh > 0 and (plan[k] > 0 or min(a.price for a in own) >= here) if cur[k] else not plan[k]
-    near = all(enough(k) for k in plan)
+
+    # or in the half-hour under way it makes less difference than a per cent of charge, which no reading shows (#1187)
+    left = min(((a.end - now).total_seconds() / 3600 for a in mine if a.start <= now), default=0.0)
+    near = all(enough(k) for k in plan) or all(
+        bool(cur[k]) == bool(plan[k]) and abs(cur[k] - plan[k]) * left * 100 <= c.capacity_wh for k, c in ((d.config.device_id, d.config.caps) for d in devs))
     return cur if sum(p > 0 for p in cur.values()) > 1 and near and KEEP_TOTAL * total <= sum(cur.values()) <= total else {}
 
 

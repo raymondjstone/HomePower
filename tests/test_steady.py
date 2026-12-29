@@ -84,3 +84,19 @@ def test_a_battery_that_does_not_answer_once_goes_on_with_what_it_was_doing():
     assert s.reading("a", replace(was, power_w=2900.0), 70).power_w == 2900.0
     s.forget("a")
     assert not s.reading("a", Actual(False), 71).online
+
+
+def test_a_split_that_no_reading_can_tell_apart_is_kept():
+    """One battery close to full beside an empty one: the split of their limit changed at every reading, over 100 times in a morning (#1187)."""
+    from core.engine import _same_split
+    from core.planner import Alloc
+    at = lambda h, m: datetime(2026, 6, 1, h, m, tzinfo=timezone.utc)  # noqa: E731
+
+    def dev(did, w):
+        return DevIn(DeviceConfig(did, did, "x", Capabilities(5000, 2000, 2000, 10)), Actual(True, soc=50.0, power_w=w, mode=Mode.CHARGE, set_power_w=w),
+                     commanded=Mode.CHARGE, release_pending=True)
+    allocs = [Alloc("a", at(12, 0), at(12, 30), 1300, 10.0, "g"), Alloc("b", at(12, 0), at(12, 30), 700, 10.0, "g"), Alloc("b", at(12, 30), at(14, 0), 2000, 10.0, "g")]
+    devs = [dev("a", 1450), dev("b", 550)]
+    assert _same_split(allocs, devs, at(12, 20)) == {"a": 1450, "b": 550}, "25 Wh of 5 kWh"
+    assert _same_split(allocs, devs, at(12, 5)) == {}, "with most of the half-hour to go it matters"
+    assert _same_split(allocs[1:], devs, at(12, 29)) == {}, "one the plan stops is stopped"
