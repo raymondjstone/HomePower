@@ -1185,6 +1185,28 @@ def test_a_battery_down_at_its_own_reserve_leaves_its_share_to_the_others():
     assert told(20.0, 10.0, **shave)["a"][1] > 2500, "the only one there is"
 
 
+def test_at_its_reserve_a_battery_on_hold_or_told_by_hand():
+    now, a, b = datetime(2026, 6, 9, 21, 30, tzinfo=UTC), replace(dev(soc=21.0), kept_pct=20), dev("b")
+    shave = {"settings": Settings(import_limit_w=3000, peak_shaving=True), "grid_w": 8500.0}
+    assert "a" in compute(world([a, b], **shave)).wants
+    assert "a" not in compute(world([replace(a, commanded=Mode.HOLD), b], **shave)).wants       # held there: used again a little higher
+    by_hand = {d: Desired(Mode.DISCHARGE, 1000) for d in "ab"}
+    r = compute(world([replace(a, actual=replace(a.actual, soc=20.0)), b], now=now, overrides=by_hand))
+    assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].reserve_soc is None, "the user's own order goes out as it is"
+
+
+def test_beside_a_battery_that_takes_no_orders_nothing_is_said_or_planned_twice():
+    now, rates = datetime(2026, 6, 9, 21, 30, tzinfo=UTC), RateTable(peak=0.3, offpeak=0.1)
+    off, b = replace(dev(online=False), out=True), dev("b")
+    r = compute(world([off, replace(b, actual=replace(b.actual, online=False, soc=None), controllable=False)], now=now, rates=rates,
+                      goals=[Goal("g", frozenset({"c"}), 100, time(23, 30))]))
+    assert not r.notes, r.notes                                 # a goal for neither of them says nothing
+    busy = replace(dev(), out=True)
+    r = compute(world([busy, b], now=now, rates=rates, goals=[Goal("g", frozenset({"a", "b"}), 100, time(6, 0))]))
+    keys = [(x.device_id, x.start) for x in r.allocs]
+    assert {"a", "b"} == {k[0] for k in keys} and len(keys) == len(set(keys)), keys
+
+
 def test_the_others_are_decided_without_a_battery_that_takes_no_orders():
     """Offline for a while, or protecting itself, it is sent nothing: its share of the limits goes to the others, and its own orders
     are what they would be, for when it is back (#1051)."""
