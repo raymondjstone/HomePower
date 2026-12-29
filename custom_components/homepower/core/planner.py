@@ -169,12 +169,16 @@ def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot
     order = sorted(usable, key=key or cheapest_first(usable))
     if spread and not share:
         return _spread(order, remaining, maxw, fixed, eff, ceiling_w, least, first, left or {}, now_on)
-    for slot in order:
+    # What is charging carries on: it goes first in this half-hour, and last in those taken before it (cheaper ones, later). First there
+    # too, it had what it needs in the cheap hours, and this one went to the other: the two took turns at every cycle (#1172)
+    at = next((i for i, s in enumerate(order) if s.start <= now < s.end), len(order))
+    for i, slot in enumerate(order):
+        on = -1 if i < at else 1
         hours = (slot.end - slot.start).total_seconds() / 3600        # > 0: clipped() drops an empty slot
         budget = min(ceiling_w if ceiling_w is not None else sum(maxw.values()), (left or {}).get(slot.start, sum(maxw.values())))
         if share:
             # fixed-rate batteries first (whole slots, most efficient first), then the rest share what is left in proportion to need
-            for did in sorted((k for k in remaining if k in fixed), key=lambda k: (-eff[k], k not in now_on, -remaining[k])):
+            for did in sorted((k for k in remaining if k in fixed), key=lambda k: (-eff[k], on * (k not in now_on), -remaining[k])):
                 if remaining[did] < least[did] or budget <= 0 or maxw[did] > budget or maxw[did] < MIN_POWER_W:
                     continue
                 allocs.append(Alloc(did, slot.start, slot.end, int(maxw[did]), slot.price))
@@ -192,8 +196,8 @@ def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot
         # when the house limit cannot feed everyone at once, the most efficient battery gets the cheapest slots (tight: the one
         # that needs the longest at its own power). Of equal ones the one that is charging carries on: by need alone they swapped
         # places every few minutes, all night (#1156)
-        for did in sorted(remaining, key=lambda k: (first[k], -remaining[k] / max(maxw[k], 1) - (CARRY_ON_H * (0.5 + 0.5 * min(1.0, now_on[k] / max(maxw[k], 1))) if k in now_on else 0.0) if tight else 0.0,
-                                                    -eff[k], k not in now_on, -now_on.get(k, 0), -remaining[k])):
+        for did in sorted(remaining, key=lambda k: (first[k], -remaining[k] / max(maxw[k], 1) - (on * CARRY_ON_H * (0.5 + 0.5 * min(1.0, now_on[k] / max(maxw[k], 1))) if k in now_on else 0.0) if tight else 0.0,
+                                                    -eff[k], on * (k not in now_on), -on * now_on.get(k, 0), -remaining[k])):
             if remaining[did] < least[did] or budget <= 0:
                 continue
             if did in fixed:
@@ -227,8 +231,11 @@ def _spread(order: list[Slot], remaining: dict[str, float], maxw: dict[str, int]
         else:
             tiers.append([sl])
     allocs: list[Alloc] = []
-    rank = sorted(remaining, key=lambda k: (first[k], -eff[k], k not in now_on, -now_on.get(k, 0), -remaining[k]))
-    for tier in tiers:
+    now = min((sl.start for sl in order), default=low)
+    at = next((i for i, tier in enumerate(tiers) if any(sl.start == now for sl in tier)), len(tiers))
+    for i, tier in enumerate(tiers):
+        on = -1 if i < at else 1              # (last in the cheaper half-hours that come later, as in _plan)
+        rank = sorted(remaining, key=lambda k: (first[k], -eff[k], on * (k not in now_on), -on * now_on.get(k, 0), -remaining[k]))
         hours_all = sum((sl.end - sl.start).total_seconds() for sl in tier) / 3600
         even = {d: remaining[d] * SPREAD_MARGIN / hours_all for d in remaining if d not in fixed}
         used = {sl.start: 0 for sl in tier}

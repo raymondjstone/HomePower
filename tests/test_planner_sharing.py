@@ -411,3 +411,20 @@ def test_what_a_plan_costs_counts_no_more_than_the_battery_takes():
     whole = [Alloc("own", s.start, s.end, 3000, s.price) for s in (SLOTS[8], SLOTS[7])]       # 0.07, and 0.30 before it
     assert _cost(whole, None) == pytest.approx(1.5 * 0.37)
     assert _cost(whole, None, {"own": 2000.0}) == pytest.approx(1.5 * 0.30 + 0.5 * 0.07)
+
+
+@pytest.mark.parametrize("spread", [False, True])
+def test_two_alike_do_not_take_turns_when_a_cheaper_hour_comes_later(spread):
+    """What is charging had first pick of the cheap hours too, so this half-hour went to the other, at every cycle (#1172)."""
+    slots = [Slot(NOW + i * HALF, NOW + (i + 1) * HALF, 0.07 if i >= 6 else 0.28) for i in range(9)]
+    soc, on, changes = {"a": 65.0, "b": 53.0}, {}, 0
+    for minute in range(0, 180, 5):
+        now = NOW + timedelta(minutes=minute)
+        needs = [Need(d, int(soc[d]), 16000, 5000, 100, charging=d in on, set_w=on.get(d, 0)) for d in soc]
+        allocs, _ = plan_charge(now, slots[-1].end, needs, slots, 5000, spread=spread)
+        new = {d: w for d in soc if (w := power_now(allocs, d, now))}
+        changes += len(set(new) ^ set(on))
+        on = new
+        for d, w in on.items():
+            soc[d] = min(100.0, soc[d] + w / 12 * 0.92 / 160)
+    assert changes <= 4, (changes, soc)
