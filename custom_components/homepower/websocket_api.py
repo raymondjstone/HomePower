@@ -68,7 +68,8 @@ def _config_tag(mgr: HomePowerManager, entry: ConfigEntry[Any] | None) -> str:
     """Changes whenever the configuration does: a page left open then fetches it again (#780). Says nothing of what is in it."""
     import hashlib
 
-    rows = (mgr.devices, mgr.schedules, mgr.goals, mgr.meters, mgr.sockets, mgr.scenes, _settings(entry) if entry else None)
+    rows = (mgr.devices, mgr.schedules, mgr.goals, mgr.meters, mgr.sockets, mgr.scenes, _settings(entry) if entry else None,
+            mgr.entity_ids())        # (a sensor renamed, or a new battery's just made: #1089)
     return hashlib.sha256(repr(rows).encode()).hexdigest()[:12]
 
 

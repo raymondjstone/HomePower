@@ -216,6 +216,12 @@ async def main():
     assert await tag() != was
     mgr.devices["a"] = device
     assert await tag() == was
+    # ...and a sensor given another entity id, which the page asks its history of (#1089)
+    ids = mgr.entity_ids
+    mgr.entity_ids = lambda: {**ids(), "grid_power": "sensor.renamed"}
+    assert await tag() != was
+    del mgr.entity_ids
+    assert await tag() == was
     # two pages open: one cycle's view is built once and sent to both (#605); a page's first push is its own, and so is the next cycle
     handler(hass, conn, {"id": 998, "type": "homepower/subscribe"} if schema is False else schema({"id": 998, "type": "homepower/subscribe"}))
     await asyncio.sleep(0.1)
