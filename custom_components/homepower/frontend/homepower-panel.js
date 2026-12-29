@@ -213,6 +213,8 @@ class HomePowerPanel extends HTMLElement {
     this.shadowRoot.addEventListener("focusin", (e) => this._fillEntityList(e.target));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._reserveHold(e));
     this.shadowRoot.addEventListener("pointerdown", () => this._pressed());
+    // The wheel scrolls the page; over a number field being edited it would count that number up or down, unnoticed (#1122).
+    this.shadowRoot.addEventListener("wheel", (e) => { const a = this.shadowRoot.activeElement; if (a && a === e.target && a.type === "number") a.blur(); }, { passive: true });
     for (const k of ["focusin", "input", "keydown", "pointerdown"]) this.shadowRoot.addEventListener(k, () => { this._handAt = Date.now(); });
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
     for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)

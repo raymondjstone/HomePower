@@ -269,6 +269,17 @@ const typing = await page.evaluate(() => {
 });
 must("a field on the page being typed in holds the readings back (#1116)", JSON.stringify(typing) === "[false,true,false,false]", JSON.stringify(typing));
 
+// the wheel over a number field being edited scrolls, and leaves the number alone (#1122)
+const wheelAt = await page.evaluate(() => { const p = window.__panel; p.tab = "settings"; p._lastHtml = null; p._render();
+  const e = [...p.shadowRoot.querySelectorAll("main input[type=number]")].find((x) => x.getBoundingClientRect().width > 0); e.scrollIntoView({ block: "center" }); e.focus(); const q = e.getBoundingClientRect(); window.__num = e;
+  e.addEventListener("wheel", () => {});      // (Chromium counts only where something listens for the wheel, as Home Assistant does)
+  return [e.value, q.x + 20, q.y + 8]; });
+await page.mouse.move(wheelAt[1], wheelAt[2]);
+await page.mouse.wheel(0, 200);
+await page.waitForTimeout(200);
+const wheelNow = await page.evaluate(() => window.__num.value);
+must("the wheel over a number field leaves the number alone (#1122)", wheelAt[1] > 20 && wheelNow === wheelAt[0], `${wheelAt[0]} -> ${wheelNow}`);
+
 // an icon has its room before its picture is there (here it never comes), so that nothing moves when it does (#1120)
 const icons = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();
   return [...p.shadowRoot.querySelectorAll("nav ha-icon, main ha-icon")].filter((e) => e.closest("[hidden]") === null).map((e) => [e.getBoundingClientRect().width, parseFloat(getComputedStyle(e).getPropertyValue("--mdc-icon-size")) || 24]); });
