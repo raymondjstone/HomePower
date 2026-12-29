@@ -32,6 +32,7 @@ class Need:
 
 
 CARRY_ON_WH, CARRY_ON_COST = 50, 0.02     # another way of sharing the limit that stops nothing may leave this much more short, or cost this share more
+SPREAD_KEEP = 1.005           # charging spread out goes on while it costs no more than this times charging flat out (started only at the same cost)
 CARRY_ON_H = 0.25              # (tight) a battery that is charging goes before one that needs up to this much longer
 
 
@@ -77,8 +78,13 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
         # over every cheap slot can leave no room there for a fixed-rate battery's whole power, which then charges dearer
         flat = plan_charge(now, deadline, needs, slots, ceiling_w, efficiency, key, left=left)
         even = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, spread=True, left=left)
-        if (sum(even[1].values()) > sum(flat[1].values()) + MIN_REMAINING_WH
-                or _unit_price(even[0]) > _unit_price(flat[0]) * 1.001 + 1e-9):
+        # as good as each other but for a hair, whole per cents of charge had the two take turns every few minutes, all night
+        # (#1162): the way that stops nothing goes on, for as long as the other is not clearly better
+        on = [n.device_id for n in needs if n.charging]
+        cut, cut_flat = (sum(not power_now(way[0], k, now) for k in on) for way in (even, flat))
+        dearer = 1.001 if cut or not on else SPREAD_KEEP
+        if (sum(even[1].values()) > sum(flat[1].values()) + MIN_REMAINING_WH or cut > cut_flat
+                or _unit_price(even[0]) > _unit_price(flat[0]) * dearer + 1e-9):
             return flat
         return even
     plan = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, left=left)

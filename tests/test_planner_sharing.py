@@ -201,3 +201,26 @@ def test_two_alike_that_are_charging_keep_their_share_of_the_limit():
             for order in (needs, needs[::-1]):
                 allocs, _ = plan_charge(now, slots[-1].end, order, slots, 4500, spread=spread)
                 assert (power_now(allocs, "fast", now), power_now(allocs, "slow", now)) == (3000, 1500), (spread, soc)
+
+
+def test_spread_and_flat_out_do_not_take_turns():
+    """Two ways of planning that cost the same but for a hair: whole per cents of charge had them swap all night (#1162)."""
+    from datetime import datetime, timedelta, timezone
+
+    from core.planner import Need, plan_charge, power_now
+    from core.rates import Slot
+    t0 = datetime(2026, 12, 2, 0, 12, tzinfo=timezone.utc)
+    dear = datetime(2026, 12, 2, 5, 30, tzinfo=timezone.utc)
+    slots = [Slot(a, a + timedelta(minutes=30), 14.0 if a < dear else 29.0) for a in (datetime(2026, 12, 2, tzinfo=timezone.utc) + timedelta(minutes=30 * i) for i in range(14))]
+    caps = {"a": (10000, 2500, 0.88), "b": (5000, 3000, 0.85), "c": (3800, 1200, 0.86), "d": (25000, 6000, 0.9)}
+    levels = [(71, 76, 90, 34), (71, 76, 90, 34), (72, 76, 90, 35), (72, 77, 90, 35), (72, 77, 90, 35), (72, 77, 90, 36), (72, 77, 90, 36), (72, 77, 90, 37),
+              (72, 77, 90, 37), (72, 77, 90, 37), (72, 77, 90, 38), (73, 77, 90, 38), (73, 77, 90, 39), (73, 77, 90, 39), (73, 77, 90, 40), (73, 77, 90, 40)]
+    for start in ({}, {"a": 181, "d": 3819}, {"a": 561, "b": 241, "c": 75, "d": 3123}):      # none charging, spread out, all at once
+        told, seen = dict(start), []
+        for i, socs in enumerate(levels):
+            now = t0 + timedelta(minutes=2 * i)
+            needs = [Need(k, float(s), c, w, 100, efficiency=e, charging=bool(told.get(k)), set_w=told.get(k, 0)) for (k, (c, w, e)), s in zip(caps.items(), socs)]
+            allocs, _ = plan_charge(now, slots[-1].end, needs, slots, 4000, spread=True)
+            told = {k: power_now(allocs, k, now) for k in caps}
+            seen.append(frozenset(k for k, p in told.items() if p))
+        assert sum(a != b for a, b in zip(seen, seen[1:])) <= 1, seen
