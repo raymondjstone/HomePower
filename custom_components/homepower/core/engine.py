@@ -131,6 +131,9 @@ KEEP_POWER = 1.5           # a goal lowers a battery's charging power only when 
 KEEP_TOTAL = 0.995         # batteries sharing a limit keep their split of it only while they use it all (but for rounding)
 KEEP_LESS = 1.25          # (selling may also go on at this much less than planned)
 GOAL_TOLERANCE_PTS = 1.5   # an idle battery this close to a goal's target is left alone (see the goal planning below)
+GOAL_WAIT_PTS = 3.5        # ... and this close while as good a price comes with WAIT_ROOM times the room it needs (#1165)
+WAIT_ROOM = 4
+LAST_PTS = 1.25            # a point of charge, with what is lost charging it
 EXPORT_REASON = "paid export"
 OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its power may be cut back when it is held: left to charge it
 EVENT_REASON = "grid event"
@@ -255,6 +258,22 @@ def _free_wh(slot: Slot, d: DevIn, allocs: list[Alloc], now: datetime, deadline:
     return max(0.0, d.config.caps.max_charge_w - planned) * (hi - lo).total_seconds() / 3600
 
 
+def _later_wh(slots: list[Slot], d: DevIn, now: datetime) -> float:
+    """What this battery can take in the half-hours to come that cost no more than the one under way (0: none is under way)."""
+    if not slots or slots[0].start > now:
+        return 0.0
+    return sum(d.config.caps.max_charge_w * (x.end - x.start).total_seconds() / 3600 for x in slots[1:] if x.price <= slots[0].price)
+
+
+def _can_wait(d: DevIn, watts: int, slots: list[Slot], allocs: list[Alloc], now: datetime) -> bool:
+    """Whether charging `watts` slower than planned leaves no more than a point of charge for the next half-hour, which costs no
+    more and has room for it."""
+    if len(slots) < 2 or slots[0].start > now or slots[1].start > slots[0].end or slots[1].price > slots[0].price:
+        return False
+    left = watts * (slots[0].end - now).total_seconds() / 3600
+    return left <= LAST_PTS / 100 * d.config.caps.capacity_wh and left <= _free_wh(slots[1], d, allocs, now, slots[1].end)
+
+
 def _buy_back(free: list[tuple[float, float]], wh: float) -> float | None:
     """The price up to which this much can still be bought: (free Wh, price) of each slot, added up from the cheapest. A quarter
     of an hour alone rarely has room for it, and with such prices nothing was ever sold (#1160). None = there is no room for it."""
@@ -318,19 +337,23 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             if tgt(d) < target:
                 res.notes.append(f"goal '{g.id}': {d.config.name} charges to {tgt(d)}% from the grid, leaving room for the solar forecast")
         allocs: list[Alloc] = []
+        slots = w.rates.slots_between(w.now, deadline) if g.source != "solar" and w.rates is not None else []
         if g.source != "solar" and w.rates is not None:
             def soc_for_plan(d: DevIn) -> float:
                 # A battery that is idle and within GOAL_TOLERANCE_PTS of its target counts as there: otherwise, while the house draws a
                 # little from it, it would be topped up again and again (one command each time), usually at the dearest rate.
                 # A battery we told to charge carries on to the target even if it does not report its mode.
                 short = tgt(d) - _soc(d)
-                return float(tgt(d)) if not charging_now(d) and 0 < short < GOAL_TOLERANCE_PTS else _soc(d)
+                # Further below it, it waits while as good a price comes with time to spare: one whose own panels keep it from being
+                # held gave a point to the house and bought it back, over and over, all afternoon (#1165).
+                sunny = (d.actual.pv_w or 0) >= 100
+                wait = GOAL_WAIT_PTS if sunny and _later_wh(slots, d, w.now) >= WAIT_ROOM * GOAL_WAIT_PTS / 100 * d.config.caps.capacity_wh else GOAL_TOLERANCE_PTS
+                return float(tgt(d)) if not charging_now(d) and 0 < short < wait else _soc(d)
 
             needs = [Need(d.config.device_id, soc_for_plan(d), d.config.caps.capacity_wh, d.config.caps.max_charge_w, tgt(d),
                           not d.config.caps.power_control, w.efficiency.get(d.config.device_id), d.config.priority, charging_now(d), _set_to(Mode.CHARGE, d)) for d in devs]
             # By the published prices alone, though last night's say a cheap night is to come (#912, tried and measured on 214 days of
             # real Agile prices): waiting for it cost 1 to 3 % more, the battery filled at midday's cheap hour carries the dear evening.
-            slots = w.rates.slots_between(w.now, deadline)
             if not slots:
                 res.notes.append(f"goal '{g.id}': no price data before {deadline:%H:%M}")
                 if g.source == "grid":
@@ -380,6 +403,9 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             cur = _set_to(Mode.CHARGE, d)
             if p < cur <= KEEP_POWER * p and (g.max_power_w is None or cur + sum(
                     max(_set_to(Mode.CHARGE, o), power_now(allocs, o.config.device_id, w.now)) for o in devs if o is not d) <= g.max_power_w):
+                p = cur
+            # Nor faster for the last point of charge, which is read only once it is there, where the next half-hour costs no more (#1165).
+            elif 0 < cur < p and tgt(d) - _soc(d) <= 1 and _can_wait(d, p - cur, slots, allocs, w.now):
                 p = cur
             # a grid slot always beats another goal's solar-only entry: that one may draw nothing at all, and the deadline would be missed
             if p > 0 and (did not in out or out[did][2] == "solar" or p > (out[did][0].power_w or 0)):
