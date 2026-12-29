@@ -62,4 +62,14 @@ await wait(100);
 const ren = calls.filter((c) => /schedule\/(save|delete)/.test(c.type));
 const renOk = ren.length === 1 && ren[0].was === "s1" && ren[0].schedule.id === "Renamed" && ren[0].new === true && !("was" in saved);      // (only a rename says it: the server before a restart does not know it)
 console.log(renOk ? "ok   a rename is one save with the old name" : `FAIL a rename sent ${JSON.stringify(ren)}`);
-process.exit(!process.exitCode && ok && renOk ? 0 : 1);
+// a button clicked twice sends its command once: the second of a new battery's saves would be refused as already there (#1117)
+const real = el._hass.callWS; let went = 0;
+el._hass = { ...el._hass, callWS: async (m) => { went++; await wait(30); if (m.type === "homepower/pause") throw new Error("no"); return { n: went }; } };
+const say = [], dev = { type: "homepower/device/save", device: { device_id: "x" }, new: true };
+const twice = await Promise.all([el._call(dev, (m) => say.push(m)), el._call({ ...dev }, (m) => say.push(m)), el._call({ ...dev, new: false }, (m) => say.push(m))]);
+const reads = await Promise.all([el._call({ type: "homepower/x" }, undefined, true), el._call({ type: "homepower/x" }, undefined, true)]);
+const no = await Promise.all([el._call({ type: "homepower/pause" }, (m) => say.push(m)), el._call({ type: "homepower/pause" }, (m) => say.push(m))]);
+const later = await el._call(dev, (m) => say.push(m)); el._hass.callWS = real;
+const onceOk = JSON.stringify(twice) === "[true,false,true]" && reads[0].n === reads[1].n && JSON.stringify(no) === "[false,false]" && say.length === 1 && later === true && went === 5;
+console.log(onceOk ? "ok   a double click sends once" : `FAIL a double click: ${JSON.stringify([twice, reads, no, say, later, went])}`);
+process.exit(!process.exitCode && ok && renOk && onceOk ? 0 : 1);

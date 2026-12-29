@@ -679,7 +679,16 @@ ${esc(where)}</pre></div>`;
 
   async _call(msg, errTarget, wantResult) {
     const box = this.shadowRoot.getElementById("m-err");
-    try { const res = await this._hass.callWS(msg); return wantResult ? res : true; }
+    // A button clicked twice: its command goes once, and the first click alone tells how it went (#1117).
+    const same = JSON.stringify(msg), under = this._underWay = this._underWay || new Map();
+    if (under.has(same)) {
+      const res = await under.get(same).catch(() => false);
+      return wantResult && !/\/(save|delete)$/.test(msg.type) ? res : false;
+    }
+    try {
+      const asked = this._hass.callWS(msg); under.set(same, Promise.resolve(asked));
+      try { const res = await asked; return wantResult ? res : true; } finally { under.delete(same); }
+    }
     catch (e) {      // (the form it is about closed meanwhile: told on its own, not in another form)
       (errTarget || ((m) => { if (box && box.isConnected === false) alert(m); else this._err(m); }))(U.errText(e));
       return false;
