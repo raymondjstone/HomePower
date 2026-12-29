@@ -84,6 +84,9 @@ def test_the_engine_uses_the_carbon_forecast_and_says_so():
     res = compute(_world(settings=Settings(import_limit_w=None, carbon_weight=1.0), carbon_at=g))
     assert res.wants["a"].mode is Mode.CHARGE                                # the greenest half-hour is now
     assert any("100% carbon" in n for n in res.notes)
+    two = _world(settings=Settings(import_limit_w=None, carbon_weight=1.0), carbon_at=g)
+    two.goals.append(Goal("evening", frozenset(), 55, time(6)))
+    assert sum("100% carbon" in n for n in compute(two).notes) == 1          # said once, not once per goal (#1121)
     res = compute(_world(settings=Settings(import_limit_w=None, carbon_weight=1.0)))
     assert "a" not in res.wants and any("no carbon forecast" in n for n in res.notes)
     res = compute(_world(settings=Settings(import_limit_w=None), carbon_at=g))

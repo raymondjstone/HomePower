@@ -326,8 +326,9 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                 allocs, unmet = plan_charge(w.now, deadline, needs, slots, together, key=rank(slots, w.carbon_at, weight),
                                             spread=w.settings.spread_charge, left=_booked(house, res.allocs, devs) if house is not None else None)
                 allocs = [replace(a, goal=g.id) for a in allocs]
-                if weight > 0:
-                    res.notes.append(f"goal '{g.id}': half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)")
+                said = f"Goals: half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)"
+                if weight > 0 and said not in res.notes:      # (once: it is one setting, the same for every goal, #1121)
+                    res.notes.append(said)
                 res.allocs += allocs
                 for d in devs:
                     # What this battery gives away now (or sells) is bought back before the deadline, in the cheapest half-hour the
