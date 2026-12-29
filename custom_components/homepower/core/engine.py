@@ -480,7 +480,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         exports, so it must not take a share of the planned export power from the batteries that do."""
         did = d.config.device_id
         return (did in w.overrides or did in goal_plan or bool(w.grid_event and d.actual.online)
-                or (w.backup_active and backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, d.config.caps) is not None)
+                or (w.backup_active and backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, d.config.caps, d.commanded is Mode.HOLD) is not None)
                 or resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away) is not None)
     if S.export_discharge and w.day_plan is not None:
         exporters = [d for d in w.devices if d.config.device_id != S.zero_import_device and "discharge" not in w.load_blocks
@@ -529,7 +529,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         if did in w.overrides:
             want, reason = w.overrides[did], "manual override"
-        elif w.backup_active and (b := backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, caps)):
+        elif w.backup_active and (b := backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, caps, d.commanded is Mode.HOLD)):
             want, reason = b, "backup reserve"
         elif w.grid_event and d.controllable and d.actual.online:
             # A saving session or similar: every battery that can runs the house (and exports) down to its floor, and nothing
@@ -811,6 +811,23 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                            and by_id[did].actual.power_w is not None}      # unknown is not 0: trimming from 0 would flap
             commanded = {did: float(cast(int, res.wants[did].power_w) if res.wants[did].power_w is not None else by_id[did].config.caps.max_discharge_w)
                          for did in discharging}
+            # One taking power in stops doing that once told to discharge, and that goes out as well (#1155): what it takes from the
+            # house for certain; its own panels' sun only if it is told to (held, they go on charging it), so where that does not fit
+            # under the limit too it stays held. (Charging because the guard told it to is counted there.)
+            guarding = {did for did in discharging if by_id[did].release_pending and by_id[did].commanded is Mode.CHARGE}
+            turning = {did: w_in for did in discharging if did not in guarding and (w_in := meter_net_w(by_id[did].actual)) > 0}
+            sunny = {did: own for did in discharging if did not in guarding
+                     and (own := (by_id[did].actual.power_w or 0.0) - turning.get(did, 0.0)) > 50}
+            fits = w.grid_w + S.export_limit_w * PEAK_MARGIN + sum(discharging.values()) - sum(turning.values()) \
+                - sum(p for did, p in commanded.items() if did not in sunny)
+            for did, own in sorted(sunny.items(), key=lambda kv: kv[1]):
+                if fits - own >= SOLAR_START_W:
+                    turning[did] = turning.get(did, 0.0) + own
+                    fits -= own + commanded[did]
+                else:
+                    commanded[did] = 0.0
+                    res.wants[did] = Desired(Mode.HOLD)
+                    res.reasons[did] += " (trimmed for export limit)"
             # what they were asked for last time: a battery slow to follow still shows what it was asked for before that
             given_w = sum(0.0 if (d := by_id[did]).commanded not in (None, Mode.DISCHARGE) else float(d.actual.set_power_w)
                           if d.commanded and d.actual.mode is Mode.DISCHARGE and d.actual.set_power_w else now for did, now in discharging.items())
@@ -829,7 +846,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                      max(c.capacity_wh * (_full_at(d) - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w)
+            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w, turning)
             for did, p in trims.items():
                 old = res.wants[did]
                 res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)
