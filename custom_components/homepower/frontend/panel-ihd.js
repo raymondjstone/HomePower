@@ -266,8 +266,8 @@ export default (U) => {
     const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="${_t("ihd.geo_title")}">
       <h2>${g ? _t("ihd.geo_edit") : _t("ihd.geo_add")}</h2>
       <p class="lead">${_t("ihd.geo_form_lead")}</p>
-      <div class="f"><label for="geo-user">${_t("ihd.email_address")}</label><input type="email" id="geo-user" autocomplete="username" value="${esc((g && g.username) || "")}"></div>
-      <div class="f"><label for="geo-pass">${_t("ihd.password")}</label><input type="password" id="geo-pass" autocomplete="current-password" placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
+      <div class="f"><label for="geo-user">${_t("ihd.email_address")}</label><input type="email" id="geo-user" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((g && g.username) || "")}"></div>
+      <div class="f"><label for="geo-pass">${_t("ihd.password")}</label><input type="password" id="geo-pass" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
       <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
         <button class="btn pri" data-act="save-geo">${_t("ihd.save")}</button></div></div>
@@ -369,8 +369,8 @@ export default (U) => {
     const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="${_t("ihd.glow_account")}">
       <h2>${g ? _t("ihd.edit_glow_account") : _t("ihd.add_glow_account")}</h2>
       <p class="lead">${_t("ihd.the_email_address_and_password_you")}</p>
-      <div class="f"><label for="ihd-user">${_t("ihd.email_address")}</label><input type="email" id="ihd-user" autocomplete="username" value="${esc((g && g.username) || "")}"></div>
-      <div class="f"><label for="ihd-pass">${_t("ihd.password")}</label><input type="password" id="ihd-pass" autocomplete="current-password" placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
+      <div class="f"><label for="ihd-user">${_t("ihd.email_address")}</label><input type="email" id="ihd-user" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((g && g.username) || "")}"></div>
+      <div class="f"><label for="ihd-pass">${_t("ihd.password")}</label><input type="password" id="ihd-pass" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
       <label style="display:flex;gap:6px;align-items:center;margin:10px 0 4px"><input type="checkbox" id="ihd-mqtt" ${g && g.mqtt ? "checked" : ""}>${_t("ihd.use_the_display_s_mqtt_feed")}</label>
       ${hint(_t("ihd.a_glow_display_can_publish_to"))}
       <div class="f" style="margin-top:10px"><label for="ihd-prefix">${_t("ihd.mqtt_topic_prefix_optional")}</label><input type="text" id="ihd-prefix" maxlength="64" value="${esc((g && g.prefix) || "")}" placeholder="glow"></div>
