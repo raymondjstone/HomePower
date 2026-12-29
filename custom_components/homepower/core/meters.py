@@ -214,6 +214,8 @@ def _channel(raw: Any, by_entity: bool, known: dict[str, dict[str, Any]]) -> dic
         raise ValidationError(f"'{role}' is not something a meter channel can measure ({', '.join(ROLES)})")
     if by_entity:
         ent = _field_text(raw.get("entity"), "sensor")
+        if not ent and (label := str(raw.get("label") or "").strip()[:80]):
+            raise ValidationError(f"choose the sensor of '{label}', or clear its name to leave it out")
         if not _ENTITY_ID.fullmatch(ent):
             raise ValidationError(f"'{ent}' is not a Home Assistant entity id")
         key = ent

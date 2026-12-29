@@ -613,3 +613,14 @@ def test_a_sensor_chosen_twice_is_refused_by_name():
     with pytest.raises(ValidationError, match="sensor.power is chosen twice"):
         meter_from_dict({"meter_id": "m", "name": "M", "kind": "entities", "channels": [
             {"entity": "sensor.power", "role": "grid"}, {"entity": "sensor.house", "role": "house"}, {"entity": "sensor.power", "role": "circuit"}]})
+
+
+def test_a_row_with_no_sensor_yet_is_said_not_dropped():
+    # #1142: the page left them out and saved the rest
+    from core.settings import SettingsError, clean_rules
+    with pytest.raises(ValidationError, match="choose the sensor of 'Oven'"):
+        meter_from_dict({"meter_id": "m", "name": "M", "kind": "entities", "channels": [
+            {"entity": "sensor.power", "role": "grid"}, {"entity": "", "label": "Oven", "role": "circuit"}]})
+    with pytest.raises(SettingsError, match="above 1500 W has no sensor"):
+        clean_rules([{"entity": "", "above_w": "1500", "block": "discharge"}])
+    assert clean_rules([{"entity": "", "above_w": "", "block": "discharge"}]) == []

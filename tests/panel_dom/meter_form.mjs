@@ -485,9 +485,17 @@ el._meterCircuits = [{ entity: "sensor.inverter_power", label: "", invert: false
 must("a sensor chosen twice is sent twice, not dropped", el._collectMeter().channels.map((c) => c.role + c.entity).join() === ["grid", "solar", "house", "circuit"].map((x) => x + "sensor.inverter_power").join());
 el._closeModal();
 
+// a circuit named but with no sensor yet goes too, for the server to say so; an empty row does not (#1142)
+el._meterModal({ kind: "entities", name: "Three", channels: [], connection: {} }, true, false); await wait(40);
+el._meterCircuits = [{ entity: "", label: "Oven", invert: false }, { entity: "", label: "", invert: false }]; el._renderCircuitRows();
+must("a circuit with a name and no sensor is not dropped", el._collectMeter().channels.map((c) => `${c.label}:${c.entity}`).join() === "Oven:");
+el._closeModal();
+
 // Settings: the switch, off by default, sent with the rest
 el.tab = "settings"; el._render(); await wait(30);
 const sw = root.getElementById("st-solar_curtail");
+root.getElementById("st-load_rules").innerHTML = el._ruleRow({ entity: "", above_w: 1500 }) + el._ruleRow({});
+must("a load rule with watts and no sensor is not dropped, an empty one is", JSON.stringify(el._collectSettings().load_rules.map((x) => x.above_w)) === '["1500"]');
 must("Settings: a 'Limit plug-in solar output' switch, off by default", sw && sw.type === "checkbox" && sw.checked === !!(payload.get.settings || {}).solar_curtail && !(payload.get.settings || {}).solar_curtail
   && /Limit plug-in solar output/.test(sw.parentElement.textContent));
 console.log(failures ? `${failures} FAILED` : "all meter form checks passed");

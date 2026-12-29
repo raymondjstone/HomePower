@@ -269,7 +269,7 @@ export default (U) => {
       if (v("mt-house")) out.channels.push({ entity: v("mt-house"), label: _t("meters.house_2"), role: "house", invert: !!(r.getElementById("mt-house-inv") || {}).checked });
       this._keepCircuitRows();
       for (const c of this._meterCircuits || []) {
-        if (!c.entity) continue;
+        if (!c.entity && !c.label) continue;       // (named with no sensor yet: the server says so, #1142)
         const st = (this._hass && this._hass.states && this._hass.states[c.entity]) || null;
         out.channels.push({ entity: c.entity, label: c.label || (st && st.attributes && st.attributes.friendly_name) || c.entity, role: "circuit", invert: c.invert });
       }

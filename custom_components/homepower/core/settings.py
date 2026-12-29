@@ -404,6 +404,8 @@ def clean_rules(v: Any) -> list[dict[str, Any]]:
     for r in v or []:
         ent = str(r.get("entity") or "").strip()
         block = str(r.get("block") or "discharge")
+        if not ent and r.get("above_w") not in (None, ""):
+            raise SettingsError(f"the load rule for above {r['above_w']} W has no sensor: choose one, or remove the rule")
         if not ent:
             continue
         if block not in ("charge", "discharge", "both"):

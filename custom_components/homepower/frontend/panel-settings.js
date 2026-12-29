@@ -490,7 +490,7 @@ export default (U) => {
     const r = this.shadowRoot, out = {};
     for (const f of (group ? (this._settingGroups || {})[group] : this._settingKeys) || []) {
       if (f.t === "rules") {
-        out[f.k] = [...r.querySelectorAll("#st-load_rules .rule")].map((row) => ({ entity: row.querySelector(".r-ent").value.trim(), above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value })).filter((x) => x.entity);
+        out[f.k] = [...r.querySelectorAll("#st-load_rules .rule")].map((row) => ({ entity: row.querySelector(".r-ent").value.trim(), above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value })).filter((x) => x.entity || x.above_w);      // (watts with no sensor yet: the server says so, #1142)
         continue;
       }
       const el = r.getElementById("st-" + f.k);
