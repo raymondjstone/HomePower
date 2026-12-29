@@ -87,6 +87,7 @@ class MoreMixin:
         _init_curtail: Any
         curtail_dump: Any
         curtail_sent_dump: Any
+        curtail_maybe_dump: Any
         _init_prices: Any
         prices_dump: Any
 
@@ -117,7 +118,8 @@ class MoreMixin:
         return {"bill": self.bill.dump(), "gauge": self.gauge.dump(), "months": self.month_archive.dump(),
                 "heat": {k: asdict(h) for k, h in self.heat_held.items()},
                 "heat_sent": {k: {"before": b, "held": asdict(h) if h else None} for k, (b, _at, h) in self._heat_sent.items()},
-                "octopus": self.octopus_live, "curtail": self.curtail_dump(), "curtail_sent": self.curtail_sent_dump(), "prices": self.prices_dump()}
+                "octopus": self.octopus_live, "curtail": self.curtail_dump(), "curtail_sent": self.curtail_sent_dump(),
+                "curtail_maybe": self.curtail_maybe_dump(), "prices": self.prices_dump()}
 
     def _forget_more(self, did: str) -> None:
         self.gauge.forget(did)

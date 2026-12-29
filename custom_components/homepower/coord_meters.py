@@ -330,6 +330,12 @@ class CoordMetersMixin:
         sent = d.get("curtail_sent")
         self._curtail_sent: dict[str, tuple[float, float | None, curtail.Held | None]] = {
             k: x for k, v in (sent.items() if isinstance(sent, dict) else ()) if isinstance(k, str) and (x := curtail.sent_from(v))}
+        # what an inverter may still turn out to show: a limit whose command failed (it may have arrived all the same), or one put
+        # back before it had shown (it shows meanwhile): (what was held, when, whether it was put back) (#1146)
+        maybe = d.get("curtail_maybe")
+        self._curtail_maybe: dict[str, tuple[curtail.Held, float | None, bool]] = {
+            k: (h, None, bool(v.get("back"))) for k, v in (maybe.items() if isinstance(maybe, dict) else ())
+            if isinstance(k, str) and (h := curtail.held_from(v))}
         self._curtail_at = -1e18
         self._curtail_over = 0
         self._curtail_set = -1e18           # (the clock when a limit was last changed)
@@ -346,6 +352,9 @@ class CoordMetersMixin:
         from .core.curtail import held_dump
 
         return {k: {"before": b, "held": held_dump({k: h})[k] if h else None} for k, (b, _at, h) in self._curtail_sent.items()}
+
+    def curtail_maybe_dump(self) -> dict[str, Any]:
+        return {k: {"base": h.base, "set_to": h.set_to, "back": back} for k, (h, _at, back) in self._curtail_maybe.items()}
 
     def _limiters(self) -> dict[str, Any]:
         """The meters whose solar inverter takes an output limit HomePower can set: meter id -> its reader."""
@@ -374,7 +383,7 @@ class CoordMetersMixin:
 
         held: dict[str, curtail.Held] = getattr(self, "curtail_held", {})
         s = self.settings
-        if not s.solar_curtail and not held and not self._curtail_sent:
+        if not s.solar_curtail and not held and not self._curtail_sent and not self._curtail_maybe:
             return
         if wall - self._curtail_at < curtail.EVERY_S:
             return
@@ -395,7 +404,7 @@ class CoordMetersMixin:
         waiting = False
         for mid, src in srcs.items():
             r = self.meter_readings.get(mid)
-            if mid not in held and (allow is None and mid not in self._curtail_sent or r is not None and r.info.get("asleep")):
+            if mid not in held and (allow is None and mid not in self._curtail_sent and mid not in self._curtail_maybe or r is not None and r.info.get("asleep")):
                 continue                                    # nothing to do with this one: not asked, or asleep for the night
             try:
                 lim, lo, hi = await asyncio.wait_for(src.limit_get(), CURTAIL_TIMEOUT_S)
@@ -403,7 +412,8 @@ class CoordMetersMixin:
             except Exception as err:  # noqa: BLE001 - one inverter that cannot be read is left alone, never stops control
                 self._log_failure(f"curtail {mid}", "could not read the output limit of %s: %s", mid, err)
                 continue
-            if self._curtail_late(mid, lim, wall):          # it does not show the last limit sent yet (#835)
+            back_late = self._curtail_shows_ours(curtail.Inverter(mid, lim, lo, hi, None, step), wall)
+            if self._curtail_late(mid, lim, wall) or back_late:          # it does not show the last limit sent yet (#835)
                 if allow is not None or mid not in held:
                     waiting = True
                     continue
@@ -413,6 +423,8 @@ class CoordMetersMixin:
             return                                          # nothing is cut or raised by a grid reading it is still to change
         for mid in [m for m in self._curtail_sent if m not in srcs]:
             del self._curtail_sent[mid]
+        for mid in [m for m in self._curtail_maybe if m not in srcs]:
+            del self._curtail_maybe[mid]
         for mid in [m for m in held if m not in srcs]:
             held.pop(mid)        # (removed, or no longer limited: delete_meter / save_meter put its limit back, or could not)
         actions, new_held, self._curtail_over = curtail.decide(allow, self._curtail_grid(), invs, held, self._curtail_over, self._curtail_batteries())
@@ -422,6 +434,8 @@ class CoordMetersMixin:
                 await asyncio.wait_for(srcs[mid].limit_set(watts), CURTAIL_TIMEOUT_S)
             except Exception as err:  # noqa: BLE001 - tried again at the next check
                 self._log_failure(f"curtail {mid}", "could not set the output limit of %s: %s", mid, err)
+                if mid in new_held:
+                    self._curtail_maybe[mid] = (new_held[mid], wall, False)
                 if mid in held:
                     new_held[mid] = held[mid]               # still HomePower's: put back at a later check
                 else:
@@ -429,6 +443,9 @@ class CoordMetersMixin:
                 continue
             self._curtail_set = _time.monotonic()
             was = next(i.limit_w for i in invs if i.id == mid)
+            self._curtail_maybe.pop(mid, None)              # (a newer one has arrived)
+            if was is None and mid in held and mid not in new_held:
+                self._curtail_maybe[mid] = (held[mid], wall, True)
             if was is None or abs(was - watts) <= 1:
                 self._curtail_sent.pop(mid, None)
             else:
@@ -446,6 +463,27 @@ class CoordMetersMixin:
                 use += max(0.0, -(act.power_w or 0.0))
         return use
 
+    def _curtail_shows_ours(self, inv: Any, wall: float) -> bool:
+        """A limit of HomePower's own that shows after all (#1146): held again, so it is put back. True while one that was put
+        back already is still showing."""
+        from .core.curtail import SETTLE_S, is_ours
+
+        if inv.id not in self._curtail_maybe or inv.limit_w is None:
+            return False
+        h, at, back = self._curtail_maybe[inv.id]
+        if at is None:
+            at = wall
+            self._curtail_maybe[inv.id] = (h, at, back)
+        now = self.curtail_held.get(inv.id)
+        shows = is_ours(inv, h) and (h.base is None or abs(inv.limit_w - h.base) > 1) and (now is None or not is_ours(inv, now))
+        if shows and back and wall - at < SETTLE_S:
+            return True
+        if shows:
+            self.curtail_held[inv.id] = h
+        if shows or wall - at >= SETTLE_S:
+            del self._curtail_maybe[inv.id]
+        return False
+
     def _curtail_late(self, mid: str, lim: float | None, wall: float) -> bool:
         """The inverter still shows the limit it had before the last one sent: OpenDTU shows a limit once the inverter has
         answered by radio, a cloud's number minutes later. Not the user's own change meanwhile. One put back that never shows
@@ -459,11 +497,14 @@ class CoordMetersMixin:
         if at is None:
             at = wall
             self._curtail_sent[mid] = (before, at, put_back)
-        if abs(lim - before) <= 1:
+        h = self.curtail_held.get(mid)                     # (its own limit from before HomePower's: an older view still, #1146)
+        if abs(lim - before) <= 1 or h is not None and h.base is not None and abs(lim - h.base) <= 1 and wall - at < SETTLE_S:
             if wall - at < SETTLE_S:
                 return True
             if put_back is not None:
                 self.curtail_held[mid] = put_back
+        elif h is not None and wall - at < SETTLE_S and abs(lim - h.set_to) <= 1:
+            return False                       # it shows: kept all the same, an older view can still follow
         del self._curtail_sent[mid]
         return False
 
@@ -493,6 +534,8 @@ class CoordMetersMixin:
                 if curtail.is_ours(inv, h) or sent is not None and lim is not None and abs(lim - sent[0]) <= 1:
                     await asyncio.wait_for(src.limit_set(curtail.back_to(inv, h)), CURTAIL_TIMEOUT_S)
                     self._log("solar", f"{names.get(mid, mid)} output limit put back to {curtail.back_to(inv, h):.0f} W")
+                    if lim is None or not curtail.is_ours(inv, h):
+                        self._curtail_maybe[mid] = (h, None, True)
                     if lim is not None and abs(lim - curtail.back_to(inv, h)) > 1:
                         self._curtail_sent[mid] = (lim, None, h)       # (a start before it shows waits for it)
                 held.pop(mid)

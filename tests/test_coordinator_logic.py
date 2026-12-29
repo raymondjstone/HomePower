@@ -1641,3 +1641,101 @@ def test_quiet_hours_say_nothing_about_what_came_to_nothing(monkeypatch):
         await c._phone("cross_day", "today, later", True)
         assert c._quiet_held == {"cross_day": ("today, later", True)}
     asyncio.run(run())
+
+
+def test_a_solar_limit_that_shows_late_or_arrives_after_all_is_put_back(monkeypatch):
+    """#1146: a command that failed may have arrived; a limit put back may still show; an older view may show the user's own."""
+    from hp import coord_meters as CM
+    from hp.core import curtail
+
+    clock = [1e5]
+    monkeypatch.setattr(CM, "_time", types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
+
+    class Inv:
+        shown, real, fails, arrives = 600.0, 600.0, False, False
+
+        async def limit_get(self):
+            return self.shown, 30.0, 800.0
+
+        async def limit_set(self, w):
+            if not self.fails or self.arrives:
+                self.real = w
+            if self.fails:
+                raise curtail.CurtailError("timed out")
+
+    def make(inv, saved=None):
+        c = bare()
+        c.settings = types.SimpleNamespace(solar_curtail=True, divert_entity="", dry_run=False, engine=types.SimpleNamespace(export_limit_w=None))
+        c.hass = types.SimpleNamespace(states=types.SimpleNamespace(get=lambda e: None))
+        c._log = c._log_failure = lambda *a, **k: None
+        c.meters = [({"meter_id": "m", "name": "M", "kind": "apsystems"}, inv)]
+        c.meter_readings, c._limiters = {}, lambda: {"m": inv}
+        c._snap = types.SimpleNamespace(devices={})
+        c._curtail_grid = lambda: 200.0 - min(700.0, inv.real)
+        c._init_curtail(saved or {})
+        return c
+
+    async def check(c, price, n=1, wait=30):
+        c._export_price_now = lambda rates, now: price
+        for _ in range(n):
+            await c._curtail_solar(None, clock[0], None)
+            clock[0] += wait
+
+    def dumped(c):
+        return {"curtail": c.curtail_dump(), "curtail_sent": c.curtail_sent_dump(), "curtail_maybe": c.curtail_maybe_dump()}
+
+    async def go():
+        # timed out, but it had arrived: known as HomePower's when it shows, also after a restart
+        for restart in (False, True):
+            inv = Inv()
+            inv.fails = inv.arrives = True
+            c = make(inv)
+            await check(c, -5.0, 2)
+            assert inv.real == 200 and not c.curtail_held and c.curtail_maybe_dump()["m"]["base"] == 600
+            inv.fails, inv.shown = False, 200.0
+            if restart:
+                c = make(inv, dumped(c))
+            await check(c, 5.0)
+            assert inv.real == 600 and not c.curtail_held
+
+        # put back before it showed, then cut again while it shows: the user's own limit is still 600
+        inv = Inv()
+        c = make(inv)
+        await check(c, -5.0, 2)
+        await check(c, 5.0)
+        assert inv.real == 600 and c.curtail_maybe_dump()["m"]["back"]
+        inv.shown = 200.0
+        await check(c, -5.0, 3)
+        assert inv.real == 600 and not c.curtail_held                   # (waits for it)
+        inv.shown = 600.0
+        await check(c, -5.0, 2)
+        assert c.curtail_held["m"].base == 600 and inv.real == 200
+        # an older view of the user's own limit just after it had shown is no change of theirs
+        inv.shown = 200.0
+        await check(c, -5.0)
+        inv.shown = 600.0
+        await check(c, -5.0)
+        assert c.curtail_held["m"].base == 600
+        clock[0] += 400                                                 # still so much later: it is
+        await check(c, -5.0)
+        assert not c.curtail_held
+
+        # put back as HomePower stopped, before it showed; one that never goes away is put back again
+        inv = Inv()
+        c = make(inv)
+        await check(c, -5.0, 2)
+        await c.release_curtail()
+        assert inv.real == 600
+        c = make(inv, dumped(c))
+        inv.shown = inv.real = 200.0                                    # (the put-back was lost)
+        await check(c, 5.0, 2)
+        assert inv.real == 200
+        clock[0] += 400
+        await check(c, 5.0)
+        assert inv.real == 600 and not c.curtail_maybe_dump()
+
+        c = make(inv, {"curtail_maybe": {"m": {"base": 1}, "gone": {"base": 600, "set_to": 200}, 3: 4}})      # damaged, and a meter that is gone
+        assert list(c.curtail_maybe_dump()) == ["gone"]
+        await check(c, 5.0)
+        assert not c.curtail_maybe_dump()
+    asyncio.run(go())
