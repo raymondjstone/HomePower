@@ -696,3 +696,24 @@ def test_whatever_has_no_value_for_a_while_its_own_settings_come_back(seed):
             now = {e: hass.st[e].state for e in own}
             assert {e: float(v) if v.replace(".", "").isdigit() else v for e, v in now.items()} == {
                 e: float(v) if v.replace(".", "").isdigit() else v for e, v in before.items()} and saved[-1] is None
+
+
+def test_powerwall_held_again_before_the_cloud_shows_the_hand_back(monkeypatch):
+    """#1145 (as #1144): a poll just after the hand-back can still give HomePower's own raised reserve."""
+    from hp.drivers import powerwall as P
+
+    clock = [1000.0]
+    monkeypatch.setattr(P, "time", NS(monotonic=lambda: clock[0]))
+    hass, saved = FakeHass(pw_states()), []
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), hass, on_orig=saved.append)
+    run(d.apply(Desired(Mode.CHARGE, target_soc=70)))
+    raised = {e: hass.st[e] for e in ("number.pw_reserve", "select.pw_mode", "switch.pw_grid")}
+    own = {"reserve": 20, "mode": "autonomous", "grid_charge": "off"}
+    for later, reads, want in ((10, raised, 20), (10, {**raised, "number.pw_reserve": NS(state="35", attributes={})}, 35), (1000, raised, 70)):
+        run(d.apply(Desired(Mode.AUTO)))
+        clock[0] += later
+        hass.st.update(reads)
+        hass.calls.clear()
+        run(d.apply(Desired(Mode.HOLD)))
+        assert want != 20 or ("select", "select_option", {"entity_id": "select.pw_mode", "option": "self_consumption"}) in hass.calls
+        assert d.orig["reserve"] == want and (want != 20 or {k: d.orig[k] for k in own} == own)

@@ -25,6 +25,7 @@ from typing import Any
 
 import logging
 import math
+import time
 
 from ..core.meter import watts_per
 from ..core.models import Actual, Desired, DeviceConfig, Mode
@@ -34,6 +35,7 @@ from ..core.strategies import BAD, num
 _LOGGER = logging.getLogger(__name__)
 
 SELF = "self_consumption"
+LAG_S = 180.0                 # Tesla's cloud may go on giving HomePower's own settings this long after a hand-back (#1145)
 TOP_RESERVE = 80              # the highest backup reserve below 100 % that Tesla takes
 
 
@@ -56,6 +58,8 @@ class PowerwallDriver:
         self.last_error: str | None = None
         self.orig: dict[str, Any] | None = dict(orig) if isinstance(orig, dict) and orig else None
         self._on_orig = on_orig
+        self._wrote: int | None = None                                   # the reserve HomePower last set
+        self._back: tuple[dict[str, Any], int | None, float] | None = None   # what was last put back, over which reserve, and when
 
     async def close(self) -> None:
         """Nothing to release."""
@@ -71,6 +75,12 @@ class PowerwallDriver:
     def _no_value(self, keys: Iterable[str]) -> str | None:
         """The first of these entities, chosen for this battery, that has no value now."""
         return next((self.ent[k] for k in keys if self.ent.get(k) and self._value(k) is None), None)
+
+    def _put_back_just_now(self) -> dict[str, Any] | None:
+        """The user's own settings just put back, while the reserve still reads as the one HomePower had set."""
+        if self._back is None or time.monotonic() - self._back[2] > LAG_S or num(self._value("reserve")) != self._back[1]:
+            return None
+        return self._back[0]
 
     def _watts(self, key: str) -> float | None:
         st = self._state(key)
@@ -152,12 +162,15 @@ class PowerwallDriver:
                 await self._call("select", "select_option", {"entity_id": self.ent["mode"], "option": o["mode"]})
             if o.get("grid_charge") in ("on", "off") and self.ent.get("grid_charge"):
                 await self._call("switch", "turn_" + o["grid_charge"], {"entity_id": self.ent["grid_charge"]})
+            if self.orig:
+                self._back = (self.orig, self._wrote, time.monotonic())
             self.remember(None)
             return
         if none := self._no_value(("reserve", "mode", "grid_charge")):           # (the same: its own setting could not be put back, #1143)
             raise PowerwallError(f"nothing changed: {none} has no value, so what it was set to could not be put back afterwards")
-        own = self.orig or {"reserve": num(self._value("reserve")), "mode": self._value("mode"),
-                            "grid_charge": self._value("grid_charge")}
+        again = None if self.orig else self._put_back_just_now()       # (all put back, whatever is shown yet: everything sent again)
+        own = self.orig or again or {"reserve": num(self._value("reserve")), "mode": self._value("mode"),
+                                     "grid_charge": self._value("grid_charge")}
         soc = num(self._value("soc"))
         soc = soc if soc is not None and 0 <= soc <= 100 else None          # (a nonsense reading is no reading)
         if desired.mode is Mode.HOLD:
@@ -171,9 +184,10 @@ class PowerwallDriver:
             # (held with no switch to keep it off the grid: 80 %, rather than buying the rest at any price)
             reserve = 100 if desired.mode is Mode.CHARGE or self.ent.get("grid_charge") else TOP_RESERVE
         self.remember(kept)
-        if self.ent.get("mode") and self._value("mode") != SELF:
+        if self.ent.get("mode") and (again or self._value("mode") != SELF):
             await self._call("select", "select_option", {"entity_id": self.ent["mode"], "option": SELF})
         grid_on = desired.mode is Mode.CHARGE              # Hold: never from the grid, whatever the user's own setting
-        if self.ent.get("grid_charge") and self._value("grid_charge") != ("on" if grid_on else "off"):
+        if self.ent.get("grid_charge") and (again or self._value("grid_charge") != ("on" if grid_on else "off")):
             await self._call("switch", "turn_" + ("on" if grid_on else "off"), {"entity_id": self.ent["grid_charge"]})
-        await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": min(100, reserve)})
+        self._wrote = min(100, reserve)
+        await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": self._wrote})
