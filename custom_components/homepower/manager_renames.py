@@ -63,7 +63,7 @@ class RenamesMixin:
             c._divert_entity = new
         if (held := c.heat_held.pop(old, None)) is not None:
             c.heat_held[new], used = held, True
-        for waiting in cast("tuple[dict[str, Any], ...]", (c._divert_told_off, c._heat_sent, c._heat_skip)):     # (not yet seen to be done, #941)
+        for waiting in cast("tuple[dict[str, Any], ...]", (c._divert_told_off, c._heat_sent, c._heat_maybe, c._heat_skip)):     # (not yet seen to be done, #941)
             if old in waiting:
                 waiting[new] = waiting.pop(old)
         used = c.appliance_runs.move(old, new) or used

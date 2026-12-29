@@ -28,7 +28,8 @@ class Rates:
 class Thermostat:
     """Its user wants 20 degrees all along. A new target shows `lag` seconds after it was sent."""
 
-    def __init__(self, hass, ent, lag, loses=0):
+    def __init__(self, hass, ent, lag, loses=0, times_out=False):
+        self.times_out = times_out
         self.hass, self.ent, self.lag, self.loses = hass, ent, lag, loses
         self.target, self.mode, self.sent, self.now = 20.0, "heat", [], T0
         hass.services.async_register("climate", "set_temperature", self.set)
@@ -40,6 +41,8 @@ class Thermostat:
             self.loses -= 1
             return
         self.sent.append((self.now + timedelta(seconds=self.lag), t))
+        if self.times_out and t != 20.0:      # it arrives, but no answer comes in time (#1149)
+            raise RuntimeError("timed out")
 
     def show(self):
         while self.sent and self.sent[0][0] <= self.now:
@@ -53,10 +56,10 @@ async def heating(h):
     c._unit = lambda r: "GBP/kWh"
     for lag in (0, 90, 600):
         for off_at_night in (False, True):
-            for loses in (0, 1):
-                dev = Thermostat(hass, "climate.t", lag, loses)
+            for loses in (0, 1, "times out"):
+                dev = Thermostat(hass, "climate.t", lag, 0 if loses == "times out" else loses, loses == "times out")
                 c.settings = replace(c.settings, heat_entities=(dev.ent,), heat_boost_c=3.0, heat_cut_c=2.0)
-                c.heat_held.clear(), c._heat_skip.clear(), c._heat_sent.clear()
+                c.heat_held.clear(), c._heat_skip.clear(), c._heat_sent.clear(), c._heat_maybe.clear()
                 c._heat_at, seen = -1e18, set()
                 for i in range(2 * 24 * 60):
                     n = dev.now = T0 + timedelta(minutes=i + 1)
@@ -93,9 +96,15 @@ async def heating(h):
     assert dev.target == 23.0 and c.heat_held[dev.ent].base == 20.0 and not dev.sent, (dev.target, c.heat_held)
     c._init_more({**saved, "heat_sent": {dev.ent: {"before": "x"}, 5: {}, "climate.gone": {"before": 19}}})
     assert set(c._heat_sent) == {"climate.gone"}              # damaged ones dropped
+    # one that timed out is known over a restart; damaged ones, and those of a heater that is gone, are dropped
+    kept = {"base": 20.0, "set_to": 23.0, "phase": "boost"}
+    c._init_more({**c.more_dump(), "heat_maybe": {dev.ent: kept, "climate.gone": kept, "x": {}, 5: kept}})
+    assert json.loads(json.dumps(c.more_dump()))["heat_maybe"] == {dev.ent: kept, "climate.gone": kept}
+    c.heat_held.clear()
     c._heat_at = -1e18
     await c._heat_storage(dev.now, 5000.0, Rates(T0.replace(hour=0)))
-    assert "climate.gone" not in c._heat_sent
+    assert "climate.gone" not in c._heat_sent and not c._heat_maybe
+    assert c.heat_held[dev.ent].base == 20.0 and dev.target == 23.0, c.heat_held
     c.settings = replace(c.settings, heat_entities=())
     print("heating  : the user's own target is back after every day, late or switched off")
 
