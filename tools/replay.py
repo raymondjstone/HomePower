@@ -75,7 +75,11 @@ async def replay(debug: dict[str, Any]) -> list[dict[str, Any]]:
             raise SystemExit("the replay could not set its grid sensor (a setting this version names differently?)")
         out = []
         for row in rows:
-            clock[0] = dtm.datetime.fromisoformat(row["t"])
+            at = dtm.datetime.fromisoformat(row["t"])
+            for level in coord._steady_soc.levels.values():        # (its clock does not move here: the time between two steps has gone by)
+                gone = (at - clock[0]).total_seconds()
+                level.seen, level.back = level.seen - gone, None if level.back is None else level.back - gone
+            clock[0] = at
             hass.states.async_set("sensor.replay_grid", "unknown" if row.get("grid_w") is None else str(row["grid_w"]),
                                   {"unit_of_measurement": "W"})
             for did, (online, soc, power, pv, grid) in (row.get("b") or {}).items():
