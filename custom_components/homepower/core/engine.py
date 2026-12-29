@@ -254,6 +254,16 @@ def _free_wh(slot: Slot, d: DevIn, allocs: list[Alloc], now: datetime, deadline:
     return max(0.0, d.config.caps.max_charge_w - planned) * (hi - lo).total_seconds() / 3600
 
 
+def _buy_back(free: list[tuple[float, float]], wh: float) -> float | None:
+    """The price up to which this much can still be bought: (free Wh, price) of each slot, added up from the cheapest. A quarter
+    of an hour alone rarely has room for it, and with such prices nothing was ever sold (#1160). None = there is no room for it."""
+    for f, p in sorted(free, key=lambda x: x[1]):
+        wh -= f
+        if wh <= 0:
+            return p
+    return None
+
+
 def _set_to(mode: Mode, d: DevIn) -> int:
     """The power a battery told to charge (or discharge) is set to (0 = not told to, or it does not say)."""
     told = d.commanded is mode and d.actual.mode is mode
@@ -341,13 +351,13 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     # lost, again and again (#725, #821). It may be sold only for more than that costs (#820).
                     did, c = d.config.device_id, d.config.caps
                     free = [(_free_wh(x, d, allocs, w.now, deadline), x.price) for x in slots if x.start > w.now or x is slots[0]]
-                    back = min((p for f, p in free if f >= max(MIN_REMAINING_WH, SOC_MARGIN / 100 * c.capacity_wh)), default=None)
+                    back = _buy_back(free, max(MIN_REMAINING_WH, SOC_MARGIN / 100 * c.capacity_wh))
                     now_or_never = slots[0].start <= w.now and (back is None or back / w.round_trip >= slots[0].price)
                     if now_or_never and _soc(d) < tgt(d) + 1:
                         settled.add(did)
                     # (selling starts only with clearly room for more than that: the sun lifts the charge over that point again and again)
                     if d.commanded is not Mode.DISCHARGE:
-                        back = min((p for f, p in free if f >= max(MIN_REMAINING_WH, SELL_START_PTS / 100 * c.capacity_wh)), default=None)
+                        back = _buy_back(free, max(MIN_REMAINING_WH, SELL_START_PTS / 100 * c.capacity_wh))
                     if now_or_never or w.export_price_now is None or back is None or w.price_scale * back / w.round_trip >= w.export_price_now:
                         kept[did] = max(kept.get(did, 0), tgt(d))
                 names = {d.config.device_id: d.config.name for d in devs}
