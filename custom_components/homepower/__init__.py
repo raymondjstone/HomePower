@@ -100,6 +100,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     await manager.async_load()
     if manager.kept_settings and not entry.options:         # removed and added again: its settings come back too (#1098)
         hass.config_entries.async_update_entry(entry, options=manager.kept_settings)
+    elif entry.data.get("currency") and not entry.options:  # a new installation: its home's own currency (#1111)
+        hass.config_entries.async_update_entry(entry, options={"currency": entry.data["currency"]})
     adapters, schedules, goals = manager.build()
     coordinator = HomePowerCoordinator(hass, entry, manager, adapters, schedules, goals)
     coordinator.set_meters(manager.build_meters())

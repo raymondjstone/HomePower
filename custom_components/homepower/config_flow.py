@@ -13,6 +13,7 @@ from .core.found import (ECOFLOW_LOCAL_KIND, ZENDURE_KIND, anker_kinds, discover
                          new_device_id, norm_serial, zendure_announced)
 from .core.meters import ANKER_METER_CODES, anker_product_code
 from .core.serde import ValidationError, fill_from_probe
+from .core.settings import currency_symbol
 from .options_flow import HomePowerOptionsFlow, _dropdown, _num, _readings
 from .runtime import running_manager
 
@@ -38,6 +39,12 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """HomePower's own entry, if it is set up (an ignored discovery is not one)."""
         return next(iter(self._async_current_entries(include_ignore=False)), None)
 
+    def _money(self) -> dict[str, Any]:
+        """The currency symbol a new installation starts with: the home's own, once Home Assistant has been told its country (its
+        currency is the euro until then), else HomePower's £ (#1111)."""
+        home = self.hass.config
+        return {"currency": currency_symbol(home.currency)} if home.country else {}
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         # One HomePower per Home Assistant. (Not the manifest's single_config_entry: that would also stop every discovered
         # battery being offered once HomePower is set up, since each one arrives as a config flow of its own.)
@@ -46,7 +53,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
         if user_input is not None:
-            return self.async_create_entry(title="HomePower", data={})
+            return self.async_create_entry(title="HomePower", data=self._money())
         return self.async_show_form(step_id="user")
 
     # ---- a battery found on the network: EcoFlow (_ecoflow._tcp), Anker (_anker_power._udp, with its serial and part
@@ -146,7 +153,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if mgr is None:
                 # HomePower is not set up yet: set it up, with this battery added as soon as it runs
                 await self.async_set_unique_id(DOMAIN, raise_on_progress=False)
-                return self.async_create_entry(title="HomePower", data={"discovered": [self._raw]})
+                return self.async_create_entry(title="HomePower", data={"discovered": [self._raw], **self._money()})
             try:
                 self._info = await mgr.probe({"kind": self._raw["kind"], "connection": conn})
             except ValidationError as err:

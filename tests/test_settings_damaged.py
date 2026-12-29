@@ -38,6 +38,10 @@ def test_a_number_or_text_setting_of_the_wrong_type_is_named_and_left_at_its_def
     assert S.build({"load_rules": [{"entity": "sensor.ev", "above_w": "1000"}]}).load_rules == [{"entity": "sensor.ev", "block": "discharge", "above_w": 1000.0}]
 
 
+def test_the_symbol_of_a_currency():
+    assert [S.currency_symbol(c) for c in ("GBP", "eur", "NOK", "CHF", "", None)] == ["£", "€", "kr", "CHF", "£", "£"]
+
+
 def test_only_a_key_that_can_name_an_alert_can_be_silenced():
     from core.alerts import silenceable
     assert silenceable("offline:e") and silenceable("tariffdrift")

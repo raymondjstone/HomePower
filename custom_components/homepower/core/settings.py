@@ -71,6 +71,15 @@ ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "fore
                "divert_power_entity", "bill_kwh_entity", "bill_cost_entity", "heat_entities")
 ENTITY_LIST_KEYS = ("event_entity", "heat_entities")
 _ENTITY_RX = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+_SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "AUD": "$", "CAD": "$", "NZD": "$", "SEK": "kr", "NOK": "kr", "DKK": "kr", "ISK": "kr",
+            "PLN": "zł", "CZK": "Kč", "JPY": "¥", "CNY": "¥", "INR": "₹", "ZAR": "R", "ILS": "₪", "UAH": "₴", "TRY": "₺", "KRW": "₩"}
+
+
+def currency_symbol(code: str | None) -> str:
+    """The symbol for a currency code (EUR: €), or the code itself where there is none to go by (CHF)."""
+    return _SYMBOLS.get(str(code or "").upper(), str(code or "").upper()[:8]) or "£"
+
+
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",

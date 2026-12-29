@@ -171,9 +171,18 @@ async def main():
         fresh = __import__("types").SimpleNamespace(options=have, data={})
         try: await HP.async_setup_entry(hass, fresh)
         except RuntimeError as err: assert str(err) == "far enough", err
-    HP.HomePowerManager.build = real_first
-    del hass.config_entries.async_update_entry
     assert given == [{"options": opts}], given
+    # a new installation starts with its home's own currency; settings that came back, or are there, stay as they are (#1111)
+    given.clear(); real_load = HP.HomePowerManager.async_load
+    async def nothing_kept(self): await real_load(self); self.kept_settings = {}
+    HP.HomePowerManager.async_load = nothing_kept
+    for have in ({}, {"price_peak": 1}):
+        fresh = __import__("types").SimpleNamespace(options=have, data={"currency": "€"})
+        try: await HP.async_setup_entry(hass, fresh)
+        except RuntimeError as err: assert str(err) == "far enough", err
+    HP.HomePowerManager.async_load = real_load; HP.HomePowerManager.build = real_first
+    del hass.config_entries.async_update_entry
+    assert given == [{"options": {"currency": "€"}}], given
     object.__setattr__(entry, "options", {"erase_on_remove": True})
     await HP.async_remove_entry(hass, entry)
     assert await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load() is None, "data was not erased"
