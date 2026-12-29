@@ -99,3 +99,13 @@ def test_beside_one_that_may_buy_as_well_the_zero_import_battery_takes_its_sun_a
     goal = Goal("g", frozenset({"b"}), 90, time(14), max_power_w=1000, source="both")
     r = told([bat("a", 50.0, Mode.CHARGE, 800.0), bat("b", 50.0, Mode.CHARGE, 1000.0)], 1000.0, goal, zero_import_device="a")
     assert (r.wants["a"].power_w, r.wants["b"].power_w) == (800, 1000), r.wants
+
+
+def test_what_another_buys_is_no_sun_to_start_on():
+    """b, held, takes in 600 W of its own; a charges at 1000 W for its goal, 800 W of it bought: b stays held (#1181)."""
+    b = bat("b", 50.0, Mode.HOLD, 600.0)
+    b = replace(b, actual=replace(b.actual, pv_w=1500.0), has_solar=True)
+    only = ScheduleEntry("s", frozenset({"b"}), time(0), time(23), Desired(Mode.CHARGE), source="solar")
+    both = ScheduleEntry("t", frozenset({"a"}), time(0), time(23), Desired(Mode.CHARGE, 1000), source="both")
+    r = compute(World(NOON, [bat("a", 50.0, Mode.CHARGE, 1000.0), b], Settings(), schedules=[only, both], grid_w=800.0))
+    assert r.wants["b"].mode is Mode.HOLD and r.wants["a"].power_w == 1000, r.wants

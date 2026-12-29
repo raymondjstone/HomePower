@@ -811,7 +811,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                       and soc_guard(res.wants[o.config.device_id], o.actual.soc, o.config.caps, held=o.guard_held).mode is Mode.CHARGE) or 1
         # What they take now and what goes out, together: held, one with its own panels may still take in their sun, which is not spare
         # while the house has to buy that much (it was started on it, came down to nothing in a few steps, and so on all day, #1181)
-        left = (fixed - w.grid_w - given + sum(max(0.0, by_id[t].actual.power_w or 0.0) for t in trackers if by_id[t].actual.online)
+        left = (fixed - w.grid_w - given + sum(max(0.0, by_id[t].actual.power_w or 0.0) for t in trackers if src[t] == "solar" and by_id[t].actual.online)
                 if w.grid_w is not None else 0.0)
         for did in trackers:
             source, d, old = src[did], by_id[did], res.wants[did]
