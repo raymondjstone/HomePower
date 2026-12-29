@@ -2090,7 +2090,7 @@ Pull requests are welcome: bug fixes, support for more batteries and meters, tra
   newest [pre-release](https://github.com/raymondjstone/HomePower/releases) (and the `develop` branch, and the closed issues):
   if a beta already contains the change, a pull request for it is not needed. The exception is a solution that is better than
   the one in the beta; then say in the pull request what the beta's version gets wrong or what yours does better, and it will
-  be judged on that.
+  be judged on that. DO NOT RAISE A PR FOR ANYTHING MARKED AS IN PROGRESS.
 - **Keep the checks passing:** the tests under Development below, run on each push. A change comes with the tests that cover
   it (combined coverage is kept at 100%), and text shown in the panel goes through `_t()` (see the translators' guide).
 
