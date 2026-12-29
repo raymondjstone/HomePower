@@ -134,6 +134,7 @@ GOAL_TOLERANCE_PTS = 1.5   # an idle battery this close to a goal's target is le
 GOAL_WAIT_PTS = 3.5        # ... and this close while as good a price comes with WAIT_ROOM times the room it needs (#1165)
 WAIT_ROOM = 4
 LAST_PTS = 1.25            # a point of charge, with what is lost charging it
+TOP_UP_PTS = 5              # while importing pays, a battery without Hold is filled again once it is this far below full
 EXPORT_REASON = "paid export"
 SUN_AGAIN = timedelta(hours=20)      # a goal due no sooner than this has a day's sun before it
 OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its power may be cut back when it is held: left to charge it
@@ -205,8 +206,9 @@ def _full_at(d: DevIn) -> int:
 
 
 def _topped(d: DevIn) -> bool:
-    """Is it as good as full?"""
-    return d.actual.soc is not None and d.actual.soc >= _full_at(d) - SOC_MARGIN
+    """Is it as good as full (one that cannot be held: full but for what it soon gives the house)?"""
+    margin = SOC_MARGIN if Mode.HOLD in d.config.caps.supported_modes else TOP_UP_PTS
+    return d.actual.soc is not None and d.actual.soc >= _full_at(d) - margin
 
 
 def _spent(d: DevIn) -> bool:
@@ -648,7 +650,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 continue
         elif (e := resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away)) is not None:
             want, reason, entries[did] = e.desired, f"schedule '{e.id}'", e
-        elif paid and _can_charge(d) and not (d.commanded is Mode.HOLD and _topped(d)):      # (one held full is not topped up for a trifle)
+        # (one that is held full, or that cannot be held and gave a little since it was, is not topped up for a trifle, #1177)
+        elif paid and _can_charge(d) and not (_topped(d) and (d.commanded is Mode.HOLD or d.commanded is None and Mode.HOLD not in caps.supported_modes)):
             want, reason = (Desired(Mode.CHARGE, caps.max_charge_w, target_soc=100),
                             f"{PAID_REASON}: the price is {cast(float, w.price_now):.3f} a kWh")
         elif did in goal_plan:

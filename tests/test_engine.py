@@ -1288,3 +1288,8 @@ def test_a_full_battery_is_held_while_importing_pays():
     assert told(sunny, load=500.0, pv=2000.0).wants["a"].mode is Mode.AUTO
     r = told(sunny, dev("b", soc=40.0), load=500.0, pv=2000.0)
     assert (r.wants["a"].mode, r.wants["b"].mode) == (Mode.HOLD, Mode.CHARGE)
+    # one that cannot be held is let go, and filled again only once that is worth starting
+    modes = (Mode.CHARGE, Mode.AUTO, Mode.DISCHARGE)
+    assert told(dev(soc=100.0, modes=modes, release=True)).wants["a"].mode is Mode.AUTO
+    assert "a" not in told(dev(soc=96.0, modes=modes)).wants and told(dev(soc=94.0, modes=modes)).wants["a"].mode is Mode.CHARGE
+    assert told(replace(dev(soc=96.0, modes=modes), commanded=Mode.CHARGE)).wants["a"].mode is Mode.CHARGE, "one that charges goes on to full"
