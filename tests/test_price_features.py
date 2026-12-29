@@ -67,6 +67,7 @@ def test_costly_export_leaves_the_zero_import_battery_and_a_goal_alone():
     res = compute(w)
     assert res.reasons["a"] == "zero-import"
     assert res.reasons["b"].startswith(SOAK_REASON)
+    assert res.wants["a"].power_w == res.wants["b"].power_w == 400          # (the sun once, not all of it to both, #1180)
 
 
 def test_paid_to_import_is_a_setting_and_runs_the_surplus_load():

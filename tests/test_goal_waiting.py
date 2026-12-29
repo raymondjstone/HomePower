@@ -4,8 +4,9 @@ from datetime import datetime, time, timezone
 import pytest
 from core.engine import DevIn, Settings, World, compute
 from core.goals import Goal
-from core.models import Actual, Capabilities, DeviceConfig, Mode
+from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from core.rates import RateTable
+from core.schedule import ScheduleEntry
 
 NOON = datetime(2026, 6, 9, 12, tzinfo=timezone.utc)
 CAPS = Capabilities(6000, 2000, 2000, 10)
@@ -48,3 +49,23 @@ def test_a_goals_battery_takes_the_spare_sun_while_exporting_costs_money():
     assert r.wants["a"].mode is Mode.CHARGE and r.wants["a"].power_w == 1500, r.wants
     assert told(devs, -1200.0, goal, zero_import_device="a").wants["a"].power_w == 1500, "nor the one that keeps the grid at zero"
     assert told(devs, -1200.0, goal).wants["a"].power_w == 300, "else a goal for the grid's energy charges as it was planned"
+
+
+@pytest.mark.parametrize("how", ["goal", "schedule"])
+@pytest.mark.parametrize("sun", [300.0, 1000.0, 2500.0])
+def test_solar_only_shares_the_sun_with_the_battery_that_keeps_the_grid_at_zero(how, sun):
+    """Each took all of it, and as much again came from the grid (#1180)."""
+    only = frozenset({"b"})
+    kw = ({"goals": [Goal("g", only, 90, time(18), source="solar")], "rates": FLAT} if how == "goal" else
+          {"schedules": [ScheduleEntry("s", only, time(0), time(23), Desired(Mode.CHARGE), source="solar")]})
+    mode, power = dict.fromkeys("ab"), dict.fromkeys("ab", 0.0)
+    for _ in range(12):
+        grid = sum(power.values()) - sun
+        wants = compute(World(NOON, [bat(k, 50.0, mode[k], power[k]) for k in "ab"], Settings(zero_import_device="a"), grid_w=grid, **kw)).wants
+        for k in "ab":
+            mode[k] = wants[k].mode if k in wants and wants[k].mode is not Mode.AUTO else None
+            power[k] = float(wants[k].power_w or 0) if mode[k] is Mode.CHARGE else 0.0
+    assert -100 <= sum(power.values()) - sun <= 50, power
+    # without spare sun it waits, and does not keep the other from running the house
+    wants = compute(World(NOON, [bat("a", 50.0), bat("b", 50.0)], Settings(zero_import_device="a"), grid_w=500.0, **kw)).wants
+    assert wants["a"].mode is Mode.DISCHARGE

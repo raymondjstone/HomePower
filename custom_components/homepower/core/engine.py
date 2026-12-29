@@ -790,6 +790,13 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     src.update({did: "solar" for did in soak})
     trackers = [did for did, s in src.items() if did in res.wants and res.wants[did].mode is Mode.CHARGE and s in ("solar", "both")
                 and by_id[did].config.caps.power_control]
+    # The battery that keeps the grid at zero shares the sun with them: each left out what the other took, so both took all of it
+    # and "solar only" bought as much again from the grid (#1180)
+    zero = S.zero_import_device
+    if (zero in res.wants and zero not in src and res.wants[zero].mode is Mode.CHARGE and res.reasons[zero] == "zero-import"
+            and by_id[zero].config.caps.power_control and any(src[t] == "solar" for t in trackers)):
+        src[zero] = "solar"
+        trackers.append(zero)
     if trackers:
         # Charging elsewhere that comes through the house meter is not surplus. What a battery charges from its own panels never
         # reaches the meter, so its panels' power is taken off (otherwise it would look like surplus that is not there).
@@ -804,8 +811,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         for did in trackers:
             source, d, old = src[did], by_id[did], res.wants[did]
             caps = d.config.caps
-            from_goal = did not in entries
-            label = " (solar only)" if source == "solar" else " (grid + solar)"
+            shares = did == zero and res.reasons[did] == "zero-import"
+            from_goal = did not in entries and not shares
+            label = "" if shares else " (solar only)" if source == "solar" else " (grid + solar)"
 
             def idle() -> None:
                 # A schedule's window is explicit, so the battery waits on Hold; a goal can run all day, so the battery is
