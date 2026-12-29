@@ -366,6 +366,9 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     res.notes.append(f"goal '{g.id}': cannot fully reach {target}% by {deadline:%H:%M} on {names.get(did, did)}")
         if g.source != "grid" and w.export_better:
             res.notes.append(f"goal '{g.id}': exporting pays more than storing right now, so spare solar is left to export")
+        if g.source != "grid" and not w.export_better:
+            for d in devs:          # what is sold below the target the sun would only put back, with the losses: round and round, all afternoon (#1164)
+                kept[d.config.device_id] = max(kept.get(d.config.device_id, 0), _sun_top(d, target))
         steady = _same_split(allocs, devs, w.now)
         for d in devs:
             did = d.config.device_id
@@ -382,7 +385,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             if p > 0 and (did not in out or out[did][2] == "solar" or p > (out[did][0].power_w or 0)):
                 out[did] = (Desired(Mode.CHARGE, p, target_soc=tgt(d)), f"goal '{g.id}'", "both" if g.source == "both" else "grid")
             elif (p <= 0 and g.source != "grid" and not w.export_better and did not in out
-                  and _soc(d) < (top := target if (own := own_charge_limit(d.actual)) is None else min(target, own)) - (0 if d.commanded is Mode.CHARGE else GOAL_TOLERANCE_PTS)
+                  and _soc(d) < (top := _sun_top(d, target)) - (0 if d.commanded is Mode.CHARGE else GOAL_TOLERANCE_PTS)
                   and d.config.caps.power_control):
                 # no grid slot right now: take whatever solar would otherwise be exported (and nothing from the grid), up to the
                 # battery's own charge limit (at it, the battery takes nothing more, and asking would keep it from its own control);
@@ -396,14 +399,28 @@ def charging_now(d: DevIn) -> bool:
     return d.actual.mode is Mode.CHARGE or d.commanded is Mode.CHARGE
 
 
+def _sun_top(d: DevIn, target: int) -> int:
+    """How full a goal fills this battery from the sun: to its target, or to the battery's own charge limit."""
+    own = own_charge_limit(d.actual)
+    return target if own is None else min(target, own)
+
+
 def _same_split(allocs: list[Alloc], devs: list[DevIn], now: datetime) -> dict[str, int]:
-    """What the batteries charge at, while together it is what the plan gives them and each has about its share of it: split
+    """What the batteries charge at, while together it is what the plan gives them and gets each of them there in time: split
     again by levels read in whole per cent, a limit two of them share went to and fro between them at every reading (#1163)."""
     plan = {d.config.device_id: power_now(allocs, d.config.device_id, now) for d in devs}
     cur = {d.config.device_id: _set_to(Mode.CHARGE, d) if d.config.caps.power_control else plan[d.config.device_id] if charging_now(d) else 0 for d in devs}
     total = sum(plan.values())
-    near = all(p / KEEP_LESS <= cur[k] <= p * KEEP_POWER for k, p in plan.items())      # (with nothing planned for one: only while it has nothing)
-    return cur if sum(p > 0 for p in plan.values()) > 1 and near and KEEP_TOTAL * total <= sum(cur.values()) <= total else {}
+    mine = [a for a in allocs if a.device_id in plan and a.end > now]
+    hours = sum((end - max(start, now)).total_seconds() for start, end in {(a.start, a.end) for a in mine}) / 3600
+    here = min((a.price for a in mine if a.start <= now), default=0.0)
+
+    def enough(k: str) -> bool:      # (one the plan leaves out now goes on only if its own half-hours to come are no cheaper)
+        own = [a for a in mine if a.device_id == k]
+        wh = sum(a.power_w * (a.end - max(a.start, now)).total_seconds() for a in own) / 3600
+        return cur[k] * hours * KEEP_LESS >= wh > 0 and (plan[k] > 0 or min(a.price for a in own) >= here) if cur[k] else not plan[k]
+    near = all(enough(k) for k in plan)
+    return cur if sum(p > 0 for p in cur.values()) > 1 and near and KEEP_TOTAL * total <= sum(cur.values()) <= total else {}
 
 
 def _crumb(allocs: list[Alloc], d: DevIn, now: datetime) -> bool:

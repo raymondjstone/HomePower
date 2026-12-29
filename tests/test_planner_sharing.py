@@ -246,12 +246,10 @@ def test_a_shared_limit_is_not_split_again_at_every_reading():
         return got["small"].power_w, got["big"].power_w
     fresh = told((60.0, 74.0), (0, 0))
     assert sum(fresh) in (4999, 5000)
-    small = fresh[0] * 11 // 10                                       # a tenth off its share by now: left as it is
-    assert told((60.0, 74.0), (small, 5000 - small)) == (small, 5000 - small)
-    assert told((60.0, 74.0), (small, 4800 - small)) != (small, 4800 - small)      # not all of the limit used
-    assert sum(told((60.0, 74.0), (small, 4800 - small))) >= 4999
-    far = fresh[0] // 2                                               # half its share: split again
-    assert told((60.0, 74.0), (far, 5000 - far))[0] > far * 1.2
+    for small in (1250, 1400, 1600):                                  # the small one gets there in time: left as it is
+        assert told((60.0, 74.0), (small, 5000 - small)) == (small, 5000 - small)
+    assert sum(told((60.0, 74.0), (1250, 3550))) >= 4999              # not all of the limit used: split again
+    assert told((60.0, 74.0), (400, 4600)) != (400, 4600)             # too little for the small one: split again
 
 
 def test_none_is_stopped_for_less_than_a_point_of_the_largest_battery():
@@ -266,3 +264,34 @@ def test_none_is_stopped_for_less_than_a_point_of_the_largest_battery():
              Need("a", 64.0, 5000, 3000, 100, efficiency=0.85, charging=True, set_w=3000), Need("b", 17.0, 25000, 6000, 100, efficiency=0.9, charging=True, set_w=6000)]
     allocs, _ = plan_charge(now, slots[-1].end, needs, slots, 5000)
     assert all(power_now(allocs, k, now) for k in "dab")
+
+
+def test_who_keeps_its_share_of_a_limit():
+    """Enough to get there in time, and never on through a dear half-hour for one whose own are cheaper (#1163)."""
+    from datetime import datetime, timedelta, timezone
+
+    from core.engine import DevIn, _same_split
+    from core.models import Actual, Capabilities, DeviceConfig, Mode
+    from core.planner import Alloc
+    now = datetime(2026, 12, 2, tzinfo=timezone.utc)
+    h = [now + timedelta(minutes=30 * i) for i in range(4)]
+
+    def dev(k, p, fixed=False):
+        return DevIn(DeviceConfig(k, k, "x", Capabilities(10000, 4000, 4000, 10, power_control=not fixed)),
+                     Actual(True, soc=50.0, power_w=float(p), mode=Mode.CHARGE if p else Mode.AUTO, set_power_w=p), commanded=Mode.CHARGE if p else None)
+
+    def plan(*rows):
+        return [Alloc(k, h[i], h[i + 1], p, price) for k, i, p, price in rows]
+    level = plan(("a", 0, 4000, 14.0), ("a", 1, 1000, 14.0), ("b", 1, 3000, 14.0))      # (2500 W and 1500 W on average)
+    assert _same_split(level, [dev("a", 2400), dev("b", 1600)], now) == {"a": 2400, "b": 1600}      # b goes on, though the plan has it wait
+    assert _same_split(level, [dev("a", 1900), dev("b", 2100)], now) == {}                          # a would come short
+    assert _same_split(level, [dev("a", 2400), dev("b", 1400)], now) == {}                          # not all of the limit
+    assert _same_split(level, [dev("a", 4000), dev("b", 0)], now) == {}                             # one alone: nothing to split
+    cheaper = plan(("a", 0, 4000, 14.0), ("a", 1, 1000, 9.0), ("b", 1, 3000, 9.0))
+    assert _same_split(cheaper, [dev("a", 2400), dev("b", 1600)], now) == {}                        # b's own half-hour is cheaper: it waits
+    done = plan(("a", 0, 4000, 14.0))
+    assert _same_split(done, [dev("a", 2400), dev("b", 1600)], now) == {}                           # b has all it needs
+    flat_out = plan(("a", 0, 2500, 14.0), ("b", 0, 1500, 14.0))
+    assert _same_split(flat_out, [dev("a", 2500), dev("b", 0, fixed=True)], now) == {}              # b is to start
+    assert _same_split(flat_out, [dev("a", 2500), dev("b", 1500, fixed=True)], now) == {"a": 2500, "b": 1500}
+    assert _same_split([], [dev("a", 2400), dev("b", 1600)], now) == {}
