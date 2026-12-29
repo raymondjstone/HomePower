@@ -713,6 +713,13 @@ ${esc(where)}</pre></div>`;
     if (e.key === "Escape" && this._modal && !this._modalEdited) { e.preventDefault(); this._closeModal(); return; }
     const t = e.target;
     if (e.key === "Enter" && t && t.id === "set-q") { const first = this.shadowRoot.querySelector("#set-found button"); e.preventDefault(); if (first) first.click(); return; }
+    // Enter in a form's field: its main button (#1118). Not while a word is being composed, nor where Enter picks a suggestion.
+    if (e.key === "Enter" && !e.isComposing && this._modal && t && t.matches && t.matches("#modal input:not([type=checkbox]):not([type=radio]):not([type=file]):not([list])")) {
+      const main = this.shadowRoot.querySelector("#modal .btn.pri[data-act*=save]");
+      e.preventDefault();
+      if (main && !main.disabled) main.click();
+      return;
+    }
     if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button" && t.dataset.act) { e.preventDefault(); t.click(); }
   }
 

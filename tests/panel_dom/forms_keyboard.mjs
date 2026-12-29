@@ -85,6 +85,21 @@ await open("schedules", "add-schedule");
 const day = $('.modal [name="s-day"]'); day.checked = !day.checked; fire(day, "change"); press("Escape");
 must("a day ticked holds it open", !!$(".modal"));
 el._closeModal();
+// Enter in a field presses the form's main button (#1118)
+{
+  await open("schedules", "add-schedule");
+  let saves = 0; const main = $('.modal [data-act="save-schedule"]'), real = main.click; main.click = () => { saves++; };
+  $("#s-name").focus(); press("Enter");
+  must("Enter in a field saves", saves === 1);
+  $('.modal [name="s-day"]').focus(); press("Enter"); main.focus(); press("Enter");
+  must("...not on a tick box, nor twice on the button itself", saves === 1);
+  main.disabled = true; $("#s-name").focus(); press("Enter"); main.disabled = false;
+  at().dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true, isComposing: true }));
+  $("#s-name").setAttribute("list", "x"); press("Enter");
+  must("...nor while it cannot, a word is composed or a suggestion picked", saves === 1);
+  main.click = real; el._closeModal();
+}
+el._closeModal();
 
 // drawn again while in use: the same box keeps the keyboard (another model chosen; the sheet's readings arriving)
 await open("inverters", "add-battery");
