@@ -117,7 +117,7 @@ async def main():
         st = coord._snap.devices["a"]
         assert fa.writes == before, "a protected battery was written to"
         events = " ".join(str(e) for e in coord._snap.events)
-        assert "protection active" in events, events[-300:]
+        assert "own protection is active: charge" in events and " W not sent" in events and "Diff(" not in events and "Mode." not in events, events[-300:]
         print("protected: not overridden, and said so")
         a.read = real_read
         coord.clear_override(["a"])

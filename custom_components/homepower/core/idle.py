@@ -4,7 +4,7 @@ The setup check lists each one with what is missing, so a feature that quietly d
 all monitor-only, paid export with no export price, a sensor that no longer exists) is visible instead of silently idle."""
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -40,10 +40,17 @@ def _covers(ids: Iterable[str], all_ids: set[str]) -> set[str]:
 
 def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: Iterable[dict[str, Any]],
                   schedules: Iterable[dict[str, Any]], exists: Callable[[str], bool],
-                  service_exists: Callable[[str], bool], has_export_price: bool) -> list[Idle]:
+                  service_exists: Callable[[str], bool], has_export_price: bool, read_only: Collection[str] = (),
+                  dead: Callable[[str], bool] = lambda _e: False) -> list[Idle]:
     """Everything switched on that has nothing to work with. `s` is the AppSettings; goals and schedules are the stored
-    dicts (id, name, device_ids, enabled); `controllable` = batteries HomePower may send commands to."""
+    dicts (id, name, device_ids, enabled); `controllable` = batteries HomePower may send commands to; `read_only` = those that take none at all;
+    `dead` = is this entity there, but unavailable for so long that its integration must be off (#1040)."""
     out: list[Idle] = []
+
+    def why(e: str) -> str:
+        """What is wrong with an entity ("" when nothing is)."""
+        return "is not in Home Assistant (renamed or removed)" if not exists(e) else (
+            "has long been unavailable (its integration may be off or removed)" if dead(e) else "")
     for kind, rows in (("goal", goals), ("schedule", schedules)):
         for r in rows:
             if not r.get("enabled", True):
@@ -52,16 +59,24 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
             covered = _covers(r.get("device_ids") or [], all_ids)
             if covered and not covered & controllable:
                 out.append(Idle(f"idle_{kind}:{r.get('id')}", f"The {kind} '{name}' moves no battery",
+                                f"Every battery it covers can only be read, so nothing is ever sent. Switch the {kind} off."
+                                if covered <= set(read_only) else
                                 f"Every battery it covers is monitor-only, so it is planned but never sent. Allow control on "
                                 f"the Inverters tab, or switch the {kind} off."))
             elif all_ids and not covered:
                 out.append(Idle(f"idle_{kind}:{r.get('id')}", f"The {kind} '{name}' names no battery that exists",
                                 f"The batteries it was set up for have been removed. Edit the {kind} and pick batteries."))
+            cond = str(r.get("condition_entity") or "")
+            if kind == "schedule" and cond and (bad := why(cond)):       # (#1039)
+                out.append(Idle(f"idle_condition:{r.get('id')}", f"The schedule '{name}' waits for a sensor that is not there",
+                                f"It runs only while '{cond}' is on, which {bad}, so it never runs. "
+                                "Edit the schedule and pick it again."))
     eng = s.engine
     if eng.export_discharge and not has_export_price:
         out.append(Idle("idle_export", "Paid export has no export price",
                         "Discharge to the grid is on, but there is no export price or export price sensor, so it never finds a "
-                        "half-hour worth exporting in. Add one in Settings > Paid export, or switch it off.", "export_price"))
+                        "half-hour worth exporting in. Add a price in Settings > Tariff & prices or a price sensor in "
+                        "Settings > Paid export, or switch it off.", "export_price"))
     if eng.peak_shaving and not eng.import_limit_w:
         out.append(Idle("idle_peak", "Peak shaving has no import limit",
                         "Peak shaving keeps import under the house import limit, which is 0 (none). Set a limit in Settings > Limits.", "import_limit_w"))
@@ -110,15 +125,45 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_weather", "Cold-weather target has no forecast",
                         "It needs tomorrow's temperature: pick a weather entity or a temperature sensor in Settings > Cold "
                         "weather, or allow Open-Meteo.", "weather_entity"))
+    # the same of what was half filled in (#1038)
+    levels = s.storm_below is not None or s.storm_above is not None
+    if s.storm_number_entity and not levels:
+        out.append(Idle("idle_storm_number", "The backup mode number has no level",
+                        "A number to start backup mode by is chosen, but no level below or above which to start it, so it never does. Set "
+                        "one in Settings > Backup & away, or clear the number.", "storm_above"))
+    elif levels and not s.storm_number_entity:
+        out.append(Idle("idle_storm_number", "The backup mode level has no number to watch",
+                        "A level to start backup mode at is set, but no sensor to compare it with, so it never starts by it. Pick one in "
+                        "Settings > Backup & away, or clear the level.", "storm_number_entity"))
+    if s.frost_below_c is not None or s.frost_entity:
+        lacks = [(k, t) for k, t, there in (("frost_below_c", "the temperature to keep it below", s.frost_below_c is not None),
+                                            ("frost_entity", "the frost heater", bool(s.frost_entity)),
+                                            ("weather_entity", "a weather entity for the night's forecast", bool(s.weather_entity))) if not there]
+        if lacks:
+            out.append(Idle("idle_frost", "The reserve for frosty nights is not complete",
+                            f"It keeps nothing back without {' and '.join(t for _, t in lacks)}. Set it in Settings > "
+                            f"{'Cold weather' if lacks[0][0] == 'weather_entity' else 'Frost protection'}, or clear the rest.", lacks[0][0]))
+    if s.dno_postcode and not s.dno:
+        out.append(Idle("idle_dno", "Power cuts have no network operator",
+                        "Your postcode is set, but not which network operator to ask, so no power cuts are looked for. Pick it in "
+                        "Settings > Power cuts (UK only), or clear the postcode.", "dno"))
+    if eng.carbon_weight and not s.carbon_entity and not s.carbon_online:
+        out.append(Idle("idle_carbon", "Choosing by carbon has no carbon forecast",
+                        "Goals should choose half-hours by the grid's carbon, but nothing gives its forecast, so they go by price alone. Pick a "
+                        "carbon intensity sensor or allow the National Grid's forecast in Settings, or set the share to 0.", "carbon_weight"))
+    if lost := {e: bad for r in s.load_rules if (bad := why(e := str(r["entity"])))}:
+        out.append(Idle("idle_rules", "A load rule's sensor not found" if any(not exists(e) for e in lost) else "A load rule's sensor is unavailable",
+                        f"{'; '.join(f'{e} {bad}' for e, bad in sorted(lost.items()))}: the batteries are not kept from that load. "
+                        "Pick it again in Settings > Protect loads, or delete the rule.", "load_rules"))
     svc = s.notify_service
     if svc and not service_exists(svc):
         out.append(Idle("idle_notify", "The notify service does not exist",
-                        f"'{svc}' is not a service in Home Assistant, so no alert reaches the phone (they still show in Home "
+                        f"'{svc}' is not a notify service or entity in Home Assistant, so no alert reaches the phone (they still show in Home "
                         "Assistant). Pick another in Settings > Alerts.", "notify_service"))
     gone = sorted({t for ts in routes.values() for t in ts if t != "pushover" and not service_exists(t)})
     if gone:
         out.append(Idle("idle_routes", "A notify service in who gets which messages does not exist",
-                        f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not a service in Home Assistant, so those messages do "
+                        f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not a notify service or entity in Home Assistant, so those messages do "
                         "not reach that phone (they still show in Home Assistant). Correct it in Settings > Alerts.", "notify_routes"))
     for attr, label in ENTITY_SETTINGS:
         val = getattr(s, attr, "") or ""
@@ -131,4 +176,8 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
             out.append(Idle(f"idle_entity:{attr}", f"{label} not found",
                             f"'{ent}' is not in Home Assistant (renamed or removed), so this setting does nothing. Pick it "
                             "again in Settings.", PANEL_KEY.get(attr, attr)))
+        if ent := ", ".join(e for e in names if exists(e) and dead(e)):
+            out.append(Idle(f"idle_dead:{attr}", f"{label} unavailable",
+                            f"'{ent}' has long been unavailable (its integration may be off or removed), so this setting does nothing. Look at it "
+                            "in Home Assistant, or pick another in Settings.", PANEL_KEY.get(attr, attr)))
     return out

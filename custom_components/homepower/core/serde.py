@@ -8,6 +8,7 @@ from datetime import date, time
 from collections.abc import Container
 from typing import Any
 
+from .address import PORT_APART, impossible, tidy, with_port
 from .models import Capabilities, Desired, DeviceConfig, Mode
 from .modbus_map import MapError, has_control, parse_map
 from .profiles import DRIVERS, PROFILE_BY_ID
@@ -33,6 +34,24 @@ def _int(v: Any, name: str, lo: int, hi: int, default: int | None = None) -> int
     if not lo <= n <= hi:
         raise ValidationError(f"{name} must be between {lo} and {hi}")
     return n
+
+
+KW_TOP = 30.0          # nobody limits a battery or a house to this few watts: it is kilowatts
+WATT_FIELDS = {"max_charge_w": "max charge", "max_discharge_w": "max discharge", "power_w": "power", "total_power_w": "total power",
+               "max_power_w": "max power", "import_limit_w": "the house import limit", "export_limit_w": "the export limit",
+               "total_charge_limit_w": "the total charge limit", "total_discharge_limit_w": "the total discharge limit",
+               "frost_load_w": "the frost heater's power"}
+
+
+def check_watts(new: dict[str, Any], old: dict[str, Any] | None = None) -> None:
+    """Kilowatts typed where watts belong, refused as they are saved (#1015). A figure saved before is left alone."""
+    for key, label in WATT_FIELDS.items():
+        try:
+            w = float(new.get(key) or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue                     # (no number: said by the check of the field itself)
+        if 0 < w <= KW_TOP and w != (old or {}).get(key):
+            raise ValidationError(f"{label} is in watts: for {w:g} kW enter {w * 1000:g}")
 
 
 def _flag(v: Any, name: str, default: bool) -> bool:
@@ -72,15 +91,25 @@ def _time(s: Any, name: str) -> time:
         raise ValidationError(f"{name} must be HH:MM") from e
 
 
+def _host(raw: Any, label: str) -> str:
+    """The address of a device read over Modbus: whatever could be one (a name in any alphabet), as it was pasted or typed."""
+    host = tidy(str(raw or ""))
+    if not host:
+        raise ValidationError(f"{label} is required")
+    if with_port(host):
+        raise ValidationError(f"{label} {PORT_APART}")
+    if impossible(host) or len(host) > 253:
+        raise ValidationError(f"{label} must be an IP address or a host name")
+    return host
+
+
 def _connection(driver: str, raw: Any, profile: dict[str, Any] | None = None) -> dict[str, Any]:
     raw = raw or {}
     if not isinstance(raw, dict):
         raise ValidationError("the connection settings are not valid")
     profile = profile or {}
     if driver == "modbus_generic":
-        host = str(raw.get("host") or "").strip()
-        if not host:
-            raise ValidationError("the device's IP address is required")
+        host = _host(raw.get("host"), "the device's IP address")
         try:
             parsed = parse_map(raw.get("map") or profile.get("preset_map"))
         except MapError as err:
@@ -89,9 +118,7 @@ def _connection(driver: str, raw: Any, profile: dict[str, Any] | None = None) ->
                 "unit_id": _int(raw.get("unit_id"), "unit id", 0, 255, int(profile.get("default_unit", 1))),
                 "map": raw.get("map") or profile.get("preset_map"), "_parsed": parsed}
     if driver in ("anker_modbus", "ecoflow_modbus"):
-        host = str(raw.get("host") or "").strip()
-        if not host:
-            raise ValidationError("the battery's IP address is required")
+        host = _host(raw.get("host"), "the battery's IP address")
         out = {"host": host, "port": _int(raw.get("port"), "port", 1, 65535, 502),
                "unit_id": _int(raw.get("unit_id"), "unit id", 0, 255, 1)}
         if driver == "ecoflow_modbus" and _flag(raw.get("reverse_sign"), "reverse sign", False):
@@ -135,6 +162,11 @@ def fill_from_probe(raw: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]
     return out
 
 
+def with_safe_floor(raw: dict[str, Any]) -> dict[str, Any]:
+    """No minimum typed, and none the battery reports: 10 %, never 0 (an empty box is sent as "", #1133)."""
+    return {**raw, "min_soc": 10} if raw.get("min_soc") in (None, "") else raw
+
+
 _HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")              # an IP address (v4 or v6) or a host name: nothing else may ride along
 _TEXT = re.compile(r"[A-Za-z0-9._@-]{1,128}")             # an id or a user name, as it is put into a topic or a header (no MQTT wildcard)
 
@@ -165,6 +197,8 @@ def _fields(fields: list[dict[str, Any]], raw: dict[str, Any], profile: dict[str
                 continue
             if len(text) > 253:
                 raise ValidationError(f"{label} is too long")
+            if k.endswith("host") and with_port(text := tidy(text)):
+                raise ValidationError(f"{label} {PORT_APART}")
             if k.endswith("host") and not _HOST.fullmatch(text):
                 raise ValidationError(f"{label} must be an IP address or a host name (letters, digits, dots and dashes)")
             if kind == "text" and not k.endswith("host") and not _TEXT.fullmatch(text):
@@ -198,7 +232,7 @@ def device_from_dict(d: dict[str, Any]) -> DeviceConfig:
     if driver == "ecoflow_modbus" and not (_int(d.get("max_charge_w"), "max charge", 0, 50000, 0) and _int(d.get("max_discharge_w"), "max discharge", 0, 50000, 0)):
         raise ValidationError("the battery's max charge and max discharge power are needed (it did not report them: enter them from its specification)")
     caps = Capabilities(
-        capacity_wh=_int(d.get("capacity_wh"), "capacity", 100, 200000),
+        capacity_wh=_int(d.get("capacity_wh"), "capacity (Wh)", 100, 200000),
         max_charge_w=_int(d.get("max_charge_w"), "max charge", 0, 50000) or (
             int(profile.get("default_charge_w", 0)) if driver == "ecoflow_stream" else 0),   # saved before Charge existed: size it
         max_discharge_w=_int(d.get("max_discharge_w"), "max discharge", 0, 50000),
@@ -315,6 +349,9 @@ def schedule_from_dict(d: dict[str, Any]) -> ScheduleEntry:
     cond = str(d.get("condition_entity") or "").strip() or None
     if all_day and not cond:
         raise ValidationError("an all-day schedule needs a condition entity (otherwise it never stops)")
+    for key in () if all_day else ("start", "end"):
+        if key in d and d[key] in (None, ""):       # a box cleared: not midnight without a word (#1134)
+            raise ValidationError(f"the {key} time is missing")
     start, end = _time(d.get("start") or "00:00", "start"), _time(d.get("end") or "23:59", "end")
     if start == end and not all_day:
         raise ValidationError("start and end must differ")

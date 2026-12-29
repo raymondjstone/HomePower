@@ -29,6 +29,7 @@ class HwMeter:
         self.conf, self.client = conf, client
         self.reading: hw.HwReading | None = None
         self.at: float | None = None              # monotonic time of the last good reading
+        self.sent_at = 0.0                        # monotonic time the smart meter's own time last moved
         self.error = ""
         self.auth_failed = False
 
@@ -104,8 +105,12 @@ class HomeWizardMeters:
 
     async def _read(self, m: HwMeter) -> None:
         try:
-            m.reading = hw.parse(await m.client.measurement())
-            m.at, m.error = time.monotonic(), ""
+            got, now = hw.parse(await m.client.measurement()), time.monotonic()
+            if got.sent is None or m.reading is None or got.sent != m.reading.sent:
+                m.sent_at = now
+            elif now - m.sent_at > hw.SAME_S:           # the device answers, with what the smart meter sent long ago (#984)
+                raise hw.HwError("the P1 meter answers, but the smart meter has stopped sending it readings: check its cable")
+            m.reading, m.at, m.error = got, now, ""
         except HwAuthError as err:
             m.auth_failed, m.error = True, str(err)        # never asked again with a refused token until it is paired again
             _LOGGER.warning("HomeWizard %s: %s", m.name, err)

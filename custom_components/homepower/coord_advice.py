@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 from .core import recent
 from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, import_cause,
                           max_gust, night_low, night_of, outage_window, peak_text, sized_target, storm_from_number, yearly_cost)
-from .core.meter import unit_key
+from .core.meter import POWER_W, in_kwh, unit_key
 from .core.models import Actual
 from .core.rates import RateTable, to_main_units
 from .core.weather import to_celsius
@@ -44,8 +44,6 @@ WEATHER_EVERY_S = 3600       # the forecast for gusts and the night's low is ask
 FROST_GUESS_H = 6            # with no cold night recorded yet, a heater's power is assumed to run this long
 SOLAR_FORECASTS = ("forecast_solar", "solcast_solar", "open_meteo_solar_forecast")
 NOT_PHONES = ("notify", "persistent_notification", "send_message")
-POWER_UNITS = {"w": 1.0, "kw": 1000.0, "milliw": 0.001}             # (keys as core/meter.unit_key gives them)
-ENERGY_UNITS = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0, "milliwh": 1e-6}
 
 
 class AdviceMixin:
@@ -187,10 +185,10 @@ class AdviceMixin:
                 v = _real(st.state) if st is not None else None
             except (TypeError, ValueError):
                 v = None
-            if unit in POWER_UNITS:
-                self.appliance_runs.power(ent, now, wall, None if v is None else v * POWER_UNITS[unit], step_s, price)
+            if unit in POWER_W:
+                self.appliance_runs.power(ent, now, wall, None if v is None else v * POWER_W[unit], step_s, price)
             else:
-                self.appliance_runs.energy(ent, now, wall, None if v is None else v * ENERGY_UNITS.get(unit, 1.0), price)
+                self.appliance_runs.energy(ent, now, wall, None if v is None else in_kwh(v, unit), price)
 
     def _heater_w(self) -> float | None:
         """What the frost heater draws now: its power sensor, or the power typed for it while its switch is on."""
@@ -201,7 +199,7 @@ class AdviceMixin:
         if s.frost_entity.startswith("sensor."):
             unit = unit_key(st.attributes.get("unit_of_measurement") or "w")
             try:
-                return max(0.0, _real(st.state) * POWER_UNITS.get(unit, 1.0))
+                return max(0.0, _real(st.state) * POWER_W.get(unit, 1.0))
             except (TypeError, ValueError):
                 return None
         return float(s.frost_load_w) if st.state == "on" else 0.0
@@ -413,7 +411,7 @@ class AdviceMixin:
         # the level holds only the batteries HomePower controls, so the energy is kept in theirs (with none, shown as for all)
         ctl = [a for a in self.adapters if a.config.extra.get("control_enabled", True) and len(a.config.caps.supported_modes) > 1]
         cap = sum(a.config.caps.capacity_wh for a in ctl or self.adapters) / 1000
-        base = max((a.config.caps.min_soc for a in ctl or self.adapters), default=0)
+        base = max((self._floor_pct(a) for a in ctl or self.adapters), default=0)       # (its own backup reserve too, #1153)
         cold = night is not None and low is not None and low <= s.frost_below_c
         pct = frost_floor_pct(kwh or 0.0, cap, base, self._given(ctl)) if cold else 0
         self.frost_view = {"night": night, "low_c": low, "below_c": s.frost_below_c, "reserve_kwh": kwh, "nights": n,
@@ -446,6 +444,7 @@ class AdviceMixin:
                   or bool(s.full_charge_days) or s.idle_drain_notify)
         if alerts and not s.notify_service and not s.pushover_on and not getattr(s, "notify_routes", None):
             names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if n not in NOT_PHONES)
+            names = names or sorted(st.entity_id[7:] for st in self.hass.states.async_all("notify") if st.state != "unavailable")     # (#1092)
             pick = next((n for n in names if n.startswith("mobile_app_")), names[0] if names else "")
             if pick:
                 hint("hint:notify", "Alerts are not sent to a phone",

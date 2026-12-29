@@ -9,7 +9,7 @@ from collections.abc import Callable
 from datetime import datetime, timedelta, timezone, tzinfo
 from typing import Any
 
-from .rates import SLOT, Slot, _dt, _first, _missing_ends
+from .rates import SLOT, Slot, _dt, _first, _missing_ends, cheapest_first
 
 API = "https://api.carbonintensity.org.uk/intensity/{start}/fw48h"
 _LISTS = ("data", "forecast", "forecasts", "intensities", "rates", "today", "tomorrow")
@@ -77,13 +77,13 @@ def rank(slots: list[Slot], carbon: Callable[[datetime], float | None] | None, w
     are each scaled to 0-1 across these slots; a slot the carbon forecast does not reach counts as average carbon."""
     w = max(0.0, min(1.0, weight))
     if carbon is None or w <= 0 or not slots:
-        return lambda s: (s.price, s.start)
+        return cheapest_first(slots)
     def g_of(s: Slot) -> float | None:
         return carbon(s.start + (s.end - s.start) / 2)       # (a slot clipped to start now is looked up by its own middle)
 
     known = [g for s in slots if (g := g_of(s)) is not None]
     if not known:
-        return lambda s: (s.price, s.start)
+        return cheapest_first(slots)
     p_lo, p_hi = min(s.price for s in slots), max(s.price for s in slots)
     g_lo, g_hi, g_mid = min(known), max(known), sum(known) / len(known)
 

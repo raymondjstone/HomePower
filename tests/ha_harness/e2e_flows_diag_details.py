@@ -43,6 +43,10 @@ async def set_up_flow(hass):
     assert r["type"] == "form" and r["step_id"] == "user", r
     r = await flow().async_step_user({})
     assert r["type"] == "create_entry" and r["title"] == "HomePower" and r["data"] == {}, r
+    hass.config.country, hass.config.currency = "DE", "EUR"      # a home that has said where it is: its own currency (#1111)
+    r = await flow().async_step_user({})
+    assert r["data"] == {"currency": "€"}, r
+    hass.config.country = None
     assert isinstance(config_flow.HomePowerConfigFlow.async_get_options_flow(None), HomePowerOptionsFlow)
     existing.append(SimpleNamespace(entry_id="e1", source="user", unique_id="homepower", data={}, options={}))
     r = await flow().async_step_user()          # one HomePower: checked in the flow (not the manifest, so batteries can be discovered)

@@ -10,13 +10,15 @@ Huawei's SUN2000 Modbus interface definitions, as the huawei-solar library (wlcr
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 37760 (0.1 %, both battery units), else 37004 (the first unit) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | 37765 (s32, W, + charging, both units), else 37001 | — | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
-| `pv_w` | 32064 (s32, W) | Inverter DC input. | `… solar power` sensor, solar used. |
-| `grid_w` | 37113 (s32, W, + export) | Turned round (+ import). | Grid figure when the battery is the grid meter. |
+| `soc` | 37760 (0.1 %, both battery units), else 37004 (the first unit) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | 37765 (s32, W, + charging, both units), else 37001 | — | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `pv_w` | 32064 (s32, W) | Inverter DC input. | `… Solar power` sensor, solar used. |
+| `grid_w` | 37113 (s32, W, + export) | Turned round (+ import). | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
 | `temp_c` | 37022 (0.1 °C) | — | Battery temperature (cold-weather checks, health trend). |
-| `own_kwh` | 37780 / 37782 (0.01 kWh, both units), else 37066 / 37068 | Both needed. | Cycles and the energy check (Insights). |
+| `own_kwh` | 37066 / 37068 (0.01 kWh) and the second unit's 37753 / 37755, added up | Both needed. 37780 / 37782 only where the second unit's are not answered. | Cycles and the energy check (Insights). |
 | `mode, set_power_w` | 47100 forcible mode, 47247 / 47249 powers | — | Compared with what HomePower wants, to decide whether to send again. |
+| `avail_charge_w`, `avail_discharge_w` | 37046 / 37048 (u32, W) | — | The most a charge asks for now; the available-power sensors. |
+| `status` | 37762 (both units), else 37000 | — | `… Operating status` sensor. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 
@@ -37,5 +39,9 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Discharge at P W | 47249 = P, then 47100 = 2 (forcible discharge). |
 | Hold | Forcible charge at 0 W. |
 | Auto | 47100 = 0 (stop), 47249 = 0, 47083 = 0. |
+
+## Backup reserve
+
+Holding 47102, *Backup power SOC*: 0.1 %, 0–100 %. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

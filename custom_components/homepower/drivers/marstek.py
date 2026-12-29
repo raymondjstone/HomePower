@@ -5,11 +5,11 @@ Port 502, unit id 1. The register map differs by version (the "model" connection
 
   version   SOC                  battery power (+ charging)   AC power (+ giving power out)
   e_v12     32104 (%)            32102-03 (i32, W)            32202-03 (i32, W)
-  e_v3      34002 (0.1 %)        30001 (i16, W)               30006 (i16, W)
+  e_v3      34002 (0.1 %)        30001 (i16, W)               30006 (i16, W)     (the E Max too, by a scan of one: marstek_venus_modbus #315)
   a, d      32104 (%)            30001 (i16, W)               30006 (i16, W)
 
-  All: 33000 / 33002 lifetime charged / discharged (32-bit, 0.01 kWh), 35000 internal temperature (0.1 degC), 31000 device
-  name (text, 10), 32105 rated energy (Wh)
+  All: 33000 / 33002 lifetime charged / discharged (32-bit, 0.01 kWh), 35000 internal temperature (its electronics, 0.1 degC), 35010 / 35011
+  hottest / coldest cell (0.1 degC; whole degrees on e_v12), 31000 device name (text, 10), 32105 rated energy (Wh)
   Control: 42000 RS485 control (0x55AA on, 0x55BB off: a command word, a plain 0/1 is refused), 42010 force mode (0 none,
   1 charge, 2 discharge), 42020 / 42021 charge / discharge power (W). Powers first, the force mode last.
 
@@ -24,7 +24,7 @@ from __future__ import annotations
 from typing import Any
 
 from ..core.models import Actual, Desired, Mode
-from .vendor_modbus import VendorModbusDriver, pct, s16, s32, text, u32
+from .vendor_modbus import VendorModbusDriver, coldest, pct, s16, s32, text, u32
 
 RS485_ON, RS485_OFF = 0x55AA, 0x55BB
 FORCE_NONE, FORCE_CHARGE, FORCE_DISCHARGE = 0, 1, 2
@@ -38,6 +38,7 @@ class MarstekDriver(VendorModbusDriver):
     QUOTA_NAMES = {
         "soc": ("Battery SOC", "%", "live"), "battery_power": ("Battery power (+ charging)", "W", "live"),
         "ac_power": ("AC power (+ out)", "W", "live"), "internal_temp": ("Internal temperature", "°C", "live"),
+        "max_cell_temp": ("Max cell temperature", "°C", "live"), "min_cell_temp": ("Min cell temperature", "°C", "live"),
         "charged": ("Total charging energy", "kWh", "live"), "discharged": ("Total discharging energy", "kWh", "live"),
         "rs485_control": ("RS485 control mode", "", "live"), "force_mode": ("Forcible charge/discharge", "", "live"),
         "set_charge": ("Forcible charge power", "W", "live"), "set_discharge": ("Forcible discharge power", "W", "live")}
@@ -60,6 +61,7 @@ class MarstekDriver(VendorModbusDriver):
         soc, bat, ac = await self._flow()
         energy = await self.holding(33000, 4)
         temp = await self.optional(self.holding, 35000, 1)
+        cells = await self.optional(self.holding, 35010, 2)
         rs = (await self.holding(42000, 1))[0]
         force = (await self.holding(42010, 1))[0]
         powers = await self.holding(42020, 2)
@@ -69,6 +71,9 @@ class MarstekDriver(VendorModbusDriver):
                              "set_charge": powers[0], "set_discharge": powers[1]}
         if temp is not None:
             q["internal_temp"] = s16(temp[0]) / 10
+        if cells is not None and any(cells):
+            scale = 1 if self.version == "e_v12" else 10
+            q["max_cell_temp"], q["min_cell_temp"] = s16(cells[0]) / scale, s16(cells[1]) / scale
         if rs != RS485_ON:
             mode, set_w = Mode.AUTO, None
         elif force == FORCE_CHARGE and powers[0]:
@@ -78,7 +83,8 @@ class MarstekDriver(VendorModbusDriver):
         else:
             mode, set_w = Mode.HOLD, 0
         self.last_quota = q
-        return Actual(online=True, soc=soc, power_w=bat, ac_w=ac, mode=mode, set_power_w=set_w, temp_c=q.get("internal_temp"),
+        return Actual(online=True, soc=soc, power_w=bat, ac_w=ac, mode=mode, set_power_w=set_w, inner_temp_c=q.get("internal_temp"),
+                      temp_c=coldest(q.get("min_cell_temp"), q.get("max_cell_temp", q.get("internal_temp"))),
                       own_kwh=(q["charged"], q["discharged"]))
 
     async def _probe(self) -> dict[str, Any]:

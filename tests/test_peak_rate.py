@@ -96,7 +96,7 @@ def test_compared_tariffs_can_have_a_peak_rate_in_its_hours():
     for bad, says in (("X; peak=0.3; dear=0.4", "dear=... and dear_window"), ("X; peak=0.3; dear_window=16:00-19:00", "dear=... and dear_window"),
                       ("X; peak=0.3; dear=0.4; dear_window=16:00-16:00", "different times"), ("X; peak=0.3; dear=nan; dear_window=16:00-19:00", "a number"),
                       ("X; peak=0.3; dear=5000; dear_window=16:00-19:00", "within"), ("X; peak=0.3; dear=0.4; dear_window=4pm", "'4pm' is not a time range"),
-                      ("X; peak=0.3x; dear=0.4; dear_window=16:00-19:00", "a price is not a number"),
+                      ("X; peak=0.3x; dear=0.4; dear_window=16:00-19:00", "peak=0.3x is not a number"),
                       ("X; peak=0.3; tea=1", "dear_window")):
         with pytest.raises(ValueError, match=says):
             parse_tariffs(bad)
@@ -143,3 +143,29 @@ def test_compared_tariff_hours_read_as_the_settings_boxes_read_them():
     from core.tariffs import parse_tariffs
     t = parse_tariffs("Go; peak=0.28; cheap=0.08; window=00.30 to 05.30; dear=0.4; dear_window=16:00-19:00, 22:00-24:00")[0]
     assert t["windows"] == [(time(0, 30), time(5, 30))] and t["dear_windows"] == [(time(16), time(19)), (time(22), time(0))]
+
+
+def test_times_as_people_type_them():
+    """#942"""
+    from datetime import time
+    import pytest
+    from core.settings import SettingsError, _t, parse_windows
+    for v, h, m in (("7", 7, 0), ("07:30", 7, 30), ("7.30", 7, 30), ("7:5", 7, 5), ("7 : 30", 7, 30), ("7: 30", 7, 30), ("7 .30", 7, 30), ("7:30 a. m.", 7, 30), ("0730", 7, 30), ("730", 7, 30), ("7:30:15", 7, 30), ("07:30:15.5", 7, 30), (" 23:30 ", 23, 30),
+                    ("7pm", 19, 0), ("7:30 AM", 7, 30), ("12am", 0, 0), ("12pm", 12, 0), ("12:15 a.m.", 0, 15), ("24:00", 0, 0), ("24", 0, 0), ("0", 0, 0)):
+        assert _t(v) == time(h, m), v
+    for v in ("24:01", "25:00", "7:60", "-1", "7h30", "13pm", "0am", "pm", "12345", "7:", "noon", "7:30 xm", "٧"):
+        with pytest.raises(SettingsError, match="is not a time"):
+            _t(v)
+    assert parse_windows("4pm-7pm, 0-7; 22:00 to 24:00") == [(time(16), time(19)), (time(0), time(7)), (time(22), time(0))]
+    assert parse_windows("13 : 00 - 16: 30") == [(time(13), time(16, 30))]       # accepted before #942: a saved one still is
+    for v in ("4-7pm", "4pm-7", "4pm to 7:00"):
+        with pytest.raises(SettingsError, match="on one end only"):
+            parse_windows(v)
+
+
+def test_a_time_is_kept_as_the_time_box_shows_it():
+    # 23.30 kept as written left the box on the Settings page empty, and saving the page then removed it (#976)
+    from core.settings import clean
+
+    for typed, kept in (("23.30", "23:30"), ("7:5", "07:05"), ("7", "07:00"), ("4pm", "16:00"), ("23:30:00", "23:30"), ("24:00", "00:00"), ("", "")):
+        assert {k: clean({k: typed})[k] for k in ("offpeak_start", "daily_summary_time", "preview_time")} == dict.fromkeys(("offpeak_start", "daily_summary_time", "preview_time"), kept)

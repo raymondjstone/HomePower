@@ -82,7 +82,7 @@ def month_report(month: str, ledger_days: dict[str, dict[str, float]], daily_day
                 else f" (they were paid {currency}{-r['bought']:.2f} to charge from the grid, at prices below zero)" if r["bought"] < 0
                 else "") + "."]
     parts.append(f"In {r['charged_kwh']:g} kWh, out {r['discharged_kwh']:g} kWh"
-                 + (f", about {r['cycles']:g} full cycles" if r["cycles"] is not None else "") + ".")
+                 + (f", about {r['cycles']:g} full cycle{'' if r['cycles'] == 1 else 's'}" if r["cycles"] is not None else "") + ".")
     if r["import_kwh"] or r["export_kwh"]:
         parts.append(f"Grid: {r['import_kwh'] or 0:.0f} kWh in" + (f" ({r['cheap_pct']}% at the cheap rate)" if r["cheap_pct"] is not None else "")
                      + f", {r['export_kwh'] or 0:.0f} kWh out.")

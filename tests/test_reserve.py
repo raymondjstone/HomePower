@@ -1,11 +1,11 @@
 """The backup reserve set in each battery (#788): read and changed through every driver that has one, and the manager's side of it."""
-import asyncio
 import json
 import time
 from types import SimpleNamespace as NS
 
 import pytest
 
+from one_loop import run
 from core.models import Desired, Mode
 from hp.core import anker_app as happ
 from hp.core.reserve import IN_USE, NO_SWITCH, Reserve, check, percent
@@ -25,10 +25,6 @@ from hp.manager_reserve import REFUSED, SB_LOGIN, SB_NOT_FOUND, X1_LOGIN, X1_UNR
 from test_drivers import cfg as anker_cfg, eco, fake_anker
 from test_vendor_modbus import FakeModbus, make
 from test_vendor_more import PW_ENT, FakeHass, cfg, pw_states
-
-
-def run(c):
-    return asyncio.run(c)
 
 
 def test_limits_with_a_register_missing_are_not_shown():
@@ -66,6 +62,59 @@ def test_inverters_with_a_reserve_register(cls, addr, raw, sent, lo):
     assert run(d.reserve()) is None
     fake.fail[("h", addr)] = 2                                            # a model without it
     assert run(d.reserve()) is None
+
+
+@pytest.mark.parametrize("cls,addr,raw,changed", [
+    (VictronDriver, 2901, [200], 35), (SigenergyDriver, 40046, [200], 35), (HuaweiDriver, 47102, [200], 35), (SungrowDriver, 13099, [20], 35),
+    (FoxEssDriver, 41011, [20], 35), (SolarEdgeDriver, 57352, to_f32(20), 35)], ids=lambda x: getattr(x, "__name__", ""))
+def test_the_reserve_in_an_inverter_is_counted_as_kept_back(cls, addr, raw, changed, monkeypatch):
+    # #1137: only Anker, EcoFlow and Powerwall said what they keep back, so plans went below what these give
+    from hp.core.models import Actual
+    from hp.drivers import vendor_modbus as V
+
+    d, fake, _ = make(cls, conn={"model": "h1"}, **({"vebus": FakeModbus()} if cls is VictronDriver else {}))
+    fake.put("h", addr, raw)
+    clock, reads, real = [1000.0], [], d.reserve
+
+    async def fine():
+        return Actual(online=True, soc=50.0)
+
+    async def counted():
+        reads.append(clock[0])
+        return await real()
+    monkeypatch.setattr(V, "time", NS(monotonic=lambda: clock[0]))
+    d._read, d.reserve = fine, counted
+    assert d.kept_back() == 0
+    for _ in range(3):
+        run(d.read())
+        clock[0] += 10
+    assert d.kept_back() == 20 and len(reads) == 1                       # with the slow readings, not every time
+    run(d.set_reserve(changed))
+    run(d.read())
+    assert d.kept_back() == changed and len(reads) == 2                  # changed from here: at once
+
+    async def lost():
+        raise V.ModbusError("no reply")
+    d.reserve = lost
+    clock[0] += 700
+    assert run(d.read()).online and d.kept_back() == changed             # a miss: not offline, and the last one stands
+    if cls is SungrowDriver:                                             # its backup mode off: nothing is kept back
+        d.reserve = counted
+        fake.put("h", 13074, [0x55])
+        clock[0] += 700
+        run(d.read())
+        assert d.kept_back() == 0
+
+
+def test_sungrow_reserve_counts_only_in_backup_mode():
+    """#987: a forced discharge goes through the reserve while the inverter's backup mode is off."""
+    d, fake, _ = make(SungrowDriver)
+    fake.put("h", 13099, [20])
+    for mode, said in ((0xAA, False), (0x55, True), (0, False)):
+        fake.put("h", 13074, [mode])
+        assert bool(run(d.reserve()).note) is said and run(d.reserve()).level == 20
+    fake.fail[("h", 13074)] = 2
+    assert run(d.reserve()).note == ""
 
 
 def test_an_inverter_with_none():

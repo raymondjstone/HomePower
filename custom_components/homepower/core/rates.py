@@ -1,6 +1,7 @@
 """Electricity price slots: parse them from an HA entity's attributes, or from a simple fixed tariff."""
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta, timezone, tzinfo
 from statistics import median
@@ -115,6 +116,18 @@ def _next_edge(t: datetime, at: time) -> datetime:
     """The first `at` (local time of day) after `t`."""
     edge = local_at(t.date(), at, t.tzinfo)
     return edge if edge > t else local_at(t.date() + timedelta(days=1), at, t.tzinfo)
+
+
+def cheapest_first(slots: list[Slot]) -> Callable[[Slot], tuple[Any, ...]]:
+    """The order half-hours are filled in: by price, then the earliest. Those dearer than the cheapest are only for what the cheap
+    hours cannot give, and of these the ones after the cheap hours began come first, then the nearest before: bought on the evening
+    before, it would go round through a battery that is running the house, or be used up again before the night (#1018)."""
+    low = min(slots, key=lambda s: (s.price, s.start)).start if slots else None
+
+    def order(s: Slot) -> tuple[Any, ...]:
+        early = low is not None and s.start < low
+        return (s.price, early, -s.start.timestamp() if early else s.start.timestamp())
+    return order
 
 
 class RateTable:

@@ -969,252 +969,252 @@
   "t": "2026-12-02T23:30:00+00:00",
   "decisions": {
    "garage": "charge 2418 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-02T23:35:00+00:00",
   "decisions": {
    "garage": "charge 2364 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 286 W: peak shaving"
   }
  },
  {
   "t": "2026-12-02T23:40:00+00:00",
   "decisions": {
    "garage": "charge 2317 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 333 W: peak shaving"
   }
  },
  {
   "t": "2026-12-02T23:45:00+00:00",
   "decisions": {
    "garage": "charge 2280 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 370 W: peak shaving"
   }
  },
  {
   "t": "2026-12-02T23:50:00+00:00",
   "decisions": {
    "garage": "charge 2257 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 393 W: peak shaving"
   }
  },
  {
   "t": "2026-12-02T23:55:00+00:00",
   "decisions": {
    "garage": "charge 2250 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 400 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:00:00+00:00",
   "decisions": {
    "garage": "charge 2259 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 391 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:05:00+00:00",
   "decisions": {
    "garage": "charge 2284 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 366 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:10:00+00:00",
   "decisions": {
    "garage": "charge 2322 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 328 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:15:00+00:00",
   "decisions": {
    "garage": "charge 2370 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 280 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:20:00+00:00",
   "decisions": {
    "garage": "charge 2425 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 225 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:25:00+00:00",
   "decisions": {
    "garage": "charge 2450 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 168 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:30:00+00:00",
   "decisions": {
    "garage": "charge 2477 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 114 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:35:00+00:00",
   "decisions": {
    "garage": "charge 2501 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 66 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:40:00+00:00",
   "decisions": {
    "garage": "charge 2519 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 30 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:45:00+00:00",
   "decisions": {
    "garage": "charge 2530 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 7 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:50:00+00:00",
   "decisions": {
    "garage": "charge 2534 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T00:55:00+00:00",
   "decisions": {
    "garage": "charge 2529 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 9 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:00:00+00:00",
   "decisions": {
    "garage": "charge 2517 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 34 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:05:00+00:00",
   "decisions": {
    "garage": "charge 2498 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 72 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:10:00+00:00",
   "decisions": {
    "garage": "charge 2474 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 120 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:15:00+00:00",
   "decisions": {
    "garage": "charge 2446 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 175 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:20:00+00:00",
   "decisions": {
    "garage": "charge 2418 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 232 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:25:00+00:00",
   "decisions": {
    "garage": "charge 2364 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 286 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:30:00+00:00",
   "decisions": {
    "garage": "charge 2316 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 334 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:35:00+00:00",
   "decisions": {
    "garage": "charge 2280 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 370 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:40:00+00:00",
   "decisions": {
    "garage": "charge 2257 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 393 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:45:00+00:00",
   "decisions": {
    "garage": "charge 2250 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 400 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:50:00+00:00",
   "decisions": {
    "garage": "charge 2259 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 391 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:55:00+00:00",
   "decisions": {
    "garage": "charge 2284 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 366 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:00:00+00:00",
   "decisions": {
    "garage": "charge 2322 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 328 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:05:00+00:00",
   "decisions": {
    "garage": "charge 2370 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 280 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:10:00+00:00",
   "decisions": {
    "garage": "charge 2425 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 225 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:15:00+00:00",
   "decisions": {
    "garage": "charge 2450 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 168 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:20:00+00:00",
   "decisions": {
    "garage": "charge 2477 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 113 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:25:00+00:00",
   "decisions": {
    "garage": "charge 2501 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "loft": "discharge 66 W: peak shaving"
   }
  },
  {
@@ -1591,8 +1591,8 @@
  {
   "t": "2026-12-03T06:55:00+00:00",
   "decisions": {
-   "garage": "charge 2267 W: goal 'Morning'",
-   "loft": "hold: goal 'Morning' (held: the power limits in Settings leave no room for it)"
+   "garage": "charge 1304 W: goal 'Morning'",
+   "loft": "charge 963 W: goal 'Morning'"
   }
  },
  {

@@ -35,10 +35,12 @@ class EnergyMeter:
         self.totals: dict[str, float] = {k: finite(v) for k, v in (totals or {}).items() if isinstance(k, str)}
         self._last: dict[str, tuple[float, float]] = {}
 
-    def add(self, key: str, now_s: float, watts: float | None) -> tuple[float, float]:
-        """Record a reading; returns the (in, out) kWh added by this step."""
+    def add(self, key: str, now_s: float, watts: float | None, bridge: bool = False) -> tuple[float, float]:
+        """Record a reading; returns the (in, out) kWh added by this step. `bridge`: over a short time without a reading (up to
+        MAX_GAP_S) the energy is counted from the reading before it to the one after it (#1022); else it is left out."""
         if watts is None or watts != watts or abs(watts) > MAX_HOME_W:      # no reading, NaN, infinity or a glitch: skipped, never integrated
-            self._last.pop(key, None)
+            if not bridge:
+                self._last.pop(key, None)
             return 0.0, 0.0
         last = self._last.get(key)
         self._last[key] = (now_s, watts)
@@ -59,6 +61,17 @@ class EnergyMeter:
         self._last.pop(key, None)
         self.totals[f"{key}_in"] = self.totals.get(f"{key}_in", 0.0) + kwh_in
         self.totals[f"{key}_out"] = self.totals.get(f"{key}_out", 0.0) + kwh_out
+
+    def counted_to(self, key: str) -> float | None:
+        """When this power was last read and counted (None: not since it began afresh)."""
+        last = self._last.get(key)
+        return None if last is None else last[0]
+
+    def forget(self, key: str) -> None:
+        """What had this key is gone: another given the same one starts from zero, with no reading before its own first."""
+        self._last.pop(key, None)
+        for end in ("_in", "_out"):
+            self.totals.pop(key + end, None)
 
     def get(self, key: str) -> float:
         return self.totals.get(key, 0.0)

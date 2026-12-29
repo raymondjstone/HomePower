@@ -371,7 +371,7 @@ def test_ecoflow_refusing_the_keys_is_noticed_and_forgotten_once_they_work():
     drv = EcoFlowStreamDriver(cfg, session=None)
     drv.api = Api()
     assert not asyncio.run(drv.read()).online and drv.auth_failed
-    drv.api.code = None
+    drv.api.code, drv._failed_at = None, float("-inf")        # (30 s later)
     assert asyncio.run(drv.read()).online and not drv.auth_failed
     drv.api.code, drv._cache = "500", None
     assert not asyncio.run(drv.read()).online and not drv.auth_failed      # an ordinary failure is not about the keys

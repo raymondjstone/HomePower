@@ -49,7 +49,7 @@ async def main():
 
     async def call(type_, **kw):
         n[0] += 1
-        msg = {"id": n[0], "type": type_, **kw}
+        msg = {**kw, "id": n[0], "type": type_}          # (the number over anything of that name, as Home Assistant's client does: #1091)
         handler, schema = cmds[type_]
         out.pop("r", None)
         handler(hass, conn, msg if schema is False else schema(msg))
@@ -83,6 +83,8 @@ async def main():
     s = await must("homepower/settings/save", settings={"price_peak": "30", "price_offpeak": "7.5", "offpeak_start": "23:30", "offpeak_end": "05:30",
                                                           "peak_shaving": True, "load_rules": [{"entity": "sensor.ev", "above_w": "1000", "block": "discharge"}]})
     assert s["price_peak"] == 30.0 and coord.settings.engine.peak_shaving
+    r = await call("homepower/settings/save", settings={"import_limit_w": "15"})          # kilowatts typed for watts (#1015)
+    assert "15 kW enter 15000" in str(r), r
     r = await call("homepower/settings/save", settings={"offpeak_start": "99:99"})
     assert r[0] == "err", r
     await coord._async_update_data()
@@ -174,8 +176,23 @@ async def main():
     r = await call("homepower/discover/anker")
     print("discover :", r[0], r[1])
     assert r[0] == "ok"
-    await must("homepower/goal/delete", goal_id="G"); await must("homepower/schedule/delete", schedule_id="S1")
+    # renamed: it keeps its place in the list, which decides between two of the same priority (#938)
+    s1 = mgr.schedules["S1"]
+    await must("homepower/schedule/save", new=True, was="S1", schedule={**s1, "id": "S1 new"})
+    assert list(mgr.schedules)[:2] == ["S1 new", "S2"] and "S1" not in mgr.schedules, list(mgr.schedules)
+    await must("homepower/schedule/save", new=True, was="S1 new", schedule=s1)
+    await must("homepower/schedule/save", was="S1", schedule=s1)                      # not renamed, and one whose old name is gone
+    await must("homepower/schedule/save", new=True, was="nowhere", schedule={**s1, "id": "S0"})
+    assert list(mgr.schedules)[0] == "S1" and list(mgr.schedules)[-1] == "S0", list(mgr.schedules)
+    await must("homepower/schedule/delete", schedule_id="S0")
+    await must("homepower/goal/save", new=True, was="G", goal={**mgr.goals["G"], "id": "G new"})
+    assert "G" not in mgr.goals and "G new" in mgr.goals
+    await must("homepower/goal/delete", goal_id="G new"); await must("homepower/schedule/delete", schedule_id="S1")
     await must("homepower/schedule/delete", schedule_id="S2")
+    # what came along unseen with a pasted address or name is left out, in whatever is sent (#1123)
+    plain, seen = [await must("homepower/probe", device={"kind": "anker_e5000_pro", "connection": {**conn_cfg, "host": h}})
+                   for h in ("127.0.0.1", "\u200e127.0.0.1\u202c")]
+    assert plain == seen, seen
     bad = await call("homepower/device/save", device={"device_id": "x", "name": "X", "kind": "anker_e5000_pro", "connection": {}})
     assert bad[0] == "err", bad
     # adding (new) a battery whose id is taken is refused: the existing one is not overwritten
@@ -202,6 +219,12 @@ async def main():
     mgr.devices["a"] = {**device, "name": "Changed"}
     assert await tag() != was
     mgr.devices["a"] = device
+    assert await tag() == was
+    # ...and a sensor given another entity id, which the page asks its history of (#1089)
+    ids = mgr.entity_ids
+    mgr.entity_ids = lambda: {**ids(), "grid_power": "sensor.renamed"}
+    assert await tag() != was
+    del mgr.entity_ids
     assert await tag() == was
     # two pages open: one cycle's view is built once and sent to both (#605); a page's first push is its own, and so is the next cycle
     handler(hass, conn, {"id": 998, "type": "homepower/subscribe"} if schema is False else schema({"id": 998, "type": "homepower/subscribe"}))
@@ -257,11 +280,11 @@ async def main():
     try:
         again = await must("homepower/probe", device={"device_id": "a", "kind": "anker_e5000_pro", "connection": conn_cfg})
         n_live = len(opened)
-        await must("homepower/probe", device={"kind": "anker_e5000_pro", "connection": conn_cfg})   # a new battery: its own connection
+        await must("homepower/probe", device={"kind": "anker_e5000_pro", "connection": conn_cfg})   # a new one there: over the same connection (#1006)
     finally:
         asyncio.open_connection = orig
     print("probe reuse: new connections opened for the live battery =", n_live, "(new battery:", len(opened) - n_live, ")")
-    assert again["soc"] == 62 and n_live <= 1 and len(opened) - n_live == 1
+    assert again["soc"] == 62 and n_live <= 1 and len(opened) - n_live == 0
     # scenes, backup and restore through the websocket (results must be JSON-safe)
     g = await must("homepower/get")
     assert any(x["name"] == "Holiday" for x in g["scenes"]) and "combined" in g["live"] and "health" in g["live"]
@@ -275,7 +298,9 @@ async def main():
     await must("homepower/scene/apply", name="Normal"); assert not mgr.away
     dump = await must("homepower/export")
     assert dump["homepower_export"] == 1 and dump["devices"] and not dump["includes_secrets"]
-    await must("homepower/scene/delete", name="WS scene")
+    await must("homepower/scene/save", new=True, was="WS scene", scene={"name": "WS scene 2", "away": True})
+    assert "WS scene" not in mgr.scenes and "WS scene 2" in mgr.scenes
+    await must("homepower/scene/delete", name="WS scene 2")
     res = await must("homepower/import", data=dump)
     assert "WS scene" in mgr.scenes and res["skipped"] == [], res
     r = await call("homepower/import", data={"nope": 1}); assert r[0] == "err", r
@@ -315,6 +340,10 @@ async def main():
     assert dg["decisions"] and dg["decisions"][0]["name"] and "inputs" in dg["decisions"][0], dg.get("decisions")
     b = await must("homepower/backups/now"); assert b["backups"], b
     name = b["backups"][0]["name"]
+    folder = mgr._backup_dir
+    mgr._backup_dir = lambda: os.path.join(folder(), name)                  # a disk that refuses: said in words (#1030)
+    r = await call("homepower/backups/now"); assert r[0] == "err" and "the copy could not be written" in str(r), r
+    mgr._backup_dir = folder
     res = await must("homepower/backups/restore", name=name); assert res["skipped"] == [], res
     r = await call("homepower/backups/restore", name="../../etc/passwd"); assert r[0] == "err", r
     coord.apply_settings({"compare_tariffs": "Go; peak=0.30; cheap=0.10; window=00:30-05:30; export=0.05"})
@@ -361,12 +390,14 @@ async def main():
     coord.shown_actual = lambda did: _rep(real_sa(did) or Actual(online=True), online=True, soc=100.0)
     comb, whole = coord._combined({"a": coord.shown_actual("a")}), coord.readiness()["usable_kwh"]
     assert mgr.kept_back("a") == 35 and comb["usable_kwh"] == 6.5 and whole == 9.0, (comb, whole)
+    assert coord.readiness()["reserve_kwh"] == 2.5          # and the page says that is the difference (#1128)
     mgr._adapters["a"][1].driver._limits = None
     for soc in (101.0, 47.3, edge):
         coord.shown_actual = lambda did, s=soc: _rep(real_sa(did) or Actual(online=True), online=True, soc=s)
         acts = {a.config.device_id: coord.shown_actual(a.config.device_id) for a in coord.adapters}
         comb = coord._combined(acts)
         assert f"{coord.readiness()['usable_kwh']:.1f}" == f"{comb['usable_kwh']:.1f}", (soc, coord.readiness(), comb)
+        assert coord.readiness()["reserve_kwh"] == 0
     coord.shown_actual = real_sa
     coord.profile.expected_wh, coord._house_load = real_exp, real_hl
     print("new      : registers, labels, what-if, readiness, decisions, backups OK |", dig[:60])
@@ -409,8 +440,8 @@ async def main():
     run = await must("homepower/appliance/plan", entity_id="switch.washer", minutes=60, by="07:00")
     assert run["state"] == "waiting" and run["entity_id"] == "switch.washer", run
     assert (await call("homepower/appliance/plan", entity_id="light.x", minutes=60, by="07:00"))[0] == "err"
-    await must("homepower/appliance/cancel", id=run["id"])
-    assert (await call("homepower/appliance/cancel", id=run["id"]))[0] == "err"
+    await must("homepower/appliance/cancel", run_id=run["id"])
+    assert (await call("homepower/appliance/cancel", run_id=run["id"]))[0] == "err"
     print("appliance: planned and cancelled over the websocket; a non-switch and a second cancel are refused")
 
     await coord.async_close(); srv.close(); await srv.wait_closed()

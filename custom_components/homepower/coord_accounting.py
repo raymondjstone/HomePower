@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, cast
 import time
 from datetime import datetime
 
+from .core.engine import own_charge_limit
 from .core.models import Actual, Desired, Mode
 from .core.insights import RECENT_WEEKS, Diverter
 from .core.rates import RateTable, to_main_units
@@ -77,6 +78,7 @@ class AccountingMixin:
         daily: DailyStats
         hass: HomeAssistant
         health: Health
+        last_grid: float | None
         ledger: Ledger
         manager: HomePowerManager
         meter: EnergyMeter
@@ -102,7 +104,7 @@ class AccountingMixin:
         if self._divert_entity and self._divert_entity != s.divert_entity:      # setting changed or cleared: release the old load
             if self.diverter.on:
                 await self._divert_off(self._divert_entity, now_s)
-            self.diverter = Diverter()
+            self.diverter, self._divert_told_on = Diverter(), None
         self._divert_entity = s.divert_entity
         await self._divert_left_on(now_s)
         if not s.divert_entity:
@@ -110,12 +112,14 @@ class AccountingMixin:
             return
         # While paused, or in a test run (#859), HomePower switches nothing on, and lets go of the load if it is running.
         idle = self.paused or s.dry_run
-        soc = None if idle else self._combined(self.shown_actuals())["soc"]   # a short read failure does not flip the load
+        home = self._combined(self.shown_actuals())         # a short read failure does not flip the load
+        soc = None if idle else home["soc"]
+        enough = min(s.divert_min_soc, int((home.get("full_pct") or 100) - 1))        # at their own charge limits they are full (#1053)
         # what the batteries export (paid export at a peak) is not spare solar: added back, so only solar's export runs the load (#610)
         if grid is not None:
             grid += sum(max(0.0, -(a.power_w or 0.0)) for a in actuals.values() if a.online)
         cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not idle)
-        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, s.divert_min_soc, cheap=cheap)
+        act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, enough, cheap=cheap)
         load = self.hass.states.get(s.divert_entity)
         if self._divert_restored and load is not None and load.state in ("on", "off"):
             self._divert_restored = False
@@ -127,12 +131,15 @@ class AccountingMixin:
             if act == "on":
                 self._divert_told_off.pop(s.divert_entity, None)
                 await self._switch(s.divert_entity, True)
+                self._divert_told_on = now_s
                 self.manager.divert_on = s.divert_entity
             else:
                 await self._divert_off(s.divert_entity, now_s)
             self.hass.async_create_task(self.manager.save_runtime())
             left = act == "off" and s.divert_entity not in self._divert_told_off
             self._log("divert", f"{s.divert_entity} left on for its appliance run (no surplus)" if left else f"{s.divert_entity} switched {act} ({('paid to import' if self._paid_now else 'cheap rate' if s.divert_cheap and self._cheap_now else 'surplus solar') if act == 'on' else 'no surplus'})")
+        elif self._divert_told_on is not None:
+            await self._divert_left_off(s.divert_entity, load, now_s)
         # a diverter's power following the spare solar (#367); at full power while it runs for the cheap rate or paid import, and
         # while an appliance run has the load on (left at its lowest, the run would heat nothing, #840)
         run = self.run_has(s.divert_entity)
@@ -147,6 +154,17 @@ class AccountingMixin:
             return
         self._divert_told_off[ent] = now_s
         await self._switch(ent, False)
+
+    _divert_told_on: float | None = None           # told to switch on and not seen on yet: when
+
+    async def _divert_left_off(self, ent: str, load: Any, now_s: float) -> None:
+        """A load told to switch on that still reads off is told again, once a minute (#1148). Seen on, and then off: the user's."""
+        if not self.diverter.on or load is not None and load.state == "on":
+            self._divert_told_on = None
+        elif load is not None and load.state == "off" and now_s - (self._divert_told_on or 0.0) >= DIVERT_AGAIN_S:
+            self._log("divert", f"{ent} still off after it was switched on: switched on again")
+            self._divert_told_on = now_s
+            await self._switch(ent, True)
 
     async def _divert_left_on(self, now_s: float) -> None:
         """A load told to switch off that still reads on is told again, once a minute."""
@@ -229,35 +247,49 @@ class AccountingMixin:
         totals["grid_out"] += rises[1]
         return rises[0], rises[1]
 
+    def _note_panels(self, actuals: dict[str, Actual]) -> None:
+        """Which batteries have panels of their own, and which see another inverter's solar."""
+        for did, act in actuals.items():
+            if act.online and (act.pv_w or 0) > 50 and did not in self.manager.pv_seen:
+                self.manager.pv_seen.add(did)      # this battery has panels: remembered for 'solar: auto'
+            elif act.online and act.pv_w is None and act.pv_ext_w is not None:
+                self.manager.pv_seen.discard(did)  # (a Sessy's: what was taken for its own panels until #996)
+            if act.online and (act.pv_ext_w or 0) > 50 and f"~ext:{did}" not in self.manager.pv_seen:
+                self.manager.pv_seen.add(f"~ext:{did}")   # its paired meter sees another inverter's solar (room for solar, at night too)
+
     def _account(self, now: datetime, wall: float, actuals: dict[str, Actual], grid: float | None, rates: RateTable | None) -> None:
         """Energy counters and the savings ledger (an estimate: see core/energy.py)."""
         self._paid_per_kwh = {}
         steps: dict[str, tuple[float, float]] = {}
         for did, act in actuals.items():
-            steps[did] = self.meter.add(f"bat:{did}", wall, act.power_w if act.online else None)
+            steps[did] = self.meter.add(f"bat:{did}", wall, act.power_w if act.online else None, bridge=True)
+        # the grid's reading missing for a moment is bridged too; one stuck on an old value (last_grid has it) is not: that energy may
+        # never have flowed (#308)
+        gone = grid is None and self.last_grid is None
         self._counts = self._meter_counts()
-        g_in, g_out = self._grid_counted(*self.meter.add("grid", wall, grid))
+        g_in, g_out = self._grid_counted(*self.meter.add("grid", wall, grid, bridge=gone))
         g_in, g_out = self._grid_from_glow(g_in, g_out)
-        for did, act in actuals.items():
-            if act.online and (act.pv_w or 0) > 50 and did not in self.manager.pv_seen:
-                self.manager.pv_seen.add(did)      # this battery has panels: remembered for 'solar: auto'
-            if act.online and (act.pv_ext_w or 0) > 50 and f"~ext:{did}" not in self.manager.pv_seen:
-                self.manager.pv_seen.add(f"~ext:{did}")   # its paired meter sees another inverter's solar (room for solar, at night too)
+        self._note_panels(actuals)
         if (getattr(self, "solar_ext_w", None) or 0) > 50 and OTHER_SOLAR not in self.manager.pv_seen:
             self.manager.pv_seen.add(OTHER_SOLAR)  # solar from another inverter is measured: the forecast can be compared with it
         self._account_meters(wall)
-        pv = self._solar_total(actuals)       # the batteries' own panels and solar measured by a smart meter
+        # a battery not read for a moment is still there: the house and the solar are counted with the reading shown for it
+        # meanwhile, not without it (#1022); the others with this cycle's reading, taken with the grid's: the one shown may be
+        # from after a command sent since
+        shown = self.shown_actuals()
+        seen = {did: a if a.online else shown.get(did, a) for did, a in actuals.items()}
+        pv = self._solar_total(seen)       # the batteries' own panels and solar measured by a smart meter
         pv_in, _ = self.meter.add("pv", wall, pv)
-        pv_used_in, _ = self.meter.add("pv_used", wall, self._solar_used_total(actuals))     # (what the inverters passed on: no clipped solar)
+        pv_used_in, _ = self.meter.add("pv_used", wall, self._solar_used_total(seen))     # (what the inverters passed on: no clipped solar)
         price = self._price_now(rates, now)
         self._cheap_now = self._is_cheap(rates, now, price)
         self._paid_now = bool(self.settings.engine.paid_import and price is not None and price < 0)   # paid to import
         self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price),
                        pv_used_kwh=pv_used_in, battery_export_kwh=self._exported_share(actuals, grid) * sum(d_out for _in, d_out in steps.values()))
-        load_w = self._house_load(actuals, grid, pv or 0.0)
-        l_in, _ = self.meter.add("load", wall, load_w)
-        draw_w = self._whole_draw(actuals, grid, load_w)
-        port_in, _ = self.meter.add("ports", wall, None if draw_w is None or load_w is None else draw_w - load_w)
+        load_w = self._house_load(seen, grid, pv or 0.0)
+        l_in, _ = self.meter.add("load", wall, load_w, bridge=gone)
+        draw_w = self._whole_draw(seen, grid, load_w)
+        port_in, _ = self.meter.add("ports", wall, None if draw_w is None or load_w is None else draw_w - load_w, bridge=gone)
         self.usage.add(now, g_in, g_out, l_in, pv_in, port_in)
         try:
             self._account_sockets(now, wall, price)
@@ -456,13 +488,14 @@ class AccountingMixin:
                 continue
             w: float | None = None
             if want is not None and want.mode is not Mode.AUTO:
-                rate = (want.power_w or self.rate_learner.rates.get(did) or caps.max_charge_w) if want.mode is Mode.CHARGE \
-                    else (want.power_w or caps.max_discharge_w)
+                most = (self.rate_learner.rates.get(did) or caps.max_charge_w) if want.mode is Mode.CHARGE else caps.max_discharge_w
+                rate = most if want.power_w is None else want.power_w        # (0 W asked for is 0 W, #1135)
                 full = want.mode is Mode.CHARGE and want.target_soc is not None and act.soc is not None and act.soc >= want.target_soc
                 w = 0.0 if want.mode is Mode.HOLD or full else float(rate) * (1 if want.mode is Mode.CHARGE else -1)
                 if want.mode is Mode.HOLD and not caps.power_control:
                     w = max(0.0, act.power_w or 0.0)      # Hold through the reserve: its own panels still charge it
-            self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, self._floor_pct(a), price, exp, grid)
+            self.shadow.add(day, did, wall, w, act.power_w, act.soc, caps.capacity_wh, self._floor_pct(a), price, exp, grid,
+                            own_charge_limit(act) or 100.0)
 
     def _watch_traces(self, wall: float, now: datetime, actuals: dict[str, Actual]) -> None:
         for did, act in actuals.items():

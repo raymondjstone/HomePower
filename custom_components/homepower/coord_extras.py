@@ -239,6 +239,10 @@ class ExtrasMixin:
 
     async def _phone_now(self, key: str, message: str, raised: bool) -> None:
         """... or once the quiet hours are over."""
+        held = self._quiet_held.get(key)
+        if held is not None and held[1] is not raised and raised is (key in self._quiet_sent):
+            del self._quiet_held[key]          # raised and resolved while quiet, or gone and back: nothing to say (#1056)
+            return
         if key.split(":", 1)[0] in URGENT_KINDS or not self._held_now(key):
             self._quiet_held.pop(key, None)
             await self._phone_send(key, message, raised)
@@ -246,9 +250,6 @@ class ExtrasMixin:
             return
         if key in TIMELY_KEYS:
             return                             # out of date by the time the quiet hours end: not sent at all
-        if not raised and key in self._quiet_held and key not in self._quiet_sent:
-            del self._quiet_held[key]          # raised and resolved while quiet: nothing to say
-            return
         self._quiet_held[key] = (message, raised)
 
     def _phone_taken_down(self, key: str) -> None:
@@ -359,7 +360,8 @@ class ExtrasMixin:
             out["full_charge_days"], out["full_charge_lift"] = s.full_charge_days, s.full_charge_lift
         if s.losses_report:
             price = self._avg_price(rates, now)
-            out["idle_year"] = {did: yearly(v.get("idle_kwh_day"), price) for did in names if (v := self.losses.view(did, today))}
+            out["idle_year"] = {did: yearly(v.get("idle_kwh_day"), price if v.get("charge_price") is None else v["charge_price"])
+                                for did in names if (v := self.losses.view(did, today))}      # (priced as its losses are, #1130)
         if s.payback_cost:
             days = sorted(d for d in self.ledger.days if d < today)[-PAYBACK_RATE_DAYS:]
             rate = sum(self.ledger.saved(d) for d in days) / len(days) if len(days) >= 7 else None

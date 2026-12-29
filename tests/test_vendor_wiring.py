@@ -100,3 +100,35 @@ def test_zendure_ha_entities_are_told_apart_by_name():
     assert spec["charge"].search("Hyper Battery Charge Power") and not spec["charge"].search("Hyper Battery Discharge Power")
     assert spec["discharge"].search("sensor.hyper_pack_input_power") and spec["input_limit"].search("AC Input Limit")
     assert not spec["input_limit"].search("number.hyper_output_limit Output Limit")
+
+
+def test_an_address_as_it_is_pasted():
+    # #1014: the bare address is kept, a port in it is refused saying where it goes, and what cannot be an address is refused
+    from hp.core.meters import meter_from_dict
+    meter = lambda h, kind: meter_from_dict({"meter_id": "m", "name": "M", "kind": kind, "connection": {"host": h}})["connection"]["host"]
+    ways = [lambda h, k=k: dev(k, {"host": h}).extra["connection"]["host"] for k in ("anker_e5000_pro", "alphaess", "zendure_solarflow")]
+    ways += [lambda h, k=k: meter(h, k) for k in ("opendtu", "apsystems_ez1", "anker_smart_meter_gen2")]
+    for way in ways:
+        for typed, kept in ((" http://192.168.1.5/ ", "192.168.1.5"), ("https://Battery.local", "Battery.local"), ("modbus://10.0.0.5", "10.0.0.5"),
+                            ("[fe80::1]", "fe80::1"), ("http://[fe80::1]/", "fe80::1"), ("fe80::1", "fe80::1"), ("10.0.0.5", "10.0.0.5")):
+            assert way(typed) == kept, typed
+        for typed in ("192.168.1.5:8080", "http://192.168.1.5:80/", "[fe80::1]:502", "battery.local:502"):
+            with pytest.raises(ValidationError, match="given with a port"):
+                way(typed)
+        with pytest.raises(ValidationError, match="is required|must be an IP address"):
+            way("http://")
+    anker = ways[0]
+    assert anker("my_battery") == "my_battery" and anker("küche.fritz.box") == "küche.fritz.box" and anker("fe80::1%eth0") == "fe80::1%eth0"
+    for typed in ("my battery", "192,168,1,5", "me@10.0.0.1", "10.0.0.5/status", "x" * 254):
+        with pytest.raises(ValidationError, match="must be an IP address or a host name"):
+            anker(typed)
+
+
+def test_what_is_copied_along_unseen_is_left_out():
+    # #1123: a zero-width space or a direction mark pasted with an address; the joiners some alphabets and emoji need stay
+    from core.address import tidy, without_unseen
+
+    assert tidy("\u200bhttp://192.168.1.5/\u200e") == "192.168.1.5"
+    farsi, family = "\u0646\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645", "\U0001f468\u200d\U0001f469"
+    assert without_unseen({"id": 7, "d": {"key": "\ufeffAB\u00adC", "on": True, "l": ["\u2066x\u2069", None, farsi, family]}}) == \
+        {"id": 7, "d": {"key": "ABC", "on": True, "l": ["x", None, farsi, family]}}

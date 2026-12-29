@@ -84,6 +84,54 @@ def match_known(devices: dict[str, dict[str, Any]], vendor: str, host: str, port
     return None, None
 
 
+def _where(dev: dict[str, Any]) -> tuple[Any, ...] | None:
+    """What tells one battery from every other: its address (with the unit id behind a gateway, and which battery of a P1
+    meter), its device id or, over EcoFlow's cloud, its serial. None for one read through Home Assistant's sensors."""
+    conn = dev.get("connection") or {}
+    if host := str(conn.get("host") or "").strip().lower():
+        return ("at", host, _port(dev), conn.get("unit_id"), str(conn.get("battery_host") or "").strip().lower())
+    own = norm_serial(conn.get("device_id") or conn.get("sn"))
+    return ("id", own) if own else None
+
+
+POWER_ROLES = ("power", "charge", "discharge", "storage_out", "total_in", "total_out")
+
+
+def same_battery(new: dict[str, Any], devices: dict[str, dict[str, Any]]) -> str | None:
+    """The name of the battery HomePower already has that this new one is again, or None: it would be counted twice, and get
+    two sets of commands (#1007). Not the same: another unit id at one address, another register map on one device (an
+    inverter with two batteries), or another serial at an address (a battery that moved left it)."""
+    where, serial, driver = _where(new), _serial(new), _driver(new)
+    power = {e for k, e in (new.get("entities") or {}).items() if k in POWER_ROLES and e}
+    for did, d in devices.items():
+        if did == new.get("device_id"):
+            continue
+        name = str(d.get("name") or did)
+        other, theirs = _driver(d), _serial(d)
+        if power & {e for k, e in (d.get("entities") or {}).items() if k in POWER_ROLES and e}:
+            return name
+        if where is not None and where == _where(d):
+            maps = [(x.get("connection") or {}).get("map") for x in (new, d) if "modbus_generic" in (driver, other)]
+            if (not maps or maps[0] == maps[1]) and not (serial and theirs and serial != theirs):
+                return name
+        # (an EcoFlow over its cloud and over local Modbus. Not an Anker: its Modbus serial lacks the last character)
+        if serial and serial == theirs and {driver, other} <= set(VENDOR_DRIVERS["ecoflow"]):
+            return name
+    return None
+
+
+def commanded_at(dev: dict[str, Any]) -> tuple[Any, ...]:
+    """Where a battery's commands go: another answer after an edit means the one held until now is no longer managed (#1012)."""
+    controls = {k: e for k, e in (dev.get("entities") or {}).items() if e and not str(e).startswith(("sensor.", "binary_sensor."))}
+    return _driver(dev), _where(dev), controls
+
+
+def another_battery(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    """The settings saved from the old one mean nothing to the new one: another make (or way in), or another serial number."""
+    was, now = _serial(old), _serial(new)
+    return _driver(old) != _driver(new) or bool(was and now and was != now)
+
+
 def known_hosts(devices: dict[str, dict[str, Any]]) -> set[str]:
     """Addresses of the local batteries HomePower already talks to: the network scan leaves them alone (an Anker battery takes
     one Modbus client at a time, and HomePower is it)."""

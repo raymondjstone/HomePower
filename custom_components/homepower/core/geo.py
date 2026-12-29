@@ -4,7 +4,7 @@ A geo Trio (with its Wi-Fi module) or a SeeZero display sends to geo's cloud (ap
 app's login (the community Geo Home integration does the same; the Geo Home app itself was retired in October 2026,
 SeeZero displays still answer). POST usersservice/v2/login {identity, password} gives an access token (sent as Bearer);
 api/userapi/v2/user/detail-systems lists the systems; api/userapi/system/smets2-live-data/<id> gives the power now
-(power[]: type ELECTRICITY or GAS_ENERGY, watts) and api/userapi/system/smets2-periodic-data/<id> the registers
+(power[]: type ELECTRICITY or GAS_ENERGY, watts; powerTimestamp and latestUtc: when the display last sent, Unix seconds) and api/userapi/system/smets2-periodic-data/<id> the registers
 (totalConsumptionList: kWh for electricity, the gas register in m³ x 1000), today's use and cost (currentCostsElec /
 currentCostsGas, duration DAY: energyAmount kWh, costAmount pence) and the unit rate (activeTariffList, pence/kWh)."""
 from __future__ import annotations
@@ -29,7 +29,10 @@ class GeoAuthError(GeoError):
 def _num(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError:                # (a whole number too large for one, #1011)
+        return None
     return f if f == f and abs(f) != float("inf") else None
 
 def _list(v: Any) -> list[Any]:
@@ -65,13 +68,17 @@ class GeoSupply:
 @dataclass
 class GeoReading:
     supplies: dict[str, GeoSupply] = field(default_factory=dict)
+    sent: float | None = None                # when the display last sent (Unix seconds); None when the answer does not say
 
     def view(self) -> dict[str, Any]:
         return {k: vars(v) for k, v in self.supplies.items()}
 
 
 def live(raw: Any, into: GeoReading) -> None:
-    """The live answer's power for each supply."""
+    """The live answer's power for each supply, and when the display sent it: geo goes on answering with the last reading
+    after a display has stopped sending (#978)."""
+    if isinstance(raw, dict):
+        into.sent = max((v for k in ("powerTimestamp", "latestUtc") if (v := _num(raw.get(k))) is not None and v > 0), default=None)
     for p in _list(raw.get("power") if isinstance(raw, dict) else None):
         if isinstance(p, dict) and p.get("valueAvailable") and (s := SUPPLIES.get(str(p.get("type")))) is not None:
             into.supplies.setdefault(s, GeoSupply()).power_w = _num(p.get("watts"))

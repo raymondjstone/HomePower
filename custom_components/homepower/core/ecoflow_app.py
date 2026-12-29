@@ -382,13 +382,24 @@ def _spans(t: Task, a: int, b: int, today: date) -> list[tuple[int, int, int]]:
     return out
 
 
+def _once_span(t: Task, day: date, today: date) -> tuple[int, int]:
+    """A one-off task's start and end in minutes from the start of today."""
+    (a, b), base = t.times, (day - today).days * 1440
+    return base + a, base + (b if b > a else b + 1440)
+
+
 def clash(tasks: list[Task], new: Task, today: date) -> Task | None:
     """Another task switched on that the new one would overlap (the batteries accept it, so HomePower must not)."""
     if not new.enabled:
         return None
     mine = _spans(new, *new.times, today)
     for t in tasks:
-        if t.index == new.index or not t.enabled or (t.once and new.once and t.once != new.once):
+        if t.index == new.index or not t.enabled:
+            continue
+        if t.once and new.once:                   # two one-off tasks: by their dates, the end of one past midnight too (#1061)
+            (a, b), (x, y) = _once_span(t, t.once, today), _once_span(new, new.once, today)
+            if max(a, x) < min(b, y) and min(b, y) > 0:            # (from today on)
+                return t
             continue
         for d, a, b in _spans(t, *t.times, today):
             if any(d == e and a < y and x < b for e, x, y in mine):

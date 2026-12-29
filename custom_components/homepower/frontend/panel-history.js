@@ -2,7 +2,7 @@
    Click a figure on the Overview (the Home battery card, the row of tiles) to see how it has changed: a popup with a chart
    drawn from Home Assistant's recorder, using HomePower's own sensors. */
 export default (U) => {
-  const { SERIES, esc, fmtW, _t, en } = U;
+  const { SERIES, UNITS, esc, fmtW, _t, en } = U;
   const ranges = () => [[6, "6h"], [24, "24h"], [72, _t("history.3_days")], [168, _t("history.7_days")]];      // (in the language in use)
   return {
   // What each figure's popup shows. Returns null when there is nothing recorded to draw (the sensor is missing).
@@ -78,7 +78,7 @@ export default (U) => {
           statistic_ids: list, period: hours <= 24 ? "5minute" : "hour", types: ["mean"], units: { power: "W", energy: "kWh" } });
       }
     } catch (e) {
-      if (token === this._histToken && this._histKey === key) this._histBody(`<div class="sub" style="color:var(--secondary-text-color)">${_t("history.history_is_not_available", { p0: esc(e.message || String(e)) })}</div>`);
+      if (token === this._histToken && this._histKey === key) this._histBody(`<div class="sub" style="color:var(--secondary-text-color)">${_t("history.history_is_not_available", { p0: esc(U.errText(e)) })}</div>`);
       return;
     }
     if (token !== this._histToken || this._histKey !== key || !this._modal) return;     // closed, or another range asked for since
@@ -97,9 +97,8 @@ export default (U) => {
     pts = pts.filter((p) => Number.isFinite(p.v) && Number.isFinite(p.t)).map((p) => ({ t: Math.max(p.t, tmin), v: p.v }));
     const st = this._hass.states && this._hass.states[eid], now = Date.now();
     let v = st ? parseFloat(st.state) : NaN;
-    const unit = st ? String((st.attributes || {}).unit_of_measurement || "").trim().toLowerCase() : "";
-    if (s.unit === "power" && unit === "kw") v *= 1000;               // asked for in W above: the live value must match
-    if (s.unit === "energy" && unit === "wh") v /= 1000;
+    const unit = st ? String((st.attributes || {}).unit_of_measurement || "").trim() : "";
+    if (s.unit) v *= UNITS[s.unit][unit] ?? 1;                        // asked for in W / kWh above: the live value must match (#940)
     if (Number.isFinite(v)) pts.push({ t: now, v });
     else if (pts.length && s.step) pts.push({ t: now, v: pts[pts.length - 1].v });
     if (s.step) pts = pts.flatMap((p, i) => (i ? [{ t: p.t, v: pts[i - 1].v }, p] : [p]));   // a price holds until it changes

@@ -120,7 +120,7 @@ DRIVERS: dict[str, dict[str, Any]] = {
             "Dongle parameter settings > Modbus TCP > Enable (unrestricted)), or ask the installer. Unit id 1 (some setups: 0 or 16). "
             "Only one Modbus client at a time: switch off any other integration that talks to it over Modbus.")},
         "marstek": {"modes": ALL_MODES, "connection": _net(502, 1) + [_sel("model", "Model", "e_v12", [
-                ("e_v12", "Venus E v1/v2"), ("e_v3", "Venus E v3"), ("a", "Venus A"), ("d", "Venus D")])], "setup_help": (
+                ("e_v12", "Venus E v1/v2"), ("e_v3", "Venus E v3 / E Max"), ("a", "Venus A"), ("d", "Venus D")])], "setup_help": (
             "Connect a Modbus TCP gateway (an Elfin-EW11 or similar) to the Venus's RS485 port, or switch on the Venus E v3's own "
             "Modbus TCP. HomePower switches the battery to RS485 control while it holds it and back to its own mode on Auto.")},
         "solis": {"modes": [A, C, D], "connection": _net(502, 1), "setup_help": (
@@ -215,7 +215,7 @@ DRIVERS: dict[str, dict[str, Any]] = {
         "mode_map": [],
         "setup_help": ("Set up Zendure's own Home Assistant integration (Zendure-HA) first, then choose the device under Auto-fill. "
                        "Set its Zendure Manager > Operation to Off: in any other mode its own power manager changes the limits "
-                       "HomePower sets. Max charge and discharge: the device's (Hyper 2000 1200 / 1200 W, Hub 1200 and 2000 "
+                       "HomePower sets. Zendure-HA 2 (a pre-release) can only be read, not steered: use 1.4. Max charge and discharge: the device's (Hyper 2000 1200 / 1200 W, Hub 1200 and 2000 "
                        "0 / 1200 W: no charging from the grid)."),
     },
     "anker_solix_cloud": {
@@ -328,7 +328,7 @@ VENDORS: dict[str, dict[str, Any]] = {
         "1200 W each way.")},
     "AlphaESS": {"regions": "Works in every region: HomePower talks to the inverter on your own network (Modbus TCP, no cloud)."},
     "FoxESS": {"regions": "Works in every region: HomePower talks to the inverter on your own network (Modbus TCP, no cloud)."},
-    "GoodWe": {"regions": "Works wherever Home Assistant's GoodWe integration does: it talks to the inverter on your own network."},
+    "GoodWe": {"regions": "Works wherever the community GoodWe integration (from HACS) does: it talks to the inverter on your own network."},
     "HomeWizard": {"regions": ("Works where HomeWizard sells the Plug-In Battery (the Netherlands, Belgium and nearby): it is "
                                "steered through the HomeWizard P1 meter on your own network, no cloud.")},
     "Hoymiles": {"regions": "Works in every region: the battery publishes to your own MQTT broker, no cloud."},
@@ -382,11 +382,12 @@ PROFILES: list[dict[str, Any]] = [
     _p("anker_x1", "Anker", "Anker SOLIX X1", "anker_modbus",
        _ANKER + " X1 also gets a comms watchdog so it reverts to the app's mode if HomePower stops talking to it.",
        watchdog=True, house_meter=True),   # installed at the grid connection: its meter sees the whole house
-    _p("ecoflow_stream_ac", "EcoFlow", "EcoFlow STREAM AC", "ecoflow_stream", _EF, default_charge_w=1200),
-    _p("ecoflow_stream_pro", "EcoFlow", "EcoFlow STREAM Pro", "ecoflow_stream", _EF, default_charge_w=1500),
-    _p("ecoflow_stream_ultra", "EcoFlow", "EcoFlow STREAM Ultra", "ecoflow_stream", _EF, default_charge_w=2300),
-    _p("ecoflow_stream_ultra_x", "EcoFlow", "EcoFlow STREAM Ultra X", "ecoflow_stream", _EF, default_charge_w=2300),
-    _p("ecoflow_stream_max", "EcoFlow", "EcoFlow STREAM Max", "ecoflow_stream", _EF, default_charge_w=1500),
+    # (default_charge_w: the AC charging input. Not the 2300 W their sockets pass on from the grid, as it was, #1127)
+    _p("ecoflow_stream_ac", "EcoFlow", "EcoFlow STREAM AC", "ecoflow_stream", _EF, default_charge_w=800),
+    _p("ecoflow_stream_pro", "EcoFlow", "EcoFlow STREAM Pro", "ecoflow_stream", _EF, default_charge_w=1050),
+    _p("ecoflow_stream_ultra", "EcoFlow", "EcoFlow STREAM Ultra", "ecoflow_stream", _EF, default_charge_w=1050),
+    _p("ecoflow_stream_ultra_x", "EcoFlow", "EcoFlow STREAM Ultra X", "ecoflow_stream", _EF, default_charge_w=1200),
+    _p("ecoflow_stream_max", "EcoFlow", "EcoFlow STREAM Max", "ecoflow_stream", _EF, default_charge_w=1050),
     _p("ecoflow_stream_ac_5000", "EcoFlow", "EcoFlow STREAM AC 5000 / ES5000 (model to confirm)", "ecoflow_stream",
        _EF + " This model uses EcoFlow's \"STREAM 5000 Series\" settings: Hold and Charge move its backup reserve switch and level, and "
        "HomePower puts it in Self-consumption while it manages it (your own operating mode is restored on Auto). Control is "
@@ -504,3 +505,16 @@ PROFILE_BY_ID = {p["id"]: p for p in PROFILES}
 
 def catalogue() -> dict[str, Any]:
     return {"profiles": PROFILES, "drivers": DRIVERS, "vendors": VENDORS}
+
+
+# what HomePower filled in for these before (#1127)
+_OLD_CHARGE_W = {"ecoflow_stream_ac": 1200, "ecoflow_stream_pro": 1500, "ecoflow_stream_ultra": 2300, "ecoflow_stream_ultra_x": 2300,
+                 "ecoflow_stream_max": 1500}
+
+
+def right_charge_w(d: dict[str, Any]) -> dict[str, Any]:
+    """A saved battery that has the charging power once filled in for its model, which it cannot reach: with the right one."""
+    kind = d.get("kind")
+    if isinstance(kind, str) and kind in _OLD_CHARGE_W and d.get("max_charge_w") == _OLD_CHARGE_W[kind]:
+        return {**d, "max_charge_w": PROFILE_BY_ID[kind]["default_charge_w"]}
+    return d

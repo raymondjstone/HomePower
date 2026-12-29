@@ -13,6 +13,7 @@ from .core.found import (ECOFLOW_LOCAL_KIND, ZENDURE_KIND, anker_kinds, discover
                          new_device_id, norm_serial, zendure_announced)
 from .core.meters import ANKER_METER_CODES, anker_product_code
 from .core.serde import ValidationError, fill_from_probe
+from .core.settings import currency_symbol
 from .options_flow import HomePowerOptionsFlow, _dropdown, _num, _readings
 from .runtime import running_manager
 
@@ -38,6 +39,12 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         """HomePower's own entry, if it is set up (an ignored discovery is not one)."""
         return next(iter(self._async_current_entries(include_ignore=False)), None)
 
+    def _money(self) -> dict[str, Any]:
+        """The currency symbol a new installation starts with: the home's own, once Home Assistant has been told its country (its
+        currency is the euro until then), else HomePower's £ (#1111)."""
+        home = self.hass.config
+        return {"currency": currency_symbol(home.currency)} if home.country else {}
+
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         # One HomePower per Home Assistant. (Not the manifest's single_config_entry: that would also stop every discovered
         # battery being offered once HomePower is set up, since each one arrives as a config flow of its own.)
@@ -46,7 +53,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         await self.async_set_unique_id(DOMAIN)
         self._abort_if_unique_id_configured()
         if user_input is not None:
-            return self.async_create_entry(title="HomePower", data={})
+            return self.async_create_entry(title="HomePower", data=self._money())
         return self.async_show_form(step_id="user")
 
     # ---- a battery found on the network: EcoFlow (_ecoflow._tcp), Anker (_anker_power._udp, with its serial and part
@@ -102,7 +109,12 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
     async def _discovered(self, found: dict[str, Any]) -> config_entries.ConfigFlowResult:
         vendor, host, port, serial = found["vendor"], found["host"], int(found.get("port") or 502), norm_serial(found.get("serial"))
-        await self.async_set_unique_id(f"{vendor}_{serial}" if serial else f"{vendor}_{host}:{port}")
+        uid, at = f"{vendor}_{serial}" if serial else f"{vendor}_{host}:{port}", f"{host}:{port}"
+        for flow in self._async_in_progress(include_uninitialized=True, match_context={"unique_id": uid}):
+            # already waiting to be added, but found at another address: this one takes its place (#1070)
+            if (flow["context"].get("title_placeholders") or {}).get("at", at) != at:
+                self.hass.config_entries.flow.async_abort(flow["flow_id"])
+        await self.async_set_unique_id(uid)
         self._abort_if_unique_id_configured()         # the user chose Ignore for this battery before
         home = self._home()
         if home is not None and not home.options.get("auto_discover", True):
@@ -111,14 +123,14 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         if mgr is not None:
             did, update = match_known(mgr.devices, vendor, host, port, serial)
             if did is not None:
-                if update is not None:        # the same battery at a new address (or now with its serial): put it right
+                if update is not None and not mgr.being_let_go(did):        # the same battery at a new address (or now with its serial): put it right
                     try:
                         await mgr.save_device(update)
                     except ValidationError:
                         pass
                 return self.async_abort(reason="battery_known")
         self._found = {**found, "port": port, "serial": serial}
-        self.context["title_placeholders"] = {"name": discovered_name(vendor, found.get("model"), serial)}
+        self.context["title_placeholders"] = {"name": discovered_name(vendor, found.get("model"), serial), "at": at}
         return await self.async_step_discovery_confirm()
 
     def _kind_field(self) -> dict[Any, Any]:
@@ -141,7 +153,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
             if mgr is None:
                 # HomePower is not set up yet: set it up, with this battery added as soon as it runs
                 await self.async_set_unique_id(DOMAIN, raise_on_progress=False)
-                return self.async_create_entry(title="HomePower", data={"discovered": [self._raw]})
+                return self.async_create_entry(title="HomePower", data={"discovered": [self._raw], **self._money()})
             try:
                 self._info = await mgr.probe({"kind": self._raw["kind"], "connection": conn})
             except ValidationError as err:
@@ -197,7 +209,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 answered = True
                 mine += [d for d in cloud if (c := d.get("connection") or {}).get("sn") in found and c.get("region", "eu") == region]
             try:
-                for dev in mine:
+                for dev in [now for d in mine if (now := mgr.devices.get(d["device_id"]))]:       # (as they are after the wait, #1058)
                     await mgr.save_device({**dev, "connection": {**dev["connection"], **keys}})
                 if mine:
                     return self.async_abort(reason="reauth_successful")

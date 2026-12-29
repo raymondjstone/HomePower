@@ -29,6 +29,18 @@ async def idle_check(h):
     hass.states.async_set("sensor.gone", "0.25")
     chk = {i["key"]: i for i in coord.setup_check()}
     assert "idle_notify" not in chk and "idle_entity:rates_entity" not in chk
+    # kept by Home Assistant as unavailable, its integration gone: after a day, or an hour when no integration has claimed it (#1040)
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+    real = dt_util.utcnow
+    for attrs, hours, said in (({}, 23, False), ({}, 25, True), ({"restored": True}, 0.5, False), ({"restored": True}, 2, True)):
+        hass.states.async_remove("sensor.gone")
+        hass.states.async_set("sensor.gone", "unavailable", attrs)
+        dt_util.utcnow = lambda h=hours: real() + timedelta(hours=h)
+        keys = {i["key"] for i in coord.setup_check()}
+        dt_util.utcnow = real
+        assert ("idle_dead:rates_entity" in keys) is said and "idle_entity:rates_entity" not in keys, (attrs, hours, keys)
+    hass.states.async_set("sensor.gone", "0.25")
     # limits typed far above what the battery says it can do: said, for the one that is (#772)
     drv, caps = coord.adapters[0].driver, coord.adapters[0].config.caps
     key = f"limits:{coord.adapters[0].config.device_id}"
@@ -40,6 +52,18 @@ async def idle_check(h):
     drv.rated_w = (None, caps.max_discharge_w)
     assert key not in {i["key"] for i in coord.setup_check()}
     drv.rated_w = None
+    # added while it was cold: it offers clearly more than the odd figure filled in then (#1064); a round one is the user's own
+    from dataclasses import replace
+    cfg, did = coord.adapters[0].config, coord.adapters[0].config.device_id
+    act = coord._snap.devices[did].actual
+    coord._snap.devices[did].actual = replace(act, avail_charge_w=2500.0, avail_discharge_w=2500.0)
+    for typed, extra, said in ((1039, {}, True), (2400, {}, False), (1500, {}, False), (1039, {"house_meter": True}, False),
+                               (2391, {}, False), (1039, {"driver": "marstek"}, False)):
+        coord.adapters[0].config = replace(cfg, caps=replace(caps, max_charge_w=typed, max_discharge_w=1500), extra={**cfg.extra, **extra})
+        line = next((i for i in coord.setup_check() if i["key"] == key), None)
+        assert (line is not None) is said, (typed, extra, line)
+        assert not said or "charging 1039 W, and it offers 2500 W now" in line["detail"] and "discharging" not in line["detail"], line
+    coord.adapters[0].config, coord._snap.devices[did].actual = cfg, act
     coord.apply_settings({**coord.config_entry.options, "rates_entity": "", "notify_service": ""})
     await mgr.delete_goal("g")
     await mgr.delete_schedule("s")
@@ -219,6 +243,22 @@ async def shadow(h):
         coord._record_shadow(now, 2000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=300.0)}, coord._rates(), -300.0)
     assert coord.shadow.days[day]["b"]["e"] == 0, coord.shadow.days
     bat.config.caps = real_caps
+    # told 0 W it does nothing: not its full power (#1135)
+    for zero in (Desired(Mode.CHARGE, 0), Desired(Mode.DISCHARGE, 0)):
+        coord.shadow = type(coord.shadow)()
+        coord.shadow_wants = {"b": zero}
+        for i in range(3):
+            coord._record_shadow(now, 2300.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=0.0)}, coord._rates(), 300.0)
+        assert coord.shadow.days[day]["b"]["e"] == 0, (zero, coord.shadow.days)
+    # ... and charging at its own charge limit (#1059)
+    full = {}
+    for limits in (None, (51, 10, None, False)):
+        coord.shadow = type(coord.shadow)()
+        coord.shadow_wants = {"b": Desired(Mode.CHARGE, 60000)}
+        for i in range(12):
+            coord._record_shadow(now, 2500.0 + i * 60, {"b": Actual(online=True, soc=50.0, power_w=0.0, limits=limits)}, coord._rates(), 300.0)
+        full[limits is None] = coord.shadow.offset["b"]
+    assert 0 < full[False] <= bat.config.caps.capacity_wh / 1e5 + 1e-9 < full[True], full
     # discharging stops at the battery's own backup reserve, not only at the minimum in HomePower (#790)
     real_kept, sums = mgr.kept_back, []
     for kept in (0, 50):
@@ -269,9 +309,28 @@ async def trial(h):
             raise AssertionError("accepted")
         except ValueError as err:
             assert why in str(err), err
+    shown = coord.shown_actual                                   # no power reading: nothing to judge it by, so no trial (#937)
+    coord.shown_actual = lambda did: Actual(online=True, soc=50, power_w=None)
+    try:
+        await coord.start_trial("b", 1)
+        raise AssertionError("a trial with no power reading")
+    except ValueError as err:
+        assert "no power reading" in str(err) and not mgr.devices["b"]["control_enabled"], err
+    coord.shown_actual = lambda did: Actual(online=True, soc=80, power_w=0.0, limits=(80, 10, None, False))
+    assert (await coord.start_trial("b", 1))["mode"] == "discharge", "at its own charge limit: full (#1054)"
+    await coord.stop_trial("b", False)
+    coord.shown_actual = shown
     v = await coord.start_trial("b", 1)
     assert v["stage"] == "hold" and mgr.devices["b"]["control_enabled"] and "b" in mgr.confirmed
     assert coord.overrides["b"][0].mode is Mode.HOLD
+    was, coord.trials = coord.trials, {}
+    try:
+        with mgr._leaving("b"):
+            await coord.start_trial("b", 1)
+        raise AssertionError("started while it is handed back")
+    except ValueError as err:
+        assert "still being handed back" in str(err) and not coord.trials, err
+    coord.trials = was
     try:
         await coord.start_trial("b", 1)
         raise AssertionError("two at once")
@@ -359,6 +418,9 @@ async def trial(h):
     await coord._watch_trials(dt_util.now(), on(0.0))                     # still failing: still to do
     assert t3.hand_back and mgr.devices["b"]["control_enabled"]
     mgr.save_device = real_save
+    with mgr._leaving("b"):                                               # one still going on is not a failed one (#1082)
+        await coord._watch_trials(dt_util.now(), on(0.0))
+    assert t3.hand_back and mgr.devices["b"]["control_enabled"]
     await coord._watch_trials(dt_util.now(), on(0.0))
     assert not t3.hand_back and not mgr.devices["b"]["control_enabled"]
     # switching control on refused: no trial is left behind
@@ -779,6 +841,13 @@ async def appliances(h):
     assert ap_core.load({"x": {**r9.dump(), "id": "x", "state": "stopping"}})["x"].state == "stopping"   # kept over a restart
     v3 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
     hass.services.async_remove("homeassistant", "turn_on")
+    was = hass.states.get("switch.dishwasher").state
+    hass.states.async_set("switch.dishwasher", "on")          # it went on, though the command failed: it runs (#1150)
+    before = coord.appliances[v3["id"]].state
+    await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
+    assert coord.appliances[v3["id"]].state == "running", coord.appliances[v3["id"]]
+    coord.appliances[v3["id"]].state = before
+    hass.states.async_set("switch.dishwasher", was if was != "on" else "off")
     await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
     assert coord.appliances[v3["id"]].state == "failed" and "could not switch on" in coord.appliances[v3["id"]].note
     # a switch that never answers: the run fails after the time limit instead of holding up the cycle
@@ -844,7 +913,8 @@ async def appliances(h):
 
 async def main():
     h = await _home.Home().start(batteries=("a",))
-    await h.mgr.save_device({**h.mgr.devices["a"], "device_id": "b", "name": "B", "control_enabled": False})
+    await h.mgr.save_device({**h.mgr.devices["a"], "device_id": "b", "name": "B", "control_enabled": False,
+                             "connection": {**h.mgr.devices["a"]["connection"], "unit_id": 2}})
     await idle_check(h)
     await tariff_guess(h)
     await shadow(h)

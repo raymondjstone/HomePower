@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from collections import deque
 
-from .models import Actual
+from .models import Actual, battery_ac_w
 
 KEEP_S = 600.0
 DELAYS_S = (0.0, 5.0, 10.0, 15.0, 20.0, 30.0)
@@ -22,7 +22,7 @@ MIN_SWINGS = 6
 
 
 def meter_net_w(a: Actual) -> float:
-    """What of a battery's power passes the house meter (+ charging): charging from its own panels does not."""
+    """What of a battery's power is taken from or given to the house (+ charging): charging from its own panels is neither."""
     pw = a.power_w or 0.0
     return pw - min(max(0.0, a.pv_w or 0.0), pw) if pw > 0 else pw
 
@@ -75,7 +75,9 @@ class GridLag:
             at = now_s - max(0.0, (ages or {}).get(did, 0.0))
             while rows and rows[-1][0] >= at - 0.5:         # the same reading again (its age is worked out anew each time)
                 rows.pop()
-            rows.append((at, meter_net_w(a)))
+            # what the meter sees of it is its AC side: charging more from its own panels leaves less of their power for the
+            # house (counted as no change, it was asked for again at each reading and swung, #1034)
+            rows.append((at, -battery_ac_w(a)))
             while len(rows) > 1 and rows[0][0] < now_s - KEEP_S:      # (the newest stays, however old: an idle battery reports nothing new)
                 rows.popleft()
 

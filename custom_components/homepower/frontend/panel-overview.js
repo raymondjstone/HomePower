@@ -8,7 +8,7 @@ export default (U) => {
     if (!r) return "";
     const txt = r.hours == null ? "" : `${r.capped ? _t("overview.more_than") : _t("overview.about")}${r.hours} h`;
     return `<div class="strip"><ha-icon icon="mdi:information"></ha-icon><div><b>${_t("overview.if_the_grid_went_down_now")}</b>
-      <div>${r.hours == null ? _t("overview.cover_not_known_yet", { usable_kwh: r.usable_kwh }) : _t("overview.the_batteries_could_run_the_house", { txt, usable_kwh: r.usable_kwh, p0: esc(r.basis) })}</div>${r.assumes_house ? `<div class="hint">${_t("overview.cover_assumes_house")}</div>` : ""}</div></div>`;
+      <div>${r.hours == null ? _t("overview.cover_not_known_yet", { usable_kwh: r.usable_kwh }) : _t("overview.the_batteries_could_run_the_house", { txt, usable_kwh: r.usable_kwh, p0: esc(r.basis) })}</div>${r.reserve_kwh > 0 ? `<div class="hint">${_t("overview.cover_counts_the_reserve", { kwh: r.reserve_kwh })}</div>` : ""}${r.assumes_house ? `<div class="hint">${_t("overview.cover_assumes_house")}</div>` : ""}</div></div>`;
   },
 
   _homeBattery() {
@@ -62,8 +62,9 @@ export default (U) => {
   },
 
   _scenesCard() {
-    const sc = this.data.scenes || [], L = this.live, paused = !!this.data.paused;
-    const on = (x) => !!x.backup === !!L.backup && !!x.away === !!L.away && !!x.paused === paused;
+    const sc = this.data.scenes || [], L = this.live, paused = !!this.data.paused, set = this.data.settings || {};
+    const on = (x) => !!x.backup === !!L.backup && !!x.away === !!L.away && !!x.paused === paused
+      && Object.entries(x.settings || {}).every(([k, v]) => +(set[k] ?? 0) === +v);      // (the limits it sets too, #954)
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:palette-swatch-variant"></ha-icon>${_t("overview.scenes")}</h2>
       <div class="scenes">${sc.map((x) => `<span style="display:inline-flex"><button class="btn sm ${on(x) ? "pri" : ""}" data-act="apply-scene" data-id="${esc(x.name)}" title="${_t("overview.switch_to_this_scene")}">${esc(x.name)}</button><button class="btn sm" data-act="edit-scene" data-id="${esc(x.name)}" title="${_t("overview.edit")}" aria-label="${_t("overview.edit_2", { p0: esc(x.name) })}">⋯</button></span>`).join("")}
         <button class="btn sm" data-act="add-scene"><ha-icon icon="mdi:plus"></ha-icon>${_t("overview.new_scene")}</button></div>
@@ -81,7 +82,7 @@ export default (U) => {
       <h3>${_t("overview.limits_this_scene_sets_leave_empty")}</h3>
       <div class="two">${num("import_limit_w", _t("overview.house_import_limit_w"))}${num("export_limit_w", _t("overview.export_limit_w"))}</div>
       <div class="two">${num("total_charge_limit_w", _t("overview.max_total_charge_w"))}${num("total_discharge_limit_w", _t("overview.max_total_discharge_w"))}</div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-scene" data-id="${esc(x.name)}">${_t("overview.delete")}</button>`}
         <div class="r"><button class="btn" data-act="close">${_t("overview.cancel")}</button><button class="btn pri" data-act="save-scene" data-orig="${isNew ? "" : esc(x.name)}">${_t("overview.save")}</button></div></div>
     </div></div>`);
@@ -93,10 +94,33 @@ export default (U) => {
     return { name: v("sc-name").trim(), backup: r.getElementById("sc-backup").checked, away: r.getElementById("sc-away").checked, paused: r.getElementById("sc-paused").checked, settings };
   },
 
+  _tile(l, v, sub, c, icon, ic, hk) {
+    return `<div class="card tile"${hk ? this._histAttr(hk) : ""}><ha-icon icon="${icon}" style="color:${ic || c || U.INK.auto}"></ha-icon><div class="lbl">${l}</div><div class="val" ${c ? `style="color:${c}"` : ""}>${v}</div><div class="sub">${sub}</div></div>`;
+  },
+
+  _gridTile() {
+    const grid = this._gridW();
+    return this._tile(_t("overview.grid"), grid == null ? "–" : fmtW(Math.abs(grid)), grid == null ? ((this.live.grid_silent || []).length ? _t("overview.nothing_from_just_now", { p0: this.live.grid_silent.map(esc).join(", ") }) : _t("overview.no_grid_reading_settings_grid_meter")) : Math.abs(grid) < 20 ? _t("overview.balanced") : grid > 0 ? _t("overview.importing") : _t("overview.exporting"), grid == null ? "" : grid > 20 ? U.INK.err : grid < -20 ? U.INK.charge : "", "mdi:transmission-tower", "", "grid");
+  },
+
+  _priceTile() {
+    return this.live.price_now != null ? this._tile(_t("overview.price_now"), `${U.fmtPrice(esc(this.live.currency || "£"), this.live.price_now)}<small>${_t("overview.kwh")}</small>`, this._dearSub(), this.live.dear && this.live.dear.now ? U.INK.err : "", "mdi:tag-outline", "", "price") : "";
+  },
+
+  // A home with a meter or panels but no battery yet: what is already read, over the button to add one (#982).
+  _noBatteryTiles() {
+    const lv = this.live, w = (v) => fmtW(Math.max(0, v)), out = [];
+    if (this._gridW() != null) out.push(this._gridTile());
+    if (lv.solar_ext_w != null) out.push(this._tile(_t("overview.solar_now"), w(lv.solar_ext_w), esc(lv.solar_ext_source || ""), "", "mdi:solar-power", "var(--hp-solar)"));
+    if (lv.house_w != null) out.push(this._tile(_t("overview.house_now"), w(lv.house_w), "", "", "mdi:home"));
+    const more = this._solarTile((...a) => this._tile(...a)) + this._priceTile();
+    return out.length || more ? `<div class="grid g-tiles g-over" style="margin-bottom:16px">${out.join("")}${more}</div>` : "";
+  },
+
   _overview() {
     const ds = this.data.devices;
     if (!ds.length) {
-      return `<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>${_t("overview.no_batteries_yet")}</h3>
+      return `${this._alertsBanner()}${this._noBatteryTiles()}<div class="card empty"><ha-icon icon="mdi:home-battery-outline"></ha-icon><h3>${_t("overview.no_batteries_yet")}</h3>
         ${_t("overview.add_your_first_battery_to_start")}
         <button class="btn pri" data-act="add-battery"><ha-icon icon="mdi:plus"></ha-icon>${_t("overview.add_battery")}</button></div>`;
     }
@@ -109,19 +133,18 @@ export default (U) => {
       if (r.online) online++;
       return r;
     });
-    const grid = this._gridW();
     const s = this.data.settings || {};
     const netTxt = Math.abs(net) < 20 ? _t("overview.idle") : net > 0 ? _t("overview.charging") : _t("overview.discharging");
-    const tile = (l, v, sub, c, icon, ic, hk) => `<div class="card tile"${hk ? this._histAttr(hk) : ""}><ha-icon icon="${icon}" style="color:${ic || c || U.INK.auto}"></ha-icon><div class="lbl">${l}</div><div class="val" ${c ? `style="color:${c}"` : ""}>${v}</div><div class="sub">${sub}</div></div>`;
+    const tile = (...a) => this._tile(...a);
     const level = cap ? Math.round((stored / cap) * 100) : 0;
     const tiles = `<div class="grid g-tiles g-over">
       ${!powered ? tile(_t("overview.battery_flow"), "–", _t("overview.no_battery_reading"), "", "mdi:flash") : ""}${powered ? tile(_t("overview.battery_flow"), fmtW(Math.abs(net)), netTxt + (s.total_charge_limit_w && net > 0 ? ` · ${_t("overview.cap", { p0: fmtW(s.total_charge_limit_w) })}` : "") + (s.total_discharge_limit_w && net < 0 ? ` · ${_t("overview.cap", { p0: fmtW(s.total_discharge_limit_w) })}` : "") + (powered < ds.length ? ` · ${_t("overview.n_not_reading", { n: ds.length - powered })}` : ""), net > 20 ? U.INK.charge : net < -20 ? U.INK.discharge : "", "mdi:lightning-bolt", "", "flow") : ""}
       ${!socs ? tile(_t("overview.stored_energy"), "–", _t("overview.no_battery_reading"), "", "mdi:battery-unknown") : tile(_t("overview.stored_energy"), fmtKwh(stored), _t("overview.of", { level, p0: fmtKwh(cap) }) + (socs < ds.length ? ` · ${_t("overview.n_not_reading", { n: ds.length - socs })}` : ""), "", this._levelIcon(level), level < 20 ? U.INK.err : level < 50 ? U.INK.warn : U.INK.ok, "stored")}
-      ${tile(_t("overview.grid"), grid == null ? "–" : fmtW(Math.abs(grid)), grid == null ? ((this.live.grid_silent || []).length ? _t("overview.nothing_from_just_now", { p0: this.live.grid_silent.map(esc).join(", ") }) : _t("overview.no_grid_reading_settings_grid_meter")) : Math.abs(grid) < 20 ? _t("overview.balanced") : grid > 0 ? _t("overview.importing") : _t("overview.exporting"), grid == null ? "" : grid > 20 ? U.INK.err : grid < -20 ? U.INK.charge : "", "mdi:transmission-tower", "", "grid")}
+      ${this._gridTile()}
       ${tile(_t("overview.batteries_online"), `${online} / ${ds.length}`, _t("overview.reading_directly_from_the_batteries"), "", "mdi:server", online < ds.length ? U.INK.warn : U.INK.ok)}
       ${this.live.savings ? tile(_t("overview.saved_today"), U.fmtMoney(esc(this.live.currency || "£"), this.live.savings.today), _t("overview.this_month_estimate", { p0: "", p1: U.fmtMoney(esc(this.live.currency || "£"), this.live.savings.month) }), Math.round((+this.live.savings.today || 0) * 100) >= 0 ? U.INK.charge : U.INK.err, "mdi:piggy-bank-outline", "", "savings") : ""}
       ${this._solarTile(tile)}
-      ${this.live.price_now != null ? tile(_t("overview.price_now"), `${U.fmtPrice(esc(this.live.currency || "£"), this.live.price_now)}<small>${_t("overview.kwh")}</small>`, this._dearSub(), this.live.dear && this.live.dear.now ? U.INK.err : "", "mdi:tag-outline", "", "price") : ""}
+      ${this._priceTile()}
     </div>`;
     const cards = ds.map((d, i) => this._batCard(d, rd[i], i)).join("");
     return `${this._alertsBanner()}${this._setupCard(false)}${this._tariffBanner()}${this._hwReportBanner()}${this._homeBattery()}${this._readinessCard()}${tiles}
@@ -214,7 +237,7 @@ export default (U) => {
     if (this.data.settings.zero_import_device === d.device_id) chips.push(`<span class="chip"><ha-icon icon="mdi:scale-balance" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.zero_import")}</span>`);
     for (const sid of lv.active_schedules || []) chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-clock" style="--mdc-icon-size:14px"></ha-icon>${esc(sid)}</span>`);
     return `<div class="card"><div class="bat">${this._ring(r.soc)}
-      <div class="info"><div class="nm"><span class="dot" style="background:${this._color(i)}"></span>${esc(d.name)}${this._socketIcon(lv)}<button class="btn sm" style="margin-left:auto;padding:2px 6px" title="${_t("overview.all_settings_and_readings")}" aria-label="${_t("overview.battery_details")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon></button></div>
+      <div class="info"><div class="nm" style="flex-wrap:nowrap"><span class="who"><span class="dot" style="background:${this._color(i)}"></span><span>${esc(d.name)}</span></span>${this._socketIcon(lv)}<button class="btn sm" style="margin-left:auto;padding:2px 6px" title="${_t("overview.all_settings_and_readings")}" aria-label="${_t("overview.battery_details")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon></button></div>
       <div class="pw" style="color:${col}">${state}${r.online && p != null && Math.abs(p) >= 20 ? " · " + fmtW(Math.abs(p)) : ""}</div>
       ${!r.online && (lv.last_read_ok || lv.offline_hint || lv.offline_reason) ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:4px">${lv.last_read_ok ? _t("overview.last_read") + esc(new Date(lv.last_read_ok).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" }))) + ". " : ""}${lv.offline_reason ? esc(lv.offline_reason.charAt(0).toUpperCase() + lv.offline_reason.slice(1)) + ". " : ""}${esc(lv.offline_hint || "")}</div>` : ""}
       <div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${[r.soc != null ? _t("overview.kwh_of", { p0: fmtKwh((r.soc / 100) * d.capacity_wh), p1: fmtKwh(d.capacity_wh) }) : fmtKwh(d.capacity_wh),

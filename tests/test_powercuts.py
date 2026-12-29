@@ -46,6 +46,8 @@ def test_times():
 def test_words_and_counts():
     assert pc._text("Sorry.<br/><br/>Call &amp; quote <a href='x'>it</a>") == "Sorry. Call & quote it"
     assert len(pc._text("x" * 5000)) == pc.MESSAGE_LEN and pc._text("x" * 5000).endswith("…")
+    cut = pc._text("we're aiming, " * 500)                  # cut between two words, not inside one (#967)
+    assert cut.endswith(("we're…", "aiming…")) and pc.MESSAGE_LEN - 10 < len(cut) <= pc.MESSAGE_LEN
     assert pc._count("0", "15") == 15 and pc._count(None, "x", 0) is None
 
 
@@ -164,6 +166,12 @@ def test_a_failed_look_is_told_in_plain_words():
     assert like("TooManyRedirects", "ClientResponseError") == "it keeps sending the request somewhere else"
     assert like("ClientPayloadError") == like("ContentEncodingError", "HttpProcessingError") == "the answer was cut short or damaged"
     assert like("ClientResponseError").startswith("the answer was not understood")
+    for text in (b"<html>", b"\xff"):                                                # not "Expecting value: line 1 column 1 (char 0)"
+        with pytest.raises(ValueError) as bad:
+            json.loads(text.decode())
+        assert err_words(bad.value) == "the answer was not understood: something else may be at that address"
+    for tls in ("ssl:default", "ssl:<ssl.SSLContext object at 0x000001C23D1CCE90>", "ssl:False"):          # #1023
+        assert err_words(OSError(f"Cannot connect to host p1:443 {tls} [refused]")) == "Cannot connect to host p1:443 [refused]"
     assert err_words(TimeoutError()) == "no answer in time" and err_words(OSError("busy")) == "busy" and "(OSError)" in err_words(OSError())
     with pytest.raises(ValueError, match="something other than its list"):
         pc.parse("SSEN", [b"[" * 100_000])
@@ -197,3 +205,10 @@ def test_settings():
     s = build({"dno": "gone", "dno_postcode": "junk"})
     assert (s.dno, s.dno_postcode) == ("", "")
     assert export_setup([], [], [], [], {"dno": "SP", "dno_postcode": "EH14 2BN", "dno_all": True, "currency": "£"})["settings"] == {"currency": "£"}
+
+
+def test_a_national_grid_answer_the_table_reader_gives_up_on_is_said_plainly():
+    """The csv module's own error is no ValueError (#1057)."""
+    for raw in (b"<html><script>" + b"x" * 140000 + b"</script>", b"Incident ID,Planned,Postcodes\nA\rB,false,EH14 2BN\n"):
+        with pytest.raises(ValueError, match="something other than its list of power cuts"):
+            pc.parse("NG", [raw])

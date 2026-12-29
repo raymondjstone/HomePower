@@ -3,7 +3,7 @@ reached at the last 30 days' rate. HA-free.
 
 Typed one battery per line: `<battery name or id>: from 15-01-2026, 10 years, 6000 cycles, 30 MWh` (any of the three
 limits; at least one). Dates are day-month-year (15-01-2026, 15/01/2026, 15.1.2026); a year-first date (2026-01-15, as lines
-were first written) reads too. Typed loosely: `6,000 cycles`, `10 yrs`, `10-year warranty`, `30000 kWh`, `70%` (the capacity it
+were first written) reads too. Typed loosely: `6,000 cycles`, `10 yrs`, `10-year warranty`, `30000 kWh`, `7,5 years`, `70%` (the capacity it
 keeps, not checked), commas or none between the parts. A line starting `#` is a note: HomePower writes one for each battery
 (SAMPLE_TERMS from the day it was added) for the user to put right and switch on by taking the `#` away. Cycles are equivalent full cycles (energy out over the usable capacity); the energy is what came
 out of the battery (the throughput warranties count). From the battery's own lifetime counter where it reports one, else
@@ -21,6 +21,8 @@ from .energy import finite, is_day
 
 _HEAD = re.compile(r"^\s*(?P<who>[^:#\s][^:]*?)\s*:\s*(?P<rest>.*)$")
 _THOUSANDS = re.compile(r"(?<![\d.,/-])(\d{1,3})((?:,\d{3})+)(?![\d,])")
+# a decimal comma (7,5 years; #1084): one or two digits after it (three are thousands), and not a date's year before a term
+_COMMA = re.compile(r"(?<![\d.,/-])(\d{1,3}),(\d{1,2})(?=\s*-?\s*(?:years?|yrs?|mwh|kwh|%))", re.IGNORECASE)
 _DMY = re.compile(r"(?<![\d.])(\d{1,2})[-/.](\d{1,2})[-/.](\d{4})(?![\d])")
 _YMD = re.compile(r"(?<![\d.])(\d{4})-(\d{1,2})-(\d{1,2})(?![\d])")
 _TERM = re.compile(r"(?<![\w.])(\d+(?:\.\d+)?)\s*-?\s*(years?|yrs?|cycles?|mwh|kwh)\b", re.IGNORECASE)
@@ -64,6 +66,7 @@ def _line(n: int, line: str) -> Terms:
     if m is None:
         raise ValueError(f"warranty, line {n}: start it with the battery's name and a colon: '{EXAMPLE}'")
     rest = _THOUSANDS.sub(lambda x: x[1] + x[2].replace(",", ""), m["rest"])     # 6,000 cycles
+    rest = _COMMA.sub(r"\1.\2", rest)
     kw: dict[str, Any] = {}
     dates = [(x.span(), x[0], int(x[3]), int(x[2]), int(x[1])) for x in _DMY.finditer(rest)]
     dates += [(x.span(), x[0], int(x[1]), int(x[2]), int(x[3])) for x in _YMD.finditer(rest)]
@@ -206,7 +209,8 @@ def _add_months(d: date, months: int) -> date | None:
 
 
 def status(t: Terms, today: date, out_kwh: float | None, capacity_wh: float, rate_kwh_day: float | None) -> list[dict[str, Any]]:
-    """Each limit: what it is, how much is used (%), and the date it would be reached (None: not known / not at this rate)."""
+    """Each limit: what it is, how much is used (%), and the date it would be reached (None: not known / not at this rate);
+    for an energy limit also whether it has been already: when is not known then (#1032)."""
     rows: list[dict[str, Any]] = []
     if t.years is not None and t.start is not None:
         # by the calendar, as a warranty runs: 10 years from 27-11-2026 end on 27-11-2036 (365.25-day years ended a day early
@@ -225,7 +229,7 @@ def status(t: Terms, today: date, out_kwh: float | None, capacity_wh: float, rat
         reached = (today if left <= 0 else today + timedelta(days=round(left / rate_kwh_day))
                    if rate_kwh_day and rate_kwh_day > 0 and left / rate_kwh_day < 365 * 100 else None)
         rows.append({"kind": kind, "limit": limit, "used_pct": round(100 * out_kwh / limit_kwh, 1),
-                     "reached": None if reached is None else reached.isoformat()})
+                     "reached": None if reached is None else reached.isoformat(), "passed": left <= 0})
 
     if t.cycles is not None and capacity_wh > 0:
         by_energy("cycles", t.cycles * capacity_wh / 1000, t.cycles)

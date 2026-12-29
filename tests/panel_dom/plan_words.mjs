@@ -20,7 +20,10 @@ el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Pr
   callWS: async (m) => m.type === "homepower/get" ? clone(get) : m.type === "homepower/preview"
     ? { segments: { [d0.device_id]: [{ start: iso(-2), end: iso(-1), mode: "hold", power_w: null, source: "schedule Old" },
                                      { start: iso(2), end: iso(6), mode: "charge", power_w: 2000, source: "schedule Night" },
-                                     { start: iso(7), end: iso(8), mode: "charge", power_w: null, shared_w: 3000, source: "goal plan" }], m: [] },
+                                     { start: iso(7), end: iso(8), mode: "charge", power_w: null, shared_w: 3000, source: "goal plan" },
+                                     { start: iso(8), end: iso(9), mode: "hold", power_w: null, source: "manual override" },
+                                     { start: iso(9), end: iso(10), mode: "discharge", power_w: 2500, source: "grid event" },
+                                     { start: iso(10), end: iso(11), mode: "charge", power_w: 2400, source: "paid to import" }], m: [] },
         conflicts: [], plan: [], prices: [] } : {} };
 await new Promise((r) => setTimeout(r, 200));
 let failures = 0;
@@ -31,6 +34,9 @@ const det = [...el.shadowRoot.querySelectorAll("details")].find((x) => x.querySe
 const t = det ? det.textContent : "";
 check(!!det, "the timeline has an 'In words' part");
 check(t.includes("Charge") && t.includes("at 2.00 kW") && t.includes('schedule "Night"') && !t.includes("Old"), "each instruction still to come, with its power and why (past ones left out)");
+check(/Hold<\/b>, a manual override|Hold, a manual override/.test(t), "a manual override is said as one (#949)");
+check(t.includes("Grid event (saving session)"), "and a grid event as one (#950)");
+check(t.includes("you are paid to import"), "and why it charges while importing pays (#951)");
 check(t.includes("3.00 kW shared") && t.includes("to reach a goal in the cheapest half-hours"), "a goal's shared charging says so");
 check(t.includes("stops at 62%") && t.includes("9.1 kWh") && t.includes("of Tuesday's solar"), "the room left for solar is said, its day as a weekday");
 check(t.includes("Monitor") && t.includes("monitor only, nothing is sent to it") && t.includes("All day"), "a monitor-only battery says nothing is sent");

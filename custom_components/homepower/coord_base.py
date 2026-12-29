@@ -15,6 +15,7 @@ from .core.reconcile import Decision
 
 _LOGGER = logging.getLogger(__name__.rsplit(".", 1)[0] + ".coordinator")   # one logger for the coordinator and all its parts
 READ_TIMEOUT_S = 20
+BRIEF_S = 2.0         # ... and one whose last read failed slowly holds up the cycle, and so all the others, this long at most (#1020)
 HANDBACK_TIMEOUT_S = 20   # per battery at shutdown: Home Assistant is waiting
 APPLY_TIMEOUT_S = 60   # a command that hangs (e.g. another integration's service call) must not stall control of every battery
 PERSIST_EVERY_S = 300
@@ -62,6 +63,12 @@ def repair_id(key: str) -> str:
     return f"{slug}_{hashlib.sha1(key.encode()).hexdigest()[:8]}"
 
 
+def notify_exists(hass: Any, name: str) -> bool:
+    """Is there a notify service, or a notify entity (the newer kind, #1092), of this name?"""
+    dom, _, svc = name.partition(".")
+    return bool(svc) and (hass.services.has_service(dom, svc) or dom == "notify" and hass.states.get(name) is not None)
+
+
 def clear_repairs(hass: Any) -> None:
     """Drop every problem HomePower filed under Settings > Repairs."""
     try:
@@ -72,6 +79,47 @@ def clear_repairs(hass: Any) -> None:
                 ir.async_delete_issue(hass, DOMAIN, iid)
     except Exception:  # noqa: BLE001 - Repairs unavailable
         _LOGGER.debug("could not clear old repairs", exc_info=True)
+
+
+def clear_notifications(hass: Any) -> None:
+    """Take down the alerts HomePower has on Home Assistant's notifications (not where an export was saved)."""
+    try:
+        from homeassistant.components import persistent_notification as pn
+
+        for nid in list(pn._async_get_or_create_notifications(hass)):
+            if nid == "homepower_backup" or nid.startswith(("homepower_alert_", "homepower_phone_failed", "homepower_pushover_failed",
+                                                            "homepower_discovered", "homepower_lost")):
+                pn.async_dismiss(hass, nid)
+    except Exception:  # noqa: BLE001 - only tidying up
+        _LOGGER.debug("could not take old notifications down", exc_info=True)
+
+
+def tell_limits_left(hass: Any, device_id: str, name: str) -> None:
+    """An X1 deleted, or HomePower removed, with the limits HomePower wrote still in the inverter: the user is told."""
+    try:
+        from homeassistant.components import persistent_notification
+
+        persistent_notification.async_create(
+            hass, f"HomePower could not take the import/export limits it set off {name} before letting go of it: "
+            "the X1 did not answer or did not take the change. Check them in the Anker app.",
+            title="HomePower", notification_id=f"homepower_x1_limits_{device_id}")
+    except Exception:  # noqa: BLE001 - what it is about goes on without it
+        _LOGGER.debug("could not create the notification", exc_info=True)
+
+
+def tell_still_held(hass: Any, names: list[str]) -> None:
+    """Batteries HomePower had set and could not hand back, and never will now (deleted, or HomePower removed): the user is
+    told, not only the log (#1100)."""
+    try:
+        from homeassistant.components import persistent_notification as pn
+
+        one = len(names) == 1
+        pn.async_create(hass, f"{', '.join(names)} did not answer, so HomePower could not hand {'it' if one else 'them'} back to {'its' if one else 'their'} "
+                        f"own control before letting go. {'It' if one else 'They'} may stay on the last command (hold, charge or discharge): "
+                        f"once {'it answers' if one else 'they answer'} again, choose {'its' if one else 'their'} usual mode in the maker's app.",
+                        title="HomePower", notification_id="homepower_still_held")
+    except Exception:  # noqa: BLE001 - what it is about goes on without it
+        _LOGGER.debug("could not create the notification", exc_info=True)
 
 
 def x1_limits_take(state: dict[str, Any], did: str) -> tuple[dict[str, Any], dict[str, Any]]:

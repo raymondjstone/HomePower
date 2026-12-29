@@ -417,6 +417,15 @@ def test_energy_meter_integrates_and_ignores_gaps():
     m2.add("x", 0, -2000)
     assert m2.add("x", 1800, -2000)[1] == pytest.approx(0.0)                      # gap > 5 min: not integrated
     assert m2.add("x", 1860, -2000)[1] == pytest.approx(2000 * 60 / 3.6e6)
+    # #1022: a moment without a reading, bridged for a battery (asked for) and left out for anything else
+    for bridge, kwh in ((True, 1000 * 60 / 3.6e6), (False, 0.0)):
+        m4 = EnergyMeter()
+        m4.add("x", 0, 1000, bridge=bridge)
+        for t in (10, 20, 30, 40, 50):
+            assert m4.add("x", t, None, bridge=bridge) == (0.0, 0.0)
+        assert m4.add("x", 60, 1000, bridge=bridge)[0] == pytest.approx(kwh)
+        m4.add("x", 70, None, bridge=bridge)
+        assert m4.add("x", 400, 1000, bridge=bridge) == (0.0, 0.0)                # too long: not bridged
     m3 = EnergyMeter({"k_in": 5})
     m3.add("k", 0, None)
     assert m3.get("k_in") == 5
@@ -1078,3 +1087,171 @@ def test_an_override_comes_first_under_the_power_limits_and_what_they_cut_is_sai
     assert run(1000, scheds=[sched(start=time(0), end=time(4), devs=["b"])])["b"][0] is Mode.HOLD                # the goal's battery is first in the list
     assert run(4000, scheds=[sched(start=time(0), end=time(4), devs=["b"])])["b"][1:] == (
         1000, "schedule 's' (less than asked: the power limits in Settings)")
+
+
+def test_a_batterys_own_sun_is_not_taken_off_the_import_limit():
+    """House 3,000 W, 2,000 W of sun, 3,000 W of charging: the grid gives 4,000 W, the limit. The same whether the panels are on
+    the battery's own inverter or on another one (#1035)."""
+    lim, sc = Settings(import_limit_w=4000), [sched(power=3000, devs=("a",))]
+    for pv in (None, 2000.0):
+        a = dev(power=3000.0, mode=Mode.CHARGE, set_w=3000)
+        a = replace(a, actual=replace(a.actual, pv_w=pv), commanded=Mode.CHARGE)
+        assert compute(world([a], settings=lim, schedules=sc, grid_w=4000.0)).wants["a"].power_w == 3000
+        # 500 W over: 500 W less, however much of it is its own sun
+        assert compute(world([a], settings=lim, schedules=sc, grid_w=4500.0)).wants["a"].power_w == 2500, pv
+    # one that charges from its panels by itself is not shared under the limit: it gives the others no room
+    b = dev("b", power=2500.0)
+    b = replace(b, actual=replace(b.actual, pv_w=2500.0))
+    assert compute(world([dev(power=0.0), b], settings=lim, schedules=sc, grid_w=3000.0)).wants["a"].power_w == 1000
+
+
+def test_a_battery_at_its_own_charge_limit_leaves_its_share_to_the_others():
+    """Limited to 90 % in its own app and at it: nothing of a total, the import limit, the sun or the export limit is kept for it (#1047)."""
+    from dataclasses import replace as _replace
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+
+    def limited(soc: float, **kw):
+        d = dev(soc=soc, cap=5000, **kw)
+        return DevIn(d.config, _replace(d.actual, limits=(90, 10, 10, False)), guard_held=d.guard_held, controllable=True)
+
+    def told(devs, **kw):
+        return {k: (v.mode, v.power_w) for k, v in compute(world(devs, now=now, **kw)).wants.items()}
+    full, other = limited(90.0), dev("b", soc=40.0, cap=5000)
+    assert told([full, other], schedules=[sched(power=None, total_power_w=3000)]) == {"a": (Mode.HOLD, None), "b": (Mode.CHARGE, 3000)}
+    assert told([full, other], schedules=[sched(power=3000)], settings=Settings(import_limit_w=3500), grid_w=300.0)["b"] == (Mode.CHARGE, 3000)
+    assert told([full, other], schedules=[sched(power=None, source="solar")], grid_w=-2000.0) == {"a": (Mode.HOLD, None), "b": (Mode.CHARGE, 2000)}
+    assert "a" not in told([full, other], settings=Settings(export_limit_w=1000), grid_w=-3500.0)
+    # full without a limit: the same
+    assert told([dev(soc=100.0), other], schedules=[sched(power=2500)], settings=Settings(charge_cap_w=3000)) == {"a": (Mode.HOLD, None), "b": (Mode.CHARGE, 2500)}
+    assert told([dev(soc=99.0, held=True)], schedules=[sched(power=2500)])["a"][0] is Mode.HOLD
+    assert told([dev(soc=99.0)], schedules=[sched(power=2500)])["a"] == (Mode.CHARGE, 2500)
+    # with room below its limit it takes its part, and stops at the limit; the same battery without a limit goes on
+    r = compute(world([limited(60.0), other], now=now, schedules=[sched(power=2000)]))
+    assert (r.wants["a"].mode, r.wants["a"].target_soc, r.wants["b"].target_soc) == (Mode.CHARGE, 90, None)
+    # stopped there, it does not start again for a point lost
+    assert told([limited(89.0, held=True)], schedules=[sched(power=2000)])["a"][0] is Mode.HOLD
+    assert told([limited(88.0, held=True)], schedules=[sched(power=2000)])["a"][0] is Mode.CHARGE
+    # nor is the sun kept for one that is not answering
+    assert told([dev(online=False), other], schedules=[sched(power=None, source="solar")], grid_w=-2000.0)["b"] == (Mode.CHARGE, 2000)
+
+
+def test_shares_go_by_the_room_below_each_batterys_limit():
+    """Of a total, and of what is over the export limit: by the room left, up to a battery's own limit (#1047)."""
+    from dataclasses import replace as _replace
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+
+    def at(did: str, soc: float, limit=None):
+        d = dev(did, soc=soc, cap=10000)
+        return DevIn(d.config, _replace(d.actual, limits=(limit, 10, 10, False) if limit else None), controllable=True)
+
+    def told(devs, **kw):
+        return {k: v.power_w for k, v in compute(world(devs, now=now, **kw)).wants.items()}
+    total = {"schedules": [sched(power=None, total_power_w=4000)]}
+    assert told([at("a", 80.0), at("b", 40.0)], **total) == {"a": 1000, "b": 3000}
+    assert told([at("a", 70.0, 90), at("b", 40.0)], **total) == {"a": 1000, "b": 3000}
+    over = {"settings": Settings(export_limit_w=1000), "grid_w": -3500.0}
+    shares = told([at("a", 70.0, 90), at("b", 40.0)], **over)
+    assert abs(shares["b"] - 3 * shares["a"]) < 10 and shares["a"] > 500, shares
+    # every one of them full, and the sun out: all wait, nothing is divided by none
+    solar = compute(world([at("a", 90.0, 90), at("b", 100.0)], now=now, schedules=[sched(power=None, source="solar")], grid_w=-2000.0))
+    assert solar.wants["a"].mode is Mode.HOLD
+
+
+def test_importing_that_pays_asks_nothing_of_a_battery_at_its_limit():
+    from dataclasses import replace as _replace
+    d = dev(soc=90.0)
+    for limit, soc, charges in ((90, 90.0, False), (90, 89.0, True), (None, 90.0, True), (None, None, False)):
+        x = DevIn(d.config, _replace(d.actual, soc=soc, limits=(limit, 10, 10, False) if limit else None), controllable=True)
+        r = compute(world([x], settings=Settings(paid_import=True), price_now=-0.05, rates=RateTable(peak=-0.05, offpeak=-0.05)))
+        assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, (limit, soc, r.wants)
+
+
+def test_a_battery_down_at_its_own_reserve_leaves_its_share_to_the_others():
+    """20 % kept back in its own app, 10 % its minimum here: at 20 % it gives nothing, so another gives its share (#1050)."""
+    def told(low, high=60.0, off=False, **kw):
+        a = replace(dev(soc=low, cap=5000, held=kw.pop("held", False)), kept_pct=20)
+        return {k: (v.mode, v.power_w) for k, v in compute(world([a, dev("b", soc=high, cap=5000, online=not off)], **kw)).wants.items()}
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+    total = {"now": now, "schedules": [sched(mode=Mode.DISCHARGE, power=None, total_power_w=3000)]}
+    assert told(20.0, **total) == {"a": (Mode.HOLD, None), "b": (Mode.DISCHARGE, 3000)}
+    assert told(21.0, **total)["a"][0] is Mode.DISCHARGE and told(21.0, held=True, **total)["a"][0] is Mode.HOLD
+    assert told(22.0, held=True, **total)["a"][0] is Mode.DISCHARGE
+    assert told(20.0, 10.0, **total)["a"][0] is Mode.DISCHARGE, "no other to give it: told as before"
+    assert told(20.0, off=True, **total)["a"][0] is Mode.DISCHARGE
+    each = {"now": now, "schedules": [sched(mode=Mode.DISCHARGE, power=3000)], "settings": Settings(discharge_cap_w=3000)}
+    assert told(20.0, **each)["b"] == (Mode.DISCHARGE, 3000)
+    shave = {"settings": Settings(import_limit_w=3000, peak_shaving=True), "grid_w": 5500.0}
+    assert "a" not in told(20.0, **shave) and told(20.0, **shave)["b"][1] > 2500
+    assert told(20.0, 10.0, **shave)["a"][1] > 2500, "the only one there is"
+
+
+def test_at_its_reserve_a_battery_on_hold_or_told_by_hand():
+    now, a, b = datetime(2026, 6, 9, 21, 30, tzinfo=UTC), replace(dev(soc=21.0), kept_pct=20), dev("b")
+    shave = {"settings": Settings(import_limit_w=3000, peak_shaving=True), "grid_w": 8500.0}
+    assert "a" in compute(world([a, b], **shave)).wants
+    assert "a" not in compute(world([replace(a, commanded=Mode.HOLD), b], **shave)).wants       # held there: used again a little higher
+    by_hand = {d: Desired(Mode.DISCHARGE, 1000) for d in "ab"}
+    r = compute(world([replace(a, actual=replace(a.actual, soc=20.0)), b], now=now, overrides=by_hand))
+    assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].reserve_soc is None, "the user's own order goes out as it is"
+
+
+def test_one_that_gives_nothing_does_not_hold_the_others():
+    """At its own reserve it sells nothing and has no charge to give; one that discharges all the same does (#1152)."""
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+    spent = replace(dev(soc=20.0), kept_pct=20)
+    gives = replace(spent, actual=replace(spent.actual, power_w=-900.0))
+    own = dev("b")                                              # runs the house by itself: cannot be told to discharge
+    own = replace(own, config=replace(own.config, caps=replace(own.config.caps, supported_modes=frozenset({Mode.AUTO, Mode.HOLD}))))
+    event = {"now": now, "grid_event": True, "grid_w": 0.0}
+    assert "b" not in compute(world([spent, own], **event)).wants
+    assert compute(world([gives, own], **event)).wants["b"].mode is Mode.HOLD, "it gives: the other would charge from that"
+    kept = dev("b")
+    kept = replace(kept, config=replace(kept.config, extra={"role": "reserve"}))
+    for other, held in ((replace(spent, actual=replace(spent.actual, soc=22.0)), False), (dev(soc=60.0), True), (replace(dev(soc=60.0), out=True), False)):
+        assert ("b" in compute(world([other, kept], now=now)).wants) is held, other
+    # paid export planned for 2000 W: all of it from the one that has something to sell
+    from core.dayplan import DayPlan
+
+    class Plan(DayPlan):
+        to_sell_wh = 5000.0
+    sell = {"now": now, "settings": Settings(export_discharge=True), "day_plan": Plan(export_now_w=2000), "export_price_now": 0.4, "buyback_price": 0.1}
+    r = compute(world([spent, dev("b")], **sell))
+    assert r.wants["b"].power_w == 2000 and r.wants.get("a", Desired(Mode.HOLD)).mode is not Mode.DISCHARGE, r.wants
+
+
+def test_beside_a_battery_that_takes_no_orders_nothing_is_said_or_planned_twice():
+    now, rates = datetime(2026, 6, 9, 21, 30, tzinfo=UTC), RateTable(peak=0.3, offpeak=0.1)
+    off, b = replace(dev(online=False), out=True), dev("b")
+    r = compute(world([off, replace(b, actual=replace(b.actual, online=False, soc=None), controllable=False)], now=now, rates=rates,
+                      goals=[Goal("g", frozenset({"c"}), 100, time(23, 30))]))
+    assert not r.notes, r.notes                                 # a goal for neither of them says nothing
+    busy = replace(dev(), out=True)
+    r = compute(world([busy, b], now=now, rates=rates, goals=[Goal("g", frozenset({"a", "b"}), 100, time(6, 0))]))
+    keys = [(x.device_id, x.start) for x in r.allocs]
+    assert {"a", "b"} == {k[0] for k in keys} and len(keys) == len(set(keys)), keys
+
+
+def test_the_others_are_decided_without_a_battery_that_takes_no_orders():
+    """Offline for a while, or protecting itself, it is sent nothing: its share of the limits goes to the others, and its own orders
+    are what they would be, for when it is back (#1051)."""
+    now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
+    off, busy = replace(dev(online=False), out=True), dev()
+    busy = replace(busy, actual=replace(busy.actual, protected=True), out=True)
+    missed = dev(online=False)                                  # one reading missed: it may still be charging as it was told
+    b = dev("b")
+    for kw in ({"schedules": [sched(power=2500)], "settings": Settings(charge_cap_w=3000)}, {"schedules": [sched(power=2500)], "settings": Settings(import_limit_w=3000), "grid_w": 0.0},
+               {"schedules": [sched(mode=Mode.DISCHARGE, power=2500)], "settings": Settings(discharge_cap_w=3000)},
+               {"schedules": [sched(power=None, total_power_w=3000)]}, {"schedules": [sched(power=None, source="solar")], "grid_w": -2000.0},
+               {"settings": Settings(import_limit_w=3000, peak_shaving=True), "grid_w": 5500.0}, {"settings": Settings(export_limit_w=1000), "grid_w": -3000.0}):
+        alone = compute(world([b], now=now, **kw)).wants["b"]
+        for a in (off, busy):
+            r = compute(world([a, b], now=now, **kw))
+            assert r.wants["b"] == alone, (kw, r.wants)
+            had = compute(world([replace(a, out=False), b], now=now, **kw))
+            assert (r.wants.get("a"), r.reasons.get("a")) == (had.wants.get("a"), had.reasons.get("a")), kw
+    kw = {"schedules": [sched(power=2500)], "settings": Settings(charge_cap_w=3000)}
+    assert compute(world([missed, b], now=now, **kw)).wants["b"].power_w == 500
+    # a goal for it alone still says why nothing happens, beside another battery or not
+    for devs in ([off, b], [off]):
+        r = compute(world(devs, now=now, goals=[Goal("g", frozenset({"a"}), 100, time(23, 30))], rates=RateTable(peak=0.3, offpeak=0.1)))
+        assert any("none of its batteries can charge right now" in n for n in r.notes), r.notes

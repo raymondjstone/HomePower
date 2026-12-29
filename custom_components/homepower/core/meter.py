@@ -2,8 +2,10 @@
 from __future__ import annotations
 from typing import Any, cast
 
-_POWER = {"w": 1.0, "kw": 1000.0, "mw": 1e6, "milliw": 0.001}
-_ENERGY_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0, "milliwh": 1e-6}
+# every unit Home Assistant lets a power or an energy sensor be shown in (a counter in MJ was read as watts, #940, #1025)
+POWER_W = {"w": 1.0, "kw": 1000.0, "mw": 1e6, "gw": 1e9, "tw": 1e12, "milliw": 0.001, "btu/h": 0.29307107}
+_ENERGY_KWH = {"wh": 0.001, "kwh": 1.0, "mwh": 1000.0, "gwh": 1e6, "twh": 1e9, "milliwh": 1e-6, "j": 1 / 3.6e6, "kj": 1 / 3600, "mj": 1 / 3.6,
+               "gj": 1000 / 3.6, "cal": 4.184 / 3.6e6, "kcal": 4.184 / 3600, "mcal": 4.184 / 3.6, "gcal": 4184 / 3.6, "thm": 29.307107}
 
 
 def unit_key(unit: Any) -> str:
@@ -13,6 +15,18 @@ def unit_key(unit: Any) -> str:
     if u in ("mW", "mWh"):
         return "milli" + u[1:].lower()
     return u.lower()
+
+
+def watts_per(unit: Any) -> float:
+    """How many watts one of a power entity's units is; with no unit, or one that is not a power, it is taken as W."""
+    return POWER_W.get(unit_key(unit), 1.0)
+
+
+def in_kwh(value: float, unit: Any) -> float:
+    """An energy reading in kWh; with no unit, or one that is not an energy, it is taken as kWh already."""
+    return value * _ENERGY_KWH.get(unit_key(unit), 1.0)
+
+
 MAX_HOME_W = 200_000.0      # more than any home's supply can carry: a glitch, not a reading (#744)
 MAX_WINDOW_S = 900  # a counter that has not moved for this long means "no power", not "stale"
 DIP_S = 600         # a counter read lower than before and not moving: a reset once it has stayed there this long
@@ -54,7 +68,7 @@ class MeterReader:
         if u in _ENERGY_KWH:
             return self._counter(key, v * _ENERGY_KWH[u], now_s)
         self._c.pop(key, None)
-        return possible(v * _POWER.get(u, 1.0))  # no unit: assume watts, as before
+        return possible(v * watts_per(unit))  # no unit: assume watts, as before
 
     def window(self, key: str, now_s: float) -> tuple[float, float] | None:
         """For a counter whose last power is held: (how long ago it last moved, over how long that power is the average), else

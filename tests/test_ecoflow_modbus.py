@@ -1,10 +1,10 @@
 """EcoFlow STREAM 5000 over local Modbus: a fake register space that follows EcoFlow's published map
 (wire address = register offset + 40001, words high first, floats big-endian)."""
-import asyncio
 import struct
 
 import pytest
 
+from one_loop import run
 from core.models import Capabilities, Desired, DeviceConfig, Mode
 from hp.drivers.ecoflow_modbus import ADDRESS_OFFSET, EcoFlowModbusDriver
 from hp.drivers.modbus import ModbusError
@@ -59,10 +59,6 @@ def driver(**conn):
     return EcoFlowModbusDriver(cfg, client=fake), fake
 
 
-def run(c):
-    return asyncio.run(c)
-
-
 def test_read_decodes_the_published_map():
     d, f = driver()
     a = run(d.read())
@@ -81,6 +77,15 @@ def test_offline_when_unreachable():
     d, f = driver()
     f.dead = True
     assert run(d.read()).online is False and d.last_error
+
+    async def closed(*_a):
+        raise ModbusError("10.0.0.9:502 unreachable: IncompleteReadError('0 bytes read')", reason="closed")
+    d, f = driver()
+    run(d.read())
+    f.read_holding = f.read_input = closed               # in plain words, not Python's (#1024)
+    assert not run(d.read()).online and d.last_error == "the battery closed the connection"
+    with pytest.raises(ModbusError, match="^the battery closed the connection. Is Modbus TCP switched on"):
+        run(d.probe())
 
 
 def test_charge_sets_target_before_taking_control():

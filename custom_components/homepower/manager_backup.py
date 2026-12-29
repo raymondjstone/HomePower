@@ -48,9 +48,13 @@ class BackupMixin:
         _drop_circuits: Any
         _apply: Any
         _check_new_device: Any
-        _hand_back: Any
+        _check_not_twice: Any
+        _check_meter_not_twice: Any
+        _let_go: Any
         _meter_with_saved_secret: Any
         coordinator: HomePowerCoordinator | None
+        lost: bool
+        ecoflow_orig: dict[str, dict[str, Any]]
         _with_saved_secret: Any
         hass: HomeAssistant
 
@@ -61,10 +65,11 @@ class BackupMixin:
         def run() -> list[dict[str, Any]]:
             from pathlib import Path
 
-            from . import backup_files
+            from . import BACKUP_LOCK, backup_files
 
             d = Path(self._backup_dir())
-            return [{"name": p.name, "size": p.stat().st_size} for p in sorted(backup_files(d), reverse=True)] if d.is_dir() else []
+            with BACKUP_LOCK:        # (not while the oldest is being deleted)
+                return [{"name": p.name, "size": p.stat().st_size} for p in sorted(backup_files(d), reverse=True)] if d.is_dir() else []
 
         return await self.hass.async_add_executor_job(run)
 
@@ -108,7 +113,8 @@ class BackupMixin:
                 "schedules": list(self.schedules.values()), "goals": list(self.goals.values()),
                 "scenes": list(self.scenes.values()), "settings": settings,
                 "suppressed": {k: dict(v) for k, v in getattr(self, "suppressed", {}).items()},
-                "setup_dismissed": sorted(getattr(self, "setup_dismissed", set()))}
+                "setup_dismissed": sorted(getattr(self, "setup_dismissed", set())),
+                "orig": {k: dict(v) for k, v in getattr(self, "ecoflow_orig", {}).items()}}
 
     def export_setup(self, settings: dict[str, Any]) -> dict[str, Any]:
         """A setup copy for another Home Assistant (#420): settings, schedules, goals and scenes, and each battery's name and
@@ -126,6 +132,7 @@ class BackupMixin:
 
         notes: list[str] = []
         if is_setup(data):
+            from .coord_base import notify_exists
             from .core.settings import ENTITY_KEYS
             from .core.setup_copy import drop_missing
 
@@ -133,7 +140,7 @@ class BackupMixin:
                 data, notes = remap(data, list(self.devices.values()))
                 data["settings"], more = drop_missing(
                     data["settings"], (*ENTITY_KEYS, "appliance_energy_entities"), lambda e: self.hass.states.get(e) is not None,
-                    lambda svc: "." in svc and self.hass.services.has_service(*svc.split(".", 1)))
+                    lambda svc: notify_exists(self.hass, svc))
             except (TypeError, AttributeError, KeyError, ValueError) as err:
                 raise ValidationError("this setup copy is damaged and could not be read; nothing was changed") from err
             notes += more
@@ -179,9 +186,14 @@ class BackupMixin:
                 old = self.devices.get(d["device_id"])
                 had = set((old or {}).get("entities", {}).values())         # a socket's sensor would be counted twice: as when saved
                 self.check_not_a_socket([e for e in (d.get("entities") or {}).values() if e not in had], "a battery's sensor")
-                if old and old.get("control_enabled", True) and not d["control_enabled"]:
-                    await self._hand_back(d["device_id"])        # control is being revoked by the restore: do not leave it forced
+                self._check_not_twice(d)
+                await self._let_go(old, d)        # (control revoked, or another address, by the restore: not left forced)
                 self.devices[d["device_id"]] = d
+                if old is None and self.lost and self.coordinator is not None:
+                    # whether HomePower had it charging or held went with the lost file: handed back once if so (#1090)
+                    self.coordinator.maybe_forced(d["device_id"])
+                    if isinstance(orig := data.get("orig"), dict) and isinstance(was := orig.get(d["device_id"]), dict):
+                        self.ecoflow_orig[d["device_id"]] = dict(was)         # the mode it had before HomePower took it
                 added["devices"] += 1
             except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
                 name = self._row_name(raw, "name", "device_id")
@@ -191,6 +203,7 @@ class BackupMixin:
                 m = meter_from_dict(self._meter_with_saved_secret(raw))      # (its password is not in the file: the stored one, #714)
                 if check := getattr(self, "_check_x1_meter", None):
                     check(m)                               # an X1's meter: only an X1 that is here, one meter per X1
+                self._check_meter_not_twice(m)
                 had = {c.get("entity") for c in (self.meters.get(m["meter_id"]) or {}).get("channels", [])}
                 self.check_not_a_socket([c.get("entity") for c in m.get("channels", []) if c.get("entity") not in had],
                                         "a solar inverter's reading" if solar_only(m) else "a smart meter's reading")

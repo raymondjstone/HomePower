@@ -1,4 +1,5 @@
 // Hovering a line chart shows the time and each line's value there, and keeps it through a redraw (#279).
+import fs from "fs";
 import { JSDOM } from "jsdom";
 import path from "path";
 import { fileURLToPath, pathToFileURL } from "url";
@@ -41,7 +42,7 @@ must("shows on hover", !tip().hidden && !cur().hidden);
 must("each line's value, formatted", tip().textContent.includes("Ultra <X>: 3000 W") && tip().textContent.includes("Grid: -250 W"), tip().textContent);
 must("names escaped", tip().innerHTML.includes("Ultra &lt;X&gt;"), tip().innerHTML);
 must("a line with no readings left out", !tip().textContent.includes("Empty"));
-must("the time", /10:30|30/.test(tip().querySelector("b").textContent), tip().textContent);
+must("the time", /:[03]0/.test(tip().querySelector("b").textContent), tip().textContent);
 must("cursor at the pointer", cur().style.left === "50%" && tip().style.left === "50%" && !tip().classList.contains("lft"), cur().getAttribute("style") + " / " + tip().getAttribute("style"));
 move(main, 650);                                 // near the right: the box is on the cursor's left
 must("box flips to the left near the right edge", tip().classList.contains("lft") && tip().style.right === "8.33%" && tip().style.left === "", tip().getAttribute("style"));
@@ -61,6 +62,13 @@ must("a sparse chart's first reading", !sp.querySelector(".plot-tip").hidden && 
 const out = new w.Event("pointerout", { bubbles: true, composed: true }); out.relatedTarget = null;
 sp.querySelector("svg").dispatchEvent(out);
 must("hidden when the pointer leaves", [...app.querySelectorAll(".plot-tip")].every((x) => x.hidden) && p._hoverAt === null);
+// a finger lifted: the values stay to be read, and go at the next tap elsewhere (#1079)
+move(sp, 100);
+const lift = new w.Event("pointerout", { bubbles: true, composed: true }); lift.pointerType = "touch"; lift.relatedTarget = null;
+sp.querySelector("svg").dispatchEvent(lift);
+must("a finger lifted: the values stay", !sp.querySelector(".plot-tip").hidden);
+const tap = new w.Event("pointerdown", { bubbles: true, composed: true }); tap.pointerType = "touch"; tap.clientX = 0; app.dispatchEvent(tap);
+must("a tap elsewhere hides them", sp.querySelector(".plot-tip").hidden);
 const inside = new w.Event("pointerout", { bubbles: true, composed: true }); inside.relatedTarget = sp.querySelector(".plot-cur");
 move(sp, 100); sp.querySelector("svg").dispatchEvent(inside);
 must("moving within the chart keeps it", !sp.querySelector(".plot-tip").hidden);
@@ -80,6 +88,9 @@ const a = p._socChart(p.data.devices, "overview"), b = p._socChart(p.data.device
 must("charge charts keyed apart", a.includes('data-plot="soc:overview"') && b.includes('data-plot="soc:details"'));
 const fl = p._flowChart();
 must("the power chart can be hovered", fl.includes('class="plot-main" data-plot='));
+
+const css = fs.readFileSync(path.join(HERE, "..", "..", "custom_components", "homepower", "frontend", "panel-util.js"), "utf8");
+must("a sideways drag is the chart's, up and down the page's", /\.plot-main\{[^}]*touch-action:pan-y pinch-zoom/.test(css));
 
 console.log(failures ? `${failures} FAILED` : "chart hover OK");
 process.exitCode = failures ? 1 : 0;

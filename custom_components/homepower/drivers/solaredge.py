@@ -14,6 +14,9 @@ on older ones). Unit id 1. 32-bit values (floats and counters) are sent low word
   Battery 2 and 3: the same 256 and 768 registers on. Storage control steers them all together, so they are read as one
   battery: powers, energies and capacities added up, the charge level by capacity (#755)
 
+The inverter's own solar (#997): its DC power (40100 with the power of ten in 40101: solar and battery together) with the
+battery's part taken out.
+
 Control is remote control (4): Hold = charge from excess solar only (it does not discharge), Charge = charge from solar and
 grid at a charge limit (AC charging allowed), Discharge = maximise export at a discharge limit. A command runs for its timeout
 and then the inverter falls back to the default mode (set to maximise self-consumption), so HomePower asks for an hour and
@@ -30,7 +33,7 @@ import struct
 
 from ..core.models import Actual, Desired, Mode
 from ..core.reserve import Reserve, percent
-from .vendor_modbus import VendorModbusDriver, pct, text, u32, words32
+from .vendor_modbus import VendorModbusDriver, pct, s16, text, u32, words32
 
 CONTROL, POLICY, DEFAULT, TIMEOUT, COMMAND, CHARGE_LIMIT, DISCHARGE_LIMIT = 57348, 57349, 57354, 57355, 57357, 57358, 57360
 RESERVED = 57352                # backup reserve (float32, %)
@@ -62,6 +65,7 @@ class SolarEdgeDriver(VendorModbusDriver):
     QUOTA_NAMES = {
         "soe": ("Battery state of energy", "%", "live"), "soh": ("Battery state of health", "%", "live"),
         "battery_power": ("Battery DC power (+ charging)", "W", "live"), "temp": ("Battery average temperature", "°C", "live"),
+        "pv": ("Solar power (DC power less the battery's)", "W", "live"),
         "charged": ("Battery imported energy", "kWh", "live"), "discharged": ("Battery exported energy", "kWh", "live"),
         "control_mode": ("Storage control mode", "", "live"), "ac_policy": ("AC charge policy", "", "live"),
         "command_mode": ("Storage command mode", "", "live"), "charge_limit": ("Storage charge limit", "W", "live"),
@@ -102,10 +106,17 @@ class SolarEdgeDriver(VendorModbusDriver):
         power, soh, temp = each(8), [v for v in each(22) if v > 0], each(0)
         return {"soe": soe, "soh": min(soh) if soh else None, "battery_power": sum(power) if power else None,
                 "temp": min(temp) if temp else None, "discharged": sum(u64(b, 10) for b in got.values()) / 1000,
-                "charged": sum(u64(b, 14) for b in got.values()) / 1000, "all": len(got) == len(units)}
+                "charged": sum(u64(b, 14) for b in got.values()) / 1000, "all": len(got) == len(units) and all(u64(b, 10) or u64(b, 14) for b in got.values())}   # (some never count, #985)
+
+    async def _solar(self, battery_w: float | None) -> float | None:
+        r = await self.optional(self.holding, 40100, 2)
+        if r is None or r[0] == 0x8000 or not -6 <= s16(r[1]) <= 6 or battery_w is None:
+            return None                                                         # (0x8000: SunSpec's "no value")
+        return round(max(0.0, s16(r[0]) * 10.0 ** s16(r[1]) + battery_w), 1)
 
     async def _read(self) -> Actual:
         b = await self._batteries()
+        b["pv"] = await self._solar(b["battery_power"])
         complete = b.pop("all")
         s = await self.holding(CONTROL, 14)              # 57348 ... 57361
         soe, soh = b["soe"], b["soh"]
@@ -121,14 +132,15 @@ class SolarEdgeDriver(VendorModbusDriver):
             elif s[9] == CMD_EXPORT:
                 mode, set_w = Mode.DISCHARGE, int(q["discharge_limit"] or 0)
         self.last_quota = q
-        return Actual(online=True, soc=soe, power_w=q["battery_power"], mode=mode, set_power_w=set_w, temp_c=q["temp"],
+        return Actual(online=True, soc=soe, power_w=q["battery_power"], pv_w=q["pv"], mode=mode, set_power_w=set_w, temp_c=q["temp"],
                       soh=soh if soh is not None and 0 < soh <= 100 else None, own_kwh=(q["charged"], q["discharged"]) if complete else None)
 
     async def _probe(self) -> dict[str, Any]:
         self._units = None                                             # (looked for again: one may have been added)
         b = await self._batteries()
         info = await self.optional(self.holding, 57616, 56)          # model, version, serial, address, rated energy, limits
-        out: dict[str, Any] = {"soc": b["soe"], "power_w": b["battery_power"], "model": "SolarEdge battery"}
+        out: dict[str, Any] = {"soc": b["soe"], "power_w": b["battery_power"], "pv_w": await self._solar(b["battery_power"]),
+                               "model": "SolarEdge battery"}
         if info:
             rated, mc, md = f32(info, 50) or 0.0, f32(info, 52) or 0.0, f32(info, 54) or 0.0
             for off, wh in list((await self._found()).items())[1:]:
@@ -148,6 +160,7 @@ class SolarEdgeDriver(VendorModbusDriver):
 
     async def set_reserve(self, level: int, on: bool | None = None) -> None:
         await self.client.write_multiple(RESERVED, to_f32(level))
+        self._kept_at = float("-inf")
 
     async def _set(self, cur: list[int], addr: int, values: list[int]) -> None:
         """Write a setting only when it differs from what the inverter holds (they are kept in its memory)."""

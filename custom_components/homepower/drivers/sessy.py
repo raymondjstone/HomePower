@@ -2,7 +2,8 @@
 dongle (HTTP basic authentication). No cloud.
 
   GET  /api/v1/power/status        {"sessy": {"state_of_charge" (0-1), "power" (W, + discharging), "power_setpoint" (W),
-                                    "pack_voltage"}, "renewable_energy_phase1..3": {"power"}}
+                                    "pack_voltage"}, "renewable_energy_phase1..3": {"power"}}   (solar its clamps measure
+                                    on the house's own inverters: the battery itself has no panels, #996)
   GET  /api/v1/energy/status       {"sessy_energy": {"import_wh", "export_wh"}}
   GET  /api/v1/ota/status          {"self": {"installed_firmware": {"version"}}}
   GET  /api/v1/power/active_strategy, POST the same with {"strategy": ...}
@@ -83,7 +84,7 @@ class SessyDriver(LocalHttpDriver):
             mode, set_w = None, None
         else:
             mode, set_w = (Mode.HOLD, 0) if abs(sp) < 1 else ((Mode.DISCHARGE if sp > 0 else Mode.CHARGE), int(abs(sp)))
-        return Actual(online=True, soc=soc, power_w=None if power is None else -power, pv_w=solar, mode=mode, set_power_w=set_w,
+        return Actual(online=True, soc=soc, power_w=None if power is None else -power, pv_ext_w=solar, mode=mode, set_power_w=set_w,
                       firmware=self._firmware, own_kwh=(imp / 1000, exp / 1000) if imp is not None and exp is not None else None)
 
     async def _probe(self) -> dict[str, Any]:

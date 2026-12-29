@@ -269,6 +269,10 @@ class AlertsMixin:
                     note["data"] = {"tag": nid}
                     if raised:                                     # the phone app shows these as buttons on the notification
                         note["data"]["actions"] = self._phone_buttons(key)
+                if domain == "notify" and not self.hass.services.has_service(domain, name) and (st := self.hass.states.get(svc)) is not None:
+                    if st.state == "unavailable":              # (Home Assistant leaves it out without a word)
+                        raise RuntimeError("it is unavailable")
+                    name, note = "send_message", {"entity_id": svc, "title": note["title"], "message": note["message"]}      # a notify entity (#1092)
                 await asyncio.wait_for(self.hass.services.async_call(domain, name, note, blocking=True), PHONE_TIMEOUT_S)
                 await self._phone_ok(svc)
             except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once
@@ -485,8 +489,10 @@ class AlertsMixin:
         # the level is of the batteries that read: one not reading is said, else a fuller one dropping out reads as "low" (#552)
         off = max(0, int(fig.get("total") or 0) - int(fig.get("online") or 0))
         lvl = f"{soc:g}%" + (f"; {off} {'battery' if off == 1 else 'batteries'} not reading" if off else "")
-        # "Full" is 95%: many batteries stop at their own charge ceiling below 100. Switching a heads-up off clears it.
-        await edge("full", s.notify_full and soc >= 95, not s.notify_full or soc < 88, f"The home battery is full ({lvl}).",
+        # "Full" is 95%: many batteries stop at their own charge ceiling below 100, and one that reports a charge limit is full
+        # at that (#1048). Switching a heads-up off clears it.
+        full = min(95.0, (fig.get("full_pct") or 100) - 1)
+        await edge("full", s.notify_full and soc >= full, not s.notify_full or soc < full - 7, f"The home battery is full ({lvl}).",
                    f"The home battery is no longer full ({lvl})." if s.notify_full else "")    # (switched off: just taken down)
         await edge("low", bool(s.notify_low_pct) and soc <= s.notify_low_pct, not s.notify_low_pct or soc > s.notify_low_pct + 5,
                    f"The home battery is low ({lvl}).",

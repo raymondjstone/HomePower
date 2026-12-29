@@ -23,9 +23,11 @@ panel (frontend/*.js)  <- websocket API (websocket_api.py, admin only) ->  manag
                      coordinator (coordinator.py + coord_*.py): the 10 s control loop
                      read all batteries -> decide (core/engine.py, pure) -> send and verify commands
                                                                               |
-                     DeviceAdapter (adapters/)  ->  drivers/: Anker Modbus TCP, EcoFlow cloud API (+ optional MQTT live
-                                                    feed), EcoFlow local Modbus, generic Modbus map, or Home Assistant
-                                                    entities of another integration ("Other battery")
+                     DeviceAdapter (adapters/)  ->  drivers/: Modbus TCP (Anker, EcoFlow STREAM 5000, and the inverters that
+                                                    share vendor_modbus.py), a battery's own local API (local_http.py and
+                                                    others), Home Assistant's MQTT (Hoymiles), EcoFlow's cloud API (+ optional
+                                                    MQTT live feed), a generic Modbus map, or Home Assistant entities of
+                                                    another integration ("Other battery")
 ```
 - `core/` is pure Python with no Home Assistant imports, so the decision logic is unit- and fuzz-tested on its own.
 - A loaded HomePower keeps its manager and coordinator on its config entry (`runtime.py`, `entry.runtime_data`).
@@ -33,7 +35,8 @@ panel (frontend/*.js)  <- websocket API (websocket_api.py, admin only) ->  manag
 
 ## How a cycle decides
 Highest priority first (`core/engine.py`): manual override > backup reserve > grid event > schedule (`core/schedule.py`) >
-goal plan (charge to X % by a time in the cheapest slots: `core/planner.py`) > zero-import battery > paid export; then,
+charging while importing is paid for > goal plan (charge to X % by a time in the cheapest slots: `core/planner.py`) >
+zero-import battery > soaking up solar while exporting costs money > paid export; then,
 for batteries still without an instruction, peak shaving / export limiting, and finally handing back the ones HomePower
 forced earlier. The day plan (`core/dayplan.py`: where stored energy is worth most until refilling is cheapest) decides
 the paid-export half-hours and when to hold charge for dearer hours later. Safety clamps always apply:
@@ -41,7 +44,7 @@ device limits, charge-level limits with hysteresis, load rules and the overall c
 (EcoFlow's cloud) get Hold / Charge through their backup reserve, with the measured charge rate used in plans.
 
 ## Open questions
-- Hardware: commands have been run against simulators and published register maps only; Test control and the hardware
+- Hardware: for most models (all but the Anker SOLIX X1) commands have been run against simulators and published register maps only; Test control and the hardware
   report are how real batteries get proven (README, "Known limits").
 - EcoFlow STREAM 5000 series over the cloud: the command set is taken from EcoFlow's document but untested on hardware.
 - EcoFlow local Modbus: the sign of the power setpoint is assumed (+ charging); Test control checks it.

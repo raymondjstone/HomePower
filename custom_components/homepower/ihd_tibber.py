@@ -22,10 +22,12 @@ NAME = "Tibber Pulse"
 
 class TibberPulse:
     def __init__(self, hass: HomeAssistant, conf: dict[str, Any], session: Any = None) -> None:
-        from homeassistant.helpers.aiohttp_client import async_get_clientsession
+        if session is None:
+            from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
+            session = async_get_clientsession(hass)
         self.hass, self.conf = hass, conf
-        self.client = TibberBridgeClient(session or async_get_clientsession(hass), str(conf["host"]), str(conf["password"]),
+        self.client = TibberBridgeClient(session, str(conf["host"]), str(conf["password"]),
                                          int(conf.get("node") or 1))
         self.reading: tb.TibberReading | None = None
         self.at: float | None = None
@@ -35,6 +37,9 @@ class TibberPulse:
         self._unsub: Callable[[], None] | None = None
         self._busy = False
         self._stopped = False
+        self._frame: bytes = b""
+        self._frame_at = 0.0           # monotonic time the newest frame was first seen
+        self._sums = False             # a frame has passed its checksum: from then on one that does not is left out
 
     @property
     def uid(self) -> str:
@@ -64,8 +69,17 @@ class TibberPulse:
 
     async def poll(self) -> None:
         try:
-            self.reading = tb.reading(tb.sml_values(await self.client.frame()))
-            self.at, self.error = time.monotonic(), ""
+            data = await self.client.frame()
+            got, now = tb.reading(tb.sml_values(data)), time.monotonic()
+            if tb.sound(data):
+                self._sums = True
+            elif self._sums:
+                raise tb.TibberError("the last frame came damaged (its checksum is wrong), so it is left out")
+            if data != self._frame:
+                self._frame, self._frame_at = data, now
+            elif now - self._frame_at > tb.SAME_S:         # the bridge serves the last frame for ever (#979)
+                raise tb.TibberError("the Pulse has stopped sending: the bridge has only an old reading (is its battery flat?)")
+            self.reading, self.at, self.error = got, now, ""
         except TibberAuthError as err:
             self.auth_failed, self.error = True, str(err)     # not asked again with a refused password until saved again
             _LOGGER.warning("Tibber Pulse: %s", err)

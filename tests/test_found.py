@@ -106,3 +106,72 @@ def test_zendure_found_by_its_announced_name():
     assert did == "z" and update["connection"]["serial"] == "A1B2C3D4E5F6"      # added by hand: learns its MAC
     assert match_known({"z": zen}, "anker", "192.168.1.40", 80, "A1B2C3D4E5F6") == (None, None)
     assert known_hosts({"z": zen}) == {"192.168.1.40"}          # the Anker scan leaves it alone too
+
+
+# ---------------------------------------------------------------- the same battery or meter added twice (#1007)
+
+def _bat(did, kind, conn=None, **kw):
+    return {"device_id": did, "name": did.title(), "kind": kind, "connection": conn or {}, **kw}
+
+
+def test_a_battery_already_here_is_recognised_under_another_name():
+    from hp.core.found import same_battery
+
+    here = {"sun": _bat("sun", "sunsynk_hybrid", {"host": "10.0.0.5", "port": 502, "unit_id": 1}, driver="sunsynk"),
+            "eco": _bat("eco", "ecoflow_stream_5000", {"sn": "BK11ABC", "region": "eu"}, driver="ecoflow_stream"),
+            "hoy": _bat("hoy", "hoymiles_ms", {"device_id": "MSA-280"}, driver="hoymiles"),
+            "ent": _bat("ent", "custom", entities={"soc": "sensor.soc", "power": "sensor.p"})}
+    at = lambda **kw: {"host": "10.0.0.5", "port": 502, "unit_id": 1, **kw}
+    for new, name in (
+            (_bat("x", "x", at(host=" 10.0.0.5 "), driver="sunsynk"), "Sun"),
+            (_bat("x", "x", at(unit_id=2), driver="sunsynk"), None),                 # the second inverter behind the gateway
+            (_bat("x", "x", at(port=503), driver="sunsynk"), None),
+            (_bat("x", "x", at(map={"soc": 1}), driver="modbus_generic"), None),      # its registers described by hand: another part of it
+            (_bat("x", "x", {"host": "10.0.0.9", "port": 502, "unit_id": 1, "serial": "bk11abc"}, driver="ecoflow_modbus"), "Eco"),
+            (_bat("x", "x", {"sn": "BK11ABD"}, driver="ecoflow_stream"), None),
+            (_bat("x", "x", {"device_id": "msa-280"}, driver="hoymiles"), "Hoy"),
+            (_bat("x", "custom", entities={"soc": "sensor.soc", "power": "sensor.p2"}), None),
+            (_bat("x", "custom", entities={"soc": "sensor.other", "power": "sensor.p"}), "Ent"),
+            (_bat("sun", "x", at(), driver="sunsynk"), None)):                        # itself, edited
+        assert same_battery(new, here) == name, new
+
+
+def test_two_maps_on_one_device_and_a_new_battery_at_an_old_address_are_not_the_same():
+    from hp.core.found import same_battery
+
+    conn = {"host": "10.0.0.7", "port": 502, "unit_id": 1}
+    here = {"g": _bat("g", "x", {**conn, "map": {"soc": 1}}, driver="modbus_generic")}
+    assert same_battery(_bat("n", "x", {**conn, "map": {"soc": 2}}, driver="modbus_generic"), here) is None
+    assert same_battery(_bat("n", "x", {**conn, "map": {"soc": 1}}, driver="modbus_generic"), here) == "G"
+    here = {"a": _bat("a", "x", {**conn, "serial": "AAA1"}, driver="anker_modbus")}
+    assert same_battery(_bat("n", "x", {**conn, "serial": "BBB2"}, driver="anker_modbus"), here) is None
+    assert same_battery(_bat("n", "x", dict(conn), driver="anker_modbus"), here) == "A"
+    # an Anker's Modbus serial lacks its last character: two of them may read the same, at two addresses
+    assert same_battery(_bat("n", "x", {**conn, "host": "10.0.0.8", "serial": "AAA1"}, driver="anker_modbus"), here) is None
+
+
+def test_a_meter_already_here_is_recognised_under_another_name():
+    from hp.core.meters import same_meter
+
+    here = {"m": {"meter_id": "m", "name": "Main", "kind": "anker_smart_meter_gen2", "connection": {"host": "10.0.0.3", "port": 502, "unit_id": 1}, "channels": []},
+            "s": {"meter_id": "s", "name": "Shelly", "kind": "shelly", "channels": [{"entity": "sensor.a", "role": "grid"}, {"entity": "sensor.b", "role": "none"}]}}
+    net = lambda kind, **kw: {"meter_id": "x", "kind": kind, "connection": {"host": "10.0.0.3", "port": 502, "unit_id": 1, **kw}}
+    ent = lambda *c: {"meter_id": "x", "kind": "entities", "channels": [{"entity": e, "role": r} for e, r in c]}
+    assert same_meter(net("anker_smart_meter_gen2"), here) == "Main"
+    assert same_meter(net("anker_smart_meter_gen2", unit_id=2), here) is None and same_meter(net("opendtu"), here) is None
+    assert same_meter(ent(("sensor.a", "grid")), here) == "Shelly"
+    assert same_meter(ent(("sensor.a", "house")), here) is None and same_meter(ent(("sensor.b", "none")), here) is None
+    assert same_meter({**here["m"]}, here) is None                                    # itself, edited
+
+
+def test_where_a_batterys_commands_go():
+    # #1012: a name, a sensor or a limit changes nothing; an address, a control or the way in does
+    from core.found import another_battery, commanded_at
+    a = _bat("a", "sungrow_sh", {"host": "10.0.0.5", "serial": "S1"}, driver="sungrow")
+    assert commanded_at(a) == commanded_at({**a, "name": "New", "max_charge_w": 5, "entities": {"soc": "sensor.x"}})
+    for other in ({"connection": {"host": "10.0.0.6"}}, {"connection": {"host": "10.0.0.5", "unit_id": 2}}, {"driver": "solis"},
+                  {"entities": {"mode": "select.m"}}):
+        assert commanded_at(a) != commanded_at({**a, **other}), other
+    moved = {**a, "connection": {"host": "10.0.0.6", "serial": "S1"}}
+    assert not another_battery(a, moved) and not another_battery(a, {**a, "connection": {"host": "10.0.0.6"}})
+    assert another_battery(a, {**a, "connection": {"host": "10.0.0.5", "serial": "S2"}}) and another_battery(a, {**a, "driver": "solis"})

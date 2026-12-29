@@ -153,3 +153,20 @@ def test_how_late_a_meter_is_is_found_out_from_what_the_batteries_do():
     assert g.delay_s == 10.0
     g.learn("another meter", 500.0, 0.0, 610.0)
     assert g.delay_s == 0.0
+
+
+@pytest.mark.parametrize("says_ac", [False, True])
+def test_a_battery_with_its_own_panels_does_not_swing_with_a_slow_meter(says_ac):
+    """2.5 kW of its own sun, a house of 500 W then 1,200 W, a reading every 30 s and a decision every 10 s: charging more from
+    the panels leaves less for the house, and the meter's next reading shows it (#1034)."""
+    lag, p, pv, sets, reading = GridLag(), 0.0, 2500.0, [], (0.0, 0.0)
+    for k in range(60):
+        t, house = 10.0 * k, 500.0 if k < 30 else 1200.0
+        if k % 3 == 0:
+            reading = (t, house - (pv - p))
+        lag.note(t, {"a": Actual(online=True, power_w=p, pv_w=pv, ac_w=pv - p if says_ac else None)})
+        new = p - lag.now_w(reading[1], t - reading[0], t)                 # keep the grid at 0
+        if abs(new - p) > 1:
+            sets.append(round(new))
+        p = new
+    assert sets == [2000, 1300]

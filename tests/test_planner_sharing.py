@@ -1,7 +1,9 @@
 """Batteries that share a house import limit are all charged at the cheap rate where there is room for it (#724)."""
 from datetime import datetime, timedelta, timezone
 
-from core.planner import Need, plan_charge
+import pytest
+
+from core.planner import Need, _cost, _plan, plan_charge, power_now
 from core.rates import Slot
 
 NOW = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
@@ -34,3 +36,152 @@ def test_another_order_than_price_is_kept_to():
     needs = [Need("quick", 20, 4000, 3000, 100, efficiency=0.95), Need("slow", 60, 4600, 1000, 100, efficiency=0.92)]
     allocs, unmet = plan_charge(NOW, SLOTS[-1].end, needs, SLOTS, 3000, key=green)
     assert not unmet and all(power_at(allocs, s) <= 3000 for s in SLOTS) and all(a.start < NOW + 6 * HALF for a in allocs)
+
+
+# ------------------------------------------------------------------ what a goal's plan knows of the house limits
+
+def test_a_small_battery_gets_to_its_target():
+    # #1017: 25 Wh is 5 % of it, and was taken for nothing
+    for spread in (False, True):
+        for soc, starts in ((95.5, True), (98.5, True), (99.5, False)):
+            allocs, unmet = plan_charge(NOW, SLOTS[-1].end, [Need("tiny", soc, 500, 250, 100)], SLOTS, None, spread=spread)
+            assert bool(allocs) is starts and not unmet and all(a.power_w >= 50 for a in allocs), (soc, allocs)
+    assert not plan_charge(NOW, SLOTS[-1].end, [Need("big", 99.8, 10000, 3000, 100)], SLOTS, None)[0]      # (as before)
+
+
+def test_the_battery_with_the_lower_number_comes_first_under_a_shared_limit():
+    needs = [Need("second", 50, 5000, 2500, 100, efficiency=0.95, priority=1), Need("first", 50, 5000, 2500, 100, efficiency=0.85)]
+    allocs, unmet = plan_charge(NOW, SLOTS[-1].end, needs, SLOTS, 2500)
+    assert not unmet and min(allocs, key=lambda a: a.start).device_id == "first"
+    # no time for both: sharing by need would leave the first one short as well, for the sake of the second
+    allocs, unmet = plan_charge(NOW, SLOTS[2].end, needs, SLOTS, 2500)
+    assert set(unmet) == {"second"}, unmet
+
+
+def world(limits, socs=(20.0,), caps=(10000, 5000), prices=None, now=NOW, goal_w=None, commanded=None, control=True, usage=None, priority=(0, 0, 0)):
+    from core.engine import DevIn, Settings, World
+    from core.goals import Goal
+    from core.models import Actual, Capabilities, DeviceConfig, Mode
+    from core.rates import RateTable
+    slots = SLOTS if prices is None else [Slot(NOW + i * HALF, NOW + (i + 1) * HALF, p) for i, p in enumerate(prices)]
+    devs = [DevIn(DeviceConfig(f"d{i}", f"d{i}", "x", Capabilities(caps[0], caps[1], caps[1], 10, frozenset(Mode), power_control=control), priority=priority[i]),
+                  Actual(online=True, soc=s, power_w=0.0, mode=commanded or Mode.AUTO), commanded=commanded) for i, s in enumerate(socs)]
+    return World(now=now, devices=devs, settings=Settings(**limits), rates=RateTable(slots=slots), grid_w=300.0, usage_wh=usage,
+                 goals=[Goal("g", frozenset(), 100, slots[-1].end.time(), max_power_w=goal_w)])
+
+
+def planned(w):
+    from core.engine import compute
+    return compute(w)
+
+
+def test_a_goal_is_planned_within_the_house_limits():
+    # #1018: at 5 kW it would need two hours; held to 2 kW it needs over four, and must be told so from the start
+    free = planned(world({}))
+    assert len({a.start for a in free.allocs}) == 4 and max(a.power_w for a in free.allocs) == 5000
+    for limits, usage, most in (({"charge_cap_w": 2000}, None, 2000), ({"import_limit_w": 2400}, None, 2000),
+                                ({"import_limit_w": 2500}, lambda _t, h: 500 * h, 2000), ({"import_limit_w": 9000, "charge_cap_w": 1500}, None, 1500)):
+        r = planned(world(limits, usage=usage))
+        assert max(a.power_w for a in r.allocs) == most, limits
+        assert sum(a.power_w for a in r.allocs) / 2 > 8000 and not any("cannot fully" in n for n in r.notes), limits
+    assert max(a.power_w for a in planned(world({"charge_cap_w": 2000}, goal_w=1000)).allocs) == 1000       # the goal's own limit is less
+    r = planned(world({"charge_cap_w": 500}))
+    assert any("cannot fully reach 100%" in n for n in r.notes)                                             # and it says when there is no time
+
+
+def test_a_battery_that_takes_no_power_setting_is_planned_when_the_limit_has_room_for_it():
+    # the house's use is only a guess: whether there is room is seen when it starts
+    r = planned(world({"import_limit_w": 5200}, control=False))
+    assert r.allocs and all(a.power_w == 5000 for a in r.allocs)
+    assert not planned(world({"import_limit_w": 4000}, control=False)).allocs                               # never room for it
+
+
+def test_a_battery_is_not_started_for_next_to_nothing():
+    from core.models import Mode
+    # the half-hour now is the second cheapest: the cheapest later one takes all but 1 % of the battery
+    prices = [0.10, 0.30, 0.05] + [0.30] * 5
+    w = world({}, socs=(74.0,), prices=prices)           # 2600 Wh / 0.92 = 2826: 2500 in the cheapest, 326 now
+    assert planned(w).wants["d0"].mode is Mode.CHARGE
+    w = world({}, socs=(76.0,), prices=prices)           # 2609: 109 Wh now, 1 % of it
+    assert "d0" not in planned(w).wants or planned(w).wants["d0"].mode is not Mode.CHARGE
+    w = world({}, socs=(76.0,), prices=prices, commanded=Mode.CHARGE)      # charging already: it goes on
+    assert planned(w).wants["d0"].mode is Mode.CHARGE
+    # two minutes before the next half-hour, in which it goes on: no reason to wait
+    w = world({}, socs=(60.0,), prices=[0.10] * 8, now=NOW + timedelta(minutes=28))
+    assert planned(w).wants["d0"].mode is Mode.CHARGE
+
+
+def test_goals_of_their_own_share_the_house_limit():
+    # #1018: each planned as if the whole limit were its own, and the half-hours held twice what they could give
+    from dataclasses import replace
+
+    from core.goals import Goal
+    w = world({"charge_cap_w": 3000}, socs=(50.0, 60.0))
+    goals = [Goal("late", frozenset({"d1"}), 100, (NOW + 22 * HALF).time()), Goal("early", frozenset({"d0"}), 100, (NOW + 18 * HALF).time())]
+    for spread in (False, True):
+        r = planned(replace(w, goals=goals, settings=replace(w.settings, spread_charge=spread)))
+        assert all(power_at(r.allocs, s) <= 3000 for s in SLOTS) and not any("cannot fully" in n for n in r.notes), r.notes
+        assert {a.price for a in r.allocs if a.goal == "early"} == {0.07}                      # the one due first has its pick
+        assert sum(a.power_w for a in r.allocs if a.goal == "late") / 2 > 4200
+    both = planned(replace(w, goals=[Goal("a", frozenset({"d0"}), 80, (NOW + 18 * HALF).time()), Goal("b", frozenset({"d0"}), 100, (NOW + 22 * HALF).time())]))
+    assert max(power_at([a for a in both.allocs if a.goal == g], s) for g in "ab" for s in SLOTS) == 3000      # one battery's two goals are one charge
+
+
+def test_dear_half_hours_are_taken_after_the_cheap_ones_first_then_just_before_them():
+    # #1018: at one price the earliest came first, so what the night could not give was bought the evening before
+    def times(soc, spread):
+        allocs, unmet = plan_charge(NOW, SLOTS[-1].end, [Need("a", soc, 20000, 2000, 100)], SLOTS, None, spread=spread)
+        assert not unmet
+        return sorted((a.start - NOW) // HALF for a in allocs if a.price == 0.30)
+    for spread in (False, True):
+        assert times(70, spread) == []                                                       # 6.5 kWh: the cheap hours do
+    assert times(55, False) == [16, 17]                                                      # 9.8 kWh of 8
+    assert times(20, False) == [6, 7, *range(16, 24)]                                        # 17.4: all after, then the nearest before
+    assert set(times(55, True)) <= set(range(16, 24))
+    flat = [Slot(s.start, s.end, 0.2) for s in SLOTS]
+    allocs, _ = plan_charge(NOW, SLOTS[-1].end, [Need("a", 90, 20000, 2000, 100)], flat, None)
+    assert min(a.start for a in allocs) == NOW                                               # one price all day: as soon as possible
+
+
+@pytest.mark.parametrize("makes", [
+    [(6000, 3000, False), (6000, 3000, False)],                             # two alike, power can be set
+    [(6000, 2500, True), (6000, 2500, True)],                               # at their own rate only
+    [(10000, 2500, False), (5000, 2500, True)],
+])
+@pytest.mark.parametrize("spread", [False, True])
+def test_batteries_that_share_a_limit_do_not_swap_places_all_night(makes, spread):
+    """The limit is enough for one at a time: the one that charges carries on, though the other needs more by now (#1156)."""
+    soc, on, changes = [31.0, 30.0], [False, False], 0
+    slots = [Slot(NOW + i * HALF, NOW + (i + 1) * HALF, 0.07) for i in range(20)]
+    for minute in range(0, 600):
+        now = NOW + timedelta(minutes=minute)
+        needs = [Need(f"b{i}", int(soc[i]), cap, most, 90, fixed_rate=fixed, charging=on[i]) for i, (cap, most, fixed) in enumerate(makes)]
+        allocs, _ = plan_charge(now, slots[-1].end, needs, slots, 3000, spread=spread)
+        power = [power_now(allocs, f"b{i}", now) for i in (0, 1)]
+        assert sum(power) <= 3000
+        changes += sum((p > 0) != was for p, was in zip(power, on))
+        on = [p > 0 for p in power]
+        soc = [min(100.0, x + p / 60 * .92 / makes[i][0] * 100) for i, (x, p) in enumerate(zip(soc, power))]
+    assert min(soc) >= 89 and changes <= 12, (soc, changes)
+
+
+def test_one_that_needs_much_longer_goes_before_the_one_that_is_charging():
+    # least time to spare first: an hour more counts, a few minutes more do not stop what is charging (#1156)
+    def first(slow_soc):
+        needs = [Need("slow", slow_soc, 4000, 1000, 100), Need("quick", 30, 10000, 3000, 100, charging=True)]
+        allocs, _ = _plan(SLOTS[8].start, SLOTS[16].start, needs, SLOTS[8:16], 3000, 0.92, share=False, tight=True)
+        return power_at(allocs, SLOTS[8], "slow")
+    assert first(20) == 1000 and first(39) == 0            # 3.5 h and 2.65 h, against 2.54 h
+
+
+def test_a_way_of_sharing_that_is_as_good_and_stops_nothing_is_kept():
+    """Which way of sharing came out best changed with one step of a charge level, and the batteries took turns (#1156)."""
+    now = SLOTS[8].start + timedelta(minutes=26)
+
+    def plan(soc, charging):
+        needs = [Need("a", 20, 10000, 3000, 90), Need("b", soc, 5000, 2500, 90, fixed_rate=True, charging=charging)]
+        return plan_charge(now, SLOTS[-1].end, needs, SLOTS, 3000)
+    for soc in (44, 47, 50):
+        carried, fresh = plan(soc, True), plan(soc, False)
+        assert power_now(carried[0], "b", now) == 2500 and power_now(fresh[0], "b", now) == 0, soc
+        assert _cost(carried[0], None) <= 1.02 * _cost(fresh[0], None) and sum(carried[1].values()) <= sum(fresh[1].values()) + 50

@@ -29,4 +29,9 @@ print("StaticPathConfig fields:", list(inspect.signature(http.StaticPathConfig).
 for n in ["websocket_command","require_admin","async_response","event_message","async_register_command"]:
     print(n, hasattr(wa, n)); ok &= hasattr(wa, n)
 print("coordinator async_add_listener / async_update_listeners:", hasattr(DataUpdateCoordinator, "async_add_listener"), hasattr(DataUpdateCoordinator, "async_update_listeners"))
+from homeassistant.const import UnitOfEnergy, UnitOfPower
+from custom_components.homepower.core.meter import _ENERGY_KWH, POWER_W, unit_key
+new = [u.value for u in UnitOfPower if unit_key(u.value) not in POWER_W] + [u.value for u in UnitOfEnergy if unit_key(u.value) not in _ENERGY_KWH]
+print(("OK  " if not new else "BAD ") + "every unit of power and energy is known (#1025)", new or "")
+ok &= not new
 print("ALL OK" if ok else "PROBLEMS")

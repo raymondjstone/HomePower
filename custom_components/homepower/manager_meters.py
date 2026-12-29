@@ -58,6 +58,12 @@ class MetersMixin:
                for o in self.meters.values()):
             raise ValidationError("that X1's meter is already here")
 
+    def _check_meter_not_twice(self, m: dict[str, Any]) -> None:
+        from .core.meters import same_meter
+
+        if m["meter_id"] not in self.meters and (name := same_meter(m, self.meters)) is not None:
+            raise ValidationError(f"HomePower already reads this as {name}: added twice, it would be counted twice")
+
     @staticmethod
     def _same_address(a: dict[str, Any], b: dict[str, Any]) -> bool:
         ca, cb = a.get("connection") or {}, b.get("connection") or {}
@@ -106,11 +112,14 @@ class MetersMixin:
         if new and m["meter_id"] in self.meters:
             raise ValidationError("A meter with that name already exists. Give this one a different name.")
         self._check_x1_meter(m)
+        self._check_meter_not_twice(m)
         had = {c.get("entity") for c in (self.meters.get(m["meter_id"]) or {}).get("channels", [])}     # only a newly picked one
         old = self.meters.get(m["meter_id"])
         if old is not None and old != m and self.coordinator is not None:
             # an output limit HomePower lowered goes back first, through the meter as it was (#498; never raises)
             await self.coordinator.release_curtail(m["meter_id"])
+            if self.meters.get(m["meter_id"]) is not old:
+                return m                # saved again, or deleted, meanwhile: the last thing asked counts (#1082)
         self.check_not_a_socket([c.get("entity") for c in m.get("channels", []) if c.get("entity") not in had],
                                 "a solar inverter's reading" if solar_only(m) else "a smart meter's reading")
         gone = self._circuit_ids()
@@ -146,15 +155,14 @@ class MetersMixin:
         if self.coordinator is not None:                 # an output limit HomePower lowered goes back first (#498; never raises)
             await self.coordinator.release_curtail(meter_id)
         gone = self._circuit_ids()
-        self.meters.pop(meter_id)
+        self.meters.pop(meter_id, None)             # (deleted twice at once: gone already)
         self._drop_circuits(gone - self._circuit_ids())
         self._forget_suppressed(meter_id)
         self._remove_meter_entities(meter_id)
         if self.coordinator is not None:                 # its energy totals: a new meter with the same name starts from zero
             from .core.meters import meter_energy_keys, meter_house_key
             for key in (*meter_energy_keys(meter_id), meter_house_key(meter_id)):
-                for end in ("_in", "_out"):
-                    self.coordinator.meter.totals.pop(key + end, None)
+                self.coordinator.meter.forget(key)
             for key in [k for k in self.coordinator.meter.totals if k.startswith(f"mcount:{meter_id}:")]:
                 self.coordinator.meter.totals.pop(key)            # its last counter readings
         await self._apply()

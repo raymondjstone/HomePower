@@ -1,14 +1,15 @@
 """The vendor Modbus TCP drivers (#455, #458-#461, #463-#465, #467, #468) against a fake device: two register banks (holding
 and input), every write logged, and failures by address (an exception reply, or the link dropping)."""
-import asyncio
+from dataclasses import replace
 
 import pytest
 
+from one_loop import run
 from core.models import Capabilities, Desired, DeviceConfig, Mode
 from core.reconcile import clamp, diff
 from hp.drivers import modbus as modbus_mod
 from hp.drivers.modbus import ModbusError, ModbusTcpClient
-from hp.drivers.vendor_modbus import VendorModbusDriver, pct, s32, text, u32, words32
+from hp.drivers.vendor_modbus import VendorModbusDriver, ac_side, pct, s16, s32, text, u32, words32
 from hp.drivers.alphaess import AlphaEssDriver, dispatch_block
 from hp.drivers.huawei import HuaweiDriver
 from hp.drivers.marstek import MarstekDriver
@@ -22,10 +23,6 @@ from hp.drivers.sigenergy import SigenergyDriver
 from hp.drivers.solaredge import SolarEdgeDriver, f32, to_f32, u64
 
 ALL = frozenset(Mode)
-
-
-def run(c):
-    return asyncio.run(c)
 
 
 class FakeModbus:
@@ -235,8 +232,11 @@ def test_alphaess():
     p = run(d.probe())
     assert p["serial"] == "ALPH" and p["capacity_wh"] == 10100 and p["max_charge_w"] == 5000
     b[0x1B] = 0
-    fake.put("h", 0x0100, b)
-    assert run(d.read()).soh is None
+    for low, temp in ((0, 21.5), ((-15) & 0xFFFF, -1.5), (180, 18.0), (300, 21.5)):      # the coldest cell decides (#986)
+        b[0x0D] = low
+        fake.put("h", 0x0100, b)
+        a = run(d.read())
+        assert (a.temp_c, a.inner_temp_c) == (temp, 21.5) and a.soh is None
     fake.fail[("h", 0x0743)] = 2
     assert run(d.probe())["serial"] is None
 
@@ -283,10 +283,14 @@ def test_huawei():
     assert run(d.read()).grid_w is None
     # two LUNA2000 stacks: the two together, not the first alone (#755)
     fake.put("h", 37760, [430, 0, 2, 0, 0, *words32(-4000)])
-    fake.put("h", 37780, [*words32(30000), *words32(20000)])
+    fake.put("h", 37780, [*words32(41930912), *words32(2085396)])          # (as a real one reads, #988)
+    fake.put("h", 37753, [*words32(17655), *words32(10000)])
     a = run(d.read())
     assert a.soc == 43 and a.power_w == -4000 and a.own_kwh == (300, 200) and a.status == "running"
     assert run(d.probe())["power_w"] == -4000
+    fake.fail[("h", 37753)] = 2                          # the second not answered: the total, where that is
+    fake.put("h", 37780, [*words32(30000), *words32(20000)])
+    assert run(d.read()).own_kwh == (300, 200)
     fake.fail[("h", 37780)] = 2
     assert run(d.read()).own_kwh == (123.45, 100.0)
     fake.fail[("h", 37760)] = 2
@@ -324,6 +328,13 @@ def test_marstek(model):
     assert run(d.read()).mode is Mode.HOLD
     run(d.apply(Desired(Mode.AUTO)))
     assert fake.writes[-2:] == [(42010, [0]), (42000, [0x55BB])]
+    # as a real Venus reads: its electronics 6 degrees above its coldest cell (#986)
+    one = 1 if model == "e_v12" else 10
+    fake.put("h", 35010, [4 * one, (-1 * one) & 0xFFFF])
+    a = run(d.read())
+    assert (a.temp_c, a.inner_temp_c) == (-1, 31.2) and d.last_quota["max_cell_temp"] == 4
+    fake.fail[("h", 35010)] = 2                          # a version without them: the only one there is
+    assert run(d.read()).temp_c == 31.2
     fake.fail[("h", 35000)] = 2
     assert run(d.read()).temp_c is None
     fake.put("h", 31000, [0x5645, 0])
@@ -348,10 +359,13 @@ def test_solis():
     fake.put("i", 33133, [520, (-35) & 0xFFFF, 1, 0, 0, 0, 70, 97])
     fake.put("i", 33149, words32(1800))
     fake.put("i", 33079, words32(-2000))
-    fake.put("i", 34351, [405])
+    fake.put("i", 34350, [385, 405])
     a = run(d.read())
-    assert a.soc == 70 and a.power_w == -1800 and a.soh == 97 and a.temp_c == 40.5 and a.mode is Mode.AUTO
+    assert a.soc == 70 and a.power_w == -1800 and a.soh == 97 and a.temp_c == 38.5 and a.inner_temp_c == 40.5 and a.mode is Mode.AUTO
     assert d.last_quota["direction"] == "discharging" and d.last_quota["active_power"] == -2000
+    fake.put("i", 33149, words32(-1800))                 # firmware that gives it signed (#989)
+    assert run(d.read()).power_w == -1800 and d.last_quota["battery_power"] == 1800 and run(d.probe())["power_w"] == -1800
+    fake.put("i", 33149, words32(1800))
     fake.put("i", 33133, [520, 35, 0, 0, 0, 0, 70, 0])
     a = run(d.read())
     assert a.power_w == 1800 and a.soh is None
@@ -366,7 +380,10 @@ def test_solis():
     assert a.mode is Mode.DISCHARGE and a.set_power_w == 1000
     run(d.apply(Desired(Mode.AUTO)))
     assert fake.writes[-1] == (43135, [0])
-    fake.fail[("i", 34351)] = 2
+    fake.put("i", 34350, [(-15) & 0xFFFF, (-5) & 0xFFFF])
+    a = run(d.read())
+    assert a.temp_c == -1.5 and a.inner_temp_c == -0.5
+    fake.fail[("i", 34350)] = 2
     assert run(d.read()).temp_c is None
     p = run(d.probe())
     assert p["model"] == "Solis hybrid" and p["power_w"] is None
@@ -412,9 +429,27 @@ def test_sungrow():
     d4, _, _ = make(SungrowDriver, fake)
     run(d4.apply(Desired(Mode.AUTO)))
     assert len(fake.writes) == n and fake.h[13049] == 3
-    fake.fail[("i", 5213)] = 2
+    fake.fail[("i", 5213)] = 2                           # some SH-RS: the power without a direction, and the flow's bits (#987)
+    for flow, raw, w in ((0x02, 1400, 1400), (0x05, 1400, -1400), (0x00, 0, 0), (0x01, 1400, None), (0x06, 1400, None), (0x02, 0xFFFF, None)):
+        fake.put("i", 13000, [flow])
+        fake.put("i", 13021, [raw])
+        a = run(d.read())
+        assert a.power_w == w and d.last_quota.get("battery_power") == (None if w is None else -w), (flow, raw)
+    fake.fail[("i", 13000)] = 2
+    assert run(d.read()).power_w is None
+    # what its management allows now: 7 A in and 39 A out of a cold pack at 274.3 V, in whole hundreds of watts
+    assert a.avail_charge_w is None and a.avail_discharge_w is None
+    fake.put("i", 13019, [2743])
+    fake.put("i", 5634, [7, 39])
     a = run(d.read())
-    assert a.power_w is None
+    assert (a.avail_charge_w, a.avail_discharge_w) == (1900, 10600) and d.last_quota["bms_max_charge"] == 7
+    for volts, amps in ((2743, [0, 0xFFFF]), (0xFFFF, [7, 39]), (0, [7, 39])):
+        fake.put("i", 13019, [volts])
+        fake.put("i", 5634, amps)
+        a = run(d.read())
+        assert a.avail_charge_w is None and a.avail_discharge_w is None
+    fake.fail[("i", 5634)] = 2
+    assert run(d.read()).avail_charge_w is None
     fake.put("i", 13022, [555, 0, 231])
     assert run(d.read()).soh is None
     fake.put("i", 4989, [0x5341, 0])
@@ -427,6 +462,52 @@ def test_sungrow():
 
 
 # ---------------------------------------------------------------- SolaX
+def test_solax_gen5_and_gen6():
+    """#990: three or four solar inputs and two batteries, told by the inverter's serial."""
+    def one(serial, protocol=101):
+        d, fake, _ = make(SolaxDriver)
+        fake.put("h", 0x00, [int.from_bytes(serial.encode()[i:i + 2], "big") for i in range(0, 14, 2)])
+        fake.put("h", 0x82, [protocol])
+        fake.put("i", 0x0A, [1200, 800])
+        fake.put("i", 0x16, [(-600) & 0xFFFF, 0, 24, 0, 0, 0, 77])
+        fake.put("i", 0x2C, [300, 0, 40, 0, 50])
+        fake.put("i", 0x3C, [64])
+        fake.put("i", 0x124, [500, 0, 0, 0, 0, (-900) & 0xFFFF, 0, 0, 0, 55, 66, 0, 0, (-3) & 0xFFFF])
+        return d, fake
+    d, _ = one("H34T1000000000")                         # Gen4: the same registers are something else there
+    a = run(d.read())
+    assert (a.soc, a.power_w, a.pv_w, a.temp_c) == (77, -600, 2000, 24)
+    d, fake = one("H3BC2500000000")                      # an X3-Ultra
+    a = run(d.read())
+    assert (a.soc, a.power_w, a.pv_w, a.temp_c) == (64, -1500, 2500, -3) and d.last_quota["soc_1"] == 77
+    p = run(d.probe())
+    assert p["soc"] == 64 and p["power_w"] == -1500
+    fake.put("i", 0x3C, [0])                             # both together not given: the lower one
+    assert run(d.read()).soc == 55
+    fake.put("i", 0x16, [0, 0, 24, 0, 0, 0, 0])          # only the second port is in use
+    assert run(d.read()).soc == 55
+    fake.put("i", 0x12D, [0])                            # no second battery
+    fake.put("i", 0x16, [(-600) & 0xFFFF, 0, 24, 0, 0, 0, 77])
+    a = run(d.read())
+    assert (a.soc, a.power_w, a.pv_w, a.temp_c) == (77, -600, 2500, 24)
+    fake.fail[("i", 0x124)] = 2
+    assert run(d.read()).pv_w == 2000
+    for protocol, pv, soc in ((101, 2540, 64), (99, 2350, 66)):
+        d, fake = one("10K0800000000A", protocol)        # an X3-Hybrid-G4 Pro
+        a = run(d.read())
+        assert (a.pv_w, a.soc, a.power_w) == (pv, soc, -1500), protocol
+    fake.fail[("i", 0x2C)] = 2
+    assert run(d.read()).pv_w == 2500
+    d, fake = one("H3BC2500000000")
+    fake.fail[("h", 0x82)] = 2                           # its protocol not answered: read as an early one
+    assert run(d.read()).soc == 66
+    d, fake = one("H3BC2500000000")
+    fake.fail[("h", 0x00)] = 2
+    assert run(d.read()).pv_w == 2000
+    del fake.fail[("h", 0x00)]
+    assert run(d.read()).pv_w == 2500                    # answered the next time
+
+
 def test_solax():
     d, fake, _ = make(SolaxDriver)
     fake.put("i", 0x0A, [1200, 800])
@@ -435,12 +516,13 @@ def test_solax():
     a = run(d.read())
     assert a.soc == 77 and a.power_w == -600 and a.pv_w == 2000 and a.grid_w == -500 and a.temp_c == 24 and a.mode is Mode.AUTO
     run(d.apply(Desired(Mode.CHARGE, 2500, target_soc=90)))
-    assert fake.writes[-1] == (0x7C, [1, 1, 2500, 0, 0, 0, 180, 90, 0, 0, 0, 0, 0])
+    assert fake.writes[-1] == (0x7C, [1, 1, 500, 0, 0, 0, 180, 90, 0, 0, 0, 0, 0])      # 2500 less 2000 of solar (#1001)
     a = run(d.read())
     assert a.mode is Mode.CHARGE and a.set_power_w == 2500
     run(d.apply(Desired(Mode.DISCHARGE, 1000)))
-    assert fake.writes[-1][1][2:4] == words32(-1000, "little")
+    assert fake.writes[-1][1][2:4] == words32(-3000, "little")
     run(d.apply(Desired(Mode.HOLD)))
+    assert fake.writes[-1][1][2:4] == words32(-2000, "little")       # the house takes 2100 W: all the solar
     assert run(d.read()).set_power_w == 0
     run(d.apply(Desired(Mode.AUTO)))
     assert fake.writes[-1] == (0x7C, [0] * 13) and run(d.read()).mode is Mode.AUTO
@@ -454,6 +536,9 @@ def test_foxess(model):
     base = 31036 if model == "h3" else 31022
     fake.put("h", base, [(-900) & 0xFFFF, 0, 48])
     a = run(d.read())
+    assert a.temp_c == d.last_quota["temp"]
+    fake.put("h", base + 1, [(-25) & 0xFFFF])            # (#991: what charging in the cold goes by)
+    assert run(d.read()).temp_c == -2.5
     assert a.soc == 48 and a.power_w == 900 and a.mode is Mode.AUTO
     run(d.apply(Desired(Mode.CHARGE, 1500)))
     want = [(-1500) & 0xFFFF] if model != "h3" else words32(-1500)
@@ -503,7 +588,7 @@ def test_victron():
     fake.put("h", 2902, [1])
     vebus.fail[("h", 23)] = 2                         # no output power from this Multi: every load taken as being on it
     a = run(d.read())
-    assert a.soc == 66 and a.power_w == -300 and a.grid_w == -50 and a.pv_w == 500 and a.load_w == 1200 and a.mode is Mode.AUTO
+    assert a.soc == 66 and a.power_w == -300 and a.grid_w == -50 and (a.pv_w, a.pv_ext_w) == (200, 300) and a.load_w == 1200 and a.mode is Mode.AUTO
     run(d.apply(Desired(Mode.CHARGE, 1500)))
     assert saved[-1] == {"ess_mode": 1}
     assert vebus.writes == [(37, [733]), (40, [733]), (41, [733])] and fake.writes[-1] == (2902, [3])
@@ -548,7 +633,8 @@ def test_victron_leaves_what_is_on_the_grid_side_out_of_the_setpoint():
     fake.put("h", 850, [200])
     fake.put("h", 2902, [1])
     vebus.put("h", 23, [30, 0, 0])
-    assert run(d.read()).pv_w == 1200 and d.last_quota["pv_grid"] == 1000
+    a = run(d.read())
+    assert (a.pv_w, a.pv_ext_w) == (200, 1000) and d.last_quota["pv_grid"] == 1000
     run(d.apply(Desired(Mode.CHARGE, 2000)))
     assert vebus.writes[-1] == (37, [2100])           # 2000 + 300 - 200
     vebus.put("h", 23, [(-40) & 0xFFFF, 0, 0])        # solar on the output gives 400 W more than its loads take
@@ -582,6 +668,10 @@ def test_solaredge_two_batteries_are_one():
     assert p["capacity_wh"] == 15000 and p["max_charge_w"] == 7500 and p["max_discharge_w"] == 7500 and p["power_w"] == -1500
     a = run(d.read())
     assert a.soc == 50 and a.power_w == -1500 and a.own_kwh == (300, 240)       # (40 % of 10 kWh + 70 % of 5 kWh) / 15
+    fake.put("h", 57718 + 256, [0] * 4)                  # charged but not discharged yet: it does count
+    assert run(d.read()).own_kwh is not None
+    fake.put("h", 57718 + 256, [0] * 8)                  # the second never counts its energy: not a total of both (#985)
+    assert run(d.read()).own_kwh is None
     fake.fail[("h", 57708 + 256)] = 2                    # the second not answering for a moment
     a = run(d.read())
     assert a.soc == 40 and a.own_kwh is None
@@ -663,6 +753,111 @@ def _ss(fake, fam="single", soc=50, hhmm=(10, 30)):
     fake.put("h", 22, [0x1A0C, (12 << 8) | hhmm[0], hhmm[1] << 8])
 
 
+@pytest.mark.parametrize("model", ["single", "three"])
+def test_sunsynk_reads_what_belongs_together_at_once(model):
+    # #1004: and one by one from an inverter that refuses the blocks, with the same result
+    def filled():
+        d, fake, _ = make(SunsynkDriver, conn={"model": model})
+        m = MAPS[model]
+        for k, w in (("soc", 55), ("power", 1200), ("volt", 5200), ("temp", 1250), ("grid", 300), ("ct", 310), ("load", 900)):
+            fake.put("h", m[k], [w])
+        fake.put("h", m["pv"][0], [100, 200, 30, 40])
+        fake.put("h", m["charged"], [500, 1])
+        fake.put("h", m["discharged"], [400, 1])
+        asked, was = [], fake.read_holding
+
+        async def noted(addr, count):
+            asked.append((addr, count))
+            return await was(addr, count)
+        fake.read_holding = noted
+        return d, fake, m, asked
+    d, fake, m, asked = filled()
+    a = run(d.read())
+    spans = m["spans"]
+    assert all(s in asked for s in spans) and (a.soc, a.power_w, a.pv_w, a.grid_w, a.load_w) == (55, -1200, 370, 310, 900)
+    e, fake2, _, asked2 = filled()
+    for start, count in spans:
+        was2 = fake2.read_holding
+
+        async def refuses(addr, count2, start=start, count=count, was2=was2):
+            if (addr, count2) == (start, count) and count > 1:
+                asked2.append((addr, count2))
+                raise ModbusError("refused", code=2)
+            return await was2(addr, count2)
+        fake2.read_holding = refuses
+    b = run(e.read())
+    assert replace(b, own_kwh=None) == replace(a, own_kwh=None) and b.own_kwh == a.own_kwh == ((65536 + 500) / 10, (65536 + 400) / 10)
+    asked2.clear()
+    run(e.read())
+    assert not [s for s in asked2 if s in spans and s[1] > 1]                       # not tried again at each reading
+    for addr in (m["ct"], m["pv"][0] + 2, m["pv"][0] + 3):
+        fake2.fail[("h", addr)] = 2                                                 # older firmware: no such registers
+    b = run(e.read())
+    assert b.online and b.pv_w == 300
+
+
+def test_the_sunsynk_registers_are_the_published_ones():
+    """The other tests write where the map says, so a wrong address in it would pass them: kellerza/sunsynk's numbers."""
+    pick = ("soc", "power", "volt", "temp", "grid", "ct", "load", "pv", "charged", "discharged", "time", "ppow", "pcap", "pflag", "load_limit", "timer", "grid_en", "grid_amps")
+    assert [MAPS["single"][k] for k in pick] == [184, 190, 183, 182, 169, 172, 178, (186, 187), 72, 74, 250, 256, 268, 274, 244, 248, 232, 230]
+    assert [MAPS["three"][k] for k in pick] == [588, 590, 587, 586, 625, 619, 653, (672, 673), 516, 518, 148, 154, 166, 172, 142, 146, 130, 128]
+
+
+def test_solis_meter_two_on_a_solar_inverter():
+    # #1002
+    d, fake, _ = make(SolisDriver)
+    fake.put("i", 33133, [520, 0, 1, 0, 0, 0, 60, 97])
+    block = [0x0300, 0x0100, 2340, 33, 2349, 35, 2347, 89, *words32(35), *words32(44), *words32(41), *words32(1220)]
+    fake.put("i", 33300, block)
+    assert run(d.read()).pv_ext_w == 1220 and d.last_quota["pv_meter"] == 1220
+    fake.put("i", 33314, [0xFFFF, 0xFFF6])                   # night: 10 W of standby use is not solar
+    assert run(d.read()).pv_ext_w == 0
+    fake.put("i", 33314, words32(1220))
+    for addr, other in ((33300, 0x0200), (33300, 0x0100), (33302, 0)):        # it measures the load; one meter; nothing on it
+        fake.put("i", 33300, block)
+        fake.put("i", addr, [other])
+        assert run(d.read()).pv_ext_w is None and "pv_meter" not in d.last_quota
+    fake.fail[("i", 33300)] = 2
+    a = run(d.read())
+    assert a.online and a.pv_ext_w is None
+
+
+def test_solis_looks_for_what_is_not_there_now_and_then(monkeypatch):
+    # #1003
+    d, fake, _ = make(SolisDriver)
+    clock, asked, was = [1000.0], [], fake.read_input
+    monkeypatch.setattr("hp.drivers.solis.time.monotonic", lambda: clock[0])
+
+    async def noted(addr, count):
+        asked.append(addr)
+        return await was(addr, count)
+    fake.read_input = d.client.read_input = noted
+    fake.put("i", 33133, [520, 0, 1, 0, 0, 0, 60, 97])
+
+    def looked(later):
+        clock[0] += later
+        asked.clear()
+        assert run(d.read()).online
+        return [a for a in asked if a in (33300, 34275)]
+    assert [looked(0), looked(10), looked(280), looked(20)] == [[33300, 34275], [], [], [33300, 34275]]
+    fake.put("i", 34275, [5100, 0, 0, 42, 98])
+    assert [looked(301), looked(10)] == [[33300, 34275], [34275]]
+    fake.put("i", 34275, [0])                                # seen once: asked for each time, also while it is away
+    assert [looked(10), looked(10)] == [[34275], [34275]] and 33149 not in asked
+
+
+def test_huawei_reads_what_must_add_up_together():
+    d, fake, _ = make(HuaweiDriver)
+    asked, was = [], fake.read_holding
+
+    async def noted(addr, count):
+        asked.append(addr)
+        return await was(addr, count)
+    fake.read_holding = noted
+    run(d.read())
+    assert asked[:4] == [37000, 37760, 32064, 37113]
+
+
 def test_slot_now():
     times = [0, 600, 1000, 1600, 2000, 2300]
     assert slot_now(times, 1030) == 2 and slot_now(times, 2330) == 5 and slot_now(times, 0) == 0
@@ -677,6 +872,11 @@ def test_sunsynk_reads_and_hands_back(fam):
     a = run(d.read())
     assert a.soc == 50 and a.power_w == 500 and a.grid_w == 300 and a.load_w == 900 and a.pv_w == 500 and a.temp_c == 25
     assert a.own_kwh == (123.4, 100) and a.mode is Mode.AUTO and d.last_quota["slot"] == 3
+    fake.put("h", m["pv"][1] + 1, [70, 5])               # a model with four solar inputs (#992)
+    assert run(d.read()).pv_w == 575 and run(d.probe())["pv_w"] == 575
+    d._apart.update(start for start, _ in m["spans"])        # (older firmware refuses the block, so each is asked for)
+    fake.fail[("h", m["pv"][1] + 1)] = fake.fail[("h", m["pv"][1] + 2)] = 2
+    assert run(d.read()).pv_w == 500
     before = {k: v for k, v in fake.h.items()}
     run(d.apply(Desired(Mode.HOLD)))
     assert fake.h[m["pcap"] + 2] == 50 and fake.h[m["timer"]] & 1 and saved[-1]["held"] == {"slot": 2, "mode": "hold", "watts": 0}
@@ -692,6 +892,35 @@ def test_sunsynk_reads_and_hands_back(fam):
     assert fake.h[m["pcap"] + 2] == 15
     run(d.apply(Desired(Mode.AUTO)))
     assert all(fake.h.get(k, 0) == before.get(k, 0) for k in range(m["block"], m["block"] + 50)) and saved[-1] is None
+
+
+@pytest.mark.parametrize("fam", ["single", "three"])
+def test_sunsynk_grid_is_the_clamp_at_the_supply(fam):
+    """#999: loads wired before the inverter do not go through its grid port."""
+    d, fake, _ = make(SunsynkDriver)
+    _ss(fake, fam)
+    m = MAPS[fam]
+    assert run(d.read()).grid_w == 300                       # no clamp: it reads 0
+    fake.put("h", m["ct"], [(-150) & 0xFFFF])
+    assert run(d.read()).grid_w == -150 and run(d.probe())["grid_w"] == -150
+    fake.put("h", m["ct"], [0])
+    assert run(d.read()).grid_w == 0                         # 0 is a reading now
+    d, fake, _ = make(SunsynkDriver)
+    _ss(fake, fam)
+    fake.put("h", m["load_limit"], [2])                      # "zero export to CT"
+    assert run(d.read()).grid_w == 0
+    fake.fail[("h", m["ct"])] = 2
+    d, _, _ = make(SunsynkDriver, fake)
+    fake.put("h", m["load_limit"], [1])
+    assert run(d.read()).grid_w == 300 and run(d.read()).grid_metered is None
+
+
+def test_a_large_single_phase_sunsynk_is_not_the_house_s_meter_unasked():
+    for rated, said in ((80_000, None), (160_000, False)):
+        d, fake, _ = make(SunsynkDriver)
+        _ss(fake)
+        fake.put("h", 16, words32(rated, "little"))
+        assert run(d.read()).grid_metered is said
 
 
 def test_sunsynk_moves_with_the_slot_and_detects():
@@ -714,6 +943,19 @@ def test_sunsynk_moves_with_the_slot_and_detects():
     fake3.put("h", 0, [0x0006])
     a = run(d3.read())
     assert not a.online and "high-voltage" in d3.last_error
+    # #1021: more high-voltage codes, and one nobody knows: refused, nothing written, not taken for a single-phase one
+    for kind, says in ((0x0007, "high-voltage"), (0x0008, "high-voltage"), (0x0600, "high-voltage"), (0x0104, "0x0104"), (0, "0x0000")):
+        d4, fake4, _ = make(SunsynkDriver)
+        _ss(fake4)
+        fake4.put("h", 0, [kind])
+        before = dict(fake4.h)
+        a = run(d4.read())
+        assert not a.online and says in d4.last_error, d4.last_error
+        with pytest.raises(ValueError):
+            run(d4.apply(Desired(Mode.HOLD)))
+        assert fake4.h == before
+        chosen, _f, _ = make(SunsynkDriver, fake4, conn={"model": "single"})      # chosen by hand: used
+        assert run(chosen.read()).online
     p = run(make(SunsynkDriver, fake)[0].probe())
     assert p["model"].endswith("(single-phase)") and p["serial"] is None and p["power_w"] == 500
     fake.put("h", 3, [0x4142, 0x4344, 0, 0, 0])
@@ -773,6 +1015,13 @@ def test_sigenergy():
     r = run(d.read())
     assert r.soc == 65.5 and r.power_w == -1200 and r.grid_w == -400 and r.pv_w == 3000 and r.soh == 98.5
     assert r.own_kwh == (123.45, 100.0) and r.mode is Mode.AUTO and r.status == "running" and r.avail_charge_w == 5000
+    fake.put("i", 30194, words32(1700))                     # another maker's inverter, measured by the system (#995)
+    r = run(d.read())
+    assert r.pv_w == 3000 and r.pv_ext_w == 1700 and d.last_quota["third_party_pv"] == 1700
+    fake.put("i", 30194, words32(-6))                       # what it uses itself at night
+    assert run(d.read()).pv_ext_w == 0
+    fake.fail[("i", 30194)] = 2
+    assert run(d.read()).pv_ext_w is None
     run(d.apply(Desired(Mode.CHARGE, 2500)))
     assert saved[-1] == {"enable": 0, "control": 2, "charge_limit": 6000, "discharge_limit": 6000}
     assert fake.writes[-3:] == [(40032, words32(2500)), (40029, [1]), (40031, [3])]
@@ -840,3 +1089,164 @@ def test_a_register_maps_coarse_set_point_reads_back_as_what_was_asked(scale):
     assert diff(Desired(Mode.CHARGE, 2900), run(d.read()))              # (the other way, or another power, is still a difference)
     run(d.apply(Desired(Mode.AUTO)))
     assert run(d.read()).set_power_step_w is None
+
+
+# ---------------------------------------------------------------- the hybrids' own solar (#997) and a Solis's second battery (#998)
+@pytest.mark.parametrize("model", ["h1", "h3"])
+def test_foxess_solar(model):
+    d, fake, _ = make(FoxEssDriver, conn={"model": model})
+    fake.put("h", 31022 if model == "h1" else 31036, [(-900) & 0xFFFF, 0, 48])
+    fake.fail[("h", 39279)] = 2                              # an H1 G1, or any H3
+    fake.put("h", 31000, [3000, 40, 1200, 3100, 30, 800])
+    a = run(d.read())
+    assert a.pv_w == 2000 and a.power_w == 900 and d.last_quota["pv"] == 2000 and run(d.probe())["pv_w"] == 2000
+    fake.put("h", 31002, [(-3) & 0xFFFF])
+    assert run(d.read()).pv_w == 800
+    fake.fail[("h", 31002)] = 2
+    assert run(d.read()).pv_w is None
+    fake.fail.pop(("h", 39279))
+    fake.fail[("h", 39283)] = 2
+    fake.put("h", 39279, [*words32(1500), 0, 0xFFFF])        # an H1 G2: its -1 has no high word
+    assert run(d.read()).pv_w == (1500 if model == "h1" else None)
+    if model == "h1":
+        fake.fail.pop(("h", 39283))
+        fake.put("h", 39283, [*words32(700), *words32(300)])         # a KH's four strings
+        assert run(d.read()).pv_w == 2500
+
+
+def test_solis_solar_and_second_battery():
+    d, fake, _ = make(SolisDriver)
+    fake.put("i", 33133, [520, 0, 1, 0, 0, 0, 60, 97])
+    fake.put("i", 33149, [0xFFFF, 0xF704])                   # -2300 W, discharging (as solis_modbus's own test has it)
+    fake.put("i", 33057, words32(4100))
+    a = run(d.read())
+    assert a.soc == 60 and a.power_w == -2300 and a.pv_w == 4100 and "soc_2" not in d.last_quota       # one battery
+    fake.put("i", 34275, [5100, 0, 0, 42, 98])
+    fake.put("i", 34291, [1])
+    fake.put("i", 34368, [0xFFFF, 0xF63C])
+    assert run(d.read()).soc == 60 and d._look_at["battery 2"] > 0      # looked for again in a few minutes only
+    d._look_at["battery 2"] = 0.0
+    a = run(d.read())
+    assert a.soc == 51 and a.power_w == -4800 and (d.last_quota["soc_1"], d.last_quota["soc_2"]) == (60, 42)
+    fake.put("i", 34368, words32(1000))
+    fake.put("i", 34291, [0])
+    assert run(d.read()).power_w == -1300 and d.last_quota["battery_2_power"] == 1000
+    p = run(d.probe())
+    assert (p["soc"], p["power_w"], p["pv_w"]) == (51, -1300, 4100)
+    fake.put("i", 33139, [101])                              # the first gives no level
+    assert run(d.read()).soc == 42
+    fake.put("i", 33139, [60])
+    fake.put("i", 34291, [7])                                # which way is not known: nor is the total
+    assert run(d.read()).power_w is None
+    fake.put("i", 34291, [0])
+    fake.put("i", 33135, [7])
+    assert run(d.read()).power_w is None
+    fake.put("i", 33135, [1])
+    fake.put("i", 34275, [0])                                # a level but no voltage: no battery there
+    assert run(d.read()).power_w == -2300
+    fake.put("i", 34275, [5100])
+    fake.put("i", 34278, [0])                                # no battery on the second port
+    assert run(d.read()).power_w == -2300
+    fake.fail[("i", 34275)] = fake.fail[("i", 33057)] = 2
+    a = run(d.read())
+    assert a.soc == 60 and a.power_w == -2300 and a.pv_w is None
+
+
+def test_solaredge_solar():
+    d, fake, _ = make(SolarEdgeDriver)
+    _se_battery(fake, power=2100.0)                          # charging
+    fake.put("h", 40100, [5000, 0])
+    a = run(d.read())
+    assert a.pv_w == 7100 and a.power_w == 2100
+    _se_battery(fake, power=-800.0)
+    fake.put("h", 40100, [2512, (-1) & 0xFFFF])              # 251.2 W: less than the battery gives (losses)
+    assert run(d.read()).pv_w == 0
+    fake.put("h", 40100, [30000, (-1) & 0xFFFF])
+    assert run(d.read()).pv_w == 2200 and run(d.probe())["pv_w"] == 2200
+    for gone in ([0x8000, 0], [5000, 0x8000]):
+        fake.put("h", 40100, gone)
+        assert run(d.read()).pv_w is None
+    fake.fail[("h", 40100)] = 2
+    assert run(d.read()).pv_w is None
+
+
+def test_alphaess_solar():
+    d, fake, _ = make(AlphaEssDriver)
+    fake.put("h", 0x041D, [0] * 24)
+    for i in range(6):
+        fake.put("h", 0x041F + 4 * i, words32(100 * (i + 1)))
+    fake.put("h", 0x00A1, words32(-650))                     # a meter on another inverter, whichever way it counts
+    a = run(d.read())
+    assert a.pv_w == 2100 and a.pv_ext_w == 650
+    fake.fail[("h", 0x041D)] = fake.fail[("h", 0x00A1)] = 2
+    a = run(d.read())
+    assert a.online and a.pv_w is None and a.pv_ext_w is None
+
+
+def test_what_the_ac_side_gives_for_the_battery_to_do_as_asked():
+    """#1001: 0 W on the AC side with sun is no Hold for the house: it buys while the battery fills."""
+    assert ac_side(Mode.CHARGE, 2000, None, None, 50) == -2000 and ac_side(Mode.DISCHARGE, 1000, 49, 500, 50) == 1000
+    assert ac_side(Mode.CHARGE, 2000, 1500, 400, 50) == -500 and ac_side(Mode.CHARGE, 1000, 3000, 400, 50) == 2000
+    assert ac_side(Mode.DISCHARGE, 1000, 2000, 400, 50) == 3000
+    assert ac_side(Mode.HOLD, 0, 2000, 600, 50) == 600 and ac_side(Mode.HOLD, 0, 2000, 2600, 50) == 2000
+    assert ac_side(Mode.HOLD, 0, 2000, 600, 98) == 2000 and ac_side(Mode.HOLD, 0, 2000, 600, None) == 600
+    assert ac_side(Mode.HOLD, 0, 2000, None, 50) == 2000 and ac_side(Mode.HOLD, 0, 2000, 0, 50) == 2000
+    assert ac_side(Mode.HOLD, 0, 0, 600, 50) == 0
+
+
+def test_solax_and_foxess_follow_the_sun():
+    d, fake, _ = make(SolaxDriver)
+    fake.put("i", 0x0A, [3000, 0])
+    fake.put("i", 0x16, [2000, 0, 24, 0, 0, 0, 60])              # 3000 of sun, 2000 into the battery, no meter: 1000 out
+    run(d.apply(Desired(Mode.HOLD)))
+    assert fake.writes[-1][1][2:4] == words32(-3000, "little") and d.REFRESH_S == 9
+    fake.put("i", 0x46, words32(400, "little"))                  # a meter: the house takes 600 of the 1000
+    run(d.apply(Desired(Mode.HOLD)))
+    assert fake.writes[-1][1][2:4] == words32(-600, "little") and run(d.read()).mode is Mode.HOLD
+    fake.put("i", 0x46, [0, 0])                                  # 0 is a reading of it now: the house takes the 1000
+    run(d.apply(Desired(Mode.HOLD)))
+    assert fake.writes[-1][1][2:4] == words32(-1000, "little")
+    fake.put("i", 0x0A, [0, 0])
+    run(d.apply(Desired(Mode.HOLD)))
+    assert fake.writes[-1][1][2:4] == [0, 0] and d.REFRESH_S == 60
+    run(d.apply(Desired(Mode.DISCHARGE, 90000)))
+    for model in ("h1", "h3"):
+        d, fake, _ = make(FoxEssDriver, conn={"model": model})
+        fake.fail[("h", 39279)] = 2
+        fake.put("h", 31022 if model == "h1" else 31036, [0, 200, 60])
+        fake.put("h", 31002, [1500, 0, 0, 500])
+        fake.put("h", *((31016, [700]) if model == "h1" else (31029, [300, 300, 100])))
+
+        def sent():
+            return s16(fake.h[44002]) if model == "h1" else s32([fake.h[44002], fake.h[44003]])
+        run(d.apply(Desired(Mode.HOLD)))
+        assert sent() == 700 and d.REFRESH_S == 9
+        a = run(d.read())
+        assert a.mode is Mode.HOLD and a.set_power_w == 0        # (700 out on its AC side is no discharge)
+        run(d.apply(Desired(Mode.CHARGE, 1200)))
+        a = run(d.read())
+        assert sent() == 800 and a.mode is Mode.CHARGE and a.set_power_w == 1200
+        run(d.apply(Desired(Mode.DISCHARGE, 1000)))
+        assert sent() == 3000 and run(d.read()).set_power_w == 1000
+        fake.put("h", 44002, [500] if model == "h1" else words32(500))       # another tool's
+        a = run(d.read())
+        assert a.mode is Mode.DISCHARGE and a.set_power_w == 500
+        fake.fail[("h", 31016 if model == "h1" else 31029)] = 2
+        run(d.apply(Desired(Mode.HOLD)))
+        assert sent() == 2000                                    # the house's use not known: the battery rests
+        fake.put("h", 31002, [0, 0, 0, 0])
+        run(d.apply(Desired(Mode.HOLD)))
+        assert sent() == 0 and d.REFRESH_S == 60 and run(d.read()).mode is Mode.HOLD
+
+
+def test_a_sunsynk_block_lost_on_the_bus_once_is_read_whole_again():
+    # #1008: only a refusal is remembered
+    d, fake, _ = make(SunsynkDriver, conn={"model": "single"})
+    _ss(fake)
+    start = MAPS["single"]["spans"][0][0]
+    for code, kept in ((11, set()), (6, set()), (None, set()), (2, {start})):          # (None: the link dropped)
+        fake.fail[("h", start)] = code
+        run(d.read())
+        fake.fail.clear()
+        assert d._apart == kept, code
+        assert run(d.read()).soc == 50

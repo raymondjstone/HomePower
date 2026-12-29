@@ -371,7 +371,7 @@ async def messages(h):
     async def refuse(*a, **kw):
         raise RuntimeError("no service")
 
-    h.hass.services = SimpleNamespace(async_call=refuse)
+    h.hass.services = SimpleNamespace(async_call=refuse, has_service=lambda d, s: True)
     coord.apply_settings({"notify_service": "notify.mobile_app_phone"})
     await coord._notify("k", "m", True)
     coord._event_state.pop("phone_failed", None)
@@ -383,7 +383,7 @@ async def messages(h):
         if domain == "notify" and not phone_up[0]:
             raise RuntimeError("Service notify.mobile_app_phone not found")
         shown.append((domain, service, dict(data or {})))
-    h.hass.services = SimpleNamespace(async_call=some)
+    h.hass.services = SimpleNamespace(async_call=some, has_service=lambda d, s: True)
     await coord._notify("k", "m", True)
     await coord._notify("k2", "m2", True)
     told = [d for dom, s, d in shown if d.get("notification_id") == "homepower_phone_failed" and s == "create"]
@@ -396,11 +396,11 @@ async def messages(h):
     async def screen_down(domain, service, data=None, blocking=False):
         if domain == "persistent_notification":
             raise RuntimeError("no screen")
-    h.hass.services = SimpleNamespace(async_call=screen_down)
+    h.hass.services = SimpleNamespace(async_call=screen_down, has_service=lambda d, s: True)
     coord._event_state["phone_failed"] = "notify.mobile_app_phone"
     await coord._notify("k4", "m4", True)                         # the phone works again; taking the notice down fails: no matter
     assert "phone_failed" not in coord._event_state
-    h.hass.services = SimpleNamespace(async_call=refuse)
+    h.hass.services = SimpleNamespace(async_call=refuse, has_service=lambda d, s: True)
 
     async def fail(*a, **kw):
         raise RuntimeError("x")

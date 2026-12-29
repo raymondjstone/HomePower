@@ -63,7 +63,7 @@ export default (U) => {
     const found = (this._meterFound || []).map((f, i) => ({ f, i })).filter((x) => this._solarOnly(x.f) === solar);
     if (!found.length) return this._meterScanned ? `<p class="hint" style="font-size:13px;color:var(--secondary-text-color)">${solar ? _t("meters.no_plug_in_solar_found") : _t("meters.no_other_meters_found_check_modbus")}</p>` : "";
     return `<div class="card" style="margin-bottom:12px"><b>${_t("meters.found")}</b> <span class="hint" style="font-size:13px;color:var(--secondary-text-color)">${_t("meters.not_read_by_homepower_yet_check")}</span>
-      <div class="chips" style="margin-top:8px">${found.map(({ f, i }) => `<button class="btn sm" data-act="pick-meter" data-i="${i}"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${esc(f.name)} <span style="opacity:.7">· ${esc(f.source)}</span></button>`).join("")}</div></div>`;
+      <div class="chips" style="margin-top:8px">${found.map(({ f, i }) => `<button class="btn sm" data-act="pick-meter" data-i="${i}"><ha-icon icon="mdi:plus" style="--mdc-icon-size:16px"></ha-icon>${esc(f.name)} <span>· ${esc(f.source)}</span></button>`).join("")}</div></div>`;
   },
 
   async _loadFoundMeters(scan) {
@@ -71,7 +71,7 @@ export default (U) => {
       const r = await this._hass.callWS({ type: "homepower/meter/found", scan });
       this._meterFound = (r && r.found) || [];
       if (scan) this._meterScanned = true;
-    } catch (e) { if (scan) alert(e.message || String(e)); }      // (asked for by hand: said, and what was found before stays)
+    } catch (e) { if (scan) alert(U.errText(e)); }      // (asked for by hand: said, and what was found before stays)
   },
 
   // An Anker meter's own figures (the Gen 2's, or the X1's copy of its meter): each phase, voltage, power factor and its kWh
@@ -109,7 +109,7 @@ export default (U) => {
       <div id="mt-test"></div>
       <h3>${_t("meters.3_name")}</h3>
       <div class="f"><label>${_t("meters.name")}</label><input type="text" id="mt-name" maxlength="80" value="${esc(m.name || "")}" placeholder="${solar ? _t("meters.e_g_balcony_solar") : _t("meters.e_g_house_meter")}"></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-meter" data-id="${esc(m.meter_id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>${_t("meters.remove")}</button>`}
         <div class="r"><button class="btn" data-act="test-meter">${_t("meters.test")}</button><button class="btn" data-act="close">${_t("meters.cancel")}</button><button class="btn pri" data-act="save-meter">${_t("meters.save")}</button></div></div>
     </div></div>`;
@@ -177,11 +177,12 @@ export default (U) => {
       return;
     }
     if (k.driver === "x1_meter") {        // the X1's own meter: pick the X1; read through it, so no address
-      const x1s = (this.data.devices || []).filter((x) => x.kind === "anker_x1");
+      const x1s = (this.data.devices || []).filter((x) => x.kind === "anker_x1"), was = ((d.kind === kind ? d.connection : null) || {}).battery;
+      if (was && !x1s.some((x) => x.device_id === was)) x1s.unshift({ device_id: was, name: _t("meters.not_found_now", { p0: was }) });     // never another X1 instead (#973)
       const given = Object.fromEntries((d.kind === kind ? d.channels || [] : []).map((c) => [c.key, c]));
       this._meterChannels = k.channels.map((c) => ({ key: c.key, label: (given[c.key] || {}).label || c.label, role: (given[c.key] || c).role, invert: !!(given[c.key] || {}).invert }));
       if (!x1s.length) { box.innerHTML = `<div class="err">${_t("meters.there_is_no_anker_x1_in")}</div>`; return; }
-      const pick = ((d.kind === kind ? d.connection : null) || {}).battery;
+      const pick = was;
       box.innerHTML = `<div class="f"><label for="mc-battery">${_t("meters.the_x1_it_is_wired_to")}</label><select id="mc-battery">${x1s.map((x) => `<option value="${esc(x.device_id)}" ${x.device_id === pick ? "selected" : ""}>${esc(x.name)}</option>`).join("")}</select></div>
         ${this._meterChannels.map((c, i) => this._channelRow(i, c, esc(c.label))).join("")}`;
       if (!r.getElementById("mt-name").value) r.getElementById("mt-name").value = _t("meters.name_meter", { name: (x1s.find((x) => x.device_id === pick) || x1s[0]).name });
@@ -192,9 +193,12 @@ export default (U) => {
       box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color)">${_t("meters.looking_for_shelly_meters_in_home")}</div>`;
       let devs = [];
       try { devs = ((await this._hass.callWS({ type: "homepower/meter/shelly" })) || {}).devices || []; }
-      catch (e) { box.innerHTML = `<div class="err">${esc(e.message || e)}</div>`; return; }
+      catch (e) { box.innerHTML = `<div class="err">${esc(U.errText(e))}</div>`; return; }
       const kindNow = r.getElementById("mt-kind");
       if (!kindNow || kindNow.value !== kind || !box.isConnected) return;      // another kind picked (or the form closed) meanwhile
+      // the one it reads is not there now (disabled, say): it stays, with its channels as saved, never another Shelly instead (#973)
+      if (d.kind === kind && d.ha_device && (d.channels || []).length && !devs.some((x) => x.device_id === d.ha_device))
+        devs = [{ device_id: d.ha_device, name: _t("meters.not_found_now", { p0: d.name }), channels: d.channels }, ...devs];
       this._shellyDevs = devs;
       if (!devs.length) { box.innerHTML = `<div class="err">${_t("meters.no_shelly_meter_found_add_it")}</div>`; this._meterChannels = []; return; }
       const pick = d.ha_device && devs.some((x) => x.device_id === d.ha_device) ? d.ha_device : devs[0].device_id;
@@ -233,7 +237,7 @@ export default (U) => {
     if (!dev) return;
     const saved = Object.fromEntries((d.ha_device === devId ? d.channels || [] : []).map((c) => [c.entity, c]));
     this._meterChannels = dev.channels.map((c) => ({ ...c, ...(saved[c.entity] ? { role: saved[c.entity].role, invert: !!saved[c.entity].invert, label: saved[c.entity].label || c.label } : {}) }));
-    r.getElementById("mt-chans").innerHTML = this._meterChannels.map((c, i) => this._channelRow(i, c, `${esc(c.label)} <span style="opacity:.7">${esc(c.entity)}</span>`)).join("")
+    r.getElementById("mt-chans").innerHTML = this._meterChannels.map((c, i) => this._channelRow(i, c, `${esc(c.label)} <span>${esc(c.entity)}</span>`)).join("")
       + hint(_t("meters.a_three_phase_total_is_the"));
     if (!r.getElementById("mt-name").value) r.getElementById("mt-name").value = dev.name;
   },
@@ -259,13 +263,13 @@ export default (U) => {
       if (kind === "shelly") out.ha_device = v("mt-shelly");
     } else {
       if (v("mt-grid")) out.channels.push({ entity: v("mt-grid"), label: _t("meters.grid_2"), role: "grid", invert: !!(r.getElementById("mt-grid-inv") || {}).checked });
-      if (v("mt-solar") && v("mt-solar") !== v("mt-grid")) out.channels.push({ entity: v("mt-solar"), label: _t("meters.solar_2"), role: "solar", invert: false });
-      const taken = () => new Set(out.channels.map((c) => c.entity));
+      if (v("mt-solar")) out.channels.push({ entity: v("mt-solar"), label: _t("meters.solar_2"), role: "solar", invert: false });
+      // (one chosen twice is sent as it is: the server refuses it and says which, #1141)
       if (v("mt-limit")) { out.limit_entity = v("mt-limit"); if (v("mt-rated")) out.rated_w = +v("mt-rated"); }
-      if (v("mt-house") && !taken().has(v("mt-house"))) out.channels.push({ entity: v("mt-house"), label: _t("meters.house_2"), role: "house", invert: !!(r.getElementById("mt-house-inv") || {}).checked });
+      if (v("mt-house")) out.channels.push({ entity: v("mt-house"), label: _t("meters.house_2"), role: "house", invert: !!(r.getElementById("mt-house-inv") || {}).checked });
       this._keepCircuitRows();
       for (const c of this._meterCircuits || []) {
-        if (!c.entity || taken().has(c.entity)) continue;
+        if (!c.entity && !c.label) continue;       // (named with no sensor yet: the server says so, #1142)
         const st = (this._hass && this._hass.states && this._hass.states[c.entity]) || null;
         out.channels.push({ entity: c.entity, label: c.label || (st && st.attributes && st.attributes.friendly_name) || c.entity, role: "circuit", invert: c.invert });
       }
@@ -276,9 +280,18 @@ export default (U) => {
   async _testMeter() {
     const box = this.shadowRoot.getElementById("mt-test"), m = this._collectMeter();
     if (!m.name) m.name = "test";
+    // an answer for a form closed meanwhile, or for another meter than is in it now, is not this meter's (#1075)
+    const what = (x) => JSON.stringify({ ...x, meter_id: 0, name: "" });
+    const asked = what(m), same = () => {
+      if (!box.isConnected) return false;
+      if (what(this._collectMeter()) === asked) return true;
+      box.innerHTML = "";
+      return false;
+    };
     box.innerHTML = `<div class="hint" style="font-size:13px;color:var(--secondary-text-color);margin-top:8px">${this._meterSolar ? _t("meters.reading_the_inverter") : _t("meters.reading_the_meter")}</div>`;
     try {
       const r = await this._hass.callWS({ type: "homepower/meter/probe", meter: m });
+      if (!same()) return;
       const ch = Object.entries(r.channels || {}).map(([key, w]) => { const c = m.channels.find((x) => x.key === key || x.entity === key) || {}; return `<span class="chip">${esc(c.label || key)} ${w == null ? "–" : fmtW(w)}</span>`; }).join("");
       const info = r.info || {};
       box.innerHTML = r.online
@@ -287,7 +300,7 @@ export default (U) => {
           ${r.grid_w != null ? hint(_t("meters.check_the_grid_figure_says_import")) : ""}</div>`
         : `<div class="err">${_t("meters.no_reading_2", { p0: esc(r.error || (this._meterSolar ? _t("meters.the_inverter_did_not_answer") : _t("meters.the_meter_did_not_answer"))) })}</div>`;
       if (info.model && !this.shadowRoot.getElementById("mt-name").value) this.shadowRoot.getElementById("mt-name").value = info.model;
-    } catch (e) { box.innerHTML = `<div class="err">${this._meterSolar ? _t("meters.could_not_read_the_inverter", { p0: esc(e.message || e) }) : _t("meters.could_not_read_the_meter", { p0: esc(e.message || e) })}</div>`; }
+    } catch (e) { if (same()) box.innerHTML = `<div class="err">${this._meterSolar ? _t("meters.could_not_read_the_inverter", { p0: esc(U.errText(e)) }) : _t("meters.could_not_read_the_meter", { p0: esc(U.errText(e)) })}</div>`; }
   },
 
   // Clicks in the meters section and its form; true when the action was one of these.
@@ -322,18 +335,18 @@ export default (U) => {
         this._meterEditing = null;
         // one that is now of solar alone, or no longer, is on the other tab (#499): go there, where its card is
         if ((this.tab === "meters" || this.tab === "inverters") && this._solarOnly(m) !== (this.tab === "inverters")) this.tab = this._solarOnly(m) ? "inverters" : "meters";
-        await this._reload(); await this._loadFoundMeters(false); this._closeModal(); return true;
+        await this._reload(); await this._loadFoundMeters(false); this._formDone(t); return true;
       }
       case "del-meter":
         if (!confirm(this._meterSolar ? _t("meters.remove_this_solar_inverter_from_homepower") : _t("meters.remove_this_smart_meter_from_homepower"))) return true;
         if (!(await this._call({ type: "homepower/meter/delete", meter_id: id }))) return true;
-        await this._reload(); await this._loadFoundMeters(false); this._closeModal(); return true;     // a removed meter can be offered again
+        await this._reload(); await this._loadFoundMeters(false); this._formDone(t); return true;     // a removed meter can be offered again
     }
     return false;
   },
 
   _meterChange(t) {
-    if (t.id === "mt-kind") { this._renderMeterForm(t.value); return true; }
+    if (t.id === "mt-kind") { this.shadowRoot.getElementById("mt-test").innerHTML = ""; this._renderMeterForm(t.value); return true; }
     if (t.id === "mt-shelly") { this._renderShellyChannels(t.value); return true; }
     return false;
   },

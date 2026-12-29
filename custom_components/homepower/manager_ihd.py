@@ -10,6 +10,7 @@ import logging
 from datetime import timedelta
 
 from .core import ihd
+from .core.address import tidy
 from .core.serde import ValidationError
 from .drivers.glow_api import GlowApiClient, GlowAuthError, GlowConnectionError, GlowError
 
@@ -205,7 +206,7 @@ class IhdMixin:
         from .core import tibber as tb
         from .drivers.tibber_api import TibberBridgeClient
 
-        host = str(raw.get("host") or "").strip()
+        host = tidy(str(raw.get("host") or ""))
         if not hw.valid_host(host):
             raise ValidationError("enter the bridge's IP address or host name")
         old = self._tibber_conf()
@@ -355,7 +356,7 @@ class IhdMixin:
     def _hw_host(raw: dict[str, Any]) -> str:
         from .core import homewizard as hw
 
-        host = str(raw.get("host") or "").strip()
+        host = tidy(str(raw.get("host") or ""))
         if not hw.valid_host(host):
             raise ValidationError("enter the P1 meter's IP address or host name (as the HomeWizard app shows it)")
         return host

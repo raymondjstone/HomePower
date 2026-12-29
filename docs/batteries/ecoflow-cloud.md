@@ -18,9 +18,9 @@ only, no code taken).
 
 | HomePower field | Taken from (EcoFlow-Cloud entity) | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | Battery Level (the whole unit, any extra battery included), or Combined Battery Level (a Smart Home Panel's batteries together). Auto-fill never picks Main Battery Level (the main pack alone) or an extra battery's own level (Slave 1 Battery Level) | Unavailable or unknown: the battery reads offline. | Battery card, `… charge` sensor, planning. |
-| `power_w` | Battery Power (OCEAN Pro), else Storage Output Power (Smart Home Panel 3, turned round), else Total In Power − Total Out Power (DELTA Pro 3, DELTA 2 / 3, RIVER) | + charging; kW → W. In − out counts the device's own losses as discharging. | Battery card, `… power` sensor, own energy counters. |
-| `pv_w` | Total Solar (OCEAN Pro), Solar In Power (RIVER, DELTA 2 / 3), Solar High + Low Voltage Input Power (DELTA Pro 3), Solar (1) + (2) In Power (DELTA 2 Max), Solar In Power + Solar Input Power (MPPT 2) (DELTA 3 Plus) | The inputs added together. | `… solar power` sensor, solar used. |
+| `soc` | Battery Level (the whole unit, any extra battery included), or Combined Battery Level (a Smart Home Panel's batteries together). Auto-fill never picks Main Battery Level (the main pack alone) or an extra battery's own level (Slave 1 Battery Level) | Unavailable or unknown: the battery reads offline. | Battery card, `… Charge` sensor, planning. |
+| `power_w` | Battery Power (OCEAN Pro), else Storage Output Power (Smart Home Panel 3, turned round), else Total In Power − Total Out Power (DELTA Pro 3, DELTA 2 / 3, RIVER) | + charging; kW → W. In − out counts the device's own losses as discharging. | Battery card, `… Power` sensor, own energy counters. |
+| `pv_w` | Total Solar (OCEAN Pro), Solar In Power (RIVER, DELTA 2 / 3), Solar High + Low Voltage Input Power (DELTA Pro 3), Solar (1) + (2) In Power (DELTA 2 Max), Solar In Power + Solar Input Power (MPPT 2) (DELTA 3 Plus) | The inputs added together. | `… Solar power` sensor, solar used. |
 
 ## On the Meters tab
 

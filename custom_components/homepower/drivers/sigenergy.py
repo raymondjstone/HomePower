@@ -10,6 +10,7 @@ registers (FC03 / FC16); 32- and 64-bit values are high word first. Powers given
   30047 / 30049 ESS available max charge / discharge (u32, W)  30051 plant running state (0 standby, 1 running, 2 fault...)
   30068 / 30070 ESS rated charge / discharge power (u32, W)    30083 ESS rated energy (u32, 0.01 kWh)
   30087 ESS SOH (0.1 %)                                         30200 / 30204 total ESS charged / discharged (u64, 0.01 kWh)
+  30194 another maker's inverter's power, as the system's own sensor measures it (s32, W, #995)
   40029 remote EMS enable (0 / 1)                               40031 remote EMS control mode (0 PCS remote control,
         1 standby, 2 maximum self-consumption, 3 command charging grid first, 4 command charging PV first,
         5 command discharging PV first, 6 command discharging ESS first)
@@ -50,6 +51,7 @@ class SigenergyDriver(VendorModbusDriver):
     QUOTA_NAMES = {
         "ems_work_mode": ("EMS work mode", "", "live"), "grid_power": ("Grid sensor active power (+ import)", "W", "live"),
         "soc": ("Battery state of charge", "%", "live"), "pv_power": ("PV power", "W", "live"),
+        "third_party_pv": ("Third party inverter active power", "W", "live"),
         "ess_power": ("ESS power (+ charging)", "W", "live"), "avail_charge": ("ESS available max charging power", "W", "live"),
         "avail_discharge": ("ESS available max discharging power", "W", "live"), "state": ("Plant running state", "", "live"),
         "soh": ("Battery state of health", "%", "live"), "charged": ("Total charged energy of the ESS", "kWh", "live"),
@@ -62,6 +64,7 @@ class SigenergyDriver(VendorModbusDriver):
         b = await self.inputs(30035, 17)               # 30035 PV ... 30051 running state
         soh = await self.optional(self.inputs, 30087, 1)
         tot = await self.optional(self.inputs, 30200, 8)
+        other = await self.optional(self.inputs, 30194, 2)
         ctl = await self.holding(ENABLE, 7)            # 40029 enable, 40030, 40031 control mode, 40032-35 limits
         soc = pct(a[11] / 10)
         q: dict[str, Any] = {"ems_work_mode": EMS.get(a[0], a[0]), "grid_power": s32(a, 2), "soc": soc, "pv_power": s32(b),
@@ -71,6 +74,8 @@ class SigenergyDriver(VendorModbusDriver):
                              "discharge_limit": u32(ctl, 5)}
         if soh is not None:
             q["soh"] = soh[0] / 10
+        if other is not None:
+            q["third_party_pv"] = s32(other)
         if tot is not None:
             q.update(charged=u64(tot) / 100, discharged=u64(tot, 4) / 100)
         mode: Mode | None
@@ -88,7 +93,8 @@ class SigenergyDriver(VendorModbusDriver):
         self.last_quota = q
         soh_v = q.get("soh")
         return Actual(online=True, soc=soc, power_w=float(q["ess_power"]), grid_w=float(q["grid_power"]),
-                      pv_w=float(q["pv_power"]), mode=mode, set_power_w=set_w, status=str(q["state"]),
+                      pv_w=float(q["pv_power"]), pv_ext_w=max(0.0, float(s32(other))) if other is not None else None,
+                      mode=mode, set_power_w=set_w, status=str(q["state"]),
                       soh=soh_v if soh_v is not None and 0 < soh_v <= 100 else None,
                       own_kwh=(q["charged"], q["discharged"]) if "charged" in q else None,
                       avail_charge_w=q["avail_charge"], avail_discharge_w=q["avail_discharge"])

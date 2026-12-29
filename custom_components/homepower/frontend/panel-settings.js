@@ -180,9 +180,9 @@ export default (U) => {
         { k: "weather_note", t: "note", label: this._weatherText() }]],
       [_t("settings.backup_away"), "mdi:shield-home", "backup", [
         num("backup_reserve_pct", _t("settings.backup_reserve"), _t("settings.backup_mode_tops_up_to_this")),
-        { k: "forecast_reserve_note", t: "note", label: this._forecastReserveText() },
         num("forecast_reserve_kwh", _t("settings.keep_a_reserve_when_the_day"), _t("settings.before_midday_it_uses_today_s")),
         num("forecast_reserve_pct", _t("settings.the_reserve_on_those_days")),
+        { k: "forecast_reserve_note", t: "note", label: this._forecastReserveText() },
         { k: "storm_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "switch"], label: _t("settings.turn_backup_mode_on_automatically_while") },
         { k: "outage_calendar", t: "entity", dom: ["calendar"], label: _t("settings.planned_power_cuts_a_calendar_whose"), hint: _t("settings.backup_mode_from_the_hours_below") + this._outageText() },
         num("outage_lead_h", _t("settings.hours_before_a_planned_cut_to"), "0-48"),
@@ -319,8 +319,8 @@ export default (U) => {
       if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>`;
       if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${String(f.blank ? v : v || "auto") === String(val) ? "selected" : ""}>${l}</option>`).join("")}</select>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
       if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="new-password" data-lpignore="true" data-1p-ignore></div>`;
-      if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg"></div>`;
-      if (f.t === "powercuts") return `<div id="dno-box">${this._pcBox()}</div><div class="err" id="dno-msg"></div>`;
+      if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg" role="status"></div>`;
+      if (f.t === "powercuts") return `<div id="dno-box">${this._pcBox()}</div><div class="err" id="dno-msg" role="status"></div>`;
       if (f.t === "device") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}"><option value="">${_t("settings.none")}</option>${this.data.devices.map((d) => `<option value="${esc(d.device_id)}" ${v === d.device_id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>`;
       if (f.t === "order") {
         const cur = String(s[f.k] || f.items.map(([k]) => k).join(",")).split(",").map((x) => x.trim()).filter(Boolean);
@@ -348,18 +348,18 @@ export default (U) => {
         .map(([n, a, b, x, d]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}" data-d="${d || ""}">${[esc(n), x || d ? "" : `${a}-${b}`].filter(Boolean).join(" ")}</button>`).join("")}</div><span class="hint">${_t("settings.fills_the_two_time_boxes_below")}</span>`;
       // Home Assistant offers only dashboards as the default, never this sidebar page: a dashboard of the page (#691)
       if (f.t === "dashboard") return `<p class="hint" style="margin-top:0">${_t("settings.dashboard_hint")}</p>
-        <div class="presets"><button class="btn sm" data-act="add-dashboard"><ha-icon icon="mdi:view-dashboard-edit-outline"></ha-icon>${_t("settings.add_dashboard")}</button></div><div class="err" id="db-msg"></div>`;
+        <div class="presets"><button class="btn sm" data-act="add-dashboard"><ha-icon icon="mdi:view-dashboard-edit-outline"></ha-icon>${_t("settings.add_dashboard")}</button></div><div class="err" id="db-msg" role="status"></div>`;
       if (f.t === "backup") return `<p class="hint" style="margin-top:0">${_t("settings.save_everything_batteries_schedules_goals_scenes")}</p>
         <label style="display:flex;gap:8px;align-items:center;margin:6px 0"><input type="checkbox" id="bk-secrets">${_t("settings.include_ecoflow_access_keys_in_the")}</label>
         <div class="presets"><button class="btn sm" data-act="do-export"><ha-icon icon="mdi:download"></ha-icon>${_t("settings.download_backup")}</button><button class="btn sm" data-act="do-export-setup"><ha-icon icon="mdi:content-copy"></ha-icon>${_t("settings.download_setup_copy")}</button></div>
         <span class="hint">${_t("settings.setup_copy_hint")}</span>
         <div class="f"><label>${_t("settings.restore_from_a_backup_file")}</label><input type="file" id="imp-file" accept=".json,application/json"></div>
-        <div class="presets"><button class="btn sm" data-act="do-import"><ha-icon icon="mdi:upload"></ha-icon>${_t("settings.restore")}</button></div><div class="err" id="bk-msg"></div>
+        <div class="presets"><button class="btn sm" data-act="do-import"><ha-icon icon="mdi:upload"></ha-icon>${_t("settings.restore")}</button></div><div class="err" id="bk-msg" role="status"></div>
         <div class="f" style="margin-top:12px"><label>${_t("settings.automatic_daily_copies_kept_in_home")}</label>${(this._backups || []).length ? this._backups.map((b) => `<div style="display:flex;gap:10px;align-items:center;margin:4px 0"><span>${esc(fmtDay(b.name.replace(/^homepower-|\.json$/g, "")))}</span><span class="sub">${_t("settings.kb", { p0: Math.max(1, Math.round(b.size / 1024)) })}</span><button class="btn sm" data-act="restore-backup" data-id="${esc(b.name)}">${_t("settings.restore")}</button></div>`).join("") : `<span class="hint">${this._backups ? _t("settings.none_yet_the_first_is_written") : _t("settings.loading")}</span>`}</div>
         <div class="presets"><button class="btn sm" data-act="backup-now"><ha-icon icon="mdi:content-save"></ha-icon>${_t("settings.back_up_now")}</button></div>`;
       if (f.t === "rules") {
         const rows = (s.load_rules || []).map((r) => this._ruleRow(r)).join("");
-        return `<div class="f"><label>${esc(f.label)}</label><div id="st-rules">${rows}</div><div><button class="btn sm" data-act="add-rule">${_t("settings.add_rule")}</button></div></div>`;
+        return `<div class="f"><label>${esc(f.label)}</label><div id="st-load_rules">${rows}</div><div><button class="btn sm" data-act="add-rule">${_t("settings.add_rule")}</button></div></div>`;
       }
       const dl = f.t === "entity" ? `list="dl-st-${f.k}"` : "", opts = f.t === "entity" ? this._entityList(`dl-st-${f.k}`, f.dom) : "";
       const type = f.t === "num" ? "number" : f.t === "time" ? "time" : "text";
@@ -386,7 +386,7 @@ export default (U) => {
         <div id="set-found" aria-live="polite">${this._settingResults()}</div></div>
       <div class="subtabs" role="tablist">${SUBTABS.map(([g, icon]) => `<button class="${g === cur ? "on" : ""}" role="tab" aria-selected="${g === cur}" data-act="settings-sub" data-id="${g}"><ha-icon icon="${icon}"></ha-icon>${esc(name[g])}</button>`).join("")}</div>
       ${SUBTABS.map(([g]) => `<div class="setpane" data-sub="${g}" role="tabpanel" ${g === cur ? "" : "hidden"}><div class="setcols">${SEC.map((x, i) => [...x, i]).filter((x) => x[2] === g).map(([h, icon, , fs, i]) => `<div class="card" data-sec="${i}" style="margin-bottom:16px"><h2><ha-icon icon="${icon}"></ha-icon>${h}</h2>${fs.map(field).join("")}</div>`).join("")}</div>
-      <div style="max-width:720px"><div class="err" id="g-msg-${g}" ${this._savedNote === g ? 'style="color:var(--hp-ok)"' : ""}>${this._savedNote === g ? _t("settings.saved") : ""}</div><div class="foot"><span></span><div class="r"><button class="btn pri" data-act="save-settings" data-id="${g}">${_t("settings.save_group", { group: esc(name[g]) })}</button></div></div></div></div>`).join("")}`;
+      <div><div class="err" id="g-msg-${g}" role="status" ${this._savedNote === g ? 'style="color:var(--hp-ok)"' : ""}>${this._savedNote === g ? _t("settings.saved") : ""}</div><div class="foot"><span></span><div class="r"><button class="btn pri" data-act="save-settings" data-id="${g}">${_t("settings.save_group", { group: esc(name[g]) })}</button></div></div></div></div>`).join("")}`;
   },
 
   // A setup check's Fix (or any link to one setting): the Settings tab on the sub-tab that holds setting k, scrolled to it and
@@ -464,7 +464,7 @@ export default (U) => {
   // Before a redraw that keeps what was typed: the load rules' rows as they are on the page (a row with no entity yet too,
   // which a save leaves out) and the grid sources' order; only those `keep` accepts (not the sub-tab just saved)
   _typedLists(keep) {
-    const r = this.shadowRoot, out = {}, rules = r.getElementById("st-rules"), ord = r.getElementById("st-grid_order");
+    const r = this.shadowRoot, out = {}, rules = r.getElementById("st-load_rules"), ord = r.getElementById("st-grid_order");
     if (rules && keep(rules)) out.load_rules = [...rules.querySelectorAll(".rule")].map((row) => ({ entity: row.querySelector(".r-ent").value, above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value }));
     if (ord && keep(ord)) out.grid_order = this._collectSettings("grid").grid_order;
     return out;
@@ -472,7 +472,7 @@ export default (U) => {
 
   // After a redraw that keeps what was typed: the load rules' rows and the grid sources' order as they were on the page
   _restoreLists(was) {
-    const r = this.shadowRoot, rules = r.getElementById("st-rules");
+    const r = this.shadowRoot, rules = r.getElementById("st-load_rules");
     if (rules && Array.isArray(was.load_rules)) rules.innerHTML = was.load_rules.map((x) => this._ruleRow({ ...x, above_w: x.above_w === "" ? null : x.above_w })).join("");
     const ord = r.getElementById("st-grid_order");
     if (ord && typeof was.grid_order === "string") {
@@ -490,7 +490,7 @@ export default (U) => {
     const r = this.shadowRoot, out = {};
     for (const f of (group ? (this._settingGroups || {})[group] : this._settingKeys) || []) {
       if (f.t === "rules") {
-        out[f.k] = [...r.querySelectorAll("#st-rules .rule")].map((row) => ({ entity: row.querySelector(".r-ent").value.trim(), above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value })).filter((x) => x.entity);
+        out[f.k] = [...r.querySelectorAll("#st-load_rules .rule")].map((row) => ({ entity: row.querySelector(".r-ent").value.trim(), above_w: row.querySelector(".r-above").value, block: row.querySelector(".r-block").value })).filter((x) => x.entity || x.above_w);      // (watts with no sensor yet: the server says so, #1142)
         continue;
       }
       const el = r.getElementById("st-" + f.k);

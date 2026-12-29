@@ -53,7 +53,7 @@ must("after recovering it subscribes to the live feed", subs.at(-1) === "ok" && 
 el.tab = "overview"; el._render();
 must("a hostile currency symbol is not injected into the overview", el.shadowRoot.querySelectorAll("#pwn").length === 0);
 {   // keys and tokens are not logins: a browser must not fill a saved username and password into them (Edge put them into the
-    // Pushover user key and the grid-event entity before it): every password field is a real login's or says new-password
+    // Pushover user key and the grid-event entity before it): every password field says new-password, a login's too: the one saved for this address is Home Assistant's own (#1124)
   el.tab = "settings"; el._render();
   const pw = [...el.shadowRoot.querySelectorAll('input[type="password"]')];
   must("Settings' secret fields are kept out of the browser's saved logins", pw.length >= 2 && pw.every((i) => i.getAttribute("autocomplete") === "new-password"),
@@ -61,8 +61,8 @@ must("a hostile currency symbol is not injected into the overview", el.shadowRoo
   const FRONT = path.join(HERE, "..", "..", "custom_components", "homepower", "frontend");
   const bad = fs.readdirSync(FRONT).filter((f) => f.endsWith(".js")).flatMap((f) =>
     (fs.readFileSync(path.join(FRONT, f), "utf8").match(/<input type="password"[^>]*>/g) || [])
-      .filter((tag) => !/autocomplete="(new-password|current-password)"/.test(tag)).map((tag) => `${f}: ${tag.slice(0, 60)}`));
-  must("every password field in the panel is a real login or kept out of saved logins", bad.length === 0, bad.join(" | "));
+      .filter((tag) => !/autocomplete="new-password"/.test(tag)).map((tag) => `${f}: ${tag.slice(0, 60)}`));
+  must("every password field in the panel is kept out of saved logins (#1124)", bad.length === 0, bad.join(" | "));
 }
 el.tab = "inverters"; el._render();
 const id = (get.devices[0] || {}).device_id;
@@ -94,4 +94,4 @@ const probe = (tz) => { el._hass = { ...el._hass, config: { time_zone: tz } }; c
 const hourIn = (tz) => +new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date());
 must("the clock follows Home Assistant's time zone", probe("Pacific/Auckland") === hourIn("Pacific/Auckland") && probe("America/Los_Angeles") === hourIn("America/Los_Angeles"));
 must("an unknown time zone falls back instead of failing", typeof probe("Not/AZone") === "number");
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

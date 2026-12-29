@@ -7,9 +7,10 @@ second between two (Indevolt asks for that, and recommends five): HomePower read
   POST /rpc/Indevolt.SetData?config={"f":16,"t":47015,"v":[action, power W, target SOC]}   {"result": true}
   GET  /rpc/Sys.GetConfig                            {"device": {"type", "sn", "fw", "f_ver"}}
 
-  6000 battery power (W, + discharging), 6002 SOC (%), 7101 energy mode (1 self-consumption, 4 realtime, 5 schedule),
+  6000 battery power (W, + discharging; the direction is taken from 6001 where it gives one, as the sign is not settled for
+  every model, #981), 6001 its state (1000 static, 1001 charging, 1002 discharging), 6002 SOC (%), 7101 energy mode (1 self-consumption, 4 realtime, 5 schedule),
   2278 total AC power (W, + charging; its bypass port included), 667 bypass port power (W), 1501 solar output power (W),
-  9012 battery temperature (degC), 6006 / 6007 total charged / discharged, 114 / 115 its hardware max charge / discharge (W),
+  9012 battery temperature (degC; a first-generation model has 7605, its first pack's), 6006 / 6007 total charged / discharged, 114 / 115 its hardware max charge / discharge (W),
   1 model code
 
 Control writes only the realtime command 47015 (action 1 charge / 2 discharge, the power, and a target SOC where it stops by
@@ -32,11 +33,20 @@ from .local_http import LocalApiError, LocalHttpDriver, num, pct
 
 REALTIME = 47015
 MODE_REALTIME = 4
-POINTS = (6000, 6002, 7101, 2278, 667, 1501, 9012, 6006, 6007)
+CHARGING, DISCHARGING = 1001, 1002
+POINTS = (6000, 6001, 6002, 7101, 2278, 667, 1501, 9012, 7605, 6006, 6007)
 STOP = [0, 0, 0]
 TOP_W = 10800
 MODELS = {"YZ-E2000G2-SE": "SolidFlex/PowerFlex 1200", "YZ-E2000G2": "SolidFlex/PowerFlex 2000",
           "YZ-E3000": "SolidFlex/PowerFlex 3000", "YZ-E3600": "SolidFlex 3600"}
+
+
+def battery_w(d: dict[str, Any]) -> float | None:
+    """The battery power, + charging."""
+    w, state = num(d.get("6000")), num(d.get("6001"))
+    if w is None:
+        return None
+    return abs(w) if state == CHARGING else -abs(w) if state == DISCHARGING else -w
 
 
 def _config(obj: Any) -> str:
@@ -50,10 +60,12 @@ class IndevoltDriver(LocalHttpDriver):
     PROBE_HINT = ("Is this the battery's address, and is its local API on and set to HTTP (not HTTP Digest) in the Indevolt "
                   "app? It answers on port 8080.")
     QUOTA_NAMES = {
-        "6000": ("Battery power (+ discharging)", "W", "live"), "6002": ("Battery SOC", "%", "live"),
+        "6000": ("Battery power (+ discharging)", "W", "live"), "6001": ("State (1001 charging, 1002 discharging)", "", "live"),
+        "6002": ("Battery SOC", "%", "live"),
         "7101": ("Energy mode (4 = realtime)", "", "live"), "2278": ("Total AC power (+ charging)", "W", "live"),
         "667": ("Bypass power", "W", "live"), "1501": ("Solar output power", "W", "live"),
-        "9012": ("Battery temperature", "°C", "live"), "6006": ("Total charging energy", "kWh", "live"),
+        "9012": ("Battery temperature", "°C", "live"), "7605": ("Pack 1 temperature", "°C", "live"),
+        "6006": ("Total charging energy", "kWh", "live"),
         "6007": ("Total discharging energy", "kWh", "live")}
 
     def __init__(self, *a: Any, **kw: Any) -> None:
@@ -74,7 +86,9 @@ class IndevoltDriver(LocalHttpDriver):
     async def _read(self) -> Actual:
         d = await self._data(POINTS)
         self.last_quota = {k: d.get(k) for k in map(str, POINTS)}
-        bat, total, bypass = num(d.get("6000")), num(d.get("2278")), num(d.get("667"))
+        total, bypass = num(d.get("2278")), num(d.get("667"))
+        into, out = num(d.get("6006")), num(d.get("6007"))
+        temp = num(d.get("9012"))
         realtime = num(d.get("7101")) == MODE_REALTIME
         sent = self._sent
         if realtime and sent is None and self.orig:
@@ -83,18 +97,19 @@ class IndevoltDriver(LocalHttpDriver):
             mode, set_w = Mode.AUTO, None
         else:
             mode, set_w = sent.mode, (self.watts(sent, TOP_W) if sent.mode in (Mode.CHARGE, Mode.DISCHARGE) else 0)
-        return Actual(online=True, soc=pct(d.get("6002")), power_w=None if bat is None else -bat,
+        return Actual(online=True, soc=pct(d.get("6002")), power_w=battery_w(d),
                       ac_w=None if total is None or bypass is None else -(total - bypass), pv_w=num(d.get("1501")),
-                      mode=mode, set_power_w=set_w, temp_c=num(d.get("9012")))
+                      mode=mode, set_power_w=set_w, temp_c=num(d.get("7605")) if temp is None else temp,
+                      own_kwh=(into, out) if into is not None and out is not None else None)
 
     async def _probe(self) -> dict[str, Any]:
         cfg = await self.get_json("/rpc/Sys.GetConfig")
         got = cfg.get("device")
         dev: dict[str, Any] = got if isinstance(got, dict) else {}
-        d = await self._data((6000, 6002, 7101, 114, 115, 1))
-        bat, mc, md = num(d.get("6000")), num(d.get("114")), num(d.get("115"))
+        d = await self._data((6000, 6001, 6002, 7101, 114, 115, 1))
+        mc, md = num(d.get("114")), num(d.get("115"))
         code = str(d.get("1") or "").strip()
-        return {"soc": pct(d.get("6002")), "power_w": None if bat is None else -bat,
+        return {"soc": pct(d.get("6002")), "power_w": battery_w(d),
                 "model": "Indevolt " + MODELS.get(code, code or "SolidFlex / PowerFlex"), "serial": str(dev.get("sn") or "") or None,
                 "firmware": str(dev.get("f_ver") or dev.get("fw") or "") or None,
                 "max_charge_w": int(mc) if mc else None, "max_discharge_w": int(md) if md else None}

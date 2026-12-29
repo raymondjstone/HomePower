@@ -17,12 +17,12 @@ Two requests per cycle: `GET /getOutputData` and `GET /getPower`; `GET /getDevic
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | `batSoc` (%) | Outside 0–100 → none. | Battery card and the `… charge` sensor; the whole-home charge and stored-energy sensors; planning, reserve guards, Test control. |
-| `power_w` | `batP` (W) | The EZHI counts + charging, as HomePower does. | Battery card and the `… power` sensor; HomePower's own energy charged / discharged counters; Test control and the command check; zero-import. |
-| `pv_w` | `pvP` (W) | — | The `… solar power` sensor, solar energy and solar used. |
+| `soc` | `batSoc` (%) | Outside 0–100 → none. | Battery card and the `… Charge` sensor; the whole-home charge and stored-energy sensors; planning, reserve guards, Test control. |
+| `power_w` | `batP` (W) | The EZHI counts + charging, as HomePower does. | Battery card and the `… Power` sensor; HomePower's own energy charged / discharged counters; Test control and the command check; zero-import. |
+| `pv_w` | `pvP` (W) | — | The `… Solar power` sensor, solar energy and solar used. |
 | `ac_w` | `ogP` (W), its grid-side port | Turned round: the EZHI counts − for power it gives out, HomePower + into the house. | The house figure (`core/models.battery_ac_w`), solar used. |
 | `temp_c` | `batTemp` (°C) | — | Battery temperature (cold-weather checks, the health trend). |
-| `soh` | `batSoh` (%) | — | The `… state of health` sensor. |
+| `soh` | `batSoh` (%) | — | The `… State of health` sensor. |
 | `own_kwh` | `batCTE`, `batDTE` (lifetime kWh, battery side) | Both needed. | Cycles and the energy check (Insights). |
 | `mode`, `set_power_w` | `/getPower` → `power` (W) | + → Discharge, − → Charge, 0 → Hold when HomePower set Hold, else Auto. | Compared with what HomePower wants to decide whether to send again. |
 | `firmware` | `/getDeviceInfo` → `devVer` | — | Firmware changes (Insights, the battery's sheet). |

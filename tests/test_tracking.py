@@ -24,6 +24,7 @@ def test_charging_alone_short_is_a_gap_even_with_most_of_the_energy_counted():
         oc.update(day, "x1", (110 + b, 99 + b), (6.5 + b, 9 + b))
     assert oc.rows("x1")[-1]["counted_pct"] == 82 and oc.rows("x1")[-1]["in_pct"] == 65
     msg = oc.gap("x1", "2026-11-30")
+    assert " on 29-11-2026 (" in msg                              # day first (#1033)
     assert msg and "power reading shows less charging" in msg and "only 65% of the charging" in msg and "6.5 of 10.0 kWh in" in msg
 
 

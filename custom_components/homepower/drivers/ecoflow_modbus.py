@@ -23,7 +23,7 @@ import struct
 import time
 
 from ..core.models import Actual, Desired, DeviceConfig, Mode
-from .modbus import ModbusError, ModbusTcpClient, known_down, to_text
+from .modbus import ModbusError, ModbusTcpClient, describe_failure, known_down, to_text
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -111,7 +111,7 @@ class EcoFlowModbusDriver:
             await self._heartbeat()
             flow = await self._read(REG_FLOW, FLOW_COUNT)
         except ModbusError as err:
-            self.last_error = str(err)
+            self.last_error = describe_failure(err)
             _LOGGER.debug("%s read failed: %s", self.config.device_id, err)
             return Actual(online=False, gone=known_down(err))
         self.last_error = None
@@ -126,7 +126,7 @@ class EcoFlowModbusDriver:
                 set_w = abs(t)
         except ModbusError as err:
             if err.code is None:                             # the link dropped mid-cycle: do not guess a mode, report offline
-                self.last_error = str(err)
+                self.last_error = describe_failure(err)
                 return Actual(online=False, gone=known_down(err))
             # the device refused this block (an exception reply): the control registers are optional for reading
         self.last_quota = {"consumption_w": load, "grid_w": grid, "pv_w": pv, "battery_w": batt, "soc": soc}
@@ -137,7 +137,7 @@ class EcoFlowModbusDriver:
         try:
             flow = await self._read(REG_FLOW, FLOW_COUNT)
         except ModbusError as err:
-            raise ModbusError(f"{err}. Is Modbus TCP switched on in the EcoFlow app (STREAM system > Energy management > "
+            raise ModbusError(f"{describe_failure(err)}. Is Modbus TCP switched on in the EcoFlow app (STREAM system > Energy management > "
                               "Third-party control)? It is off by default.") from err
         load, grid, pv, batt = (_clean(_float(flow[i], flow[i + 1])) for i in (0, 2, 4, 6))
         info: dict[str, Any] = {"soc": float(flow[8]) if flow[8] <= 100 else None, "power_w": batt,
@@ -176,7 +176,7 @@ class EcoFlowModbusDriver:
                 await self._heartbeat(force=True, strict=True)
             except ModbusError as err:
                 if err.code is not None:
-                    raise ModbusError(f"{err}. The battery refused control: in the EcoFlow app, Third-party control must allow "
+                    raise ModbusError(f"{describe_failure(err)}. The battery refused control: in the EcoFlow app, Third-party control must allow "
                                       "read/write access (not read-only).", code=err.code) from err
                 raise
         if desired.mode is Mode.AUTO:

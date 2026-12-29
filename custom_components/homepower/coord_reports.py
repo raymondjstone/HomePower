@@ -18,16 +18,16 @@ from .core.octopus_live import REGION_NAMES as OCTOPUS_REGIONS
 from .core.powercuts import DNO_NAMES
 from .core.device_details import pack_fields
 from .core.insights import RECENT_WEEKS
-from .core.models import Actual, battery_pv_used
+from .core.models import Actual, Mode, battery_pv_used
 
 # said with the cover figure while a battery counted is not marked as powering the house in a power cut (#609)
 ASSUMES_HOUSE = "assuming the batteries can power the house in a power cut (a plug-in battery powers only its backup sockets)"
-from .core.preview import find_conflicts, preview as build_preview
+from .core.preview import carries_out, find_conflicts, preview as build_preview
 from .core.rates import to_main_units
 from .core.reserve import limits_shown
 from .core.report import charge_efficiency, ecoflow_report, hw_report_due
 from .core.sanity import explain_idle
-from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY
+from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY, notify_exists
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -95,6 +95,7 @@ class ReportsMixin:
         _export_view: Any
         _forecast_by_day: Any
         _has_solar: Any
+        _effective_config: Any
         _house_load: Any
         _whole_draw: Any
         _solar_total: Any
@@ -161,18 +162,21 @@ class ReportsMixin:
         usage: UsageHistory
         weather: Any
         _one_way: Any
+        _floor_pct: Any
         _offline_hint: Any
 
     def readiness(self) -> dict[str, Any] | None:
         """How long the batteries could run the house if the grid went down now: the usable energy (above each battery's
         minimum) against the usual household load for the coming hours, or the current load if that is not learned yet.
         Ignores solar, so it is the cautious figure. What each battery loses on the way out counts in the hours (#877)."""
-        now, wh, out, n, plug = dt_util.now(), 0.0, 0.0, 0, False
+        now, wh, out, n, plug, kept = dt_util.now(), 0.0, 0.0, 0, False, 0.0
         for a in self.adapters:
             act = self.shown_actual(a.config.device_id)       # a battery read a moment ago still counts
             if act and act.online and act.soc is not None:
                 mine = max(0.0, min(100.0, act.soc) - a.config.caps.min_soc) / 100 * a.config.caps.capacity_wh     # (as the total does)
                 wh, out = wh + mine, out + mine * self._one_way(a.config.device_id)
+                # (what its own backup reserve keeps from everyday use, which Overview's usable figure leaves out, #1128)
+                kept += mine - max(0.0, min(100.0, act.soc) - self._floor_pct(a)) / 100 * a.config.caps.capacity_wh
                 n += 1
                 # in a power cut a plug-in battery powers only its own backup sockets unless they power the house (#609)
                 plug = plug or not a.config.extra.get("backup_powers_house")
@@ -198,8 +202,8 @@ class ReportsMixin:
             now_w = self._whole_draw(acts, self.last_grid, self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0))
             basis = "the load right now"
             hours = out / now_w if now_w and now_w > 0 else None
-        # (rounded as Overview's total usable is shown, to 0.01 then 0.1, so the two figures side by side agree)
-        return {"usable_kwh": round(round(wh / 1000, 2), 1), "hours": None if hours is None else round(min(hours, 72.0), 1),
+        # (rounded as Overview's total usable is shown, to 0.01 then 0.1, so the two figures side by side agree when nothing is kept back)
+        return {"usable_kwh": round(round(wh / 1000, 2), 1), "reserve_kwh": round(kept / 1000, 1), "hours": None if hours is None else round(min(hours, 72.0), 1),
                 "capped": bool(hours is not None and hours >= 72), "basis": basis, "assumes_house": plug}
 
     def _cover_text(self) -> str:
@@ -266,6 +270,17 @@ class ReportsMixin:
             if over:
                 add(f"limits:{did}", False, f"{name}: power limits match the battery", f"Its settings say {'; '.join(over)}. Plans and paid "
                     "export would count on power it does not have: correct it on the Inverters tab (Edit > Limits).", "tab", "inverters")
+            elif act is not None and act.online and str(a.config.extra.get("driver") or "") == "anker_modbus" and not a.config.extra.get("house_meter"):
+                # a Solarbank says what it takes just now, less when cold or nearly full: added then, that odd figure (1039 W) was
+                # filled in as its most. A round one may be the user's own choice, and is left alone (#1064)
+                less = [f"{word} {typed} W, and it offers {can:.0f} W now"
+                        for word, typed, can in zip(("charging", "discharging"), (caps.max_charge_w, caps.max_discharge_w),
+                                                    (act.avail_charge_w, act.avail_discharge_w))
+                        if can and typed % 50 and can > typed * 1.1]
+                if less:
+                    add(f"limits:{did}", False, f"{name}: power limits match the battery", f"Its settings say {'; '.join(less)}. The limit "
+                        "was probably filled in while the battery was cold or nearly full and took less: correct it on the Inverters "
+                        "tab (Edit > Limits).", "tab", "inverters")
         for a in self.adapters:
             if not a.config.caps.power_control and a.config.extra.get("control_enabled", True):
                 did, t = a.config.device_id, self.manager.tests.get(a.config.device_id)
@@ -312,11 +327,11 @@ class ReportsMixin:
             age = self.grid_age_s
             fresh = age is None or age <= GRID_SLOW_AFTER_S
             add("grid_fresh", fresh, "Grid reading is live", "" if fresh else
-                f"The reading from {self.grid_source} is {age / 60:.0f} min old. Solar-only charging, zero-import, peak shaving and "
+                f"The {f'reading from {self.grid_source}' if self.grid_source else 'grid reading'} is {age / 60:.0f} min old. Solar-only charging, zero-import, peak shaving and "
                 "the export limit need a live reading (over 5 minutes old, they wait): pick a faster grid sensor in Settings, or add a smart meter on the grid connection (Meters tab) and put it first in "
                 "Settings > Grid meter.", "tab", "settings", "grid_order")
         for x in self._idle_settings():
-            tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith("idle_schedule") else "settings"
+            tab = "plan" if x.key.startswith("idle_goal") else "schedules" if x.key.startswith(("idle_schedule", "idle_condition")) else "settings"
             add(x.key, False, x.title, x.detail, "tab", tab, x.setting)
         if s.setup_hints:       # what Home Assistant has that HomePower does not use, each offered as one setting (#260)
             try:
@@ -336,15 +351,21 @@ class ReportsMixin:
         ids = {a.config.device_id for a in self.adapters}
         ctl = {a.config.device_id for a in self.adapters
                if len(a.config.caps.supported_modes) > 1 and a.config.extra.get("control_enabled", True)}
+        read_only = {a.config.device_id for a in self.adapters if len(a.config.caps.supported_modes) < 2}
         s = self.settings
 
         def service_exists(svc: str) -> bool:
-            dom, _, name = svc.partition(".")
-            return not running or self.hass.services.has_service(dom, name)
+            return not running or notify_exists(self.hass, svc)
 
-        return idle_settings(s, all_ids=ids, controllable=ctl, goals=list(self.manager.goals.values()),
+        def dead(e: str) -> bool:
+            """Unavailable for a day, or for an hour with no integration behind it: Home Assistant only knows it from before (#1040)."""
+            st = self.hass.states.get(e) if running else None
+            return st is not None and st.state == "unavailable" and (
+                dt_util.utcnow() - st.last_changed).total_seconds() > (3600 if st.attributes.get("restored") else 86400)
+
+        return idle_settings(s, all_ids=ids, controllable=ctl, read_only=read_only, goals=list(self.manager.goals.values()),
                              schedules=list(self.manager.schedules.values()),
-                             exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists,
+                             exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists, dead=dead,
                              has_export_price=any(getattr(s, k, None) is not None for k in ("export_price", "export_price_dear", "export_price_cheap"))
                              or bool(s.export_rates_entity))
 
@@ -385,14 +406,15 @@ class ReportsMixin:
 
     def plan_calendar(self) -> list[Any]:
         """The plan calendar's events (#290): the next 48 hours of the Plan tab's look-ahead, worked out at most once a minute."""
-        from .core.plan_calendar import plan_events
+        from .core.plan_calendar import carried, plan_events
 
         mono = _time.monotonic()
         cached = getattr(self, "_cal_cache", None)
         if cached is not None and mono - cached[0] < 60:
             return cast("list[Any]", cached[1])
         try:
-            events = plan_events(self.preview_view(48), {a.config.device_id: a.config.name for a in self.adapters})
+            events = carried(plan_events(self.preview_view(48), {a.config.device_id: a.config.name for a in self.adapters}),
+                             cached[1] if cached is not None else [], dt_util.now())
         except Exception:  # noqa: BLE001 - only a view of the plan: never in the way of anything
             _LOGGER.debug("plan calendar failed", exc_info=True)
             events = []
@@ -402,8 +424,17 @@ class ReportsMixin:
     def preview_view(self, hours: int = 24) -> dict[str, Any]:
         now = dt_util.now()
         ids = [a.config.device_id for a in self.adapters]
-        kw = dict(condition_ok=self._condition_ok, away=self.away)
-        segs = build_preview(self.schedules, ids, now, hours, allocs=self.last_result.allocs, **kw)
+        cfgs = {a.config.device_id: self._effective_config(a.config) for a in self.adapters}
+        kw = dict(condition_ok=self._condition_ok, away=self.away,
+                  does=lambda did, e: carries_out(cfgs[did].caps, self._has_solar(cfgs[did]), e))
+        prices = self._price_slots(now, hours)
+        paid = [(datetime.fromisoformat(x["start"]), datetime.fromisoformat(x["end"])) for x in prices
+                if x["price"] < 0] if self.settings.engine.paid_import else []
+        segs = build_preview(self.schedules, ids, now, hours, allocs=self.last_result.allocs, overrides=self.overrides, events=self._event_windows(),
+                             event_w={did: c.caps.max_discharge_w for did, c in cfgs.items() if Mode.DISCHARGE in c.caps.supported_modes
+                                      and c.caps.power_control and c.caps.max_discharge_w > 0},
+                             paid=paid, paid_w={did: c.caps.max_charge_w for did, c in cfgs.items()
+                                                if Mode.CHARGE in c.caps.supported_modes and c.caps.max_charge_w > 0}, **kw)
         unit = self._unit(self._rates())
         return {
             "segments": {d: [{"start": s.start.isoformat(), "end": s.end.isoformat(), "mode": s.mode,
@@ -413,7 +444,7 @@ class ReportsMixin:
             "plan": [{"device_id": p.device_id, "start": p.start.isoformat(), "end": p.end.isoformat(),
                       "power_w": p.power_w, "price": round(to_main_units(p.price, unit), 5)} for p in self.last_result.allocs],
             "notes": self.last_result.notes,
-            "prices": self._price_slots(now, hours),
+            "prices": prices,
             "cheap": self._cheap_spans(now, hours),       # the cheap window's half-hours, priced or not (the plan calendar's)
             # 'holds': whether 'keep stored energy for dearer hours' is on, i.e. whether the half-hours left out are really kept
             "day_plan": ({**self.day_plan.as_dict(), "holds": bool(self.settings.engine.hold_for_dearer)}
@@ -447,10 +478,16 @@ class ReportsMixin:
             conns += [{"serial": one.strip()} for r in getattr(self, "meter_readings", {}).values() if r.info.get("serial")
                       for one in str(r.info["serial"]).split(",")]
         # (a connection's device_id: a Hoymiles' id from its MQTT topics, its serial; not HomePower's own battery ids, #655)
-        keys = ("access_key", "secret_key", "password", "token") + (("host", "battery_host", "sn", "serial", "mac", "device_id") if strict else ())
+        # the logins of the IHD tab and of the vendors' apps (#1052)
+        for conf in (getattr(self.manager, "ihd_conf", None) or {}).values():
+            mine = [x for x in (conf if isinstance(conf, list) else [conf]) if isinstance(x, dict)]
+            conns += mine + [{"token": v} for x in mine if isinstance(x.get("auth"), dict) for v in x["auth"].values() if isinstance(v, str) and len(v) >= 12]
+        conns += list((getattr(self.manager, "hw_tokens", None) or {}).values())
+        keys = ("access_key", "secret_key", "password", "token", "key") + (("host", "battery_host", "sn", "serial", "mac", "device_id", "username", "account", "system_id")
+                                                                           if strict else ())
         for conn in conns:
             if isinstance(conn, dict):
-                secrets |= {str(conn[k]) for k in keys if isinstance(conn.get(k), (str, int)) and len(str(conn[k])) >= 4}
+                secrets |= {str(conn[k]) for k in keys if isinstance(conn.get(k), (str, int)) and len(str(conn[k])) >= 4 and conn[k] != "admin"}      # (a user name that is nobody's, and a word our own texts use)
         # any case: a serial is kept in capitals (norm_serial) but a battery may give it in small letters in its readings or errors
         hide = re.compile("|".join(re.escape(s) for s in sorted(secrets, key=len, reverse=True)), re.IGNORECASE) if secrets else None
         versions = self._known_versions() if strict else set()
@@ -551,7 +588,7 @@ class ReportsMixin:
                 "reading": {"online_now": bool(st.actual and st.actual.online), "reports_mode": bool(act and act.mode is not None),
                             # (on Auto a battery has no set power to report: what Test control read back counts too, #771)
                             "reports_set_power": bool(act and act.set_power_w is not None) or any(
-                                re.search(r"setpoint=\d", str(s.get("detail") or "")) for s in test.get("steps", [])),
+                                re.search(r"(?:setpoint=|, set to )\d", str(s.get("detail") or "")) for s in test.get("steps", [])),
                             "reports_solar": did in self.manager.pv_seen,
                             "recent_outages": len(getattr(drv, "outages", None) or [])},
                 "control_allowed": bool(a.config.extra.get("control_enabled", True)),
@@ -619,8 +656,10 @@ class ReportsMixin:
                 # while reads have only failed for a short time (another Modbus client may hold the battery) the last reading is shown
                 act, want, link = self.shown_actual(did) or st.actual, st.desired, self.link(did)
                 stale = link == "stale" and act is not None and act.online
-                active = [s.id for s in self.schedules if s.applies(did, now)
-                          and (not s.condition_entity or self._condition_ok(s.condition_entity))]
+                cfg = self._effective_config(a.config)
+                skips = [s.id for s in self.schedules if not carries_out(cfg.caps, self._has_solar(cfg), s)]      # (it is told nothing by these, #953)
+                active = [s.id for s in self.schedules if s.applies(did, now) and s.present(self.away)
+                          and (not s.condition_entity or self._condition_ok(s.condition_entity)) and s.id not in skips]
                 ov = self.overrides.get(did)
                 out[did] = {
                     "online": bool(act and act.online),
@@ -649,7 +688,7 @@ class ReportsMixin:
                     "decision": st.decision.value if st.decision else None,
                     "managed": want is not None,
                     "control_enabled": bool(a.config.extra.get("control_enabled", True)),
-                    "active_schedules": active,
+                    "active_schedules": active, "skips": skips,
                     "override": ({"mode": ov[0].mode.value, "power_w": ov[0].power_w, "until": ov[1].isoformat()} if ov else None),
                     "guard_held": st.guard_held,
                     "last_error": st.last_error,
@@ -659,12 +698,12 @@ class ReportsMixin:
                     "report": (ecoflow_report(self.traces.results.get(did, []), self.plan_log.view(did, now)["match_pct"],
                                               self.rate_learner.rates.get(did), self.traces.verdict(did),
                                               bool(a.config.extra.get("control_enabled", True)))
-                               if not a.config.caps.power_control else None),
+                               if not a.config.caps.power_control and len(a.config.caps.supported_modes) > 1 else None),
                     "measured_charge_w": self.rate_learner.rates.get(did) if not a.config.caps.power_control else None,
                     "last_read_ok": datetime.fromtimestamp(st.last_read_ok, dt_util.UTC).isoformat() if st.last_read_ok else None,
                     "offline_hint": self._offline_hint(a) if not (act and act.online) else None,
                     "offline_reason": (self.read_failure(a) if not (act and act.online) else None),
-                    "why": explain_idle(control_enabled=bool(a.config.extra.get("control_enabled", True)), paused=self.paused, hint=self._offline_hint(a) if not (act and act.online) else None,
+                    "why": explain_idle(read_only=len(a.config.caps.supported_modes) < 2, control_enabled=bool(a.config.extra.get("control_enabled", True)), paused=self.paused, hint=self._offline_hint(a) if not (act and act.online) else None,
                                         dry_run=self.settings.dry_run, online=bool(act and act.online), off_grid=bool(act and act.off_grid),
                                         protected=bool(act and act.protected), last_error=st.last_error, guard_held=st.guard_held,
                                         unconfirmed=st.unconfirmed, awaiting_confirm=st.awaiting_confirm),
@@ -720,7 +759,7 @@ class ReportsMixin:
             "house_w": house_w,
             "grid_w": self.last_grid, "grid_source": self.grid_source, "grid_silent": list(self.grid_silent), "grid_age_s": None if self.grid_age_s is None else round(self.grid_age_s),
             "now": now.isoformat(),
-            "paused": self.paused, "backup": self.backup_active, "backup_by": self.backup_by(), "away": self.away,
+            "paused": self.paused, "safe": bool(getattr(self.manager, "safe", False)), "backup": self.backup_active, "backup_by": self.backup_by(), "away": self.away,
             "alerts": sorted(self.alerts.active() - set(getattr(self.manager, "suppressed", {}))), "notes": self.last_result.notes,
             "suppressed": self._suppressed_view(),
             "alert_text": {k: v for k in self.alerts.active() if (v := self._alert_msgs.get(k))},   # each alert in full (the Copy button)

@@ -22,7 +22,7 @@ SMART_SOURCES = ("smart-charge", "smart")
 
 def find_entity(entity_ids: Iterable[str]) -> str:
     """The Octopus Energy integration's dispatching sensor among `entity_ids`, or "" (the first, when there are several)."""
-    return next((e for e in sorted(entity_ids) if FOUND.match(e)), "")
+    return min((e for e in entity_ids if FOUND.match(e)), default="")
 
 
 def dispatch_windows(attrs: dict[str, Any] | None, tz: tzinfo | None = None) -> list[tuple[datetime, datetime]]:

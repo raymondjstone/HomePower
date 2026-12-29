@@ -219,8 +219,116 @@ for (const tab of tabs) {
   await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
   await page.setViewportSize({ width: 320, height: 640 });       // a small phone, or one with larger text (#858)
   must(`narrow phone, tab ${tab}: fits the width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2));
+  must(`narrow phone, tab ${tab}: a long name without spaces fits too (#1103)`, await page.evaluate(() => {      // (put in place of the names in headings and rows)
+    const put = [...window.__panel.shadowRoot.querySelectorAll(".chk .it > div, .card h2, .legend button.lg")].map((e) => { const n = document.createTextNode("Solarbatterie_Dachgeschosswohnung"); e.prepend(n); return n; });
+    const fits = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2;
+    put.forEach((n) => n.remove()); return fits; }));
+  must(`narrow phone, tab ${tab}: dates in tables stay on one line (#1119)`, await page.evaluate(() => [...window.__panel.shadowRoot.querySelectorAll(".tbl td")]
+    .filter((e) => /^\d\d-\d\d-\d{4}$/.test(e.textContent.trim())).every((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length === 1; })));
   await page.setViewportSize({ width: 390, height: 844 });
 }
+
+// what was scrolled stays where it is when readings draw the page again, and the chosen tab is in view (#1115)
+await page.setViewportSize({ width: 390, height: 844 });
+const kept = await page.evaluate(async () => {
+  const p = window.__panel, R = p.shadowRoot, nav = () => R.querySelector("nav"), log = () => R.querySelector(".log"), out = {};
+  const wait = () => new Promise((r) => setTimeout(r, 60)), again = () => { p._lastHtml = null; p._render(); };
+  p.tab = "overview"; p.live = { ...p.live, events: Array.from({ length: 60 }, (_, i) => ["2026-12-29T05:20:00+00:00", "events", `line ${i}`]) }; again();
+  nav().scrollLeft = 120; log().scrollTop = 40; await wait(); again(); await wait();
+  out.same = [nav().scrollLeft, log().scrollTop];
+  p.tab = "diagnostics"; again(); await wait();
+  const seen = () => { const n = nav().getBoundingClientRect(), b = nav().querySelector(".on").getBoundingClientRect(); return b.left >= n.left - 1 && b.right <= n.right + 1; };
+  out.far = seen(); p.tab = "overview"; again(); await wait(); out.back = seen(); out.fresh = log().scrollTop;
+  return out;
+});
+must("scrolled boxes keep their place when the page is drawn again (#1115)", kept.same[0] === 120 && kept.same[1] === 40, JSON.stringify(kept));
+must("the chosen tab is in view, near or far; another tab's lists start at the top (#1115)", kept.far && kept.back && kept.fresh === 0, JSON.stringify(kept));
+
+// a press that readings come in the middle of still counts, and selected text stays selected (#1116)
+await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render(); p.shadowRoot.querySelector("nav").scrollLeft = 0; });
+const spot = await page.evaluate(() => { const r = window.__panel.shadowRoot.querySelector('[data-tab="flow"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+await page.mouse.move(...spot); await page.mouse.down();
+await page.evaluate(() => { const p = window.__panel; p._lastHtml = null; p._render(); });
+await page.mouse.up(); await page.waitForTimeout(150);
+must("a press with a redraw in its middle counts (#1116)", await page.evaluate(() => window.__panel.tab === "flow" && !window.__panel._press && !window.__panel._late));
+await page.mouse.move(5, 500); await page.mouse.down();
+await page.evaluate(() => { window.__mark = window.__panel.shadowRoot.querySelector("main"); window.__panel._lastHtml = null; window.__panel._render(); });
+const waited = await page.evaluate(() => window.__mark.isConnected);
+await page.mouse.up(); await page.waitForTimeout(150);
+must("what waited for the press is drawn after it (#1116)", waited && await page.evaluate(() => !window.__mark.isConnected));
+const sel = await page.evaluate(() => {
+  const p = window.__panel, R = p.shadowRoot, now = Date.now(); getSelection().selectAllChildren(R.querySelector("main h2, main .card"));
+  const out = [p._selecting(now), p._selecting(now + 29000), p._selecting(now + 31000)]; getSelection().removeAllRanges(); return [...out, p._selecting(now + 40000)];
+});
+must("selected text holds the readings back for half a minute (#1116)", JSON.stringify(sel) === "[true,true,false,false]", JSON.stringify(sel));
+
+const typing = await page.evaluate(() => {
+  const p = window.__panel, now = Date.now(); p.tab = "plan"; p._lastHtml = null; p._render();
+  const f = p.shadowRoot.querySelector("main input:not([type=checkbox])"), none = p._typing(now); f.focus(); const on = p._typing(Date.now()), later = p._typing(Date.now() + 16000); f.blur();
+  return [none, on, later, p._typing(Date.now())];
+});
+must("a field on the page being typed in holds the readings back (#1116)", JSON.stringify(typing) === "[false,true,false,false]", JSON.stringify(typing));
+
+// the wheel over a number field being edited scrolls, and leaves the number alone (#1122)
+const wheelAt = await page.evaluate(() => { const p = window.__panel; p.tab = "settings"; p._lastHtml = null; p._render();
+  const e = [...p.shadowRoot.querySelectorAll("main input[type=number]")].find((x) => x.getBoundingClientRect().width > 0); e.scrollIntoView({ block: "center" }); e.focus(); const q = e.getBoundingClientRect(); window.__num = e;
+  e.addEventListener("wheel", () => {});      // (Chromium counts only where something listens for the wheel, as Home Assistant does)
+  return [e.value, q.x + 20, q.y + 8]; });
+await page.mouse.move(wheelAt[1], wheelAt[2]);
+await page.mouse.wheel(0, 200);
+await page.waitForTimeout(200);
+const wheelNow = await page.evaluate(() => window.__num.value);
+must("the wheel over a number field leaves the number alone (#1122)", wheelAt[1] > 20 && wheelNow === wheelAt[0], `${wheelAt[0]} -> ${wheelNow}`);
+
+// an icon has its room before its picture is there (here it never comes), so that nothing moves when it does (#1120)
+const icons = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();
+  return [...p.shadowRoot.querySelectorAll("nav ha-icon, main ha-icon")].filter((e) => e.closest("[hidden]") === null).map((e) => [e.getBoundingClientRect().width, parseFloat(getComputedStyle(e).getPropertyValue("--mdc-icon-size")) || 24]); });
+must("icons have their room from the start (#1120)", icons.length > 5 && icons.every(([w, s]) => w >= s - 0.5), JSON.stringify(icons.slice(0, 6)));
+
+// printed, the plan's bars and the charts' keys keep their colours, which browsers otherwise leave out (#1110)
+await page.emulateMedia({ media: "print" });
+const ink = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();
+  return [...p.shadowRoot.querySelectorAll(".seg, .sw, .dot")].map((e) => getComputedStyle(e).printColorAdjust); });
+must("printed with its colours (#1110)", ink.length > 0 && ink.every((x) => x === "exact"), ink.slice(0, 5).join(" "));
+await page.emulateMedia({ media: null });
+
+// a time or date field is as tall as the text field beside it, whatever button the browser puts in it (#1109)
+const tall = await page.evaluate(() => {
+  const p = window.__panel, box = document.createElement("div"); p.shadowRoot.appendChild(box);
+  box.innerHTML = ["text", "number", "time", "date", "month"].map((t) => `<input type="${t}">`).join("");
+  const h = [...box.children].map((e) => e.getBoundingClientRect().height); box.remove(); return h;
+});
+must("time and date fields are as tall as text fields (#1109)", Math.max(...tall) - Math.min(...tall) < 0.6, tall.join(" "));
+
+// long sensor names, with nowhere to break, on the narrowest phone: the Sockets tab and the meter form still fit (#977)
+await page.setViewportSize({ width: 320, height: 640 });
+const narrow = await page.evaluate(async () => {
+  const p = window.__panel, root = document.documentElement, long = "sensor.a_very_long_sensor_name_with_nowhere_to_break_a_line", keep = p.data, out = [];
+  p.data = { ...keep, sockets: [{ socket_id: "s", name: "Washer", entity: long }] }; p.tab = "sockets"; p._lastHtml = null; p._render();
+  if (root.scrollWidth > root.clientWidth + 2) out.push(`sockets ${root.scrollWidth}`);
+  // ...and long names, on every tab (a German compound, say)
+  const N = "Wohnzimmerbalkonspeichersystemnummer";
+  p.data = { ...keep, devices: keep.devices.map((d, i) => ({ ...d, name: N + i })), sockets: [{ socket_id: "s", name: N, entity: long }],
+    meters: [{ meter_id: "m", name: N, kind: "entities", channels: [{ key: long, entity: long, label: N, role: "grid" }] }] };
+  for (const t of ["overview", "flow", "plan", "schedules", "inverters", "meters", "sockets", "insights", "settings", "diagnostics"]) {
+    p.tab = t; p._lastHtml = null; p._render();
+    if (root.scrollWidth > root.clientWidth + 2) out.push(`${t} ${root.scrollWidth}`);
+  }
+  await p._meterModal({ meter_id: "m", name: "M", kind: "shelly", ha_device: "gone", channels: [{ key: long, entity: long, label: long, role: "grid" }] }, false, false);
+  await new Promise((r) => setTimeout(r, 200));
+  const m = p.shadowRoot.querySelector(".modal"), edge = m.getBoundingClientRect().right;
+  if (!m.textContent.includes(long)) out.push("the channel is not shown");
+  out.push(...[...m.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().right > edge + 1).map((e) => e.tagName + " " + (e.id || e.className)).slice(0, 4));
+  p._closeModal(); p.data = keep; p._lastHtml = null; p._render();
+  return out;
+});
+const widths = await page.evaluate(() => {
+  const p = window.__panel; p._batteryModal(p.data.devices.find((d) => d.kind.startsWith("anker")) || p.data.devices[0], false);
+  const w = ["c-host", "c-port"].map((id) => Math.round(p.shadowRoot.getElementById(id).getBoundingClientRect().width)); p._closeModal(); return w;
+});
+must("narrow phone: the address and port boxes are the same width (#977)", widths[0] === widths[1] && widths[0] > 100, widths.join());
+must("narrow phone: long sensor names wrap (#977)", !narrow.length, narrow.join(", "));
+await page.setViewportSize({ width: 390, height: 844 });
 
 // the Anker app's schedule editor (#618) on a phone: every slot's fields fit the width, for an E5000 Pro and an X1
 for (const x1 of [false, true]) {

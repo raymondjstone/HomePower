@@ -15,6 +15,8 @@ def test_find_entity_picks_the_octopus_dispatching_sensor():
     ids = ["binary_sensor.door", "binary_sensor.octopus_energy_a_1234_intelligent_dispatching", "binary_sensor.octopus_energy_a_1234_saving_sessions"]
     assert find_entity(ids) == "binary_sensor.octopus_energy_a_1234_intelligent_dispatching"
     assert find_entity(["binary_sensor.door"]) == ""
+    both = [ids[1].replace("1234", "5678"), ids[1]]
+    assert find_entity(both) == find_entity(both[::-1]) == ids[1]       # two of them: always the same one, the first by name
 
 
 def test_dispatch_windows_read_merged_and_damaged_ones_dropped():

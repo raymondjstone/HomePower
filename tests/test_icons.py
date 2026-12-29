@@ -97,3 +97,9 @@ def test_a_deleted_battery_loses_every_sensor_it_had():
     listed = set(eval(compile(ast.Expression(node.value), "manager.py", "eval")))      # (literal tuples and two comprehensions)
     assert made, "no per-battery sensors found in sensor.py"
     assert made <= listed, sorted(made - listed)
+
+
+def test_entity_names_start_with_a_capital():
+    """As Home Assistant's own names do: "Energy charged", not "energy charged" (#1037)."""
+    names = [v["name"] for d in _load("strings.json")["entity"].values() for v in d.values() if v.get("name")]
+    assert len(names) > 40 and [n for n in names if n[0].islower()] == []

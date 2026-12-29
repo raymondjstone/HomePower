@@ -1,6 +1,6 @@
 // Renders the "Registers: show all" table from a fake scan and checks names, text decoding and the CSV link (run: node tests/panel_registers_smoke.mjs)
 const els = {};
-globalThis.HTMLElement = class { attachShadow(){ this.shadowRoot = { innerHTML:"", addEventListener(){}, getElementById:(i)=>(els[i] ||= { innerHTML:"", style:{}, value:"", checked:false, addEventListener(){} }), querySelector(){return { innerHTML:"" }}, querySelectorAll(){return []} }; } };
+globalThis.HTMLElement = class { attachShadow(){ this.shadowRoot = { innerHTML:"", addEventListener(){}, getElementById:(i)=>(els[i] ||= { toggleAttribute(){}, contains:()=>false, querySelector:()=>null, innerHTML:"", style:{}, value:"", checked:false, addEventListener(){} }), querySelector(){return { innerHTML:"" }}, querySelectorAll(){return []} }; } };
 globalThis.localStorage = { getItem:()=>null, setItem(){} };
 let cls; globalThis.customElements = { define:(n,c)=>cls=c, get:()=>undefined };
 await import("../custom_components/homepower/frontend/homepower-panel.js"); await cls.ready;
@@ -51,6 +51,7 @@ const chart = p._monthChart(m, "£");
 ok("month chart has bars, legend and the flag", (chart.match(/<rect/g) || []).length === 6 && chart.includes("Go has been cheaper than Now for the last 3 months"));
 ok("month chart skipped with one month", p._monthChart({ months: ["2026-10"], totals: { Now: [1] } }, "£") === "");
 p.live = { forecast_reserve: { day: "2026-11-16", forecast_kwh: 3.2, below_kwh: 8, pct: 60, active: true } };
+(p.data ||= {}).settings = { ...p.data.settings, forecast_reserve_kwh: 8 };
 ok("reserve text", p._forecastReserveText().includes("kept above 60%"));
 const hold = p._blankSchedule("hold");
 ok("hold window template is a one-day hold", hold.mode === "hold" && /^\d{4}-\d\d-\d\d$/.test(hold.on_date) && hold.priority === 50);
@@ -64,6 +65,9 @@ for (const tz of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
 // ---- readiness, what-if, decisions, labels
 p.live = { readiness: { usable_kwh: 8.2, hours: 11.5, capped: false, basis: "usual use at this time of day" }, currency: "£" };
 ok("readiness card", p._readinessCard().includes("about</b>") === false && p._readinessCard().includes("about 11.5 h") && p._readinessCard().includes("8.2 kWh"));
+ok("no reserve, no note about it", !p._readinessCard().includes("backup reserves"));
+p.live.readiness.reserve_kwh = 2.5;
+ok("the reserve in it is named (#1128)", p._readinessCard().includes("2.5 kWh of that is what the batteries' own backup reserves keep"));
 p.live = { readiness: { usable_kwh: 8, hours: null, capped: false, basis: "x" } };
 ok("readiness unknown", p._readinessCard().includes("is not worked out yet") && !p._readinessCard().includes("house for"));      // (#781)
 { // where the power comes from: not known without a grid reading while a battery charges; nothing flowing when it stands idle (#781)

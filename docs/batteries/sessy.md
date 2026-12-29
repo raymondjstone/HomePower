@@ -10,9 +10,9 @@ Sessy's local API documentation: the username and password are printed on the do
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | `/api/v1/power/status` → `sessy.state_of_charge` (0–1) | × 100. | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | `sessy.power` (W, + discharging) | Turned round. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
-| `pv_w` | `renewable_energy_phase1..3.power` | Summed. | `… solar power` sensor, solar used. |
+| `soc` | `/api/v1/power/status` → `sessy.state_of_charge` (0–1) | × 100. | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | `sessy.power` (W, + discharging) | Turned round. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `pv_ext_w` | `renewable_energy_phase1..3.power` (what its clamps measure on the house's inverters) | Summed. | Solar from another inverter: the external solar sensor, the house's solar and use. Not used while a smart meter measures solar. |
 | `own_kwh` | `/api/v1/energy/status` import / export Wh | ÷ 1000. | Cycles and the energy check (Insights). |
 | `firmware` | `/api/v1/ota/status` | — | Firmware changes (Insights, the battery's sheet). |
 | `mode, set_power_w` | `active_strategy` and `power_setpoint` | Auto unless on the API strategy. | Compared with what HomePower wants, to decide whether to send again. |

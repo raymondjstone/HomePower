@@ -10,12 +10,13 @@ Indevolt's local API document. At least a second between requests; HomePower rea
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | point 6002 (%) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | point 6000 (W, + discharging) | Turned round. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | point 6002 (%) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | point 6000 (W, + discharging), direction from 6001 | 6001 says charging (1001) or discharging (1002); while it says neither, 6000's own sign is turned round. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `ac_w` | 2278 − 667 (W) | + into the house. | The house figure (`core/models.battery_ac_w`). |
-| `pv_w` | point 1501 (W) | — | `… solar power` sensor, solar used. |
-| `temp_c` | point 9012 (°C) | — | Battery temperature (cold-weather checks, health trend). |
-| `mode` | 7101 energy mode (4 = realtime) and what HomePower sent | — | Compared with what HomePower wants, to decide whether to send again. |
+| `pv_w` | point 1501 (W) | — | `… Solar power` sensor, solar used. |
+| `own_kwh` | points 6006 / 6007 (kWh) | Both needed. | Cycles and the energy check (Insights). |
+| `temp_c` | point 9012, else 7605 (°C; first generation: pack 1) | — | Battery temperature (cold-weather checks, health trend). |
+| `mode, set_power_w` | 7101 energy mode (4 = realtime) and what HomePower sent | — | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

@@ -14,6 +14,7 @@ from typing import Any
 
 POLL_S = 5                  # read every 5 s (HomeWizard asks for no more than one read each 500 ms; DSMR 5 sends each second)
 STALE_S = 30.0              # no good reading for this long: its power is no longer "now" (not used as the grid reading)
+SAME_S = 120                    # the smart meter's own time not moving for this long: it has stopped sending (#984)
 PAIR_NAME = "local/homepower"
 TOKEN_RX = re.compile(r"^[A-Fa-f0-9]{32}$")
 _HOST_RX = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.\-]{0,252}$|^\[?[0-9A-Fa-f:]+\]?$")
@@ -49,7 +50,10 @@ def _list(v: Any) -> list[Any]:
 def _num(v: Any) -> float | None:
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
-    f = float(v)
+    try:
+        f = float(v)
+    except OverflowError:                # (a whole number too large for one, #1011)
+        return None
     return f if f == f and abs(f) != float("inf") else None
 
 
@@ -85,6 +89,7 @@ class HwReading:
     protocol: float | None = None
     wifi_strength: float | None = None
     power_fails: float | None = None
+    sent: datetime | None = None                  # when the smart meter sent these, by its own clock (v2 only)
 
     def view(self) -> dict[str, Any]:
         return {"power_w": self.power_w, "phases_w": {str(k): v for k, v in self.phases_w.items()},
@@ -102,7 +107,7 @@ def parse(raw: Any) -> HwReading:
     r = HwReading(power_w=_num(d.get("power_w")), import_kwh=_num(d.get("energy_import_kwh")),
                   export_kwh=_num(d.get("energy_export_kwh")), frequency_hz=_num(d.get("frequency_hz")),
                   protocol=_num(d.get("protocol_version")), wifi_strength=_num(d.get("wifi_strength")),
-                  power_fails=_num(d.get("any_power_fail_count")))
+                  power_fails=_num(d.get("any_power_fail_count")), sent=stamp(d.get("timestamp")))
     t = _num(d.get("tariff"))
     r.tariff = int(t) if t is not None else None
     model = d.get("meter_model")

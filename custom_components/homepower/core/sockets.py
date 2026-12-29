@@ -164,9 +164,9 @@ class SteadyGaps:
     def forget(self, sid: str) -> None:
         self._gaps.pop(sid, None)
 
-    def hold(self, sid: str, w: float, now_s: float, day: str, slot: int, price: float | None) -> None:
-        """One more cycle with only the old reading `w`."""
-        g = self._gaps.setdefault(sid, {"w": w, "since": now_s, "last": now_s, "parts": []})
+    def hold(self, sid: str, w: float, now_s: float, day: str, slot: int, price: float | None, read_s: float | None = None) -> None:
+        """One more cycle with only the old reading `w`. `read_s`: the last cycle it was counted at: held back from there on."""
+        g = self._gaps.setdefault(sid, {"w": w, "since": now_s, "last": now_s if read_s is None else read_s, "parts": []})
         dt, g["last"] = now_s - g["last"], now_s
         if not 0 < dt <= MAX_GAP_S or now_s - g["since"] > STEADY_MAX_S:
             return
@@ -176,13 +176,16 @@ class SteadyGaps:
         else:
             g["parts"].append([day, slot, kwh, price])
 
-    def settle(self, sid: str, w: float | None) -> list[list[Any]]:
-        """Its next reading is in (None: it went unavailable): the held energy, [day, slot, kWh, price] by half hour and price."""
+    def settle(self, sid: str, w: float | None, now_s: float | None = None) -> list[list[Any]]:
+        """Its next reading is in (None: it went unavailable): the held energy, [day, slot, kWh, price] by half hour and price, up
+        to now (`now_s`)."""
         g = self._gaps.pop(sid, None)
         if g is None or w is None:
             return []
         if g["last"] - g["since"] > STEADY_MAX_S and abs(w - g["w"]) > max(STEADY_W, STEADY_SHARE * g["w"]):
             return []
+        if g["parts"] and now_s is not None and 0 < now_s - g["last"] <= MAX_GAP_S:
+            g["parts"][-1][2] += g["w"] * (now_s - g["last"]) / 3.6e6
         return list(g["parts"])
 
 

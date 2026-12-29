@@ -91,7 +91,7 @@ async def main():
 
     # ---- refused
     assert (await call("homepower/ihd"))[1]["tibber"] is None
-    assert "IP address" in (await call("homepower/ihd/tibber/save", host="http://x/", password=PW))[2]
+    assert "IP address" in (await call("homepower/ihd/tibber/save", host="x/status", password=PW))[2]
     assert "printed on the bridge" in (await call("homepower/ihd/tibber/save", host="bridge", password="nope"))[2]
     assert "printed on the bridge" in (await call("homepower/ihd/tibber/save", host="bridge"))[2]            # (none kept)
     assert "refused the password" in (await call("homepower/ihd/tibber/save", host="bridge", password="AAAA-BBBB"))[2]

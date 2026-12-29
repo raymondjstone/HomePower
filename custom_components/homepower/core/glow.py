@@ -28,7 +28,7 @@ def sent_at(payload: Any) -> datetime | None:
         data = json.loads(payload) if isinstance(payload, (str, bytes, bytearray)) else payload
         ts = str(data["electricitymeter"]["timestamp"]).strip()
         at = datetime.fromisoformat(ts.replace("Z", "+00:00"))
-    except (TypeError, ValueError, KeyError, AttributeError):
+    except (TypeError, ValueError, OverflowError, KeyError, AttributeError):
         return None
     return at if at.tzinfo is not None else at.replace(tzinfo=timezone.utc)
 
@@ -39,7 +39,7 @@ def counters(payload: Any) -> tuple[float, float] | None:
         data = json.loads(payload) if isinstance(payload, (str, bytes, bytearray)) else payload
         en = data["electricitymeter"]["energy"]
         imp, exp = float(en["import"]["cumulative"]), float(en["export"]["cumulative"])
-    except (TypeError, ValueError, KeyError, AttributeError):
+    except (TypeError, ValueError, OverflowError, KeyError, AttributeError):
         return None
     ok = all(v == v and 0 <= v < 1e9 for v in (imp, exp))
     return (imp, exp) if ok else None
@@ -57,7 +57,7 @@ def parse(payload: Any) -> float | None:
         power = data["electricitymeter"]["power"]
         kw = float(power["value"])
         unit = str(power.get("units") or "kW").strip().lower()
-    except (TypeError, ValueError, KeyError, AttributeError):
+    except (TypeError, ValueError, OverflowError, KeyError, AttributeError):
         return None
     if kw != kw or abs(kw) == float("inf") or abs(kw - ERROR_KW) < 1e-6:
         return None

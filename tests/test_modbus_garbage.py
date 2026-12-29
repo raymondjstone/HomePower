@@ -164,7 +164,9 @@ def test_failure_reasons_refused_closed_and_garbage():
             await c.read_holding(0, 1)
         assert ei.value.reason == "garbage" and "not a Modbus device" in describe_failure(ei.value)
         srv.close()
-        assert describe_failure(ModbusError("device returned exception 2", code=2)) == "device returned exception 2"      # an answer with a Modbus exception keeps its own text
+        assert describe_failure(ModbusError("device returned exception 2", code=2)) == "the battery does not have what was asked for (Modbus error 2)"
+        assert "refused what was asked (Modbus error 9)" in describe_failure(ModbusError("device returned exception 9", code=9))
+        assert describe_failure(ModbusError("no such slot", code=2)) == "no such slot"      # words of its own are kept (#1024)
     asyncio.run(go())
 
 

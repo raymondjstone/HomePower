@@ -2,7 +2,8 @@
 
 Profile `marstek_venus` · driver `marstek` · connection: **local Modbus TCP** (a gateway on its RS485 port, or the Venus E v3's own; port 502, unit id 1).
 
-Marstek's Venus Modbus register list (and the maps the community Marstek integrations use). The model chosen picks the map.
+Marstek's Venus Modbus register list (and the maps the community Marstek integrations use). The model chosen picks the map. A **Venus E Max**
+uses the Venus E v3's (from a scan of one in marstek_venus_modbus's issue #315; not tried with HomePower): choose "Venus E v3 / E Max".
 
 **Not verified on hardware by HomePower yet:** run Test control before relying on it. The register map / API is from the vendor's documentation and the integrations named below (read for the protocol only, no code taken).
 
@@ -10,11 +11,13 @@ Marstek's Venus Modbus register list (and the maps the community Marstek integra
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 32104 (E v1/v2, A, D) or 34002 (0.1 %, E v3) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | 32102 (s32) / 30001 (s16), W | + charging. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | 32104 (E v1/v2, A, D) or 34002 (0.1 %, E v3) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | 32102 (s32) / 30001 (s16), W | + charging. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `ac_w` | 32202 (s32) / 30006 (s16), W | — | The house figure (`core/models.battery_ac_w`). |
-| `temp_c` | 35000 (0.1 °C) | — | Battery temperature (cold-weather checks, health trend). |
+| `temp_c` | 35011, its coldest cell (0.1 °C; 1 °C on E v1/v2) | The hottest (35010) or its electronics' (35000) where it has none. | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 33000–33003 (0.01 kWh) | Both needed. | Cycles and the energy check (Insights). |
+| `inner_temp_c` | 35000 (0.1 °C) | — | Health trend (running hot). |
+| `mode, set_power_w` | 42000 RS485 control, 42010 forced mode, 42020 / 42021 charge / discharge power | RS485 control off → Auto; on with nothing forced → Hold. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

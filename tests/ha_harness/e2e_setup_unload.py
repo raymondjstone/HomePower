@@ -12,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.config_entries import ConfigEntry, ConfigEntryState
 from homeassistant.util import dt as dt_util
 import custom_components.homepower as HP
+from custom_components.homepower._schema import vol as HP_vol
 from custom_components.homepower.const import DOMAIN
 
 
@@ -72,6 +73,21 @@ async def main():
         assert "no battery called nope" in str(err)
     await hass.services.async_call(DOMAIN, "pause", {}, blocking=True); assert mgr.paused
     await hass.services.async_call(DOMAIN, "resume", {}, blocking=True); assert not mgr.paused
+    # values as a template gives them (#983): "on" for a switch, 1500.0 as text, a mode with a capital
+    await hass.services.async_call(DOMAIN, "backup", {"enabled": "on"}, blocking=True); assert mgr.backup
+    await hass.services.async_call(DOMAIN, "backup", {"enabled": "false"}, blocking=True); assert not mgr.backup
+    await hass.services.async_call(DOMAIN, "away", {"enabled": "true"}, blocking=True); assert mgr.away
+    await hass.services.async_call(DOMAIN, "away", {"enabled": False}, blocking=True); assert not mgr.away
+    await hass.services.async_call(DOMAIN, "override", {"mode": "Charge", "power_w": "1500.0", "target_soc": "80", "device_ids": "a"}, blocking=True)
+    d = coord.overrides["a"][0]
+    assert (d.mode.value, d.power_w, d.target_soc) == ("charge", 1500, 80), d
+    await hass.services.async_call(DOMAIN, "clear_override", {}, blocking=True)
+    for bad in ({"mode": "charge", "power_w": "lots"}, {"mode": "charge", "power_w": "nan"}, {"mode": "fast"}, {"mode": "hold", "minutes": 0}):
+        try:
+            await hass.services.async_call(DOMAIN, "override", bad, blocking=True)
+            raise AssertionError(f"taken: {bad}")
+        except HP_vol.Invalid:
+            pass
     res = await hass.services.async_call(DOMAIN, "test_control", {"device_id": "a"}, blocking=True, return_response=True)
     print("test svc :", res["ok"] if isinstance(res, dict) and "ok" in res else res)
 
@@ -141,6 +157,32 @@ async def main():
     assert {"homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"} <= set(os.listdir(bdir)), "backup copies were deleted without being asked"
     kept = await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load()
     assert kept and kept["devices"], "data was erased without being asked"
+    # added again: the settings Home Assistant deleted with the entry come back too (#1098)
+    opts = dict(entry.options)
+    assert opts and kept["kept_settings"] == opts, kept.get("kept_settings")
+    from custom_components.homepower.manager import HomePowerManager
+    again = HomePowerManager(hass); await again.async_load()
+    assert again.kept_settings == opts and again.devices
+    given, real_first = [], HP.HomePowerManager.build
+    def stop_here(self): raise RuntimeError("far enough")
+    HP.HomePowerManager.build = stop_here
+    hass.config_entries.async_update_entry = lambda e, **k: given.append(k)
+    for have in ({}, {"price_peak": 1}):
+        fresh = __import__("types").SimpleNamespace(options=have, data={})
+        try: await HP.async_setup_entry(hass, fresh)
+        except RuntimeError as err: assert str(err) == "far enough", err
+    assert given == [{"options": opts}], given
+    # a new installation starts with its home's own currency; settings that came back, or are there, stay as they are (#1111)
+    given.clear(); real_load = HP.HomePowerManager.async_load
+    async def nothing_kept(self): await real_load(self); self.kept_settings = {}
+    HP.HomePowerManager.async_load = nothing_kept
+    for have in ({}, {"price_peak": 1}):
+        fresh = __import__("types").SimpleNamespace(options=have, data={"currency": "€"})
+        try: await HP.async_setup_entry(hass, fresh)
+        except RuntimeError as err: assert str(err) == "far enough", err
+    HP.HomePowerManager.async_load = real_load; HP.HomePowerManager.build = real_first
+    del hass.config_entries.async_update_entry
+    assert given == [{"options": {"currency": "€"}}], given
     object.__setattr__(entry, "options", {"erase_on_remove": True})
     await HP.async_remove_entry(hass, entry)
     assert await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load() is None, "data was not erased"

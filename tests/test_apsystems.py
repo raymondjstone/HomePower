@@ -5,6 +5,7 @@ import asyncio
 import aiohttp
 import pytest
 
+from one_loop import run
 from core.models import Capabilities, Desired, DeviceConfig, Mode
 from core.serde import ValidationError, device_from_dict
 from hp.drivers.apsystems import EzhiDriver, EzhiError, MAX_POWER_W
@@ -62,10 +63,6 @@ def drv(fake, max_c=800, max_d=1000):
     cfg = DeviceConfig("ez", "EZHI", "apsystems_ezhi", Capabilities(2680, max_c, max_d, 10),
                        extra={"driver": "apsystems_ezhi", "connection": {"host": "192.168.1.70", "port": 80}})
     return EzhiDriver(cfg, fake)
-
-
-def run(c):
-    return asyncio.run(c)
 
 
 def test_reading_turns_its_signs_into_homepowers():

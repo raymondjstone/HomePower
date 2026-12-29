@@ -80,6 +80,26 @@ async def panel_api():
     hp.Path.read_bytes = real_read
     assert changed != hp._asset_tag(), "a changed translation must change the tag"
     print("setup    : panel failures are reported, not fatal:", notes)
+    # the page's files get a compressed copy beside them, put right when the files change (#1104)
+    import gzip, tempfile
+    with tempfile.TemporaryDirectory() as td:
+        d = hp.Path(td); (d / "i18n").mkdir(); js, gz = d / "i18n" / "a.js", d / "i18n" / "a.js.gz"
+        js.write_bytes(b"one" * 99); hp._compress_assets(d)
+        assert gzip.decompress(gz.read_bytes()) == b"one" * 99
+        made = gz.stat().st_mtime_ns; hp._compress_assets(d)
+        assert gz.stat().st_mtime_ns == made, "unchanged: left as it is"
+        for left in (gz.read_bytes(), b"damaged", gz.read_bytes()[:12]):         # from another version, broken, cut short
+            gz.write_bytes(left); js.write_bytes(b"two" * 99); hp._compress_assets(d)
+            assert gzip.decompress(gz.read_bytes()) == b"two" * 99
+        js.write_bytes(b"three")
+        real_write, hp.Path.write_bytes = hp.Path.write_bytes, lambda self, data: (_ for _ in ()).throw(OSError("read-only"))
+        hp._compress_assets(d)                                                   # cannot be made: an old one must not be sent in its place
+        assert not gz.exists() and js.exists()
+        gz.touch(); real_unlink, hp.Path.unlink = hp.Path.unlink, lambda self, missing_ok=False: (_ for _ in ()).throw(OSError("read-only"))
+        hp._compress_assets(d)
+        hp.Path.write_bytes, hp.Path.unlink = real_write, real_unlink
+        assert sorted(p.name for p in d.rglob("*") if p.is_file()) == ["a.js", "a.js.gz"]
+    print("assets   : a compressed copy beside each file, never one of other files")
     await h.stop()
 
 

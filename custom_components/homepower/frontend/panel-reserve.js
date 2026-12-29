@@ -97,7 +97,7 @@ export default (U) => {
       if (typed === (this._rsvEdit || {})[id]) delete (this._rsvEdit || {})[id];      // (moved again meanwhile: that stays)
       msg[id] = { text: off ? _t("batteries.reserve_now_off") : _t("batteries.reserve_saved", { p0: n }) };
       this._rsvAt = Date.now();
-    } catch (e) { msg[id] = { err: true, text: e.message || String(e) }; }
+    } catch (e) { msg[id] = { err: true, text: U.errText(e) }; }
     this._render();
   },
   };

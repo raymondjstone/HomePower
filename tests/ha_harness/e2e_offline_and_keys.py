@@ -175,6 +175,7 @@ async def keys():
     mgr.devices["eco"] = {"device_id": "eco", "driver": "ecoflow_stream", "connection": {"region": "eu", "sn": "SN1", "access_key": "old"}}
 
     async def discover(region, access_key, secret_key):
+        mgr.devices["eco"] = {**mgr.devices["eco"], "name": f"named with {secret_key}"}
         if secret_key == "bad":
             raise ValidationError("signature is wrong")
         return [{"sn": "SN1" if access_key == "mine" else "OTHER"}]
@@ -192,6 +193,7 @@ async def keys():
     r = await flow().async_step_reauth_confirm({"access_key": " mine ", "secret_key": " new "})
     assert r["type"] == "abort" and r["reason"] == "reauth_successful", r
     assert saved[0]["connection"] == {"region": "eu", "sn": "SN1", "access_key": "mine", "secret_key": "new"}, saved
+    assert saved[0]["name"] == "named with new", "changed while EcoFlow was asked: kept (#1058)"
     # two batteries in different regions: the keys are tried where each battery is
     mgr.devices["far"] = {"device_id": "far", "driver": "ecoflow_stream", "connection": {"region": "america", "sn": "SN2"}}
 

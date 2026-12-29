@@ -75,6 +75,7 @@ class X1MeterSource:
     battery's (a slow X1 queueing both made its own reads run late and its figures go stale). The Test button (force) reads
     them at once. Nothing to close: the connection is the X1's."""
 
+    BRIEF_S = 2.0                            # how long it waits for an X1 whose last read failed: it must not hold up the cycle (#1020)
     FRESH_S = 60.0                           # the X1's last copy older than this (its reads failing): no reading
 
     def __init__(self, cfg: dict[str, Any], driver: Any) -> None:
@@ -92,7 +93,7 @@ class X1MeterSource:
             pending = getattr(drv, "read_pending", None)
             if isinstance(pending, asyncio.Future) and not pending.done():
                 try:                                       # this cycle's read of the X1 under way: its registers, not the last cycle's
-                    await asyncio.wait_for(asyncio.shield(pending), READ_TIMEOUT_S)
+                    await asyncio.wait_for(asyncio.shield(pending), self.BRIEF_S if getattr(drv, "last_error", None) else READ_TIMEOUT_S)
                 except asyncio.TimeoutError:
                     pass
             regs_now: dict[int, int] | None = getattr(drv, "meter_regs", None)
@@ -436,6 +437,13 @@ def _round(v: float | None) -> int | None:
     return None if v is None else round(v)
 
 
+def device_model(devices: Any, dev: Any) -> str | None:
+    """A device's model; a child device (Home Assistant's parts of a device) has none of its own: its parent's."""
+    if hasattr(dev, "parent_device_id"):
+        dev = devices.async_get(dev.parent_device_id)
+    return dev.model if dev is not None else None
+
+
 def shelly_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
     """The Shelly devices in Home Assistant that have power sensors, each with its channels and their usual roles."""
     from homeassistant.helpers import device_registry as dr, entity_registry as er
@@ -477,7 +485,7 @@ def shelly_devices(hass: HomeAssistant) -> list[dict[str, Any]]:
         chans = shelly_channels(sensors)
         if not any(c["role"] != "none" for c in chans):
             continue         # a relay or plug with a power reading: not a meter
-        out.append({"device_id": did, "name": ((dev.name_by_user or dev.name) if dev else None) or "Shelly", "model": dev.model if dev else None,
+        out.append({"device_id": did, "name": ((dev.name_by_user or dev.name) if dev else None) or "Shelly", "model": device_model(dreg, dev),
                     "channels": chans})
     return sorted(out, key=lambda d: str(d["name"]).lower())
 
@@ -495,7 +503,7 @@ def integration_meter_list(hass: HomeAssistant) -> list[dict[str, Any]]:
             continue
         dev = dreg.async_get(e.device_id)
         sensors.append({"entity_id": e.entity_id, "unique_id": e.unique_id, "platform": e.platform, "device_id": e.device_id,
-                        "device_name": (dev.name_by_user or dev.name) if dev else None, "device_model": dev.model if dev else None,
+                        "device_name": (dev.name_by_user or dev.name) if dev else None, "device_model": device_model(dreg, dev),
                         "domain": e.domain, "state": (st.state if (st := hass.states.get(e.entity_id)) is not None else None)})
     found = integration_meters(sensors)
     for f in found:      # the address Anker's integration reads the meter at: the same meter, found on the network too

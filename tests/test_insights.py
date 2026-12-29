@@ -679,3 +679,11 @@ def test_round_trip_before_the_first_week_counts_what_the_battery_holds():
     h.update("2026-W50", {"o": (0.0, 0.0, 2.0, True)})                     # the battery's own totals: what it held then is another count
     assert h.so_far("o", 10.0, 3.0, 7.5, 10.0) is None
     assert h.so_far("a", 10.0, 3.0, None, 10.0) is None and h.so_far("a", 60.0, 50.4, None, 10.0) == 84.0
+
+
+def test_until_full_stops_at_a_batterys_own_charge_limit():
+    """90 % set in its own app: the last tenth is not room (#1046)."""
+    a = BatteryFigures(10000, 50, True, 1000, 10, full_pct=90)
+    assert combine([a])["full_in_h"] == 4.0
+    assert combine([a, BatteryFigures(10000, 95, True, 0, 10, full_pct=90)])["full_in_h"] == 4.0      # (above its limit: no room, not less)
+    assert combine([BatteryFigures(10000, 50, True, 1000, 10)])["full_in_h"] == 5.0

@@ -54,6 +54,29 @@ def pct(v: float | None) -> float | None:
     return v if v is not None and 0 <= v <= 100 else None
 
 
+def coldest(low: float | None, high: float | None) -> float | None:
+    """The temperature that decides about charging in the cold: the coldest cell's (#986). A battery without that register answers
+    0 (or nothing), and one above the hottest is no reading either: the hottest then, as the only one there is."""
+    return high if low is None or low == 0 or (high is not None and low > high) else low
+
+
+SUN_W = 50.0             # solar worth taking into account
+SUN_REFRESH_S = 9.0      # with it, a command worked out from it is worked out again this often
+FULL_PCT = 98.0          # from here a battery takes hardly any surplus
+KEPT_EVERY_S = 600.0     # the reserve set in the inverter is read this often, and at once after a change from here
+
+
+def ac_side(mode: Mode, watts: int, solar_w: float | None, house_w: float | None, soc: float | None) -> int:
+    """What a hybrid inverter's AC side has to give (+ out) for its battery to do what is asked, its own solar on top (#1001).
+    Hold: the solar covers the house, and what is left of it goes into the battery, unless that is full or the house's use is
+    not known: then all of it goes out, and the battery rests."""
+    sun = solar_w if solar_w is not None and solar_w >= SUN_W else 0.0
+    if mode is Mode.HOLD:
+        spare = house_w is not None and house_w > 0 and (soc is None or soc < FULL_PCT)
+        return int(min(sun, house_w) if spare and house_w is not None else sun)
+    return int(sun + (watts if mode is Mode.DISCHARGE else -watts))
+
+
 class VendorModbusDriver:
     PORT = 502
     UNIT = 1
@@ -78,6 +101,7 @@ class VendorModbusDriver:
         self._on_orig = on_orig
         self._held: Desired | None = None     # the last command sent while HomePower holds the battery (None: handed back)
         self._sent_at = 0.0
+        self._kept, self._kept_at = 0, float("-inf")      # the charge its own reserve keeps back, and when that was read (#1137)
         self._top: int | None = None          # the hardware's most, where the battery's limit is set above it (#760)
 
     async def close(self) -> None:
@@ -134,6 +158,26 @@ class VendorModbusDriver:
             await self.client.write_multiple(addr, [value])
         else:
             await self.client.write_register(addr, value)
+        self._kept_at = float("-inf")
+
+    def kept_back(self) -> int:
+        """The charge (%) its own reserve keeps back from everyday use, as last read; 0 where it gives none."""
+        return self._kept
+
+    def _keeps(self, r: Reserve) -> int:
+        return r.level or 0
+
+    async def _read_kept(self) -> None:
+        """The reserve with the slow readings (#1137). A miss leaves the last one: it never makes the battery offline."""
+        if time.monotonic() - self._kept_at < KEPT_EVERY_S:
+            return
+        self._kept_at = time.monotonic()
+        try:
+            got = await self.reserve()
+        except (ModbusError, ValueError) as err:
+            _LOGGER.debug("%s: its backup reserve could not be read: %s", self.config.device_id, err)
+            return
+        self._kept = 0 if got is None else self._keeps(got)
 
     # ------------------------------------------------------------------ to be provided
     async def _read(self) -> Actual:
@@ -161,6 +205,8 @@ class VendorModbusDriver:
             _LOGGER.debug("%s read failed: %s", self.config.device_id, err)
             return Actual(online=False, gone=known_down(err))
         self.last_error = None
+        if actual.online:
+            await self._read_kept()
         return actual if self._top is None else replace(actual, set_power_top_w=self._top)
 
     async def probe(self) -> dict[str, Any]:

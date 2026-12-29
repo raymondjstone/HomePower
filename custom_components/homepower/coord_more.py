@@ -87,6 +87,7 @@ class MoreMixin:
         _init_curtail: Any
         curtail_dump: Any
         curtail_sent_dump: Any
+        curtail_maybe_dump: Any
         _init_prices: Any
         prices_dump: Any
 
@@ -100,6 +101,10 @@ class MoreMixin:
         self._heat_skip: dict[str, str] = {}
         self._heat_at = -1e18
         # the target before the last one sent, when (None: before a restart), what was held if it was a put-back (#832)
+        # a target whose command failed: it may show all the same, and is HomePower's then (#1149)
+        maybe = d.get("heat_maybe")
+        self._heat_maybe: dict[str, tuple[heatstore.Held, float | None]] = {
+            k: (h, None) for k, v in (maybe.items() if isinstance(maybe, dict) else ()) if isinstance(k, str) and (h := heatstore.held_from(v))}
         sent_raw = d.get("heat_sent")
         self._heat_sent: dict[str, tuple[float, float | None, heatstore.Held | None]] = {
             k: x for k, v in (sent_raw.items() if isinstance(sent_raw, dict) else ()) if isinstance(k, str) and (x := heatstore.sent_from(v))}
@@ -116,8 +121,10 @@ class MoreMixin:
     def more_dump(self) -> dict[str, Any]:
         return {"bill": self.bill.dump(), "gauge": self.gauge.dump(), "months": self.month_archive.dump(),
                 "heat": {k: asdict(h) for k, h in self.heat_held.items()},
+                "heat_maybe": {k: asdict(h) for k, (h, _at) in self._heat_maybe.items()},
                 "heat_sent": {k: {"before": b, "held": asdict(h) if h else None} for k, (b, _at, h) in self._heat_sent.items()},
-                "octopus": self.octopus_live, "curtail": self.curtail_dump(), "curtail_sent": self.curtail_sent_dump(), "prices": self.prices_dump()}
+                "octopus": self.octopus_live, "curtail": self.curtail_dump(), "curtail_sent": self.curtail_sent_dump(),
+                "curtail_maybe": self.curtail_maybe_dump(), "prices": self.prices_dump()}
 
     def _forget_more(self, did: str) -> None:
         self.gauge.forget(did)
@@ -278,7 +285,7 @@ class MoreMixin:
         """Each chosen water heater or thermostat: its target raised in the cheap half-hours (or while paid to import),
         lowered in the dearest ones, and put back otherwise."""
         s = self.settings
-        if not s.heat_entities and not self.heat_held and not self._heat_sent:
+        if not s.heat_entities and not self.heat_held and not self._heat_sent and not self._heat_maybe:
             return
         if wall - self._heat_at < HEAT_EVERY_S:
             return
@@ -292,11 +299,12 @@ class MoreMixin:
         ph = None if hold_off else heatstore.phase(price, ahead, self._cheap_now, self._paid_now, dear)
         jobs: list[tuple[str, float, str, heatstore.Held | None]] = []
         prior: dict[str, float] = {}
-        for ent in list(dict.fromkeys([*s.heat_entities, *self.heat_held, *self._heat_sent])):
+        for ent in list(dict.fromkeys([*s.heat_entities, *self.heat_held, *self._heat_sent, *self._heat_maybe])):
             mine = ent in s.heat_entities
             st = self.hass.states.get(ent)
             if st is None:
                 self._heat_sent.pop(ent, None)
+                self._heat_maybe.pop(ent, None)
                 continue
             if st.state == "off":        # switched off by the user: not switched on by a new target. What HomePower changed is still
                 continue                 # its own to put back once it is on: forgotten, the raised target became the user's (#831)
@@ -311,6 +319,7 @@ class MoreMixin:
             # a thermostat only while it heats: raised in a cool (or auto) mode it would cool less while cheap, and lowered
             # more in the dearest hours (#433); a target HomePower changed is put back
             heating = not ent.startswith("climate.") or st.state == "heat"
+            self._heat_arrived(ent, cur, inc, wall)
             before = self.heat_held.get(ent)
             want, held, skip = heatstore.step(cur, before, ph if mine and heating else None, self._heat_skip.get(ent),
                                               s.heat_boost_c, s.heat_cut_c, lo, hi, inc)
@@ -328,13 +337,28 @@ class MoreMixin:
         # sent together: a heater slow to answer holds the cycle (and the batteries' control) up once, not once per heater
         done = await asyncio.gather(*(self._set_heat(ent, want) for ent, want, _, _ in jobs))
         for (ent, want, what, before), ok in zip(jobs, done):
+            if not ok and ent in self.heat_held:
+                self._heat_maybe[ent] = (self.heat_held[ent], wall)
             if ok:
+                self._heat_maybe.pop(ent, None)          # (a newer one)
                 self._heat_sent[ent] = (prior[ent], wall, before if ent not in self.heat_held else None)
                 self._log("heat", f"{ent} target {what}: {want:g}")
             elif before is None:          # not set: tried again next time, rather than taken for the user's own change
                 self.heat_held.pop(ent, None)
             else:                         # a target that could not be put back stays HomePower's, to be put back next time
                 self.heat_held[ent] = before
+
+    def _heat_arrived(self, ent: str, cur: float | None, inc: float | None, wall: float) -> None:
+        """A target whose command failed or timed out, and that shows after all: HomePower's own, not the user's (#1149)."""
+        if ent not in self._heat_maybe or cur is None:
+            return
+        h, at = self._heat_maybe[ent]
+        if at is None:
+            self._heat_maybe[ent] = (h, at := wall)
+        if arrived := abs(cur - h.base) > heatstore.EPS and heatstore.is_ours(cur, h, inc):
+            self.heat_held[ent] = h
+        if arrived or wall - at >= HEAT_SETTLE_S:
+            del self._heat_maybe[ent]
 
     def _heat_settling(self, ent: str, cur: float | None, wall: float) -> bool:
         """The heater still shows the target it had before the last one sent: its integration reads it only every few minutes.

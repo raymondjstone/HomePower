@@ -1,6 +1,7 @@
 """Websocket API used by the HomePower sidebar panel."""
 from __future__ import annotations
 
+import logging
 import weakref
 from collections.abc import Awaitable, Callable, Coroutine
 from typing import TYPE_CHECKING, Any
@@ -11,13 +12,17 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from ._schema import vol
+from .autodiscover import withdraw_offers
 from .const import DOMAIN, SIGNAL_UPDATE
+from .core.address import without_unseen
 from .core.meters import catalogue as meter_catalogue, circuit_sockets
 from .core.profiles import catalogue
-from .core.serde import ValidationError
+from .core.serde import ValidationError, check_watts
 from .core.settings import DEFAULTS, SettingsError, clean
 from .runtime import running_manager
 from .drivers.local_http import err_words
+
+_LOGGER = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from homeassistant.config_entries import ConfigEntry
@@ -64,7 +69,8 @@ def _config_tag(mgr: HomePowerManager, entry: ConfigEntry[Any] | None) -> str:
     """Changes whenever the configuration does: a page left open then fetches it again (#780). Says nothing of what is in it."""
     import hashlib
 
-    rows = (mgr.devices, mgr.schedules, mgr.goals, mgr.meters, mgr.sockets, mgr.scenes, _settings(entry) if entry else None)
+    rows = (mgr.devices, mgr.schedules, mgr.goals, mgr.meters, mgr.sockets, mgr.scenes, _settings(entry) if entry else None,
+            mgr.entity_ids())        # (a sensor renamed, or a new battery's just made: #1089)
     return hashlib.sha256(repr(rows).encode()).hexdigest()[:12]
 
 
@@ -189,7 +195,7 @@ async def ws_subscribe(hass: HomeAssistant, connection: websocket_api.ActiveConn
 def _guard(fn: _Command) -> Callable[[HomeAssistant, websocket_api.ActiveConnection, dict[str, Any]], Coroutine[Any, Any, None]]:
     async def wrapper(hass: HomeAssistant, connection: websocket_api.ActiveConnection, msg: dict[str, Any]) -> None:
         try:
-            result = await fn(hass, msg)
+            result = await fn(hass, without_unseen(msg))
         except ValidationError as err:
             connection.send_error(msg["id"], "invalid", str(err))
             return
@@ -206,6 +212,10 @@ def _guard(fn: _Command) -> Callable[[HomeAssistant, websocket_api.ActiveConnect
 @_guard
 async def ws_save_device(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     d = await _mgr(hass).save_device(msg["device"], new=msg["new"])
+    try:
+        withdraw_offers(hass, _mgr(hass))
+    except Exception:  # noqa: BLE001 - the battery is saved: a card left under Discovered does not make that an error
+        _LOGGER.debug("could not take a battery's offer back", exc_info=True)
     return _mgr(hass).public_device(d)         # (its secret key or password never goes back to the browser, #699)
 
 
@@ -538,8 +548,11 @@ async def ws_backup_now(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     entry = _entry(hass)
     mgr = _mgr(hass)
     from homeassistant.util import dt as dt_util
-    await hass.async_add_executor_job(_write_backup, mgr._backup_dir(), mgr.export_all(dict(entry.options) if entry else {}),
-                                      dt_util.now().date().isoformat())
+    try:
+        await hass.async_add_executor_job(_write_backup, mgr._backup_dir(), mgr.export_all(dict(entry.options) if entry else {}),
+                                          dt_util.now().date().isoformat())
+    except OSError as err:          # full, read-only...: in words, not "Unknown error" (#1030)
+        raise ValidationError(f"the copy could not be written: {err.strerror or 'the disk refused it'}") from err
     return {"backups": await mgr.list_backups()}
 
 
@@ -563,7 +576,8 @@ async def ws_delete_device(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 
 
 @websocket_api.websocket_command(
-    {vol.Required("type"): "homepower/schedule/save", vol.Required("schedule"): dict, vol.Optional("new", default=False): bool}
+    {vol.Required("type"): "homepower/schedule/save", vol.Required("schedule"): dict, vol.Optional("new", default=False): bool,
+     vol.Optional("was", default=""): str}      # (its name before, when it is renamed)
 )
 @websocket_api.require_admin
 @websocket_api.async_response
@@ -572,7 +586,7 @@ async def ws_save_schedule(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     mgr = _mgr(hass)
     if msg["new"] and str(msg["schedule"].get("id") or "").strip() in mgr.schedules:     # added (or renamed to) a name in use
         raise ValidationError("A schedule with that name already exists.")
-    saved = await mgr.save_schedule(msg["schedule"])
+    saved = await mgr.save_schedule(msg["schedule"], msg["was"])
     return {**saved, "warnings": mgr.warnings_for("schedule", saved)}
 
 
@@ -607,6 +621,7 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
                 clean({k: new[k] if k in new else entry.options.get(k) or "" for k in pair})
     except SettingsError as err:
         raise ValidationError(str(err)) from err
+    check_watts(raw, dict(entry.options))
     if (mgr := running_manager(hass)) is not None:
         # a warranty or bad-data line for a battery there is no such name for would be saved and then silently do nothing
         from .core.baddata import parse as parse_bad
@@ -858,7 +873,8 @@ async def ws_confirm(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     return {}
 
 
-@websocket_api.websocket_command({vol.Required("type"): "homepower/goal/save", vol.Required("goal"): dict, vol.Optional("new", default=False): bool})
+@websocket_api.websocket_command({vol.Required("type"): "homepower/goal/save", vol.Required("goal"): dict, vol.Optional("new", default=False): bool,
+                                  vol.Optional("was", default=""): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 @_guard
@@ -866,7 +882,7 @@ async def ws_save_goal(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     mgr = _mgr(hass)
     if msg["new"] and str(msg["goal"].get("id") or "").strip() in mgr.goals:
         raise ValidationError("A goal with that name already exists.")
-    saved = await mgr.save_goal(msg["goal"])
+    saved = await mgr.save_goal(msg["goal"], msg["was"])
     return {**saved, "warnings": mgr.warnings_for("goal", saved)}
 
 
@@ -1065,20 +1081,21 @@ async def ws_appliance_plan(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
         raise ValidationError(str(err)) from err
 
 
-@websocket_api.websocket_command({vol.Required("type"): "homepower/appliance/cancel", vol.Required("id"): str})
+# (run_id, not id: that is the message's own number, which Home Assistant's client puts over whatever was there: #1091)
+@websocket_api.websocket_command({vol.Required("type"): "homepower/appliance/cancel", vol.Required("run_id"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 @_guard
 async def ws_appliance_cancel(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     try:
-        await _coord(hass).cancel_appliance(msg["id"])
+        await _coord(hass).cancel_appliance(msg["run_id"])
     except ValueError as err:
         raise ValidationError(str(err)) from err
     return {}
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/scene/save", vol.Required("scene"): dict,
-                                  vol.Optional("new", default=False): bool})
+                                  vol.Optional("new", default=False): bool, vol.Optional("was", default=""): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 @_guard
@@ -1086,7 +1103,7 @@ async def ws_save_scene(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     mgr = _mgr(hass)
     if msg["new"] and str(msg["scene"].get("name") or "").strip() in mgr.scenes:     # added (or renamed to) a name in use
         raise ValidationError("A scene with that name already exists.")
-    return await mgr.save_scene(msg["scene"])
+    return await mgr.save_scene(msg["scene"], msg["was"])
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/scene/delete", vol.Required("name"): str})

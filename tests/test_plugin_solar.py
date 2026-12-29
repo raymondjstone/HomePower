@@ -7,6 +7,7 @@ from types import SimpleNamespace as NS
 import aiohttp
 import pytest
 
+from one_loop import run
 from core import curtail
 from core.curtail import Held, Inverter, allowance, decide, held_dump, held_from, reason
 from core.meters import integration_meters, meter_from_dict
@@ -14,10 +15,6 @@ from core.serde import ValidationError
 from hp.drivers.apsystems_ez1 import Ez1Client, Ez1Error
 from hp.drivers.opendtu import OpenDtuClient, OpenDtuError
 from hp.meter_sources import EntityMeterSource, Ez1MeterSource, OpenDtuMeterSource, make_source
-
-
-def run(c):
-    return asyncio.run(c)
 
 
 class Resp:
@@ -564,3 +561,22 @@ def test_a_zendure_ha_device_is_solar_only_with_no_pack():
     assert [f["ha_device"] for f in found] == ["z1"] and "limit_entity" not in found[0]
     assert found[0]["channels"] == [{"entity": "sensor.sf800_solar_input_power", "label": "Solar input", "role": "solar", "invert": False}]
     assert found[0]["source"] == "Zendure-HA integration"
+
+
+def test_solar_turned_down_comes_back_for_what_a_battery_runs():
+    """The grid stays at nothing while a battery on its own control runs the house: it was drained with the sun held back (#1055)."""
+    def day(own_use):
+        soc, limit, held, over, sets, bat = 100.0, 2500.0, {}, 0, 0, 0.0
+        for t in range(600):                                      # five hours of half minutes, the house at 1.5 kW after the first
+            house, pv = 300.0 if t < 120 else 1500.0, min(2200.0, limit)
+            net = house - pv
+            bat = -min(3000.0, net) if net > 0 and soc > 10 else min(3000.0, -net) if net < 0 and soc < 100 else 0.0
+            soc = max(0.0, min(100.0, soc + bat / 120 / 5000 * 100))
+            use = max(0.0, -bat) if own_use else 0.0
+            acts, held, over = curtail.decide(0.0, house - pv + bat, [curtail.Inverter("m", limit, 30.0, 2500.0, pv)], held, over, use)
+            for _mid, watts in acts:
+                limit, sets = watts, sets + 1
+        return soc, sets
+    assert day(False)[0] < 15
+    soc, sets = day(True)
+    assert soc > 90 and sets < 10, (soc, sets)

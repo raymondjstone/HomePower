@@ -69,8 +69,8 @@ class Actual:
     protected: bool = False         # manufacturer protection/calibration active
     grid_w: float | None = None     # house grid power if the device can see it (+ importing)
     pv_w: float | None = None
-    grid_metered: bool | None = None  # X1: its external grid meter answers (status 10631 = 0); False = its grid figure is no meter reading
-    pv_ext_w: float | None = None   # solar from another inverter that the battery's paired meter measures (Anker 10004); never in pv_w
+    grid_metered: bool | None = None  # X1: its external grid meter answers (status 10631 = 0); False = its grid figure is no meter reading. A large Sunsynk: False, its scale is not certain
+    pv_ext_w: float | None = None   # solar from another inverter that the battery's own meter measures (Anker 10004, Sigenergy 30194, a Sessy's clamps, a GX's PV inverters); never in pv_w
     # what the battery puts out on its AC side now (+ into the house, - taken from it: its own solar and battery together),
     # when the battery says (Solarbank 10006, an X1's inverter PV less its charging, a STREAM's onGridPwr). None: worked out
     # as its solar - its charging. Weak solar its inverter cannot start on (clipped) reads in pv_w but is not in this.
@@ -80,6 +80,7 @@ class Actual:
     limits: tuple[Any, ...] | None = None     # the battery's own (charge limit %, discharge limit %, backup reserve %, backup on) - Solarbank; EcoFlow (charge, discharge, None, False)
     firmware: str | None = None     # software version the device reports (X1)
     temp_c: float | None = None     # battery temperature: an X1's coldest pack (its inverter's own is not the battery's)
+    temp_zero: bool = False         # its temp_c of exactly 0 is a real reading, not a register with no value (core/cold.ZeroSeen)
     alarms: tuple[str, ...] = ()              # active alarms the device reports, as plain text (X1)
     off_grid: bool | None = None    # the device reports the grid is lost (None = it cannot tell)
     export_limit_w: float | None = None  # X1: its own export limit (10074-10076, an installer's grid-code limit) in watts, 0 = no export at all; None = off or not read (#687)
@@ -88,7 +89,7 @@ class Actual:
     pack_v: tuple[Any, ...] = ()              # X1: raw voltage reading of each battery pack (for the health trend)
     packs: tuple[Pack, ...] = ()              # X1: each battery pack, as it reports it (read every few minutes)
     rated_kwh: float | None = None  # Anker: the battery's rated capacity as it reports it, expansion batteries included (10250)
-    inner_temp_c: float | None = None  # X1: its inverter's internal temperature (the health trend's "running hot" check)
+    inner_temp_c: float | None = None  # the health trend's "running hot" check: an X1's inverter's, others' hottest cell or electronics
     gone: bool = False              # not read, and known to be off the network (not just a refused or unanswered request)
     own_kwh: tuple[float, float] | None = None   # the battery's own lifetime (charged, discharged) kWh, where it reports them
     soh: float | None = None        # the state of health (%) the battery reports, where it does (X1, EcoFlow)
@@ -116,7 +117,7 @@ class DeviceConfig:
     name: str
     kind: str                       # anker_x1 | anker_e5000 | ecoflow_ultra_x | ecoflow_es5000
     caps: Capabilities
-    priority: int = 0               # lower = preferred discharge first
+    priority: int = 0               # lower = gets its power first when a total limit is shared out
     extra: dict[str, Any] = field(default_factory=dict)
 
 

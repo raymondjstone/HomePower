@@ -3,6 +3,7 @@ import asyncio
 from types import SimpleNamespace
 from _home import Home
 from homeassistant.helpers import device_registry as dr, entity_registry as er
+from custom_components.homepower.core.advice import RunLog
 from custom_components.homepower.core.appliance import Run
 from custom_components.homepower.core.heatstore import Held
 from custom_components.homepower.core.meters import circuit_id
@@ -81,6 +82,10 @@ async def main():
     mgr.divert_on = coord._divert_entity = "switch.div"
     coord.heat_held["switch.div"] = Held(20.0, 25.0, "boost")
     coord.appliances["r"] = Run("r", "switch.div", 60, "2030-01-01T00:00:00+00:00", "2030-01-01T00:00:00+00:00", None)
+    coord._divert_told_off["switch.div"], coord._heat_sent["switch.div"], coord._heat_skip["switch.div"] = 5.0, (20.0, None, None), "boost"
+    coord._heat_maybe["switch.div"] = (Held(20.0, 23.0, "boost"), None)
+    coord.appliance_runs = RunLog({"runs": {"switch.div": [{"start": "a", "end": "b", "kwh": 1.2, "cost": 0.1}]},      # (#941)
+                                   "live": {"switch.div": {"kwh": 0.4, "last_t": 9.0, "last_v": 0.4}}})
     apply = mgr._apply
 
     async def nothing():            # (the next cycle would switch off this made-up load)
@@ -88,6 +93,9 @@ async def main():
     mgr._apply = nothing
     assert await mgr.follow_rename("switch.div", "switch.surplus") is True
     assert mgr.divert_on == coord._divert_entity == coord.appliances["r"].entity_id == "switch.surplus" and "switch.div" not in coord.heat_held
+    assert all(list(d) == ["switch.surplus"] for d in (coord._divert_told_off, coord._heat_sent, coord._heat_maybe, coord._heat_skip, coord.appliance_runs.runs, coord.appliance_runs._live))
+    assert coord.appliance_runs.runs["switch.surplus"][0]["kwh"] == 1.2
+    assert coord.appliance_runs.move("switch.surplus", "switch.x") and not coord.appliance_runs.move("switch.surplus", "switch.y")
     # a failure stays HomePower's own, and before it has started nothing is followed
     mgr._apply = None
     await mgr.on_entity_registry(SimpleNamespace(data={"action": "update", "old_entity_id": "sensor.level", "entity_id": "sensor.level_2"}))

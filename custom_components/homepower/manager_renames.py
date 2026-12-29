@@ -63,6 +63,10 @@ class RenamesMixin:
             c._divert_entity = new
         if (held := c.heat_held.pop(old, None)) is not None:
             c.heat_held[new], used = held, True
+        for waiting in cast("tuple[dict[str, Any], ...]", (c._divert_told_off, c._heat_sent, c._heat_maybe, c._heat_skip)):     # (not yet seen to be done, #941)
+            if old in waiting:
+                waiting[new] = waiting.pop(old)
+        used = c.appliance_runs.move(old, new) or used
         for run in c.appliances.values():
             if run.entity_id == old:
                 run.entity_id, used = new, True
@@ -90,6 +94,7 @@ class RenamesMixin:
             for end in ("_in", "_out"):
                 if (kwh := c.meter.totals.pop(socket_energy_key(old) + end, None)) is not None:
                     c.meter.totals[socket_energy_key(new) + end] = kwh
+            c.meter.forget(socket_energy_key(old))
             c.socket_log.move(old, new)
             self._remove_socket_entities(old)
 

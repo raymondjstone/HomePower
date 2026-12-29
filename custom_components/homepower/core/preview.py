@@ -6,7 +6,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from .models import Mode
+from .models import Capabilities, Desired, Mode
 from .planner import Alloc
 from .schedule import ScheduleEntry, resolve_entry
 
@@ -47,20 +47,54 @@ def _steps(start: datetime, hours: int, step_min: int, cuts: list[datetime] | No
         t = nxt
 
 
+def carries_out(caps: Capabilities, has_solar: bool | None, e: ScheduleEntry) -> bool:
+    """Will this battery be told anything by this schedule? One that cannot do its mode on command is left alone (as
+    core/engine.py does), but for spare solar only: there Hold does, letting its own panels charge it (#945)."""
+    if (e.desired.mode is Mode.CHARGE and e.source == "solar" and (Mode.CHARGE not in caps.supported_modes or not caps.power_control)
+            and Mode.HOLD in caps.supported_modes):
+        return has_solar is not False
+    return e.desired.mode in caps.supported_modes
+
+
 def preview(
     schedules: list[ScheduleEntry], device_ids: list[str], start: datetime, hours: int = 24, step_min: int = 15,
     condition_ok: Callable[[str], bool] | None = None, away: bool = False, allocs: list[Alloc] | None = None,
+    does: Callable[[str, ScheduleEntry], bool] | None = None, overrides: dict[str, tuple[Desired, datetime]] | None = None,
+    events: list[tuple[datetime, datetime]] | None = None, event_w: dict[str, int] | None = None,
+    paid: list[tuple[datetime, datetime]] | None = None, paid_w: dict[str, int] | None = None,
 ) -> dict[str, list[Segment]]:
-    """Per battery, merged segments of schedule (or planned goal) behaviour. Gaps mean 'no instruction'."""
+    """Per battery, merged segments of schedule (or planned goal) behaviour. Gaps mean 'no instruction'. `does`: whether a
+    battery is told anything by a schedule (carries_out). `overrides`: what each is told by hand and until when, which comes
+    before all of it (#949). `events`: the grid events (saving sessions) known of: each battery in `event_w` runs the house
+    at up to that power then, and any other is on its own control, whatever the schedules say (#950).
+    `paid`: when importing pays (a price below zero): each battery in `paid_w` charges at that power, unless a schedule
+    says what it does (#951)."""
+    forced = overrides or {}
+    ends = [until.astimezone(timezone.utc) if start.tzinfo else until for _, until in forced.values()]
+    ends += [x.astimezone(timezone.utc) if start.tzinfo else x for span in [*(events or []), *(paid or [])] for x in span]
+    sessions = [(a.timestamp(), b.timestamp()) for a, b in events or []]
+    paying = [(a.timestamp(), b.timestamp()) for a, b in paid or []]
     out: dict[str, list[Segment]] = {d: [] for d in device_ids}
-    for t, nxt in _steps(start, hours, step_min, _cuts(schedules, start, hours)):
+    for t, nxt in _steps(start, hours, step_min, _cuts(schedules, start, hours) + ends):
+        event = any(a <= t.timestamp() < b for a, b in sessions)
+        pays = any(a <= t.timestamp() < b for a, b in paying)
+        on = [e for e in schedules if e.on(t)]          # (asked once for the moment, not for each battery, #947)
         for did in device_ids:
-            e = resolve_entry(schedules, did, t, condition_ok, away)
+            e = resolve_entry(on, did, t, condition_ok, away)
             key: tuple[str, int | None, str, int | None, str] | None
-            if e is not None:
+            if did in forced and t.timestamp() < forced[did][1].timestamp():      # (the clock may be put back meanwhile)
+                want = forced[did][0]
+                key = (want.mode.value, want.power_w, "manual override", None, "") if want.mode is not Mode.AUTO else None
+            elif event:
+                key = (Mode.DISCHARGE.value, event_w[did], "grid event", None, "") if event_w and did in event_w else None
+            elif e is not None and does is not None and not does(did, e):
+                key = None
+            elif e is not None:
                 shared = e.total_power_w if e.desired.mode in (Mode.CHARGE, Mode.DISCHARGE) else None
                 via = e.source if e.desired.mode is Mode.CHARGE else ""
                 key = (e.desired.mode.value, None if shared else e.desired.power_w, f"schedule {e.id}", shared or None, via)
+            elif pays and paid_w and did in paid_w:
+                key = (Mode.CHARGE.value, paid_w[did], "paid to import", None, "grid")
             else:
                 # two goals on one battery may plan the same half-hour: it is sent the larger, not both added up (#313)
                 p = max((a.power_w for a in (allocs or []) if a.device_id == did and a.start <= t < a.end), default=0)
@@ -75,24 +109,38 @@ def preview(
     return out
 
 
+def _asks(e: ScheduleEntry) -> tuple[Any, ...]:
+    """What a schedule asks of a battery, to tell whether two ask for the same (#948)."""
+    want = e.desired
+    if want.mode not in (Mode.CHARGE, Mode.DISCHARGE):
+        return (want.mode,)
+    power = (None, e.total_power_w) if e.total_power_w else (want.power_w, None)
+    return (want.mode, *power, *((want.target_soc, e.source) if want.mode is Mode.CHARGE else (want.reserve_soc,)))
+
+
 def find_conflicts(
     schedules: list[ScheduleEntry], device_ids: list[str], start: datetime, hours: int = 48, step_min: int = 15,
     condition_ok: Callable[[str], bool] | None = None, away: bool = False,
+    does: Callable[[str, ScheduleEntry], bool] | None = None,
 ) -> list[dict[str, Any]]:
-    """Times where two enabled schedules tie for the top priority but ask for different things."""
+    """Times where two enabled schedules tie for the top priority but ask for different things. `does`: as for preview();
+    one the battery cannot do still clashes with one it can (the first of them wins, and may leave it alone)."""
     found: dict[tuple[Any, ...], dict[str, Any]] = {}
     for t, nxt in _steps(start, hours, step_min, _cuts(schedules, start, hours)):
+        on = [e for e in schedules if e.on(t)]
+        if len(on) < 2:
+            continue
         for did in device_ids:
             hits = [
-                e for e in schedules
-                if e.applies(did, t) and (e.presence == "any" or (e.presence == "away") == away)
+                e for e in on
+                if (not e.device_ids or did in e.device_ids) and e.present(away)
                 and (not e.condition_entity or condition_ok is None or condition_ok(e.condition_entity))
             ]
             if len(hits) < 2:
                 continue
             top = max((e.priority, e.on_date is not None) for e in hits)
             tied = [e for e in hits if (e.priority, e.on_date is not None) == top]
-            if len({(e.desired.mode, e.desired.power_w) for e in tied}) > 1:
+            if len({_asks(e) if does is None or does(did, e) else None for e in tied}) > 1:
                 ids = tuple(sorted(e.id for e in tied))
                 key = (did, ids)
                 if key in found and found[key]["end"] == t:

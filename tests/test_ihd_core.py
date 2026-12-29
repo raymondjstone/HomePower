@@ -83,6 +83,23 @@ def test_merge_zeros_dips_and_prices():
     assert ihd.merge_meter_data(up, no_day, local).import_day == up.import_day
 
 
+def test_a_meter_exchanged_is_read_on_after_an_hour():
+    """A register lower for good is another meter's; a dip, however often, is not (#1076)."""
+    t0 = datetime(2026, 6, 11, 12, 0)
+    msg = lambda cum, mins: ihd.parse_meter_payload(body(cum=cum), t0 + timedelta(minutes=mins))
+    d = ihd.merge_meter_data(None, msg(6613.0, 0), local)
+    for i in range(1, 180):                                           # three hours with a dip every second message
+        d = ihd.merge_meter_data(d, msg(0.2 if i % 2 else 6613.0 + i / 100, i), local)
+        assert d.import_cumulative >= 6613.0
+    d = ihd.merge_meter_data(d, msg(6620.0, 180), local)
+    for i, cum in ((181, 1.0), (200, 0), (240, 1.5), (241, 1.6), (242, 1.7)):       # (a 0 among them says nothing)
+        kept = d
+        d = ihd.merge_meter_data(d, msg(cum, i), local)
+        assert d.import_cumulative == (6620.0 if i < 241 else cum), i
+    assert kept.lower_since == {} and d.lower_since == {}
+    assert ihd.merge_meter_data(d, msg(1.0, 243), local).import_cumulative == 1.7          # and dips of the new one are left out
+
+
 def test_day_total_reset_rules():
     m = lambda day, at: ihd.parse_meter_payload(body(day=day), at)
     evening = datetime(2026, 6, 11, 23, 59)

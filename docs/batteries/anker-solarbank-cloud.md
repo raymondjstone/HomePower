@@ -10,8 +10,8 @@ For Solarbanks without local Modbus. Readings arrive about once a minute through
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | State of charge sensor | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | Battery power sensor (+ charging, flip if needed) | — | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | State of charge sensor | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | Battery power sensor (+ charging, flip if needed) | — | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `mode` | Usage mode select | Manual stands for both Discharge and Hold, so it reads as unknown. | Compared with what HomePower wants, to decide whether to send again. |
 | `set_power_w` | System output preset | — |  |
 

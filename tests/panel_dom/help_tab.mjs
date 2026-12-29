@@ -135,4 +135,10 @@ check(none.tab === "settings" && none.sub === "grid", "Fix naming no setting: Se
 const other = await fixFor("", "inverters");
 check(other.tab === "inverters", "Fix for another tab goes there");
 el.tab = "overview";
+// how control is allowed: by the button on the battery's card, which is there under that name (#963)
+{
+  const en = (await import(pathToFileURL(path.join(HERE, "..", "..", "custom_components", "homepower", "frontend", "i18n", "en.js")).href)).default;
+  const said = ["help.a_monitor_only", "help.a_not_charging"].map((k) => en[k]);
+  check(said.every((t) => t.includes(`press <b>${en["batteries.allow_control"]}</b> on`)), "Help names the button that allows control");
+}
 process.exit(failures ? 1 : 0);

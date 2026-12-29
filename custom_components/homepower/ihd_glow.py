@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
 _LOGGER = logging.getLogger(__name__)
-MALFORMED = (AttributeError, IndexError, KeyError, TypeError, ValueError)     # a response not shaped as documented
+MALFORMED = (AttributeError, IndexError, KeyError, TypeError, ValueError, OverflowError)     # a response not shaped as documented
 RETRY_S = 300            # setup failed (not the password): tried again after this
 
 

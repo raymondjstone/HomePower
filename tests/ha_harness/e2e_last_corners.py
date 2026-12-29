@@ -36,6 +36,13 @@ async def panel_ok():
         static.extend(paths)
     hass.http = SimpleNamespace(async_register_static_paths=register_static)
     frontend.async_remove_panel = lambda *a, **kw: None
+    asked = []
+
+    async def newer(hass, handle_safe_area=False, **kw):
+        asked.append(handle_safe_area)
+
+    async def older(hass, webcomponent_name, frontend_url_path, module_url, sidebar_title, sidebar_icon, require_admin, config):
+        asked.append("older")
     panel_custom.async_register_panel = nothing
     frontend.add_extra_js_url = lambda hass, url: extra.append(url)
     try:
@@ -44,6 +51,11 @@ async def panel_ok():
         # the cards' file is offered with the static files, before the first battery read, not later with the panel (#691)
         early = list(extra)
         await hp._async_register_panel(hass)
+        # the page keeps clear of a phone's status bar itself: said to a Home Assistant that asks, and only to one (#1078)
+        for register in (newer, older):
+            panel_custom.async_register_panel = register
+            await hp._async_register_panel(hass)
+        assert asked == [True, "older"], asked
     finally:
         (hp._notify, W.async_register, hass.http, frontend.async_remove_panel,
          panel_custom.async_register_panel, frontend.add_extra_js_url) = real
@@ -63,9 +75,16 @@ async def panel_ok():
     from homeassistant.helpers import issue_registry as ir
     assert h.coord._repair("offline:a", "A is offline", True) and [d for d, _ in ir.async_get(hass).issues] == [hp.DOMAIN]
     ir.async_create_issue(hass, "other", "x", is_fixable=False, severity=ir.IssueSeverity.WARNING, translation_key="x")
+    from homeassistant.components import persistent_notification as pn
+    for nid in ("homepower_alert_offline:a", "homepower_phone_failed", "homepower_export", "someone_elses"):
+        pn.async_create(hass, "text", notification_id=nid)
     hp._remove_panel(hass)                                     # (turned off: it goes; HA's own removal, nothing left behind)
     assert PANEL_URL not in hass.data[frontend.DATA_PANELS]
     assert [d for d, _ in ir.async_get(hass).issues] == ["other"]               # its Repairs with it (#804), no one else's
+    assert set(pn._async_get_or_create_notifications(hass)) == {"homepower_export", "someone_elses"}          # its alerts too (#1066)
+    was, pn._async_get_or_create_notifications = pn._async_get_or_create_notifications, None
+    hp._remove_panel(hass)                                     # (a Home Assistant that keeps them another way: nothing breaks)
+    pn._async_get_or_create_notifications = was
     print("panel    : set up when Home Assistant's web parts are there")
     await h.stop()
 
@@ -156,7 +175,7 @@ async def manager_corners():
         return {}
     mgr.probe = empty
     raw = await mgr._autofill({"kind": "ecoflow_stream_ac", "name": "S"})
-    assert raw["max_charge_w"] == 1200 and raw["max_discharge_w"] == 0 and raw["min_soc"] == 10, raw
+    assert raw["max_charge_w"] == 800 and raw["max_discharge_w"] == 0 and raw["min_soc"] == 10, raw
     raw = await mgr._autofill({"kind": "victron_gx", "name": "G", "connection": {}})       # read-only: its map has no setpoint
     assert raw["max_discharge_w"] == 0, raw
     mgr.probe = real_probe

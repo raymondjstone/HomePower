@@ -83,4 +83,4 @@ for (const step of ["lovelace/dashboards/list", "lovelace/dashboards/create", "l
   must(`a refused ${step} is shown and stops there`, /Unauthorized <x>/.test(msg()) && !/Set as default/.test(msg()) &&
     calls[calls.length - 1].type === step, msg());
 }
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

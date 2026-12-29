@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 import aiohttp
 import pytest
 
+from one_loop import run
 from core.models import Capabilities, Desired, DeviceConfig, Mode
 from hp.drivers.local_http import LocalApiError, LocalHttpDriver, num, pct
 from hp.drivers.indevolt import IndevoltDriver
@@ -14,10 +15,6 @@ from hp.drivers.sessy import SessyDriver
 from hp.drivers.zendure import ZendureDriver
 
 ALL = frozenset(Mode)
-
-
-def run(c):
-    return asyncio.run(c)
 
 
 class Resp:
@@ -262,7 +259,7 @@ def test_sessy():
     s, saved = FakeSessy(), []
     d = SessyDriver(cfg("sessy", {"username": "abc", "password": "pw"}), s, on_orig=saved.append)
     a = run(d.read())
-    assert a.soc == 42 and a.power_w == 500 and a.pv_w == 150 and a.firmware == "1.6.0" and a.own_kwh == (12, 10)
+    assert a.soc == 42 and a.power_w == 500 and a.pv_w is None and a.pv_ext_w == 150 and a.firmware == "1.6.0" and a.own_kwh == (12, 10)
     assert a.mode is Mode.AUTO and s.asked[0][4]["Authorization"] == "Basic YWJjOnB3"
     run(d.apply(Desired(Mode.CHARGE, 3000)))
     assert saved[-1] == {"strategy": "POWER_STRATEGY_NOM"} and s.strategy == "POWER_STRATEGY_API" and s.setpoint == -2200
@@ -291,7 +288,7 @@ def test_sessy():
         run(d.probe())
     s.fail["/api/v1/power/status"] = Resp(200, {"sessy": {"state_of_charge": 2, "power": None}})
     a = run(d.read())
-    assert a.soc is None and a.power_w is None and a.pv_w is None
+    assert a.soc is None and a.power_w is None and a.pv_ext_w is None
     p = run(d.probe())
     assert p["power_w"] is None
 
@@ -358,6 +355,23 @@ def test_indevolt(monkeypatch):
     assert a.power_w is None and a.ac_w is None
     f.fail["/rpc/Indevolt.GetData"] = Resp(200, [1])
     assert not run(d.read()).online
+
+
+def test_indevolt_direction_comes_from_its_state():
+    # #981: the sign of 6000 is not settled for every model: 6001 says which way, where it says
+    from hp.drivers.indevolt import battery_w
+
+    for w, state, want in ((-800, 1001, 800), (800, 1001, 800), (800, 1002, -800), (-800, 1002, -800), (800, 1000, -800),
+                           (800, None, -800), (None, 1001, None)):
+        assert battery_w({"6000": w, "6001": state}) == want, (w, state)
+    f = FakeIndevolt()
+    d = IndevoltDriver(cfg("indevolt"), f)
+    a = run(d.read())
+    assert a.own_kwh == (10, 8) and a.temp_c == 22 and a.power_w == 800
+    # a first-generation model: its pack's temperature, no 9012
+    f.fail["/rpc/Indevolt.GetData"] = Resp(200, {"6000": 450, "6001": 1002, "6002": 64, "7101": 5, "7605": 28.1, "6006": 277.16})
+    a = run(d.read())
+    assert a.power_w == -450 and a.temp_c == 28.1 and a.own_kwh is None and a.mode is Mode.AUTO
 
 
 def test_zendure_trimmed_limit_is_not_hems():

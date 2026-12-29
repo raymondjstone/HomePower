@@ -185,7 +185,7 @@ def offline_hint(kind: str | None, shared_with: list[str] | None = None, host: s
         out.append("If the router has given it a new IP address, "
                    + ("HomePower finds it there by its serial number once it has been silent ten minutes (Settings > Find batteries "
                       "automatically). " if serial or str(kind or "").startswith("anker") else
-                      "type the new address in Batteries (Edit): this battery has not told HomePower its serial number, so it cannot be "
+                      "type the new address on the Inverters tab (Edit): this battery has not told HomePower its serial number, so it cannot be "
                       "recognised at another address. ")
                    + FIXED_IP_HINT)
     return " ".join(out) or None
@@ -215,12 +215,15 @@ def shared_address(entries: list[tuple[str, dict[str, Any]]], host: str) -> list
 
 
 def explain_idle(*, control_enabled: bool, paused: bool, dry_run: bool, online: bool, off_grid: bool, protected: bool,
-                 last_error: str | None, guard_held: bool, unconfirmed: int, awaiting_confirm: bool = False, hint: str | None = None) -> str | None:
+                 last_error: str | None, guard_held: bool, unconfirmed: int, awaiting_confirm: bool = False, hint: str | None = None,
+                 read_only: bool = False) -> str | None:
     """The main reason a battery is not being driven right now, in plain words (None = nothing is in the way)."""
     if not online:
         return "Offline: HomePower cannot read it." + (" " + hint if hint else "")
     if off_grid:
         return "The grid is down: the battery runs the house itself and gets no commands."
+    if read_only:
+        return "This battery can only be read: there is nothing for HomePower to send it."
     if not control_enabled:
         return "Monitor only: 'Let HomePower send commands' is off for this battery."
     if paused:

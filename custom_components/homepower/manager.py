@@ -19,17 +19,19 @@ from .adapters.ha_entities import HaEntityAdapter
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 from .coordinator import HomePowerCoordinator
 from .core.alerts import silenceable
+from .core.found import another_battery, commanded_at, same_battery
 from .core.insights import DEFAULT_SCENES, SceneError, clean_scene
 from .core.meters import meter_from_dict, solar_only
 from .core.sockets import socket_from_dict
 from .core.models import Desired, Mode
-from .core.profiles import PROFILE_BY_ID
-from .core.serde import (check_new_device, 
+from .core.profiles import PROFILE_BY_ID, right_charge_w
+from .core.serde import (check_new_device, check_watts,
     ValidationError,
     device_from_dict,
     current_abilities,
     device_to_dict,
     fill_from_probe,
+    with_safe_floor,
     goal_from_dict,
     goal_to_dict,
     schedule_from_dict,
@@ -171,11 +173,17 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.hw_tokens: dict[str, dict[str, Any]] = {}        # HomeWizard battery API v2 tokens by address ({"token": ...})
         self.ecoflow_orig: dict[str, dict[str, Any]] = {}     # EcoFlow settings as they were before HomePower held/charged (kept across restarts)
         self._live_on = False                       # opt-in setting: EcoFlow live (MQTT) updates
+        self.lost = False
         self._hubs: dict[tuple[Any, ...], EcoFlowLive] = {}   # live-update connections, one per EcoFlow account
 
     # ------------------------------------------------------------------ persistence
     async def async_load(self) -> None:
-        data = await self._store.async_load() or {}
+        stored = await self._store.async_load()
+        data = stored or {}
+        # nothing saved although HomePower was set up before (its copies say so): the file was damaged or lost (#1090)
+        self.lost = stored is None or bool(data.get("lost"))
+        kept = data.get("kept_settings")                       # left by a removal; not saved again
+        self.kept_settings: dict[str, Any] = dict(kept) if isinstance(kept, dict) else {}
         def plain(key: str) -> dict[str, Any]:
             v = data.get(key)
             return v if isinstance(v, dict) else {}
@@ -187,6 +195,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         def rows(key: str, id_key: str) -> dict[str, Any]:     # a damaged row must never stop HomePower starting
             return {r[id_key]: r for r in seq(key) if isinstance(r, dict) and isinstance(r.get(id_key), str)}
         self.devices, self.schedules, self.goals = rows("devices", "device_id"), rows("schedules", "id"), rows("goals", "id")
+        self.devices = {k: right_charge_w(d) for k, d in self.devices.items()}
         self.meters = {}
         for mid, raw in rows("meters", "meter_id").items():   # checked once here: everything after can rely on their shape
             try:
@@ -252,8 +261,14 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
     async def _save(self) -> None:
         if self._closed:        # an action that ends after a removal or a reload: an erased file stays erased, a newer one is not undone
             return
+        if self.lost and self.devices:                   # restored, or set up again: no longer said (#1090)
+            from homeassistant.components import persistent_notification
+
+            self.lost = False
+            persistent_notification.async_dismiss(self.hass, "homepower_lost")
         c = self.coordinator
         await self._store.async_save({
+            "lost": self.lost,
             "devices": list(self.devices.values()), "schedules": list(self.schedules.values()), "meters": list(self.meters.values()),
             "sockets": list(self.sockets.values()), "socket_log": c.socket_log.dump() if c else self.socket_log_data,
             "goals": list(self.goals.values()), "paused": self.paused, "backup": self.backup, "away": self.away, "safe": self.safe,
@@ -609,6 +624,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             self.paused = self.safe = True
             if self.coordinator:
                 await self.coordinator.release_all(force=True)     # even if already paused: safe mode means handed back
+                if not self.safe:
+                    return                                 # switched off again meanwhile: the last thing asked counts (#1081)
             await self.set_paused(True)
             self.safe = True                               # set_paused(True) leaves it alone, but be explicit
             await self._save()
@@ -619,12 +636,14 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.backup = on
         await self._save()
         if self.coordinator:
+            self.coordinator.async_update_listeners()        # its switch at once: a refresh soon after another waits (#1096)
             await self.coordinator.async_request_refresh()
 
     async def set_away(self, on: bool) -> None:
         self.away = on
         await self._save()
         if self.coordinator:
+            self.coordinator.async_update_listeners()        # its switch at once: a refresh soon after another waits (#1096)
             await self.coordinator.async_request_refresh()
 
     # ------------------------------------------------------------------ mutations (raise ValidationError on bad input)
@@ -633,7 +652,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         profile = PROFILE_BY_ID.get(raw.get("kind"), PROFILE_BY_ID["custom"])
         driver = profile["driver"]
         if driver == "entities":
-            return raw
+            return with_safe_floor(raw)
         need = ("capacity_wh", "max_charge_w", "max_discharge_w", "min_soc")
         if all(raw.get(k) not in (None, "") for k in need):
             return raw
@@ -645,8 +664,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             # No power setpoint exists, so these only size the plan: a per-model estimate (editable), nothing for discharge.
             raw.setdefault("max_charge_w", int(profile.get("default_charge_w", 0)))
             raw.setdefault("max_discharge_w", 0)
-        raw.setdefault("min_soc", 10)  # safe floor if the battery doesn't report one
-        return raw
+        return with_safe_floor(raw)
 
     @staticmethod
     def _map_controls(raw: dict[str, Any]) -> bool:
@@ -691,17 +709,30 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
     def _leaving(self, device_id: str) -> Iterator[None]:
         """While a battery's control is being given up (deleted, control switched off): no cycle sends it anything."""
         c = self.coordinator
-        if c is None or device_id in c.leaving:
+        if c is None:
             yield
             return
-        c.leaving.add(device_id)
+        c.leaving[device_id] += 1              # (counted: two at once, and the first one done does not end the other's)
         try:
             yield
         finally:
-            c.leaving.discard(device_id)
+            c.leaving[device_id] -= 1
+            if c.leaving[device_id] <= 0:
+                del c.leaving[device_id]
+
+    def being_let_go(self, device_id: str) -> bool:
+        """Its control is being given up right now: nothing but the user changes its settings meanwhile (#1082)."""
+        return self.coordinator is not None and device_id in self.coordinator.leaving
 
     def _check_new_device(self, raw: dict[str, Any]) -> None:
         check_new_device(raw, self.devices)
+
+    def _check_not_twice(self, d: dict[str, Any]) -> None:
+        """A battery being added is not one HomePower already has under another name (#1007). One already saved may be edited
+        as it is: two that swapped addresses are put right one after the other."""
+        if d["device_id"] not in self.devices and (name := same_battery(d, self.devices)) is not None:
+            raise ValidationError(f"this is the battery HomePower already has as {name}: added twice, it would be counted twice "
+                                  f"(if {name} has a new address, change that first)")
 
     def _with_saved_serial(self, raw: dict[str, Any]) -> dict[str, Any]:
         """The panel's form has no serial field, so an edit would drop the one discovery saved. It is kept while the battery stays
@@ -724,19 +755,39 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             raise ValidationError("A battery with that name already exists. Give this one a different name.")
         self._check_shape(raw)
         self._check_new_device(raw)
+        check_watts(raw, self.devices.get(str(raw.get("device_id") or "")))
         raw = self._with_saved_serial(raw)
         d = device_to_dict(device_from_dict(await self._autofill(self._with_saved_secret(raw))))
         had = set(((self.devices.get(d["device_id"]) or {}).get("entities") or {}).values())     # only a newly picked one
         self.check_not_a_socket([e for e in (d.get("entities") or {}).values() if e not in had], "a battery's sensor")
+        self._check_not_twice(d)
         old = self.devices.get(d["device_id"])
-        revoked = bool(old and old.get("control_enabled", True) and not d["control_enabled"])
-        with self._leaving(d["device_id"]) if revoked else nullcontext():
-            if revoked:
-                await self._hand_back(d["device_id"])   # control is being revoked: don't leave it forced
+        with self._leaving(d["device_id"]) if self._letting_go(old, d) else nullcontext():
+            await self._let_go(old, d)
+            if self.devices.get(d["device_id"]) is not old:
+                return d            # saved again, or deleted, while it was handed back: the last thing asked counts (#1082)
             await self._store_device(d, old)
         if new:                                    # (one added another way gets its sample when HomePower next starts)
             await self.seed_warranty()
         return d
+
+    @staticmethod
+    def _letting_go(old: dict[str, Any] | None, d: dict[str, Any]) -> bool:
+        """These new settings end HomePower's control of the battery as it was: switched off, or its commands go elsewhere now."""
+        return bool(old and old.get("control_enabled", True) and (not d["control_enabled"] or commanded_at(old) != commanded_at(d)))
+
+    async def _let_go(self, old: dict[str, Any] | None, d: dict[str, Any]) -> None:
+        """Before a battery's settings are replaced: never leave the one held until now forced (#1012)."""
+        did = d["device_id"]
+        if old is None or not self._letting_go(old, d):
+            return
+        st = self.coordinator._snap.devices.get(did) if self.coordinator else None
+        away = st is not None and st.actual is not None and not st.actual.online
+        if not d["control_enabled"] or not away:       # (away: it has a new address, say, and is handed back there)
+            await self._hand_back(did)
+        if another_battery(old, d):
+            self.ecoflow_orig.pop(did, None)
+            self.confirmed.discard(did)
 
     async def _store_device(self, d: dict[str, Any], old: dict[str, Any] | None) -> None:
         self.devices[d["device_id"]] = d
@@ -838,6 +889,9 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
                 # reachable but refused: deleting now would abandon it in a forced mode with nothing left to retry
                 raise ValidationError("this battery is being held by HomePower and could not be handed back to its own control just now. "
                                       "Try again in a minute (or use Safe mode first); it was not deleted.")
+            from .coord_base import tell_still_held
+
+            tell_still_held(self.hass, [str((self.devices.get(device_id) or {}).get("name") or device_id)])
         self.register_notes.pop(device_id, None)
         gone = self.devices.pop(device_id, None) or {}
         from .core.warranty import without_samples
@@ -888,9 +942,21 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         except Exception:  # noqa: BLE001
             _LOGGER.debug("could not remove entities for %s", device_id, exc_info=True)
 
-    async def save_schedule(self, raw: dict[str, Any]) -> dict[str, Any]:
+    @staticmethod
+    def _put(store: dict[str, dict[str, Any]], key: str, row: dict[str, Any], was: str = "") -> None:
+        """Keep a row under its name. Renamed (`was`: its name before), it takes the old one's place in the list: of two
+        schedules with the same priority the first one runs, so its place must not change with its name (#938)."""
+        if was and was != key and was in store:
+            rows = [(key, row) if k == was else (k, v) for k, v in store.items() if k != key]
+            store.clear()
+            store.update(rows)
+        else:
+            store[key] = row
+
+    async def save_schedule(self, raw: dict[str, Any], was: str = "") -> dict[str, Any]:
         s = schedule_to_dict(schedule_from_dict(raw))
-        self.schedules[s["id"]] = s
+        check_watts(raw, self.schedules.get(was or s["id"]))
+        self._put(self.schedules, s["id"], s, was)
         await self._apply()
         return s
 
@@ -898,9 +964,10 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.schedules.pop(schedule_id, None)
         await self._apply()
 
-    async def save_goal(self, raw: dict[str, Any]) -> dict[str, Any]:
+    async def save_goal(self, raw: dict[str, Any], was: str = "") -> dict[str, Any]:
         g = goal_to_dict(goal_from_dict(raw))
-        self.goals[g["id"]] = g
+        check_watts(raw, self.goals.get(was or g["id"]))
+        self._put(self.goals, g["id"], g, was)
         await self._apply()
         return g
 
@@ -909,12 +976,14 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         await self._apply()
 
     # ------------------------------------------------------------------ scenes
-    async def save_scene(self, raw: dict[str, Any]) -> dict[str, Any]:
+    async def save_scene(self, raw: dict[str, Any], was: str = "") -> dict[str, Any]:
         try:
             s = clean_scene(raw)
         except SceneError as err:
             raise ValidationError(str(err)) from err
-        self.scenes[s["name"]] = s
+        limits = raw.get("settings")
+        check_watts(limits if isinstance(limits, dict) else {}, (self.scenes.get(was or s["name"]) or {}).get("settings"))
+        self._put(self.scenes, s["name"], s, was)
         await self._save()
         return s
 
@@ -947,10 +1016,12 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
     # ------------------------------------------------------------------ views
     def warnings_for(self, kind: str, row: dict[str, Any]) -> list[str]:
         """Plain-language heads-ups about a schedule or goal that has just been saved (it is saved either way)."""
+        from homeassistant.util import dt as dt_util
+
         from .core.report import goal_warnings, schedule_warnings
 
         devs = [{**d, "kept_pct": self.kept_back(d["device_id"])} for d in self.public_devices()]
-        return (schedule_warnings if kind == "schedule" else goal_warnings)(row, devs)
+        return schedule_warnings(row, devs, dt_util.now()) if kind == "schedule" else goal_warnings(row, devs)
 
     def public_devices(self) -> list[dict[str, Any]]:
         """Devices for the UI: secrets are never sent to the browser."""

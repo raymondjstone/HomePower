@@ -20,5 +20,15 @@ for (const f of fs.readdirSync(FRONT).filter((x) => x.endsWith(".js"))) {
     }
   }
 }
+// the small grey notes have their style wherever they stand, not only inside a form field or a tile (#956)
+const sheet = fs.readFileSync(path.join(FRONT, "panel-util.js"), "utf8");
+if (!/:host\{color-scheme:light;/.test(sheet) || !/:host\(\[dark\]\)\{color-scheme:dark;/.test(sheet)) bad.push("the browser's own parts (the clock icon) are not told the theme");      // (#959)
+for (const sel of [".hint", "p.sub", "div.sub"]) {
+  const rule = [...sheet.matchAll(/([^{}]+)\{([^{}]*)\}/g)].find((m) => m[1].split(",").map((x) => x.trim()).includes(sel));
+  if (!rule || !/font-size:12px/.test(rule[2]) || !/--secondary-text-color/.test(rule[2])) bad.push(`${sel} has no style of its own`);
+}
+if (!/,textarea\{/.test(css)) bad.push("textarea has not the boxes' style");      // (a white box in a dark theme, #959)
+if (!/\.empty \.btn ha-icon\{--mdc-icon-size:20px;opacity:1\}/.test(sheet)) bad.push("a button on an empty page has the page's big faded icon");      // (#961)
+if (!/button\.btn,a\.btn\{[^}]*vertical-align:middle\}/.test(sheet)) bad.push("a button with an icon sits higher than one without");      // (#967)
 console.log(bad.length || n < 80 ? `FAILED (${n} inputs): ${bad.join(", ")}` : `OK: ${n} inputs, all styled`);
 process.exit(bad.length || n < 80 ? 1 : 0);

@@ -14,7 +14,7 @@ from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from math import ceil
 from statistics import median
-from typing import Any
+from typing import Any, cast
 
 from .energy import finite, is_day
 
@@ -111,7 +111,7 @@ class LossLog:
     def view(self, did: str, today: str, days: int = 7) -> dict[str, Any] | None:
         """The last `days` whole days (today left out: it is not over) and their averages; None with no whole day yet."""
         rows: list[dict[str, Any]] = []
-        left_out = 0
+        left_out, paid, priced = 0, 0.0, 0.0
         for day in sorted(d for d in self.days if d < today)[-days:]:
             r = self.days[day].get(did)
             if r is None:
@@ -121,6 +121,7 @@ class LossLog:
                 continue
             loss = self._loss(r)
             price = (r["cost"] or 0.0) / r["priced"] if r["priced"] else None
+            paid, priced = paid + (r["cost"] or 0.0), priced + (r["priced"] or 0.0)
             rows.append({"day": day, "in_kwh": round(r["in"] or 0.0, 2), "out_kwh": round(r["out"] or 0.0, 2),
                          "loss_kwh": None if loss is None else round(loss, 2),
                          "cost": None if loss is None or price is None else round(loss * price, 3),
@@ -136,6 +137,7 @@ class LossLog:
                 "loss_kwh_day": round(sum(x["loss_kwh"] for x in known) / len(known), 2) if known else None,
                 "cost_day": round(sum(x["cost"] for x in costed) / len(costed), 3) if costed else None,
                 "idle_kwh_day": round(sum(x["idle_kwh"] for x in rows) / len(rows), 2),
+                "charge_price": round(paid / priced, 5) if priced else None,       # what a kWh going in cost: putting back what drained away costs that
                 # more lost than went in: the rest came out of what it already held (standby drain, its own column), so a share
                 # of what went in says nothing ("153.8% of what went in", #399)
                 "share": round(100 * lost / put_in, 1) if put_in >= 0.5 and lost <= put_in else None,
@@ -307,6 +309,7 @@ class PeakImport:
     when, the most that was stored meanwhile, and how often each battery was in each state (CAUSES)."""
 
     KEEP_DAYS = 14
+    LEAST_KWH = 0.05        # less in a day is a moment's lag: nothing to explain, and too few readings to say why (#1129)
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, Any]] = {}
@@ -356,7 +359,7 @@ class PeakImport:
     def view(self, days: int = 7) -> list[dict[str, Any]]:
         return [{"day": d, "kwh": round(r["kwh"], 2), "cost": round(r["cost"], 3), "stored_kwh": round(r["stored"], 1),
                  "price": round(r["price"], 4), "from": r["from"], "causes": {did: self.main_cause(r, did) for did in r["causes"]}}
-                for d, r in sorted(self.days.items())[-days:]]
+                for d, r in sorted(self.days.items())[-days:] if r["kwh"] >= self.LEAST_KWH]
 
 
 def peak_text(r: dict[str, Any], names: dict[str, str], currency: str) -> str:
@@ -650,6 +653,14 @@ class RunLog:
             del self.runs[ent]
         for ent in [e for e in self._live if e not in entities]:
             del self._live[ent]
+
+    def move(self, old: str, new: str) -> bool:
+        """A sensor renamed: its runs go by its new id. True when it had any."""
+        had = False
+        for table in cast("tuple[dict[str, Any], ...]", (self.runs, self._live)):
+            if old in table:
+                table[new], had = table.pop(old), True
+        return had
 
     def _close(self, ent: str, live: _Live, end: str) -> None:
         if live.kwh >= 0.02:

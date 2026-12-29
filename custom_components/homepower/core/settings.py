@@ -71,6 +71,20 @@ ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "fore
                "divert_power_entity", "bill_kwh_entity", "bill_cost_entity", "heat_entities")
 ENTITY_LIST_KEYS = ("event_entity", "heat_entities")
 _ENTITY_RX = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
+_SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "AUD": "$", "CAD": "$", "NZD": "$", "SEK": "kr", "NOK": "kr", "DKK": "kr", "ISK": "kr",
+            "PLN": "zł", "CZK": "Kč", "JPY": "¥", "CNY": "¥", "INR": "₹", "ZAR": "R", "ILS": "₪", "UAH": "₴", "TRY": "₺", "KRW": "₩"}
+
+
+def currency_symbol(code: str | None) -> str:
+    """The symbol for a currency code (EUR: €), or the code itself where there is none to go by (CHF)."""
+    return _SYMBOLS.get(str(code or "").upper(), str(code or "").upper()[:8]) or "£"
+
+
+def before_amount(symbol: str) -> str:
+    """The symbol as it stands in front of an amount: one of letters with a space, which never breaks over a line (kr 12.30, #1112)."""
+    return f"{symbol}\u00a0" if symbol[-1:].isalpha() else symbol
+
+
 STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_import_device", "rates_entity", "offpeak_start", "offpeak_end", "currency",
             "forecast_entity", "storm_entity", "away_entity", "notify_service", "weather_entity", "temp_sensor_entity", "forecast_temp_entity",
             "offpeak_extra", "daily_summary_time", "divert_entity", "grid_order", "compare_tariffs", "export_rates_entity", "event_entity", "dispatch_entity", "carbon_entity",
@@ -84,14 +98,25 @@ class SettingsError(ValueError):
     pass
 
 
+# 23:30, 23.30, 23:30:00, 2330, 7, 7pm, 7:30 a.m.
+_TIME_RX = re.compile(r"(\d{1,2})(?:[:.](\d{1,2})(?:[:.]\d{1,2}(?:\.\d+)?)?|(\d\d))?\s*(?:([ap])\.?m\.?)?", re.ASCII)
+
+
 def _t(v: str) -> time | None:
     if not v:
         return None
     try:
-        h, m = str(v).strip().replace(".", ":").split(":")[:2]          # 23.30 as well as 23:30
-        if (int(h), int(m)) == (24, 0):
+        got = _TIME_RX.fullmatch(re.sub(r"\s*([:.])\s*", r"\1", str(v).strip().lower()))      # ("7 : 30" too, as before #942)
+        if got is None:
+            raise ValueError("not a time")
+        h, m, half = int(got[1]), int(got[2] or got[3] or 0), got[4]
+        if half:                                                        # 4pm, 7:30 am: 12am is midnight, 12pm noon (#942)
+            if not 1 <= h <= 12:
+                raise ValueError("not an hour of am or pm")
+            h = h % 12 + (12 if half == "p" else 0)
+        elif (h, m) == (24, 0):
             return time(0, 0)                                           # the end of the day, as people write it
-        return time(int(h), int(m))
+        return time(h, m)
     except (ValueError, TypeError) as e:
         raise SettingsError(f"'{v}' is not a time (HH:MM)") from e
 
@@ -156,6 +181,8 @@ def parse_windows(v: str, same_ok: bool = False) -> list[tuple[time, time]]:
         bits = re.split(r"\s*(?:-|–|—|\bto\b)\s*", part, flags=re.IGNORECASE)        # 13:00-16:00, 13:00 to 16:00
         if len(bits) != 2:
             raise SettingsError(f"'{part}' is not a time range (HH:MM-HH:MM)")
+        if len({bool(re.search(r"m\.?$", b.strip(), re.IGNORECASE)) for b in bits}) == 2:
+            raise SettingsError(f"'{part}' has am or pm on one end only: give it on both, such as 4pm-7pm")       # (4-7pm: not guessed)
         a, b = _t(bits[0].strip()), _t(bits[1].strip())
         if a is None or b is None:
             raise SettingsError(f"'{part}' is not a time range (HH:MM-HH:MM)")
@@ -165,6 +192,13 @@ def parse_windows(v: str, same_ok: bool = False) -> list[tuple[time, time]]:
     return out
 
 
+# a cleared box means the usual figure here, not 0: 0 % of the solar forecast, no reserve in backup mode, or a surplus load that needs
+# no surplus (#1132). For the others 0 is "none" or "no limit"
+BLANK_IS_USUAL = frozenset({"forecast_use_pct", "update_check_min", "voltage_high", "bill_drift_pct", "heat_boost_c", "heat_cut_c", "sized_margin_pct",
+                            "divert_export_w", "divert_min_soc", "backup_reserve_pct", "forecast_reserve_pct", "cheap_soon_below_pct", "cooldown_s",
+                            "outage_lead_h", "offline_after_min"})
+
+
 def clean(raw: dict[str, Any]) -> dict[str, Any]:
     """Validate/normalise user-supplied settings; unknown keys are dropped. Partial updates allowed."""
     out: dict[str, Any] = {}
@@ -172,18 +206,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         if k not in DEFAULTS:
             continue
         try:
-            if k == "forecast_use_pct" and v in (None, ""):
-                out[k] = 100                      # a cleared box means "as it is", not "ignore the solar"
-            elif k == "update_check_min" and v in (None, ""):
-                out[k] = 15                       # a cleared box: the usual quarter of an hour
-            elif k == "voltage_high" and v in (None, ""):
-                out[k] = 253                      # a cleared box: the usual UK upper limit (230 V + 10 %)
-            elif k == "bill_drift_pct" and v in (None, ""):
-                out[k] = 10                       # a cleared box: the usual tolerance
-            elif k in ("heat_boost_c", "heat_cut_c") and v in (None, ""):
-                out[k] = DEFAULTS[k]              # a cleared box: the usual step
-            elif k == "sized_margin_pct" and v in (None, ""):
-                out[k] = 15                       # a cleared box: the usual margin, not none
+            if k in BLANK_IS_USUAL and v in (None, ""):
+                out[k] = DEFAULTS[k]
             elif k == "forecast_use_pct" and float(v) < 0:
                 out[k] = -1                       # refused below (not quietly turned into 0)
             elif k in INT_KEYS:
@@ -253,7 +277,8 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
             raise SettingsError(f"{k} is not valid") from err
     for k in ("offpeak_start", "offpeak_end", "daily_summary_time", "quiet_start", "quiet_end", "preview_time"):
         if k in out:
-            _t(out[k])
+            at = _t(out[k])
+            out[k] = f"{at:%H:%M}" if at is not None else ""       # as a time box shows it: 23.30 or 7 would leave it empty (#976)
     if out.get("offpeak_start") and out.get("offpeak_end") and _t(out["offpeak_start"]) == _t(out["offpeak_end"]):
         raise SettingsError("the cheap rate must start and end at different times")    # (it would read as cheap all day)
     if bool(out.get("quiet_start")) != bool(out.get("quiet_end")) and "quiet_start" in out and "quiet_end" in out:
@@ -379,6 +404,8 @@ def clean_rules(v: Any) -> list[dict[str, Any]]:
     for r in v or []:
         ent = str(r.get("entity") or "").strip()
         block = str(r.get("block") or "discharge")
+        if not ent and r.get("above_w") not in (None, ""):
+            raise SettingsError(f"the load rule for above {r['above_w']} W has no sensor: choose one, or remove the rule")
         if not ent:
             continue
         if block not in ("charge", "discharge", "both"):
@@ -600,7 +627,7 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         engine=eng, cooldown_s=c["cooldown_s"], grid_entity=c["grid_import_entity"], grid_export_entity=c["grid_export_entity"], grid_invert=bool(c["grid_invert"]), grid_order=parse_grid_order(c["grid_order"] or ",".join(GRID_SOURCES)),
         rates_entity=c["rates_entity"], rates_unit=c["rates_unit"] or "auto", price_peak=c["price_peak"],
         price_offpeak=c["price_offpeak"], export_price=c["export_price"], offpeak_start=_t(c["offpeak_start"]), offpeak_end=_t(c["offpeak_end"]), offpeak_auto=bool(c["offpeak_auto"]),
-        currency=c["currency"] or "£", forecast_entity=c["forecast_entity"], forecast_use_pct=_int_or(c["forecast_use_pct"], 100), weather_boost=bool(c["weather_boost"]), weather_entity=c["weather_entity"], temp_sensor_entity=c["temp_sensor_entity"], forecast_temp_entity=c["forecast_temp_entity"], weather_online=bool(c["weather_online"]), storm_entity=c["storm_entity"],
+        currency=before_amount(c["currency"] or "£"), forecast_entity=c["forecast_entity"], forecast_use_pct=_int_or(c["forecast_use_pct"], 100), weather_boost=bool(c["weather_boost"]), weather_entity=c["weather_entity"], temp_sensor_entity=c["temp_sensor_entity"], forecast_temp_entity=c["forecast_temp_entity"], weather_online=bool(c["weather_online"]), storm_entity=c["storm_entity"],
         away_entity=c["away_entity"], notify_service=c["notify_service"], load_rules=c["load_rules"],
         ecoflow_live=bool(c["ecoflow_live"]), dry_run=bool(c["dry_run"]), divert_cheap=bool(c["divert_cheap"]), x1_grid_limits=bool(c["x1_grid_limits"]), x1_export_limit_plan=bool(c["x1_export_limit_plan"]), compare_tariffs=c["compare_tariffs"], weekly_digest=bool(c["weekly_digest"]), forecast_reserve_kwh=int(c["forecast_reserve_kwh"] or 0), forecast_reserve_pct=int(c["forecast_reserve_pct"] or 0), solar_room=bool(c["solar_room"]), base_load_w=int(c["base_load_w"] or 0), base_load_auto=bool(c["base_load_auto"]), offpeak_extra=parse_windows(c["offpeak_extra"]),
         daily_summary_time=_t(c["daily_summary_time"]), divert_entity=c["divert_entity"],

@@ -8,7 +8,8 @@ through OpenDTU, a Zendure SolarFlow with no battery pack, or any inverter whose
 
 and only by what is still exported after the batteries have taken what they can: the grid reading is what is left, so a
 battery soaking up the solar leaves nothing to cut. A cut waits for the excess to be seen on two checks in a row (the batteries'
-own control gets its turn first), and the limit goes back up step by step as the house takes more or the batteries have room,
+own control gets its turn first), and the limit goes back up step by step as the house takes more (a battery on its own control
+that gives the house what it takes hides it from the grid reading: its discharge counts, #1055) or the batteries have room,
 then back to the user's own limit when there is no reason left, on a pause, in a test run, with the setting off and when
 HomePower stops.
 
@@ -106,8 +107,9 @@ def back_to(inv: Inverter, h: Held) -> float:
 
 
 def decide(allow: float | None, grid_w: float | None, inverters: list[Inverter], held: dict[str, Held],
-           over: int) -> tuple[list[tuple[str, float]], dict[str, Held], int]:
+           over: int, unmet_w: float = 0.0) -> tuple[list[tuple[str, float]], dict[str, Held], int]:
     """One check: (the limits to set now, meter id -> W; what is held afterwards; the checks in a row with too much export).
+    `unmet_w`: what batteries on their own control give the house, which more sun would give it instead (#1055).
     A limit that is set is held before it is sent: the caller puts back what was held when sending fails."""
     held = dict(held)
     by_id = {i.id: i for i in inverters}
@@ -141,8 +143,8 @@ def decide(allow: float | None, grid_w: float | None, inverters: list[Inverter],
             actions.append((inv.id, round(target)))
             left -= max(0.0, giving - target)
         return actions, held, over
-    if excess < -RAISE_UNDER_W:
-        room = -excess - RAISE_UNDER_W / 2
+    if excess - unmet_w < -RAISE_UNDER_W:
+        room = unmet_w - excess - RAISE_UNDER_W / 2
         for mid, h in list(held.items()):
             one = by_id.get(mid)
             if one is None or room <= 0:

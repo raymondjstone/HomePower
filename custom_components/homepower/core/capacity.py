@@ -148,6 +148,13 @@ class CapacityLog:
             return f"it reports a state of health of {soh:g}%: it holds clearly less than when it was new"
         return None
 
+    def resized(self, did: str, capacity_wh: float) -> None:
+        """Another capacity was set for it. A pack was added (or taken away) when what was measured is far from that: it is of
+        the battery as it was, and measuring starts again (#1013). Set to match what was measured, it stands."""
+        m = self.measured(did)
+        if m is None or not LOW_SHARE * capacity_wh <= m <= capacity_wh / LOW_SHARE:
+            self.forget(did)
+
     def forget(self, did: str) -> None:
         self.est.pop(did, None)
         self._run.pop(did, None)

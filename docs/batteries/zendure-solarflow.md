@@ -17,10 +17,10 @@ as plug-in solar is not offered.
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | `electricLevel` (%) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | `outputPackPower` − `packInputPower` (W) | + charging. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | `electricLevel` (%) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | `outputPackPower` − `packInputPower` (W) | + charging. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `ac_w` | `outputHomePower` − `gridInputPower` (W) | + into the house. | The house figure (`core/models.battery_ac_w`). |
-| `pv_w` | `solarInputPower` (W) | — | `… solar power` sensor, solar used. |
+| `pv_w` | `solarInputPower` (W) | — | `… Solar power` sensor, solar used. |
 | `temp_c` | The coldest pack's `maxTemp`, else `hyperTmp` (0.1 K from 273.1 K) | To °C: (value − 2731) / 10, as Zendure-HA. | Battery temperature (cold-weather checks, health trend). |
 | `packs` | `packData`: `sn`, `socLevel`, `state` (0 standby, 1 charging, 2 discharging), `heatState`, `power`, `maxTemp`, `totalVol`, `softVersion` | Power signed by its state (+ charging); a voltage over 200 read as 0.01 V. | The packs on the battery card and its sheet. |
 | `mode, set_power_w` | `acMode`, `inputLimit`, `outputLimit` | Auto unless HomePower set it. | Compared with what HomePower wants, to decide whether to send again. |

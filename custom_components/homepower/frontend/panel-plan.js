@@ -242,7 +242,7 @@ export default (U) => {
 
   _appCard(x) {
     const m = this._ankerMode(x.mode), icon = (MODES[x.mode] || MODES.hold).icon;
-    const more = x.what.startsWith(m.label) ? x.what.slice(m.label.length).replace(/^[, ]+/, "") : x.what;      // (the chip says the first word)
+    const more = x.what.startsWith(m.label) ? x.what.slice(m.label.length).replace(/^[,· ]+/, "") : x.what;      // (the chip says the first word)
     const sub = [x.on === undefined ? "" : x.on ? _t("plan.eco_on") : _t("plan.eco_off"), more].filter(Boolean).join(" · ");
     return `<div class="card sch ${x.on === false ? "off" : ""}"><div class="meta">
       <div class="when">${x.start} – ${x.end} <span class="chip m" style="background:${m.color};color:${U.onFill(m.color)};vertical-align:middle;margin-left:6px"><ha-icon icon="${icon}" style="--mdc-icon-size:14px"></ha-icon>${esc(m.label)}</span></div>
@@ -326,7 +326,7 @@ export default (U) => {
       ${e.week.map(group).join("")}
       ${e.x1 || e.week.length >= 7 ? "" : `<button class="btn sm" data-act="anker-ed-addgroup"><ha-icon icon="mdi:calendar-plus" style="--mdc-icon-size:16px"></ha-icon>${_t("plan.anker_add_days")}</button>`}
       <div class="f"><span class="hint">${e.x1 ? _t("plan.anker_week_hint_x1") : _t("plan.anker_week_hint")}</span></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("plan.cancel")}</button>
         <button class="btn pri" data-act="anker-week-save">${_t("plan.save")}</button></div></div></div></div>`);
     const box = this.shadowRoot.querySelector("#modal .overlay"), back = focus && this.shadowRoot.getElementById(focus);
@@ -372,7 +372,7 @@ export default (U) => {
       <div class="f"><label for="anker-user">${_t("plan.anker_email")}</label><input type="email" id="anker-user" maxlength="120" autocomplete="off" value="${esc(a.username || "")}"></div>
       <div class="f"><label for="anker-pass">${_t("plan.anker_password")}</label><input type="password" id="anker-pass" maxlength="200" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${a.login ? _t("plan.anker_unchanged") : ""}"></div>
       <div class="f"><label for="anker-server">${_t("plan.anker_region")}</label><select id="anker-server"><option value="eu" ${a.server === "com" ? "" : "selected"}>${_t("plan.anker_region_eu")}</option><option value="com" ${a.server === "com" ? "selected" : ""}>${_t("plan.anker_region_com")}</option></select></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span>${a.login ? `<button class="btn danger" data-act="anker-remove">${_t("plan.anker_remove")}</button>` : ""}</span><div class="r"><button class="btn" data-act="close">${_t("plan.cancel")}</button>
         <button class="btn pri" data-act="anker-save">${_t("plan.anker_save")}</button></div></div></div></div>`);
   },
@@ -409,7 +409,7 @@ export default (U) => {
     t.disabled = false;
     if (res === false) return;                            // (why is in the form, which stays open)
     show(res);
-    this._closeModal();
+    this._formDone(t);
     if (this.tab === "inverters" && act !== "anker-week-save") this._loadReserves().then(() => this._render());      // (they were waiting for it, #792)
   },
 
@@ -425,7 +425,7 @@ export default (U) => {
       <h2>${_t("plan.eco_login_title")}</h2><p class="lead">${_t("plan.eco_login_lead")}</p>
       <div class="f"><label for="eco-user">${_t("plan.anker_email")}</label><input type="email" id="eco-user" maxlength="120" autocomplete="off" value="${esc(a.username || "")}"></div>
       <div class="f"><label for="eco-pass">${_t("plan.anker_password")}</label><input type="password" id="eco-pass" maxlength="200" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${a.login ? _t("plan.anker_unchanged") : ""}"></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span>${a.login ? `<button class="btn danger" data-act="eco-remove">${_t("plan.anker_remove")}</button>` : ""}</span><div class="r"><button class="btn" data-act="close">${_t("plan.cancel")}</button>
         <button class="btn pri" data-act="eco-save">${_t("plan.anker_save")}</button></div></div></div></div>`);
   },
@@ -448,7 +448,7 @@ export default (U) => {
       ${charge ? `<div class="two"><div class="f"><label for="eco-soc">${_t("plan.eco_charge_to")}</label><input type="number" id="eco-soc" min="1" max="100" value="${t.soc ?? 100}"></div>
         <div class="f"><label for="eco-limit">${_t("plan.eco_limit")}</label><input type="number" id="eco-limit" min="0" max="20000" step="50" value="${t.limit_w ?? 0}"></div></div>` : ""}
       <div class="f"><span class="hint">${_t("plan.eco_task_hint")}</span></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("plan.cancel")}</button>
         <button class="btn pri" data-act="eco-task-save">${_t("plan.save")}</button></div></div></div></div>`);
   },
@@ -478,7 +478,7 @@ export default (U) => {
     t.disabled = false;
     if (res === false) return;                            // (why is in the form, which stays open)
     show(res);
-    this._closeModal();
+    this._formDone(t);
   },
 
   _planView() {
@@ -492,7 +492,9 @@ export default (U) => {
       <div><button class="btn sm" data-act="edit-goal" data-id="${esc(g.id)}">${_t("plan.edit")}</button></div></div>`).join("");
     const pv = this._preview;
     let timeline = `<div class="sub" style="color:var(--secondary-text-color)">${_t("plan.loading")}</div>`;
-    if (pv) {
+    if (!this.data.devices.length) {                  // (no chart of nothing, #982)
+      timeline = `<div class="sub" style="color:var(--secondary-text-color)">${_t("plan.no_batteries_yet")}</div>`;
+    } else if (pv) {
       const t0 = Date.now(), span = 24 * 3600e3;
       const rows = this.data.devices.map((d) => {
         const plan = this._planSegs(d, pv);
@@ -540,7 +542,9 @@ export default (U) => {
   _planWords(pv) {
     const hm = (iso) => new Date(iso).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" }));
     const room = (this.live.solar_room || {}), rb = room.batteries || {};
-    const why = (src) => src === "goal plan" ? _t("plan.to_reach_a_goal_in_the") : src.startsWith("schedule ") ? _t("plan.schedule", { p0: src.slice(9) }) : src;
+    const why = (src) => src === "goal plan" ? _t("plan.to_reach_a_goal_in_the") : src.startsWith("schedule ") ? _t("plan.schedule", { p0: src.slice(9) })
+      : src === "manual override" ? _t("plan.manual_override_words") : src === "grid event" ? _t("plan.grid_event_saving_session")
+      : src === "paid to import" ? _t("plan.paid_to_import_words") : src;
     const items = this.data.devices.map((d) => {
       const { segs: all, app } = this._planSegs(d, pv), segs = all.filter((sg) => Date.parse(sg.end) > Date.now());
       const lines = segs.map((sg) => {
@@ -559,7 +563,7 @@ export default (U) => {
   },
 
   _goalModal(g, isNew) {
-    const devs = this.data.devices, sel = new Set(g.device_ids);
+    const sel = new Set(g.device_ids);
     this._openModal(`<div class="overlay" data-close-bg><div class="modal" role="dialog" aria-label="${_t("plan.goal")}">
       <h2>${isNew ? _t("plan.add_goal") : _t("plan.edit_goal")}</h2><p class="lead">${_t("plan.be_at_a_charge_level_by")}</p>
       <div class="f"><label>${_t("plan.name")}</label><input type="text" id="gl-name" value="${esc(g.id)}" placeholder="${_t("plan.e_g_ready_for_the_morning")}"></div>
@@ -574,7 +578,7 @@ export default (U) => {
       <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="gl-auto" ${g.auto_target ? "checked" : ""}>${_t("plan.work_the_target_out_from_my")}</label>
       <label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="gl-forecast" ${g.use_forecast ? "checked" : ""}>${_t("plan.charge_less_when_the_coming_solar")}</label>
       <div class="f"><label>${_t("plan.max_total_charge_power_for_this")}</label><input type="number" id="gl-max" min="0" step="100" value="${g.max_power_w ?? ""}"></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-goal" data-id="${esc(g.id)}">${_t("plan.delete")}</button>`}
         <div class="r"><button class="btn" data-act="close">${_t("plan.cancel")}</button><button class="btn pri" data-act="save-goal" data-orig="${isNew ? "" : esc(g.id)}">${_t("plan.save")}</button></div></div>
     </div></div>`);

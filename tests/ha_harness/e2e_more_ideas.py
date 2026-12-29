@@ -230,6 +230,25 @@ async def main():
     assert ("dismiss", {"notification_id": "homepower_phone_failed"}) not in notes and coord._event_state.get("phone_failed") == "notify.missing_too"
     SR.async_call = real_pn
     coord._event_state.pop("phone_failed", None)
+    # a notify entity, the newer kind (#1092): sent through notify.send_message; an unavailable one is said, as HA skips it silently
+    from custom_components.homepower.coord_base import notify_exists
+    got = []
+
+    async def entity_send(call): got.append(dict(call.data))
+    hass.services.async_register("notify", "send_message", entity_send)
+    hass.states.async_set("notify.hall_ntfy", "unknown")
+    assert notify_exists(hass, "notify.hall_ntfy") and not notify_exists(hass, "notify.nobody") and not notify_exists(hass, "notify")
+    save(notify_service="notify.hall_ntfy", pushover_on=False)
+    await coord._phone_send("offline:b1", "A is offline", True)
+    assert got == [{"entity_id": "notify.hall_ntfy", "title": "HomePower", "message": "A is offline"}], got
+    assert coord._event_state.get("phone_failed") is None
+    hass.states.async_set("notify.hall_ntfy", "unavailable")
+    await coord._phone_send("offline:b1", "A is offline", True)
+    assert len(got) == 1 and coord._event_state.get("phone_failed") == "notify.hall_ntfy"
+    hass.states.async_remove("notify.hall_ntfy")
+    hass.services.async_remove("notify", "send_message")
+    coord._event_state.pop("phone_failed", None)
+    save(pushover_on=True)
     save(notify_service="")
     replies.append((400, {"status": 0, "errors": ["user identifier is invalid"]}))
     await coord._notify("offline:b1", "A is offline", True)
@@ -459,6 +478,12 @@ async def main():
     V._remove = real_remove
     V.forget_intents(hass)
     assert V._Handler(coord, V.LEVEL).slot_schema is None and V._Handler(coord, V.PAUSE).slot_schema is not None
+    from homeassistant.helpers import llm                       # offered to an AI assistant with what each is for (#1114)
+    try:
+        said = [llm.IntentTool(k, V._Handler(coord, k)).description for k in V.INTENTS]
+        assert len(set(said)) == 4 and not any("Execute Home Assistant" in x for x in said), said
+    except TypeError:                                            # (another release's arguments)
+        assert all(V._Handler(coord, k).description for k in V.INTENTS)
     print("voice    : ok")
 
     # ---- planned power cuts from a calendar (#293): backup mode from the lead time until the cut ends

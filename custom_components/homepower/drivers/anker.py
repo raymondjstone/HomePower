@@ -47,6 +47,7 @@ STATUS = {1: "on_grid", 2: "off_grid", 3: "standby", 4: "fault"}       # the sys
 TOTALS = {"charge": 10022, "discharge": 10024, "load": 10026, "grid_in": 10030, "grid_out": 10034}
 # the models whose lifetime totals Anker publishes (its Modbus protocol document); on others they are not known to be kept
 TOTAL_STEP_KWH = 5.0        # more than a battery's lifetime counter can grow between two reads seconds apart
+TOTAL_REPLACED_S = 3600.0   # a lifetime total lower for this long is another battery's at that address, not a bad read (#1076)
 X1_LIMIT_MAX_W = 30000       # the most an X1's own import/export limit is set to (Anker's app and its integration's range)
 PACK_STATUS = {1: "charging", 2: "discharging", 3: "standby", 4: "sleep", 5: "SOC/SOH correction", 6: "heating"}
 
@@ -91,6 +92,7 @@ class AnkerModbusDriver:
         self._warned_unknown = False                   # logged once that a hand-back was skipped (original mode unknown)
         self._restore_val: int | None = int(orig["restore"]) if isinstance(orig, dict) and isinstance(orig.get("restore"), int) else None
         # X1: the comms watchdog it had before HomePower set its own (put back on hand-back, saved with the work mode)
+        self._watchdog_left: int | None = None         # the user's own, where putting it back was refused (#1147)
         self._watchdog_orig: int | None = int(orig["watchdog"]) if isinstance(orig, dict) and isinstance(orig.get("watchdog"), int) else None
         # X1: handed back to a mode the Anker app runs (16 dynamic tariff, 20 app-managed) and when (monotonic). Writing it does
         # not start the app's schedule again (afewyards/anker-x1-ha, firmware 1.0.19.16): the user is told to choose it in the app
@@ -114,6 +116,7 @@ class AnkerModbusDriver:
         self._eps: float | None = None     # Solarbank: its off-grid port's power (10233), read each cycle while it answers
         self._eps_ok = True                # False once the battery refuses that register (a model without it)
         self._tot_last: dict[str, float] = {}      # the last good lifetime totals (they never go down)
+        self._tot_low: dict[str, float] = {}       # the totals now read lower than kept, since when
         self._tot_pend: dict[str, float] = {}      # a first value or a jump, waiting for the next read to agree with it
         self._packs_at = 0.0
         self._packs: tuple[Pack, ...] = ()
@@ -166,9 +169,11 @@ class AnkerModbusDriver:
             now = (await self.client.read_holding(WATCHDOG_REG, 1))[0]
             if now == WATCHDOG_SECONDS and now != self._watchdog_orig:     # still HomePower's: put the user's back
                 await self.client.write_register(WATCHDOG_REG, self._watchdog_orig)
+            self._watchdog_left = None
         except ModbusError as err:
             if err.code is None:
                 raise                   # no answer: the whole hand-back is retried
+            self._watchdog_left = self._watchdog_orig
             _LOGGER.warning("%s: could not put the comms watchdog back: %s", self.config.device_id, err)
 
     async def close(self) -> None:
@@ -234,9 +239,12 @@ class AnkerModbusDriver:
         for k, a in TOTALS.items():
             v = to_u32(inp[a - REG_BASE], inp[a - REG_BASE + 1], self._order) / 10
             # a lifetime total only grows: a 0 or a drop is a bad read, and would read as a meter reset (its whole life counted
-            # again in Home Assistant's statistics), so the last good value stays
-            if not (0 < v < 1_000_000) or v < last.get(k, 0.0) - 0.05:     # (a million kWh: no home battery's life)
+            # again in Home Assistant's statistics), so the last good value stays, unless it has been lower for long
+            if not 0 < v < 1_000_000:                                      # (a million kWh: no home battery's life)
                 continue
+            if v < last.get(k, 0.0) - 0.05 and time.monotonic() - self._tot_low.setdefault(k, time.monotonic()) < TOTAL_REPLACED_S:
+                continue
+            self._tot_low.pop(k, None)
             # a first value, or a jump no battery makes between two reads, is taken only once the next read agrees: one bad read
             # taken would stand above every true value after it, and the total would stop for good
             if k in last and v - last[k] <= TOTAL_STEP_KWH:
@@ -567,7 +575,7 @@ class AnkerModbusDriver:
             for addr, n in X1_METER_BLOCKS:
                 regs.update(zip(range(addr, addr + n), await self.client.read_input(addr, n)))
         except ModbusError as err:
-            self.meter_regs, self.meter_error = None, f"its X1 did not give the meter's readings ({err})"
+            self.meter_regs, self.meter_error = None, f"its X1 did not give the meter's readings ({describe_failure(err)})"
             return
         self.meter_regs, self.meter_at, self.meter_error = regs, time.monotonic(), None
 
@@ -845,7 +853,10 @@ class AnkerModbusDriver:
                 except ModbusError as err:
                     if err.code is None:
                         raise
+                    wd = self._watchdog_left
                     _LOGGER.warning("%s: could not read the comms watchdog, so it will not be put back: %s", self.config.device_id, err)
+            if wd == WATCHDOG_SECONDS and self._watchdog_left is not None:
+                wd = self._watchdog_left        # still HomePower's own
             self._watchdog_orig = wd
             self._restore = cur_mode
             self.app_mode_handback = None

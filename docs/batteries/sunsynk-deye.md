@@ -2,7 +2,7 @@
 
 Profile `sunsynk_hybrid` · driver `sunsynk` · connection: **local Modbus TCP** through a gateway on the RS485 port (port 502, unit id 1).
 
-The register maps from kellerza/sunsynk (MIT) and Deye's Modbus document. Register 0 tells single- from three-phase; high-voltage three-phase models are refused.
+The register maps from kellerza/sunsynk (MIT) and Deye's Modbus document. Register 0 tells single- from three-phase; high-voltage three-phase models are refused, and so is a type HomePower does not know until you choose the model by hand.
 
 **Not verified on hardware by HomePower yet:** run Test control before relying on it. The register map / API is from the vendor's documentation and the integrations named below (read for the protocol only, no code taken).
 
@@ -10,14 +10,15 @@ The register maps from kellerza/sunsynk (MIT) and Deye's Modbus document. Regist
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 184 / 588 (%) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | 190 / 590 (s16, W, + discharging) | Turned round. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
-| `grid_w` | 169 / 625 (s16, W, + import) | — | Grid figure when the battery is the grid meter. |
+| `soc` | 184 / 588 (%) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | 190 / 590 (s16, W, + discharging) | Turned round. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `grid_w` | 172 / 619, the external clamp (s16, W, + import); without one 169 / 625, the inverter's grid port | The clamp counts once it has read anything but 0, or with the load limit on "zero export to CT". Some 16 and 18 kW single-phase firmware gives a tenth of it, so from 15 kW it is the house's grid figure only if you say so. | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
 | `load_w` | 178 / 653 (W) | — | House load when no other meter gives it. |
-| `pv_w` | 186 + 187 / 672 + 673 (W) | — | `… solar power` sensor, solar used. |
+| `pv_w` | 186 to 189 / 672 to 675 (W), added up | Inputs 3 and 4 only on larger models. | `… Solar power` sensor, solar used. |
 | `temp_c` | 182 / 586 (0.1 °C − 100) | — | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 72–75 / 516–519 (0.1 kWh) | — | Cycles and the energy check (Insights). |
 | `mode, set_power_w` | What HomePower set for the program slot in force | Another slot → Auto, set again. | Compared with what HomePower wants, to decide whether to send again. |
+| `grid_metered` | 16 (rated power) | From 15 kW up, single-phase: its grid readings are not used for the house. | The house's grid figure. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

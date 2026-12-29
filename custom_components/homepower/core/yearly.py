@@ -77,7 +77,7 @@ class MonthArchive:
         r["by_month"] = [{"month": m["month"], "saved": m.get("saved"), "pv_kwh": m.get("pv_kwh"), "import_kwh": m.get("import_kwh")} for m in ms]
         parts = [f"{year} ({r['months']} month{'' if r['months'] == 1 else 's'} recorded): the batteries {saved_text(r['saved'], currency)}."]
         parts.append(f"In {r['charged_kwh']:g} kWh, out {r['discharged_kwh']:g} kWh"
-                     + (f", about {r['cycles']:g} full cycles" if r["cycles"] is not None else "") + ".")
+                     + (f", about {r['cycles']:g} full cycle{'' if r['cycles'] == 1 else 's'}" if r["cycles"] is not None else "") + ".")
         if r["pv_kwh"] >= 1:
             parts.append(f"Solar: {r['pv_kwh']:.0f} kWh" + (f", {r['self_use_pct']}% used at home" if r["self_use_pct"] is not None else "") + ".")
         if r["import_kwh"] or r["export_kwh"]:            # (none counted: no grid reading, #836)

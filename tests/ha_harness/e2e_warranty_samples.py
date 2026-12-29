@@ -76,10 +76,10 @@ async def main():
     assert w() == f"Garage: from 01-02-2025, 10 years\n# Shed: from {today:%d-%m-%Y}, 10 years, 6000 cycles", w()
     # a battery with a line already (typed before it was added) gets no sample
     update(entry, {**entry.options, "warranty": w() + "\nloft: 30 MWh"})
-    await mgr.save_device({"device_id": "loft", "name": "Loft", **conn_dev}, new=True)
+    await mgr.save_device({"device_id": "loft", "name": "Loft", **conn_dev, "connection": {**conn_dev["connection"], "unit_id": 2}}, new=True)
     assert "# Loft" not in w() and "loft" in mgr.warranty_seeded
     # a name with a colon in it is written by its id (a colon ends the name in a line)
-    await mgr.save_device({"device_id": "c2", "name": "Unit: 2", **conn_dev}, new=True)
+    await mgr.save_device({"device_id": "c2", "name": "Unit: 2", **conn_dev, "connection": {**conn_dev["connection"], "unit_id": 3}}, new=True)
     assert w().endswith(f"# c2: from {today:%d-%m-%Y}, 10 years, 6000 cycles"), w()
 
     # renamed: its lines, in use or a sample, follow it

@@ -168,6 +168,9 @@ async def main():
     coord.frost.nights["2000-01-01"] = {"kwh": 3.0, "low": -5.0}
     pct2 = coord._frost_floor(night)
     assert not coord.frost_view["guess"] and coord.frost_view["reserve_kwh"] == 3.0 and pct2 < pct
+    real_kept, mgr.kept_back = mgr.kept_back, lambda did: caps.min_soc + 20      # above its own backup reserve, where it stops (#1153)
+    assert coord._frost_floor(night) == pct2 + 20
+    mgr.kept_back = real_kept
     a.config.extra["control_enabled"] = False             # monitor-only: the level is worked out over all of them, for show
     assert coord._frost_floor(night) == pct2
     a.config.extra["control_enabled"] = True
@@ -464,7 +467,7 @@ async def main():
     # ---- kept over a restart, and forgotten with the battery
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
-    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "recent", "cross", "full", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "heat_sent", "octopus", "curtail", "curtail_sent", "prices"} and mgr2.advice_data["losses"]
+    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "recent", "cross", "full", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "heat_maybe", "heat_sent", "octopus", "curtail", "curtail_sent", "curtail_maybe", "prices"} and mgr2.advice_data["losses"]
     coord.set_config([], [], [])
     assert all("a" not in d for d in coord.losses.days.values())
     srv.close()

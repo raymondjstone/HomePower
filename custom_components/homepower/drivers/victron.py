@@ -83,7 +83,8 @@ class VictronDriver(VendorModbusDriver):
             mode, set_w = held.mode, (0 if held.mode is Mode.HOLD else self.watts(held))
         self.last_quota = q
         return Actual(online=True, soc=q["soc"], power_w=float(q["battery_power"]), grid_w=float(q["grid"]),
-                      pv_w=float(q["pv_ac"] + q["pv_grid"] + q["pv_dc"]), load_w=float(q["consumption"]), mode=mode, set_power_w=set_w)
+                      # (PV inverters on the AC side do not charge the battery directly: another inverter's solar, #996)
+                      pv_w=float(q["pv_dc"]), pv_ext_w=float(q["pv_ac"] + q["pv_grid"]), load_w=float(q["consumption"]), mode=mode, set_power_w=set_w)
 
     async def _probe(self) -> dict[str, Any]:
         q = await self._system()

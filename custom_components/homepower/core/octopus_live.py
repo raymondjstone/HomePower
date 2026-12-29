@@ -76,7 +76,7 @@ def _rows(body: Any) -> list[dict[str, Any]]:
 def _pence(r: dict[str, Any]) -> float | None:
     try:
         v = float(r["value_inc_vat"])
-    except (KeyError, TypeError, ValueError):
+    except (KeyError, TypeError, ValueError, OverflowError):
         return None
     return v if v == v and 0 <= abs(v) <= 1000 else None
 
@@ -157,7 +157,7 @@ def day_span(now: datetime) -> tuple[datetime, datetime]:
 def _price(v: Any) -> float | None:
     try:
         f = float(v)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if f == f and abs(f) <= 10 else None
 

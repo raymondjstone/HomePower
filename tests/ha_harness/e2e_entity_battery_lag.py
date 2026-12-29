@@ -119,6 +119,36 @@ async def main():
         res = await coord.test_control("solis")
         assert not res["ok"] and res["steps"][-1]["name"] == "something to try" and "no Hold" in res["steps"][-1]["detail"] and not inv.sent, res
         assert "solis" not in coord.testing
+
+        # one that can only be read (EcoFlow through EcoFlow-Cloud): said, whatever is allowed, and nothing sent (#944)
+        await mgr.save_device({"device_id": "delta", "name": "Delta", "kind": "ecoflow_cloud_delta_pro_3", "capacity_wh": 4000, "max_charge_w": 2000,
+                               "max_discharge_w": 2000, "control_enabled": True, "entities": {"soc": "sensor.soc"}})
+        await mgr.save_schedule({"id": "all", "start": "00:00", "end": "23:59", "mode": "discharge", "device_ids": []})
+        seen = coord.preview_view(24)["segments"]          # (left alone, so not in the plan either, #945)
+        assert not seen["delta"] and seen["solis"], seen
+        # nothing said of it asks for control to be turned on: it has none (#952)
+        await mgr.save_device({**mgr.devices["delta"], "control_enabled": False})
+        told = coord.view()
+        assert told["devices"]["delta"]["report"] is None and "only be read" in told["devices"]["delta"]["why"], told["devices"]["delta"]
+        assert mgr.warnings_for("schedule", {"mode": "hold", "device_ids": ["delta"]}) == ["Delta can only be read: HomePower cannot send it anything, so this does nothing to it."]
+        await mgr.save_schedule({"id": "mine", "start": "00:00", "end": "23:59", "mode": "hold", "device_ids": ["delta"]})
+        idle = next(x for x in coord.view()["setup"] if x["key"] == "idle_schedule:mine")
+        assert "only be read" in idle["detail"], idle
+        await mgr.delete_schedule("mine")
+        await mgr.save_schedule({"id": "gone", "start": "00:00", "end": "23:59", "mode": "charge", "device_ids": [], "presence": "away"})
+        now_on = {k: v["active_schedules"] for k, v in coord.view()["devices"].items()}      # (at home: the away one is not on)
+        assert now_on["delta"] == [] and now_on["solis"] == ["all"], now_on
+        assert coord.view()["devices"]["delta"]["skips"] == ["all", "gone"] and "all" not in coord.view()["devices"]["solis"]["skips"]      # (#953)
+        await mgr.set_away(True)
+        assert coord.view()["devices"]["solis"]["active_schedules"] == ["all", "gone"]
+        await mgr.set_away(False)
+        await mgr.delete_schedule("all")
+        await mgr.delete_schedule("gone")
+        res = await coord.test_control("delta")
+        assert not res["ok"] and len(res["steps"]) == 1 and "read only" in res["steps"][0]["detail"] and not inv.sent, res
+        # the form's Minimum SOC box left empty: 10 %, not 0 (#1133)
+        await mgr.save_device({**mgr.devices["solis"], "min_soc": ""})
+        assert mgr.devices["solis"]["min_soc"] == 10, mgr.devices["solis"]
     finally:
         C.asyncio = real
         await h.stop()

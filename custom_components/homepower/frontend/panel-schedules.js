@@ -38,12 +38,14 @@ export default (U) => {
     const cards = ss.slice().sort((a, b) => a.start.localeCompare(b.start)).map((s) => {
       const m = MODES[s.mode];
       const bits = [];
-      if (s.power_w) bits.push(fmtW(s.power_w));
+      if (s.total_power_w && (s.mode === "charge" || s.mode === "discharge")) bits.push(fmtW(s.total_power_w) + _t("plan.shared_between_its_batteries"));
+      else if (s.power_w) bits.push(fmtW(s.power_w));
       if (s.mode === "charge" && s.source === "solar") bits.push(_t("schedules.solar_only"));
       if (s.mode === "charge" && s.source === "both") bits.push(_t("schedules.grid_solar"));
       if (s.mode === "charge" && s.target_soc != null) bits.push(_t("schedules.up_to", { target_soc: s.target_soc }));
       if (s.mode === "discharge" && s.reserve_soc != null) bits.push(_t("schedules.keep", { reserve_soc: s.reserve_soc }));
       if (s.condition_entity) bits.push(_t("schedules.while_is_on", { condition_entity: s.condition_entity }));
+      if (s.presence === "home" || s.presence === "away") bits.push(s.presence === "home" ? _t("schedules.home_only") : _t("schedules.away_mode_only"));
       if (s.on_date) bits.push(_t("schedules.only", { on_date: dmy(s.on_date) }));
       if (s.season_start) bits.push(`${dm(s.season_start)} → ${dm(s.season_end)}`);
       if (s.priority) bits.push(_t("schedules.priority", { priority: s.priority }));
@@ -91,7 +93,7 @@ export default (U) => {
       <div class="two" id="s-times"><div class="f"><label>${_t("schedules.start")}</label><input type="time" id="s-start" value="${s.start}"></div><div class="f"><label>${_t("schedules.end")}</label><input type="time" id="s-end" value="${s.end}"></div></div>
       <div class="f" id="s-overnight"><span class="hint">${_t("schedules.an_end_time_earlier_than_the")}</span></div>
       <h3>${_t("schedules.only_while_optional")}</h3>
-      <div class="f"><input type="text" id="s-cond" list="dl-cond" aria-label="${_t("schedules.only_while_this_entity_is_on")}" value="${esc(s.condition_entity || "")}" placeholder="binary_sensor.cheap_rate" autocomplete="off"><datalist id="dl-cond">${this._entityOptions(["binary_sensor", "input_boolean", "switch"])}</datalist>
+      <div class="f"><input type="text" id="s-cond" list="dl-cond" aria-label="${_t("schedules.only_while_this_entity_is_on")}" value="${esc(s.condition_entity || "")}" placeholder="binary_sensor.cheap_rate" autocomplete="off">${this._entityList("dl-cond", ["binary_sensor", "input_boolean", "switch"])}
         <span class="hint">${_t("schedules.follow_a_tariff_or_any_on")}</span></div>
       <label style="display:flex;gap:8px;align-items:center;margin:4px 0 12px"><input type="checkbox" id="s-allday" ${s.all_day ? "checked" : ""}>${_t("schedules.ignore_the_times_above_follow_the")}</label>
       <div class="daypick">${DAYS.map((d, i) => `<label><input type="checkbox" name="s-day" value="${i}" ${s.days.includes(i) ? "checked" : ""}><span>${d}</span></label>`).join("")}</div>
@@ -102,7 +104,7 @@ export default (U) => {
           <div class="f"><label>${_t("schedules.priority_higher_wins")}</label><input type="number" id="s-prio" value="${s.priority || 0}" min="-100" max="100"></div></div>
         <div class="two"><div class="f"><label>${_t("schedules.applies_when")}</label><select id="s-presence">${[["any", _t("schedules.always")], ["home", _t("schedules.home_only")], ["away", _t("schedules.away_mode_only")]].map(([v, l]) => `<option value="${v}" ${(s.presence || "any") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
           <div class="f"><label>${_t("schedules.share_one_total_across_batteries_w")}</label><input type="number" id="s-total" min="0" step="100" value="${s.total_power_w ?? ""}" placeholder="${_t("schedules.off_each_battery_uses_the_power")}"></div></div></details>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-schedule" data-id="${esc(s.id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>${_t("schedules.delete")}</button>`}
         <div class="r"><button class="btn" data-act="close">${_t("schedules.cancel")}</button><button class="btn pri" data-act="save-schedule" data-orig="${isNew ? "" : esc(s.id)}">${_t("schedules.save")}</button></div></div>
     </div></div>`;
@@ -161,10 +163,10 @@ export default (U) => {
         : `<label><input type="checkbox" name="o-dev" value="${esc(d.device_id)}" ${d.device_id === did ? "checked" : ""}>${esc(d.name)}</label>`).join("")}</div>
       <h3>${_t("schedules.what_to_do")}</h3>
       <div class="seg-pick">${Object.entries(MODES).map(([k, m]) => `<label style="--c:${m.color}"><input type="radio" name="o-mode" value="${k}" ${k === "charge" ? "checked" : ""}><ha-icon icon="${m.icon}" style="color:${U.INK[k] || m.color}"></ha-icon><span>${m.label}</span></label>`).join("")}</div>
-      <div class="f"><label>${_t("schedules.power_w_for_charge_discharge")}</label><input type="number" id="o-pw" min="0" step="100" value="3000"></div>
+      <div class="f"><label>${_t("schedules.power_w_for_charge_discharge")}</label><input type="number" id="o-pw" min="0" max="50000" step="100" value="3000"></div>
       <div class="two"><div class="f"><label>${_t("schedules.stop_charging_at_soc")}</label><input type="number" id="o-soc" min="0" max="100" value="100"></div>
         <div class="f"><label>${_t("schedules.for_how_long")}</label><select id="o-min"><option value="30">${_t("schedules.30_minutes")}</option><option value="60" selected>${_t("schedules.1_hour")}</option><option value="120">${_t("schedules.2_hours")}</option><option value="240">${_t("schedules.4_hours")}</option><option value="720">${_t("schedules.12_hours")}</option></select></div></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("schedules.cancel")}</button><button class="btn pri" data-act="save-override">${_t("schedules.start_override")}</button></div></div>
     </div></div>`;
     this._openModal(html);

@@ -43,7 +43,7 @@ QUOTAS = ("backupReverseSoc", "f32ShowSoc", "soc", "cmsBattSoc", "powGetBpCms", 
 RAISED_RESERVE = 85   # a reserve at or above this, with no saved original, is taken to be one HomePower raised (lower ones are the user's own)
 HANDBACK_QUIET_S = 600  # after a hand-back the cloud may still show the raised reserve for a while: no second hand-back in that time
 HOLD_RESERVE = 95  # STREAM accepts a backup reserve of 3-95 %; Hold raises the reserve to the current charge level
-TOLD_S = 180.0   # a reserve set from the panel is taken as set for this long, until the cloud shows it
+TOLD_S = 180.0   # a reserve set from the panel, or put back on a hand-back, is taken as set for this long, until the cloud shows it
 WROTE_KEPT = 8   # reserve levels HomePower wrote during one takeover, kept to recognise them at hand-back
 SELF_MODE = "SELF_CONSUMPTION"   # STREAM 5000 series operating modes: SELF_CONSUMPTION, AI_MODE, TIMER_TASK, POU_MODE
 
@@ -57,11 +57,15 @@ PV_LIKE_CHARGE = 0.2        # "equal to the charge power" means within 20 %
 PV_JUMP = 0.5               # and at least double the previous reading
 PV_MEMORY_S = 120           # the previous reading counts if it is no older than this
 BACKOFF_S = 300            # after a rate limit or a refusal, leave EcoFlow alone for this long
+POLL_S = 30                # one reading is asked for at most this often, a failed one as well (#1019)
+TOO_FAST = "1020"          # "Request frequency too fast": over in a moment, so readings wait a minute, not the whole back-off
+TOO_FAST_S = 60
 REFUSED_CODES = ("1006",)  # the model does not accept these commands through the developer API
 _SETTINGISH = re.compile(r"backup|reserve|cfg|mode|onoff|switch|limit|timer|task|enable|strateg|schedul|feed|chgsoc|dsgsoc", re.I)
 # (chgsoc, dsgsoc: the charge limits set in the app, cmsMaxChgSoc and cmsMinDsgSoc)
 _CFG = re.compile(r"(^|\.)cfg", re.I)   # a setting by name (cfgAcStandbyTime, mppt.cfgChgWatts), whatever else it says
 _TELEMETRY = re.compile(r"pwr|power|watt|volt|temp|energy|cur(rent)?$|freq|cycle|^bpSoc$|^soc$|f32|show|time$|stamp", re.I)
+_STATE = re.compile(r"(sta|state|status)$", re.I)     # what it is doing (gridConnectionSta: from or to the grid): no one set it (#968)
 _CLOCK = re.compile(r"(^|_)ts$|stamp", re.I)     # when the cloud last heard from it (quota_cloud_ts): changes every reading, text or not
 _PRIVATE = re.compile(r"sn$|serial|ssid|wifi|passw|pwd|mac|addr|ip$|token", re.I)   # serials and the like: no setting, and kept out of reports
 # (passw, not pass: banBypassEn, passByModeEn and cfgBypassOutDisable are settings)
@@ -76,14 +80,14 @@ def setting_changes(old: dict[str, Any], new: dict[str, Any]) -> list[dict[str, 
         if a == b or k not in old or k not in new or _CLOCK.search(k) or _PRIVATE.search(k):
             continue                      # unchanged, a key we had never seen, or one this reading left out (not a change), or a clock (#338)
         flag = isinstance(b, (bool, str)) or isinstance(a, (bool, str))
-        if _CFG.search(k) or ((flag or _SETTINGISH.search(k)) and not (_TELEMETRY.search(k) and not flag)):
+        if _CFG.search(k) or ((flag or _SETTINGISH.search(k)) and not (_TELEMETRY.search(k) and not flag) and not _STATE.search(k)):
             out.append({"key": k, "from": a, "to": b})
     return out
 
 
 def _is_rate_limit(err: Exception) -> bool:
     text = str(err).lower()
-    return getattr(err, "code", "") == "429" or "rate limit" in text or "too many" in text or "too frequent" in text
+    return getattr(err, "code", "") in ("429", TOO_FAST) or "rate limit" in text or "too many" in text or "too frequent" in text
 
 
 def backs_off(err: Exception) -> bool:
@@ -96,6 +100,8 @@ def friendly_error(err: Exception) -> str:
                 "HomePower will not retry for a few minutes.")
     if _is_rate_limit(err):
         return "EcoFlow says requests are too frequent (rate limit): HomePower is backing off for a few minutes."
+    if re.fullmatch(r"5\d\d", getattr(err, "code", "")):      # (its message is about its own machines, no use to the user)
+        return f"EcoFlow's servers are failing just now (error {getattr(err, 'code', '')}). Nothing is wrong here: it passes by itself"
     return str(err)
 
 
@@ -107,7 +113,7 @@ def _why_unreached(err: Exception) -> str:
         return "its answer could not be read"
     # (aiohttp's own errors too, whatever their name: no connection, the server hung up, a reply cut short)
     if isinstance(err, OSError) or any(str(c.__module__).startswith("aiohttp") for c in type(err).__mro__):
-        return f"no connection to EcoFlow's servers (check the internet connection){f': {err}' if str(err) else ''}"
+        return f"no connection to EcoFlow's servers (check the internet connection){f': {err_words(err)}' if str(err) else ''}"
     return err_words(err)
 
 
@@ -152,9 +158,16 @@ class EcoFlowApi:
             async with self._s.request(method, self._base + path, params=params if body is None else None,
                                        json=body, headers=self._headers(signed), timeout=ClientTimeout(total=15)) as resp:
                 status = resp.status
-                data = await resp.json(content_type=None)
+                try:
+                    data = await resp.json(content_type=None)
+                except ValueError:
+                    if status < 400:
+                        raise
+                    data = None                  # (a web page with an error status: the status says it, #1009)
         except Exception as err:  # noqa: BLE001 - network / JSON problems all mean "can't reach"
             raise EcoFlowError(f"cannot reach EcoFlow: {_why_unreached(err)}") from err
+        if status >= 500 and not isinstance(data, dict):
+            raise EcoFlowError(f"EcoFlow is not working just now (HTTP {status})")
         if status == 429:
             limited = EcoFlowError("EcoFlow error 429: too many requests (rate limit)")
             limited.code = "429"
@@ -238,6 +251,7 @@ class EcoFlowStreamDriver:
     auth_failed = False      # EcoFlow refused the account keys at the last read
     _blocked_until = 0.0     # class defaults so a driver built without __init__ (tests) still works
     _cmd_blocked_until = 0.0
+    _failed_at = float("-inf")       # when a reading last failed
     _cmd_error: str | None = None
     _orig_val: dict[str, Any] | None = None
     _on_orig: Callable[[dict[str, Any] | None], None] | None = None
@@ -271,6 +285,7 @@ class EcoFlowStreamDriver:
         self._blocked_until = 0.0       # reading: backing off after a rate limit on a read
         self._cmd_blocked_until = 0.0   # commands: backing off after a rate limit or a refusal of one (reading goes on: a
                                         # model that refuses commands must not look offline)
+        self._back: dict[str, Any] | None = None       # what the last hand-back put back, as it was saved
         self._set_reserve: tuple[dict[str, Any], float] | None = None     # the reserve last set from the panel, and when
         self._cmd_error: str | None = None      # why: said again while backing off (a good read clears last_error)
 
@@ -307,7 +322,19 @@ class EcoFlowStreamDriver:
             self._orig = {**self._orig, "wrote": wrote}
         await self.api.command(self.sn, params, cmd_id=cmd_id)
 
-    def _ours(self, level: float | None, q: dict[str, Any] | None = None) -> bool:
+    def _still_ours(self, level: Any, q: dict[str, Any]) -> dict[str, Any] | None:
+        """Taking control soon after a hand-back: what was saved then, while the reading still shows what HomePower had set. The
+        cloud is up to a minute behind, and its own raised reserve would be saved as the user's (#1144)."""
+        if self._back is None or time.monotonic() - self._handed_at > TOLD_S:
+            return None
+        o = self._back
+        mode = o.get("mode") not in (None, SELF_MODE) and q.get("workMode") == SELF_MODE
+        return dict(o) if mode or self._ours(level if isinstance(level, (int, float)) else None, q, o.get("wrote")) else None
+
+    def _handed_back(self) -> None:
+        self._back, self._orig, self._handed_at = self._orig, None, time.monotonic()
+
+    def _ours(self, level: float | None, q: dict[str, Any] | None = None, wrote: list[int] | None = None) -> bool:
         """True when a reserve reading is one HomePower wrote during this takeover. The battery keeps a reserve between its
         discharge limit + 3 and its charge limit (95 at most on the Ultra), so a value HomePower wrote may show clamped into
         that range, or rounded: within a point of what was written, or of that clamped value, still counts. (Mistaking a
@@ -320,7 +347,7 @@ class EcoFlowStreamDriver:
         hi_soc: Any = max_chg if isinstance(max_chg, (int, float)) and max_chg > 0 else 100
         lo, hi = max(3, (lo_soc or 0) + 3), min(HOLD_RESERVE if "backupReverseSoc" in q else 100, hi_soc)
         return any(abs(level - w) <= 1 or abs(level - min(max(w, lo), max(lo, hi))) <= 1
-                   for w in (self._orig or {}).get("wrote", []))
+                   for w in ((self._orig or {}).get("wrote", []) if wrote is None else wrote))
 
     def _changed_by_user(self, what: str, now: object) -> None:
         _LOGGER.info("%s: the %s was changed (to %s) while HomePower held the battery, so the new setting is kept on hand-back",
@@ -473,7 +500,7 @@ class EcoFlowStreamDriver:
                 if v != v or a != a or abs(v) == float("inf") or abs(a) == float("inf"):
                     raise ValueError
                 seen = True
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 v, a = 0.0, 0.0
             out.append((max(0.0, v), max(0.0, a)))
         return tuple(out + [(0.0, 0.0)] * 4) if seen else ()
@@ -520,13 +547,15 @@ class EcoFlowStreamDriver:
         if self._pushed and now - self._pushed < 120 and now - self._polled < 300 and self._state:
             self.data_at = self._pushed
             return self._held_at_floor(self._screen_pv(self._decode(self._state, self.config.caps.min_soc)))   # live data is flowing: no need to poll
-        if self._cache and now - self._cache[0] < 30:
+        if self._cache and now - self._cache[0] < POLL_S:
             self.data_at = self._cache[0]
             return self._cache[1]
         if now < self._blocked_until:
             if self._cache:
                 self.data_at = self._cache[0]          # backing off: do not ask again yet (the last reading, as old as it is)
             return self._cache[1] if self._cache else Actual(online=False)
+        if now - self._failed_at < POLL_S:
+            return Actual(online=False)
         try:
             q = self._with_live(normalise(await self.api.quota(self.sn)))
             self._note_changes(self._state, q)
@@ -547,7 +576,8 @@ class EcoFlowStreamDriver:
             self.last_error = friendly_error(err)
             self.auth_failed = getattr(err, "code", "") in AUTH_ERRORS
             if backs_off(err):
-                self._blocked_until = time.monotonic() + BACKOFF_S
+                self._blocked_until = time.monotonic() + (TOO_FAST_S if getattr(err, "code", "") == TOO_FAST else BACKOFF_S)
+            self._failed_at = time.monotonic()
             if self._failing != self.last_error:      # when it starts failing, or the reason changes: not on every poll
                 self._failing = self.last_error
                 _LOGGER.warning("%s: EcoFlow read failed: %s", self.config.device_id, self.last_error)
@@ -602,7 +632,7 @@ class EcoFlowStreamDriver:
         else:
             await self.api.command(self.sn, {"cfgBackupReverseSoc": level})
             told = {"backupReverseSoc": level}
-        self._cache, self._pushed = None, 0.0   # next read from the cloud, which shows it once the battery has it
+        self._cache, self._pushed, self._failed_at = None, 0.0, float("-inf")   # next read from the cloud, which shows it once the battery has it
         self._set_reserve = (told, time.monotonic())
 
     def _told(self, q: dict[str, Any]) -> dict[str, Any]:
@@ -656,24 +686,27 @@ class EcoFlowStreamDriver:
                 await self.api.command(self.sn, {"bpBackupConfig": reserve}, cmd_id=38)
             if mode:
                 await self.api.command(self.sn, {"workMode": mode}, cmd_id=38)
-            self._orig = None
-            self._handed_at = time.monotonic()
+            self._handed_back()
             return
         if desired.mode not in (Mode.HOLD, Mode.CHARGE):
             raise ValueError(f"EcoFlow STREAM cannot {desired.mode.value} through the API")
         if soc is None:
             raise ValueError("cannot hold or charge: the battery's charge level is not known yet")
+        retaken = False
         if self._orig is None:              # taking control: read what the user has now, before the first write, and save it
             q = self._told(await self._fresh())
             soc = cast(float, self._decode(q).soc if self._decode(q).soc is not None else soc)     # the fresh charge level for the Hold level too
             level = q.get("backupSoc")
             # "on" is None when the reading did not include the switch (EcoFlow's fallback request leaves it out): unknown, so
             # hand-back leaves the reserve alone rather than switching it off
-            self._orig = {"on": bool(q["backupSocOnOff"]) if "backupSocOnOff" in q else None,
+            back = self._still_ours(level if q.get("backupSocOnOff") else None, q)
+            retaken = back is not None and back.get("mode") not in (None, SELF_MODE)       # (its mode was put back, whatever is shown yet)
+            self._orig = back or {
+                          "on": bool(q["backupSocOnOff"]) if "backupSocOnOff" in q else None,
                           "level": int(level) if isinstance(level, (int, float)) else None,
                           "mode": q.get("workMode") if isinstance(q.get("workMode"), str) else None, "wrote": []}
             self._warned_unknown = False
-        if isinstance(q.get("workMode"), str) and q["workMode"] != SELF_MODE:
+        if isinstance(q.get("workMode"), str) and (q["workMode"] != SELF_MODE or retaken):
             await self.api.command(self.sn, {"workMode": SELF_MODE}, cmd_id=38)
         target: float = soc
         if desired.mode is Mode.CHARGE:
@@ -693,7 +726,7 @@ class EcoFlowStreamDriver:
             raise ValueError(self.last_error) from err
 
     async def _apply(self, desired: Desired) -> None:
-        self._cache, self._pushed = None, 0.0   # next read must come from the cloud and show the effect of this command
+        self._cache, self._pushed, self._failed_at = None, 0.0, float("-inf")   # next read must come from the cloud and show the effect of this command
         o = self._orig
         if self._is5000 or (not self.last_quota and isinstance(o, dict) and "on" in o):
             # (not read yet since a restart, but the remembered originals are a STREAM 5000's: hand back the 5000 way)
@@ -711,10 +744,11 @@ class EcoFlowStreamDriver:
         if desired.mode in (Mode.HOLD, Mode.CHARGE) and self._orig is None:
             # Taking control: read the reserve the user has now, before the first write, and save it, so Auto puts exactly
             # that back. (Even a high one: putting back what was there is leaving it as it was found.)
-            cur = _first(self._told(await self._fresh()), "backupReverseSoc")
+            q = self._told(await self._fresh())
+            cur = _first(q, "backupReverseSoc")
             if cur is None:
                 raise ValueError("could not read the battery's backup reserve, so nothing was changed (it is needed to hand the battery back)")
-            self._orig = {"reserve": int(cur), "wrote": []}
+            self._orig = self._still_ours(cur, q) or {"reserve": int(cur), "wrote": []}
             self._warned_unknown = False
         if desired.mode is Mode.HOLD:
             # Raise the reserve to where the battery is now: it stops discharging, and is not told to charge from the grid
@@ -747,8 +781,7 @@ class EcoFlowStreamDriver:
             # Only the reserve is put back: Hold and Charge never change the energy strategy, so the user's own (AI, time-of-use,
             # scheduled...) is still in place and is not touched.
             await self.api.command(self.sn, {"cfgBackupReverseSoc": int(saved)})
-            self._orig = None
-            self._handed_at = time.monotonic()
+            self._handed_back()
         elif desired.mode is Mode.CHARGE:
             # A reserve above the charge level makes the battery top itself up from the grid, at its own rate (the power
             # cannot be set). It stops when it reaches the reserve, so the reserve is the target (95 % at most).

@@ -130,3 +130,12 @@ def test_room_counts_real_hours_over_a_clock_change(day):
     local = max_start_kwh(10, 1, end.astimezone(home), SolarDay(rise.astimezone(home), sset.astimezone(home), 9), 0.4, pays)
     assert local == pytest.approx(real, abs=1e-6) and 1 < real < 10
     assert all(t.tzinfo is home for t in seen)            # the cheap hours are asked about on the home's clock
+
+
+def test_the_room_is_below_a_batterys_own_charge_limit():
+    """90 % at most: the same sun needs the same room, below 90 (#1049)."""
+    day = SolarDay(RISE, SET, 6.0)
+    plain, limited = charge_ceiling_pct(10, 10, T0, day, 0.2, ALWAYS), charge_ceiling_pct(10, 10, T0, day, 0.2, ALWAYS, 90)
+    assert plain - 11 <= limited <= plain - 9, (plain, limited)
+    assert charge_ceiling_pct(10, 10, T0, SolarDay(RISE, SET, 0.0), 0.3, ALWAYS, 90) == 100      # no sun: no room asked for
+    assert charge_ceiling_pct(10, 20, T0, SolarDay(RISE, SET, 60.0), 0.2, ALWAYS, 90) == 20

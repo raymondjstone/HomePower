@@ -88,7 +88,8 @@ class HoymilesDriver:
                 if key not in data and src in data:
                     data[key] = data[src]                       # (older firmware names them without "sys_")
             self.last_quota.update({k: v for k, v in data.items() if isinstance(v, (int, float, str)) and not isinstance(v, bool)})
-            self._heard = time.monotonic()
+            if not getattr(msg, "retain", False):        # (the broker's old copy, handed over on subscribing: not heard now, #1010)
+                self._heard = time.monotonic()
 
     async def _subscribe(self) -> None:
         if self._unsub:

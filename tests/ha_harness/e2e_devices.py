@@ -64,7 +64,7 @@ async def main():
         row = entities.async_get(entity_id)
         assert row and row.unique_id == uid and row.device_id == battery.id, (uid, row)
     names = {s: hass.states.get(before[s]).attributes["friendly_name"] for s in before}
-    assert names == {"e1_a_soc": "HomePower A charge", "e1_energy_bat_a_in": "HomePower A energy charged"}, names
+    assert names == {"e1_a_soc": "HomePower A Charge", "e1_energy_bat_a_in": "HomePower A Energy charged"}, names
     fresh = entities.async_get_entity_id("sensor", "homepower", "e1_b_soc")
     assert fresh == "sensor.homepower_b_charge", fresh                     # new batteries are named as before too
     system = entities.async_get(entities.async_get_entity_id("sensor", "homepower", "e1_battery_power"))
@@ -91,7 +91,22 @@ async def main():
     assert find_device(devices, ("homepower", "e1_b"), "e1")
     print("delete   : the battery's device and sensors are gone")
     # a battery named "Battery" (#717): its power is not the home's own total, and deleting it leaves the total alone
-    await mgr.save_device({**mgr.devices["b"], "device_id": "battery", "name": "Battery"}, new=True)
+    twin = {**mgr.devices["b"], "device_id": "battery", "name": "Battery"}
+    # the same battery under another name is refused, by the form and from a file (#1007); so is a meter
+    from custom_components.homepower.core.serde import ValidationError
+    met = {"meter_id": "m1", "name": "Meter", "kind": "anker_smart_meter_gen2", "connection": {"host": "127.0.0.1", "port": 9}}
+    await mgr.save_meter(met, new=True)
+    for save, raw in ((mgr.save_device, twin), (mgr.save_meter, {**met, "meter_id": "m2", "name": "Again"})):
+        try:
+            await save(raw, new=True)
+            raise AssertionError("added twice")
+        except ValidationError as err:
+            assert "counted twice" in str(err), err
+    got = await mgr.import_all({"homepower_export": 1, "devices": [twin], "meters": [{**met, "meter_id": "m2", "name": "Again"}]}, None)
+    assert got["added"]["devices"] == got["added"]["meters"] == 0 and all("counted twice" in x for x in got["skipped"]) and len(got["skipped"]) == 2, got
+    await mgr.save_meter({**met, "name": "Meter 1"})                      # one already here is edited as ever
+    await mgr.delete_meter("m1")
+    await mgr.save_device({**twin, "connection": {**twin["connection"], "unit_id": 2}}, new=True)
     made.clear()
     coord.async_update_listeners()
     await platform.async_add_entities(made)

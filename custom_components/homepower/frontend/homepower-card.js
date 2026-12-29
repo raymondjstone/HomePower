@@ -1,6 +1,6 @@
 /* HomePower Lovelace card: all batteries as one. Add it with:  type: custom:homepower-card
    Optional:  entity: sensor.homepower_home_battery   (found automatically when omitted)
-              title: Home battery   |   show_batteries: false
+              title: Home battery   |   show_batteries: false   (these three also in the dashboard editor's form)
               battery: Garden X1   (one battery only, by its name or id: its charge, power, what it is doing and why) */
 const esc = (v) => String(v == null ? "" : v).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 const fmtW = (w) => (w == null ? "–" : Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`);
@@ -9,6 +9,7 @@ const hours = (h) => (h == null ? "–" : h < 1 ? _t("card.min", { p0: Math.roun
 // Its texts come from the panel's translation files (i18n/en.js, and i18n/<language>.js for Home Assistant's language), loaded
 // with this file's own ?v= tag. A text a translation lacks is shown in English.
 const V = new URL(import.meta.url).search;
+let BATTERIES = [];         // for the editor's list
 let EN = null, LOCAL = {}, LANGS = [], LANG = null;
 // One of HomePower's files. A request that fails, or says nothing for a while (a stalled connection), is made again under a
 // new address (a browser may remember a failed one), and the first that arrives is used: one lost request must not leave the
@@ -80,6 +81,22 @@ class HomePowerCard extends HTMLElement {
 
   static getStubConfig() { return {}; }
 
+  // The form Home Assistant draws in the dashboard editor (#1087). The batteries come from the last card drawn: the editor asks
+  // for the form with a card on show, and a name can be typed all the same.
+  static async getConfigForm() {
+    await TEXTS;
+    const label = { title: _t("card.edit_title"), battery: _t("card.edit_battery"), show_batteries: _t("card.edit_show_batteries") };
+    return {
+      schema: [
+        { name: "title", selector: { text: {} } },
+        { name: "battery", selector: { select: { mode: "dropdown", custom_value: true, options: BATTERIES.map((b) => ({ value: String(b.id || b.name), label: String(b.name || b.id) })) } } },
+        { name: "show_batteries", default: true, selector: { boolean: {} } },
+      ],
+      computeLabel: (x) => label[x.name],
+      computeHelper: (x) => (x.name === "battery" ? _t("card.edit_battery_hint") : undefined),
+    };
+  }
+
   _entity() {
     const states = (this._hass && this._hass.states) || {};
     const id = this._config && this._config.entity;
@@ -111,9 +128,13 @@ class HomePowerCard extends HTMLElement {
     if (!this.shadowRoot || !this._config) return;
     if (EN === null) { TEXTS.then(() => this._render()); return; }      // drawn once its texts have arrived
     const st = this._entity();
+    if (st && Array.isArray(st.attributes.batteries)) BATTERIES = st.attributes.batteries;
     const stamp = st ? `${st.last_updated}|${st.state}` : "";
     if (this._drawn && this._drawn.st === st && this._drawn.stamp === stamp && this._drawn.cfg === this._config && this._drawn.loc === LOCAL) return;   // Home Assistant calls hass for every state change anywhere: only redraw when ours changed
     this._drawn = { st, stamp, cfg: this._config, loc: LOCAL };   // (loc: a second card on the page redraws in the language another card loaded)
+    const own = Object.keys(LOCAL).length > 0;
+    this.lang = own ? LANG : "en";                    // English text is laid out as English, whatever Home Assistant's direction (#1031)
+    if (own) this.removeAttribute("dir"); else this.dir = "ltr";
     let body;
     const want = this._config.battery, low = String(want || "").trim().toLowerCase();     // (any case, as a name typed in Settings)
     const one = st && want ? (st.attributes.batteries || []).find((b) => String(b.id || "").toLowerCase() === low || String(b.name || "").toLowerCase() === low) : null;
@@ -146,8 +167,8 @@ class HomePowerCard extends HTMLElement {
       ha-card{padding:16px}h2{margin:0 0 12px;font-size:16px;font-weight:500;color:var(--primary-text-color)}
       .top{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px 16px;flex:1;min-width:200px}
       .nums b{display:block;font-size:18px;color:var(--primary-text-color)}.nums span{font-size:12px;color:var(--secondary-text-color)}
-      .bats{margin-top:14px;display:grid;gap:8px}.bat{display:grid;grid-template-columns:minmax(70px,1fr) 2fr auto;gap:8px;align-items:center;font-size:13px;color:var(--primary-text-color)}
-      .bat.off{opacity:.5}.bar{height:8px;border-radius:4px;background:var(--divider-color);overflow:hidden}.bar i{display:block;height:100%;background:var(--primary-color)}
+      .bats{margin-top:14px;display:grid;gap:8px;grid-template-columns:fit-content(40%) minmax(36px,1fr) fit-content(45%)}.bat{grid-column:1/-1;display:grid;grid-template-columns:minmax(70px,1fr) 2fr auto;grid-template-columns:subgrid;gap:8px;align-items:center;font-size:13px;color:var(--primary-text-color)}
+      .bat span:last-child{text-align:right}.bat.off{opacity:.5}.bar{height:8px;border-radius:4px;background:var(--divider-color);overflow:hidden}.bar i{display:block;height:100%;background:var(--primary-color)}
       .why{margin:12px 0 0;font-size:13px;color:var(--secondary-text-color)}.top.off{opacity:.6}
       .empty{color:var(--secondary-text-color)}code{background:var(--divider-color);color:var(--primary-text-color);padding:1px 4px;border-radius:4px}</style>
       <ha-card><h2>${esc(title)}</h2>${body}</ha-card>`;
@@ -216,6 +237,18 @@ class HomePowerDashboardStrategy extends HTMLElement {
 }
 if (!customElements.get("ll-strategy-dashboard-homepower")) customElements.define("ll-strategy-dashboard-homepower", HomePowerDashboardStrategy);
 
+// Home Assistant's card picker, "by entity": the card for a HomePower sensor (#1113). A battery's own sensor gets that battery's
+// card (its device is known by the battery's id), the home battery sensor the card of the whole home, any other sensor none.
+function suggestCard(hass, entityId) {
+  const home = Object.values(hass.states).find((s) => s.attributes && s.attributes.homepower === true && Array.isArray(s.attributes.batteries));
+  if (!home) return null;
+  if (home.entity_id === entityId) return { config: { type: "custom:homepower-card" } };
+  const e = (hass.entities || {})[entityId], d = e && e.platform === "homepower" && (hass.devices || {})[e.device_id];
+  const ids = ((d && d.identifiers) || []).filter((x) => x[0] === "homepower").map((x) => String(x[1]));
+  const b = home.attributes.batteries.find((x) => ids.some((i) => i.slice(i.indexOf("_") + 1) === x.id));      // (its id: the entry's, "_", the battery's)
+  return b ? { config: { type: "custom:homepower-card", battery: b.name } } : null;
+}
+
 window.customCards = window.customCards || [];
 if (!window.customCards.some((c) => c.type === "homepower-page-card")) {
   window.customCards.push({ type: "homepower-page-card", name: pre("Home Power page"),
@@ -223,5 +256,5 @@ if (!window.customCards.some((c) => c.type === "homepower-page-card")) {
 }
 if (!window.customCards.some((c) => c.type === "homepower-card")) {
   // preview: the card picker draws it from the live sensor (a home with no HomePower sensor yet sees the card's own message)
-  window.customCards.push({ type: "homepower-card", name: pre("HomePower battery"), preview: true, description: pre("All your batteries as one: charge, flow, and how long it will last.") });
+  window.customCards.push({ type: "homepower-card", name: pre("HomePower battery"), preview: true, getEntitySuggestion: suggestCard, description: pre("All your batteries as one: charge, flow, and how long it will last.") });
 }

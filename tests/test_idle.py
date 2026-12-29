@@ -3,10 +3,11 @@ from core.idle import idle_settings
 from core.settings import build
 
 
-def run(cfg=None, *, ids=("a", "b"), ctl=("a",), goals=(), schedules=(), missing=(), services=("notify.phone",), export=False):
+def run(cfg=None, *, ids=("a", "b"), ctl=("a",), goals=(), schedules=(), missing=(), services=("notify.phone",), export=False, read_only=(), dead=()):
     s = build(cfg or {})
     found = idle_settings(s, all_ids=set(ids), controllable=set(ctl), goals=list(goals), schedules=list(schedules),
-                          exists=lambda e: e not in missing, service_exists=lambda v: v in services, has_export_price=export)
+                          exists=lambda e: e not in missing, service_exists=lambda v: v in services, has_export_price=export, read_only=set(read_only),
+                          dead=lambda e: e in dead)
     return {x.key: x for x in found}
 
 
@@ -20,6 +21,9 @@ def test_goal_and_schedule_on_monitor_only_batteries():
     out = run(goals=[g], schedules=[sc], ctl=())
     assert "Morning" in out["idle_goal:g1"].title and "monitor-only" in out["idle_goal:g1"].detail
     assert "idle_schedule:s1" in out                                     # no batteries named = all, none controllable
+    only = run(goals=[g], schedules=[sc], ctl=(), read_only=("b",))      # b takes no commands at all: no control to allow (#952)
+    assert "can only be read" in only["idle_goal:g1"].detail and "Allow control" not in only["idle_goal:g1"].detail
+    assert "Allow control" in only["idle_schedule:s1"].detail             # (a could be)
     assert run(goals=[g], ctl=("b",)) == {}                             # controllable: fine
     assert run(goals=[{**g, "enabled": False}], ctl=()) == {}          # switched off: not flagged
     gone = run(goals=[{"id": "g2", "device_ids": ["zz"]}])
@@ -64,7 +68,8 @@ def test_a_list_of_grid_event_entities_is_looked_for_one_by_one():
 
 
 def test_storm_number_frost_and_outage_entities_are_checked():
-    out = run({"storm_number_entity": "sensor.strikes", "frost_entity": "switch.heater", "outage_calendar": "calendar.cuts"},
+    out = run({"storm_number_entity": "sensor.strikes", "frost_entity": "switch.heater", "outage_calendar": "calendar.cuts",
+               "storm_below": 5, "frost_below_c": 0, "weather_entity": "weather.home"},
               missing=("sensor.strikes", "switch.heater", "calendar.cuts"))
     assert set(out) == {"idle_entity:storm_number_entity", "idle_entity:frost_entity", "idle_entity:outage_calendar"}
 
@@ -101,3 +106,37 @@ def test_routed_notify_services_are_looked_for():
     assert set(out) == {"idle_routes"} and "notify.gone, notify.old are not" in out["idle_routes"].detail
     assert "notify.old is not" in run({"notify_routes": "urgent: notify.old"})["idle_routes"].detail
     assert run({"notify_routes": "urgent: notify.phone, pushover"}) == {}
+
+
+def test_settings_half_filled_in():
+    """What needs a second setting that is missing (#1038)."""
+    out = run({"storm_number_entity": "sensor.lightning", "frost_entity": "switch.heater", "dno_postcode": "AB1 2CD", "carbon_weight": 40})
+    assert {k: x.setting for k, x in out.items()} == {"idle_storm_number": "storm_above", "idle_frost": "frost_below_c", "idle_dno": "dno",
+                                                      "idle_carbon": "carbon_weight"}
+    assert "temperature" in out["idle_frost"].detail and "weather entity" in out["idle_frost"].detail and "Frost protection" in out["idle_frost"].detail
+    assert run({"storm_below": 5})["idle_storm_number"].setting == "storm_number_entity"
+    only = run({"frost_entity": "switch.heater", "frost_below_c": 0})["idle_frost"]
+    assert only.setting == "weather_entity" and "Cold weather" in only.detail and "temperature" not in only.detail
+    assert run({"storm_number_entity": "sensor.gusts", "storm_above": 60, "frost_entity": "switch.heater", "frost_below_c": 0, "weather_entity": "weather.home",
+                "dno": "UKPN", "dno_postcode": "AB1 2CD", "carbon_weight": 40, "carbon_online": True}) == {}
+
+
+def test_the_sensors_of_load_rules_and_schedules_are_looked_for():
+    """A rule for the car charger, or a schedule's condition, whose sensor is gone does nothing (#1039)."""
+    cfg = {"load_rules": [{"entity": "sensor.car", "above_w": 1000, "block": "discharge"}, {"entity": "switch.oven", "block": "both"}]}
+    sc = {"id": "s1", "name": "Night", "device_ids": ["a"], "condition_entity": "binary_sensor.cheap"}
+    assert run(cfg, schedules=[sc]) == {}
+    out = run(cfg, schedules=[sc, {**sc, "id": "s2", "enabled": False}], missing=("sensor.car", "binary_sensor.cheap"))
+    assert set(out) == {"idle_rules", "idle_condition:s1"} and out["idle_rules"].setting == "load_rules"
+    assert "sensor.car is not" in out["idle_rules"].detail and "'binary_sensor.cheap'" in out["idle_condition:s1"].detail
+    two = run(cfg, missing=("sensor.car",), dead=("switch.oven",))["idle_rules"]
+    assert "sensor.car is not in" in two.detail and "switch.oven has long been unavailable" in two.detail and "not found" in two.title
+
+
+def test_an_entity_long_unavailable_is_named():
+    """Home Assistant keeps the entities of an integration that is gone, as unavailable (#1040)."""
+    cfg = {"storm_entity": "binary_sensor.storm", "heat_entities": "water_heater.tank, climate.hall", "load_rules": [{"entity": "sensor.car", "block": "both"}]}
+    sc = {"id": "s1", "name": "Night", "device_ids": ["a"], "condition_entity": "binary_sensor.cheap"}
+    out = run(cfg, schedules=[sc], dead=("binary_sensor.storm", "climate.hall", "sensor.car", "binary_sensor.cheap"))
+    assert set(out) == {"idle_dead:storm_entity", "idle_dead:heat_entities", "idle_rules", "idle_condition:s1"}
+    assert "'climate.hall' has" in out["idle_dead:heat_entities"].detail and "unavailable" in out["idle_rules"].title and "unavailable" in out["idle_condition:s1"].detail

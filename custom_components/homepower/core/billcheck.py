@@ -18,21 +18,20 @@ WINDOW_DAYS = 7             # the drift is judged over this many whole days ...
 MIN_DAYS = 5                # ... once at least this many of them have both figures
 LAST_H = 23                 # a day is whole only when its supplier's sensor was read in its last hour, and the next day's follows it
 RESET_BY_H = 3              # a daily total may start again this late after midnight (its supplier's data arriving late)
-KWH_UNITS = {"kwh": 1.0, "wh": 0.001, "mwh": 1000.0, "milliwh": 1e-6}     # (keys as core/meter.unit_key gives them)
 PENCE_UNITS = ("p", "gbx", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre")   # (as price sensors' units are read, core/rates.unit_kind, #446)
 
 
 def kwh_from(value: Any, unit: Any) -> float | None:
-    """A reading in kWh, from a sensor in kWh, Wh or MWh (no unit: kWh). None when it is no number or no energy."""
+    """A reading in kWh, from a sensor in any energy unit (no unit: kWh). None when it is no number or no energy."""
     try:
         v = float(value)
     except (TypeError, ValueError):
         return None
     if v != v or v in (float("inf"), float("-inf")) or v < 0:
         return None
-    from .meter import unit_key
+    from .meter import _ENERGY_KWH, unit_key
     u = unit_key(unit or "kWh")
-    return v * KWH_UNITS[u] if u in KWH_UNITS else None
+    return v * _ENERGY_KWH[u] if u in _ENERGY_KWH else None
 
 
 def money_from(value: Any, unit: Any) -> float | None:

@@ -1,11 +1,11 @@
 """Batteries that answer only some of what they are asked: the drivers must read what there is, never guess, and never
 stop a command because something optional was refused."""
-import asyncio
 import sys
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
+from one_loop import run
 from hp.drivers.anker import MODE_REG, MODE_THIRD_PARTY, WATCHDOG_REG, WATCHDOG_SECONDS, AnkerModbusDriver
 from hp.drivers.ecoflow import EcoFlowApi, EcoFlowError, EcoFlowStreamDriver, friendly_error, normalise
 from hp.drivers.ecoflow_modbus import ADDRESS_OFFSET, REG_CONTROL_POINT, REG_FLOW, REG_HEARTBEAT, EcoFlowModbusDriver
@@ -56,10 +56,6 @@ class Units:
 
 def anker(client, **kw):
     return AnkerModbusDriver(config(connection={"host": "x"}, **kw.pop("extra", {})), client=client, **kw)
-
-
-def run(coro):
-    return asyncio.run(coro)
 
 
 def cannot_save(value):
@@ -191,12 +187,21 @@ def test_ecoflow_cloud_helpers_and_the_http_call(monkeypatch):
             s.reply = reply
             with pytest.raises(EcoFlowError, match=words):
                 await api.quota("SN1")
+        # an error status with a web page for a body: the status says what it is (#1009)
+        class Page(Reply):
+            async def json(self, content_type=None):
+                raise ValueError("<html>")
+        for status, words, code in ((429, "too many requests", "429"), (502, "not working just now .HTTP 502", ""), (200, "could not be read", ""), (404, "unexpected", "")):
+            s.reply = Page(status, None)
+            with pytest.raises(EcoFlowError, match=words) as ei:
+                await api.quota("SN1")
+            assert getattr(ei.value, "code", "") == code
         # why it was not reached, in plain words, never an exception's repr (#543)
         ClientPayloadError = type("ClientPayloadError", (Exception,), {"__module__": "aiohttp.client_exceptions"})
-        ServerDisconnectedError = type("ServerDisconnectedError", (ClientPayloadError,), {"__str__": lambda self: "Server disconnected"})
+        ServerDisconnectedError = type("ServerDisconnectedError", (Exception,), {"__module__": "aiohttp.client_exceptions", "__str__": lambda self: "Server disconnected"})
         for err, words in ((TimeoutError(), "no answer in 15 s"), (ValueError("x"), "could not be read"),
                            (OSError(), "no connection to EcoFlow's servers \\(check the internet connection\\)$"),
-                           (ClientPayloadError("cut short"), "no connection.*: cut short"), (ServerDisconnectedError(), "no connection.*: Server disconnected"), (RuntimeError(), "the request failed \\(RuntimeError\\)$"),
+                           (ClientPayloadError("cut short"), "no connection.*: the answer was cut short"), (ServerDisconnectedError(), "no connection.*: Server disconnected"), (RuntimeError(), "the request failed \\(RuntimeError\\)$"),
                            (KeyError("k"), "'k'$")):
             s.reply = err
             with pytest.raises(EcoFlowError, match=words) as ei:
@@ -362,3 +367,23 @@ def test_a_register_map_battery_says_why_it_is_offline():
     assert not run(drv.read()).online and drv.last_error == "its answer was shorter than asked for"
     c.fail = None
     assert run(drv.read()).online and drv.last_error is None
+
+
+def test_an_x1_watchdog_refused_on_hand_back_is_put_back_at_the_next_one():
+    """#1147: HomePower's own 600 s was saved as the user's at the next takeover."""
+    for unreadable in (False, True):
+        c = Units({MODE_REG: 1, WATCHDOG_REG: 77})
+        drv = anker(c, extra={"watchdog": True})
+        run(drv.apply(Desired(Mode.HOLD)))
+        c.refuse = {WATCHDOG_REG}
+        run(drv.apply(Desired(Mode.AUTO)))
+        assert c.regs[WATCHDOG_REG] == WATCHDOG_SECONDS and c.regs[MODE_REG] == 1
+        c.refuse = {WATCHDOG_REG} if unreadable else set()
+        run(drv.apply(Desired(Mode.HOLD)))
+        c.refuse = set()
+        run(drv.apply(Desired(Mode.AUTO)))
+        assert c.regs[WATCHDOG_REG] == 77
+        c.regs[WATCHDOG_REG] = WATCHDOG_SECONDS                                    # put back: from now on 600 s is the user's own
+        run(drv.apply(Desired(Mode.HOLD)))
+        run(drv.apply(Desired(Mode.AUTO)))
+        assert c.regs[WATCHDOG_REG] == WATCHDOG_SECONDS

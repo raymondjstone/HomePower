@@ -181,7 +181,7 @@ def _as_float(value: Any) -> float | None:
     """Tiered tariffs give their rates as text."""
     try:
         f = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if f == f and abs(f) != float("inf") else None
 

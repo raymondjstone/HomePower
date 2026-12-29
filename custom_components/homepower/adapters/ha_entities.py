@@ -12,6 +12,7 @@ from typing import Any
 from homeassistant.core import HomeAssistant
 
 from ..core import strategies
+from ..core.meter import watts_per
 from ..core.models import Actual, Desired, DeviceConfig, Mode
 from .base import DeviceAdapter
 
@@ -22,18 +23,18 @@ class HaEntityAdapter(DeviceAdapter):
         self.hass = hass
         self.ent: dict[str, str] = config.extra["entities"]
 
-    def _kw(self, key: str) -> bool:
-        """Is this power entity in kW? HomePower works in W; a kW sensor read as W would be 1000 times too small."""
+    def _scale(self, key: str) -> float:
+        """Watts in one of this power entity's units. HomePower works in W; a kW sensor read as W would be 1000 times too small."""
         st = self.hass.states.get(self.ent.get(key, ""))
-        return st is not None and str(st.attributes.get("unit_of_measurement") or "").strip().lower() == "kw"
+        return watts_per(st.attributes.get("unit_of_measurement")) if st is not None else 1.0
 
     def _states(self) -> dict[str, str | None]:
         out: dict[str, str | None] = {}
         for key, eid in self.ent.items():
             st = self.hass.states.get(eid)
             out[key] = st.state if st else None
-            if key in POWER_KEYS and self._kw(key) and (v := strategies.num(out[key])) is not None:
-                out[key] = str(v * 1000)
+            if key in POWER_KEYS and (k := self._scale(key)) != 1 and (v := strategies.num(out[key])) is not None:
+                out[key] = str(v * k)
         return out
 
     async def read(self) -> Actual:
@@ -42,7 +43,7 @@ class HaEntityAdapter(DeviceAdapter):
             return a
         key = self._power_key(a.mode)
         step = self._limit(self.hass.states.get(self.ent.get(key, "")), "step")       # (a device may round to it, #738)
-        return replace(a, set_power_step_w=step * (1000 if self._kw(key) else 1)) if step and step > 0 else a
+        return replace(a, set_power_step_w=step * self._scale(key)) if step and step > 0 else a
 
     def _power_key(self, mode: Mode | None) -> str:
         return "set_power_discharge" if mode is Mode.DISCHARGE and self.ent.get("set_power_discharge") else "set_power"
@@ -59,7 +60,7 @@ class HaEntityAdapter(DeviceAdapter):
         power = desired.power_w
         if desired.mode in (Mode.CHARGE, Mode.DISCHARGE) and self.config.extra.get("strategy") != "goodwe":      # (GoodWe's is a percentage)
             key = self._power_key(desired.mode)
-            power = within(key, power, 1000.0 if self._kw(key) else 1.0)
+            power = within(key, power, self._scale(key))
         return replace(desired, power_w=power, target_soc=within("target_soc", desired.target_soc),
                        reserve_soc=within("reserve_soc", desired.reserve_soc))
 
@@ -69,8 +70,8 @@ class HaEntityAdapter(DeviceAdapter):
             raise RuntimeError("not handed back: its entities have no value in Home Assistant now")
         for domain, service, data in strategies.plan(self.config.extra, self.config.caps, desired):
             power = service == "set_value" and data.get("entity_id") in (self.ent.get("set_power"), self.ent.get("set_power_discharge"))
-            if power and self._kw("set_power" if data["entity_id"] == self.ent.get("set_power") else "set_power_discharge"):
-                data = {**data, "value": round(data["value"] / 1000, 3)}          # the setpoint entity takes kW
+            if power and (k := self._scale("set_power" if data["entity_id"] == self.ent.get("set_power") else "set_power_discharge")) != 1:
+                data = {**data, "value": round(data["value"] / k, 6)}          # the setpoint entity takes kW
             if service == "set_value":
                 value = self._in_range(data["entity_id"], data["value"], may_raise=not power or desired.mode in (Mode.CHARGE, Mode.DISCHARGE))
                 if value is None:

@@ -190,6 +190,7 @@ for (const tab of TABS) {
   shapes[tab] = shape(app());
 }
 const enSheet = await sheet();
+must("English is marked and laid out as English, whatever Home Assistant's own direction (#1031)", el.lang === "en" && el.dir === "ltr", el.outerHTML.slice(0, 80));
 // The same random states (values removed or nulled, as render_fuzz.mjs does), drawn in each language: their structure must match
 // state by state. This reaches the code paths one payload does not (offline, missing figures, warnings...).
 function fuzzShapes(n) {
@@ -239,6 +240,7 @@ try {
   el.hass = { ...hass, language: "zz-QQ", locale: { language: "zz-QQ" } };         // a regional variant: its base language is used
   await wait(200);
   must("Home Assistant's language is followed (zz-QQ uses zz)", el._lang === "zz-QQ" && U.MODES.charge.label === "⟦Charge⟧" && U.DAYS[0] === "⟦Mon⟧");
+  must("a translation is marked with its language and follows Home Assistant's direction", el.lang === "zz-QQ" && !el.hasAttribute("dir"), el.outerHTML.slice(0, 80));
   const bad = (text) => /undefined|NaN|\[object Object\]/.test(text);
   const leftover = new Map();        // I18N_REPORT=1: text still in English in the translated panel (beside data: names, ids)
   for (const tab of TABS) {          // the same structure as in English (before any button is pressed)

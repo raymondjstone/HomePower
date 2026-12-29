@@ -69,7 +69,7 @@ export default (U) => {
     const ms = this.live.monthly || [], cur = esc(this.live.currency || "");
     if (!ms.length) return "";
     const pct = (v) => (v == null ? "–" : `${v}%`);
-    const rows = ms.map((m) => `<tr><td>${esc(fmtDay(m.month))}${m.days < 28 ? ` <span class="sub">(${m.days === 1 ? _t("insights.days_n_one") : _t("insights.days_n", { p0: m.days })})</span>` : ""}</td><td>${U.fmtMoney(cur, m.saved)}${m.co2_kg != null ? ` <span class="sub">${_t("insights.month_co2", { kg: m.co2_kg })}</span>` : ""}</td><td>${m.charged_kwh} / ${m.discharged_kwh}</td><td>${m.cycles == null ? "–" : m.cycles}</td><td>${m.import_kwh == null ? "–" : `${m.import_kwh} / ${m.export_kwh}`}</td><td>${pct(m.cheap_pct)}</td><td>${m.pv_kwh == null ? "–" : m.pv_kwh}</td><td>${pct(m.self_use_pct)}</td></tr>`).join("");
+    const rows = ms.map((m) => `<tr><td class="nw">${esc(fmtDay(m.month))}${m.days < 28 ? ` <span class="sub">(${m.days === 1 ? _t("insights.days_n_one") : _t("insights.days_n", { p0: m.days })})</span>` : ""}</td><td>${U.fmtMoney(cur, m.saved)}${m.co2_kg != null ? ` <span class="sub">${_t("insights.month_co2", { kg: m.co2_kg })}</span>` : ""}</td><td>${m.charged_kwh} / ${m.discharged_kwh}</td><td>${m.cycles == null ? "–" : m.cycles}</td><td>${m.import_kwh == null ? "–" : `${m.import_kwh} / ${m.export_kwh}`}</td><td>${pct(m.cheap_pct)}</td><td>${m.pv_kwh == null ? "–" : m.pv_kwh}</td><td>${pct(m.self_use_pct)}</td></tr>`).join("");
     const keys = ["month", "days", "saved", "value", "bought", "charged_kwh", "discharged_kwh", "cycles", "pv_kwh", "import_kwh", "export_kwh", "self_use_pct", "cheap_pct", ...(ms.some((m) => m.co2_kg != null) ? ["co2_kg"] : [])];
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:calendar-month"></ha-icon>${_t("insights.month_by_month")}</h2>
       <div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.battery_in_out_kwh")}</th><th>${_t("insights.full_cycles")}</th><th>${_t("insights.grid_in_out_kwh")}</th><th>${_t("insights.at_the_cheap_rate")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.solar_used_at_home")}</th></tr>${rows}</table></div>
@@ -85,7 +85,7 @@ export default (U) => {
     if (A.warranty) {     // the warranty tracker (#291)
       const W = A.warranty, kind = (l) => (l.kind === "years" ? (l.limit === 1 ? _t("insights.years_one") : _t("insights.years", { limit: l.limit })) : l.kind === "cycles" ? _t("insights.cycles_2", { limit: l.limit }) : _t("insights.mwh", { limit: l.limit }));
       const day = (d) => (d ? esc(String(d).split("-").reverse().join("-")) : "–");     // day-month-year, as the dates are typed
-      const rows = Object.entries(W.batteries || {}).flatMap(([did, x]) => x.limits.map((l) => `<tr><td>${name(did)}</td><td>${kind(l)}</td><td>${l.used_pct == null ? "–" : `${l.used_pct}%`}</td><td>${l.kind === "years" || l.reached ? day(l.reached) : x.rate_kwh_day == null ? _t("insights.not_known_yet") : _t("insights.not_at_this_rate")}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${l.kind === "years" ? "" : x.own_counter ? _t("insights.its_own_counter") : _t("insights.homepower_s_count_since_it_first")}</td></tr>`)).join("");
+      const rows = Object.entries(W.batteries || {}).flatMap(([did, x]) => x.limits.map((l) => `<tr><td>${name(did)}</td><td>${kind(l)}</td><td>${l.used_pct == null ? "–" : `${l.used_pct}%`}</td><td>${l.passed ? _t("insights.already") : l.kind === "years" || l.reached ? day(l.reached) : x.rate_kwh_day == null ? _t("insights.not_known_yet") : _t("insights.not_at_this_rate")}</td><td class="sub" style="font-size:12px;color:var(--secondary-text-color)">${l.kind === "years" ? "" : x.own_counter ? _t("insights.its_own_counter") : _t("insights.homepower_s_count_since_it_first")}</td></tr>`)).join("");
       const miss = (W.unmatched || []).map(esc).join(", ");
       out += card("mdi:shield-check-outline", _t("insights.warranty"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.limit")}</th><th>${_t("insights.used")}</th><th>${_t("insights.reached")}</th><th>${_t("insights.from")}</th></tr>${rows}</table></div>` : "",
         `${_t("insights.energy_limits_are_projected_at_the", { p0: miss ? ` ${_t("insights.no_battery_is_called", { miss })}` : "" })}`);
@@ -103,7 +103,7 @@ export default (U) => {
     }
     if (A.peak_import) {
       const causes = { reserve: _t("insights.at_its_lowest_allowed_charge"), limit: _t("insights.already_giving_all_it_can"), fixed_output: _t("insights.a_fixed_output_below_the_house"), not_discharging: _t("insights.not_discharging_its_own_schedule_or"), following: _t("insights.following_the_house") };
-      const rows = A.peak_import.map((r) => `<tr><td>${esc(fmtDay(r.day))}</td><td>${r.kwh} kWh</td><td>${money(r.cost)}</td><td>${esc(r.from)}</td><td>${r.stored_kwh} kWh</td><td>${Object.entries(r.causes).filter(([, c]) => c).map(([did, c]) => `${name(did)}: ${causes[c]}`).join("<br>")}</td></tr>`).join("");
+      const rows = A.peak_import.map((r) => `<tr><td class="nw">${esc(fmtDay(r.day))}</td><td>${r.kwh} kWh</td><td>${money(r.cost)}</td><td>${esc(r.from)}</td><td>${r.stored_kwh} kWh</td><td>${Object.entries(r.causes).filter(([, c]) => c).map(([did, c]) => `${name(did)}: ${causes[c]}`).join("<br>")}</td></tr>`).join("");
       out += card("mdi:transmission-tower-import", _t("insights.standard_rate_import_with_charge_stored"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.imported")}</th><th>${_t("insights.cost")}</th><th>${_t("insights.from")}</th><th>${_t("insights.stored_then")}</th><th>${_t("insights.why_the_batteries_did_not_cover")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.none_in_the_last_week")}</p>`,
         _t("insights.grid_energy_bought_outside_the_cheap"));
     }
@@ -129,12 +129,12 @@ export default (U) => {
       out += card("mdi:washing-machine", _t("insights.appliance_runs"), `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.appliance")}</th><th>${_t("insights.runs_energy_cost_at_the_time")}</th></tr>${rows}</table></div>`, "");
     }
     if (A.cross) {         // batteries charging from each other (#359)
-      const rows = A.cross.days.map((r) => `<tr><td>${esc(fmtDay(r.day))}</td><td>${r.kwh} kWh</td><td>${r.lost_kwh} kWh</td><td>${money(r.cost)}</td></tr>`).join("");
+      const rows = A.cross.days.map((r) => `<tr><td class="nw">${esc(fmtDay(r.day))}</td><td>${r.kwh} kWh</td><td>${r.lost_kwh} kWh</td><td>${money(r.cost)}</td></tr>`).join("");
       out += card("mdi:battery-sync-outline", _t("insights.cross_title"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.cross_moved")}</th><th>${_t("insights.cross_lost")}</th><th>${_t("insights.its_cost")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.cross_none")}</p>`,
         _t("insights.cross_foot", { pct: Math.round(A.cross.loss_share * 100) }));
     }
     if (A.full_charge) {   // the full-charge reminder (#360)
-      const rows = Object.entries(A.full_charge).map(([did, x]) => `<tr><td>${name(did)}</td><td>${x.last ? esc(fmtDay(x.last)) : _t("insights.full_not_yet")}</td><td>${x.days == null ? "–" : x.days}${x.overdue ? ` <span style="color:var(--hp-warn)">${_t("insights.full_overdue")}</span>` : ""}</td></tr>`).join("");
+      const rows = Object.entries(A.full_charge).map(([did, x]) => `<tr><td>${name(did)}</td><td class="nw">${x.last ? esc(fmtDay(x.last)) : _t("insights.full_not_yet")}</td><td>${x.days == null ? "–" : x.days}${x.overdue ? ` <span style="color:var(--hp-warn)">${_t("insights.full_overdue")}</span>` : ""}</td></tr>`).join("");
       out += card("mdi:battery-check-outline", _t("insights.full_title"), `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.full_last")}</th><th>${_t("insights.full_days")}</th></tr>${rows}</table></div>`,
         A.full_charge_days === 1 ? (A.full_charge_lift ? _t("insights.full_foot_lift_one") : _t("insights.full_foot_one"))
           : A.full_charge_lift ? _t("insights.full_foot_lift", { n: A.full_charge_days }) : _t("insights.full_foot", { n: A.full_charge_days }));
@@ -151,14 +151,14 @@ export default (U) => {
         _t("insights.carbon_foot"));
     }
     if (A.voltage) {       // the grid voltage watch (#366)
-      const rows = A.voltage.days.map((r) => `<tr><td>${esc(fmtDay(r.day))}</td><td>${r.max_v} V</td><td>${r.min_v} V</td><td>${r.mins_high}</td><td>${r.trips}</td></tr>`).join("");
+      const rows = A.voltage.days.map((r) => `<tr><td class="nw">${esc(fmtDay(r.day))}</td><td>${r.max_v} V</td><td>${r.min_v} V</td><td>${r.mins_high}</td><td>${r.trips}</td></tr>`).join("");
       out += card("mdi:sine-wave", _t("insights.voltage_title"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.voltage_max")}</th><th>${_t("insights.voltage_min")}</th><th>${_t("insights.voltage_mins", { v: A.voltage.high })}</th><th>${_t("insights.voltage_trips")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.voltage_none")}</p>`,
         _t("insights.voltage_foot"));
     }
     if (A.quiet_held) out += card("mdi:bell-sleep-outline", _t("insights.quiet_title"), `<p class="sub">${_t("insights.quiet_held", { n: A.quiet_held })}</p>`);
     if (A.bill) {          // the bill check (#410)
       const B = A.bill, D = B.drift, pct = (v) => (v == null ? "–" : `${v > 0 ? "+" : ""}${v}%`);
-      const rows = B.rows.slice().reverse().map((r) => `<tr><td>${esc(fmtDay(r.day))}${r.whole ? "" : ` <span class="sub">${_t("insights.bill_part_day")}</span>`}</td><td>${r.own_kwh} / ${r.sup_kwh}</td><td>${money(r.own_cost)} / ${r.sup_cost == null ? "–" : money(r.sup_cost)}</td></tr>`).join("");
+      const rows = B.rows.slice().reverse().map((r) => `<tr><td class="nw">${esc(fmtDay(r.day))}${r.whole ? "" : ` <span class="sub">${_t("insights.bill_part_day")}</span>`}</td><td>${r.own_kwh} / ${r.sup_kwh}</td><td>${money(r.own_cost)} / ${r.sup_cost == null ? "–" : money(r.sup_cost)}</td></tr>`).join("");
       const verdict = !D ? _t("insights.bill_waiting") : _t("insights.bill_drift", { days: D.days, own: D.own_kwh, sup: D.sup_kwh, pct: pct(D.kwh_pct) })
         + (D.cost_pct != null ? ` ${_t("insights.bill_drift_cost", { own: money(D.own_cost), sup: money(D.sup_cost), pct: pct(D.cost_pct) })}` : "")
         + ((D.kwh_pct != null && Math.abs(D.kwh_pct) > B.limit_pct) || (D.cost_pct != null && Math.abs(D.cost_pct) > B.limit_pct) ? ` <span style="color:var(--hp-warn)">${_t("insights.bill_apart", { limit: B.limit_pct })}</span>` : ` ${_t("insights.bill_close", { limit: B.limit_pct })}`);
@@ -171,13 +171,13 @@ export default (U) => {
         _t("insights.soiling_foot"));
     }
     if (A.gauge) {         // a charge reading that jumped or stuck (#416)
-      const rows = A.gauge.slice().reverse().map((e) => `<tr><td>${esc(e.name)}</td><td>${esc(fmtDay(e.day))} ${esc(e.at)}</td><td>${e.kind === "jump" ? _t("insights.gauge_jump", { from: e.from, to: e.to }) : _t("insights.gauge_stuck", { at: e.from, kwh: e.kwh })}</td></tr>`).join("");
+      const rows = A.gauge.slice().reverse().map((e) => `<tr><td>${esc(e.name)}</td><td class="nw">${esc(fmtDay(e.day))} ${esc(e.at)}</td><td>${e.kind === "jump" ? _t("insights.gauge_jump", { from: e.from, to: e.to }) : _t("insights.gauge_stuck", { at: e.from, kwh: e.kwh })}</td></tr>`).join("");
       out += card("mdi:gauge", _t("insights.gauge_title"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.gauge_when")}</th><th>${_t("insights.gauge_what")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.gauge_none")}</p>`,
         _t("insights.gauge_foot"));
     }
     if (A.year) {          // the year in review (#419)
       const years = Object.keys(A.year).sort().reverse();
-      const body = years.map((y) => { const Y = A.year[y]; return `<h3 style="margin:8px 0 4px">${esc(y)}</h3><p>${esc(Y.text)}</p><div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.year_import")}</th></tr>${Y.by_month.map((m) => `<tr><td>${esc(fmtDay(m.month))}</td><td>${m.saved == null ? "–" : money(m.saved)}</td><td>${m.pv_kwh ?? "–"}</td><td>${m.import_kwh ?? "–"}</td></tr>`).join("")}</table></div>`; }).join("");
+      const body = years.map((y) => { const Y = A.year[y]; return `<h3 style="margin:8px 0 4px">${esc(y)}</h3><p>${esc(Y.text)}</p><div class="tblw"><table class="tbl"><tr><th>${_t("insights.month")}</th><th>${_t("insights.saved")}</th><th>${_t("insights.solar_kwh")}</th><th>${_t("insights.year_import")}</th></tr>${Y.by_month.map((m) => `<tr><td class="nw">${esc(fmtDay(m.month))}</td><td>${m.saved == null ? "–" : money(m.saved)}</td><td>${m.pv_kwh ?? "–"}</td><td>${m.import_kwh ?? "–"}</td></tr>`).join("")}</table></div>`; }).join("");
       out += card("mdi:calendar-star", _t("insights.year_title"), body || `<p class="sub">${_t("insights.year_none")}</p>`, _t("insights.year_foot"));
     }
     return out;
@@ -213,7 +213,7 @@ export default (U) => {
       return days.map((r, i) => {
         // (charging alone short is energy missed too: AC-side charging reads more than at the cells, never less)
         const cls = r.counted_pct == null ? "" : r.counted_pct >= 80 && r.counted_pct <= 120 && !(r.in_pct != null && r.in_pct < 80) ? "ok" : "bad";
-        return `<tr><td>${i ? "" : esc(d.name)}</td><td>${esc(fmtDay(r.day))}</td><td>${_t("insights.kwh", { p0: k1(r.own_in), p1: k1(r.own_out) })}</td><td>${_t("insights.kwh", { p0: k1(r.hp_in), p1: k1(r.hp_out) })}</td><td class="${cls}">${r.counted_pct == null ? _t("insights.too_little_to_judge") : r.counted_pct + "%"}</td><td>${i || x.round_trip == null ? "" : x.round_trip + "%"}</td></tr>`;
+        return `<tr><td>${i ? "" : esc(d.name)}</td><td class="nw">${esc(fmtDay(r.day))}</td><td>${_t("insights.kwh", { p0: k1(r.own_in), p1: k1(r.own_out) })}</td><td>${_t("insights.kwh", { p0: k1(r.hp_in), p1: k1(r.hp_out) })}</td><td class="${cls}">${r.counted_pct == null ? _t("insights.too_little_to_judge") : r.counted_pct + "%"}</td><td>${i || x.round_trip == null ? "" : x.round_trip + "%"}</td></tr>`;
       }).join("");
     }).join("");
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.energy_check")}</h2>
@@ -240,15 +240,32 @@ export default (U) => {
       + row(_t("insights.solar_production"), e.solar, _t("insights.all_your_solar_the_batteries_panels"), solarChip(e.solar, e.solar_used))
       + row(_t("insights.solar_production_or_this_instead"), e.solar_used, _t("insights.the_part_of_that_solar_actually"), solarChip(e.solar_used, e.solar))
       + Object.entries(e.batteries || {}).map(([d, b]) => row(_t("insights.battery_energy_going_in"), b.in, esc(names[d] || d)) + row(_t("insights.battery_energy_coming_out"), b.out, esc(names[d] || d))).join("");
+    // its power and charge level (#1073): HomePower's battery power is + while charging, which the dashboard calls Inverted
+    const all = this.data.entity_ids, power = Object.entries(all.devices || {});
+    rows += row(_t("insights.grid_power"), all.grid_power, _t("insights.choose_standard"))
+      + power.map(([d, b]) => row(_t("insights.battery_power"), b.power, _t("insights.choose_inverted", { name: esc(names[d] || d) })) + row(_t("insights.battery_state_of_charge"), b.soc, _t("insights.where_your_home_assistant_asks", { name: esc(names[d] || d) }))).join("");
     const warn = [];
     if (prefs) {
       // what each slot of the dashboard holds: the grid's energy in, out, and the solar sources
-      const slot = { from: new Set(), to: new Set(), solar: new Set() };
+      const slot = { from: new Set(), to: new Set(), solar: new Set() }, bat = { in: new Set(), out: new Set() };
       for (const src of prefs.energy_sources || []) {
         if (src.type === "grid") {
           for (const f of [...(src.flow_from || []), src]) if (f.stat_energy_from) slot.from.add(f.stat_energy_from);
           for (const f of [...(src.flow_to || []), src]) if (f.stat_energy_to) slot.to.add(f.stat_energy_to);
         } else if (src.type === "solar" && src.stat_energy_from) slot.solar.add(src.stat_energy_from);
+        else if (src.type === "battery") { bat.out.add(src.stat_energy_from); bat.in.add(src.stat_energy_to); }
+      }
+      // one of HomePower's own in another's place: counted backwards, or as something it is not (#1126)
+      const misplaced = (id, label, own) => { if (id && !own.has(id) && [...Object.values(slot), ...Object.values(bat)].some((s) => s.has(id))) warn.push(_t("insights.sensor_in_the_wrong_slot", { name: nm(id), slot: label })); };
+      misplaced(e.grid_in, _t("insights.grid_consumption"), slot.from); misplaced(e.grid_out, _t("insights.return_to_grid"), slot.to);
+      for (const id of [e.solar, e.solar_used]) misplaced(id, _t("insights.solar_production"), slot.solar);
+      for (const b of Object.values(e.batteries || {})) { misplaced(b.in, _t("insights.battery_energy_going_in"), bat.in); misplaced(b.out, _t("insights.battery_energy_coming_out"), bat.out); }
+      // (chosen as Inverted, the dashboard makes a sensor of its own from it: stat_rate is then that one)
+      const plain = (src) => (src.power_config || {}).stat_rate || (src.power_config ? null : src.stat_rate);
+      for (const src of prefs.energy_sources || []) {
+        const mine = src.type === "battery" && power.find(([, b]) => b.power && b.power === plain(src));
+        if (mine) warn.push(_t("insights.battery_power_is_in_backwards", { name: names[mine[0]] || mine[0] }));
+        if (src.type === "grid" && all.grid_power && (src.power_config || {}).stat_rate_inverted === all.grid_power) warn.push(_t("insights.grid_power_is_in_backwards"));
       }
       const others = (set, mine) => [...set].filter((x) => x !== mine).map((x) => nm(x));
       if (slot.from.has(e.grid_in) && others(slot.from, e.grid_in).length) warn.push(_t("insights.your_energy_dashboard_s_grid_consumption", { p0: others(slot.from, e.grid_in).join(", ") }));
@@ -274,7 +291,7 @@ export default (U) => {
       const pct = (r) => r.online_pct == null ? "–" : `${r.online_pct}%`;
       const worst = week.reduce((m, r) => Math.max(m, r.longest_min), 0), drops = week.reduce((n, r) => n + r.dropouts, 0);
       const cls = today.online_pct >= 99 ? "ok" : today.online_pct < 90 ? "bad" : "";
-      return `<tr><td>${esc(d.name)}</td><td class="${cls}">${pct(today)}</td><td>${today.dropouts}</td><td>${drops}</td><td>${worst >= 60 ? (worst / 60).toFixed(1) + " h" : _t("panel.min", { p0: worst.toFixed(0) })}</td></tr>`;
+      return `<tr><td>${esc(d.name)}</td><td class="${cls}">${pct(today)}</td><td>${today.dropouts}</td><td>${drops}</td><td>${worst >= 60 ? (worst / 60).toFixed(1) + " h" : drops && worst < 1 ? _t("insights.under_a_minute") : _t("panel.min", { p0: worst.toFixed(0) })}</td></tr>`;
     }).join("");
     if (!rows) return "";
     return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:lan-disconnect"></ha-icon>${_t("insights.readings")}</h2>

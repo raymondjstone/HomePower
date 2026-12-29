@@ -43,7 +43,7 @@ def test_schedule_warnings_name_what_will_not_work():
     # its own backup reserve above the target (#790)
     kept = [{**DEVS[0], "kept_pct": 20}]
     for tgt, said in ((None, 1), (15, 1), (20, 0), (50, 0)):
-        w = schedule_warnings({"device_ids": ["a"], "mode": "discharge", "power_w": 500, "target_soc": tgt}, kept)
+        w = schedule_warnings({"device_ids": ["a"], "mode": "discharge", "power_w": 500, "reserve_soc": tgt}, kept)
         assert len(w) == said and all("keeps 20% back itself" in x for x in w), (tgt, w)
 
 
@@ -73,7 +73,7 @@ def test_window_drift_ignores_small_differences_and_wrap_around_midnight():
 
 
 def test_startup_summary():
-    assert startup_summary({"a": 0}, []) == "Started. Restored nothing to restore (a fresh start)."
+    assert startup_summary({"a": 0}, []) == "Started. Nothing to restore (a fresh start)."
     s = startup_summary({"learned charge rates": 2, "x": 0}, ["Eco"])
     assert "2 learned charge rates" in s and "Could not reach: Eco" in s
     assert startup_summary({}, ["Eco"], ["X1", "Pro"]).endswith("Could not reach: Eco. X1, Pro did not answer at the start but have since.")
@@ -130,8 +130,9 @@ def test_grace_for_a_slow_battery_follows_how_long_it_has_really_taken():
 
 def test_a_discharge_down_to_the_minimum_is_not_warned_about():
     a = [{"device_id": "a", "name": "A", "supported_modes": ["auto", "charge", "discharge"], "min_soc": 10}]
-    assert schedule_warnings({"device_ids": ["a"], "mode": "discharge", "target_soc": 10}, a) == []
-    w = schedule_warnings({"device_ids": ["a"], "mode": "discharge", "target_soc": 5}, a)
+    assert schedule_warnings({"device_ids": ["a"], "mode": "discharge", "reserve_soc": 10}, a) == []
+    assert schedule_warnings({"device_ids": ["a"], "mode": "discharge", "target_soc": 5}, a) == []       # (a target stops only a charge, #939)
+    w = schedule_warnings({"device_ids": ["a"], "mode": "discharge", "reserve_soc": 5}, a)
     assert len(w) == 1 and "stops at 10%" in w[0] and "charge past" not in w[0]
 
 
@@ -149,3 +150,56 @@ def test_a_charge_with_no_effect_when_nearly_full_is_not_counted_against_the_bat
         t.start("e", "charge", 9000.0 + i * 1000, "x", 40, 0)
         t.observe("e", 9700.0 + i * 1000, 40, 0, "hold")
     assert t.verdict("e") == "unreliable"
+
+
+def test_the_note_says_a_schedule_does_nothing_exactly_when_the_engine_leaves_the_battery_alone():
+    """#945: every set of modes, mode and source, against what the battery is then told."""
+    from itertools import product
+    from hp.core.models import Desired
+    from hp.core.preview import carries_out
+    from hp.core.schedule import ScheduleEntry
+    for own, mode, source in product(product((True, False), repeat=3), (Mode.CHARGE, Mode.HOLD, Mode.DISCHARGE), ("grid", "solar", "both")):
+        modes = frozenset({Mode.AUTO, *(m for m, on in zip((Mode.CHARGE, Mode.HOLD, Mode.DISCHARGE), own) if on)})
+        e = ScheduleEntry("s", frozenset(), time(1), time(2), Desired(mode, 1000), source=source)
+        said = schedule_warnings({"mode": mode.value, "power_w": 1000, "source": source}, [{"device_id": "a", "name": "A", "supported_modes": [m.value for m in modes]}])
+        assert any("will not do anything" in x for x in said) == (not carries_out(Capabilities(5000, 2000, 2000, 10, modes), None, e)), (modes, mode, source, said)
+
+
+def test_a_goal_that_does_nothing_to_a_battery_is_said_so():
+    """#946: every set of modes, with and without a charging power to set, and each source, against what the engine then tells it."""
+    from itertools import product
+    from hp.core.goals import Goal
+    from hp.core.rates import RateTable
+    now = datetime(2026, 12, 23, 1, tzinfo=timezone.utc)
+    rates = RateTable(peak=30.0, offpeak=7.0, offpeak_start=time(0), offpeak_end=time(5))
+    for own, power, source in product(product((True, False), repeat=3), (True, False), ("grid", "solar", "both")):
+        modes = frozenset({Mode.AUTO, *(m for m, on in zip((Mode.CHARGE, Mode.HOLD, Mode.DISCHARGE), own) if on)})
+        dev = DevIn(DeviceConfig("a", "A", "x", Capabilities(5000, 2000, 2000, 10, modes, power_control=power)),
+                    Actual(online=True, soc=30, power_w=0.0, mode=Mode.AUTO), has_solar=True)
+        told = compute(World(now=now, devices=[dev], goals=[Goal("g", frozenset(), 80, time(3), source=source)], grid_w=-1500, rates=rates)).wants
+        said = goal_warnings({"target_soc": 80, "source": source}, [{"device_id": "a", "name": "A", "supported_modes": [m.value for m in modes],
+                                                                     "power_control": power, "control_enabled": True, "min_soc": 10}])
+        assert bool(said) == (not told), (sorted(modes), power, source, told, said)
+
+
+def test_a_one_off_schedule_whose_date_has_passed():
+    """Saved, it never runs: said (#1044). One whose window runs past midnight, or that is under way, still does."""
+    from datetime import datetime, timedelta, timezone
+    s = {"device_ids": ["a"], "mode": "hold", "start": "17:00", "end": "20:00", "on_date": "2026-12-28"}
+    now = datetime(2026, 12, 28, 19, 59, tzinfo=timezone.utc)
+    assert schedule_warnings(s, DEVS, now) == [] == schedule_warnings(s, DEVS)
+    assert "(28-12-2026) has passed" in schedule_warnings(s, DEVS, now + timedelta(minutes=1))[0]
+    night, later = {**s, "start": "23:30", "end": "05:30"}, now + timedelta(hours=9)         # (04:59 the next morning)
+    assert schedule_warnings(night, DEVS, later) == [] and schedule_warnings(night, DEVS, later + timedelta(hours=1))
+    whole = {**s, "all_day": True}
+    assert schedule_warnings(whole, DEVS, now + timedelta(hours=4)) == [] and schedule_warnings(whole, DEVS, now + timedelta(hours=5))
+    assert schedule_warnings({**s, "on_date": None}, DEVS, now) == [] == schedule_warnings({**s, "on_date": "someday"}, DEVS, now)
+
+
+def test_a_goal_names_each_battery_that_cannot_charge():
+    """Beside one that can, it was left out without a word (#1045)."""
+    can = {"device_id": "a", "name": "A", "supported_modes": ["auto", "charge", "hold"], "control_enabled": True, "power_control": True, "min_soc": 10}
+    cannot, watched = {**can, "device_id": "b", "name": "B", "supported_modes": ["auto", "hold"]}, {**can, "device_id": "c", "name": "C", "control_enabled": False}
+    goal = {"device_ids": [], "target_soc": 80, "source": "grid"}
+    assert goal_warnings(goal, [can, cannot, watched]) == ["B cannot charge on command, so this goal does nothing to it."]
+    assert len(goal_warnings(goal, [cannot])) == 1 and goal_warnings({**goal, "device_ids": ["a"]}, [can, cannot]) == []

@@ -116,7 +116,16 @@ async def main():
     await coord._check_events(dt_util.now(), 0.0, {}, None)
     coord._notify, coord._combined = real_notify, real_comb
     assert ("event_low", "The home battery is low (12%; 1 battery not reading).", True) in said, said
-    coord.apply_settings({"notify_low_pct": 0})
+    # full is full at the batteries' own charge limit, 95 % without one (#1048)
+    coord.apply_settings({"notify_low_pct": 0, "notify_full": True})
+    coord._notify = spy
+    for level, limit, told in ((90.0, 100.0, None), (80.0, 80.0, True), (73.0, 80.0, None), (71.0, 80.0, False), (95.0, 100.0, True)):
+        said.clear()
+        coord._combined = lambda acts, level=level, limit=limit: {"soc": level, "full_pct": limit, "online": 1, "total": 1}
+        await coord._check_events(dt_util.now(), 0.0, {}, None)
+        assert [x[2] for x in said if x[0] == "event_full"] == ([] if told is None else [told]), (level, limit, said)
+    coord._notify, coord._combined = real_notify, real_comb
+    coord.apply_settings({"notify_low_pct": 0, "notify_full": False})
     await coord._async_update_data(); await asyncio.sleep(0.2)
 
     # --- learned usage feeds an auto goal (until learned it falls back to the target)
@@ -145,6 +154,9 @@ async def main():
     coord._entity_age = lambda ent: 900.0                                                                   # ...but it has stopped updating
     await coord._async_update_data()
     item = {i["key"]: i for i in coord.view()["setup"]}["grid_fresh"]
+    was, coord.grid_source = coord.grid_source, ""              # (where it came from is not known any more: said without a name, #1074)
+    assert {i["key"]: i for i in coord.view()["setup"]}["grid_fresh"]["detail"].startswith("The grid reading is ")
+    coord.grid_source = was
     print("grid     :", coord.grid_source, coord.grid_age_s, "|", item["detail"][:60])
     assert not item["ok"] and "15 min old" in item["detail"]
     # ...and is not added up as energy (a sensor stuck on its last value: energy that never flowed, #308)
@@ -290,8 +302,15 @@ async def main():
 
     # --- solar-surplus diverter: full battery + export -> the chosen switch goes on, then off when importing
     calls = []
-    hass.services.async_register("homeassistant", "turn_on", callback(lambda call: calls.append(("on", call.data["entity_id"]))))
-    hass.services.async_register("homeassistant", "turn_off", callback(lambda call: calls.append(("off", call.data["entity_id"]))))
+
+    def _immersion(to):                                                           # a real switch reads what it was told (else it is told again, #1148)
+        def told(call):
+            calls.append((to, call.data["entity_id"]))
+            hass.states.async_set("switch.immersion", to)
+        return callback(told)
+
+    hass.services.async_register("homeassistant", "turn_on", _immersion("on"))
+    hass.services.async_register("homeassistant", "turn_off", _immersion("off"))
     hass.states.async_set("switch.immersion", "off")
     coord.apply_settings({"divert_entity": "switch.immersion", "divert_export_w": 500, "divert_min_soc": 50})
     acts = {"a": coord._snap.devices["a"].actual}
@@ -334,6 +353,14 @@ async def main():
     coord.apply_settings({"divert_entity": ""})                                   # cleared while on: the load is released
     await coord._divert(2140.0, acts, -900.0); await asyncio.sleep(0.2)
     assert calls[-1] == ("off", "switch.immersion") and not coord.diverter.on
+    # batteries that stop at 90 % are full at 90 %, below the level asked for (#1053)
+    coord.apply_settings({**divert, "divert_min_soc": 95})
+    for limit, on in ((100.0, False), (90.0, True)):
+        coord._combined = lambda acts, limit=limit: {"soc": 90.0, "full_pct": limit, "online": 1, "total": 1}
+        await coord._divert(4000.0, acts, -900.0); await coord._divert(4130.0, acts, -900.0)
+        assert coord.diverter.on is on, limit
+    coord._combined = real_comb
+    coord.apply_settings({"divert_entity": ""}); await coord._divert(4200.0, acts, -900.0); await asyncio.sleep(0.2)
 
     # --- daily summary fires once, and heads-up state survives a restart
     sent.clear()

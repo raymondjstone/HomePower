@@ -27,12 +27,12 @@ COST_CLASSIFIERS = (f"{ELECTRICITY_USAGE}.cost", f"{GAS_USAGE}.cost")
 ELECTRICITY_EXPORT = "electricity.export"
 
 METER_POLL_S = 300              # the DCC data: asked for only in the half-hour windows (should_update)
-POWER_POLL_S = 60               # a Glow display's power through the API
 ACCOUNT_POLL_S = 60             # the displays' last-seen times
 LIVE_STALE_S = 600              # a power reading older than this is not the power now
 FEED_QUIET_S = 300              # the display's MQTT feed silent this long: its figures come from Hildebrand's API instead
 GATEWAY_OFFLINE_S = 600         # a display silent this long is offline
 DAY_RESET_GRACE = time(2, 0)    # the display's clock and Home Assistant's differ: the day total may reset up to 02:00
+REPLACED_S = 3600                # a register lower for this long is another meter's, not a dip (#1076)
 INVALID_POWER = -8388.608       # the display's "no reading"
 
 # Statuses that mean the account will never have the endpoint, unlike a rate limit or an outage
@@ -75,7 +75,7 @@ def scaled(value: Any, divisor: float, digits: int) -> float | None:
         return None
     try:
         return round(float(value) / divisor, digits)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
@@ -95,7 +95,7 @@ def _number(value: Any) -> float | None:
         return None
     try:
         f = float(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
     return f if f == f and abs(f) != float("inf") else None
 
@@ -126,6 +126,7 @@ class MqttMeterData:
     supplier: str | None = None
     day_reset_on: date | None = None        # the local day the day total last fell (once a day), and what it fell from
     day_before_reset: float | None = None
+    lower_since: dict[str, datetime] = field(default_factory=dict)       # the registers now read lower than kept, since when
 
 
 def parse_meter_payload(body: dict[str, Any], received: datetime) -> MqttMeterData:
@@ -157,7 +158,8 @@ def parse_meter_payload(body: dict[str, Any], received: datetime) -> MqttMeterDa
 def merge_meter_data(previous: MqttMeterData | None, new: MqttMeterData, local: Any) -> MqttMeterData:
     """The new message over the last values. The display now and then sends zeros or dips, which would make Home
     Assistant's statistics count the whole register again when it recovers, so: a missing value keeps the last one; a
-    register (cumulative) that is 0 or lower than before is left out; the day total may fall only once a day (_day_total);
+    register (cumulative) that is 0 or lower than before is left out, until it has been lower for REPLACED_S (the meter was exchanged);
+    the day total may fall only once a day (_day_total);
     a zero price is left out (sent before the display knows the tariff). local(dt) is dt in Home Assistant's time zone."""
     regs = ("import_cumulative", "export_cumulative", "volume_cumulative")
     if previous is None:
@@ -166,14 +168,17 @@ def merge_meter_data(previous: MqttMeterData | None, new: MqttMeterData, local: 
             if not getattr(merged, attr):
                 setattr(merged, attr, None)
         return merged
-    merged = replace(previous, received=new.received, power=new.power)       # power: better unknown than old
+    merged = replace(previous, received=new.received, power=new.power, lower_since=dict(previous.lower_since))      # power: better unknown than old
     for attr in ("timestamp", "supplier"):
         if getattr(new, attr) is not None:
             setattr(merged, attr, getattr(new, attr))
     for attr in regs:
         value, old = getattr(new, attr), getattr(previous, attr)
-        if value and (old is None or value >= old):
+        if not value:
+            continue
+        if old is None or value >= old or (new.received - merged.lower_since.setdefault(attr, new.received)).total_seconds() >= REPLACED_S:
             setattr(merged, attr, value)
+            merged.lower_since.pop(attr, None)
     if new.import_day is not None:
         _day_total(previous, new, merged, local)
     for attr in ("unit_rate", "standing_charge"):

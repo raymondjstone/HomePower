@@ -878,9 +878,12 @@ class EnergyTotal(_EveryMinute):
 
 
 class Savings(_Base):
-    """Estimated money saved (avoided import minus the cost of grid charging). See the README for how."""
+    """Estimated money saved (avoided import minus the cost of grid charging). See the README for how.
+    In Home Assistant's own currency, as MoneyTotal: shown as money, not as "0.0 £" (#1037)."""
 
+    _attr_device_class = SensorDeviceClass.MONETARY
     _attr_state_class = None
+    _attr_suggested_display_precision = 2
 
     def __init__(self, coord: HomePowerCoordinator, entry: ConfigEntry, period: str) -> None:
         super().__init__(coord, entry)
@@ -890,7 +893,7 @@ class Savings(_Base):
 
     @property
     def native_unit_of_measurement(self) -> str:
-        return self.coordinator.settings.currency
+        return getattr(self.coordinator.hass.config, "currency", None) or "GBP"
 
     @property
     def native_value(self) -> float:

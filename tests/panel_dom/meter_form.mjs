@@ -245,11 +245,11 @@ click('[data-act="add-circuit-meter"]'); await wait(20);
 must("adding a circuit keeps what was typed in the others", root.getElementById("mt-circ-0").value === "sensor.oven_power" && root.getElementById("mt-circ-name-0").value === "Oven" && !!root.getElementById("mt-circ-1"));
 root.getElementById("mt-circ-1").value = "sensor.inverter_power";
 root.getElementById("mt-circ-inv-1").checked = true;
-root.getElementById("mt-house").value = "sensor.oven_power";
+root.getElementById("mt-house").value = "";
 root.getElementById("mt-name").value = "Sub";
 m = el._collectMeter();
-must("Other: the house sensor, then the circuits (a sensor used already left out; an unnamed one named after its sensor)",
-  JSON.stringify(m.channels) === JSON.stringify([{ entity: "sensor.oven_power", label: "House", role: "house", invert: false },
+must("Other: the circuits (an unnamed one named after its sensor)",
+  JSON.stringify(m.channels) === JSON.stringify([{ entity: "sensor.oven_power", label: "Oven", role: "circuit", invert: false },
     { entity: "sensor.inverter_power", label: "Inverter power", role: "circuit", invert: true }]), JSON.stringify(m.channels));
 el._closeModal();
 el._meterModal({ meter_id: "sub", name: "Sub", kind: "entities", channels: [{ key: "sensor.oven_power", entity: "sensor.oven_power", label: "Oven", role: "circuit", invert: false },
@@ -395,6 +395,27 @@ must("...Test with no answer: the inverter did not answer", /No reading: the inv
 el._hass.callWS = async (q) => { if (q.type === "homepower/meter/probe") throw new Error("boom"); return callWas3(q); };
 click('[data-act="test-meter"]'); await wait(30);
 must("...Test failing: could not read the inverter", /Could not read the inverter: boom/.test(root.getElementById("mt-test").textContent), root.getElementById("mt-test").textContent);
+// its answer comes when another address, kind or form is there: it stays out of it (#1075)
+{
+  const late = [], box = () => root.getElementById("mt-test"), name = () => root.getElementById("mt-name");
+  el._hass.callWS = (q) => (q.type === "homepower/meter/probe" ? new Promise((res, rej) => late.push({ res, rej })) : callWas3(q));
+  const test = async (host) => { root.getElementById("mc-host").value = host; click('[data-act="test-meter"]'); await wait(5); };
+  const ok = { online: true, solar_w: 300, channels: {}, info: { model: "EZ1-M" } };
+  el._closeModal(); el._meterModal({ kind: "apsystems_ez1", name: "", channels: [], connection: {} }, true); await wait(30);
+  await test("192.168.1.61"); late.shift().res(ok); await wait(10);
+  must("Test names the inverter tested", name().value === "EZ1-M" && box().textContent.includes("Reading"), box().textContent);
+  name().value = "";
+  await test("192.168.1.61"); root.getElementById("mc-host").value = "192.168.1.62"; late.shift().res(ok); await wait(10);
+  must("another address typed meanwhile: not shown, not named", name().value === "" && box().innerHTML === "", box().innerHTML);
+  await test("192.168.1.62"); root.getElementById("mc-host").value = "192.168.1.63"; late.shift().rej(new Error("late")); await wait(10);
+  must("nor its error", box().innerHTML === "", box().innerHTML);
+  await test("192.168.1.63"); name().value = "Shed roof"; late.shift().res(ok); await wait(10);
+  must("a name typed meanwhile changes nothing: still its own answer", name().value === "Shed roof" && box().textContent.includes("EZ1-M"), box().textContent);
+  const kind = root.getElementById("mt-kind"); kind.value = [...kind.options].map((x) => x.value).find((x) => (el._meterCat.kinds[x] || {}).driver === "anker_meter"); kind.dispatchEvent(new w.Event("change", { bubbles: true, composed: true })); await wait(20);
+  must("another kind picked: the result before goes", box().innerHTML === "", box().innerHTML);
+  await test("192.168.1.64"); el._closeModal(); late.shift().rej(new Error("late")); await wait(10);
+  must("a form since closed: nothing thrown", true);
+}
 el._hass.callWS = callWas3;
 el._closeModal();
 el.tab = "meters"; el._render(); click('[data-act="add-meter"]'); await wait(40);
@@ -437,10 +458,45 @@ must("...Remove asks about the solar inverter", /Remove this solar inverter/.tes
 globalThis.confirm = () => true;
 el._closeModal();
 
+// a saved meter whose Shelly or X1 is not found just now keeps it: saving a new name must not make it read another one (#973)
+el.data = { ...el.data, meters: [{ meter_id: "pv", name: "PV", kind: "shelly", ha_device: "gone1", channels: [{ key: "sensor.old_ch1", entity: "sensor.old_ch1", label: "Panels", role: "solar", invert: true }] },
+  { meter_id: "xm", name: "X1 meter", kind: "anker_x1_meter", connection: { battery: "gone_x1" }, channels: [{ key: "ct1", label: "Mains", role: "grid", invert: false }] }],
+  devices: [x1dev, ...el.data.devices.filter((d) => d.device_id !== x1dev.device_id)] };
+for (const [id, box, want] of [["pv", "mt-shelly", "gone1"], ["xm", "mc-battery", "gone_x1"]]) {
+  const was = el.data.meters.find((m) => m.meter_id === id);
+  el._meterModal(was, false, false); await wait(60);
+  const pick = root.getElementById(box);
+  must(`${id}: the one it reads stays picked, said to be not found, the others offered`, pick.value === want && /not found now/.test(pick.selectedOptions[0].textContent) && pick.options.length >= 2, pick.outerHTML);
+  const m = el._collectMeter();
+  must(`${id}: saved as it was`, (m.ha_device || m.connection.battery) === want && JSON.stringify(m.channels.map((c) => [c.entity || c.key, c.label, c.role, c.invert])) === JSON.stringify(was.channels.map((c) => [c.entity || c.key, c.label, c.role, c.invert])), JSON.stringify(m));
+  el._closeModal();
+}
+
+// ...and one that is there is listed once, as itself
+el._meterModal({ meter_id: "xm", name: "X1 meter", kind: "anker_x1_meter", connection: { battery: "gx1" }, channels: [] }, false, false); await wait(30);
+must("an X1 that is there is not said to be missing", root.getElementById("mc-battery").value === "gx1" && !/not found now/.test(root.getElementById("mc-battery").textContent)
+  && new Set([...root.getElementById("mc-battery").options].map((o) => o.value)).size === root.getElementById("mc-battery").options.length);
+el._closeModal();
+
+// a sensor chosen for two things goes to the server, which refuses it: it was left out without a word (#1141)
+el._meterModal({ kind: "entities", name: "Two", channels: [], connection: {} }, true, false); await wait(40);
+root.getElementById("mt-grid").value = root.getElementById("mt-solar").value = root.getElementById("mt-house").value = "sensor.inverter_power";
+el._meterCircuits = [{ entity: "sensor.inverter_power", label: "", invert: false }]; el._renderCircuitRows();
+must("a sensor chosen twice is sent twice, not dropped", el._collectMeter().channels.map((c) => c.role + c.entity).join() === ["grid", "solar", "house", "circuit"].map((x) => x + "sensor.inverter_power").join());
+el._closeModal();
+
+// a circuit named but with no sensor yet goes too, for the server to say so; an empty row does not (#1142)
+el._meterModal({ kind: "entities", name: "Three", channels: [], connection: {} }, true, false); await wait(40);
+el._meterCircuits = [{ entity: "", label: "Oven", invert: false }, { entity: "", label: "", invert: false }]; el._renderCircuitRows();
+must("a circuit with a name and no sensor is not dropped", el._collectMeter().channels.map((c) => `${c.label}:${c.entity}`).join() === "Oven:");
+el._closeModal();
+
 // Settings: the switch, off by default, sent with the rest
 el.tab = "settings"; el._render(); await wait(30);
 const sw = root.getElementById("st-solar_curtail");
+root.getElementById("st-load_rules").innerHTML = el._ruleRow({ entity: "", above_w: 1500 }) + el._ruleRow({});
+must("a load rule with watts and no sensor is not dropped, an empty one is", JSON.stringify(el._collectSettings().load_rules.map((x) => x.above_w)) === '["1500"]');
 must("Settings: a 'Limit plug-in solar output' switch, off by default", sw && sw.type === "checkbox" && sw.checked === !!(payload.get.settings || {}).solar_curtail && !(payload.get.settings || {}).solar_curtail
   && /Limit plug-in solar output/.test(sw.parentElement.textContent));
 console.log(failures ? `${failures} FAILED` : "all meter form checks passed");
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

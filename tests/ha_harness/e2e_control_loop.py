@@ -100,6 +100,12 @@ async def main():
     # diagnostics, preview, test_control, energy, savings views
     diag = coord.diagnostics()["garage"]
     print("diag     :", diag["driver"], diag["online"], diag["word_order"], diag["connection"])
+    from custom_components.homepower.core.models import Desired as _De, Mode as _Mo
+    coord.set_override(["garage"], _De(_Mo.CHARGE, 900), 200)       # running: it is what happens next, whatever the schedules say (#949)
+    first = coord.preview_view(24)["segments"]["garage"][0]
+    assert (first["mode"], first["power_w"], first["source"]) == ("charge", 900, "manual override"), first
+    assert first["end"] == coord.overrides["garage"][1].isoformat(), first
+    coord.clear_override(["garage"])
     pv = coord.preview_view(24)
     print("preview  :", list(pv), len(pv["conflicts"]))
     res = await coord.test_control("garage")
@@ -120,6 +126,17 @@ async def main():
         ad.read, ad.apply = real_read, real_apply
     assert not res["ok"] and not sent and "grid is down" in res["steps"][-1]["detail"], (res, sent)
     print("test     : refused while the grid is down; nothing sent")
+    # at its own charge limit it would take no charge: tried with a discharge (#1047)
+    async def at_its_limit():
+        return _Act(online=True, soc=80, power_w=0, limits=(80, 10, None, False))
+    ad.read, ad.apply = at_its_limit, no_apply
+    real_sleep = asyncio.sleep
+    asyncio.sleep = lambda s, *a: real_sleep(0)
+    try:
+        await coord.test_control("garage")
+    finally:
+        ad.read, ad.apply, asyncio.sleep = real_read, real_apply, real_sleep
+    assert sent[0][0].mode is Mode.DISCHARGE, sent
     print("view keys:", sorted(coord.view())[:8], "...")
     # safe mode pauses before it hands back, so a cycle running in between cannot force a battery again
     order, real = [], coord.release_all
@@ -128,9 +145,11 @@ async def main():
     coord.release_all = watch
     await mgr.set_safe(True)
     assert order == [(True, True)] and mgr.paused and mgr.safe, order
+    assert coord.view()["safe"] and coord.view()["paused"]        # (an open page follows it, #1088)
     coord.release_all = real
     await mgr.set_safe(False)
     assert not mgr.paused and not mgr.safe
+    assert not coord.view()["safe"]
     print("safe     : paused before handing back")
     # a manual override is kept over a restart (saved with the runtime state, read back by a new manager)
     from custom_components.homepower.core.models import Desired

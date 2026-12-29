@@ -31,6 +31,10 @@ const setTexts = (en, local, langs) => {
 };
 // Text kept in English on purpose: written for HomePower's maintainer (an issue report sent to GitHub).
 const en = (s) => s;
+// every unit Home Assistant lets a power or an energy sensor be shown in, in W and in kWh (core/meter.py has the same, #1025)
+const UNITS = { power: { mW: 0.001, W: 1, kW: 1e3, MW: 1e6, GW: 1e9, TW: 1e12, "BTU/h": 0.29307107 },
+  energy: { mWh: 1e-6, Wh: 0.001, kWh: 1, MWh: 1e3, GWh: 1e6, J: 1 / 3.6e6, kJ: 1 / 3600, MJ: 1 / 3.6, GJ: 1e3 / 3.6, TWh: 1e9,
+    cal: 4.184 / 3.6e6, kcal: 4.184 / 3600, Mcal: 4.184 / 3.6, Gcal: 4184 / 3.6, thm: 29.307107 } };
 const SERIES = ["#4c8bf5", "#e8710a", "#9334e6", "#12a4af", "#d93f6b", "#7a8b1f"];
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtW = (w) => (w == null ? "–" : Math.abs(w) >= 1000 ? `${(w / 1000).toFixed(2)} kW` : `${Math.round(w)} W`);
@@ -42,10 +46,13 @@ const fmtPrice = (cur, v, d = 3) => { const n = +v || 0, f = Math.abs(n).toFixed
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
 
 const CSS = `
-:host{--hp-ok:#166534;--hp-warn:#b45309;--hp-err:#b91c1c;--hp-auto:#1d4ed8;--hp-charge:#15803d;--hp-discharge:#b45309;--hp-hold:#4b5563;--hp-solar:#ca8a04;--hp-gas:#c2410c}
-:host([dark]){--hp-ok:#4ade80;--hp-warn:#fbbf24;--hp-err:#f87171;--hp-auto:#60a5fa;--hp-charge:#4ade80;--hp-discharge:#fbbf24;--hp-hold:#9ca3af;--hp-solar:#fde047;--hp-gas:#fb923c}
-:host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
+:host{color-scheme:light;--hp-ok:#166534;--hp-warn:#b45309;--hp-err:#b91c1c;--hp-auto:#1d4ed8;--hp-charge:#15803d;--hp-discharge:#b45309;--hp-hold:#4b5563;--hp-solar:#ca8a04;--hp-gas:#c2410c}
+ha-icon{display:inline-flex;vertical-align:middle;min-width:var(--mdc-icon-size,24px);min-height:var(--mdc-icon-size,24px)}
+:host([dark]){color-scheme:dark;--hp-ok:#4ade80;--hp-warn:#fbbf24;--hp-err:#f87171;--hp-auto:#60a5fa;--hp-charge:#4ade80;--hp-discharge:#fbbf24;--hp-hold:#9ca3af;--hp-solar:#fde047;--hp-gas:#fb923c}
+:host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,Roboto,sans-serif))}
 *{box-sizing:border-box}
+:host([safe]){box-sizing:border-box;padding:0 var(--safe-area-content-inset-right,var(--safe-area-inset-right,0px)) var(--safe-area-inset-bottom,0px) var(--safe-area-content-inset-left,var(--safe-area-inset-left,0px))}
+:host([safe]) header{border-top:var(--safe-area-inset-top,0px) solid transparent}
 header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff);position:sticky;top:0;z-index:5}
 header h1{font-size:20px;font-weight:500;margin:0;flex:1;display:flex;align-items:center;gap:8px}
 header ha-menu-button,header ha-icon-button{color:inherit}
@@ -58,7 +65,8 @@ main{padding:16px 24px;margin:0 auto}
 .g-tiles{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
 .g-cards{grid-template-columns:repeat(auto-fit,minmax(min(310px,100%),1fr))}
 .card{background:var(--card-background-color);border-radius:14px;padding:16px;box-shadow:var(--ha-card-box-shadow,0 1px 3px rgba(0,0,0,.18));border:1px solid var(--divider-color)}
-.card h2{font-size:15px;margin:0 0 12px;font-weight:600;display:flex;align-items:center;gap:8px}
+.card h2{font-size:15px;margin:0 0 12px;font-weight:600;display:flex;align-items:center;gap:8px;overflow-wrap:anywhere}
+.card h2 .chip{flex:none;max-width:100%}
 .tile .lbl{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--secondary-text-color)}
 .tile .val{font-size:28px;font-weight:600;margin:4px 0}
 .tile .sub{font-size:12px;color:var(--secondary-text-color)}
@@ -69,7 +77,7 @@ main{padding:16px 24px;margin:0 auto}
 .strip>ha-icon{color:var(--hp-auto);--mdc-icon-size:28px;flex:none}
 .bat{display:flex;gap:14px;align-items:center}
 .bat .info{flex:1;min-width:0}
-.bat .nm{font-weight:600;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.bat .nm{font-weight:600;font-size:16px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}.bat .who{display:flex;gap:8px;align-items:center;min-width:0;overflow-wrap:anywhere}.bat .who .dot{flex:none}.bat .nm .btn{flex:none}
 .pw{font-size:22px;font-weight:600;margin:2px 0}
 .chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
 .chip{font-size:12px;padding:3px 9px;border-radius:99px;background:var(--secondary-background-color);color:var(--primary-text-color);display:inline-flex;gap:4px;align-items:center;border:1px solid var(--divider-color)}
@@ -82,7 +90,9 @@ main{padding:16px 24px;margin:0 auto}
 .plot{display:flex;margin:8px 0 2px}
 .plot-y{position:relative;width:58px;flex:none}
 .plot-y span{position:absolute;right:6px;transform:translateY(-50%);font-size:11px;color:var(--secondary-text-color);white-space:nowrap}
-.plot-main{flex:1;min-width:0;position:relative}
+#tip{position:fixed;left:12px;right:12px;bottom:calc(12px + var(--safe-area-inset-bottom,0px));z-index:30;max-width:560px;max-height:50vh;overflow:auto;margin:0 auto;box-sizing:border-box;white-space:pre-line;overflow-wrap:anywhere;font-size:14px;line-height:1.45;padding:12px 16px;border-radius:10px;border:1px solid var(--divider-color,#ddd);background:var(--card-background-color,#fff);color:var(--primary-text-color,#111);box-shadow:0 4px 16px rgba(0,0,0,.3)}
+#tip[hidden]{display:none}
+.plot-main{flex:1;min-width:0;position:relative;touch-action:pan-y pinch-zoom}
 .plot-cur{position:absolute;top:0;left:0;width:0;border-left:1px dashed var(--secondary-text-color,#6b7280);pointer-events:none;z-index:1}
 .plot-tip{position:absolute;top:4px;z-index:2;pointer-events:none;background:var(--card-background-color,#fff);color:var(--primary-text-color,#111);border:1px solid var(--divider-color,#ddd);border-radius:6px;padding:4px 8px;font-size:12px;line-height:1.5;white-space:nowrap;box-shadow:0 2px 8px rgba(0,0,0,.18);margin-left:8px}
 .plot-tip.lft{margin-left:0;margin-right:8px}
@@ -104,7 +114,7 @@ main{padding:16px 24px;margin:0 auto}
 [data-act=hist]{cursor:pointer;border-radius:12px;transition:background .15s}
 [data-act=hist]:hover{background:var(--secondary-background-color)}
 [data-act=hist]:focus-visible{outline:2px solid var(--primary-color);outline-offset:2px}
-.modal.hist{max-width:860px}
+.modal.hist{max-width:860px}.modal.hist .legend>span{flex-wrap:wrap}.modal:focus{outline:none}main,.modal{overflow-wrap:break-word}.nm b{min-width:0;overflow-wrap:anywhere}
 .setcols{columns:520px 3;column-gap:16px}.setcols>.card{break-inside:avoid;display:inline-block;width:100%;box-sizing:border-box}
 .flow{position:relative;width:100%;max-width:1400px;margin:0 auto;container-type:inline-size}
 .flow>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
@@ -135,13 +145,14 @@ main{padding:16px 24px;margin:0 auto}
 .fbar{display:flex;height:10px;border-radius:5px;overflow:hidden;background:var(--divider-color);margin-bottom:8px}.fbar i{display:block;height:100%;transition:width .6s}
 @media (prefers-reduced-motion:reduce){.fglow.on{animation-duration:4s}}
 /* Windows' high contrast replaces every colour: what only its colour tells keeps it, and the open tab alone is underlined */
+@media print{:host{-webkit-print-color-adjust:exact;print-color-adjust:exact}.card{break-inside:avoid}h2,h3{break-after:avoid}}
 @media (forced-colors:active){.dot,.sw,.seg,.seg2,.fsoc i,.fbar i,.switch i,.switch i:before{forced-color-adjust:none}nav button{border-bottom-color:Canvas}nav button.on{border-bottom-color:Highlight}}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card-background-color);border:1px solid var(--warning-color,#b45309);border-left-width:5px;border-radius:12px;padding:12px 16px;margin-bottom:16px}
 .banner .t{flex:1;min-width:200px}
 .scenes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .presets{display:flex;gap:6px;flex-wrap:wrap;margin:4px 0 10px}
-.ordlist{display:grid;gap:6px;margin:4px 0}.ord{display:grid;grid-template-columns:24px 1fr auto auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--divider-color);border-radius:8px}
-.chk{display:grid;gap:6px}.chk .it{display:grid;grid-template-columns:24px 1fr auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--divider-color)}
+.ordlist{display:grid;gap:6px;margin:4px 0}.ord{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--divider-color);border-radius:8px}
+.chk{display:grid;gap:6px}.chk .it{display:grid;grid-template-columns:24px minmax(0,1fr) auto;overflow-wrap:anywhere;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--divider-color)}
 .chk .it:last-child{border-bottom:0}.chk .it .r{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.chk .ok{color:var(--hp-ok)}.chk .no{color:var(--hp-warn)}.chk small{display:block;color:var(--secondary-text-color)}
 @media(max-width:700px){header{flex-wrap:wrap;padding:10px 12px;gap:8px}header h1{flex-basis:100%;order:-1;font-size:18px}header .btn{padding:6px 10px;font-size:12px}
  main{padding:10px}.hb{grid-template-columns:1fr;justify-items:center;text-align:center}.hb .nums{align-self:stretch;justify-self:stretch}.plot-y{width:46px}.card{padding:14px}nav button{padding:12px 10px}.durs{margin-left:0;margin-top:6px;display:flex}}
@@ -156,10 +167,10 @@ main{padding:16px 24px;margin:0 auto}
 .axis div:last-child{display:flex;justify-content:space-between}
 .legend{display:flex;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--secondary-text-color);margin-top:8px}
 .legend span{display:inline-flex;gap:6px;align-items:center}
-.legend button.lg{min-height:24px;font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+.legend button.lg{min-height:24px;text-align:start;overflow-wrap:anywhere;font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
 .legend button.lg.off{opacity:.45;text-decoration:line-through}
 .sw{width:12px;height:12px;border-radius:3px;display:inline-block}
-button.btn,a.btn{text-decoration:none;font:inherit;font-weight:500;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);padding:8px 14px;cursor:pointer;display:inline-flex;gap:6px;align-items:center}
+button.btn,a.btn{text-decoration:none;font:inherit;font-weight:500;border-radius:8px;border:1px solid var(--divider-color);background:var(--card-background-color);color:var(--primary-text-color);padding:8px 14px;cursor:pointer;display:inline-flex;gap:6px;align-items:center;vertical-align:middle}
 button.btn:hover,a.btn:hover{background:var(--secondary-background-color)}
 button.btn.pri{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:transparent}
 button.btn.danger{color:var(--hp-err)}
@@ -186,7 +197,7 @@ button.helpq.light:hover{color:inherit;opacity:.8}
 .bar-actions h2{margin:0;font-size:18px}
 .bar-actions h3{margin:0;font-size:16px}
 .empty{text-align:center;padding:40px 20px;color:var(--secondary-text-color)}
-.empty ha-icon{--mdc-icon-size:56px;opacity:.5}
+.empty ha-icon{--mdc-icon-size:56px;opacity:.5}.empty .btn ha-icon{--mdc-icon-size:20px;opacity:1}
 .empty h3{color:var(--primary-text-color);margin:10px 0 4px}
 .sch{display:flex;gap:12px;align-items:center}
 .sch .when{font-size:20px;font-weight:600}
@@ -210,11 +221,12 @@ button.helpq.light:hover{color:inherit;opacity:.8}
 .modal h2{margin:0 0 4px;font-size:20px}
 .modal .lead{color:var(--secondary-text-color);margin:0 0 16px;font-size:14px}
 .modal h3{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--secondary-text-color);margin:20px 0 8px}
-.f{display:flex;flex-direction:column;gap:4px;margin:10px 0}
-.f label{font-size:13px;color:var(--secondary-text-color)}
-.f .hint{font-size:12px;color:var(--secondary-text-color)}
-input[type=text],input[type=email],input[type=password],input[type=search],input[type=number],input[type=time],input[type=date],input[type=month],select{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);width:100%}
-input:focus,select:focus{outline:2px solid var(--primary-color);outline-offset:-1px}
+.f{display:flex;flex-direction:column;gap:4px;margin:10px 0;min-width:0}
+.f label{font-size:13px;color:var(--secondary-text-color);overflow-wrap:anywhere}
+.hint,p.sub,div.sub{font-size:12px;color:var(--secondary-text-color)}span.sub{color:var(--secondary-text-color)}
+input[type=text],input[type=email],input[type=password],input[type=search],input[type=number],input[type=time],input[type=date],input[type=month],select,textarea{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);width:100%}
+input::-webkit-calendar-picker-indicator{margin-block:-4px}input::-webkit-datetime-edit{margin-block:-1px}
+input:focus,select:focus,textarea:focus{outline:2px solid var(--primary-color);outline-offset:-1px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .seg-pick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
@@ -251,7 +263,7 @@ details summary{cursor:pointer;color:var(--secondary-text-color);font-size:13px;
 .rsvs{display:flex;justify-content:space-between;font-size:11px;color:var(--secondary-text-color);margin-top:8px}
 .rsvr{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px}.rsvr input{width:76px}
 .rng{display:flex;gap:10px;align-items:center}.rng input[type=range]{flex:1}.rng output{min-width:70px;text-align:right;font-weight:600}
-.tbl{width:100%;border-collapse:collapse;font-size:13px}
+.tbl .nw{white-space:nowrap}.tbl{width:100%;border-collapse:collapse;font-size:13px}
 .tblw{overflow-x:auto;max-width:100%}
 .tbl th,.tbl td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--divider-color)}
 .tbl th{color:var(--secondary-text-color);font-weight:500}
@@ -263,7 +275,8 @@ a{color:var(--hp-auto)}
 .seg2{container-type:inline-size}.seg2 .sg-n{margin-right:4px}.seg2 .sg-l{overflow:hidden;text-overflow:ellipsis}@container (max-width:105px){.seg2 .sg-n{display:none}}@container (max-width:62px){.seg2 .sg-m{display:none}}@container (max-width:36px){.seg2 .sg-p,.seg2 .sg-l{display:none}}
 .rule{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end;margin:6px 0}
 .steps div{padding:3px 0}.ok{color:var(--hp-ok)}.bad{color:var(--hp-err)}
-@media(max-width:600px){.plot-x span:nth-child(2),.plot-x span:nth-child(4){display:none}.tl .row,.axis{grid-template-columns:80px 1fr}.tl .nm{font-size:12px}.two,.three{grid-template-columns:1fr}.seg-pick{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:430px){.chk .it{grid-template-columns:24px minmax(0,1fr)}.chk .it>:nth-child(3){grid-column:2}}
+@media(max-width:600px){.plot-x span:nth-child(2),.plot-x span:nth-child(4){display:none}.tl .row,.axis{grid-template-columns:80px 1fr}.tl .nm{font-size:12px}.two,.three{grid-template-columns:1fr}.three>.f{grid-column:auto!important}.seg-pick{grid-template-columns:repeat(2,1fr)}}
 `;
 
 
@@ -311,9 +324,18 @@ const setLocale = (hass) => {
   const l = (hass && hass.locale) || {}, lang = String(l.language || (hass && hass.language) || "en");
   let want = /^en\b/i.test(lang) ? (l.date_format === "MDY" ? "en-US" : "en-GB") : lang;
   try { new Intl.DateTimeFormat(want); } catch (e) { want = "en-GB"; }       // (a language the browser cannot write)
-  LOC = want;
+  const clock = { 12: "h12", 24: "h23" }[l.time_format];                      // the clock chosen in the profile (#1085)
+  LOC = clock ? new Intl.Locale(want, { hourCycle: clock }).toString() : want;
 };
 const loc = () => LOC;
+
+// Why a call failed, in words. While the connection is down Home Assistant's client answers with its whole reply
+// ({type: "result", error: {code: 3}}) or the bare number 3, which read "[object Object]" and "3" (#1093).
+const errText = (e) => {
+  const _t = t, x = (e && e.error) || e;
+  if (x === 3 || (x && x.code === 3)) return _t("util.connection_lost");
+  return (x && x.message) || String(x);
+};
 
 // one CSV cell, quoted; text that starts like a formula (a name typed as "=...", a register's text), not a number, is
 // prefixed with ' so a spreadsheet shows it rather than runs it
@@ -321,4 +343,4 @@ const loc = () => LOC;
 const csvBlob = (csv) => new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
 const csvCell = (c) => { let s = String(c ?? ""); if (/^[=+\-@\t\r]/.test(s) && !isFinite(Number(s))) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
 
-export { MODES, SERIES, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc };
+export { MODES, SERIES, UNITS, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };

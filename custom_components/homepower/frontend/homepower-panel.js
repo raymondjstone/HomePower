@@ -50,7 +50,9 @@ READY.catch(() => {});      // shown on the page by _init
 const pre = (s) => s;
 
 // What shows while the parts and the first data load (no dependency on the parts' styles).
-const SHELL_CSS = `:host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--paper-font-body1_-_font-family,Roboto,sans-serif)}
+const SHELL_CSS = `:host{display:block;background:var(--primary-background-color);color:var(--primary-text-color);min-height:100vh;font-family:var(--ha-font-family-body,var(--paper-font-body1_-_font-family,Roboto,sans-serif))}
+:host([safe]){box-sizing:border-box;padding:0 var(--safe-area-content-inset-right,var(--safe-area-inset-right,0px)) var(--safe-area-inset-bottom,0px) var(--safe-area-content-inset-left,var(--safe-area-inset-left,0px))}
+:host([safe]) header{border-top:var(--safe-area-inset-top,0px) solid transparent}
 header{display:flex;align-items:center;gap:12px;padding:12px 20px;background:var(--app-header-background-color,var(--primary-color));color:var(--app-header-text-color,#fff)}
 h1{font-size:20px;font-weight:500;margin:0;display:flex;align-items:center;gap:8px}
 .wait{display:flex;flex-direction:column;align-items:center;gap:14px;padding:64px 16px;color:var(--secondary-text-color);text-align:center}
@@ -65,6 +67,31 @@ const DASHBOARD_URL = "home-power";
 const DASHBOARD = { views: [{ type: "panel", path: "home-power", icon: "mdi:home-battery", cards: [{ type: "custom:homepower-page-card" }] }] };
 
 // What tells one control from another when the page is drawn again: the focused one is found by these
+// Which control in `box` has the keyboard, by what it does and its place among those alike; and the same one in what is drawn anew.
+const focusWhat = (e) => [e.tagName, ...FOCUS_BY.map((k) => e.getAttribute(k)), e.tagName === "SUMMARY" ? e.textContent : ""].join("\n");
+const focusAlike = (box, what) => [...box.querySelectorAll("button,a,input,select,textarea,summary,[tabindex]")].filter((e) => focusWhat(e) === what);
+const focusPlace = (box, e) => { if (!e || !box.contains(e)) return null; const what = focusWhat(e); return { what, nth: focusAlike(box, what).indexOf(e) }; };
+// Tables and logs wider or longer than their box, with nothing in them to tab to: the keyboard can go to the box and scroll it (Safari
+// does not do that by itself, #972). Looked for when Tab is pressed, so that drawing the page measures nothing.
+const reachScrollers = (root) => {
+  for (const b of root.querySelectorAll(".tblw,.log,[style*='overflow:auto']")) {
+    if ((b.scrollWidth <= b.clientWidth && b.scrollHeight <= b.clientHeight) || b.querySelector("button,a,input,select,textarea,summary")) continue;
+    const head = b.closest(".card,.modal")?.querySelector("h2,h3");
+    b.tabIndex = 0; b.setAttribute("role", "group");
+    if (head) b.setAttribute("aria-label", head.textContent.trim());
+  }
+};
+// The boxes on the page that scroll by themselves (the row of tabs, wide tables, lists), each under a name it has again once the page is
+// drawn anew: its class and its card's heading. Those scrolled keep their place (#1115).
+const scrollers = (box) => {
+  const seen = {};
+  return [...box.querySelectorAll("nav,.tblw,.log,.set-res,[style*='overflow:auto']")].map((e) => {
+    const k = `${e.className || e.localName}|${(e.closest(".card")?.querySelector("h2,h3") || {}).textContent || ""}`;
+    seen[k] = (seen[k] || 0) + 1;
+    return [`${k}|${seen[k]}`, e];
+  });
+};
+const focusAgain = (box, place) => { if (place && place.what.startsWith("DIV")) reachScrollers(box); const e = place && focusAlike(box, place.what)[place.nth]; if (e) e.focus({ preventScroll: true }); return !!e; };
 const FOCUS_BY = ["id", "data-act", "data-id", "data-tab", "data-k", "data-dir", "data-flag", "data-i", "data-chart", "data-key", "data-m", "data-r", "data-h"];
 
 class HomePowerPanel extends HTMLElement {
@@ -99,6 +126,7 @@ class HomePowerPanel extends HTMLElement {
     const lang = (h && ((h.locale && h.locale.language) || h.language)) || "en";
     if (lang === this._lang) return;
     this._lang = lang;
+    this.lang = "en"; this.dir = "ltr";             // English text is laid out as English, whatever Home Assistant's direction (#1031)
     let local = null;
     try {
       await READY;
@@ -109,10 +137,11 @@ class HomePowerPanel extends HTMLElement {
     }
     if (this._lang !== lang) return;                // changed again while this one loaded
     U.setTexts(null, local);
+    if (local) { this.lang = lang; this.removeAttribute("dir"); }      // a translation: Home Assistant's own direction
     if (this._loaded) this._render();
   }
 
-  set panel(v) {}
+  set panel(v) { this._panel = v; if (this.isConnected) this._keepClear(); }
 
   set route(v) {}
 
@@ -121,10 +150,23 @@ class HomePowerPanel extends HTMLElement {
     if (this._unsub) { this._unsub.then?.((u) => u(), () => {}); this._unsub = null; }
     clearInterval(this._timer);
     this._timer = null;
+    if (this._onBack) this._win.removeEventListener("popstate", this._onBack);
+  }
+
+  // On a phone whose screen goes behind the status bar, the notch and the bottom edge, the page keeps clear of them itself (the
+  // top bar's colour fills the space above it, also when scrolled): #1078. Not in a dashboard, whose own toolbar is above it,
+  // nor inside a Home Assistant that already left that room (its files new, itself not restarted yet).
+  _keepClear() {
+    const box = this.parentElement;
+    this.toggleAttribute("safe", !!(this._panel && this._panel.config && this._panel.config._panel_custom) && !(box && box.style.paddingTop));
   }
 
   // Home Assistant may detach the panel (a hidden tab) and attach the same element again later: pick the live feed up again.
   connectedCallback() {
+    this._keepClear();
+    this._win.addEventListener("popstate", this._onBack ||= () => this._back());
+    this._goingBack = false;
+    this._formLeft();                     // (the page loaded again with a form open: the step made for it goes)
     if (!this._parts || this._timer || !this._hass) return;          // still starting (_init sets it all up) or never left
     this._timer = setInterval(() => this._tick(false), 2000);
     if (!this._loaded) return;            // left before the first load worked: the timer retries it, then subscribes
@@ -157,17 +199,23 @@ class HomePowerPanel extends HTMLElement {
       this._shell(pre(`HomePower's panel could not load (${e.message || e}). This usually clears after a refresh; if not, restart Home Assistant.`), true);
       return;
     }
-    this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="app"></div><div id="modal"></div>`;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style><div id="app"></div><div id="modal"></div><div id="tip" role="status" hidden></div>`;
     // Whatever is drawn (pages, dialogs, the parts of the battery form filled in later), each field's label is linked to it.
     if (!this._labelObs && typeof MutationObserver !== "undefined") {
       this._labelObs = new MutationObserver(() => { this._linkLabels(this.shadowRoot); this._plotRehover(); });
       this._labelObs.observe(this.shadowRoot, { childList: true, subtree: true });
     }
-    this.shadowRoot.addEventListener("click", (e) => this._click(e));
+    this.shadowRoot.addEventListener("click", (e) => { this._press = false; this._click(e); });
+    this.shadowRoot.addEventListener("pointerdown", (e) => { this._finger = e.pointerType === "touch"; });
+    this.shadowRoot.addEventListener("click", (e) => this._tipTap(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
     this.shadowRoot.addEventListener("focusin", (e) => this._fillEntityList(e.target));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._reserveHold(e));
+    this.shadowRoot.addEventListener("pointerdown", () => this._pressed());
+    // The wheel scrolls the page; over a number field being edited it would count that number up or down, unnoticed (#1122).
+    this.shadowRoot.addEventListener("wheel", (e) => { const a = this.shadowRoot.activeElement; if (a && a === e.target && a.type === "number") a.blur(); }, { passive: true });
+    for (const k of ["focusin", "input", "keydown", "pointerdown"]) this.shadowRoot.addEventListener(k, () => { this._handAt = Date.now(); });
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
     for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)
     this.shadowRoot.addEventListener("pointerout", (e) => this._plotOut(e));
@@ -184,7 +232,7 @@ class HomePowerPanel extends HTMLElement {
   _subscribe() {
     // the old subscription (if any) is dropped first; it may already be dead (Home Assistant restarted), so failing is fine
     if (this._unsub) this._unsub.then?.((u) => { try { Promise.resolve(u()).catch(() => {}); } catch (e) { /* already gone */ } }, () => {});
-    const p = this._hass.connection.subscribeMessage((msg) => { const ev = this._received(msg); this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); if (ev.paused !== undefined) this.data.paused = ev.paused; this._tick(true); this._followConfig(ev.config_tag); }, this._allParts ? { type: "homepower/subscribe" } : { type: "homepower/subscribe", changes: true });
+    const p = this._hass.connection.subscribeMessage((msg) => { const ev = this._received(msg); this._checkVersion(ev.asset_tag); this.live = ev; this._liveAt = Date.now(); for (const k of ["paused", "safe"]) if (ev[k] !== undefined) this.data[k] = ev[k]; this._tick(true); this._followConfig(ev.config_tag); }, this._allParts ? { type: "homepower/subscribe" } : { type: "homepower/subscribe", changes: true });
     this._unsub = p;
     Promise.resolve(p).catch(() => { this._allParts = !this._allParts; if (this._unsub === p) this._unsub = null; });   // refused (still starting): subscribe again later
   }
@@ -247,7 +295,7 @@ class HomePowerPanel extends HTMLElement {
       this._loaded = true;
       this._loadError = null;                       // a later success clears an earlier failure
     } catch (e) {
-      this._loadError = e.message || String(e);
+      this._loadError = U.errText(e);
     }
     this._render();
   }
@@ -271,11 +319,11 @@ class HomePowerPanel extends HTMLElement {
     return `<span class="chip bad">${_t("panel.offline")}</span>${U.helpLink("offline")}`;
   }
 
-  // A power entity in W: a kW sensor read as it stands would show 1000 times too small (the server scales it the same way).
+  // A power entity in W, whatever unit it is shown in: a kW sensor read as it stands would show 1000 times too small (the server scales it the same way).
   _watts(eid) {
     const v = this._num(eid);
-    const unit = v == null ? "" : String((this._hass.states[eid].attributes || {}).unit_of_measurement || "").trim().toLowerCase();
-    return unit === "kw" ? v * 1000 : v;
+    const unit = v == null ? "" : String((this._hass.states[eid].attributes || {}).unit_of_measurement || "").trim();
+    return v == null ? v : v * (U.UNITS.power[unit] ?? (/^kw$/i.test(unit) ? 1000 : 1));
   }
 
   _reading(d) {
@@ -289,14 +337,10 @@ class HomePowerPanel extends HTMLElement {
     // Whichever control entity this battery family has tells us whether it is reachable.
     const probe = ["mode", "work_mode", "engage", "backup_reserve", "soc"].find((k) => e[k]);
     const online = probe ? !bad(probe) : false;
-    let p;
-    if (e.charge_power || e.discharge_power) {
-      const ch = this._watts(e.charge_power), dis = this._watts(e.discharge_power);
-      p = ch == null && dis == null ? null : (ch || 0) - (dis || 0);
-    } else {
-      p = this._watts(e.power);
-      if (p != null && d.invert_power) p = -p;
-    }
+    let p = this._watts(e.power);
+    if (p != null && d.invert_power) p = -p;
+    // no battery power sensor (an EcoFlow power station through EcoFlow-Cloud): as HomePower works it out (#943)
+    if (p == null && online && lv.online && !lv.stale) p = lv.power_w ?? null;
     // its integration reports it unavailable, but not for long yet: waiting, not offline (the same rule as a direct battery)
     return { soc: this._num(e.soc), power: p, online, waiting: !online && lv.link === "stale", lv };
   }
@@ -343,12 +387,12 @@ class HomePowerPanel extends HTMLElement {
       this._resubAt = now;
       this._subscribe();
     }
-    if (this._modal) return;
+    if (this._modal || this._selecting(now) || this._typing(now)) return;
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
     this._reservesDue();
-    if (["overview", "flow", "inverters", "meters", "sockets", "powercuts"].includes(this.tab)) this._render();
+    if (["overview", "flow", "schedules", "inverters", "meters", "sockets", "powercuts"].includes(this.tab)) this._render();
     else if (this.tab === "settings") this._pcPatch();
     else if (["plan", "insights", "diagnostics", "ihd"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
@@ -357,6 +401,7 @@ class HomePowerPanel extends HTMLElement {
     if (this._modal) return;
     this._lastTabLoad = Date.now();
     this._tabError = null;
+    const no = (this._tabLoads = (this._tabLoads || 0) + 1);      // (another tab, or day, picked while this is still loading: #1069)
     try {
       if (this.tab === "inverters") this._loadReserves().then(() => { if (this.tab === "inverters" && !this._modal) this._render(); });      // (a battery slow to answer holds nothing up)
       if (this.tab === "meters" || this.tab === "inverters") await this._loadFoundMeters(false);     // Inverters lists found plug-in solar too
@@ -367,10 +412,12 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "insights") {
         this._energyPrefs = await this._hass.callWS({ type: "energy/get_prefs" }).catch(() => null);   // the Energy dashboard's set-up
         await this._loadHistory();
-        this._tariffs = await this._hass.callWS({ type: "homepower/tariffs/compare", days: 30 }).catch((e) => ({ error: e.message || String(e) }));
-        this._solarCmp = await this._hass.callWS({ type: "homepower/solar_forecast", days: 30, ...(this._solarDay ? { day: this._solarDay } : {}) }).catch(() => null);
+        this._tariffs = await this._hass.callWS({ type: "homepower/tariffs/compare", days: 30 }).catch((e) => ({ error: U.errText(e) }));
+        const day = this._solarDay;
+        const cmp = await this._hass.callWS({ type: "homepower/solar_forecast", days: 30, ...(day ? { day } : {}) }).catch(() => null);
+        if (day === this._solarDay) this._solarCmp = cmp;
       }
-    } catch (e) { this._tabError = e.message || String(e); }
+    } catch (e) { if (no === this._tabLoads) this._tabError = U.errText(e); }
     if (!this._modal) this._render();
   }
 
@@ -390,10 +437,38 @@ class HomePowerPanel extends HTMLElement {
     } catch (e) { /* storage unavailable: the panel opens on Overview as usual */ }
   }
 
+  // A button held down stays the same button until it is let go: drawn anew in between, the press would do nothing (#1116).
+  _pressed() {
+    if (this._press) return;
+    this._press = true;
+    const ends = ["pointerup", "pointercancel", "blur"];
+    const end = () => {
+      for (const k of ends) window.removeEventListener(k, end, true);
+      setTimeout(() => { this._press = false; if (this._late) { this._late = false; if (!this._modal) this._render(); } }, 60);      // (the click comes after it)
+    };
+    for (const k of ends) window.addEventListener(k, end, true);
+  }
+
+  // Text on the page is selected (to copy it): readings wait for it, for half a minute at most.
+  _selecting(now) {
+    const s = this.shadowRoot.getSelection ? this.shadowRoot.getSelection() : document.getSelection && document.getSelection();
+    if (!s || s.isCollapsed || !s.anchorNode || !this.shadowRoot.contains(s.anchorNode)) { this._selAt = 0; return false; }
+    this._selAt = this._selAt || now;
+    return now - this._selAt < 30000;
+  }
+
+  // A field on the page is being typed or chosen in: drawn anew, its open list would shut and its cursor jump to the end. Readings
+  // wait until it is left, or until nothing has been done in it for a quarter of a minute.
+  _typing(now) {
+    const e = this.shadowRoot.activeElement;
+    return !!e && e.matches("input:not([type=checkbox]):not([type=radio]), select, textarea") && now - (this._handAt || 0) < 15000;
+  }
+
   // ---- rendering -------------------------------------------------------
   _render() {
     const app = this.shadowRoot.getElementById("app");
     if (!app || this._rsvDrag) return;                 // (a reserve's handle is being dragged, #788)
+    if (this._press && !this._keepForm && this._drawnTab === this.tab) { this._late = true; return; }      // (drawn when the press ends: below)
     this._lastRender = Date.now();
     const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["inverters", "mdi:home-battery", _t("panel.inverters")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ...(this._pcOn() ? [["powercuts", "mdi:transmission-tower-off", _t("panel.power_cuts")]] : []), ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")], ["help", "mdi:help-circle-outline", _t("panel.help")]];
     if (this._loaded) this._rememberTab(tabs.map((x) => x[0]));
@@ -419,7 +494,7 @@ class HomePowerPanel extends HTMLElement {
       if (String(e) !== this._lastDrawError) { this._lastDrawError = String(e); console.error("HomePower: could not draw the", this.tab, "tab", e); }
       const where = ((e && e.stack) || "").split("\n").slice(0, 3).join("\n");
       body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>${_t("panel.this_tab_could_not_be_shown")}</h3>
-        <p>${_t("panel.something_in_the_current_readings_tripped", { p0: esc(this.tab) })}</p><pre style="white-space:pre-wrap;text-align:left;font-size:12px">${esc(String((e && e.message) || e))}
+        <p>${_t("panel.something_in_the_current_readings_tripped", { p0: esc(this.tab) })}</p><pre style="white-space:pre-wrap;text-align:left;font-size:12px">${esc(U.errText(e))}
 ${esc(where)}</pre></div>`;
     }
     const paused = !!this.data.paused;
@@ -449,14 +524,22 @@ ${esc(where)}</pre></div>`;
     const apTyped = [...app.querySelectorAll('[id^="ap-"]')].filter((e) => e.tagName !== "DATALIST").map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]);
     // Keyboard focus survives a redraw (readings arrive every few seconds): the same control, found by what it does, is focused again.
     // Several alike (a section's opening line, a chart's Download link): the one at the same place among them.
-    const what = (e) => [e.tagName, ...FOCUS_BY.map((k) => e.getAttribute(k)), e.tagName === "SUMMARY" ? e.textContent : ""].join("\n");
-    const alike = (is) => [...app.querySelectorAll("button,a,input,select,textarea,summary,[tabindex]")].filter((e) => what(e) === is);
-    const had = this.shadowRoot.activeElement, focusKey = had && app.contains(had) ? what(had) : null, nth = focusKey ? alike(focusKey).indexOf(had) : -1;
+    const place = focusPlace(app, this.shadowRoot.activeElement);
     // Open sections (<details>) stay open: readings redraw the page every few seconds, which would otherwise shut them again.
     const opened = new Map([...app.querySelectorAll("details")].map((e) => [(e.querySelector("summary") || {}).textContent, e.open]));
+    const scrolled = new Map(scrollers(app).filter(([k, e]) => (e.scrollLeft || e.scrollTop) && (this._drawnTab === this.tab || k.startsWith("nav|"))).map(([k, e]) => [k, [e.scrollLeft, e.scrollTop]]));
     app.innerHTML = html;
     for (const e of app.querySelectorAll("details")) { const k = (e.querySelector("summary") || {}).textContent; if (opened.has(k)) e.open = opened.get(k); }
-    if (nth >= 0) alike(focusKey)[nth]?.focus({ preventScroll: true });
+    focusAgain(app, place);
+    if (scrolled.size) for (const [k, e] of scrollers(app)) if (scrolled.has(k)) [e.scrollLeft, e.scrollTop] = scrolled.get(k);
+    if (this._drawnTab !== this.tab) {                 // another tab: its button in view, when the row of tabs is wider than the screen
+      this._drawnTab = this.tab;
+      const nav = app.querySelector("nav"), on = nav && nav.querySelector(".on");
+      if (on) {
+        const n = nav.getBoundingClientRect(), b = on.getBoundingClientRect();
+        if (b.right > n.right) nav.scrollLeft += b.right - n.right + 24; else if (b.left < n.left) nav.scrollLeft -= n.left - b.left + 24;
+      }
+    }
     if (typed) { const now = [...app.querySelectorAll('[id^="st-"]')]; for (const [id, v] of typed) { const e = now.find((x) => x.id === id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } } }
     if (lists) this._restoreLists(lists);
     for (const [id, v] of apTyped) { const e = app.querySelector("#" + id); if (e) { if (e.type === "checkbox") e.checked = v; else e.value = v; } }
@@ -490,9 +573,74 @@ ${esc(where)}</pre></div>`;
     }
   }
 
-  _openModal(html) { this._modal = true; this.shadowRoot.getElementById("modal").innerHTML = html; }
+  // A form or sheet over the page: the keyboard goes into it, the page behind is out of its reach, and when it closes the keyboard
+  // is back on the button that opened it (#970).
+  _openModal(html) {
+    const app = this.shadowRoot.getElementById("app");
+    if (!this._modal) { this._opener = focusPlace(app, this.shadowRoot.activeElement); this._modalEdited = false; }
+    this._modal = true;
+    this._formStep();
+    app.toggleAttribute("inert", true);
+    this._modalHtml(html);
+  }
 
-  _closeModal() { this._modal = null; this.shadowRoot.getElementById("modal").innerHTML = ""; this._render(); if (this._staleTag) this._checkVersion(this._staleTag); }
+  // A phone's Back button closes the form, as it does Home Assistant's own dialogs, rather than leave the page (#1086): an open
+  // form is a step in the browser's history, which goes again when the form closes another way.
+  get _win() { return this.ownerDocument.defaultView; }
+
+  _formStep() { if (!this._win.history.state?.homepowerForm) this._win.history.pushState({ homepowerForm: true }, ""); }
+
+  _formLeft() {
+    if (this._modal || this._goingBack || !this.isConnected || !this._win.history.state?.homepowerForm) return;
+    this._goingBack = true;
+    this._win.history.back();
+  }
+
+  _back() {
+    const own = this._goingBack;
+    this._goingBack = false;
+    if (!this._modal || this._win.history.state?.homepowerForm) return;    // (a Home Assistant dialog over the form closed)
+    if (own || this._modalEdited) this._formStep();            // a form opened meanwhile, or changed and not saved (as Escape): it stays
+    else this._closeModal();
+  }
+
+  // What the open form shows, drawn (again): the same control keeps the keyboard, else the form itself has it.
+  _modalHtml(html) {
+    const box = this.shadowRoot.getElementById("modal"), place = focusPlace(box, this.shadowRoot.activeElement);
+    box.innerHTML = html;
+    const m = box.querySelector(".modal");
+    if (!m) return;
+    m.tabIndex = -1; m.setAttribute("aria-modal", "true");
+    if (!focusAgain(box, place)) m.focus({ preventScroll: true });
+  }
+
+  _closeModal() {
+    const app = this.shadowRoot.getElementById("app"), opener = this._opener;
+    this._modal = this._opener = null;
+    this.shadowRoot.getElementById("modal").innerHTML = "";
+    app.toggleAttribute("inert", false);
+    this._render();
+    focusAgain(app, opener);
+    setTimeout(() => this._formLeft(), 0);                    // (not when another form opens straight after)
+    if (this._staleTag) this._checkVersion(this._staleTag);
+  }
+
+  // What button t was pressed for is done: its form closes. A form closed meanwhile and another opened: that one stays (#1068).
+  _formDone(t) { if (t.closest("#modal")) this._closeModal(); else this._render(); }
+
+  // Something in the open form was changed: Escape no longer closes it. (Not by looking about in it, nor by what is saved at once.)
+  _noteEdit(t, act) {
+    if (this._modal && t.closest && t.closest("#modal") && !/^(close|edit-battery|battery-details|hist.*|socdur|setting-set|ha-set)$/.test(act || "")) this._modalEdited = true;
+  }
+
+  // The first of these number boxes holding what its own limits do not allow, said in words ("": all of them are fine, #1125).
+  _outOfRange(...ids) {
+    for (const e of ids.map((id) => this.shadowRoot.getElementById(id))) {
+      const lo = +e.min, hi = +e.max;
+      if (!e.value.trim() ? e.validity && e.validity.badInput : !(+e.value >= lo && +e.value <= hi)) return _t("panel.enter_a_number_from_to", { what: e.closest(".f").querySelector("label").textContent, lo, hi });
+    }
+    return "";
+  }
 
   _err(m) { const e = this.shadowRoot.getElementById("m-err"); if (e) e.textContent = m; }
 
@@ -513,6 +661,19 @@ ${esc(where)}</pre></div>`;
     catch (e) { return new Date().toISOString().slice(0, 10); }
   }
 
+  // A setting's key in what the server says: shown as the label it has on the page.
+  _named(m) {
+    return String(m).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (k) => {
+      const e = this.shadowRoot.getElementById(`st-${k}`), lab = (e?.closest(".f")?.querySelector("label") || e?.closest("label"))?.textContent.trim();
+      return lab ? `"${lab}"` : k;
+    });
+  }
+
+  _restored(res) {
+    const a = res.added || {}, left = (res.skipped || []).map((x) => (x.startsWith("settings: ") ? this._named(x) : x));      // (#1102)
+    alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + (left.length ? _t("panel.skipped", { p0: left.join("\n- ") }) : ""));
+  }
+
   // HomePower's update, with Settings > offer updates on (#281): what is newer, its notes, Install; then the restart it needs.
   _updateStrip() {
     const u = this.live.update;
@@ -528,8 +689,21 @@ ${esc(where)}</pre></div>`;
   }
 
   async _call(msg, errTarget, wantResult) {
-    try { const res = await this._hass.callWS(msg); return wantResult ? res : true; }
-    catch (e) { (errTarget || ((m) => this._err(m)))(e.message || String(e)); return false; }
+    const box = this.shadowRoot.getElementById("m-err");
+    // A button clicked twice: its command goes once, and the first click alone tells how it went (#1117).
+    const same = JSON.stringify(msg), under = this._underWay = this._underWay || new Map();
+    if (under.has(same)) {
+      const res = await under.get(same).catch(() => false);
+      return wantResult && !/\/(save|delete)$/.test(msg.type) ? res : false;
+    }
+    try {
+      const asked = this._hass.callWS(msg); under.set(same, Promise.resolve(asked));
+      try { const res = await asked; return wantResult ? res : true; } finally { under.delete(same); }
+    }
+    catch (e) {      // (the form it is about closed meanwhile: told on its own, not in another form)
+      (errTarget || ((m) => { if (box && box.isConnected === false) alert(m); else this._err(m); }))(U.errText(e));
+      return false;
+    }
   }
 
   // What the dashboard at this address holds: "page" (the Home Power page card, whatever else was added), "none" (nothing saved, or
@@ -537,18 +711,26 @@ ${esc(where)}</pre></div>`;
   async _dashboardHas(url, say) {
     let c;
     try { c = await this._hass.callWS({ type: "lovelace/config", url_path: url }); }
-    catch (e) { if (e && e.code === "config_not_found") return "none"; say((e && e.message) || String(e)); return "error"; }
+    catch (e) { if (e && e.code === "config_not_found") return "none"; say(U.errText(e)); return "error"; }
     if (c && c.strategy && c.strategy.type === "custom:homepower") return "none";
     return JSON.stringify(c || {}).includes('"custom:homepower-page-card"') ? "page" : "other";
   }
 
-  // A figure that opens a popup (role="button" on a card, not a real button) opens with Enter or Space too; Escape closes the
-  // history popup (only that one: the others may hold unsaved edits).
+  // A figure that opens a popup (role="button" on a card, not a real button) opens with Enter or Space too; Escape closes a
+  // form or popup, unless something in it was changed and not saved.
   _key(e) {
     if (e.key === "Enter" && e.target && e.target.dataset && e.target.dataset.rsvn) { e.preventDefault(); this._reserveSet(e.target.dataset.rsvn, false); return; }
-    if (e.key === "Escape" && this._modal && this.shadowRoot.querySelector(".modal.hist")) { e.preventDefault(); this._closeModal(); return; }
+    if (e.key === "Tab") return reachScrollers(this.shadowRoot);
+    if (e.key === "Escape" && this._modal && !this._modalEdited) { e.preventDefault(); this._closeModal(); return; }
     const t = e.target;
     if (e.key === "Enter" && t && t.id === "set-q") { const first = this.shadowRoot.querySelector("#set-found button"); e.preventDefault(); if (first) first.click(); return; }
+    // Enter in a form's field: its main button (#1118). Not while a word is being composed, nor where Enter picks a suggestion.
+    if (e.key === "Enter" && !e.isComposing && this._modal && t && t.matches && t.matches("#modal input:not([type=checkbox]):not([type=radio]):not([type=file]):not([list])")) {
+      const main = this.shadowRoot.querySelector("#modal .btn.pri[data-act*=save]");
+      e.preventDefault();
+      if (main && !main.disabled) main.click();
+      return;
+    }
     if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button" && t.dataset.act) { e.preventDefault(); t.click(); }
   }
 
@@ -561,12 +743,23 @@ ${esc(where)}</pre></div>`;
     return !!bad;
   }
 
+  // A label's explanation (its title) appears when the mouse rests on it, which a finger cannot do: a tap shows it at the foot of
+  // the page, until the next tap (#1080). Buttons and fields keep their own tap.
+  _tipTap(e) {
+    const box = this.shadowRoot.getElementById("tip"), el = this._finger ? e.target.closest("[title]") : null;
+    const text = el && !e.target.closest("button,a,input,select,textarea,label,summary,[data-act],[data-tab]") ? el.getAttribute("title") : "";
+    const shut = !text || (!box.hidden && box.textContent === text);
+    box.textContent = shut ? "" : text;
+    box.hidden = shut;
+  }
+
   async _click(e) {
     const bg = e.target.closest("[data-close-bg]");
     if (bg && e.target === bg) return this._closeModal();
     const t = e.target.closest("[data-tab],[data-act]");
     if (!t) return;
     this._touch(t);
+    this._noteEdit(t, t.dataset.act);
     if (t.dataset.tab) { this._setQ = ""; this._touched.clear(); this.tab = t.dataset.tab; this._render(); return this._tabLoad(); }     // (the settings search starts afresh)
     const { act, id } = t.dataset;
     if (/(^|-)save(-|$)/.test(act || "") && this._unreadable(t)) return;
@@ -599,10 +792,12 @@ ${esc(where)}</pre></div>`;
         const ids = [...r.querySelectorAll('input[name="o-dev"]:checked')].map((x) => x.value);
         if (!ids.length) return this._err(_t("panel.pick_at_least_one_battery"));
         const charging = mode === "charge", moving = charging || mode === "discharge";
+        const wrong = this._outOfRange(...(moving ? ["o-pw"] : []), ...(charging ? ["o-soc"] : []));
+        if (wrong) return this._err(wrong);
         const num = (id) => { const v = r.getElementById(id).value.trim(); return v === "" ? null : +v; };     // a cleared box means "not set", not 0
         if (!(await this._call({ type: "homepower/override", device_ids: ids, mode, power_w: moving ? num("o-pw") : null,
               target_soc: charging ? num("o-soc") : null, minutes: +r.getElementById("o-min").value }))) return;
-        return this._closeModal();
+        return this._formDone(t);
       }
       case "safe": {
         const next = !this.data.safe;
@@ -670,17 +865,16 @@ ${esc(where)}</pre></div>`;
         if (!s.id) return this._err(_t("panel.give_the_schedule_a_name"));
         if (orig !== s.id && this.data.schedules.some((x) => x.id === s.id)) return this._err(_t("panel.a_schedule_with_that_name_already"));
         if (orig) s.enabled = (this.data.schedules.find((x) => x.id === orig) || {}).enabled !== false;
-        const saved = await this._call({ type: "homepower/schedule/save", schedule: s, new: orig !== s.id }, undefined, true);
+        const saved = await this._call({ type: "homepower/schedule/save", schedule: s, new: orig !== s.id, ...(orig && orig !== s.id ? { was: orig } : {}) }, undefined, true);
         if (!saved) return;
-        if (orig && orig !== s.id) await this._call({ type: "homepower/schedule/delete", schedule_id: orig });
-        await this._reload(); this._closeModal();
+        await this._reload(); this._formDone(t);
         if ((saved.warnings || []).length) alert(_t("panel.saved_but_note") + saved.warnings.join("\n\n"));
         return;
       }
       case "del-schedule":
         if (!confirm(_t("panel.delete_schedule", { id }))) return;
         if (!(await this._call({ type: "homepower/schedule/delete", schedule_id: id }))) return;      // an error stays on screen (the dialog stays open)
-        await this._reload(); return this._closeModal();
+        await this._reload(); return this._formDone(t);
       case "add-battery": {
         this._editingId = null;                    // a cancelled edit must not leak its id into a new battery's test
         const first = (this._cat.profiles[0] || {}).id || "custom";
@@ -699,11 +893,13 @@ ${esc(where)}</pre></div>`;
       case "whatif-run": {
         const r = this.shadowRoot, g = (k, d = 0) => { const v = r.getElementById("wi-" + k).value; return v === "" ? d : +v; };
         const inn = { br: g("br"), bc: g("bc"), ar: g("ar"), ac: g("ac"), ak: g("ak"), as: g("as", 100) };     // (an emptied solar box: no change)
+        const wrong = this._outOfRange("wi-br", "wi-bc", "wi-ar", "wi-ac", "wi-ak", "wi-as");
+        if (wrong) { this._whatif = { in: inn, error: wrong }; return this._render(); }
         try {
           const res = await this._hass.callWS({ type: "homepower/whatif", days: 30, base: { reserve: inn.br, cheap: inn.bc },
             alt: { reserve: inn.ar, cheap: inn.ac, add_kwh: inn.ak, solar_pct: inn.as } });    // (#363: more battery, more solar)
           this._whatif = { in: inn, ran: inn, result: res };     // (ran: what the result is for, whatever is typed after)
-        } catch (e) { this._whatif = { in: inn, error: e.message || String(e) }; }
+        } catch (e) { this._whatif = { in: inn, error: U.errText(e) }; }
         return this._render();
       }
       case "watch-start": return this._watchStart(id);
@@ -770,9 +966,7 @@ ${esc(where)}</pre></div>`;
         const res = await this._call({ type: "homepower/backups/restore", name: id }, (m) => { if (msg) msg.textContent = m; }, true);
         if (!res) return;
         await this._reload();
-        const a = res.added || {};
-        alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + ((res.skipped || []).length ? _t("panel.skipped", { p0: res.skipped.join("\n- ") }) : ""));
-        return;
+        return this._restored(res);
       }
       case "scan-ports": return this._scanPorts(false);
       case "scan-ports-wide": return this._scanPorts(true);
@@ -800,7 +994,7 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "appliance-cancel":
-        if (await this._call({ type: "homepower/appliance/cancel", id }, (m) => alert(m))) await this._reload();
+        if (await this._call({ type: "homepower/appliance/cancel", run_id: id }, (m) => alert(m))) await this._reload();
         return;
       case "trial-stop":
         if (await this._call({ type: "homepower/trial/stop", device_id: id, keep: t.dataset.keep === "1" }, (m) => alert(m))) await this._reload();
@@ -824,13 +1018,13 @@ ${esc(where)}</pre></div>`;
         if (!d.name) return this._err(_t("panel.give_the_battery_a_name"));
         if (!t.dataset.id && this.data.devices.some((x) => x.device_id === d.device_id)) return this._err(_t("panel.a_battery_with_that_name_already"));
         if (!(await this._call({ type: "homepower/device/save", device: d, new: !t.dataset.id }))) return;     // the dialog stays open: Test still tests this battery
-        this._editingId = null;
-        await this._reload(); return this._closeModal();
+        if (t.closest("#modal")) this._editingId = null;
+        await this._reload(); return this._formDone(t);
       }
       case "del-battery":
         if (!confirm(_t("panel.remove_this_battery_from_homepower_the"))) return;
         if (!(await this._call({ type: "homepower/device/delete", device_id: id }))) return;          // e.g. "could not be handed back": say so, do not close
-        await this._reload(); return this._closeModal();
+        await this._reload(); return this._formDone(t);
       case "settings-sub": return this._settingsSub(id);
       case "settings-found": return this._settingFound(t.dataset.k, t.dataset.i);
       case "powercuts-refresh": return this._pcRefresh(t);
@@ -839,11 +1033,7 @@ ${esc(where)}</pre></div>`;
       case "help-go": return this._helpGo(id, t.dataset.sub);
       case "save-settings": {     // one sub-tab's settings (id), saved on their own
         const msg = this.shadowRoot.getElementById(`g-msg-${id}`);
-        const named = (m) => String(m).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (k) => {     // a setting's key in an error: shown as its label
-          const lab = this.shadowRoot.getElementById(`st-${k}`)?.closest(".f")?.querySelector("label")?.textContent;
-          return lab ? `"${lab}"` : k;
-        });
-        const ok = await this._call({ type: "homepower/settings/save", settings: this._collectSettings(id) }, (m) => { msg.style.color = ""; msg.textContent = named(m); });
+        const ok = await this._call({ type: "homepower/settings/save", settings: this._collectSettings(id) }, (m) => { msg.style.color = ""; msg.textContent = this._named(m); });
         if (ok) {
           for (const k of [...this._touched]) { const e = this.shadowRoot.getElementById(k); if (!e || e.closest(`.setpane[data-sub="${id}"]`)) this._touched.delete(k); }
           this._savedNote = id;     // survives the re-render that follows
@@ -855,7 +1045,7 @@ ${esc(where)}</pre></div>`;
       }
       case "ord-up": { const row = t.closest(".ord"); if (row.previousElementSibling) row.parentNode.insertBefore(row, row.previousElementSibling); return; }
       case "ord-down": { const row = t.closest(".ord"); if (row.nextElementSibling) row.parentNode.insertBefore(row.nextElementSibling, row); return; }
-      case "add-rule": { this._touched.add("st-rules"); this.shadowRoot.getElementById("st-rules").insertAdjacentHTML("beforeend", this._ruleRow({ block: "discharge" })); return; }
+      case "add-rule": { this._touched.add("st-load_rules"); this.shadowRoot.getElementById("st-load_rules").insertAdjacentHTML("beforeend", this._ruleRow({ block: "discharge" })); return; }
       case "del-rule": { t.closest(".rule").remove(); return; }
       case "flag":
         if (await this._call({ type: "homepower/flag", flag: t.dataset.flag, enabled: t.dataset.on === "1" }, (m) => alert(m))) { this.live[t.dataset.flag] = t.dataset.on === "1"; this._keepForm = true; this._render(); this._keepForm = false; }
@@ -867,17 +1057,16 @@ ${esc(where)}</pre></div>`;
         if (!g.id) return this._err(_t("panel.give_the_goal_a_name"));
         if (orig !== g.id && (this.data.goals || []).some((x) => x.id === g.id)) return this._err(_t("panel.a_goal_with_that_name_already"));
         if (orig) g.enabled = ((this.data.goals || []).find((x) => x.id === orig) || {}).enabled !== false;
-        const saved = await this._call({ type: "homepower/goal/save", goal: g, new: orig !== g.id }, undefined, true);
+        const saved = await this._call({ type: "homepower/goal/save", goal: g, new: orig !== g.id, ...(orig && orig !== g.id ? { was: orig } : {}) }, undefined, true);
         if (!saved) return;
-        if (orig && orig !== g.id) await this._call({ type: "homepower/goal/delete", goal_id: orig });
-        await this._reload(); this._closeModal(); this._tabLoad();
+        await this._reload(); this._formDone(t); this._tabLoad();
         if ((saved.warnings || []).length) alert(_t("panel.saved_but_note") + saved.warnings.join("\n\n"));
         return;
       }
       case "del-goal":
         if (!confirm(_t("panel.delete_goal", { id }))) return;
         if (!(await this._call({ type: "homepower/goal/delete", goal_id: id }))) return;
-        await this._reload(); this._closeModal(); return this._tabLoad();
+        await this._reload(); this._formDone(t); return this._tabLoad();
       case "range": this._range = t.dataset.r; return this._tabLoad();
       case "solar-day": this._solarDay = t.dataset.day || null; return this._tabLoad();
       case "setup-test": this.tab = "diagnostics"; this._render(); await this._tabLoad(); return this._runTest(id);
@@ -920,14 +1109,13 @@ ${esc(where)}</pre></div>`;
         const sc = this._collectScene(), orig = t.dataset.orig;
         if (!sc.name) return this._err(_t("panel.give_the_scene_a_name"));
         if (orig !== sc.name && (this.data.scenes || []).some((x) => x.name === sc.name)) return this._err(_t("panel.a_scene_with_that_name_already"));
-        if (!(await this._call({ type: "homepower/scene/save", scene: sc, new: orig !== sc.name }, (m) => this._err(m)))) return;
-        if (orig && orig !== sc.name) await this._call({ type: "homepower/scene/delete", name: orig });
-        await this._reload(); return this._closeModal();
+        if (!(await this._call({ type: "homepower/scene/save", scene: sc, new: orig !== sc.name, ...(orig && orig !== sc.name ? { was: orig } : {}) }, (m) => this._err(m)))) return;
+        await this._reload(); return this._formDone(t);
       }
       case "del-scene":
         if (!confirm(_t("panel.delete_scene", { id }))) return;
         if (!(await this._call({ type: "homepower/scene/delete", name: id }))) return;
-        await this._reload(); return this._closeModal();
+        await this._reload(); return this._formDone(t);
       case "do-export": {
         const keys = this.shadowRoot.getElementById("bk-secrets").checked, msg = this.shadowRoot.getElementById("bk-msg");
         const dump = await this._call({ type: "homepower/export", include_secrets: keys }, (m) => { msg.textContent = m; }, true);
@@ -957,9 +1145,7 @@ ${esc(where)}</pre></div>`;
         const res = await this._call({ type: "homepower/import", data }, (m) => { msg.textContent = m; }, true);
         if (!res) return;
         await this._reload();
-        const a = res.added || {};
-        alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + ((res.skipped || []).length ? _t("panel.skipped", { p0: res.skipped.join("\n- ") }) : ""));
-        return;
+        return this._restored(res);
       }
       case "legend": return this._toggleSeries(t.dataset.chart, t.dataset.key);
       case "hist": return this._histModal(t.dataset.k);
@@ -989,6 +1175,7 @@ ${esc(where)}</pre></div>`;
   async _change(e) {
     const t = e.target;
     this._touch(t);
+    this._noteEdit(t);
     if (t.dataset && t.dataset.akind && this._ankerEd) { this._ankerEdRead(); return this._ankerWeekModal(); }   // an Anker slot's kind: its power and level fields follow (#613)
     const day = /^aw-(\d+)-d(\d)$/.exec(t.id || "");                // a day ticked in one group of the Anker editor leaves the others
     if (day && t.checked) { for (const box of this.shadowRoot.querySelectorAll(`[id$="-d${day[2]}"][id^="aw-"]`)) if (box !== t) box.checked = false; return; }
@@ -1015,6 +1202,7 @@ ${esc(where)}</pre></div>`;
 
   _input(e) {
     this._touch(e.target);
+    this._noteEdit(e.target);
     if (e.target.dataset && (e.target.dataset.rsvr || e.target.dataset.rsvn)) return this._reserveInput(e.target);
     if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();

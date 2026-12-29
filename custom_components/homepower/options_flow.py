@@ -15,7 +15,7 @@ from homeassistant.helpers import selector as sel
 
 from ._schema import vol
 from .core.profiles import DRIVERS, PROFILE_BY_ID, PROFILES
-from .core.serde import ValidationError, fill_from_probe
+from .core.serde import ValidationError, check_watts, fill_from_probe
 from .core.settings import DEFAULTS, SettingsError, clean
 from .runtime import running_manager
 
@@ -446,10 +446,11 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                 full = {k: user_input.get(k, False if isinstance(DEFAULTS[k], bool) else "") for k in FLOW_SETTING_KEYS}
                 # the export peak price is set on the other page: checked with the hours, so clearing them is not silently half done (#421)
                 new = clean({**{k: ("" if v is None else v) for k, v in full.items()}, "export_price_dear": cur.get("export_price_dear")})
+                check_watts(full, cur)
                 for k in ("offpeak_start", "offpeak_end"):
                     if new.get(k):
                         new[k] = new[k][:5]
-            except SettingsError as err:
+            except (SettingsError, ValidationError) as err:
                 return self.async_abort(reason="invalid", description_placeholders={"error": _plain(err)})
             return self.async_create_entry(data={**self.config_entry.options, **new})
 

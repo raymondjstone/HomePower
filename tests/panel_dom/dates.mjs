@@ -42,6 +42,16 @@ U.setLocale({ locale: { language: "de" } });
 must("another language: its own way", U.loc() === "de" && at.toLocaleDateString(U.loc(), opt) === "25.12.2026", at.toLocaleDateString(U.loc(), opt));
 U.setLocale({ locale: { language: "not a language!" } });
 must("a language the browser cannot write: day first", U.loc() === "en-GB");
+// the clock chosen in the profile, whatever the language's own (#1085)
+for (const [locale, want] of [[{ language: "en", time_format: "language" }, "16:05"], [{ language: "en", time_format: "12" }, "04:05 pm"],
+  [{ language: "en", date_format: "MDY" }, "04:05 PM"], [{ language: "en", date_format: "MDY", time_format: "24" }, "16:05"],
+  [{ language: "de", time_format: "24" }, "16:05"], [{ language: "not a language!", time_format: "12" }, "04:05 pm"], [{ language: "en", time_format: "system" }, "16:05"]]) {
+  U.setLocale({ locale });
+  const got = new Date(2026, 11, 28, 16, 5).toLocaleTimeString(U.loc(), { hour: "2-digit", minute: "2-digit" }).replace(/\s/g, " ");
+  must(`clock ${JSON.stringify(locale)}`, got === want, got);
+}
+U.setLocale({ locale: { language: "en", date_format: "MDY", time_format: "24" } });
+must("midnight on the 24-hour clock", new Date(2026, 11, 28, 0, 5).toLocaleTimeString(U.loc(), { hour: "2-digit", minute: "2-digit" }) === "00:05");
 U.setLocale(null);
 must("no Home Assistant yet: day first", U.loc() === "en-GB");
 

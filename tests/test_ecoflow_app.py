@@ -5,7 +5,7 @@ import asyncio
 import base64
 import types
 from contextlib import asynccontextmanager
-from datetime import date
+from datetime import date, timedelta
 
 import aiohttp
 import pytest
@@ -156,7 +156,6 @@ def test_tasks_on_different_days_do_not_clash_and_times_are_read_to_the_minute()
 
 
 def test_one_off_tasks_clash_on_their_day_only():
-    from datetime import date, timedelta
     pack = lambda d: d.day | d.month << 5 | d.year << 9  # noqa: E731
     once = lambda n, d, a=600, b=660: E([(2, 0, n), (3, 0, 1), (5, 0, 4), (6, 0, pack(d)), (7, 2, packed((a, b)))])  # noqa: E731
     today, soon = DAY, DAY + timedelta(days=3)
@@ -553,3 +552,17 @@ def test_every_mode():
     old = app.pack([b])
     old[0].pop("mode")                                # (saved by an earlier release)
     assert app.unpack(old)[0].mode == ""
+
+
+def test_one_off_tasks_overlap_by_their_dates():
+    """The first runs past midnight into the second's day (#1061); what is over before today is no overlap."""
+    today = date(2026, 12, 28)
+
+    def once(n, day, a, b):
+        d = today + timedelta(days=day)
+        return app.Task("bkw", [(2, 0, n), (3, 0, 1), (5, 0, app.ONCE), (6, 0, d.year << 9 | d.month << 5 | d.day), (7, 2, packed((a, b)))])
+    late, early = once(1, 2, 1320, 120), once(2, 3, 30, 90)
+    assert app.clashes([late, early], today) == [[1, 2]] and app.clash([early], late, today) is early
+    assert not app.clashes([late, once(3, 3, 120, 180)], today) and not app.clashes([late, once(4, 9, 30, 90)], today)
+    assert app.clashes([once(5, -1, 600, 60), once(6, -1, 1320, 90)], today) == [[5, 6]], "last night's, still running"
+    assert not app.clashes([once(5, -1, 600, 720), once(6, -1, 660, 90)], today), "over before today"

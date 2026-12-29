@@ -40,6 +40,43 @@ def test_answers_read():
             geo.token(bad)
 
 
+def test_a_reading_the_display_sent_long_ago_is_not_the_power_now(monkeypatch):
+    # #978: geo goes on answering with the last reading after the display has stopped sending
+    pytest.importorskip("homeassistant.core")        # (or the stand-in test_coordinator_logic.py leaves)
+    from hp import ihd_geo as I
+
+    clock = {"mono": 1000.0, "wall": 1_800_000_000.0}
+    monkeypatch.setattr(I.time, "monotonic", lambda: clock["mono"])
+    monkeypatch.setattr(I.time, "time", lambda: clock["wall"])
+    acc = I.GeoAccount(None, {"username": "u", "password": "p", "system_id": "s"}, session=object())
+    said = {}
+
+    async def live(_sid):
+        return {**LIVE, **said}
+
+    async def periodic(_sid):
+        return PERIODIC
+    acc.client.live, acc.client.periodic = live, periodic
+    assert acc.age() is None and not acc.fresh() and acc.power_w() is None
+
+    def ask(**stamps):
+        said.clear()
+        said.update(stamps)
+        asyncio.run(acc.poll())
+        return acc.power_w()
+    now = clock["wall"]
+    assert ask() == (812, 0.0, "geo display")                                       # the answer does not say when: as before
+    assert ask(powerTimestamp=now - 40, latestUtc=now - 20) == (812, 20.0, "geo display")
+    assert ask(powerTimestamp=now + 90) == (812, 0.0, "geo display")                # (a clock a little ahead)
+    assert ask(powerTimestamp=0, latestUtc="x") == (812, 0.0, "geo display")
+    assert ask(powerTimestamp=now - 7200, latestUtc=now - 7000) is None and not acc.fresh()
+    assert acc.supply("electricity").today_kwh == 7.25                               # (the day's figures stay)
+    clock["mono"] += geo.STALE_S
+    assert ask(powerTimestamp=now) == (812, 0.0, "geo display")
+    clock["mono"] += geo.STALE_S
+    assert acc.power_w() is None
+
+
 class Resp:
     def __init__(self, status, body):
         self.status, self.body = status, body

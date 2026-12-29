@@ -49,6 +49,20 @@ box.checked = false; box.dispatchEvent(new w.Event("change", { bubbles: true, co
 await wait(30);
 must("switching it off here keeps the times set there", saved.length === 1 && saved[0].start === "03:00" && saved[0].enabled === false, JSON.stringify(saved));
 
+// the Schedules tab is open: a schedule changed elsewhere is drawn, not only fetched (#1062)
+change("two-b", { schedules: [{ ...sched, start: "04:10", end: "05:20", enabled: false }] });
+await live("two-b");
+must("the open Schedules tab shows it", root.textContent.includes("04:10 – 05:20") && !root.querySelector('[data-toggle="night"]').checked);
+
+// the switches at the top follow what was switched elsewhere (#1088)
+for (const [flag, on, off] of [["safe", "Leave safe mode", "Safe mode"], ["paused", "Resume control", "Pause control"], ["backup", "Backup: ON", "Backup mode"], ["away", "Away: ON", "Away mode"]]) {
+  const said = () => [...root.querySelectorAll("header button")].map((b) => b.textContent);
+  push({ ...payload.get.live, config_tag: "two-b", [flag]: true }); await wait(30);
+  must(`${flag} on elsewhere shows here`, said().includes(on) && !said().includes(off), said().join(" | "));
+  push({ ...payload.get.live, config_tag: "two-b", [flag]: false }); await wait(30);
+  must(`...and off`, said().includes(off) && !said().includes(on), said().join(" | "));
+}
+
 // a form is open: it waits, and the update after it closes brings the change
 const before = gets;
 change("three", { schedules: [{ ...sched, start: "05:00", end: "06:00" }] });
@@ -82,6 +96,23 @@ must("once saved it follows changes again", !el._touched.has("st-warranty"), [..
 el._touched.add("st-bad_data");
 root.querySelector('[data-tab="overview"]').dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true })); await wait(30);
 must("leaving the tab forgets what was typed", el._touched.size === 0);
+
+// a slow load that fails, or answers, after another tab or day was picked (#1069)
+{
+  const was = el._hass, wsWas = was.callWS, late = [];
+  el._hass = { ...was, callWS: (m) => (/^homepower\/(preview|solar_forecast)$/.test(m.type) ? new Promise((res, rej) => late.push({ m, res, rej })) : wsWas(m)) };
+  const tab = async (t) => { root.querySelector(`[data-tab="${t}"]`).dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true })); await wait(40); };
+  await tab("plan"); await tab("insights");
+  late.splice(late.findIndex((x) => x.m.type === "homepower/preview"), 1)[0].rej(new Error("no plan")); await wait(20);
+  must("one tab's error is not shown on another", !el._tabError && !root.textContent.includes("no plan"), el._tabError);
+  await tab("plan"); late.pop().rej(new Error("no plan")); await wait(20);
+  must("a tab's own error is", el._tabError === "no plan" && root.textContent.includes("no plan"));
+  late.length = 0; el.tab = "insights";
+  el._solarDay = "2026-12-01"; el._tabLoad(); await wait(40); el._solarDay = "2026-12-02"; el._tabLoad(); await wait(40);
+  late.find((x) => x.m.day === "2026-12-02").res({ which: 2 }); await wait(20); late.find((x) => x.m.day === "2026-12-01").res({ which: 1 }); await wait(20);
+  must("the day picked last is the one shown", (el._solarCmp || {}).which === 2, JSON.stringify(el._solarCmp));
+  el._solarCmp = null; el._solarDay = null; el._hass = was;
+}
 
 console.log(failures ? `FAILED: ${failures}` : "OK: a page left open follows the configuration");
 process.exit(failures ? 1 : process.exitCode || 0);

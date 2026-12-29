@@ -111,3 +111,48 @@ def test_on_off_words_are_read_as_words():
     d = device_from_dict({"device_id": "x", "kind": "anker_solarbank_max_ac", "capacity_wh": 5000, "max_charge_w": 1000,
                           "max_discharge_w": 1000, "connection": {"host": "1.2.3.4"}, "control_enabled": "false"})
     assert d.extra["control_enabled"] is False                 # a monitor-only battery stays monitor-only
+
+
+def test_kilowatts_typed_for_watts_are_refused_as_they_are_saved():
+    # #1015
+    import pytest
+    from core.serde import WATT_FIELDS, ValidationError, check_watts
+    for key in WATT_FIELDS:
+        for typed, enter in ((2.4, "2400"), ("3.68", "3680"), (15, "15000"), (30, "30000")):
+            with pytest.raises(ValidationError, match=f"in watts: .* enter {enter}$"):
+                check_watts({key: typed})
+        check_watts({key: 5}, {key: 5})                              # saved before: left alone
+        for fine in (0, None, "", 100, 2400, -5, "x", 10 ** 400):
+            check_watts({key: fine})
+    check_watts({})
+
+
+def test_stream_batteries_are_planned_at_what_they_charge_at():
+    # #1127: 2300 W is what an Ultra X's sockets pass on; it charges at 1200 W (EcoFlow's specification, and 60 days of one's readings)
+    from core.profiles import PROFILE_BY_ID, right_charge_w
+
+    assert {k: PROFILE_BY_ID[f"ecoflow_stream_{k}"]["default_charge_w"] for k in ("ac", "pro", "ultra", "ultra_x", "max", "ac_5000")} == \
+        {"ac": 800, "pro": 1050, "ultra": 1050, "ultra_x": 1200, "max": 1050, "ac_5000": 3000}
+    old = {"kind": "ecoflow_stream_ultra", "max_charge_w": 2300, "name": "U"}
+    assert right_charge_w(old) == {**old, "max_charge_w": 1050} and old["max_charge_w"] == 2300
+    for kept in ({**old, "max_charge_w": 900}, {**old, "kind": "ecoflow_stream_ac_5000"}, {"max_charge_w": 2300}, {**old, "kind": []}):
+        assert right_charge_w(kept) is kept
+
+
+def test_a_blank_minimum_is_a_safe_one():
+    # #1133: the form sends an empty box as "", which was saved as 0 %
+    from core.serde import with_safe_floor
+
+    for blank in ({**DEV, "min_soc": ""}, {**DEV, "min_soc": None}, {k: v for k, v in DEV.items() if k != "min_soc"}):
+        assert device_from_dict(with_safe_floor(blank)).caps.min_soc == 10
+    typed = {**DEV, "min_soc": 0}
+    assert with_safe_floor(typed) is typed
+
+
+@pytest.mark.parametrize("key", ["start", "end"])
+def test_a_schedule_with_a_time_cleared_is_refused(key):
+    # #1134: it ran from midnight, or until midnight, without a word
+    for blank in ("", None):
+        with pytest.raises(ValidationError, match=f"the {key} time is missing"):
+            schedule_from_dict({**SCH, key: blank})
+        assert schedule_from_dict({**SCH, key: blank, "all_day": True, "condition_entity": "binary_sensor.x"}).all_day

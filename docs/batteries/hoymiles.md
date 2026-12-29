@@ -10,12 +10,12 @@ The S-Miles Home MQTT service publishes discovery-style topics to the broker Hom
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | `…/quick/state` → `sys_soc` (%) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | `sys_bat_p` (W, + discharging) | Turned round. | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | `…/quick/state` → `sys_soc` (%) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | `sys_bat_p` (W, + discharging) | Turned round. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `ac_w` | `sys_plug_p` (W, + out) | — | The house figure (`core/models.battery_ac_w`). |
-| `pv_w` | `sys_pv_p` (W) | — | `… solar power` sensor, solar used. |
+| `pv_w` | `sys_pv_p` (W) | — | `… Solar power` sensor, solar used. |
 | `temp_c` | `…/device/state` → `bat_temp` | — | Battery temperature (cold-weather checks, health trend). |
-| `mode` | `…/system/state` → `ems_mode` | Not mqtt_ctrl → Auto. | Compared with what HomePower wants, to decide whether to send again. |
+| `mode, set_power_w` | `…/system/state` → `ems_mode`, and what HomePower sent | Not mqtt_ctrl → Auto. | Compared with what HomePower wants, to decide whether to send again. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

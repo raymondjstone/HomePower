@@ -1,12 +1,12 @@
 """HomeWizard Plug-In Battery (#451), Hoymiles over MQTT (#457), Tesla Powerwall through Tesla Fleet entities (#452), and the
 entity strategies for the Anker Solix integration (#450) and GoodWe (#462)."""
-import asyncio
 import json
 import time
 from types import SimpleNamespace as NS
 
 import pytest
 
+from one_loop import run
 from core import strategies
 from core.models import Capabilities, Desired, DeviceConfig, Mode
 from hp.drivers import hoymiles as hoy
@@ -17,10 +17,6 @@ from hp.drivers.powerwall import PowerwallDriver, PowerwallError
 from test_vendor_http import FakeServer, Resp
 
 ALL = frozenset(Mode)
-
-
-def run(c):
-    return asyncio.run(c)
 
 
 def cfg(driver, conn=None, modes=ALL, extra=None, max_c=2000, max_d=2000, min_soc=10):
@@ -236,6 +232,19 @@ def test_hoymiles(monkeypatch):
     assert not run(d.read()).online
     with pytest.raises(ValueError):
         run(HoymilesDriver(cfg("hoymiles", {"device_id": "x"}, frozenset({Mode.AUTO})), None, m).apply(Desired(Mode.CHARGE)))
+
+
+def test_hoymiles_retained_copy_is_not_hearing_from_it():
+    # #1010: its figures are kept, but it is online only once it sends something itself
+    m = FakeMqtt()
+    d = hoymiles(m)
+    run(d.read())
+    m.subs["homeassistant/sensor/hm1/system/state"](NS(payload=json.dumps({"ems_mode": "general"}), retain=True))
+    m.subs["homeassistant/sensor/hm1/quick/state"](NS(payload=json.dumps({"sys_soc": 64}), retain=True))
+    assert not run(d.read()).online
+    m.subs["homeassistant/sensor/hm1/quick/state"](NS(payload=json.dumps({"sys_soc": 60}), retain=False))
+    a = run(d.read())
+    assert a.online and a.soc == 60 and a.mode is Mode.AUTO
 
 
 def test_hoymiles_failed_command_is_not_renewed():
@@ -579,8 +588,52 @@ def test_zendure_ha_after_a_restart_and_with_only_the_required_entities():
     assert ("number", "set_value", {"entity_id": "number.hyper_output_limit", "value": 2000}) in hass.calls
 
 
+def test_zendure_ha_2_is_read_but_not_steered(monkeypatch):
+    """Zendure-HA 2 has no AC mode select: the battery is still read, a command says why it cannot be given, and the power
+    manager is found under its new unique id (#932)."""
+    pytest.importorskip("homeassistant.core")        # (or the stand-in test_coordinator_logic.py leaves)
+    import sys
+    import types
+    from hp.drivers.zendure_ha import ZendureHaDriver, ZendureHaError
+    er = types.ModuleType("homeassistant.helpers.entity_registry")
+    monkeypatch.setitem(sys.modules, "homeassistant.helpers.entity_registry", er)
+    old = NS(entity_id="select.zendure_manager_operation", platform="zendure_ha", domain="select", unique_id="zendure_manager_operation")
+    new = NS(entity_id="select.zendure_mode", platform="zendure_ha", domain="select", unique_id="Zendure_mode")
+    reg = NS(entities={"m": old})
+    er.async_get = lambda h: reg
+    hass, saved = FakeHass(zh_states()), []
+    d = ZendureHaDriver(cfg("zendure_ha", extra={"entities": ZH_ENT}, max_c=1200, max_d=1200), hass, on_orig=saved.append)
+    run(d.apply(Desired(Mode.CHARGE, 500)))
+    assert run(d.read()).mode is Mode.CHARGE and run(d.probe())["control"] is True
+    # 1.x with the select gone (switched off by the user): not reading, as before
+    mode = hass.st.pop("select.hyper_ac_mode")
+    assert not run(d.read()).online
+    hass.st["select.hyper_ac_mode"] = mode
+    # the manager renamed while HomePower runs: found again at once, and its mode still refuses a command
+    del hass.st["select.zendure_manager_operation"]
+    reg.entities["m"] = NS(entity_id="select.my_manager", platform="zendure_ha", domain="select", unique_id="zendure_manager_operation")
+    hass.st["select.my_manager"] = NS(state="smart", attributes={})
+    with pytest.raises(ZendureHaError, match="Operation: smart"):
+        run(d.apply(Desired(Mode.CHARGE, 500)))
+    # upgraded to 2 while HomePower was charging it
+    del hass.st["select.my_manager"], hass.st["select.hyper_ac_mode"]
+    reg.entities["m"], hass.st["select.zendure_mode"] = new, NS(state="off", attributes={})
+    a = run(d.read())
+    assert a.online and a.soc == 55 and a.power_w == 400 and a.mode is Mode.AUTO and a.set_power_w is None
+    assert run(d.probe())["control"] is False
+    n = len(hass.calls)
+    with pytest.raises(ZendureHaError, match="read this battery but not steer it"):
+        run(d.apply(Desired(Mode.CHARGE, 500)))
+    assert len(hass.calls) == n
+    run(d.apply(Desired(Mode.AUTO)))                       # its own limits go back; there is no mode to put back
+    assert [c[1] for c in hass.calls[n:]] == ["set_value", "set_value"] and saved[-1] is None
+    hass.st["sensor.hyper_electric_level"] = NS(state="unavailable", attributes={})
+    assert not run(d.read()).online
+
+
 def test_zendure_ha_finds_its_power_manager(monkeypatch):
     """Zendure-HA's Operation select is found in the entity registry; without one (or the registry), nothing is checked."""
+    pytest.importorskip("homeassistant.core")        # (or the stand-in test_coordinator_logic.py leaves)
     import sys
     import types
     er = types.ModuleType("homeassistant.helpers.entity_registry")
@@ -595,6 +648,11 @@ def test_zendure_ha_finds_its_power_manager(monkeypatch):
                                unique_id="zendure_manager_operation")})
     er.async_get = lambda h: reg
     assert d._manager_eid() == "select.zendure_manager_operation"
+    # switched off in Home Assistant (registered, no state): not searched for at every reading (#932)
+    looks = []
+    er.async_get = lambda h: looks.append(1) or reg
+    del hass.st["select.zendure_manager_operation"]
+    assert [d._manager_eid() for _ in range(5)] == ["select.zendure_manager_operation"] * 5 and len(looks) == 1
     er.async_get = lambda h: (_ for _ in ()).throw(RuntimeError("no registry"))
     d2 = ZendureHaDriver(cfg("zendure_ha", extra={"entities": ZH_ENT}), hass)
     assert d2._manager_eid() is None and d2._manager_mode() is None
@@ -603,3 +661,59 @@ def test_zendure_ha_finds_its_power_manager(monkeypatch):
     assert d2._manager_eid() is None
     monkeypatch.setattr(zh.time, "monotonic", lambda: 313.0)
     assert d2._manager_eid() == "select.zendure_manager_operation"
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_whatever_has_no_value_for_a_while_its_own_settings_come_back(seed):
+    """#1143: Home Assistant takes a command for an unavailable entity without an error and does nothing. An operation mode or a
+    limit with no value as control was taken was never put back; one with none at the hand-back was forgotten."""
+    import random
+
+    class Flaky(FakeHass):
+        async def _call(self, domain, service, data, blocking=False):
+            if self.st[data["entity_id"]].state != "unavailable":
+                await super()._call(domain, service, data, blocking)
+
+    rnd = random.Random(seed)
+    for make_one, states, own in (
+            (lambda h, kept: PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), h, on_orig=kept.append),
+             pw_states, ("number.pw_reserve", "select.pw_mode", "switch.pw_grid")),
+            (zendure_ha, zh_states, ("select.hyper_ac_mode", "number.hyper_input_limit", "number.hyper_output_limit"))):
+        for _ in range(60):
+            hass, saved = Flaky(states()), [None]
+            before, d = {e: hass.st[e].state for e in own}, make_one(hass, saved)
+            modes = [Mode.HOLD, Mode.CHARGE]
+            for n in range(rnd.randint(2, 7)):
+                gone = {e: hass.st[e] for e in own if rnd.random() < .3}
+                for e in gone:
+                    hass.st[e] = NS(state="unavailable", attributes={})
+                try:
+                    run(d.apply(Desired(Mode.AUTO if rnd.random() < .3 else rnd.choice(modes), 600, target_soc=80)))
+                except Exception:  # noqa: BLE001 - refused: tried again by the control loop
+                    pass
+                hass.st.update({e: st for e, st in gone.items() if hass.st[e].state == "unavailable"})
+            run(d.apply(Desired(Mode.AUTO)))
+            now = {e: hass.st[e].state for e in own}
+            assert {e: float(v) if v.replace(".", "").isdigit() else v for e, v in now.items()} == {
+                e: float(v) if v.replace(".", "").isdigit() else v for e, v in before.items()} and saved[-1] is None
+
+
+def test_powerwall_held_again_before_the_cloud_shows_the_hand_back(monkeypatch):
+    """#1145 (as #1144): a poll just after the hand-back can still give HomePower's own raised reserve."""
+    from hp.drivers import powerwall as P
+
+    clock = [1000.0]
+    monkeypatch.setattr(P, "time", NS(monotonic=lambda: clock[0]))
+    hass, saved = FakeHass(pw_states()), []
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), hass, on_orig=saved.append)
+    run(d.apply(Desired(Mode.CHARGE, target_soc=70)))
+    raised = {e: hass.st[e] for e in ("number.pw_reserve", "select.pw_mode", "switch.pw_grid")}
+    own = {"reserve": 20, "mode": "autonomous", "grid_charge": "off"}
+    for later, reads, want in ((10, raised, 20), (10, {**raised, "number.pw_reserve": NS(state="35", attributes={})}, 35), (1000, raised, 70)):
+        run(d.apply(Desired(Mode.AUTO)))
+        clock[0] += later
+        hass.st.update(reads)
+        hass.calls.clear()
+        run(d.apply(Desired(Mode.HOLD)))
+        assert want != 20 or ("select", "select_option", {"entity_id": "select.pw_mode", "option": "self_consumption"}) in hass.calls
+        assert d.orig["reserve"] == want and (want != 20 or {k: d.orig[k] for k in own} == own)

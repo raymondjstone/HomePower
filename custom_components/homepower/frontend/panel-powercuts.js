@@ -45,7 +45,7 @@ export default (U) => {
     btn.disabled = true;
     try {
       this.live.powercuts = await this._hass.callWS({ type: "homepower/powercuts/refresh" });
-    } catch (e) { err = e.message || String(e); }
+    } catch (e) { err = U.errText(e); }
     // (the button was changed by hand: drawn again even when it would be the same. In Settings only its own part is: a page drawn
     // again loses what is typed)
     this._pcHtml = null;
@@ -76,7 +76,7 @@ export default (U) => {
   // The Power cuts tab
   _powercutsView() {
     const v = this.live.powercuts, go = `<button class="btn sm" data-act="open-setting" data-k="dno_postcode"><ha-icon icon="mdi:cog"></ha-icon>${_t("powercuts.settings")}</button>`;
-    const head = `<div class="bar-actions"><h2>${_t("panel.power_cuts")}</h2><div style="display:flex;gap:8px">${v ? this._pcButton(v) : ""}${go}</div></div>${v ? `<div class="err" id="dno-msg" style="min-height:0;margin:0"></div>` : ""}`;
+    const head = `<div class="bar-actions"><h2>${_t("panel.power_cuts")}</h2><div style="display:flex;gap:8px">${v ? this._pcButton(v) : ""}${go}</div></div>${v ? `<div class="err" id="dno-msg" role="status" style="min-height:0;margin:0"></div>` : ""}`;
     if (!v) return `${head}<div class="card empty"><ha-icon icon="mdi:transmission-tower-off"></ha-icon><h3>${_t("powercuts.save_first")}</h3>${_t("powercuts.uk_only")}</div>${this._pcApp()}`;
     const every = v.all && !v.postcode;      // no postcode: there is nothing to say about one home
     const postcode = esc(v.postcode), quiet = v.status === "clear" || v.status === "near";

@@ -76,10 +76,7 @@ class CoordSocketsMixin:
             self._socket_gaps.forget(sid)
         for s in was:
             if s.get("meter") and s["socket_id"] not in keep:
-                key = socket_energy_key(s["socket_id"])
-                for end in ("_in", "_out"):
-                    self.meter.totals.pop(key + end, None)
-                self.meter.add(key, 0.0, None)
+                self.meter.forget(socket_energy_key(s["socket_id"]))
                 self.socket_log.forget(s["socket_id"])
         for s in self.sockets:     # another sensor (or Reverse changed): its counter and power start again, never across the change
             if before.get(s["socket_id"], (s["entity"], bool(s.get("invert")))) != (s["entity"], bool(s.get("invert"))):
@@ -159,12 +156,12 @@ class CoordSocketsMixin:
                 kwh = up
             else:
                 if r.get("stale"):
-                    self._socket_gaps.hold(sid, float(r["w"]), wall, day, slot, price)
+                    self._socket_gaps.hold(sid, float(r["w"]), wall, day, slot, price, self.meter.counted_to(socket_energy_key(sid)))
                 else:
-                    for g_day, g_slot, g_kwh, g_price in self._socket_gaps.settle(sid, w):
+                    for g_day, g_slot, g_kwh, g_price in self._socket_gaps.settle(sid, w, wall):
                         self.meter.count(socket_energy_key(sid), g_kwh)
                         self.socket_log.add(g_day, g_slot, sid, g_kwh, g_price)
-                kwh, _ = self.meter.add(socket_energy_key(sid), wall, w)
+                kwh, _ = self.meter.add(socket_energy_key(sid), wall, w, bridge=True)       # (gone for a moment only: #1022)
             self.socket_log.add(day, slot, sid, kwh, price)
 
     def _port_estimates(self, actuals: dict[str, Any]) -> dict[str, float]:

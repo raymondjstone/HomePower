@@ -97,7 +97,7 @@ export default (U) => {
       <tr><th>${_t("diag.homepower_wants")}</th><td>${x.desired ? esc(x.desired.mode) + (x.desired.power_w ? " " + fmtW(x.desired.power_w) : "") : _t("diag.nothing_battery_runs_itself")} ${x.reason ? "· " + esc(x.reason) : ""}</td></tr>
       <tr><th>${_t("diag.last_command")}</th><td>${x.last_command ? `${_t("diag.command_at", { mode: esc(x.last_command.mode), power: x.last_command.power_w ? fmtW(x.last_command.power_w) : "", time: new Date(x.last_command.at).toLocaleTimeString(U.loc(), this._tzOpt()), result: esc(x.last_command.result) })}${x.last_command.why ? `<div class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("diag.because", { p0: esc(x.last_command.why), p1: x.last_command.soc != null ? ` · ${_t("diag.charge", { p0: Math.round(x.last_command.soc) })}` : "", p2: x.last_command.target_soc != null ? ` → ${x.last_command.target_soc}%` : "", p3: x.last_command.price != null ? ` · ${_t("diag.price_now", { p0: (+x.last_command.price).toFixed(3) })}` : "", p4: x.last_command.grid_w != null ? ` · ${_t("diag.grid_w", { p0: Math.round(x.last_command.grid_w) })}` : "" })}</div>` : ""}` : _t("diag.none_yet")}</td></tr>
       <tr><th>${_t("diag.problems")}</th><td>${x.last_error ? `<span class="bad">${esc(x.last_error)}</span>` : _t("diag.none")}${x.unconfirmed ? ` · ${_t("diag.unconfirmed", { unconfirmed: x.unconfirmed })}` : ""}${x.release_pending ? _t("diag.holding_control") : ""}</td></tr></table>
-      <div style="margin-top:10px"><button class="btn sm" data-act="test-control" data-id="${esc(id)}"><ha-icon icon="mdi:flask-outline" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.test_control")}</button>
+      <div style="margin-top:10px">${((this.data.devices.find((d) => d.device_id === id) || {}).supported_modes || []).length === 1 ? "" : `<button class="btn sm" data-act="test-control" data-id="${esc(id)}"><ha-icon icon="mdi:flask-outline" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.test_control")}</button>`}
         ${x.driver === "anker_modbus" ? `<button class="btn sm" data-act="scan-save" data-id="${esc(id)}" title="${_t("diag.read_every_register_read_only_and")}">${_t("diag.registers_save_baseline")}</button> <button class="btn sm" data-act="scan-compare" data-id="${esc(id)}" title="${_t("diag.read_the_registers_again_and_list")}">${_t("diag.registers_compare")}</button> <button class="btn sm" data-act="scan-show" data-id="${esc(id)}" title="${_t("diag.read_every_register_read_only_and_2")}">${_t("diag.registers_show_all")}</button> <button class="btn sm" data-act="scan-watch" data-id="${esc(id)}" title="${_t("diag.watch_chosen_registers_live_read_only")}">${_t("diag.registers_watch")}</button> <a class="sub" style="font-size:12px" href="${x.kind === "anker_x1" ? "https://salesforce-knowledge-download.s3.us-west-2.amazonaws.com/000029136/en_US/000029136.pdf" : "https://salesforce-knowledge-download.s3.us-west-2.amazonaws.com/000039871/en_US/000039871.pdf"}" target="_blank" rel="noopener">${x.kind === "anker_x1" ? _t("diag.anker_s_x1_register_list_pdf") : _t("diag.anker_solix_register_list_pdf")}</a>` : ""}</div>
       <div class="steps" id="scan-${esc(id)}" style="margin-top:8px">${this._scans && this._scans[id] ? this._scans[id].html || "" : ""}</div>
       <div class="steps" id="test-${esc(id)}" style="margin-top:8px">${this._tests && this._tests[id] ? this._tests[id] : ""}</div></div>`).join("");
@@ -124,7 +124,7 @@ export default (U) => {
     set(`<div class="sub">${_t("diag.reading_registers_read_only_this_can")}</div>`);
     let now;
     try { now = await this._hass.callWS({ type: "homepower/device/scan", device_id: id }); }
-    catch (e) { return set(`<div class="bad">${esc(e.message || e)}</div>`); }
+    catch (e) { return set(`<div class="bad">${esc(U.errText(e))}</div>`); }
     if (!compare) {
       this._scans[id].base = now;
       const n = Object.keys(now.holding).length + Object.keys(now.input).length;
@@ -156,7 +156,7 @@ export default (U) => {
     put(`<div class="sub">${_t("diag.reading_every_register_read_only_this")}</div>`);
     let r;
     try { r = await this._hass.callWS({ type: "homepower/device/scan", device_id: id }); }
-    catch (e) { return put(`<div class="bad">${esc(e.message || e)}</div>`); }
+    catch (e) { return put(`<div class="bad">${esc(U.errText(e))}</div>`); }
     const names = r.names || {}, notes = await this._loadNotes(id), addrs = [...new Set([...Object.keys(r.holding), ...Object.keys(r.input)])].sort((a, b) => a - b);
     const text = (a) => {   // text registers (model, serial, software version) hold two characters each: low byte first on an X1, high byte first on a Solarbank
       const nm = (names[a] || [""])[0], v = r.input[a] ?? r.holding[a];
@@ -198,7 +198,7 @@ export default (U) => {
 
   // Watch a few registers live (read-only): change one setting in the vendor app and see which register moves.
   _watchStop() {
-    if (this._watch && this._watch.timer) { clearInterval(this._watch.timer); this._watch.timer = null; }
+    if (this._watch) { clearInterval(this._watch.timer); this._watch.timer = null; this._watch.on = false; }
     const s = this.shadowRoot && this.shadowRoot.getElementById("watch-state");
     if (s && this._watch) s.textContent = _t("diag.stopped");
   },
@@ -228,14 +228,18 @@ export default (U) => {
       for (let a = +m[1]; a <= +(m[2] || m[1]) && addrs.length <= 64; a++) addrs.push(a);
     }
     if (!addrs.length || addrs.length > 64) { state.textContent = _t("diag.choose_between_1_and_64_registers"); return; }
-    const w = (this._watch = { id, addrs, first: null, last: null, log: [], names: null, notes: await this._loadNotes(id), timer: null, busy: false });
+    const w = (this._watch = { id, addrs, first: null, last: null, log: [], names: null, notes: {}, timer: null, busy: false, on: true });
+    state.textContent = _t("diag.starting");
+    w.notes = await this._loadNotes(id);
+    if (!w.on) return;                  // stopped, or started again, meanwhile (#1042)
     const tick = async () => {
-      if (w.busy || this._watch !== w) return;
+      if (w.busy || !w.on) return;
       const s = () => root.getElementById("watch-state");
       if (this.tab !== "diagnostics" || !root.getElementById("watch-res-" + id)) { clearInterval(w.timer); w.timer = null; return; }
       w.busy = true;
       try {
         const r = await this._hass.callWS({ type: "homepower/device/registers", device_id: id, addresses: addrs, names: !w.names });
+        if (!w.on) return;              // (stopped while it was on its way: nothing is watched any more)
         if (r.names) w.names = r.names;
         const now = r.values, t = new Date().toLocaleTimeString(U.loc(), this._tzOpt()), moved = new Set();
         if (!w.first) w.first = { ...now };
@@ -248,11 +252,10 @@ export default (U) => {
         if (s()) s().textContent = _t("diag.watching_registers_updated", { length: addrs.length, t });
       } catch (e) {
         clearInterval(w.timer); w.timer = null;
-        if (s()) s().textContent = e.message || String(e);
+        if (s()) s().textContent = U.errText(e);
       }
       w.busy = false;
     };
-    state.textContent = _t("diag.starting");
     w.timer = setInterval(tick, 3000);
     tick();
   },
@@ -283,7 +286,7 @@ export default (U) => {
     try {
       const r = await this._hass.callWS({ type: "homepower/device/test", device_id: id });
       html = `<div><b class="${r.ok ? "ok" : "bad"}">${r.ok ? _t("diag.passed_the_battery_follows_homepower_s") : _t("diag.failed")}</b></div>` + r.steps.map((x) => `<div class="${x.ok ? "ok" : x.info ? "" : "bad"}">${x.ok ? "✔" : x.info ? "ℹ" : "✘"} ${esc(x.name)}${x.detail ? ` <span class="sub" style="color:var(--secondary-text-color)">- ${esc(x.detail)}</span>` : ""}</div>`).join("");
-    } catch (e) { html = `<div class="bad">${esc(e.message || e)}</div>`; }
+    } catch (e) { html = `<div class="bad">${esc(U.errText(e))}</div>`; }
     (this._tests ||= {})[id] = html;
     const el2 = this.shadowRoot.getElementById("test-" + id);
     if (el2) el2.innerHTML = html;
@@ -304,7 +307,8 @@ export default (U) => {
 
   _forecastReserveText() {
     const r = this.live.forecast_reserve || {};
-    if (!r.day) return _t("diag.off_or_no_solar_forecast_found");
+    if (!((this.data.settings || {}).forecast_reserve_kwh > 0)) return _t("settings.off_2");
+    if (!r.day) return _t("diag.no_solar_forecast_found_yet");
     if (r.forecast_kwh == null) return _t("diag.forecast_for_not_available_so_no", { day: fmtDay(r.day) });
     return r.active ? _t("diag.forecast_for_is_kwh_below_batteries", { day: fmtDay(r.day), forecast_kwh: r.forecast_kwh, below_kwh: r.below_kwh, pct: r.pct }) : _t("diag.forecast_for_is_kwh_not_below", { day: fmtDay(r.day), forecast_kwh: r.forecast_kwh, below_kwh: r.below_kwh });
   },

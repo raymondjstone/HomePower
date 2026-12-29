@@ -10,9 +10,10 @@ SolarEdge's storage control registers, as the solaredge-modbus-multi integration
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 57732 (float, state of energy %) | — | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `soh` | 57730 (float, %) | — | `… state of health` sensor. |
-| `power_w` | 57716 (float, W, + charging) | — | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
+| `soc` | 57732 (float, state of energy %) | — | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `soh` | 57730 (float, %) | — | `… State of health` sensor. |
+| `power_w` | 57716 (float, W, + charging) | — | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `pv_w` | 40100 × 10^40101 (the inverter's DC power, W) + battery power | The battery's part taken out; never below 0. | `… Solar power` sensor, the house's use. |
 | `temp_c` | 57708 (float, °C) | — | Battery temperature (cold-weather checks, health trend). |
 | `own_kwh` | 57722 / 57718 (u64 Wh) | — | Cycles and the energy check (Insights). |
 | `mode, set_power_w` | 57348 control mode, 57357 command mode, 57358 / 57360 limits | Remote control only. | Compared with what HomePower wants, to decide whether to send again. |
@@ -38,5 +39,9 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Auto | Control mode, AC charge policy, default mode and timeout back as they were. |
 
 Remote control (57348 = 4) is switched on first: the remote-control registers apply only in it.
+
+## Backup reserve
+
+Holding 57352, the reserved energy for backup: a float, %, 0–100. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

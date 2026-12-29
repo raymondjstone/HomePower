@@ -8,8 +8,9 @@ from core.dayplan import DayPlan, PlanSlot, plan_day
 from core.engine import DevIn, Settings, World, compute
 from core.goals import Goal
 from core.grid import export_guard
-from core.models import Actual, Capabilities, DeviceConfig, Mode
+from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from core.rates import Slot
+from core.schedule import ScheduleEntry
 from datetime import time
 
 T0 = datetime(2026, 6, 2, 12, tzinfo=timezone.utc)
@@ -194,3 +195,54 @@ def test_nothing_buys_it_back_the_house_still_uses_what_is_not_sold():
     assert all(s.house_wh == pytest.approx(200) for s in p.slots) and len(p.slots) == 12
     flat = plan([.3] * 6 + [.29] + [.3] * 5, .2)
     assert flat.sell_above == flat.threshold > .3 and flat.export_wh == 0          # (buying it back is no cheaper: never sold for less)
+
+
+def test_a_battery_that_is_charging_and_told_to_discharge_stays_under_the_export_limit():
+    """Told to discharge it stops charging too, and that goes out as well: the limit was broken every other cycle (#1155)."""
+    sell = [ScheduleEntry("s", frozenset(), time(0), time(0), Desired(Mode.DISCHARGE, 1500), all_day=True)]
+
+    def orders(house, pv, power):
+        """What it is told and what goes over the meter, cycle by cycle. `house`: the rest of the home (- = sun over); `pv`: the
+        battery's own panels; `power`: what it takes in at the start. Held, it goes on charging from its panels."""
+        told, out = None, []
+        for _ in range(12):
+            act = Actual(online=True, soc=60, power_w=power, pv_w=pv, mode=told.mode if told else Mode.AUTO, set_power_w=told.power_w if told else None)
+            dev = DevIn(DeviceConfig("a", "A", "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)), act, commanded=told.mode if told else None)
+            told = compute(World(now=T0, devices=[dev], settings=Settings(export_limit_w=1500), schedules=sell, grid_w=house - pv + power)).wants["a"]
+            power = -float(told.power_w) if told.mode is Mode.DISCHARGE else pv
+            out.append((told.mode, house - pv + power))
+        return out
+
+    own = orders(-1100.0, 1090.0, 1090.0)                           # room for 325 W, and 1090 W of its own sun going in
+    assert all(m is Mode.HOLD and g >= -1500 for m, g in own), own
+    roomy = orders(500.0, 600.0, 600.0)                             # room for its sun and more: sold, up to the limit
+    assert all(m is Mode.DISCHARGE and g >= -1500 for m, g in roomy) and roomy[-1][1] < -1300, roomy
+    surplus = orders(-1000.0, 0.0, 1000.0)                          # the home's spare sun it was taking in goes out again
+    assert all(m is Mode.DISCHARGE and g >= -1500 for m, g in surplus) and surplus[-1][1] < -1300, surplus
+
+
+def test_export_guard_counts_the_charging_that_ends():
+    assert export_guard(0.0, 1500, {"d": 0.0}, [], commanded={"d": 1500.0}, turning={"d": 1000.0}) == ({"d": 425}, {})
+    # its charging alone is over the limit once it ends: another battery takes that in at once
+    trims, charges = export_guard(0.0, 1500, {"d": 0.0}, [("c", 0.0, 3000, 1.0)], commanded={"d": 1500.0}, turning={"d": 2500.0})
+    assert trims == {"d": 0} and charges == {"c": 1075}
+
+
+def test_an_empty_battery_goes_on_taking_in_what_is_over_the_export_limit_in_a_grid_event():
+    """The event handed it back each time the export limit had told it to charge: a command every cycle (#1159)."""
+    caps, told, grid, modes = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), None, -2500.0, []
+    for _ in range(6):
+        act = Actual(online=True, soc=10, power_w=-2500.0 - grid if told is None else float(told.power_w or 0), mode=told.mode if told else Mode.AUTO,
+                     set_power_w=told.power_w if told else None)
+        dev = DevIn(DeviceConfig("a", "a", "x", caps), act, commanded=told.mode if told else None, release_pending=told is not None)
+        told = compute(World(now=T0, devices=[dev], settings=Settings(export_limit_w=1500), grid_w=grid, grid_event=True)).wants["a"]
+        modes.append(told.mode)
+        grid = -2500.0 + (told.power_w or 0)
+        assert grid >= -1500
+    assert set(modes) == {Mode.CHARGE}, modes
+    # its charge level lost meanwhile: not charged blindly, and no crash
+    lost = replace(dev, actual=replace(dev.actual, soc=None, power_w=1000.0), commanded=Mode.CHARGE)
+    assert compute(World(now=T0, devices=[lost], settings=Settings(export_limit_w=1500), grid_w=-1500.0, grid_event=True)).wants["a"].mode is Mode.AUTO
+    # the sun gone again, it is handed back
+    dev = replace(dev, actual=replace(dev.actual, power_w=1000.0), commanded=Mode.CHARGE)
+    assert compute(World(now=T0, devices=[dev], settings=Settings(export_limit_w=1500), grid_w=800.0, grid_event=True)).wants["a"].mode is Mode.AUTO

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import logging
 import re
 
+from .core.meter import _ENERGY_KWH, POWER_W, unit_key
 from .core.meters import meter_label, solar_only
 from .core.serde import ValidationError
 from .coord_base import GLOW_DOMAIN
@@ -100,9 +101,7 @@ class SocketsMixin:
         c = self.coordinator
         if c is not None:                        # its figures: a new socket with the same name starts from zero
             from .coord_sockets import socket_energy_key
-            for end in ("_in", "_out"):
-                c.meter.totals.pop(socket_energy_key(socket_id) + end, None)
-            c.meter.add(socket_energy_key(socket_id), 0.0, None)         # its last reading: one added again starts afresh
+            c.meter.forget(socket_energy_key(socket_id))
             c._socket_reader._c.pop(f"sock:{socket_id}", None)          # and its counter's last count
             c.socket_log.forget(socket_id)
         self._remove_socket_entities(socket_id)
@@ -116,8 +115,8 @@ class SocketsMixin:
         used, reg = self.used_sensors(), er.async_get(self.hass)
         out = []
         for st in self.hass.states.async_all("sensor"):
-            unit = str(st.attributes.get("unit_of_measurement") or "").strip().lower()
-            if unit not in ("w", "kw", "wh", "kwh") or st.entity_id in used:
+            unit = unit_key(st.attributes.get("unit_of_measurement"))
+            if unit not in POWER_W and unit not in _ENERGY_KWH or st.entity_id in used:
                 continue
             ent = reg.async_get(st.entity_id)
             if ent is not None and ent.platform in ("homepower", GLOW_DOMAIN):
@@ -125,7 +124,7 @@ class SocketsMixin:
             if _METER_NAME.search(st.entity_id):
                 continue                     # the grid connection or a whole-house meter (a Glow over MQTT, say): never a socket
             out.append({"entity": st.entity_id, "name": str(st.attributes.get("friendly_name") or st.entity_id),
-                        "unit": st.attributes.get("unit_of_measurement"), "power": unit in ("w", "kw"),
+                        "unit": st.attributes.get("unit_of_measurement"), "power": unit in POWER_W,
                         "plug": bool(ent is not None and (ent.platform in ("shelly", "tplink", "tasmota", "zha", "mqtt", "tuya", "meross_lan", "hue")
                                                           or "plug" in st.entity_id or "socket" in st.entity_id))})
         out.sort(key=lambda x: (not x["power"], not x["plug"], str(x["name"]).lower()))

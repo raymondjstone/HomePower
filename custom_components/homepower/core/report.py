@@ -2,7 +2,7 @@
 from __future__ import annotations
 from typing import Any
 
-from datetime import datetime, time
+from datetime import date, datetime, time, timedelta
 from math import sqrt
 from statistics import mean
 
@@ -72,16 +72,31 @@ def _picked(row: dict[str, Any], by_id: dict[str, Any], out: list[str]) -> list[
 
 
 def _monitor_only(row: dict[str, Any], by_id: dict[str, Any]) -> list[str]:
-    """Batteries picked by name that HomePower only reads (control off): the schedule or goal does nothing to them."""
-    return [f"{_name(by_id[i])} is monitor-only (control is off in its battery settings), so this does nothing to it until you turn control on."
+    """Batteries picked by name that HomePower only reads (control off, or not offered at all, #952): the schedule or goal does
+    nothing to them."""
+    return [f"{_name(by_id[i])} can only be read: HomePower cannot send it anything, so this does nothing to it."
+            if len(by_id[i].get("supported_modes") or [0, 0]) < 2 else
+            f"{_name(by_id[i])} is monitor-only (control is off in its battery settings), so this does nothing to it until you turn control on."
             for i in (row.get("device_ids") or []) if i in by_id and by_id[i].get("control_enabled") is False]
 
 
-def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]]) -> list[str]:
+def _is_past(s: dict[str, Any], now: datetime) -> bool:
+    """A one-off schedule whose only window has ended (`now` in local time)."""
+    try:
+        day, a, b = date.fromisoformat(str(s["on_date"])), str(s.get("start") or "00:00"), str(s.get("end") or "23:59")
+        end = datetime.combine(day, time.fromisoformat("00:00" if s.get("all_day") else b))
+        return end + timedelta(days=1 if s.get("all_day") or b <= a else 0) <= now.replace(tzinfo=None)
+    except (KeyError, ValueError, OverflowError):
+        return False
+
+
+def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]], now: datetime | None = None) -> list[str]:
     """Things worth telling the user about right after they save a schedule (it is still saved)."""
     by_id = {d["device_id"]: d for d in devices}
     mode, out = s.get("mode"), _monitor_only(s, by_id)
     picked = _picked(s, by_id, out)
+    if now is not None and s.get("on_date") and _is_past(s, now):
+        out.append(f"Its date ({date.fromisoformat(s['on_date']):%d-%m-%Y}) has passed, so this schedule never runs.")       # (#1044)
     if (mode in ("charge", "discharge") and s.get("power_w") == 0 and not s.get("total_power_w")
             and (mode == "discharge" or s.get("source", "grid") != "both")):
         # (grid + solar charging still takes the spare solar on top of its 0 W)
@@ -91,16 +106,18 @@ def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]]) -> list[
         if d.get("control_enabled") is False:
             continue
         modes = set(d.get("supported_modes") or [])
-        if mode in ("charge", "discharge", "hold") and modes and mode not in modes:
+        # (spare solar only: Hold does for one that cannot be told to charge, its own panels go on charging it, #945)
+        if mode in ("charge", "discharge", "hold") and modes and mode not in modes and not (mode == "charge" and s.get("source") == "solar" and "hold" in modes):
             out.append(f"{_name(d)} cannot {mode} on command, so this schedule will not do anything to it.")
         elif mode == "charge" and d.get("power_control") is False and s.get("power_w"):
             out.append(f"{_name(d)} picks its own charge rate, so the power you set is ignored: it charges at its own speed and stops at the target.")
-        tgt, floor = s.get("target_soc"), d.get("min_soc")
+        # (what a discharge stops at is its reserve_soc, "don't discharge below"; a target only ever stops a charge, #939)
+        tgt, keep, floor = s.get("target_soc"), s.get("reserve_soc"), d.get("min_soc")
         if mode == "charge" and tgt is not None and floor is not None and tgt <= floor:
             out.append(f"The target ({tgt}%) is not above {_name(d)}'s minimum charge ({floor}%), so it would not charge past it.")
-        elif mode == "discharge" and tgt is not None and floor is not None and tgt < floor:     # discharging down to the minimum is normal
-            out.append(f"The target ({tgt}%) is below {_name(d)}'s minimum charge ({floor}%), so it stops at {floor}% instead.")
-        elif mode == "discharge" and (kept := d.get("kept_pct") or 0) > max(tgt or 0, floor or 0):
+        elif mode == "discharge" and keep is not None and floor is not None and keep < floor:     # discharging down to the minimum is normal
+            out.append(f"The level not to discharge below ({keep}%) is under {_name(d)}'s minimum charge ({floor}%), so it stops at {floor}% instead.")
+        elif mode == "discharge" and (kept := d.get("kept_pct") or 0) > max(keep or 0, floor or 0):
             out.append(f"{_name(d)} keeps {kept}% back itself (its own backup reserve), so it may stop discharging at {kept}%.")
     return out
 
@@ -112,7 +129,13 @@ def goal_warnings(g: dict[str, Any], devices: list[dict[str, Any]]) -> list[str]
     able = [d for d in picked if "charge" in set(d.get("supported_modes") or ["charge"]) and d.get("control_enabled") is not False]
     if any(d.get("control_enabled") is not False for d in picked) and not able:
         out.append("None of the batteries this goal covers can charge on command, so it cannot be met.")
+    elif able:
+        out += [f"{_name(d)} cannot charge on command, so this goal does nothing to it."          # (#1045)
+                for d in picked if d not in able and d.get("control_enabled") is not False]
     for d in able:
+        if g.get("source") == "solar" and d.get("power_control") is False:
+            out.append(f"{_name(d)} picks its own charging power, so HomePower cannot make it follow your spare solar: this goal does nothing "
+                       "to it (on its own control it stores spare solar by itself).")
         floor = d.get("min_soc")
         if floor is not None and g.get("target_soc") is not None and g["target_soc"] <= floor and not g.get("auto_target"):
             out.append(f"The target ({g['target_soc']}%) is not above {_name(d)}'s minimum charge ({floor}%).")
@@ -145,7 +168,7 @@ def startup_summary(restored: dict[str, int], unreachable: list[str], later: lis
     """One line after a restart: what HomePower picked up again, and which batteries it could not reach (`later`: those of
     them that have answered since, so the line still read later does not say a battery working now is out of reach)."""
     bits = [f"{n} {what}" for what, n in restored.items() if n]
-    text = "Started. Restored " + (", ".join(bits) if bits else "nothing to restore (a fresh start)") + "."
+    text = f"Started. Restored {', '.join(bits)}." if bits else "Started. Nothing to restore (a fresh start)."
     if unreachable:
         text += " Could not reach: " + ", ".join(unreachable) + "."
     if later:

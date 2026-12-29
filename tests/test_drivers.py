@@ -1,6 +1,7 @@
 """Drivers against a simulated Anker Modbus TCP device (real sockets) and a fake EcoFlow API."""
 import asyncio
 import struct
+import types
 from contextlib import asynccontextmanager
 
 import pytest
@@ -426,6 +427,9 @@ def test_solarbank_reads_its_status_health_power_limits_backup_port_and_lifetime
                 a = await m.read()
                 assert a.totals["charge"] == 1234.5 and a.totals["discharge"] == 1100.0 and a.totals["load"] == 3001.0
                 assert a.totals["grid_in"] == 500.0
+                for k in m._tot_low:                                          # lower for over an hour: another battery is there now (#1076)
+                    m._tot_low[k] -= 3601
+                assert set(m._tot_low) == {"discharge"} and (await m.read()).totals["discharge"] == 1099.0 and not m._tot_low
                 for x in (10022, 10024, 10026, 10030, 10034):
                     dev.put(x, 0)
                 fresh = AnkerModbusDriver(cfg(dev.port))
@@ -1052,6 +1056,10 @@ def test_setting_changes_ignore_live_figures():
     old = {"hwVer": "V0.0.0", "packSn": "X", "quota_cloud_ts": "2026-12-07 01:54:56", "feedGridMode": 1, "timeStamp": "a"}
     new = {"quota_cloud_ts": "2026-12-07 01:59:21", "feedGridMode": 2, "timeStamp": "b"}
     assert [c["key"] for c in setting_changes(old, new)] == ["feedGridMode"]
+    # what it is doing now is no setting either: importing or exporting, charging or not (#968); one named cfg still is
+    old = {"gridConnectionSta": "PANEL_GRID_IN", "cmsChgDsgState": "IDLE", "runStatus": 1, "cfgLedState": "ON"}
+    new = {"gridConnectionSta": "PANEL_FEED_GRID", "cmsChgDsgState": "CHARGING", "runStatus": 2, "cfgLedState": "OFF"}
+    assert [c["key"] for c in setting_changes(old, new)] == ["cfgLedState"]
     # a serial is no setting, and is kept out of what may go into a report
     assert setting_changes({"packSn": "A1", "bmsSn": "B1"}, {"packSn": "A2", "bmsSn": "B2"}) == []
     # ...but a bypass setting is one (pass, of password, matched bypass)
@@ -1832,7 +1840,7 @@ def test_offline_explanation_for_the_solarbanks_whose_modbus_depends_on_anker_cl
     assert h.endswith(found), h
     assert offline_hint("anker_x1", [], "h") == found == offline_hint("apsystems_ezhi", [], "h", serial=True)
     typed = offline_hint("apsystems_ezhi", [], "h")
-    assert typed.startswith("If the router has given it a new IP address, type the new address in Batteries (Edit)") and typed.endswith(FIXED_IP_HINT), typed
+    assert typed.startswith("If the router has given it a new IP address, type the new address on the Inverters tab (Edit)") and typed.endswith(FIXED_IP_HINT), typed
     assert "also read this battery" in offline_hint("anker_x1", ["A", "B"], "h")
     both = offline_hint("anker_e5000_pro", ["Solix"], "h")
     assert both.startswith("Solix also reads") and SOLARBANK_CLOUD_HINT in both and both.endswith(FIXED_IP_HINT), both
@@ -2113,11 +2121,11 @@ def test_ecoflow_logs_a_failing_cloud_once_and_says_when_it_is_back(caplog):
         d.api = Failing({})
         caplog.set_level(logging.DEBUG)
         for _ in range(4):
-            d._cache = None
+            d._cache, d._failed_at = None, float("-inf")        # (30 s later)
             await d.read()
         assert len([r for r in caplog.records if r.levelno == logging.WARNING and "read failed" in r.getMessage()]) == 1
         d.api = FakeApi({"soc": 40, "backupReverseSoc": 10})
-        d._cache = None
+        d._cache, d._failed_at = None, float("-inf")
         await d.read()
         assert any("readings are back" in r.getMessage() for r in caplog.records)
     asyncio.run(go())
@@ -2447,6 +2455,46 @@ def test_ecoflow_quota_falls_back_to_the_signed_post_when_the_get_signature_is_r
         asyncio.run(api.quota("BK61X"))
 
 
+def test_ecoflow_is_not_asked_every_cycle_while_its_servers_are_failing(monkeypatch, caplog):
+    """#1019: its answers on 28-12-2026, both batteries asked again within seconds until it said 1020."""
+    from hp.drivers import ecoflow as E
+
+    clock = {"t": 5000.0}
+    monkeypatch.setattr(E.time, "monotonic", lambda: clock["t"])
+    said = [("500", '504 GATEWAY_TIMEOUT "Response took longer than timeout: PT10S"'), ("500", "connection timed out: /10.0.0.7:8098")]
+
+    class Down(FakeApi):
+        asked = 0
+
+        async def quota(self, sn):
+            Down.asked += 1
+            code, text = said[Down.asked % len(said)]
+            err = E.EcoFlowError(f"EcoFlow error {code}: {text}")
+            err.code = code
+            raise err
+    d = eco({})
+    d.api = Down({})
+
+    def run(seconds):
+        Down.asked, end = 0, clock["t"] + seconds
+        while clock["t"] < end:
+            assert not asyncio.run(d.read()).online
+            clock["t"] += 10
+        return Down.asked
+    assert run(300) == 10                                                   # every 30 s, not every 10
+    assert "servers are failing" in d.last_error and "10.0.0.7" not in d.last_error
+    assert len([r for r in caplog.records if "read failed" in r.getMessage()]) == 1      # one reason, said once
+    assert run(10) == 1
+    asyncio.run(d.set_reserve(20))                                    # after a command it is asked at once, whatever failed before
+    assert run(10) == 1
+    said[:] = [("1020", "Request frequency too fast")]
+    clock["t"] += 30
+    assert run(300) == 5 and "too frequent" in d.last_error                 # a minute each
+    d.api = FakeApi({"soc": 40})
+    clock["t"] += 60
+    assert asyncio.run(d.read()).online and d.last_error is None
+
+
 def test_ecoflow_backs_off_after_a_rate_limit():
     from hp.drivers.ecoflow import EcoFlowError
 
@@ -2758,3 +2806,39 @@ def test_older_solarbank_firmware_gives_its_live_power_for_the_setpoint():
             assert await at(d, -500) == (Mode.AUTO, None) and d._told is None
             await d.close()
     asyncio.run(go())
+
+
+def test_ecoflow_held_again_before_the_cloud_shows_the_hand_back(monkeypatch):
+    """#1144: the cloud is up to a minute behind, and HomePower's own raised reserve was saved as the user's."""
+    from hp.drivers import ecoflow as E
+
+    clock = [1e5]
+    monkeypatch.setattr(E, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def go(quota, raised, shown):
+        d = eco(dict(quota))
+        await d.read()
+        await d.apply(Desired(Mode.CHARGE, target_soc=80))
+        d.api._q = {**quota, **raised}                       # the cloud shows it
+        await d.apply(Desired(Mode.AUTO))
+        clock[0] += 10
+        d.api.sent.clear()                                   # ...and still does, ten seconds after the hand-back
+        await d.apply(Desired(Mode.HOLD))
+        held = list(d.api.sent)
+        await d.apply(Desired(Mode.AUTO))
+        assert d.api.sent[-len(shown):] == shown
+        clock[0] += 10                                       # the user's own change in that time is what is saved
+        d.api._q = {**quota, **{k: 44 for k in ("backupReverseSoc", "backupSoc") if k in quota}}
+        await d.apply(Desired(Mode.HOLD))
+        assert d._orig.get("reserve", d._orig.get("level")) == 44
+        d._orig = None
+        d.api._q = {**quota, **raised}                       # long after, a reading is what is really there
+        clock[0] += 1000
+        await d.apply(Desired(Mode.HOLD))
+        assert d._orig.get("reserve", d._orig.get("level")) == 80
+        return held
+    asyncio.run(go({"soc": 60, "backupReverseSoc": 20}, {"backupReverseSoc": 80}, [{"cfgBackupReverseSoc": 20}]))
+    held = asyncio.run(go({"soc": 60, "backupSocOnOff": True, "backupSoc": 20, "workMode": "AI_MODE"},
+                          {"backupSoc": 80, "workMode": "SELF_CONSUMPTION"},
+                          [{"bpBackupConfig": {"backupSocOnOff": True, "backupSoc": 20}}, {"workMode": "AI_MODE"}]))
+    assert {"workMode": "SELF_CONSUMPTION"} in held          # put back meanwhile, whatever is still shown: set again

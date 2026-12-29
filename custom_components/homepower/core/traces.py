@@ -8,7 +8,8 @@ from __future__ import annotations
 from typing import Any
 
 WINDOW_S = 600          # how long a command is watched
-CHARGING_W = 500        # this much power counts as "it is charging"
+CHARGING_W = 500        # this much power counts as "it is charging" (or half of the most it charges at, if less: #1016)
+LEAST_W = 50            # ... but never as little as standby noise
 KEEP = 30               # finished traces kept per battery
 UNRELIABLE_AFTER = 3    # this many Charge commands in a row with no effect = it does not work on this battery
 NEAR_FULL = 85          # a Charge that had no effect from this charge level up proves nothing (tapering, or the battery's own
@@ -24,15 +25,17 @@ class CommandTrace:
         self._open: dict[str, dict[str, Any]] = {}
         self._failed: dict[str, str] = {}       # battery -> the instruction that had no effect, while it is still being repeated
 
-    def start(self, did: str, mode: str, now_s: float, at: str, soc: float | None, power_w: float | None) -> None:
-        """A command was sent. Charge is only worth watching when there was room to charge: the caller checks that.
+    def start(self, did: str, mode: str, now_s: float, at: str, soc: float | None, power_w: float | None,
+              most_w: float = 0) -> None:
+        """A command was sent. `most_w`: the most this battery charges at, when known. Charge is only worth watching when there was room to charge: the caller checks that.
         The same instruction sent again (the battery does not show it yet) is part of the watch under way, and one try however
         often it is repeated: started again each time, the watch never ended for a battery that never answers (#884)."""
         t = self._open.get(did)
         if self._failed.get(did) == mode or t is not None and t["mode"] == mode and now_s - t["t0"] < 2 * WINDOW_S:
             return
         self._failed.pop(did, None)
-        self._open[did] = {"mode": mode, "t0": now_s, "at": at, "soc0": soc, "peak_w": max(0.0, power_w or 0.0), "soc": soc}
+        self._open[did] = {"mode": mode, "t0": now_s, "at": at, "soc0": soc, "peak_w": max(0.0, power_w or 0.0), "soc": soc,
+                           "need_w": max(LEAST_W, min(CHARGING_W, most_w / 2)) if most_w > 0 else CHARGING_W}
 
     def observe(self, did: str, now_s: float, soc: float | None, power_w: float | None, mode: str | None) -> dict[str, Any] | None:
         """Look at the battery. Returns the finished record when the watch ends (it reacted, or the window ran out)."""
@@ -44,7 +47,7 @@ class CommandTrace:
         if power_w is not None and power_w > t["peak_w"]:
             t["peak_w"] = float(power_w)
         elapsed = now_s - t["t0"]
-        reacted = (t["peak_w"] >= CHARGING_W or (soc is not None and t["soc0"] is not None and soc >= t["soc0"] + 1)
+        reacted = (t["peak_w"] >= t["need_w"] or (soc is not None and t["soc0"] is not None and soc >= t["soc0"] + 1)
                    if t["mode"] == "charge" else mode == t["mode"])
         if not reacted and elapsed < WINDOW_S:
             return None

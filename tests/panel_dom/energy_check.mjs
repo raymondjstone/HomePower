@@ -30,6 +30,16 @@ el._render();
 const ec = card("Energy check"), rd = card("Readings");
 check(!!ec && ec.textContent.includes(name) && ec.textContent.includes("77%") && ec.querySelector("td.bad") && ec.textContent.includes("88.5%"), "Energy check: the day HomePower missed readings is flagged, with its own round trip");
 check(ec.textContent.includes("too little to judge"), "a quiet day is not judged");
+// dropouts all shorter than a minute: not "0 min" (#966)
+{
+  const was = el.live, days = (longest, n) => ({ [id]: [{ day: "2026-11-30", online_pct: 99.9, dropouts: n, longest_min: longest }] });
+  const last = () => [...card("Readings").querySelectorAll("tr")][1].lastElementChild.textContent;
+  el.live = { ...was, availability: days(0.3, 4) }; el._render();
+  check(last() === "under 1 min", `short dropouts are said to be under a minute: ${last()}`);
+  el.live = { ...was, availability: days(0, 0) }; el._render();
+  check(last() === "0 min", `no dropouts: ${last()}`);
+  el.live = was; el._render();
+}
 // a battery that reports no totals of its own is listed, not left out (#861)
 const kept = { data: el.data, live: el.live }, lone = { ...payload.get.devices[0], device_id: "no_totals", name: "No totals <b>" };
 const loneRow = () => [...card("Energy check").querySelectorAll("tr")].filter((r) => r.textContent.includes("No totals <b>")).map((r) => [...r.children].map((c) => c.textContent));
@@ -81,6 +91,38 @@ check(/solar energy used and sensor\.x1_pv_energy/.test(card("Energy dashboard")
 check(/using the other/.test(card("Energy dashboard").textContent), "solar energy used in it: the plain solar row is not shown as missing");
 el._energyPrefs = { energy_sources: [{ type: "solar", stat_energy_from: "sensor.hp_solar" }] }; el._render();
 check(/using the other/.test(card("Energy dashboard").textContent) && !/both HomePower's solar/.test(card("Energy dashboard").textContent), "solar energy in it: the solar-used row is not shown as missing either");
+// the dashboard's power sensors (#1073): which to pick, and which way round each is to be read
+{
+  const was = el.data;
+  el.data = { ...el.data, entity_ids: { ...el.data.entity_ids, grid_power: "sensor.hp_grid_power", devices: { [id]: { power: "sensor.hp_a_power", soc: "sensor.hp_a_soc" }, solar_only: {} } } };
+  const shown = (bat, grid = {}) => { el._energyPrefs = { energy_sources: [{ type: "grid", stat_energy_from: "sensor.hp_grid_in", ...grid }, { type: "battery", stat_energy_from: "sensor.hp_a_out", ...bat }] }; el._render(); return card("Energy dashboard"); };
+  const back = (c) => [/shows charging as discharging/.test(c.textContent), /shows buying as selling/.test(c.textContent)].join();
+  const c = shown({});
+  check(/sensor\.hp_a_power/.test(c.textContent) && /choose Inverted/.test(c.textContent) && /sensor\.hp_a_soc/.test(c.textContent) && /sensor\.hp_grid_power/.test(c.textContent), "the power and charge level sensors are listed");
+  check(back(c) === "false,false", "neither in it: no warning");
+  check(back(shown({ stat_rate: "sensor.hp_a_power" })) === "true,false", "the battery's power as it is: backwards");
+  check(back(shown({ stat_rate: "sensor.hp_a_power", power_config: { stat_rate: "sensor.hp_a_power" } })) === "true,false", "chosen as Standard: backwards");
+  const ok = shown({ stat_rate: "sensor.energy_battery_made", power_config: { stat_rate_inverted: "sensor.hp_a_power" } }, { stat_rate: "sensor.hp_grid_power" });
+  check(back(ok) === "false,false" && [...ok.querySelectorAll("tr")].filter((r) => /hp_a_power|hp_grid_power/.test(r.textContent)).every((r) => r.querySelector(".chip.ok")), "Inverted, and the grid's as it is: right, and shown as in it");
+  check(back(shown({}, { stat_rate: "sensor.made", power_config: { stat_rate_inverted: "sensor.hp_grid_power" } })) === "false,true", "the grid's as Inverted: backwards");
+  el.data = { ...el.data, entity_ids: { ...el.data.entity_ids, grid_power: undefined } };
+  check(back(shown({}, { stat_rate: "sensor.my_grid" })) === "false,false", "no grid power sensor of HomePower's: nothing to be backwards");
+  el.data = was;
+}
+// one of HomePower's sensors in another's place (#1126): in and out swapped, import and return, or a battery's as solar
+{
+  const e = el.data.entity_ids.energy, b = Object.values(e.batteries)[0];
+  const said = (...src) => { el._energyPrefs = { energy_sources: src }; el._lastHtml = null; el._render(); return [...card("Energy dashboard").querySelectorAll(".banner")].map((x) => x.textContent).filter((x) => /wrong place/.test(x)); };
+  const grid = (from, to) => ({ type: "grid", stat_energy_from: from, stat_energy_to: to }), bat = (from, to) => ({ type: "battery", stat_energy_from: from, stat_energy_to: to });
+  check(!!b.in && !!b.out && said(grid(e.grid_in, e.grid_out), bat(b.out, b.in), { type: "solar", stat_energy_from: e.solar }).length === 0, "every sensor in its place: no warning");
+  const sw = said(bat(b.in, b.out));
+  check(sw.length === 2 && sw.some((x) => x.includes(b.in) && /energy going in/.test(x)) && sw.some((x) => x.includes(b.out) && /energy coming out/.test(x)), "a battery's in and out swapped: both named, with where they belong: " + sw);
+  const g = said({ type: "grid", flow_from: [{ stat_energy_from: e.grid_out }], flow_to: [{ stat_energy_to: e.grid_in }] });
+  check(g.length === 2 && g.some((x) => /Grid consumption/.test(x)) && g.some((x) => /Return to grid/.test(x)), "import and return swapped: " + g);
+  check(said({ type: "solar", stat_energy_from: b.out }).length === 1 && said(grid(e.solar)).length === 1, "a battery's as solar, the solar as grid");
+}
+// the font of the theme in use, by the name the frontend gives it now (#1077)
+check([...el.shadowRoot.querySelectorAll("style")].some((s) => /font-family:var\(--ha-font-family-body,/.test(s.textContent)), "the page uses the theme's font");
 el._energyPrefs = null; el._render();
 check(/could not read your Energy dashboard/.test(card("Energy dashboard").textContent), "without the dashboard's set-up it still lists the sensors");
 

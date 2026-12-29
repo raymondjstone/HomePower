@@ -47,7 +47,7 @@ async def probe_meter(client: ModbusTcpClient) -> dict[str, Any] | None:
 async def probe_host(host: str, port: int = 502, unit: int = 1, timeout: float = 1.0) -> dict[str, Any] | None:
     """Return details if an Anker-style battery answers on host:port, else None. Something that answers but is not a battery
     may be an Anker Smart Meter Gen 2: then its details, with "meter": True."""
-    client = ModbusTcpClient(host, port, unit, timeout=timeout)
+    client = ModbusTcpClient(host, port, unit, timeout=timeout, shared=False)
     try:
         try:
             regs = await client.read_input(10000, 51)

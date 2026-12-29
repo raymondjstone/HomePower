@@ -22,11 +22,31 @@ must("shows charge, flow and runtime", /62%/.test(html) && /Discharging 400 W/.t
 must("the capacity has its unit", /stored of 10\.0 kWh/.test(html), html.slice(0, 300));
 must("battery names are escaped", html.includes("&lt;b&gt;Garage") && !html.includes("<b>Garage"));
 must("an offline battery with no charge draws a dash", /–/.test(html));
+must("the batteries' bars share one set of columns, so they line up (#958)", /\.bats\{[^}]*grid-template-columns:/.test(html) && /\.bat\{[^}]*grid-column:1\/-1[^}]*grid-template-columns:subgrid/.test(html));
 const marker = el.shadowRoot.querySelector("ha-card, .top"); marker.setAttribute("data-mark", "1");
 el.hass = { states: { ...states, "light.x": { entity_id: "light.x", state: "off", last_updated: "b", attributes: {} } } };   // an unrelated entity changed
 must("an unrelated state change does not redraw", el.shadowRoot.querySelector("[data-mark]") !== null);
 el.hass = { states: { ...states, "sensor.homepower_home_battery": { ...sensor, last_updated: "t2", attributes: { ...sensor.attributes, soc: 40 } } } };
 must("its own change redraws", el.shadowRoot.innerHTML.includes("40%") && el.shadowRoot.querySelector("[data-mark]") === null);
+// the form in the dashboard editor (#1087): the batteries to choose from are those on show
+{
+  const f = await customElements.get("homepower-card").getConfigForm(), by = Object.fromEntries(f.schema.map((x) => [x.name, x]));
+  must("editor: title, battery and the list", Object.keys(by).join() === "title,battery,show_batteries" && by.show_batteries.default === true);
+  must("editor: the batteries by name", JSON.stringify(by.battery.selector.select.options) === JSON.stringify([{ value: "<b>Garage</b>", label: "<b>Garage</b>" }, { value: "Shed", label: "Shed" }]), JSON.stringify(by.battery));
+  must("editor: every field has its label", f.schema.every((x) => f.computeLabel(x) && !f.computeLabel(x).startsWith("card.")) && f.computeHelper(by.battery) && !f.computeHelper(by.title));
+}
+// the card picker, by entity (#1113)
+{
+  const ask = window.customCards.find((c) => c.type === "homepower-card").getEntitySuggestion;
+  const home = { ...sensor, attributes: { ...sensor.attributes, batteries: [{ id: "x1", name: "Garden X1" }, { id: "big_x1", name: "Big" }] } };
+  const hass = { states: { "sensor.homepower_home_battery": home }, entities: { "sensor.a": { platform: "homepower", device_id: "d1" }, "sensor.b": { platform: "homepower", device_id: "d2" },
+    "sensor.c": { platform: "homepower", device_id: "d0" }, "sensor.other": { platform: "demo", device_id: "d1" } },
+    devices: { d0: { identifiers: [["homepower", "ENTRY"]] }, d1: { identifiers: [["homepower", "ENTRY_x1"]] }, d2: { identifiers: [["homepower", "ENTRY_big_x1"]] } } };
+  const got = (id, h = hass) => { const r = ask(h, id); return r && (r.config.battery || "all") + r.config.type; };
+  must("suggested for the home battery sensor", got("sensor.homepower_home_battery") === "allcustom:homepower-card");
+  must("suggested with its battery", got("sensor.a") === "Garden X1custom:homepower-card" && got("sensor.b") === "Bigcustom:homepower-card", got("sensor.a") + got("sensor.b"));
+  must("not suggested for anything else", [got("sensor.c"), got("sensor.other"), got("light.x"), got("sensor.a", { states: {} }), got("sensor.a", { states: hass.states })].every((x) => x === null));
+}
 // one battery only (battery: name or id)
 const one = { ...sensor, last_updated: "t3", attributes: { ...sensor.attributes, batteries: [
   { id: "x1", name: "Garden X1", soc: 71, power_w: 1500, online: true, mode: "charge", reason: "goal 'Morning': cheapest slots", capacity_kwh: 10, monitor_only: false },
@@ -65,6 +85,7 @@ el.hass = { states: { "sensor.homepower_home_battery": silent } };
 must("the sensor known goes unavailable: no reading, not 'no sensor found'", /no battery online/.test(el.shadowRoot.textContent) && !/sensor found/.test(el.shadowRoot.textContent), el.shadowRoot.textContent);
 two.hass = { states: { "sensor.homepower_home_battery": silent } };
 must("one battery's card then: not 'no battery called'", /no battery online/.test(two.shadowRoot.textContent) && !/battery called/.test(two.shadowRoot.textContent), two.shadowRoot.textContent);
+must("the card's English is marked and laid out as English, whatever Home Assistant's direction (#1031)", el.lang === "en" && el.dir === "ltr" && two.dir === "ltr", el.outerHTML.slice(0, 80));
 const late = document.createElement("homepower-card"); document.body.appendChild(late); late.setConfig({});
 const entities = { "light.x": { entity_id: "light.x", platform: "hue" }, "sensor.renamed": { entity_id: "sensor.renamed", platform: "homepower", translation_key: "home_battery" } };
 late.hass = { entities, states: { "sensor.renamed": { ...silent, entity_id: "sensor.renamed" } } };

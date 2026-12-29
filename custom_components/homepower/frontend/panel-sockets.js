@@ -72,7 +72,7 @@ export default (U) => {
       ${hint(_t("sockets.pick_a_battery_for_a_circuit"))}
       <label style="display:flex;gap:6px;align-items:center;margin:10px 0 4px"><input type="checkbox" id="sk-bat" ${s.feeds_battery ? "checked" : ""}>${_t("sockets.it_feeds_a_battery_homepower_already")}</label>
       ${hint(_t("sockets.its_power_is_then_that_battery"))}
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-socket" data-id="${esc(s.socket_id)}"><ha-icon icon="mdi:delete" style="--mdc-icon-size:16px"></ha-icon>${_t("sockets.remove")}</button>`}
         <div class="r"><button class="btn" data-act="close">${_t("sockets.cancel")}</button><button class="btn pri" data-act="save-socket">${_t("sockets.save")}</button></div></div>
     </div></div>`;
@@ -88,9 +88,9 @@ export default (U) => {
     if (!ent) { box.innerHTML = ""; return; }
     if (!st) { box.innerHTML = hint(_t("sockets.is_not_in_home_assistant_now", { p0: esc(ent) })); return; }
     const unit = (st.attributes || {}).unit_of_measurement || "", v = parseFloat(st.state), inv = !!(r.getElementById("sk-inv") || {}).checked;
-    const watts = /^kw$/i.test(unit) ? v * 1000 : v;
-    const neg = !isNaN(v) && (inv ? -watts : watts) < -15 && /^k?w$/i.test(unit);
-    const counter = /^[km]?wh$/i.test(unit);
+    const scale = U.UNITS.power[unit] ?? (/^kw$/i.test(unit) ? 1000 : /^w$/i.test(unit) ? 1 : 0), watts = v * scale;
+    const neg = !isNaN(v) && (inv ? -watts : watts) < -15 && scale > 0;
+    const counter = unit in U.UNITS.energy || /^[kmg]?wh$/i.test(unit);
     box.innerHTML = hint(`${_t("sockets.reads_now", { p0: esc(st.state), p1: unit ? " " + esc(unit) : "", p2: neg ? ` <span style="color:var(--hp-warn)">${_t("sockets.below_0_tick_reverse_if_it")}</span>` : "", p3: counter ? _t("sockets.an_energy_counter_its_power_is") : "" })}`);
     const name = r.getElementById("sk-name");
     if (name && !name.value && st.attributes && st.attributes.friendly_name) name.value = String(st.attributes.friendly_name).replace(/\s+(power|energy|consumption)$/i, "");
@@ -120,12 +120,12 @@ export default (U) => {
         if (!this._socketEditing && (this.data.sockets || []).some((x) => x.socket_id === s.socket_id)) { this._err(_t("sockets.a_socket_with_that_name_already")); return true; }
         if (!(await this._call({ type: "homepower/socket/save", socket: s, new: !this._socketEditing }))) return true;
         this._socketEditing = null;
-        await this._reload(); this._closeModal(); return true;
+        await this._reload(); this._formDone(t); return true;
       }
       case "del-socket":
         if (!confirm(_t("sockets.remove_this_socket_from_homepower_the"))) return true;
         if (!(await this._call({ type: "homepower/socket/delete", socket_id: id }))) return true;
-        await this._reload(); this._closeModal(); return true;
+        await this._reload(); this._formDone(t); return true;
     }
     return false;
   },

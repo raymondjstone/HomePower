@@ -1,6 +1,6 @@
 // Renders the newer panel pieces with fake data and checks they produce sensible HTML (run: node tests/panel_features_smoke.mjs)
 const els = {};
-globalThis.HTMLElement = class { attachShadow(){ this.shadowRoot = { innerHTML:"", addEventListener(){}, getElementById:(i)=>(els[i] ||= { innerHTML:"", style:{}, value:"", checked:false, textContent:"" }), querySelector(){return {value:"charge"}}, querySelectorAll(){return []} }; } };
+globalThis.HTMLElement = class { attachShadow(){ this.shadowRoot = { innerHTML:"", addEventListener(){}, getElementById:(i)=>(els[i] ||= { toggleAttribute(){}, contains:()=>false, querySelector:()=>null, innerHTML:"", style:{}, value:"", checked:false, textContent:"" }), querySelector(){return {value:"charge"}}, querySelectorAll(){return []} }; } };
 globalThis.localStorage = { getItem:()=>null, setItem(){} };
 let cls; globalThis.customElements = { define:(n,c)=>cls=c, get:()=>undefined };
 await import("../custom_components/homepower/frontend/homepower-panel.js"); await cls.ready;
@@ -12,6 +12,7 @@ p.live = { devices: { a: { online: true, soc: 60, power_w: -500 }, b: { online: 
   combined: { online: 2, total: 2, soc: 52, stored_kwh: 10.4, usable_kwh: 8.4, capacity_kwh: 20, flow_w: -500, load_w: 800, runtime_h: 16.8, full_in_h: null },
   daily: { self_consumption: 82.5, cheap_share: 64 }, health: { a: { efficiency: [["w1", 90], ["w2", 88], ["w3", 71]], warning: "round-trip efficiency fell to 71%" }, b: { efficiency: [], warning: null } },
   energy: {}, tariff_inferred: { start: "00:00", end: "08:00", days: 5 } };
+p.ownerDocument = { defaultView: { history: { state: null, pushState() {} } } };
 p._hass = { states: {} };
 const must = (name, ok) => { console.log(ok ? "ok  " : "FAIL", name); if (!ok) process.exitCode = 1; };
 const hb = p._homeBattery();
@@ -440,7 +441,7 @@ p.live.alerts = [];
   must("more: bill check (#410)", mx.includes("Bill check") && mx.includes("12.5 / 10") && mx.includes("(+25%)") && mx.includes("Further apart than 10%") && mx.includes("(not counted whole)"));
   must("more: panels against the forecast (#415)", mx.includes("Panels against the forecast") && mx.includes("0.7 of the forecast") && mx.includes("worth a look") && mx.includes("11-01: 0.9"));
   must("more: charge readings (#416)", mx.includes("Charge readings") && mx.includes("jumped 31% to 22%") && mx.includes("sat at 5% while 1.2 kWh flowed") && mx.includes("Garage &lt;b&gt;"));
-  must("more: year in review (#419)", mx.includes("Year in review") && mx.includes("2026 (3 months recorded)") && mx.includes("01-2026") && !mx.includes("null") && mx.includes("<td>02-2026</td><td>–</td><td>–</td><td>–</td>"));
+  must("more: year in review (#419)", mx.includes("Year in review") && mx.includes("2026 (3 months recorded)") && mx.includes("01-2026") && !mx.includes("null") && mx.includes("<td class=\"nw\">02-2026</td><td>–</td><td>–</td><td>–</td>"));
   const stx = p._settingsView();
   must("more: settings fields (#410-#419)", ["st-bill_kwh_entity", "st-heat_entities", "st-preview_time", "st-notify_routes", "st-octopus_region", "st-good_time_sensors", "do-export-setup"].every((k) => stx.includes(k)));
   must("more: heating now (#413)", stx.includes("water_heater.tank raised to 55 (your own 50)"));
@@ -460,7 +461,8 @@ p.live.alerts = [];
   p.live.advice.sized = { ...p.live.advice.sized, controlled: true, goal_follows: true, held_kwh: null };
   must("advice: sized, a goal follows usual use", p._adviceCards().includes("A goal follows your usual use"));
   p.live.advice.sized = { ...p.live.advice.sized, goal_follows: false, solar_kwh: null };
-  must("advice: sized, tick the goal's option", p._adviceCards().includes("tick Follow usual use"));
+  { const { default: EN } = await import("../custom_components/homepower/frontend/i18n/en.js"), said = p._adviceCards();      // by the names the goal form gives them (#975)
+    must("advice: sized, tick the goal's options, by their names", ["plan.work_the_target_out_from_my", "plan.charge_less_when_the_coming_solar"].every((k) => EN[k] && said.includes(EN[k].split(" (")[0]))); }
   p.live.advice.sized = { needs: "cheap_hours", levels: null };
   must("advice: sized needs the cheap hours", p._adviceCards().includes("Needs the cheap-rate hours") && p._adviceCards().includes("still being recorded"));
   p.live.advice.sized = { target_pct: null, levels: null };

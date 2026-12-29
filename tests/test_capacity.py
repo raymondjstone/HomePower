@@ -148,3 +148,16 @@ def test_heating_power_from_the_energy_balance():
     assert heating_w(a(ac_w=-100.0, power_w=400.0, pv_w=300.0)) == 0.0           # all of it into the battery: none
     assert heating_w(a(ac_w=300.0, power_w=-300.0)) == 0.0                        # giving power out: not counted
     assert heating_w(a(ac_w=None, power_w=1.0)) is None and heating_w(a(ac_w=-5.0, power_w=None)) is None
+
+
+def test_a_pack_added_starts_the_measuring_again():
+    # #1013
+    rows = [["2026-12-0%d" % n, 5000, kind] for n in range(1, 4) for kind in (1, -1)]
+    for size, kept in ((10000, False), (3000, False), (5200, True), (4500, True), (6100, True), (6400, False)):
+        log = CapacityLog({"a": rows, "b": rows})
+        log.resized("a", size)
+        assert ("a" in log.est, "b" in log.est) == (kept, True), size
+        assert log.warning("a", size) is None
+    few = CapacityLog({"a": rows[:2]})
+    few.resized("a", 5000)
+    assert "a" not in few.est                    # too few to tell which size they are of

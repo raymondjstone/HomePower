@@ -6,6 +6,9 @@ from typing import Any
 import logging
 import json
 import os
+import threading
+import zlib
+from inspect import signature
 from pathlib import Path
 
 from homeassistant.config_entries import ConfigEntry
@@ -48,6 +51,31 @@ def _asset_tag() -> str:
 
 
 ASSET_TAG = _asset_tag()
+
+
+def _compress_assets(folder: Path) -> None:
+    """A .gz beside each of the page's scripts: Home Assistant's web server sends it instead to a browser that takes it, about a
+    third of the size (#1104). One left from other files would be sent in their place, so each is checked, and removed when it
+    cannot be made again."""
+    import gzip
+
+    for path in folder.rglob("*.js"):
+        packed, tmp = path.with_name(path.name + ".gz"), path.with_name(path.name + ".gz.tmp")
+        try:
+            raw = path.read_bytes()
+            try:
+                if gzip.decompress(packed.read_bytes()) == raw:
+                    continue
+            except (OSError, EOFError, zlib.error):          # none yet, or a damaged one
+                pass
+            tmp.write_bytes(gzip.compress(raw, 9, mtime=0))
+            tmp.replace(packed)
+        except OSError:                                      # a folder that cannot be written: sent as they are
+            for left in (packed, tmp):
+                try:
+                    left.unlink(missing_ok=True)
+                except OSError:
+                    pass
 PLATFORMS = ["binary_sensor", "calendar", "sensor", "switch"]
 
 
@@ -70,6 +98,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     manager = HomePowerManager(hass)
     await manager.async_load()
+    if manager.kept_settings and not entry.options:         # removed and added again: its settings come back too (#1098)
+        hass.config_entries.async_update_entry(entry, options=manager.kept_settings)
+    elif entry.data.get("currency") and not entry.options:  # a new installation: its home's own currency (#1111)
+        hass.config_entries.async_update_entry(entry, options={"currency": entry.data["currency"]})
     adapters, schedules, goals = manager.build()
     coordinator = HomePowerCoordinator(hass, entry, manager, adapters, schedules, goals)
     coordinator.set_meters(manager.build_meters())
@@ -112,6 +144,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     entry.async_on_unload(coordinator.async_add_listener(_cycle_done))
     prepare_devices(hass, entry, manager.devices, manager.meters)
+    if manager.lost and not manager.devices:
+        await _say_lost(hass)
     manager.start_ihd()                                   # the IHD tab's Glow account, if there is a login
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -120,11 +154,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     # A daily safety copy of batteries, schedules, goals, scenes and settings (no secrets), newest 7 kept.
     async def _backup(_now: datetime | None = None) -> None:
-        try:
-            await hass.async_add_executor_job(_write_backup, hass.config.path("homepower_backups"),
-                                              manager.export_all(dict(entry.options)), dt_util.now().date().isoformat())
-        except Exception:  # noqa: BLE001 - a failed safety copy must never affect control
-            _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
+        await _backup_now(hass, manager, entry)
 
     entry.async_on_unload(async_track_time_interval(hass, _backup, timedelta(days=1)))
     # A restart more often than daily would otherwise mean no copy is ever written: make today's now if it is missing.
@@ -159,18 +189,62 @@ BACKUPS_KEPT = 7
 
 
 async def _backup_if_missing(hass: HomeAssistant, manager: HomePowerManager, entry: ConfigEntry) -> None:
+    await _backup_now(hass, manager, entry, only_if_missing=True)
+
+
+async def _backup_now(hass: HomeAssistant, manager: HomePowerManager, entry: ConfigEntry, only_if_missing: bool = False) -> None:
+    from homeassistant.components import persistent_notification
     from homeassistant.util import dt as dt_util
 
     folder = hass.config.path("homepower_backups")
     day = dt_util.now().date().isoformat()          # Home Assistant's date, not the operating system's (a UTC container)
     try:
         # everything that touches the disk runs in the executor, the check for today's copy included
-        await hass.async_add_executor_job(_write_backup, folder, manager.export_all(dict(entry.options)), day, True)
-    except Exception:  # noqa: BLE001 - a failed safety copy must never affect control
+        await hass.async_add_executor_job(_write_backup, folder, manager.export_all(dict(entry.options)), day, only_if_missing, True)
+        persistent_notification.async_dismiss(hass, "homepower_backup")
+    except Exception as err:  # noqa: BLE001 - a failed safety copy must never affect control
         _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
+        _notify(hass, "backup", "HomePower could not write its daily safety copy (the homepower_backups folder in the Home Assistant config folder): "
+                f"{err or type(err).__name__}. Control goes on as normal. Check that there is room on the disk; it is tried again every day.")
 
 
-def _write_backup(folder: str, data: dict[str, Any], day: str | None = None, only_if_missing: bool = False) -> None:
+BACKUP_LOCK = threading.Lock()        # one copy is written at a time: the daily one and Back up now share the day's file (#1030)
+
+
+def _write_backup(folder: str, data: dict[str, Any], day: str | None = None, only_if_missing: bool = False,
+                  automatic: bool = False) -> None:
+    with BACKUP_LOCK:
+        if automatic and not data.get("devices") and _last_with_batteries(Path(folder)) is not None:
+            return              # its batteries were lost (or removed): a daily copy of that must not push out the good ones (#1090)
+        _write_backup_file(folder, data, day, only_if_missing)
+
+
+def _last_with_batteries(folder: Path) -> str | None:
+    """The date (YYYY-MM-DD) of the newest daily copy with a battery in it; None without one."""
+    for p in sorted(backup_files(folder), reverse=True):
+        try:
+            if json.loads(p.read_text(encoding="utf8")).get("devices"):
+                return p.stem.removeprefix("homepower-")
+        except (OSError, ValueError, AttributeError):
+            continue             # a damaged copy: the one before it
+    return None
+
+
+async def _say_lost(hass: HomeAssistant) -> None:
+    """HomePower starts with nothing saved while its daily copies have batteries: where to get them back (#1090). (A first start
+    has no copies, and removing HomePower deletes them.)"""
+    from datetime import date
+
+    day = await hass.async_add_executor_job(_last_with_batteries, Path(hass.config.path("homepower_backups")))
+    if day is None:
+        return
+    _LOGGER.warning("nothing was saved for HomePower, though it was set up before: its file was damaged or lost")
+    _notify(hass, "lost", f"HomePower's saved batteries, schedules and goals could not be found: the file was damaged or lost, "
+            f"so nothing is controlled now. It has a copy from {date.fromisoformat(day):%d-%m-%Y}: in HomePower, open Settings > System > "
+            "Backup & restore and press Restore beside it. Until then a battery that HomePower had charging or held may stay that way: its own app shows it.")
+
+
+def _write_backup_file(folder: str, data: dict[str, Any], day: str | None, only_if_missing: bool) -> None:
     """Write the copy for `day` (Home Assistant's date; the system date if not given) and delete the oldest beyond the
     newest BACKUPS_KEPT. With only_if_missing, a copy already made that day is left as it is."""
     from datetime import date
@@ -214,6 +288,7 @@ async def _async_setup_ui_api(hass: HomeAssistant, domain_data: dict[str, Any]) 
         from . import websocket_api
 
         websocket_api.async_register(hass)
+        await hass.async_add_executor_job(_compress_assets, Path(__file__).parent / "frontend")
         # Cached by the browser: every URL carries ASSET_TAG (the version and a hash of the files), so a changed file gets a
         # new URL. Without caching, each visit to the sidebar panel re-fetched all its files before showing anything.
         await hass.http.async_register_static_paths(
@@ -241,6 +316,8 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             # would send whoever has HomePower open to the default dashboard
             return
         frontend.async_remove_panel(hass, PANEL_URL, warn_if_unknown=False)  # clear stale registration
+        # the page keeps clear of a phone's status bar itself (#1078): newer Home Assistant versions are told, older ones leave it
+        own: dict[str, Any] = {"handle_safe_area": True} if "handle_safe_area" in signature(panel_custom.async_register_panel).parameters else {}
         await panel_custom.async_register_panel(
             hass,
             webcomponent_name="homepower-panel",
@@ -250,6 +327,7 @@ async def _async_register_panel(hass: HomeAssistant) -> None:
             sidebar_icon="mdi:home-battery",
             require_admin=True,
             config={},
+            **own,
         )
         _LOGGER.info("HomePower panel registered at /%s", PANEL_URL)
     except Exception as err:  # noqa: BLE001 - UI is optional
@@ -287,10 +365,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) -
 
 def _remove_panel(hass: HomeAssistant) -> None:
     """HomePower turned off or deleted: its sidebar panel and Lovelace card go. Not on a reload (saving some settings
-    reloads HomePower): the panel stays, so whoever has it open stays in it. The Repairs it raised go too: nothing would
-    clear them any more (#804)."""
-    from .coord_base import clear_repairs
+    reloads HomePower): the panel stays, so whoever has it open stays in it. The Repairs and notifications it raised go too:
+    nothing would clear them any more (#804, #1066)."""
+    from .coord_base import clear_notifications, clear_repairs
     clear_repairs(hass)
+    clear_notifications(hass)
     try:
         from homeassistant.components import frontend
 
@@ -305,7 +384,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
     there before (an installer's limit, or off). On a restart or reload they stay, so they still hold while HA is down."""
     import asyncio
 
-    from .coord_base import x1_limits_keep, x1_limits_take
+    from .coord_base import tell_limits_left, x1_limits_keep, x1_limits_take
 
     mgr = HomePowerManager(hass)
     await mgr.async_load()
@@ -338,6 +417,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
                 expected = isinstance(err, (ConnectionError, RuntimeError, OSError, asyncio.TimeoutError, ModbusError))
                 _LOGGER.warning("HomePower removed, but the import/export limits it wrote into %s could not be taken off (%s): "
                                 "check them in the Anker app", did, err or type(err).__name__, exc_info=not expected)
+                tell_limits_left(hass, did, drv.config.name)
             finally:
                 x1_limits_keep(state, did, mine, orig)      # whatever is still HomePower's stays recorded
     finally:
@@ -352,7 +432,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """HomePower was deleted. Its batteries, schedules and history are kept (so adding it again restores everything)
+    """HomePower was deleted. Its batteries, schedules, history and settings are kept (so adding it again restores everything)
     unless the user ticked 'erase everything when HomePower is removed' in Settings. Any X1 limits it wrote are taken off."""
     _remove_panel(hass)
     try:
@@ -361,7 +441,15 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         _LOGGER.warning("could not check for X1 limits HomePower wrote", exc_info=True)
     from .voice import remove_sentences
     await remove_sentences(hass)        # Settings > Voice (#292): nothing would answer its sentences any more
+    try:
+        await _tell_still_held(hass)
+    except Exception:  # noqa: BLE001 - removal must always finish
+        _LOGGER.debug("could not look for batteries still held", exc_info=True)
     if not entry.options.get("erase_on_remove"):
+        try:
+            await _keep_settings(hass, entry)
+        except Exception:  # noqa: BLE001 - removal must always finish
+            _LOGGER.warning("could not keep HomePower's settings for when it is added again", exc_info=True)
         _LOGGER.info("HomePower removed; its saved batteries, schedules and history were kept")
         return
     from homeassistant.helpers.storage import Store
@@ -373,6 +461,28 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     except Exception:  # noqa: BLE001 - removal must always finish
         _LOGGER.warning("could not delete HomePower's daily backup copies", exc_info=True)
     _LOGGER.info("HomePower removed; its saved batteries, keys, schedules, history and backup copies were erased")
+
+
+async def _tell_still_held(hass: HomeAssistant) -> None:
+    """Batteries the unload could not hand back (not answering): nothing tries again once HomePower is gone (#1100)."""
+    from homeassistant.helpers.storage import Store
+
+    from .coord_base import tell_still_held
+
+    store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+    raw = await store.async_load() or {}
+    held = set(raw.get("forced") or [])
+    if names := [str(d.get("name") or d["device_id"]) for d in raw.get("devices") or [] if d.get("device_id") in held]:
+        tell_still_held(hass, names)
+
+
+async def _keep_settings(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Home Assistant deletes the settings with the entry: kept beside the batteries, for the next time it is added (#1098)."""
+    from homeassistant.helpers.storage import Store
+
+    store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+    if entry.options and (raw := await store.async_load()):
+        await store.async_save({**raw, "kept_settings": dict(entry.options)})
 
 
 def _erase_backups(folder: str) -> None:

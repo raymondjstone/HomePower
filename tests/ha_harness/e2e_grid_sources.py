@@ -198,6 +198,9 @@ async def main():
     await coord.async_refresh()
     acts = coord.shown_actuals()
     assert coord._house_load(acts, None, 0.0) == 5000.0
+    from dataclasses import replace
+    idle = {did: replace(x, load_w=0.0) for did, x in acts.items()}                  # a plug-in battery giving nothing: no house at 0 W (#1029)
+    assert coord._house_load(idle, None, 0.0) is None
     print("house    :", coord.view()["house_w"], "W (the X1's other building at 5 kW is not the house)")
 
     # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed

@@ -43,6 +43,7 @@ from typing import Any
 import re
 from dataclasses import dataclass, field
 
+from .address import PORT_APART, tidy, with_port
 from .meter import possible
 from .serde import ValidationError, _flag, _int
 
@@ -213,6 +214,8 @@ def _channel(raw: Any, by_entity: bool, known: dict[str, dict[str, Any]]) -> dic
         raise ValidationError(f"'{role}' is not something a meter channel can measure ({', '.join(ROLES)})")
     if by_entity:
         ent = _field_text(raw.get("entity"), "sensor")
+        if not ent and (label := str(raw.get("label") or "").strip()[:80]):
+            raise ValidationError(f"choose the sensor of '{label}', or clear its name to leave it out")
         if not _ENTITY_ID.fullmatch(ent):
             raise ValidationError(f"'{ent}' is not a Home Assistant entity id")
         key = ent
@@ -250,9 +253,11 @@ def meter_from_dict(raw: Any) -> dict[str, Any]:
                 raise ValidationError("pick the X1 this meter is wired to")
             out["connection"] = {"battery": battery}
         else:
-            host = _field_text(conn.get("host"), "IP address")
+            host = tidy(_field_text(conn.get("host"), "IP address"))
             if not host:
                 raise ValidationError("the meter's IP address is required")
+            if with_port(host):
+                raise ValidationError(f"the meter's IP address {PORT_APART}")
             if spec["driver"] != "anker_meter" and (len(host) > 253 or not re.fullmatch(r"[A-Za-z0-9._:\-\[\]%]+", host)):
                 # (it goes into a web address; an Anker meter's, saved before this check, is left as it was)
                 raise ValidationError("the meter's IP address should be an address or a host name")
@@ -291,8 +296,9 @@ def meter_from_dict(raw: Any) -> dict[str, Any]:
         if not isinstance(chans, list):
             raise ValidationError("the meter's channels are not valid")
         out["channels"] = [_channel(c, True, {}) for c in chans]
-        if len({c["key"] for c in out["channels"]}) != len(out["channels"]):
-            raise ValidationError("the same sensor is listed twice")
+        keys = [c["key"] for c in out["channels"]]
+        if twice := next((k for k in keys if keys.count(k) > 1), None):
+            raise ValidationError(f"{twice} is chosen twice on this meter: each sensor can measure one thing")
         if device := _field_text(raw.get("ha_device"), "Home Assistant device")[:64]:
             out["ha_device"] = device       # the Shelly picked in the form (to list its channels again when editing)
         if limit := _field_text(raw.get("limit_entity"), "output limit"):
@@ -535,6 +541,14 @@ def shelly_channels(sensors: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return out
 
 
+def seen_solar(by_make: list[tuple[str, float]]) -> list[float]:
+    """What the batteries' own meters say of another inverter's solar, as one figure: in one house they see the same solar,
+    so the largest counts (#1005). Only Sessys each have a clamp of their own, as a rule on a phase of its own: added up."""
+    sessy = [w for make, w in by_make if make == "sessy"]
+    each = [w for make, w in by_make if make != "sessy"] + ([sum(sessy)] if sessy else [])
+    return [max(each)] if each else []
+
+
 def ext_solar(meters: list[tuple[dict[str, Any], MeterReading | None]], battery_ext: list[float]) -> tuple[float | None, str]:
     """Solar measured outside the batteries, and where it comes from: the meters that measure solar, else what the batteries
     report their paired meter measures (Anker's 3rd party PV power), never both (the same solar, measured twice)."""
@@ -690,6 +704,23 @@ def not_added(found: list[dict[str, Any]], meters: list[dict[str, Any]]) -> list
             continue
         out.append(f)
     return out
+
+
+def same_meter(new: dict[str, Any], meters: dict[str, dict[str, Any]]) -> str | None:
+    """The name of the meter HomePower already has that this new one is again, or None: what it measures would be counted
+    twice (#1007). A meter at an address: that address, port and unit id; one of Home Assistant sensors: a sensor that both
+    say measures the same thing."""
+    def at(m: dict[str, Any]) -> tuple[Any, ...] | None:
+        c = m.get("connection") or {}
+        host = str(c.get("host") or "").strip().lower()
+        return (KINDS[m["kind"]]["driver"], host, c.get("port"), c.get("unit_id")) if host and m.get("kind") in KINDS else None
+
+    def what(m: dict[str, Any]) -> set[tuple[Any, Any]]:
+        return {(c["entity"], c.get("role")) for c in m.get("channels") or [] if c.get("entity") and c.get("role") in ("grid", "solar", "house")}
+    for mid, m in meters.items():
+        if mid != new.get("meter_id") and ((at(new) is not None and at(new) == at(m)) or what(new) & what(m)):
+            return str(m.get("name") or mid)
+    return None
 
 
 def merge_found(found: list[dict[str, Any]], other: list[dict[str, Any]], meters: list[dict[str, Any]]) -> list[dict[str, Any]]:

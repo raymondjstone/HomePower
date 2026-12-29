@@ -57,10 +57,10 @@ export default (U) => {
       return `<div class="card"><div class="nm" style="display:flex;gap:8px;align-items:center"><ha-icon icon="${m.supply === "gas" ? "mdi:meter-gas" : "mdi:meter-electric"}"></ha-icon><b>${esc(m.name)}</b>${m.available ? "" : ` <span class="chip warn">${_t("ihd.no_data_yet")}</span>`}</div>
         <div class="chips">${chips.join("")}</div><table class="kv" style="margin-top:8px;font-size:13px">${rows.join("")}</table></div>`;
     }).join("");
-    const points = (g.meter_points || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.meter_points")}</h3><table class="kv" style="font-size:13px">${g.meter_points.map((p) =>
+    const points = (g.meter_points || []).length ? `<div class="card" style="margin-top:12px"><h2>${_t("ihd.meter_points")}</h2><table class="kv" style="font-size:13px">${g.meter_points.map((p) =>
       `<tr><th scope="row">${esc(p.kind)}${p.meter ? " · " + esc(p.meter) : ""}</th><td>${p.verified ? _t("ihd.verified") : _t("ihd.not_verified")}${p.valid_until ? " · " + _t("ihd.data_may_be_read_until") + " " + when(p.valid_until, this._tzOpt()) : ""}</td></tr>`).join("")}</table>
       ${hint(_t("ihd.the_meter_point_numbers_are_on"))}</div>` : "";
-    const displays = (g.displays || []).length ? `<div class="card" style="margin-top:12px"><h3>${_t("ihd.glow_displays")}</h3><table class="kv" style="font-size:13px">${g.displays.map((d) =>
+    const displays = (g.displays || []).length ? `<div class="card" style="margin-top:12px"><h2>${_t("ihd.glow_displays")}</h2><table class="kv" style="font-size:13px">${g.displays.map((d) =>
       `<tr><th scope="row">${esc(d.name)}</th><td>${d.online == null ? "–" : d.online ? `<span style="color:var(--hp-ok)">${_t("ihd.online")}</span>` : `<span style="color:var(--hp-warn)">${_t("ihd.offline")}</span>`} · ${_t("ihd.last_seen")} ${when(d.last_seen, this._tzOpt())}</td></tr>`).join("")}</table></div>` : "";
     const none = g.status === "ok" && !(g.meters || []).length ? `<div class="card empty"><h3>${_t("ihd.no_smart_meters_on_this_account")}</h3>${_t("ihd.check_in_the_bright_app_that")}</div>` : "";
     return head + take + top + this._tariffBandsCard() + acct + none + `<div class="grid g-cards">${meters}</div>` + points + displays + this._hwView() + this._tbView() + this._geoView() + this._octoView() + this._n3View() + this._ihdMore();
@@ -185,7 +185,7 @@ export default (U) => {
       <div class="f"><label for="hw-host">${_t("ihd.hw_address")}</label><input type="text" id="hw-host" maxlength="255" value="${esc((m && m.host) || "")}" placeholder="192.168.1.50"></div>
       <div class="f"><label for="hw-name">${_t("ihd.hw_name")}</label><input type="text" id="hw-name" maxlength="60" value="${esc((m && m.name) || "")}" placeholder="${_t("ihd.hw_p1_meter")}"></div>
       ${hint(_t("ihd.hw_v1_or_v2"))}
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
         ${m ? "" : `<button class="btn" data-act="pair-hw">${_t("ihd.hw_pair")}</button>`}
         <button class="btn pri" data-act="save-hw" data-id="${esc((m && m.id) || "")}">${_t("ihd.save")}</button></div></div>
@@ -229,7 +229,7 @@ export default (U) => {
       <div class="f"><label for="tb-pass">${_t("ihd.tb_password")}</label><input type="password" id="tb-pass" maxlength="20" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${p ? _t("ihd.unchanged") : _t("ihd.tb_password_example")}"></div>
       <div class="f"><label for="tb-node">${_t("ihd.tb_node_label")}</label><input type="number" id="tb-node" min="1" max="25" value="${(p && p.node) || 1}"></div>
       ${hint(_t("ihd.tb_web_server_hint"))}
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
         <button class="btn pri" data-act="save-tb">${_t("ihd.save")}</button></div></div>
     </div></div>`;
@@ -266,9 +266,9 @@ export default (U) => {
     const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="${_t("ihd.geo_title")}">
       <h2>${g ? _t("ihd.geo_edit") : _t("ihd.geo_add")}</h2>
       <p class="lead">${_t("ihd.geo_form_lead")}</p>
-      <div class="f"><label for="geo-user">${_t("ihd.email_address")}</label><input type="email" id="geo-user" autocomplete="username" value="${esc((g && g.username) || "")}"></div>
-      <div class="f"><label for="geo-pass">${_t("ihd.password")}</label><input type="password" id="geo-pass" autocomplete="current-password" placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
-      <div class="err" id="m-err"></div>
+      <div class="f"><label for="geo-user">${_t("ihd.email_address")}</label><input type="email" id="geo-user" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((g && g.username) || "")}"></div>
+      <div class="f"><label for="geo-pass">${_t("ihd.password")}</label><input type="password" id="geo-pass" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
         <button class="btn pri" data-act="save-geo">${_t("ihd.save")}</button></div></div>
     </div></div>`;
@@ -309,7 +309,7 @@ export default (U) => {
       <div class="f"><label for="octo-acc">${_t("ihd.octo_account")}</label><input type="text" id="octo-acc" maxlength="20" value="${esc((o && o.account) || "")}" placeholder="${_t("ihd.octo_account_example")}"></div>
       <div class="f"><label for="octo-key">${_t("ihd.octo_key")}</label><input type="password" id="octo-key" maxlength="80" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${o ? _t("ihd.unchanged") : "sk_live_…"}"></div>
       ${hint(_t("ihd.octo_key_hint"))}
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
         <button class="btn pri" data-act="save-octo">${_t("ihd.save")}</button></div></div>
     </div></div>`;
@@ -344,7 +344,7 @@ export default (U) => {
       <h2>${_t("ihd.n3_title")}</h2>
       <p class="lead">${_t("ihd.n3_form_lead")}</p>
       <div class="f"><label for="n3-mac">${_t("ihd.n3_mac")}</label><input type="text" id="n3-mac" maxlength="40" autocomplete="off" placeholder="${_t("ihd.n3_mac_example")}"></div>
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button>
         <button class="btn pri" data-act="save-n3">${_t("ihd.save")}</button></div></div>
     </div></div>`;
@@ -360,7 +360,7 @@ export default (U) => {
     return `<div class="card" style="margin-top:12px"><div class="nm" style="display:flex;gap:8px;align-items:center"><ha-icon icon="mdi:tablet-dashboard"></ha-icon><b>${_t("ihd.cham_title")}</b></div>
       <p>${_t("ihd.cham_intro")}</p>${used.length ? `<p class="sub">${_t("ihd.cham_in_use", { p0: used.join(" · ") })}</p>` : ""}
       ${btns ? `<div style="display:flex;gap:8px;flex-wrap:wrap">${btns}</div>` : ""}</div>
-      <div class="card" style="margin-top:12px"><h3>${_t("ihd.other_in_home_displays")}</h3>
+      <div class="card" style="margin-top:12px"><h2>${_t("ihd.other_in_home_displays")}</h2>
       <p>${_t("ihd.only_glow_and_homewizard_so_far")}</p></div>`;
   },
 
@@ -369,13 +369,13 @@ export default (U) => {
     const html = `<div class="overlay"><div class="modal" role="dialog" aria-label="${_t("ihd.glow_account")}">
       <h2>${g ? _t("ihd.edit_glow_account") : _t("ihd.add_glow_account")}</h2>
       <p class="lead">${_t("ihd.the_email_address_and_password_you")}</p>
-      <div class="f"><label for="ihd-user">${_t("ihd.email_address")}</label><input type="email" id="ihd-user" autocomplete="username" value="${esc((g && g.username) || "")}"></div>
-      <div class="f"><label for="ihd-pass">${_t("ihd.password")}</label><input type="password" id="ihd-pass" autocomplete="current-password" placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
+      <div class="f"><label for="ihd-user">${_t("ihd.email_address")}</label><input type="email" id="ihd-user" autocomplete="off" data-lpignore="true" data-1p-ignore value="${esc((g && g.username) || "")}"></div>
+      <div class="f"><label for="ihd-pass">${_t("ihd.password")}</label><input type="password" id="ihd-pass" autocomplete="new-password" data-lpignore="true" data-1p-ignore placeholder="${g ? _t("ihd.unchanged") : ""}"></div>
       <label style="display:flex;gap:6px;align-items:center;margin:10px 0 4px"><input type="checkbox" id="ihd-mqtt" ${g && g.mqtt ? "checked" : ""}>${_t("ihd.use_the_display_s_mqtt_feed")}</label>
       ${hint(_t("ihd.a_glow_display_can_publish_to"))}
       <div class="f" style="margin-top:10px"><label for="ihd-prefix">${_t("ihd.mqtt_topic_prefix_optional")}</label><input type="text" id="ihd-prefix" maxlength="64" value="${esc((g && g.prefix) || "")}" placeholder="glow"></div>
       ${hint(_t("ihd.leave_empty_to_accept_the_display"))}
-      <div class="err" id="m-err"></div>
+      <div class="err" id="m-err" role="alert"></div>
       <div class="foot"><span></span><div class="r"><button class="btn" data-act="close">${_t("ihd.cancel")}</button><button class="btn pri" data-act="save-ihd">${_t("ihd.save")}</button></div></div>
     </div></div>`;
     this._openModal(html);
@@ -396,7 +396,7 @@ export default (U) => {
         const res = await this._call({ type: pair ? "homepower/ihd/homewizard/pair" : "homepower/ihd/homewizard/save", host, name, ...(pair ? {} : { meter_id: t.dataset.id || "" }) }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "add-octo": case "edit-octo": this._octoModal(); return true;
       case "add-n3": case "edit-n3": this._n3Modal(); return true;
@@ -409,7 +409,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/geo/save", username, password }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-geo":
         if (!confirm(_t("ihd.geo_remove_confirm"))) return true;
@@ -423,7 +423,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/tibber/save", host, password, node }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-tb":
         if (!confirm(_t("ihd.tb_remove_confirm"))) return true;
@@ -436,7 +436,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/n3rgy/save", mac }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-n3":
         if (!confirm(_t("ihd.n3_remove_confirm"))) return true;
@@ -449,7 +449,7 @@ export default (U) => {
         const res = await this._call({ type: "homepower/ihd/octopus/save", account, key }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-octo":
         if (!confirm(_t("ihd.octo_remove_confirm"))) return true;
@@ -467,7 +467,7 @@ export default (U) => {
           mqtt: !!(r.getElementById("ihd-mqtt") || {}).checked, prefix: v("ihd-prefix") }, null, true);
         t.disabled = false;
         if (!res) return true;
-        this._ihd = res; this._closeModal(); return true;
+        this._ihd = res; this._formDone(t); return true;
       }
       case "remove-ihd":
         if (!confirm(_t("ihd.remove_the_glow_account_from_homepower"))) return true;

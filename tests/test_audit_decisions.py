@@ -65,6 +65,9 @@ def test_backup_mode_holds_the_reserve_instead_of_using_and_rebuying_it():
     held = backup_desired(51, 50, caps)
     assert held.mode is Mode.HOLD and held.reserve_soc == 50                      # just above the reserve: kept there
     assert backup_desired(60, 50, caps) is None                                   # well above: the battery runs as normal
+    # let go a point higher than it is held, or it changed on every step over the line (#1154)
+    assert backup_desired(52, 50, caps) is None and backup_desired(52, 50, caps, held=True).mode is Mode.HOLD
+    assert backup_desired(53, 50, caps, held=True) is None
     assert backup_desired(None, 50, caps) is None
 
 

@@ -28,7 +28,7 @@ A reply that is not HTTP 200 with a JSON object is a failed read: the card says 
 again after 30 s, then less often (5 minutes at most).
 No answer while the sun is down (Home Assistant's `sun.sun` is `below_horizon`), or while it is under 15° with the last
 output read under 25 W (it faded out at dusk, or is not up yet after dawn), is read as 0 W of solar, *Asleep* on the card,
-not as an inverter gone: an EZ1 runs on its panels and switches itself off, and no daily "no reading" alert is raised. One that
+not as an inverter gone (some people switch theirs off for the night), and no daily "no reading" alert is raised. One that
 stops answering while it made power, or with the sun high, is a failed read. Its output limit is left alone while asleep.
 
 ## Output limit

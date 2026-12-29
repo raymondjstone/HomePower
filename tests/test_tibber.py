@@ -30,12 +30,16 @@ def entry(obis, unit, scaler, value, size=4, signed=True):
 
 
 def frame(*entries, cut=False):
-    body = lst(octet(b"\x00\x01"), num(0, 1, False), num(0, 1, False),
-               lst(num(0x0701, 2, False), lst(NONE, octet(b"server-id-is-long!"), NONE, NONE, lst(*entries), NONE, NONE)),
-               num(0x1234, 2, False)) + b"\x00"
+    def message(n, kind, *inside):       # as a meter sends it: a list of SIX, the last element the 00 that ends it (#980)
+        return lst(octet(bytes([5, n])), num(0, 1, False), num(0, 1, False), lst(num(kind, 2, False), lst(*inside)), num(0x1234, 2, False), b"\x00")
+
+    body = (message(1, 0x0101, NONE, NONE, octet(b"\x00\x02"), octet(b"server-id"), NONE, NONE)
+            + message(2, 0x0701, NONE, octet(b"server-id-is-long!"), NONE, NONE, lst(*entries), NONE, NONE)
+            + (b"" if cut else message(3, 0x0201, NONE)))
     if cut:
         body = body[:-12]
-    return tb._START + body + b"\x00\x00" + tb._END + b"\x02\x00\x00"
+    data = tb._START + body + b"\x00\x00" + tb._END + b"\x02"
+    return data + tb._crc(data)
 
 
 def test_a_meters_frame():
@@ -52,7 +56,8 @@ def test_a_meters_frame():
 
 
 def test_aliases_scalers_and_odd_frames():
-    r = tb.reading(tb.sml_values(frame(entry("0100010700ff", 27, 0, 42), entry(tb.IMPORT, 30, 255 - 256, 10))))
+    r = tb.reading(tb.sml_values(frame(entry("0100010700ff", 27, 0, 42), entry(tb.IMPORT, 30, 255 - 256, 10), entry(tb.PHASES[2], 27, -2, 2706))))
+    assert r.phases_w == {2: 27.06}                                          # (not 27.060000000000002)
     assert r.power_w == 42 and r.import_kwh == 0.001 and r.export_kwh is None
     # a meter giving the power drawn (1.7.0) and fed in (2.7.0) apart: exporting reads below 0, not as the 0 W drawn
     r = tb.reading(tb.sml_values(frame(entry("0100010700ff", 27, 0, 0), entry("0100020700ff", 27, 0, 900))))
@@ -82,9 +87,61 @@ def test_aliases_scalers_and_odd_frames():
     with pytest.raises(tb.TibberError):
         tb._tlv(b"\x32\x00", 0)                                            # (an unknown type)
     with pytest.raises(tb.TibberError):
-        tb._tlv(b"\x00", 0)                                                 # (a length shorter than its own tag)
+        tb._tlv(b"\x60", 0)                                                 # (a length shorter than its own tag)
+    assert tb._tlv(b"\x00", 0) == (None, 1)                                 # (the end of a message)
+    huge = lst(octet(bytes.fromhex(tb.EXPORT)), NONE, NONE, NONE, num(9999, 2, True), num(7, 1, True), NONE)
+    assert set(tb.sml_values(frame(huge, entry(tb.IMPORT, 30, 0, 1)))) == {tb.IMPORT}     # (a figure too big for a number)
     assert tb.valid_password("AD56-54BA") and tb.valid_password("ad56-54ba") and not tb.valid_password("AD5654BA")
     assert tb.firmware({"esp32_fw_v": "1794-03b6cbaf"}) == 1794 and tb.firmware({"esp32_fw_v": "x"}) is None and tb.firmware(None) is None
+
+
+def test_a_frames_checksum_and_escapes():
+    good = frame(entry(tb.POWER, 27, 0, 5))
+    assert tb._crc(b"123456789") == bytes.fromhex("6e90")                    # (CRC-16/X-25's published check value, 0x906E)
+    assert tb.sound(good) and tb.sound(good + good) and tb.sound(good[:-9]) and tb.sound(b"")
+    bad = bytearray(good)
+    bad[-20] ^= 1
+    assert not tb.sound(bytes(bad)) and not tb.sound(good + bytes(bad))
+    # 1B1B1B1B inside a frame is sent twice, also when it looks like the frame's end
+    name = lst(octet(bytes.fromhex("0100600100ff")), NONE, NONE, NONE, NONE, octet(tb._ESC + b"\x1a" + b"abc"), NONE)
+    raw = frame(name, entry(tb.POWER, 27, 0, 77))
+    i = raw.index(tb._ESC + b"\x1aabc")
+    sent = raw[:i] + tb._ESC + raw[i:-2]
+    sent += tb._crc(sent)
+    assert tb.sml_values(sent)[tb.POWER][0] == 77 and tb.sound(sent)
+
+
+def test_an_old_or_damaged_frame_is_not_the_reading_now(monkeypatch):
+    # #979: the bridge serves the last frame for ever once the Pulse is flat, and a frame can come damaged
+    pytest.importorskip("homeassistant.core")        # (or the stand-in test_coordinator_logic.py leaves)
+    from hp import ihd_tibber as I
+
+    clock = [1000.0]
+    monkeypatch.setattr(I.time, "monotonic", lambda: clock[0])
+    p = I.TibberPulse(None, {"host": "b", "password": "x"}, session=object())
+    served = {}
+
+    async def give():
+        return served["frame"]
+    p.client.frame = give
+
+    def poll(data, later=5.0):
+        clock[0] += later
+        served["frame"] = data
+        asyncio.run(p.poll())
+        return p.power_w() and p.power_w()[0]
+
+    def hurt(w):
+        d = bytearray(frame(entry(tb.POWER, 27, 0, w)))
+        d[-1] ^= 1
+        return bytes(d)
+    assert poll(hurt(1)) == 1                                # (no frame has passed yet: a meter with a checksum of its own)
+    assert poll(frame(entry(tb.POWER, 27, 0, 2))) == 2
+    assert poll(hurt(9999)) == 2 and "damaged" in p.error    # left out, the last good one stands for its half minute
+    same = frame(entry(tb.POWER, 27, 0, 3))
+    assert [poll(same, 20.0) for _ in range(6)] == [3] * 6 and p.error == ""
+    assert [poll(same, 20.0) for _ in range(4)] == [3, 3, None, None] and "stopped sending" in p.error
+    assert poll(frame(entry(tb.POWER, 27, 0, 4))) == 4 and p.error == ""
 
 
 class Resp:

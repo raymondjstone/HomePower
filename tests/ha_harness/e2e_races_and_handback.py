@@ -33,7 +33,7 @@ async def main():
         # a cycle reading the batteries while the user adds one (and later removes it)
         cyc = asyncio.create_task(coord._async_update_data())
         await asyncio.sleep(0)
-        await mgr.save_device({"device_id": f"n{i}", "name": f"N{i}", "kind": "anker_e5000_pro", "connection": conn})
+        await mgr.save_device({"device_id": f"n{i}", "name": f"N{i}", "kind": "anker_e5000_pro", "connection": {**conn, "unit_id": 2 + i}})
         await cyc
         cyc = asyncio.create_task(coord._async_update_data())
         await asyncio.sleep(0)
@@ -45,9 +45,9 @@ async def main():
     def flow():
         f = HomePowerOptionsFlow(); f.hass = hass; f.flow_id, f.handler = "x", "e1"; return f
     ids = []
-    for _ in range(2):
+    for unit in (8, 9):
         f = flow(); await f.async_step_add_battery({"name": "Twin", "kind": "anker_e5000_pro"})
-        f._d["connection"] = conn; f._info = await mgr.probe({"kind": "anker_e5000_pro", "connection": conn})
+        f._d["connection"] = {**conn, "unit_id": unit}; f._info = await mgr.probe({"kind": "anker_e5000_pro", "connection": conn})
         r = await f.async_step_battery_details(f._info and __import__("voluptuous").Schema({})({}) or {})
         assert r["type"] == "create_entry", r
     print("devices after two 'Twin' adds:", sorted(mgr.devices))

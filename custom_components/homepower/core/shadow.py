@@ -49,9 +49,11 @@ class ShadowLog:
         self._last.pop(did, None)
 
     def add(self, day: str, did: str, wall: float, want_w: float | None, actual_w: float | None, soc: float | None,
-            capacity_wh: float, min_soc: float, price: float | None, export_price: float | None, grid_w: float | None) -> None:
+            capacity_wh: float, min_soc: float, price: float | None, export_price: float | None, grid_w: float | None,
+            full_pct: float = 100.0) -> None:
         """One reading. `want_w` = what HomePower would have set (+ charging; None = left to its own control, i.e. doing what it
-        does), `actual_w` what it did; prices in main units per kWh; `grid_w` the house's grid power (+ importing)."""
+        does), `actual_w` what it did; prices in main units per kWh; `grid_w` the house's grid power (+ importing); `full_pct`: where it
+        stops charging, its own charge limit if it has one (#1059)."""
         last, self._last[did] = self._last.get(did), wall
         if last is None or actual_w is None or soc is None or capacity_wh <= 0 or price is None:
             return
@@ -61,7 +63,7 @@ class ShadowLog:
         delta_w = 0.0 if want_w is None else want_w - actual_w
         stored = soc / 100 * capacity_wh / 1000
         # its range: from its lowest charge (or lower, where the real one already is: its own reserve may be set lower) to full
-        lo, hi = min(min_soc / 100 * capacity_wh / 1000, stored), max(capacity_wh / 1000, stored)
+        lo, hi = min(min_soc / 100 * capacity_wh / 1000, stored), max(full_pct / 100 * capacity_wh / 1000, stored)
         virtual = min(hi, max(lo, stored + self.offset.get(did, 0.0)))     # the real battery moved: keep the would-be one in range
         new = min(hi, max(lo, virtual + delta_w * dt / 3.6e6))
         moved = new - virtual

@@ -117,7 +117,7 @@ async def main():
 
     # ---- nothing yet; refused: no address, the Local API off, a device that is not a P1 meter, nothing there
     assert (await call("homepower/ihd"))[1]["homewizard"] == []
-    assert "IP address" in (await call("homepower/ihd/homewizard/save", host="http://p1a/"))[2]
+    assert "IP address" in (await call("homepower/ihd/homewizard/save", host="p1a/status"))[2]
     assert "Local API is off" in (await call("homepower/ihd/homewizard/save", host="p1-off"))[2]
     assert "Energy Socket: only the Wi-Fi P1 meter" in (await call("homepower/ihd/homewizard/save", host="socket"))[2]
     assert "could not reach nowhere" in (await call("homepower/ihd/homewizard/save", host="nowhere"))[2]
@@ -125,7 +125,7 @@ async def main():
     print("refused  : a URL, the Local API off, an Energy Socket, nothing there")
 
     # ---- added over its Local API (v1): read at once, then every few seconds
-    r = await call("homepower/ihd/homewizard/save", host="p1a", name="  ")
+    r = await call("homepower/ihd/homewizard/save", host="http://p1a/", name="  ")
     assert r[0] == "ok", r
     assert mgr.ihd_conf["homewizard"] == [{"serial": "3c39e7aabbcc", "host": "p1a", "name": "P1 Meter", "token": "",
                                            "product_name": "P1 Meter", "firmware": "6.00"}], mgr.ihd_conf
@@ -277,6 +277,24 @@ async def main():
     assert m2._hw_confs() == []
     mgr.stop_ihd()
     assert mgr.homewizard is None
+    # the device answers, but the smart meter's own time in it has stopped (#984): stale, with the reason, until it moves again
+    P1 = {**V2, "timestamp": "2024-06-28T14:12:34"}
+    METERS["p1b"]["data"] = P1
+    one = ihd_homewizard.HomeWizardMeters(hass, [{"serial": "5c2faf001122", "host": "p1b", "name": "House"}])
+    m = one.meters[0]
+    await one._read(m)
+    assert one.power_w()[0] == 321 and m.reading.sent.minute == 12
+    m.sent_at -= hw.SAME_S - 5; await one._read(m)
+    assert one.power_w() and not m.error, "not two minutes yet"
+    m.sent_at -= 10; m.at -= hw.STALE_S; was = m.at; await one._read(m)
+    assert one.power_w() is None and m.at == was and "stopped sending" in m.error and m.reading.import_kwh == 500.25
+    METERS["p1b"]["data"] = {**P1, "timestamp": "2024-06-28T14:12:35", "power_w": 300}
+    await one._read(m)
+    assert one.power_w()[0] == 300 and not m.error
+    METERS["p1b"]["data"] = V2                      # (a kWh meter gives no time: nothing to compare)
+    m.sent_at -= 1000; await one._read(m); m.sent_at -= 1000; await one._read(m)
+    assert one.power_w()[0] == 321 and not m.error
+
     stopped = ihd_homewizard.HomeWizardMeters(hass, [])
     stopped.stop()
     stopped._tick()                                                   # (stopped, and nothing to read: never polls)

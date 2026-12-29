@@ -387,6 +387,7 @@ async def main():
     coord.last_grid, coord.grid_age_s = -800.0, 5.0
     g = coord.good_time(now)
     assert g["cheap"] is False and g["next_cheap"].hour == 23 and g["green"] is True and g["surplus"] is True, g
+    real_gt, coord._good_time = coord._good_time, lambda _now: real_gt(now)       # (at `now`, not whenever the tests run)
     assert gt.available and gt.is_on is False and nc.available and nc.native_value.hour == 23
     assert GoodTime(coord, entry, "surplus").is_on is True
     first = coord.good_time()
@@ -553,14 +554,14 @@ async def main():
     seen, month = coord.more_view(mid)["year"]["2026"], next(r for r in coord.monthly_reports(mid) if r["month"] == "2026-11")
     assert next(m for m in seen["by_month"] if m["month"] == "2026-11")["saved"] == month["saved"], (seen, month)
     n = len(sent)
-    for year, day, late in ((2028, 9, 1), (2029, 20, 1)):                         # off on 1 January: sent late, not after weeks
+    for year, day, late in ((2058, 9, 1), (2059, 20, 1)):                         # off on 1 January: sent late, not after weeks
         await coord._more_messages(datetime(year, 1, day, 9, tzinfo=now.tzinfo))
-        assert len([1 for _w, m in sent[n:] if "in 2027" in m["message"] or "in 2028" in m["message"]]) == late, sent[n:]
+        assert len([1 for _w, m in sent[n:] if "in 2057" in m["message"] or "in 2058" in m["message"]]) == late, sent[n:]
     coord._event_state.pop("year_sent")
     coord.month_archive.months.clear()
     coord.ledger.days.pop("2026-03-05")
-    await coord._more_messages(datetime(2031, 1, 1, 9, tzinfo=now.tzinfo))     # (nothing kept for the year)
-    assert sent[-1][1]["message"] == "Nothing was recorded in 2030.", sent[-1]
+    await coord._more_messages(datetime(2061, 1, 1, 9, tzinfo=now.tzinfo))     # (nothing kept for the year)
+    assert sent[-1][1]["message"] == "Nothing was recorded in 2060.", sent[-1]
     save(year_report=False)
 
     # ---- the clocks change tomorrow (#904): said once from 08:00, not on other days, taken down the day after they have changed

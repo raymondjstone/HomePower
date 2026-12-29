@@ -7,6 +7,7 @@ import asyncio
 import errno
 import struct
 import time
+import weakref
 
 
 class ModbusError(Exception):
@@ -34,6 +35,13 @@ _WHY = {
     "unreachable": "the network reports the battery is not there (host unreachable)",
 }
 
+_REFUSED = "device returned exception {}"
+_CODES = {              # what the battery answered a request with (#1024)
+    1: "the battery does not know what was asked of it", 2: "the battery does not have what was asked for",
+    3: "the battery does not take the value sent", 4: "the battery could not do it", 5: "the battery is still busy with it", 6: "the battery is busy",
+    10: "the gateway cannot pass the request on to the battery", 11: "the gateway got no answer from the battery behind it (is the unit id right?)",
+}
+
 # "no route to the host / network" (this platform's errno, and the Winsock codes): the network itself says nothing is there.
 _UNREACHABLE = {errno.EHOSTUNREACH, errno.ENETUNREACH}
 _UNREACHABLE_WIN = {10065, 10051, 1231, 1232}
@@ -47,7 +55,10 @@ def known_down(err: Exception) -> bool:
 
 def describe_failure(err: Exception) -> str:
     """A plain-words reason for a failed read, for the panel and the log."""
-    return _WHY.get(getattr(err, "reason", None) or "", "") or str(err)
+    text = str(err)
+    if (code := getattr(err, "code", None)) is not None and text == _REFUSED.format(code):
+        text = f"{_CODES.get(code, 'the battery refused what was asked')} (Modbus error {code})"
+    return _WHY.get(getattr(err, "reason", None) or "", "") or text
 
 
 def _signed(v: int) -> int:
@@ -101,6 +112,9 @@ def to_text_low_first(regs: list[int]) -> str:
 
 
 CLOSE_WAIT_S = 3.0
+PASSING = (6, 11)    # Modbus exceptions that are no refusal: the device is busy; behind a gateway, it did not answer this once
+LONG_EVERY = 10      # one gone quiet on a line others use too gets the long wait at one request in this many
+AGAIN_S = 0.3        # ... and how long after one it is asked again
 STALE_SKIPS = 4      # late replies to earlier requests passed over before ours (#640)
 
 
@@ -118,24 +132,70 @@ def _abort(w: Any) -> None:
         pass
 
 
+class _Link:
+    """One TCP connection to one address and port, for every client that asks something there (#1006): two inverters behind one
+    RS485 gateway or dongle differ only in their unit id, and many of those take one Modbus client only (or mix two up)."""
+
+    def __init__(self) -> None:
+        self.r: Any = None
+        self.w: Any = None
+        self.tid = 0
+        self.lock = asyncio.Lock()
+        self.users: weakref.WeakSet[ModbusTcpClient] = weakref.WeakSet()       # who has asked over it and not closed since
+
+
+_LINKS: weakref.WeakValueDictionary[tuple[str, int], _Link] = weakref.WeakValueDictionary()
+
+
+def _link(host: str, port: int) -> _Link:
+    key = (str(host).strip().lower(), int(port))
+    link = _LINKS.get(key)
+    if link is None:
+        link = _LINKS[key] = _Link()
+    return link
+
+
 class ModbusTcpClient:
+    """`shared`: over the one connection of everything HomePower asks at this address and port; False (a network scan's quick
+    question): over its own."""
+
     def __init__(self, host: str, port: int = 502, unit: int = 1, timeout: float = 3.0, patience: float | None = None,
-                 settle: float = 0.0) -> None:
+                 settle: float = 0.0, shared: bool = True) -> None:
         self.host, self.port, self.unit, self.timeout = host, port, unit, timeout
         self.settle = settle                # quiet time after connecting before the first request (a Huawei inverter drops one sooner)
         # How long a FRESH connection (or a battery that has been slow to answer) is waited for. A request is never re-sent while a
         # slow reply might still be on its way: a battery busy with its own cloud connection can take several seconds to answer.
         self.patience = patience if patience is not None else 2 * timeout
         self._slow = False                  # the last reply took longer than the short wait
+        self._silent = 0                    # requests in a row it has not answered
         self.reply_s: float | None = None   # how long the last reply took
-        self._r: Any = None
-        self._w: Any = None
-        self._tid = 0
-        self._lock = asyncio.Lock()
+        self._link = _link(host, port) if shared else _Link()
         self._closes = 0                    # how many times it was closed: a connection that opens after a close is let go
 
+    @property
+    def _r(self) -> Any:
+        return self._link.r
+
+    @_r.setter
+    def _r(self, r: Any) -> None:
+        self._link.r = r
+
+    @property
+    def _w(self) -> Any:
+        return self._link.w
+
+    @_w.setter
+    def _w(self, w: Any) -> None:
+        self._link.w = w
+
     async def close(self) -> None:
+        """Done with it: the connection is closed, unless another client still uses it."""
         self._closes += 1
+        self._link.users.discard(self)
+        if not self._link.users:
+            await self._drop()
+
+    async def _drop(self) -> None:
         w, self._r, self._w = self._w, None, None      # let go first: nothing uses a connection that is being closed
         if w is not None:
             w.close()
@@ -154,11 +214,25 @@ class ModbusTcpClient:
                     raise
 
     async def _txn(self, pdu: bytes) -> bytes:
-        async with self._lock:
+        """One request. "Busy" and a gateway's "no reply from the target" pass by themselves: asked once more (#1008)."""
+        try:
+            return await self._ask(pdu)
+        except ModbusError as err:
+            if err.code not in PASSING:
+                raise
+        await asyncio.sleep(AGAIN_S)
+        return await self._ask(pdu)
+
+    async def _ask(self, pdu: bytes) -> bytes:
+        link = self._link
+        link.users.add(self)                # (before waiting its turn: whoever closes meanwhile leaves the connection open)
+        async with link.lock:
             last: Exception | None = None
             reason = "closed"
             body: bytes | None = None
             closes = self._closes
+            # one that is off behind a gateway holds up all the others there: asked once, briefly, while it stays quiet (#1006)
+            brief = len(link.users) > 1 and self._silent % LONG_EVERY != 0
             for _ in range(2):  # one transparent reconnect
                 patient, phase = False, "connect"
                 try:
@@ -173,13 +247,13 @@ class ModbusTcpClient:
                             await asyncio.sleep(self.settle)
                     # An old connection that has gone quiet may simply be dead, so it gets the short wait and then a fresh one. A fresh
                     # connection, or a battery that has been slow to answer, gets the long wait: its request is not sent again meanwhile.
-                    wait = self.patience if (fresh or self._slow) else self.timeout
+                    wait = self.patience if (fresh or self._slow) and not brief else self.timeout
                     patient, phase = wait > self.timeout, "reply"
-                    self._tid = (self._tid + 1) & 0xFFFF
+                    link.tid = (link.tid + 1) & 0xFFFF
                     reader, writer = self._r, self._w      # (a close meanwhile lets go of both: the request then ends, below)
                     if reader is None or writer is None:
                         raise ModbusError(f"{self.host}:{self.port} closed while connecting", reason="closed")
-                    writer.write(struct.pack(">HHHB", self._tid, 0, len(pdu) + 1, self.unit) + pdu)
+                    writer.write(struct.pack(">HHHB", link.tid, 0, len(pdu) + 1, self.unit) + pdu)
                     await writer.drain()
                     sent = time.monotonic()
                     for _skip in range(STALE_SKIPS + 1):
@@ -188,16 +262,16 @@ class ModbusTcpClient:
                         if not 2 <= length <= 260 or _proto != 0:       # not a Modbus reply (another service on this port, or garbage)
                             raise _BadReply("not a Modbus TCP reply")
                         body = await asyncio.wait_for(reader.readexactly(length - 1), wait)
-                        if tid == self._tid:
+                        if tid == link.tid:
                             break
                         # A late reply to an earlier request (a battery that answers twice, or one still busy with an earlier
                         # request) is passed over and ours read next; anything else is out of step (#640)
-                        if not 0 < (self._tid - tid) & 0xFFFF <= STALE_SKIPS:
+                        if not 0 < (link.tid - tid) & 0xFFFF <= STALE_SKIPS:
                             raise _OutOfStep("transaction id mismatch")
                     else:
                         raise _OutOfStep("transaction id mismatch")
                     self.reply_s = time.monotonic() - sent
-                    self._slow = self.reply_s > self.timeout
+                    self._slow, self._silent = self.reply_s > self.timeout, 0
                     break
                 except asyncio.CancelledError:
                     # Cut off mid-request (a read stopped by its time limit, an unload): its reply may still come, or be half
@@ -220,15 +294,15 @@ class ModbusTcpClient:
                         reason = "no_connect" if phase == "connect" else "no_reply"
                     else:
                         reason = "closed"
-                    await self.close()
-                    closes = self._closes
-                    if patient and isinstance(err, asyncio.TimeoutError):
+                    await self._drop()
+                    if (patient or brief) and isinstance(err, asyncio.TimeoutError):
                         break      # it had the long wait on a fresh connection: asking again would only double the wait
             if body is None:
+                self._silent += reason == "no_reply"
                 raise ModbusError(f"{self.host}:{self.port} unreachable: {last!r}", reason=reason)
         if body[0] & 0x80:
             code = body[1] if len(body) > 1 else 0
-            raise ModbusError(f"device returned exception {code}", code=code)
+            raise ModbusError(_REFUSED.format(code), code=code)
         return body
 
     async def _read(self, fc: int, addr: int, count: int) -> list[int]:

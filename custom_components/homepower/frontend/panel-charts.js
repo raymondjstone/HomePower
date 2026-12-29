@@ -93,6 +93,7 @@ export default (U) => {
   },
 
   _plotOut(e) {
+    if (e.pointerType === "touch") return;        // a finger lifted: the values stay, to be read, until something else is tapped (#1079)
     const el = e.target && e.target.closest ? e.target.closest(".plot-main[data-plot]") : null;
     if (el && !(e.relatedTarget && el.contains(e.relatedTarget))) this._plotHide();
   },
@@ -326,6 +327,19 @@ export default (U) => {
       .reverse().sort((x, y) => x.priority - y.priority || !!x.on_date - !!y.on_date);
   },
 
+  // Their parts of today, in that order ({a, b} in hours, s: the schedule). One the battery cannot do on command leaves it
+  // alone, as the engine does: it is not shown, and neither is what it is in the way of (#953).
+  _spansFor(d, list) {
+    const skips = ((this.live.devices || {})[d.device_id] || {}).skips || [];
+    let out = [];
+    for (const s of this._schedulesFor(d, list)) {
+      const mine = this._segmentsToday(s).map(([a, b]) => ({ a, b, s }));
+      if (!skips.includes(s.id)) { out.push(...mine); continue; }
+      for (const m of mine) out = out.flatMap((x) => [{ ...x, b: Math.min(x.b, m.a) }, { ...x, a: Math.max(x.a, m.b) }].filter((y) => y.b > y.a));
+    }
+    return out;
+  },
+
   _timeline() {
     const ds = this.data.devices;
     if (!ds.length) return "";
@@ -334,8 +348,7 @@ export default (U) => {
       const zi = this.data.settings.zero_import_device === d.device_id;
       // the schedule set in the maker's app: in place of HomePower's while it only watches, else under it (as on the Plan tab)
       const app = this._appPlan(d), own = app && this._ankerRuns(d) ? [] : this.data.schedules;
-      const mine = this._schedulesFor(d, own);
-      const segs = mine.flatMap((s) => this._segmentsToday(s).map(([a, b]) => `<div class="seg" title="${esc(s.id)}: ${s.start}–${s.end}" style="left:${(a / 24) * 100}%;width:${((b - a) / 24) * 100}%;background:${MODES[s.mode].color};color:${U.onFill(MODES[s.mode].color)}">${b - a > 2 ? esc(s.id) : ""}</div>`));
+      const segs = this._spansFor(d, own).map(({ a, b, s }) => `<div class="seg" title="${esc(s.id)}: ${s.start}–${s.end}" style="left:${(a / 24) * 100}%;width:${((b - a) / 24) * 100}%;background:${MODES[s.mode].color};color:${U.onFill(MODES[s.mode].color)}">${b - a > 2 ? esc(s.id) : ""}</div>`);
       return `<div class="row"><div class="nm" title="${esc(d.name)}">${esc(d.name)}</div><div class="bar ${zi ? "zi" : ""}">${app ? this._appToday(app) : ""}${segs.join("")}<div class="now" style="left:${(nowH / 24) * 100}%"></div></div></div>`;
     }).join("");
     const total = ds.length > 1 ? this._chargeTotalRow(ds, nowH) : "";
@@ -346,34 +359,35 @@ export default (U) => {
 
   // The charging power planned for today across every battery, as the rows above show it (#620): where one of HomePower's
   // schedules applies, the highest priority's power (none set: the battery's most, as the engine does; a total shared across
-  // batteries counted once; solar-only charging has no figure, so it is left out); elsewhere the power of the maker's app's
+  // batteries counted once, up to what they can take; solar-only charging has no figure, so it is left out); elsewhere the power of the maker's app's
   // charging slot (one with no limit: the battery's most). Each stretch is a bar with its sum; a gap is no charging.
   _chargeTotal(ds) {
     const h = (t) => { const [x, y] = t.split(":").map(Number); return x + y / 60; }, day = (this._haNow().getDay() + 6) % 7;
     const per = ds.map((d) => {
       const app = this._appPlan(d), own = app && this._ankerRuns(d) ? [] : this.data.schedules;
-      const mine = this._schedulesFor(d, own);
-      const ownSpans = mine.flatMap((s) => this._segmentsToday(s).map(([a, b]) => ({ a, b, s })));
+      const ownSpans = this._spansFor(d, own);
       const appSpans = !app ? [] : this._appDaySlots(app, day).map((sl) => ({ a: h(sl.start), b: h(sl.end), sl }));
       return { d, ownSpans, appSpans };
     });
     const cuts = [...new Set([0, 24, ...per.flatMap((p) => [...p.ownSpans, ...p.appSpans].flatMap((x) => [x.a, x.b]))])].sort((x, y) => x - y);
     const out = [];
     for (let i = 0; i + 1 < cuts.length; i++) {
-      const a = cuts[i], b = cuts[i + 1], mid = (a + b) / 2, shared = new Set();
-      let w = 0;
+      const a = cuts[i], b = cuts[i + 1], mid = (a + b) / 2, shared = new Map();
+      let w = 0, app = 0;
       for (const { d, ownSpans, appSpans } of per) {
         const s = ownSpans.filter((x) => x.a <= mid && mid < x.b).map((x) => x.s).at(-1);
         if (s) {
           if (s.mode !== "charge" || s.source === "solar") continue;
-          if (s.total_power_w) { if (!shared.has(s.id)) { shared.add(s.id); w += s.total_power_w; } continue; }
+          if (s.total_power_w) { shared.set(s, (shared.get(s) || 0) + (d.max_charge_w || Infinity)); continue; }
           const want = s.power_w ?? d.max_charge_w ?? 0;
           w += d.max_charge_w ? Math.min(want, d.max_charge_w) : want;
           continue;
         }
         const sl = appSpans.find((x) => x.a <= mid && mid < x.b);
-        if (sl && sl.sl.mode === "charge") w += sl.sl.power_w || d.max_charge_w || 0;     // (no limit set, as an EcoFlow task may have: the battery's most, #626)
+        if (sl && sl.sl.mode === "charge") app += sl.sl.power_w || d.max_charge_w || 0;     // (no limit set, as an EcoFlow task may have: the battery's most, #626)
       }
+      for (const [s, most] of shared) w += Math.min(s.total_power_w, most);     // (never more than its batteries can take, as the engine shares it, #936)
+      w = Math.min(w, this.data.settings.total_charge_limit_w || Infinity) + app;     // (the total charge limit holds for HomePower's own, #1151)
       if (w > 0 && out.length && out.at(-1).w === w && out.at(-1).b === a) out.at(-1).b = b;
       else if (w > 0) out.push({ a, b, w });
     }

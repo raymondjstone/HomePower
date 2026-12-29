@@ -42,8 +42,16 @@ class ScheduleEntry:
             return d == self.on_date
         return d.weekday() in self.days and self._in_season(d)
 
+    def present(self, away: bool) -> bool:
+        """Is it for whoever is (or is not) at home now?"""
+        return self.presence == "any" or (self.presence == "away") == away
+
     def applies(self, device_id: str, now: datetime) -> bool:
-        if not self.enabled or (self.device_ids and device_id not in self.device_ids):
+        return (not self.device_ids or device_id in self.device_ids) and self.on(now)
+
+    def on(self, now: datetime) -> bool:
+        """Is it on at this moment, for the batteries it is for?"""
+        if not self.enabled:
             return False
         if self.all_day:
             return self._day_ok(now.date())
@@ -66,7 +74,7 @@ def resolve_entry(
     hits = [
         e for e in entries
         if e.applies(device_id, now)
-        and (e.presence == "any" or (e.presence == "away") == away)
+        and e.present(away)
         and (not e.condition_entity or condition_ok is None or condition_ok(e.condition_entity))
     ]
     if not hits:

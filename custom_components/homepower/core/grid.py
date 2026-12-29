@@ -63,12 +63,15 @@ def peak_shave(grid_w: float, limit_w: float, candidates: Sequence[tuple[str, fl
 def export_guard(
     grid_w: float, limit_w: float, discharging: dict[str, float], chargers: Sequence[tuple[str, float, float, float]],
     commanded: dict[str, float] | None = None, held: set[str] | None = None, told: float | None = None,
+    turning: dict[str, float] | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Keep export under the limit: first trim scheduled discharge, then absorb the rest by charging.
 
     discharging: id -> discharge W now. commanded: id -> discharge W it is about to be told (None = the same).
     chargers: (id, current_charge_w, max_charge_w, weight) for batteries free to be commanded. held: those already
-    charging because we told them to. told: the discharge W asked for last time (None = the discharge now). Returns (new discharge W for trimmed batteries, charge W for chargers).
+    charging because we told them to. told: the discharge W asked for last time (None = the discharge now). turning: id -> W that a battery
+    in `discharging` takes from the house now: told to discharge it stops taking that in too, so that much more goes out (#1155).
+    Returns (new discharge W for trimmed batteries, charge W for chargers).
 
     The grid reading includes what the guard did last time, so both are worked out from it with that added back:
     otherwise a reading at the limit would look like "all clear", undo the guard, and switch it on again next time.
@@ -78,8 +81,8 @@ def export_guard(
     ours = sum(c[1] for c in chargers if c[0] in (held or set()))
     excess = (-grid_w) - limit_w * PEAK_MARGIN + ours
     want = dict(discharging if commanded is None else commanded)
-    now = sum(discharging.values())
-    room = max(0.0, now - excess)
+    now, ends = sum(discharging.values()), turning or {}
+    room = max(0.0, now - sum(ends.values()) - excess)
     last = now if told is None else told
     if (now > 0 or last > 0) and room > last + 20:
         # less is kept to at once, more is taken up half at a time: a meter one reading behind shows the last change as room once
@@ -96,6 +99,7 @@ def export_guard(
     # over (+) or under (-) the limit with the discharge as it is about to be: the room left under the limit is spent once, by
     # the discharge above or by letting charging go, never by both (more discharge and less charging in one go overshoots)
     left = excess + sum(trims.get(k, w) for k, w in want.items()) - sum(discharging.values())
+    left += sum(w for k, w in ends.items() if k not in {c[0] for c in chargers})     # (a charger's own charge now is counted below)
     if left > ours + 1:                                  # (a trim is whole watts: a fraction over is the trim's rounding)
         pool, extra = chargers, left - ours + sum(c[1] for c in chargers)
     else:                                                # under the limit: only what we are already charging may carry on
@@ -121,14 +125,15 @@ def apply_load_rules(d: Desired, blocks: set[str]) -> Desired:
 BACKUP_MARGIN = 2   # points above the reserve where the battery is held, so it settles there instead of dipping under and being topped up again
 
 
-def backup_desired(soc: float | None, pct: int, caps: Capabilities) -> Desired | None:
+def backup_desired(soc: float | None, pct: int, caps: Capabilities, held: bool = False) -> Desired | None:
     """Backup mode: top the battery up to the reserve (charging allowed only if the model can), then keep it from falling
-    below it: just above the reserve it is held, so the reserve stays instead of being used and bought back again."""
+    below it: just above the reserve it is held, so the reserve stays instead of being used and bought back again. `held`: it is
+    held now, and let go a point higher than it is held, or it changed on every step over the line (#1154)."""
     if soc is None:
         return None
     if soc < pct and Mode.CHARGE in caps.supported_modes:
         return Desired(Mode.CHARGE, caps.max_charge_w, target_soc=pct)
-    if soc < pct + BACKUP_MARGIN and Mode.HOLD in caps.supported_modes:
+    if soc < pct + BACKUP_MARGIN + (1 if held else 0) and Mode.HOLD in caps.supported_modes:
         # also below the reserve when it cannot be told to charge: left alone it would run itself down further
         return Desired(Mode.HOLD, reserve_soc=pct)
     return None

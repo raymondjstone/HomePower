@@ -4,7 +4,7 @@ import asyncio
 
 import pytest
 
-from core.meters import (MeterReading, channel_watts, combine, decode_anker_meter, ext_solar, measures, meter_from_dict,
+from core.meters import (MeterReading, channel_watts, combine, decode_anker_meter, ext_solar, measures, meter_from_dict, seen_solar,
                          shelly_channels)
 from core.serde import ValidationError
 from hp.drivers.anker import AnkerModbusDriver
@@ -135,6 +135,14 @@ def test_solar_from_another_inverter_is_counted_once():
     assert ext_solar([(m_solar, MeterReading(online=False))], [1750.0]) == (None, "")  # the meter measures it but is offline
     assert ext_solar([(m_grid, ok)], [1750.0]) == (1750.0, "the batteries' paired meter")
     assert ext_solar([], []) == (None, "")
+
+
+def test_the_same_solar_seen_by_two_batteries_counts_once():
+    # #1005
+    assert seen_solar([]) == [] and seen_solar([("anker_modbus", 0.0)]) == [0.0]
+    assert seen_solar([("anker_modbus", 1750.0), ("anker_modbus", 1742.0), ("solis", 1760.0)]) == [1760.0]
+    assert seen_solar([("sessy", 600.0), ("sessy", 610.0)]) == [1210.0]                  # a clamp each, on two phases
+    assert seen_solar([("sessy", 600.0), ("anker_modbus", 1800.0), ("sessy", 610.0)]) == [1800.0]
 
 
 def test_solarbank_reports_third_party_pv_apart_from_its_own_panels():
@@ -578,3 +586,41 @@ def test_an_anker_p1_meter_is_told_by_its_serial_and_read_as_its_one_grid_figure
                {"entity_id": "sensor.g2_ct2", "unique_id": "01G_secondary_total_active_power", "platform": "anker_solix_official", "device_id": "g", "device_name": "Gen 2"}]
     got = {f["name"]: [(c["entity"], c["role"]) for c in f["channels"]] for f in integration_meters(sensors)}
     assert got == {"P1": [("sensor.p1_power", "grid")], "Gen 2": [("sensor.g2_ct1", "grid"), ("sensor.g2_ct2", "solar")]}, got
+
+
+def test_an_x1s_meter_does_not_wait_long_for_an_x1_that_is_failing(monkeypatch):
+    # #1020: a silent X1 is given two seconds of the cycle; its meter, which waits for that read, must not take fifteen
+    import time
+
+    from types import SimpleNamespace
+
+    from hp import meter_sources as ms
+
+    monkeypatch.setattr(ms, "READ_TIMEOUT_S", 0.4)
+    monkeypatch.setattr(ms.X1MeterSource, "BRIEF_S", 0.02)
+
+    async def took(last_error):
+        drv = SimpleNamespace(client=object(), last_error=last_error, read_pending=asyncio.get_running_loop().create_future(),
+                              meter_regs=None, meter_error=None)
+        t = time.monotonic()
+        r = await ms.X1MeterSource({"connection": {"battery": "x"}}, lambda _b: drv).read()
+        assert not r.online and not drv.read_pending.cancelled()
+        return time.monotonic() - t
+    assert asyncio.run(took("no reply")) < 0.3 <= asyncio.run(took(None)) + 0.05
+
+
+def test_a_sensor_chosen_twice_is_refused_by_name():
+    with pytest.raises(ValidationError, match="sensor.power is chosen twice"):
+        meter_from_dict({"meter_id": "m", "name": "M", "kind": "entities", "channels": [
+            {"entity": "sensor.power", "role": "grid"}, {"entity": "sensor.house", "role": "house"}, {"entity": "sensor.power", "role": "circuit"}]})
+
+
+def test_a_row_with_no_sensor_yet_is_said_not_dropped():
+    # #1142: the page left them out and saved the rest
+    from core.settings import SettingsError, clean_rules
+    with pytest.raises(ValidationError, match="choose the sensor of 'Oven'"):
+        meter_from_dict({"meter_id": "m", "name": "M", "kind": "entities", "channels": [
+            {"entity": "sensor.power", "role": "grid"}, {"entity": "", "label": "Oven", "role": "circuit"}]})
+    with pytest.raises(SettingsError, match="above 1500 W has no sensor"):
+        clean_rules([{"entity": "", "above_w": "1500", "block": "discharge"}])
+    assert clean_rules([{"entity": "", "above_w": "", "block": "discharge"}]) == []

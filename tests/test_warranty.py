@@ -26,6 +26,10 @@ def test_parse():
     ("X1: 10-year warranty from 15-01-2026", Terms("X1", date(2026, 1, 15), 10.0)),
     ("X1: from 15-01-2026 10 years 6000 cycles", Terms("X1", date(2026, 1, 15), 10.0, 6000.0)),
     ("X1: 6000 cycles or 10 years whichever first, from 15-01-2026, 70% capacity", Terms("X1", date(2026, 1, 15), 10.0, 6000.0)),
+    # a decimal comma (#1084); three digits after it are thousands, and a date's year before a term is none of it
+    ("X1: from 15-01-2026, 7,5 years, 32,5 MWh, 70,5%", Terms("X1", date(2026, 1, 15), 7.5, None, 32.5)),
+    ("X1: from 15-01-2026,10 years, 1,500 MWh", Terms("X1", date(2026, 1, 15), 10.0, None, 1500.0)),
+    ("X1: from 15.1.2026,10 years", Terms("X1", date(2026, 1, 15), 10.0)),
 ])
 def test_parse_reads_what_people_write(line, want):
     assert parse(line) == [want]
@@ -74,7 +78,9 @@ def test_status():
     assert mwh["used_pct"] == 50.0 and mwh["reached"] == cyc["reached"]
     assert [r["reached"] for r in status(t, date(2031, 1, 1), 15000.0, 5000, None)[1:]] == [None, None]
     assert status(t, date(2031, 1, 1), 15000.0, 5000, 0.0001)[1]["reached"] is None      # a century away: not given
-    assert status(t, date(2031, 1, 1), 40000.0, 5000, 1.0)[1]["reached"] == "2031-01-01"
+    assert status(t, date(2031, 1, 1), 40000.0, 5000, 1.0)[1]["passed"]
+    nearly = status(Terms("a", mwh=10.0), date(2031, 1, 1), 9996.0, 5000, 1.0)[0]      # 100.0 % as rounded, but not there yet (#1032)
+    assert nearly["used_pct"] == 100.0 and not nearly["passed"] and nearly["reached"] == "2031-01-05"
     assert status(t, date(2031, 1, 1), None, 5000, 1.0)[1] == {"kind": "cycles", "limit": 6000.0, "used_pct": None, "reached": None}
     assert [r["kind"] for r in status(Terms("a", cycles=10.0), date(2031, 1, 1), 1.0, 0, 1.0)] == []
 

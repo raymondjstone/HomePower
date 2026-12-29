@@ -29,13 +29,14 @@ class Known:
     dear_windows: tuple[tuple[str, str], ...] = ()
 
 
+# the Octopus prices: the average over the 14 regions in its public price list, 28-12-2026 (#1072)
 KNOWN: tuple[Known, ...] = (
-    Known("Octopus Go", (("00:30", "05:30"),), 0.27, 0.085),
-    Known("Intelligent Octopus Go", (("23:30", "05:30"),), 0.27, 0.07),
+    Known("Octopus Go", (("00:30", "05:30"),), 0.34, 0.095),
+    Known("Intelligent Octopus Go", (("23:30", "05:30"),), 0.34, 0.10),
     Known("Economy 7", (("00:30", "07:30"),), 0.30, 0.15),
     Known("Economy 7 (23:30-07:30)", (("23:30", "07:30"),), 0.30, 0.15),
-    Known("Octopus Flux", (("02:00", "05:00"),), 0.30, 0.18, 0.42, (("16:00", "19:00"),)),
-    Known("Cosy Octopus", (("04:00", "07:00"), ("13:00", "16:00"), ("22:00", "00:00")), 0.30, 0.15, 0.40, (("16:00", "19:00"),)),
+    Known("Octopus Flux", (("02:00", "05:00"),), 0.265, 0.16, 0.37, (("16:00", "19:00"),)),
+    Known("Cosy Octopus", (("04:00", "07:00"), ("13:00", "16:00"), ("22:00", "00:00")), 0.285, 0.14, 0.43, (("16:00", "19:00"),)),
 )
 
 

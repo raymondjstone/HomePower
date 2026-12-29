@@ -19,3 +19,15 @@ core = importlib.import_module("core")
 sys.modules["hp.core"] = core
 for m in pkgutil.iter_modules(core.__path__):
     sys.modules[f"hp.core.{m.name}"] = importlib.import_module(f"core.{m.name}")
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(autouse=True)
+def _no_shared_links_left():
+    """Modbus connections are shared by address and port (#1006), and a test's server may be given the port of an earlier test's:
+    it would go on with what that one left behind."""
+    modbus = sys.modules.get("hp.drivers.modbus")
+    if modbus is not None:
+        modbus._LINKS.clear()
+    yield

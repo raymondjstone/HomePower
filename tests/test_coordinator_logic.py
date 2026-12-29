@@ -2,6 +2,7 @@
 import asyncio
 import sys
 import types
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from typing import Generic, TypeVar
 
@@ -15,6 +16,7 @@ def _stub_homeassistant():
     mods = {n: types.ModuleType(n) for n in ("homeassistant", "homeassistant.core", "homeassistant.helpers",
                                              "homeassistant.helpers.update_coordinator", "homeassistant.util", "homeassistant.util.dt")}
     mods["homeassistant.core"].HomeAssistant = object
+    mods["homeassistant.core"].callback = lambda f: f
 
     class DataUpdateCoordinator(Generic[T]):
         def __init__(self, *a, **k):
@@ -74,10 +76,10 @@ def bare(manager=None):
     c = Coord.__new__(Coord)
     c.manager = manager or FakeManager()
     c.rate_learner, c.traces, c.budget = RateLearner(), CommandTrace(), CommandBudget()
-    c.plan_log = PlanLog()
+    c.plan_log, c.zero_seen = PlanLog(), coordinator.ZeroSeen()
     c.pv_health = PvHealth()
     c._snap = coordinator.Snapshot()
-    c._read_fails, c._start_slow = {}, set()
+    c._read_fails, c._start_slow, c._slow_fail, c._reading = {}, set(), set(), {}
     c.last_grid = 120.0
     c.last_result = types.SimpleNamespace(heating=set())
     c._log = lambda *a, **k: None
@@ -216,7 +218,7 @@ def test_startup_note_says_what_was_restored_and_what_is_unreachable():
     c.rate_learner.rates["e"] = 2800
     c.adapters = [FakeAdapter(eco_cfg(), None)]
     c._startup_check({"e": Actual(online=False)})
-    assert "1 saved hand-back settings" in c.startup_note and "Could not reach: Eco" in c.startup_note
+    assert "1 saved hand-back setting," in c.startup_note and "Could not reach: Eco" in c.startup_note
     c._startup_follow({"e": Actual(online=False)})
     assert "Could not reach: Eco" in c.startup_note and "since" not in c.startup_note
     c._startup_follow({"e": Actual(online=True, soc=50)})                  # it answers a moment later: said, no longer unreachable
@@ -334,6 +336,15 @@ def test_scrub_removes_keys_always_and_addresses_and_serials_when_strict():
     out = str(c.scrub("read failed for hj7ab12cd34 and Hj7Ab12Cd34", strict=True))
     assert "hj7ab12cd34" not in out.lower() and out.count("<hidden>") == 2, out
     assert "hj7ab12cd34" in c.scrub("hj7ab12cd34"), "not strict: the user's own screen keeps it"
+    # the logins of the IHD tab and of the vendors' apps too (#1052)
+    c.manager.ihd_conf = {"anker": {"username": "me@example.com", "password": "ankerpass1", "server": "eu", "auth": {"auth_token": "0123456789abcdef", "ok": True, "where": "eu"}}, "octopus": {"account": "A-1234ABCD", "key": "sk_live_x1"},
+                          "homewizard": [{"host": "p1.lan", "token": "hwtok99"}, "junk"], "tibber": None, "geo": {"username": "admin", "system_id": "sys-778"}}
+    c.manager.hw_tokens = {"10.0.0.5": {"token": "plugtoken5"}}
+    text = "me@example.com ankerpass1 A-1234ABCD sk_live_x1 p1.lan hwtok99 sys-778 plugtoken5 the admin password"
+    assert c.scrub(text) == "me@example.com <hidden> A-1234ABCD <hidden> p1.lan <hidden> sys-778 <hidden> the admin password"
+    assert c.scrub(text, strict=True) == "<hidden> " * 8 + "the admin password"
+    assert c.scrub("eu 0123456789abcdef") == "eu <hidden>"
+    c.manager.ihd_conf, c.manager.hw_tokens = {}, {}
     c.adapters, c.manager.devices = [], {}
     assert c.scrub("nothing kept", strict=True) == "nothing kept"
 
@@ -377,6 +388,9 @@ def test_a_power_no_home_could_have_is_no_reading():
     for t in (-100.0, 6553.5, float("nan")):             # #762: -100 °C would hold the battery as too cold to charge
         a = coordinator.HomePowerCoordinator._finite(Actual(online=True, temp_c=t, inner_temp_c=t * 2, soh=t, own_kwh=(-1.0, 5.0)))
         assert (a.temp_c, a.inner_temp_c, a.soh, a.own_kwh) == (None, None, None, None)
+    # lifetime counters that both read 0 are ones the battery does not keep, not "never used" (#985); one alone is a new battery
+    assert coordinator.HomePowerCoordinator._finite(Actual(online=True, own_kwh=(0.0, 0.0))).own_kwh is None
+    assert coordinator.HomePowerCoordinator._finite(Actual(online=True, own_kwh=(0.5, 0.0))).own_kwh == (0.5, 0.0)
     a = Actual(online=True, temp_c=-12.0, inner_temp_c=88.0, soh=97.0, own_kwh=(1234.5, 1100.0))
     assert coordinator.HomePowerCoordinator._finite(a) == a
 
@@ -856,6 +870,34 @@ def test_one_battery_whose_alerts_fail_does_not_silence_the_others(monkeypatch):
     assert set(c._logged_failures) == {"alerts bad"}                           # only the faulty battery failed
 
 
+def test_a_hybrid_inverter_s_own_meter_is_the_house_s_once_it_reads_something():
+    # #1000: "usual for this model" for inverters installed with a meter at the supply; one without it reads 0 for ever
+    c = bare()
+    caps = Capabilities(5000, 3000, 3000, 10)
+
+    def bat(did, driver, **extra):
+        return types.SimpleNamespace(config=DeviceConfig(did, did, driver, caps, extra={"driver": driver, **extra}))
+    c.adapters = [bat("h", "huawei"), bat("s", "solis"), bat("yes", "sungrow", grid_meter="yes"), bat("no", "solax", grid_meter="no"),
+                  bat("big", "sunsynk")]
+
+    def ids(w):
+        acts = {a.config.device_id: Actual(online=True, grid_w=w) for a in c.adapters}
+        acts["big"] = Actual(online=True, grid_w=w, grid_metered=False)
+        return [d for d, _ in c._house_batteries(acts, True)]
+    assert ids(0.0) == ["yes"] and ids(None) == ["yes"]
+    assert ids(-250.0) == ["yes", "h"]
+    assert ids(0.0) == ["yes", "h"]                          # 0 is a reading of it now
+
+
+def test_solar_a_battery_only_measures_is_not_its_own_panels():
+    # a Sessy's clamps on the house's inverter (#996): taken for its own panels until then, and remembered
+    c = bare()
+    c.manager.pv_seen = {"sessy", "anker"}
+    c._note_panels({"sessy": Actual(online=True, pv_ext_w=0.0), "anker": Actual(online=True, pv_w=0.0, pv_ext_w=900.0),
+                    "off": Actual(online=False, pv_w=500.0), "own": Actual(online=True, pv_w=51.0)})
+    assert c.manager.pv_seen == {"anker", "~ext:anker", "own"}
+
+
 def test_batteries_are_handed_back_all_at_once_at_shutdown():
     import time as _t
     c = bare()
@@ -1018,6 +1060,16 @@ def test_a_forecast_with_a_plane_missing_is_not_taken_as_the_days_total():
     assert ask() == {day: 10.0, nxt: 12.0}
 
 
+def test_a_forecast_sensor_in_any_energy_unit():
+    st = lambda v, u: types.SimpleNamespace(state=v, attributes={"unit_of_measurement": u})
+    states = {"wh": st("20000", "Wh"), "mwh": st("0.02", "MWh"), "none": st("20", None)}
+    me = types.SimpleNamespace(hass=types.SimpleNamespace(states=states), settings=types.SimpleNamespace(forecast_entity=""))
+    C = coordinator.HomePowerCoordinator
+    for k in states:
+        me.settings.forecast_entity = k
+        assert C._kwh(me, k) == pytest.approx(20) and C._forecast_kwh(me) == pytest.approx(20), k
+
+
 def test_a_battery_at_its_own_charge_ceiling_is_not_said_to_ignore_a_charge():
     """Told to charge to 100 %, a battery that stops at its own limit (Solarbank: 95 %), or says it can take no charge now
     (an Anker's available charging power 0), is not "told to charge but is not charging"."""
@@ -1146,6 +1198,18 @@ def test_a_diverted_load_is_switched_off_until_its_switch_reads_off():
     c.settings.divert_entity, state["switch.b"] = "switch.b", "off"
     go(1400, 1420, 3000.0)
     assert state[ent] == "off" and not c.manager.divert_on
+    # one that does not go on is told again once a minute too (#1148); switched off by the user once it ran, it stays off
+    sent.clear()
+    stuck.append(1)
+    go(1420, 1740, -2000.0)
+    assert 3 <= sent.count("turn_on") <= 4 and state["switch.b"] == "off" and "still off" in logs[-1]
+    stuck.clear()
+    go(1740, 1820, -2000.0)
+    assert state["switch.b"] == "on" and c._divert_told_on is None
+    state["switch.b"] = "off"
+    sent.clear()
+    go(1820, 2000, -2000.0)
+    assert not sent and state["switch.b"] == "off"
     # after a restart: remembered as on, and its switch reads off: switched on again while there is spare solar
     c.settings.divert_entity, c._divert_entity, c._divert_restored = ent, ent, True
     c.diverter.on, c.manager.divert_on, state[ent] = True, ent, "unavailable"
@@ -1181,6 +1245,24 @@ def test_a_read_ending_in_a_cancellation_of_the_drivers_own_is_a_failed_read_not
     assert got.online is False and "CancelledError" in c._read_fails["e"]
 
 
+def test_a_read_says_whether_zero_degrees_is_a_real_reading():
+    # #994: whole degrees pass through 0 on the way down; a register with no value reads 0 as well
+    c = bare()
+    c.testing, c._started = set(), True
+
+    class Cold(FakeAdapter):
+        t = 0.0
+
+        async def read(self):
+            return Actual(online=True, soc=50.0, temp_c=self.t)
+    a = Cold(eco_cfg(), None)
+    assert not asyncio.run(c._read(a)).temp_zero
+    a.t = 1.0
+    assert not asyncio.run(c._read(a)).temp_zero
+    a.t = 0.0
+    assert asyncio.run(c._read(a)).temp_zero
+
+
 def test_a_read_stopped_because_the_update_itself_is_cancelled_still_stops():
     c = bare()
     c.testing, c._started = set(), True
@@ -1199,6 +1281,87 @@ def test_a_read_stopped_because_the_update_itself_is_cancelled_still_stops():
             await task
     asyncio.run(go())
     assert "e" not in c._read_fails
+
+
+def test_a_battery_that_does_not_answer_holds_up_the_others_only_once(monkeypatch):
+    # #1020, seen live: EcoFlow's cloud took 10-15 s to fail each time, and every battery was read every 20 s instead of every 10
+    monkeypatch.setattr(coordinator, "BRIEF_S", 0.05)
+    c = bare()
+    c.testing, c._started = set(), True
+
+    class Slow(FakeAdapter):
+        """Answers when told to."""
+        asked = ended = 0
+
+        async def read(self):
+            self.asked += 1
+            self.answer = asyncio.get_running_loop().create_future()
+            try:
+                return await self.answer
+            finally:
+                self.ended += 1
+
+    async def go():
+        a = Slow(eco_cfg(), None)
+        off, on = Actual(online=False), Actual(online=True, soc=50.0)
+
+        async def cycle(says=None, after=0.0, **kw):
+            task = asyncio.ensure_future(c._read(a, **{"cycle": True, **kw}))
+            await asyncio.sleep(after)
+            if says is not None:
+                a.answer.set_result(says) if isinstance(says, Actual) else a.answer.set_exception(says)
+            return await asyncio.wait_for(task, 10)
+
+        assert not (await cycle(off, after=0.1)).online and "e" in c._slow_fail      # the first time it is waited for
+        for _ in range(3):
+            assert not (await cycle()).online and a.asked == 2                       # then briefly, and asked once
+        a.answer.set_result(on)
+        assert (await cycle()).online and a.asked == 2                               # its answer is taken by the next cycle
+        assert "e" not in c._slow_fail and not c._reading
+        assert (await cycle(on, after=0.1)).online                                   # slow, but it works: waited for, as before
+
+        await cycle(off, after=0.1), await cycle()
+        assert "e" in c._reading
+        assert (await cycle(on, after=0.1, cycle=False)).online                      # after a command: a reading of its own, waited for
+        assert a.asked == 6 and a.ended == 6 and not c._reading
+        await cycle(off, after=0.01)
+        assert "e" not in c._slow_fail                                               # it failed at once: that holds nobody up
+
+        await cycle(off, after=0.1), await cycle()
+        b = Slow(eco_cfg(), None)                                                    # set up anew meanwhile: its old read is not taken
+        task = asyncio.ensure_future(c._read(b, cycle=True))
+        await asyncio.sleep(0.01)
+        b.answer.set_result(on)
+        assert (await task).online and b.asked == 1 and a.ended == a.asked
+
+        task = asyncio.ensure_future(c._read(b, cycle=True))                         # the update itself is stopped: so is the read
+        await asyncio.sleep(0.01)
+        task.cancel()
+        await asyncio.wait({task})
+        await asyncio.sleep(0.01)
+        assert task.cancelled() and b.ended == b.asked == 2 and not c._reading
+
+        monkeypatch.setattr(coordinator, "READ_TIMEOUT_S", 0.2)                      # one that never answers is given up, in the end
+        assert not (await cycle()).online and "longer than" in c._read_fails["e"]
+        while a.asked < 12:
+            await cycle()
+            assert a.ended >= a.asked - 1                                            # each stopped before the next is started
+
+        c._drop_reads([a])
+        while "e" not in c._reading:
+            await cycle()
+        c._drop_reads([a])
+        assert "e" in c._reading
+        c._drop_reads([])                                                            # removed, or HomePower stops
+        await asyncio.sleep(0.01)
+        assert not c._reading and a.ended == a.asked
+        monkeypatch.setattr(coordinator, "READ_TIMEOUT_S", 9)
+        await cycle()
+        a.answer.set_exception(RuntimeError("no"))                                   # failed after all, and by then not wanted
+        await asyncio.sleep(0.01)
+        c._drop_reads([])
+        assert not c._reading
+    asyncio.run(go())
 
 
 def test_a_meter_read_ending_in_a_cancellation_of_its_own_is_a_failed_reading():
@@ -1403,6 +1566,7 @@ def test_the_day_plan_leaves_the_reserve_out_of_what_it_plans_with():
     assert c._day_plan(table, t0, act).budget_wh == 5000
     assert c._day_plan(table, t0, act, 40).budget_wh == 2000
     assert c._day_plan(table, t0, act, 80).budget_wh == 0
+    assert c._day_plan(table, t0, {"a": Actual(online=True, soc=60.0, protected=True)}).budget_wh == 0, "calibrating: it gives nothing (#1051)"
     c.manager.kept["a"] = 20                                             # the battery's own reserve (#790)
     assert c._day_plan(table, t0, act).budget_wh == 4000 and c._day_plan(table, t0, act, 40).budget_wh == 2000
 
@@ -1440,3 +1604,150 @@ def test_a_cold_battery_asked_to_heat_itself_is_watched():
     st.actual = None
     c._watch_heating("a", st, True, 9000.0)                                      # no reading: nothing to judge
     assert len(said) == 1
+
+
+def test_two_batteries_on_one_solar_inverter_count_it_once():
+    # #1005
+    c = bare()
+    c.manager.pv_seen = set()
+    c.meters, c.meter_readings = [], {}
+
+    def seen(driver):
+        c.adapters = [types.SimpleNamespace(config=replace(eco_cfg(), device_id=d, extra={"driver": driver})) for d in ("a", "b")]
+        return c._ext_solar({d: Actual(online=True, pv_ext_w=w) for d, w in (("a", 1500.0), ("b", 1480.0))})
+    assert seen("anker_modbus") == 1500 and seen("sessy") == 2980
+
+
+def test_quiet_hours_say_nothing_about_what_came_to_nothing(monkeypatch):
+    """Raised and ended while quiet, also in the moment the quiet ends; or on the phone, gone and back: no message (#1056)."""
+    from hp import coord_extras as cx
+    from hp.core.alerts import Often
+
+    c = object.__new__(Coord)
+    c._often, c._quiet_held, c._quiet_sent, c._restored_sent, sent = Often(), {}, set(), set(), []
+    quiet = [True]
+
+    async def send(key, message, raised):
+        sent.append((key, raised))
+    monkeypatch.setattr(cx.dt_util, "utcnow", lambda: datetime(2026, 12, 1, tzinfo=timezone.utc), raising=False)
+    c._phone_send, c._held_now = send, lambda key, now=None: quiet[0]
+
+    async def run():
+        await c._phone("tariffdrift", "prices moved", True)
+        quiet[0] = False                                     # the quiet hours end; the same cycle finds it over
+        await c._phone("tariffdrift", "prices moved", False)
+        assert sent == [] and not c._quiet_held
+        await c._phone("tariffdrift", "prices moved", True)
+        quiet[0] = True
+        await c._phone("tariffdrift", "prices moved", False)
+        assert c._quiet_held == {"tariffdrift": ("prices moved", False)}
+        await c._phone("tariffdrift", "prices moved", True)
+        assert not c._quiet_held and sent == [("tariffdrift", True)], "still on the phone from before"
+        await c._phone("tariffdrift", "prices moved", False)
+        quiet[0] = False
+        await c._flush_quiet(cx.dt_util.now())
+        assert sent == [("tariffdrift", True), ("tariffdrift", False)]
+        await c._phone("cross_day", "yesterday", True)       # one with no end: each is news, the newest is kept
+        quiet[0] = True
+        await c._phone("cross_day", "today", True)
+        await c._phone("cross_day", "today, later", True)
+        assert c._quiet_held == {"cross_day": ("today, later", True)}
+    asyncio.run(run())
+
+
+def test_a_solar_limit_that_shows_late_or_arrives_after_all_is_put_back(monkeypatch):
+    """#1146: a command that failed may have arrived; a limit put back may still show; an older view may show the user's own."""
+    from hp import coord_meters as CM
+    from hp.core import curtail
+
+    clock = [1e5]
+    monkeypatch.setattr(CM, "_time", types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
+
+    class Inv:
+        shown, real, fails, arrives = 600.0, 600.0, False, False
+
+        async def limit_get(self):
+            return self.shown, 30.0, 800.0
+
+        async def limit_set(self, w):
+            if not self.fails or self.arrives:
+                self.real = w
+            if self.fails:
+                raise curtail.CurtailError("timed out")
+
+    def make(inv, saved=None):
+        c = bare()
+        c.settings = types.SimpleNamespace(solar_curtail=True, divert_entity="", dry_run=False, engine=types.SimpleNamespace(export_limit_w=None))
+        c.hass = types.SimpleNamespace(states=types.SimpleNamespace(get=lambda e: None))
+        c._log = c._log_failure = lambda *a, **k: None
+        c.meters = [({"meter_id": "m", "name": "M", "kind": "apsystems"}, inv)]
+        c.meter_readings, c._limiters = {}, lambda: {"m": inv}
+        c._snap = types.SimpleNamespace(devices={})
+        c._curtail_grid = lambda: 200.0 - min(700.0, inv.real)
+        c._init_curtail(saved or {})
+        return c
+
+    async def check(c, price, n=1, wait=30):
+        c._export_price_now = lambda rates, now: price
+        for _ in range(n):
+            await c._curtail_solar(None, clock[0], None)
+            clock[0] += wait
+
+    def dumped(c):
+        return {"curtail": c.curtail_dump(), "curtail_sent": c.curtail_sent_dump(), "curtail_maybe": c.curtail_maybe_dump()}
+
+    async def go():
+        # timed out, but it had arrived: known as HomePower's when it shows, also after a restart
+        for restart in (False, True):
+            inv = Inv()
+            inv.fails = inv.arrives = True
+            c = make(inv)
+            await check(c, -5.0, 2)
+            assert inv.real == 200 and not c.curtail_held and c.curtail_maybe_dump()["m"]["base"] == 600
+            inv.fails, inv.shown = False, 200.0
+            if restart:
+                c = make(inv, dumped(c))
+            await check(c, 5.0)
+            assert inv.real == 600 and not c.curtail_held
+
+        # put back before it showed, then cut again while it shows: the user's own limit is still 600
+        inv = Inv()
+        c = make(inv)
+        await check(c, -5.0, 2)
+        await check(c, 5.0)
+        assert inv.real == 600 and c.curtail_maybe_dump()["m"]["back"]
+        inv.shown = 200.0
+        await check(c, -5.0, 3)
+        assert inv.real == 600 and not c.curtail_held                   # (waits for it)
+        inv.shown = 600.0
+        await check(c, -5.0, 2)
+        assert c.curtail_held["m"].base == 600 and inv.real == 200
+        # an older view of the user's own limit just after it had shown is no change of theirs
+        inv.shown = 200.0
+        await check(c, -5.0)
+        inv.shown = 600.0
+        await check(c, -5.0)
+        assert c.curtail_held["m"].base == 600
+        clock[0] += 400                                                 # still so much later: it is
+        await check(c, -5.0)
+        assert not c.curtail_held
+
+        # put back as HomePower stopped, before it showed; one that never goes away is put back again
+        inv = Inv()
+        c = make(inv)
+        await check(c, -5.0, 2)
+        await c.release_curtail()
+        assert inv.real == 600
+        c = make(inv, dumped(c))
+        inv.shown = inv.real = 200.0                                    # (the put-back was lost)
+        await check(c, 5.0, 2)
+        assert inv.real == 200
+        clock[0] += 400
+        await check(c, 5.0)
+        assert inv.real == 600 and not c.curtail_maybe_dump()
+
+        c = make(inv, {"curtail_maybe": {"m": {"base": 1}, "gone": {"base": 600, "set_to": 200}, 3: 4}})      # damaged, and a meter that is gone
+        assert list(c.curtail_maybe_dump()) == ["gone"]
+        await check(c, 5.0)
+        assert not c.curtail_maybe_dump()
+    asyncio.run(go())

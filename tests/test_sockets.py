@@ -244,9 +244,13 @@ def test_the_held_energy_reaches_the_sockets_totals():
     before = c.meter.get("sock:printer_in")
     cycle(3620, 108.0)
     cycle(3630, 108.0)
-    assert before == pytest.approx(110 * 10 / 3.6e6) and c.meter.get("sock:printer_in") == pytest.approx(0.110, abs=0.001)
+    assert before == pytest.approx(110 * 10 / 3.6e6) and c.meter.get("sock:printer_in") == pytest.approx(0.1109, abs=0.0001)      # (not a step short at either end)
+    was = c.meter.get("sock:printer_in")
+    cycle(3633, None), cycle(3636, None)                       # unavailable for a moment (#1022): bridged
+    cycle(3640, 108.0)
+    assert c.meter.get("sock:printer_in") - was == pytest.approx(108 * 10 / 3.6e6)
     day = c.socket_log.day("2026-12-25", "printer")
     assert day["kwh"][28] == pytest.approx(c.meter.get("sock:printer_in")) and day["cost"] == pytest.approx(day["kwh"][28] * 0.2)
-    cycle(3640, 108.0, stale=True)
+    cycle(3650, 108.0, stale=True)
     c.set_sockets([sock("lamp")])
     assert not c._socket_gaps._gaps, "a socket taken away leaves nothing behind"

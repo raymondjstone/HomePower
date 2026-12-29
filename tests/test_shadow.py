@@ -72,3 +72,11 @@ def test_below_its_lowest_charge_nothing_is_made_up():
     assert log.offset["a"] == 0.0
     feed(log, 10, -1000.0, soc=5.0, start=500)                      # and cannot go lower than where it is either
     assert log.offset["a"] == 0.0
+
+
+def test_the_would_be_battery_stops_at_the_battery_s_own_charge_limit():
+    """80 % set in its app (#1059): one at 78 % has 0.2 kWh of room, not 2.2."""
+    log = ShadowLog()
+    for i in range(361):
+        log.add(DAY, "a", i * 10.0, 2000.0, 0.0, 78.0, 10000, 10, 0.30, 0.15, 500.0, 80.0)
+    assert log.view("a", NOW)["held_kwh"] == 0.2

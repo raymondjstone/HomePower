@@ -26,7 +26,7 @@ export default (U) => {
     this._openModal(this._detailsHtml(d, null, null));
     const [dg, det] = await Promise.all([
       this._hass.callWS({ type: "homepower/diagnostics" }).then((r) => (r.devices || {})[id] || false).catch(() => false),
-      this._hass.callWS({ type: "homepower/device/details", device_id: id }).catch((e) => ({ error: e.message || String(e) })),
+      this._hass.callWS({ type: "homepower/device/details", device_id: id }).catch((e) => ({ error: U.errText(e) })),
     ]);
     if (this._detail !== mine) return;      // another battery's sheet was opened while this one was loading
     this._detail = { d, dg, det };
@@ -40,7 +40,7 @@ export default (U) => {
     const open = new Map([...box.querySelectorAll("details")].map((e) => [(e.querySelector("summary") || {}).textContent, e.open]));
     const top = (box.querySelector(".modal") || {}).scrollTop || 0;
     const typed = new Map([...box.querySelectorAll('input[id^="bs-"], select[id^="bs-"], input[id^="ha-"], select[id^="ha-"]')].map((e) => [e.id, e.value]));      // what was typed or chosen in the other boxes
-    box.innerHTML = this._detailsHtml(x.d, x.dg, x.det);
+    this._modalHtml(this._detailsHtml(x.d, x.dg, x.det));
     for (const e of box.querySelectorAll("details")) { const k = (e.querySelector("summary") || {}).textContent; if (open.has(k)) e.open = open.get(k); }
     for (const [id, v] of typed) { const e = box.querySelector('[id="' + id + '"]'); if (e && e.value !== v) e.value = v; }
     const m = box.querySelector(".modal"); if (m) m.scrollTop = top;
@@ -86,7 +86,7 @@ export default (U) => {
       const r = await this._hass.callWS({ type: "homepower/device/setting", device_id: id, key, value });
       if ((r.settings || []).length) x.det.settings = x.det.settings.map((o) => r.settings.find((n) => n.key === o.key) || o);      // the new values, keeping any control the reply did not mention
       msg[key] = { text: r.pending ? _t("details.sent_ecoflow_s_cloud_applies_it") : _t("details.saved_the_battery_now_reports_this") };
-    } catch (e) { msg[key] = { err: true, text: e.message || String(e) }; }
+    } catch (e) { msg[key] = { err: true, text: U.errText(e) }; }
     this._paintDetails();
   },
 
@@ -102,7 +102,7 @@ export default (U) => {
     else return;
     msg[eid] = { text: _t("details.sending") }; this._paintDetails();
     try { await this._hass.callService(dom, service, data); msg[eid] = { text: _t("details.sent") }; }
-    catch (e) { msg[eid] = { err: true, text: e.message || String(e) }; }
+    catch (e) { msg[eid] = { err: true, text: U.errText(e) }; }
     this._paintDetails();
     setTimeout(() => this._paintDetails(), 1500);      // Home Assistant has the new state by then
   },
@@ -161,6 +161,7 @@ export default (U) => {
     const id = d.device_id, r = this._reading(d), lv = r.lv || {}, prof = this._profile(d.kind);
     const when = (s) => (s ? new Date(s).toLocaleString(U.loc(), this._tzOpt()) : null);
     const yn = (v) => (v ? _t("details.yes") : _t("details.no"));
+    const auto = (v) => (v === "yes" || v === "no" ? yn(v === "yes") : _t("batteries.detect_automatically"));      // (as its form says it, #960)
     const L = (lv.limits || null);
     const rows = (list) => `<table class="tbl">${list.filter(([, v]) => v != null && v !== "").map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("")}</table>`;
     const t = (v) => (v == null ? null : esc(String(v)));
@@ -172,7 +173,7 @@ export default (U) => {
       [_t("details.model"), esc(prof.label)], [_t("details.connects_through"), t(prof.driver)],
       [_t("details.capacity"), d.capacity_wh ? fmtKwh(d.capacity_wh) : null], [_t("details.max_charge"), d.max_charge_w ? fmtW(d.max_charge_w) : null], [_t("details.max_discharge"), d.max_discharge_w ? fmtW(d.max_discharge_w) : null],
       [_t("details.minimum_charge"), d.min_soc != null ? d.min_soc + "%" : null], [_t("details.priority"), t(d.priority)], [_t("details.role"), d.role === "reserve" ? _t("details.reserve") : _t("details.everyday")],
-      [_t("details.solar_panels_attached"), t(d.solar || "auto")], [_t("details.meter_measures_whole_house"), t(d.grid_meter || "auto")],
+      [_t("details.solar_panels_attached"), auto(d.solar)], [_t("details.meter_measures_whole_house"), auto(d.grid_meter)],
       [_t("details.modes"), (d.supported_modes || []).map((m) => (MODES[m] || {}).label || m).join(", ")],
       [_t("details.homepower_may_send_commands"), yn(d.control_enabled !== false)],
       [_t("details.zero_import_battery"), this.data.settings.zero_import_device === id ? _t("details.yes") : null],

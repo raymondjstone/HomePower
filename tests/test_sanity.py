@@ -116,6 +116,19 @@ def test_command_trace_records_whether_a_charge_command_did_anything():
     assert t.observe("e", 910, 40, 0, "hold")["ok"]                         # a Hold is judged by the mode it reports
 
 
+def test_a_small_battery_is_judged_against_its_own_charge_rate():
+    # #1016
+    from hp.core.traces import CommandTrace
+    for most, power, works in ((400, 390, True), (400, 200, True), (400, 190, False), (3000, 390, False), (3000, 500, True), (0, 390, False),
+                               (60, 45, False), (60, 55, True)):
+        t = CommandTrace()
+        for _ in range(3):
+            t.start("e", "charge", 0, "t", 40, 0, most)
+            t.observe("e", 700, 40.4, power, "charge")
+            t.cancel("e")
+        assert t.verdict("e") == ("works" if works else "unreliable"), (most, power)
+
+
 def test_charge_is_called_unreliable_only_after_repeated_failures_and_can_be_reset():
     from hp.core.traces import CommandTrace
     t = CommandTrace()

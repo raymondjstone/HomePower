@@ -547,6 +547,12 @@ async def main():
     assert any(f.get("host") == "192.168.9.9" for f in integration_meter_list(hass))
     offered = (await must("homepower/meter/found"))["found"]
     assert any(f["name"] == "Anker meter (integration)" for f in offered) and not any("host" in f for f in offered)
+    # a child device (a part of a device, in newer Home Assistant) has no model of its own: its parent's (#933)
+    from types import SimpleNamespace as NS
+    from custom_components.homepower.meter_sources import device_model
+    parents = NS(async_get={"p": NS(model="OpenDTU")}.get)
+    assert device_model(parents, NS(parent_device_id="p")) == "OpenDTU" and device_model(parents, NS(parent_device_id="gone")) is None
+    assert device_model(parents, NS(model="EM3")) == "EM3" and device_model(parents, None) is None
     # a meter whose reading raises is a reading that says so; the cycle goes on
     class Broken:
         async def read(self):

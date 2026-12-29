@@ -13,11 +13,12 @@ documentation and the integration named above (read for the protocol only, no co
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `soc` | 30014 (0.1 %) | Outside 0–100 → none. | Battery card, `… charge` sensor, planning, reserve guards, Test control. |
-| `power_w` | 30037 (s32, W, + charging) | — | Battery card, `… power` sensor, own energy counters, Test control, zero-import. |
-| `grid_w` | 30005 (s32, W, + import) | — | Grid figure when the battery is the grid meter. |
-| `pv_w` | 30035 (s32, W) | — | `… solar power` sensor, solar used. |
-| `soh` | 30087 (0.1 %) | 0 or above 100 → none. | `… state of health` sensor. |
+| `soc` | 30014 (0.1 %) | Outside 0–100 → none. | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
+| `power_w` | 30037 (s32, W, + charging) | — | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `grid_w` | 30005 (s32, W, + import) | — | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
+| `pv_w` | 30035 (s32, W) | — | `… Solar power` sensor, solar used. |
+| `pv_ext_w` | 30194 (s32, W) | Below 0 (its own use at night) counts as 0. | Solar from another maker's inverter: the house's solar and use. |
+| `soh` | 30087 (0.1 %) | 0 or above 100 → none. | `… State of health` sensor. |
 | `own_kwh` | 30200 / 30204 (u64, 0.01 kWh) | Both needed. | Cycles and the energy check (Insights). |
 | `avail_charge_w`, `avail_discharge_w` | 30047 / 30049 (u32, W) | — | What the battery can take or give now. |
 | `status` | 30051 running state | — | The battery's sheet. |
@@ -43,5 +44,9 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 Remote EMS is switched on before the control mode is written: the control mode applies only in it. Remote EMS left on after a
 restart reads as the mode its control mode says, so it is handed back.
+
+## Backup reserve
+
+Holding 40046, *[ESS] Backup SOC*: 0.1 %, 0–100 %. Read every ten minutes and when the Inverters tab asks for it; written only when you change it on the battery's card there. HomePower's own planning counts what it keeps back as not usable, except in a power cut.
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

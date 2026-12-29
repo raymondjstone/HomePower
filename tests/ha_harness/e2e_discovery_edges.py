@@ -5,11 +5,14 @@ edits; the serial learned over HomePower's own connection when a battery is offl
 timing (the first scan after start-up, the 12-hourly one, switched off, and a scan that fails never reaching control)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
+import inspect
+import json
 from types import SimpleNamespace
 
 from test_drivers import FakeAnker
 from homeassistant.config_entries import ConfigEntryState
-from custom_components.homepower import autodiscover, runtime
+from homeassistant.data_entry_flow import AbortFlow
+from custom_components.homepower import autodiscover, runtime, websocket_api
 from custom_components.homepower import _add_discovered
 from custom_components.homepower.config_flow import HomePowerConfigFlow
 from custom_components.homepower.core.serde import ValidationError
@@ -59,6 +62,54 @@ async def main():
     assert (d["capacity_wh"], d["max_charge_w"], d["max_discharge_w"], d["min_soc"]) == (5120, 1200, 1200, 10), d
     print("details  : asked only for what the battery did not report")
 
+    # ---- waiting to be added and found again: at the same address it stays as it is, at another the new one takes its place (#1070)
+    waiting, gone, with_other = {"flow_id": "w1", "context": {}}, [], False
+    def progress(*_a, match_context=None, **_k):
+        ok = "w1" not in gone and all(waiting["context"].get(k) == v for k, v in (match_context or {}).items())
+        other = {"flow_id": "w2", "context": {"unique_id": "anker_OTHER", "source": "integration_discovery", "title_placeholders": {"at": "10.0.0.9:502"}}}
+        ok2 = with_other and all(other["context"].get(k) == v for k, v in (match_context or {}).items())       # (another battery's card stays)
+        return [*([waiting] if ok else []), *([other] if ok2 else [])]
+    hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=progress, async_abort=gone.append)
+    f = flow_for(hass)
+    await f.async_step_integration_discovery(found(port_b, "MOVED001"))
+    waiting["context"] = f.context
+    known = waiting["context"]
+    for port, taken in ((port_b + 1, None), (port_b, False), (port_b + 1, True)):
+        # (None: that one has only just begun, and has no address yet)
+        waiting["context"] = {k: v for k, v in known.items() if k != "title_placeholders"} if taken is None else known
+        f, with_other = flow_for(hass), True
+        try:
+            r = await f.async_step_integration_discovery(found(port, "MOVED001"))
+        except AbortFlow as err:
+            r = {"type": err.reason}
+        assert (r["type"], gone) == (("form", ["w1"]) if taken else ("already_in_progress", [])), (port, r, gone)
+    assert r["description_placeholders"]["host"] == f"127.0.0.1:{port_b + 1}", r
+    hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=lambda *a, **k: [])
+    print("moved    : a battery waiting to be added is offered at the address it has now")
+
+    # ---- a battery added in the panel is no longer offered (#1071): by its serial, or by its address when none is known
+    d = dict(mgr.devices["a"])
+    offers = {"w1": ("anker_NOTMINE1", f"127.0.0.1:{port_a + 7}"), "w2": (f"anker_127.0.0.1:{port_a}", f"127.0.0.1:{port_a}"),
+              "w3": (None, None), "w4": ("anker_NOTMINE2", f"[fe80::1]:{port_a}"), "w5": (f"ecoflow_127.0.0.1:{port_a}", f"127.0.0.1:{port_a}")}
+    gone = []
+    hass.config_entries.flow = SimpleNamespace(async_abort=gone.append, async_progress_by_handler=lambda *a, **k: [
+        {"flow_id": k, "context": {"unique_id": u, **({"title_placeholders": {"name": "x", "at": at}} if at else {})}} for k, (u, at) in offers.items()])
+    save, said = inspect.unwrap(websocket_api.ws_save_device), []
+    conn = SimpleNamespace(send_result=lambda i, r=None: said.append(r), send_error=lambda *a: said.append(a))
+    msg = {"id": 1, "type": "homepower/device/save", "device": d, "new": False}
+    await save(hass, conn, msg)
+    assert said[0]["device_id"] == "a" and gone == ["w2"], (said, gone)
+    gone.clear()       # (offered by its address alone, and its serial known since: the same battery)
+    await save(hass, conn, {**msg, "device": {**d, "connection": {**d["connection"], "serial": "KNOWNSINCE"}}})
+    assert gone == ["w2"], gone
+    await save(hass, conn, msg)
+    said[1:] = []
+    hass.config_entries.flow = None                    # (the offers cannot be had: the battery is saved all the same)
+    await save(hass, conn, msg)
+    assert said[1]["device_id"] == "a", said
+    hass.config_entries.flow = SimpleNamespace(async_progress_by_handler=lambda *a, **k: [])
+    print("offered  : a battery added in the panel is no longer offered")
+
     # ---- two found batteries given the same name do not overwrite each other
     f = flow_for(hass)
     await f.async_step_integration_discovery(found(port_b, "BLANK002"))
@@ -87,6 +138,9 @@ async def main():
     mgr.save_device = refuse
     r = await flow_for(hass).async_step_integration_discovery(found(port_b + 7, "BLANK001"))
     mgr.save_device = real_save
+    assert r["reason"] == "battery_known" and mgr.devices["blank"]["connection"]["port"] == port_b, r
+    with mgr._leaving("blank"):                   # its control is being given up just now: left alone, the next scan does it (#1082)
+        r = await flow_for(hass).async_step_integration_discovery(found(port_b + 7, "BLANK001"))
     assert r["reason"] == "battery_known" and mgr.devices["blank"]["connection"]["port"] == port_b, r
 
     # ---- HomePower set up but not running (it failed to start): nothing is added behind its back
@@ -158,6 +212,9 @@ async def main():
     mgr.discover_anker = discover
     entry_off = SimpleNamespace(options={"auto_discover": False})
     assert await autodiscover.scan_once(hass, entry_off, mgr) == [] and not asked, "switched off: nothing is scanned"
+    with mgr._leaving("a"):                       # (its control is being given up: left to the next scan, #1082)
+        await autodiscover.scan_once(hass, entry, mgr)
+    assert mgr.devices["a"]["connection"]["host"] == "127.0.0.1"
     mgr.save_device = refuse
     await autodiscover.scan_once(hass, entry, mgr)
     mgr.save_device = real_save
@@ -308,7 +365,7 @@ async def main():
     await h.stop()
     # ---- a battery other than Anker's that the router moved: found again by its serial on its old network (#536)
     saved_devs, probes = [], []
-    fm = SimpleNamespace(devices={
+    fm = SimpleNamespace(being_let_go=lambda did: False, devices={
         "ez": {"device_id": "ez", "driver": "apsystems_ezhi", "connection": {"host": "192.168.7.20", "serial": "EZ123"}},
         "mb": {"device_id": "mb", "driver": "ecoflow_modbus", "connection": {"host": "192.168.7.30", "port": "x"}},
         "hn": {"device_id": "hn", "driver": "zendure", "connection": {"host": "solarflow.lan", "serial": "Z1"}},
@@ -348,6 +405,20 @@ async def main():
         assert await autodiscover.follow_moved(fm, "ez", {"192.168.7.21"}) == "192.168.7.23"
         assert [h for _d, h in probes] == ["192.168.7.22", "192.168.7.23"] and all(d == "ez-moved" for d, _h in probes), probes
         assert fm.devices["ez"]["connection"] == {"host": "192.168.7.23", "serial": "EZ123"}, fm.devices["ez"]
+        # settings changed while it was looked for are kept, a battery removed or moved by hand meanwhile is left alone (#1058)
+        base = {"device_id": "ez", "driver": "apsystems_ezhi", "name": "Old", "connection": {"host": "192.168.7.20", "serial": "EZ123"}}
+        def meanwhile(change):
+            async def probe(raw):
+                change()
+                return await fprobe(raw)
+            fm.devices["ez"], fm.probe = json.loads(json.dumps(base)), probe
+            return autodiscover.follow_moved(fm, "ez", {"192.168.7.21", "192.168.7.22"})
+        assert await meanwhile(lambda: fm.devices["ez"].update(name="New")) == "192.168.7.23"
+        assert fm.devices["ez"]["name"] == "New" and fm.devices["ez"]["connection"]["host"] == "192.168.7.23", fm.devices["ez"]
+        assert await meanwhile(lambda: fm.devices.pop("ez", None)) is None and "ez" not in fm.devices, "not brought back"
+        assert await meanwhile(lambda: fm.devices["ez"].update(connection={"host": "192.168.7.99"})) is None
+        assert fm.devices["ez"]["connection"] == {"host": "192.168.7.99"}, fm.devices["ez"]
+        fm.devices["ez"], fm.probe = json.loads(json.dumps(base)), fprobe
         # nothing with its serial: left where it was
         fm.devices["ez"]["connection"]["host"] = "192.168.7.20"; answers.pop("192.168.7.23")
         assert await autodiscover.follow_moved(fm, "ez", set()) is None and fm.devices["ez"]["connection"]["host"] == "192.168.7.20"

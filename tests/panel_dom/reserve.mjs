@@ -53,7 +53,7 @@ q('[data-rsvr="a"]').dispatchEvent(new w.Event("pointerdown", { bubbles: true, c
 const held = q('[data-rsvr="a"]');
 put('[data-rsvr="a"]', "40"); again();
 must("while the handle is held the page is not redrawn, and the figure and bar follow it", q('[data-rsvr="a"]') === held && q('[data-rsvn="a"]').value === "40" && box("a").querySelector(".kp").style.width === "40%");
-w.dispatchEvent(new w.Event("pointerup")); again();
+w.dispatchEvent(new w.Event("pointerup")); again(); await wait(90);      // (drawn a moment after the finger is up: #1116)
 must("let go, it stays where it was put", q('[data-rsvr="a"]') !== held && q('[data-rsvr="a"]').value === "40" && !set("a").disabled && !sent.length);
 put('[data-rsvn="a"]', "70");
 must("typed, the handle follows, and a level above the charge is pointed out", q('[data-rsvr="a"]').value === "70" && !box("a").querySelector(".rsvup").hidden);

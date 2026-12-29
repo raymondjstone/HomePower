@@ -94,11 +94,14 @@ el.data.schedules = [{ id: "Grid", device_ids: ["ctl"], start: "01:00", end: "05
   { id: "Over", device_ids: ["ctl"], start: "02:00", end: "03:00", mode: "charge", days: [0, 1, 2, 3, 4, 5, 6], enabled: true, priority: 5, power_w: 5000 },
   { id: "Sun", device_ids: ["ctl"], start: "03:00", end: "04:00", mode: "charge", source: "solar", days: [0, 1, 2, 3, 4, 5, 6], enabled: true, priority: 9, power_w: 800 },
   { id: "Shared", device_ids: [], start: "20:00", end: "22:00", mode: "charge", days: [0, 1, 2, 3, 4, 5, 6], enabled: true, priority: 0, total_power_w: 1500 }]; el._render();
-check(tot().join("|") === "00:00–01:00: 4.98 kW of charging in all|01:00–03:00: 3.49 kW of charging in all|03:00–04:00: 2.49 kW of charging in all|04:00–05:00: 3.49 kW of charging in all|05:00–07:30: 4.98 kW of charging in all|20:00–22:00: 1.50 kW of charging in all",
-  "no power set: the battery's most; more than its most: its most; the highest priority wins; solar-only left out");
+check(tot().join("|") === "00:00–01:00: 4.98 kW of charging in all|01:00–03:00: 3.49 kW of charging in all|03:00–04:00: 2.49 kW of charging in all|04:00–05:00: 3.49 kW of charging in all|05:00–07:30: 4.98 kW of charging in all|20:00–22:00: 1.00 kW of charging in all",
+  "no power set: the battery's most; more than its most: its most; the highest priority wins; solar-only left out; a shared total no more than its one battery can take (#936)");
 el.data.devices[1].max_charge_w = cap;
 el.data.devices[0].control_enabled = true; el._render();                     // (both batteries take the shared schedule now)
 check(tot().at(-1) === "20:00–22:00: 1.50 kW of charging in all", "a total shared across the batteries counted once");
+el.data.settings.total_charge_limit_w = 1200; el._render();
+check(tot().at(-1) === "20:00–22:00: 1.20 kW of charging in all" && tot()[0].endsWith(": 4.98 kW of charging in all"), "never over the total charge limit; the app's own charging is not HomePower's to limit (#1151)", tot().join("|"));
+delete el.data.settings.total_charge_limit_w;
 el.data.devices[0].control_enabled = false;
 const kept = el.data.schedules; el.data.schedules = [];
 set({ ...read, batteries: { [d0.device_id]: { ...plan, week: [{ days: [0, 1, 2, 3, 4, 5, 6], slots: [{ start: "00:00", end: "05:00", mode: "discharge", power_w: 700, soc: null }, { start: "05:00", end: "06:00", mode: "charge", power_w: 300, soc: 90 }] }] } } });
@@ -112,6 +115,16 @@ check(tot().at(-1) === "20:00–21:00: 500 W of charging in all" && [...$$(".tl 
 el.data.schedules = [{ ...two, id: "Out", power_w: 500, presence: "away" }, { ...two, id: "In", power_w: 900, presence: "home" }]; el.live = { ...el.live, away: false }; el._render();
 const atHome = tot().at(-1); el.live = { ...el.live, away: true }; el._render();
 check(atHome === "20:00–21:00: 900 W of charging in all" && tot().at(-1) === "20:00–21:00: 500 W of charging in all" && own(1) === 1, "a schedule for home or away only: shown and counted only while that is so (#703)");
+// a card says when it applies and that its power is shared; one the battery cannot do is not drawn, nor what it is in the way of (#953)
+const c953 = $$(".card.sch").slice(0, 2).map((c) => c.textContent).join("|");
+check(/Away mode only/.test(c953) && /Home only/.test(c953), "a schedule for home or away only says so on its card", c953);
+const live953 = el.live;
+el.data.schedules = [{ ...two, id: "Low", start: "19:00", end: "22:00", power_w: 600 }, { ...two, id: "Cannot", priority: 5, power_w: 900, total_power_w: 1200 }];
+el.live = { ...live953, devices: { ...live953.devices, ctl: { ...(live953.devices || {}).ctl, skips: ["Cannot"] } } }; el._render();
+const rows953 = [...$$(".tl .row")[1].querySelectorAll(".seg")].map((s) => s.title.split(":")[0]).join();
+check(rows953 === "Low,Low" && tot().slice(-2).join("|") === "19:00–20:00: 600 W of charging in all|21:00–22:00: 600 W of charging in all", "what a battery cannot do leaves a gap, in its row and in the total", rows953 + tot().join("|"));
+check(/1\.20 kW shared between its batteries/.test($$(".card.sch").map((c) => c.textContent).join("|")), "a shared power is said as one on the card");
+el.live = live953;
 el.live = { ...el.live, away: ap0 }; el.data.schedules = [{ ...kept[0], mode: "discharge" }]; el._render();
 check(tot().join("|") === "00:00–01:00: 4.98 kW of charging in all|01:00–05:00: 2.49 kW of charging in all|05:00–07:30: 4.98 kW of charging in all", "discharging adds nothing");
 el.data.devices = [el.data.devices[0]]; el._render();
@@ -134,6 +147,7 @@ check(/left blank in Settings are taken from it/.test($("[data-rates]").textCont
 el.data.settings = { ...el.data.settings, anker_rate_prices: false }; el._render();
 const c2 = $$(".card.sch").map((c) => c.textContent.replace(/\s+/g, " "));
 check(/rate: Super off-peak, Peak/.test(c2[0]) && /rate: Peak/.test(c2[1]) && !/Super/.test(c2[1]) && !/Off-peak|Mid-peak/.test(c2.join()) && !/rate:/.test(c2[2]), "each slot says the rates it runs in, on its days and in this season");
+check(!$$(".card.sch div, .card.sch span").some((e) => /^\s*[·,]/.test(e.textContent)), "a slot whose mode is all there is to say has no stray dot before its rates (#966)");
 check($$('[data-act="anker-edit"]:not([data-g])').length === 2 && $$('.card.sch [data-act="anker-edit"]').length === 4 && !$$(".card.sch")[0].querySelector('[data-act="anker-edit"]'), "Edit schedule on each schedule HomePower can save, and Edit on each of its slots; none on the X1's here");
 check($('.card.sch [data-act="anker-edit"][data-key="ctl"][data-i="1"]').getAttribute("aria-label") === "Edit the 07:30–24:00 slot", "each slot's Edit says which slot it is");
 await click('.card.sch [data-act="anker-edit"][data-key="ctl"][data-i="1"]');
