@@ -510,14 +510,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # Never get in the way of solar charging: not this battery's own panels, nor surplus from anywhere else in the house. Surplus a
     # battery is soaking up never shows at the meter, and a battery's discharge going out is not solar: so the batteries are taken out of
     # the reading (else: hold, release, hold...).
-    panels = any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
+    # Another battery's panels count only where no meter tells: what they give that battery never reaches the house, and what is over
+    # shows at the meter. A little sun on one had every other let go, with the house importing (#1157).
     before = w.grid_w - online_net if w.grid_w is not None and w.grid_fresh else None      # the meter without the batteries
+    panels = before is None and any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
 
     def sun_about(d: DevIn) -> bool:
         # (a held battery waits for a little more of it, and one that is not held for a little more import: no holding and releasing
         # around nothing. Asked of each battery: a full one that stays held took that margin from the others, #821)
         surplus_w, import_w = (150, 100) if d.commanded is Mode.HOLD else (50, 250)
-        return panels or before is not None and cast(float, w.grid_w) <= import_w and before < -surplus_w      # clearly importing: not surplus
+        return panels or (d.actual.pv_w or 0) > 50 or before is not None and cast(float, w.grid_w) <= import_w and before < -surplus_w      # clearly importing: not surplus
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         want, reason = None, ""
@@ -911,7 +913,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         elif not solar_about and S.save_for_peak and w.cheap_now:
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), "saving charge for peak-rate hours"
         elif (not solar_about and S.hold_for_dearer and Mode.HOLD in caps.supported_modes
-              and (w.day_plan.hold_now if w.day_plan is not None else hold_for_dearer(w.price_now, w.price_later_max))
+              and (w.day_plan.hold_now or d.commanded is Mode.HOLD and w.day_plan.hold_on if w.day_plan is not None
+                   else hold_for_dearer(w.price_now, w.price_later_max))
               and (d.actual.pv_w or 0) < 100 and d.actual.soc is not None and d.actual.soc > caps.min_soc + 5):
             # not while solar is charging it (Hold would stop that); with a day plan, when the stored energy is planned for dearer
             # half-hours later, else when a clearly dearer price is coming within hours

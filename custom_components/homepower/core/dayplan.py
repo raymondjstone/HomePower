@@ -70,6 +70,7 @@ class DayPlan:
     sell_above: float = 0.0            # and more than this to be sold (higher where nothing charges the batteries from the grid)
     export_now_w: int = 0
     hold_now: bool = False
+    hold_on: bool = False              # the same for a battery that is held already: let go a good deal later than it is held (#1158)
     room_wh: float | None = None       # what more stored energy could still earn clearly more with than going out now (None: selling now does not pay)
     horizon_h: float = BASE_HORIZON_H   # how far ahead it looked (more than 24 h when tomorrow's prices are known)
 
@@ -193,5 +194,6 @@ def plan_day(now: datetime, import_slots: list[Slot], export_price_at: Callable[
         plan.export_now_w = int(round(min(export_max_w, (first.house_wh + first.export_wh) / hours)))
     coverable = min(first.load_wh, house_cap_w * hours)           # what the batteries could run here at most
     # held for what is planned later; the last of it, planned for this very half-hour, is not kept back until its end
-    plan.hold_now = coverable > 0 and first.house_wh < 0.5 * coverable and plan.used_wh - first.house_wh - first.export_wh >= MIN_CHUNK_WH
+    later = coverable > 0 and plan.used_wh - first.house_wh - first.export_wh >= MIN_CHUNK_WH
+    plan.hold_now, plan.hold_on = (later and first.house_wh < share * coverable for share in (0.5, 0.75))
     return plan

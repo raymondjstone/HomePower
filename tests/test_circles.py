@@ -315,3 +315,29 @@ def test_charging_is_not_started_for_the_margin_under_the_export_limit():
     for grid, commanded, charges in ((-1450.0, None, False), (-1600.0, None, True), (-1450.0, Mode.CHARGE, True)):
         r = _wants([_dev("a", 50, 200.0 if commanded else 0.0, commanded)], grid, Settings(export_limit_w=1500))
         assert ("a" in r.wants and r.wants["a"].mode is Mode.CHARGE) is charges, (grid, commanded, r.wants)
+
+
+def test_a_little_sun_on_one_battery_does_not_let_the_others_go():
+    """What a battery's own panels give it never reaches the house: with the house importing there is none to spare (#1157)."""
+    goal = [Goal("g", frozenset({"a"}), 80, time(7))]
+    sunny = dev("b", 60, power=400.0, pv=400.0)
+    kw = {"rates": FLAT, "goals": goal}
+    assert compute(world([dev(soc=80), sunny], grid_w=3500.0, **kw)).reasons["a"] == GOAL
+    assert "a" not in compute(world([dev(soc=80), sunny], grid_w=-600.0, **kw)).wants         # the house has solar over: let go
+    assert "a" not in compute(world([dev(soc=80), sunny], grid_w=None, **kw)).wants           # no meter to tell: let go too
+    assert "a" not in compute(world([dev(soc=80, pv=400.0), sunny], grid_w=3500.0, **kw)).wants      # its own panels: left to them
+
+
+def test_the_planned_hold_does_not_come_and_go_within_a_half_hour():
+    """What is left over covers about half of this half-hour: held, it stays held until clearly more is covered (#1158)."""
+    dear = RateTable([Slot(T0 + timedelta(minutes=30 * i), T0 + timedelta(minutes=30 * i + 30), .25 if i < 2 else .4 if i < 4 else .07) for i in range(48)], None, None)
+    soc, told, changes = 10 + (2 * 1250 + 700) / 100, None, 0
+    for k in range(29 * 6):
+        at = T0 + timedelta(seconds=10 * k)
+        plan = plan_day(at, dear.slots_between(at, at + timedelta(hours=24)), None, lambda a, h: 2500 * h, (soc - 10) * 100, 0)
+        want = compute(world([dev(soc=soc, power=0.0 if told else -2500.0, commanded=told)], at, dear, grid_w=2500.0 if told else 0.0,
+                             settings=Settings(hold_for_dearer=True), day_plan=plan)).wants.get("a")
+        now = Mode.HOLD if want is not None and want.mode is Mode.HOLD else None
+        changes, told = changes + (now is not told), now
+        soc -= 0 if now else 2500 / 360 / 100
+    assert 1 <= changes <= 8, changes
