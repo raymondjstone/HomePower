@@ -226,6 +226,14 @@ for (const tab of tabs) {
   await page.setViewportSize({ width: 390, height: 844 });
 }
 
+// a time or date field is as tall as the text field beside it, whatever button the browser puts in it (#1109)
+const tall = await page.evaluate(() => {
+  const p = window.__panel, box = document.createElement("div"); p.shadowRoot.appendChild(box);
+  box.innerHTML = ["text", "number", "time", "date", "month"].map((t) => `<input type="${t}">`).join("");
+  const h = [...box.children].map((e) => e.getBoundingClientRect().height); box.remove(); return h;
+});
+must("time and date fields are as tall as text fields (#1109)", Math.max(...tall) - Math.min(...tall) < 0.6, tall.join(" "));
+
 // long sensor names, with nowhere to break, on the narrowest phone: the Sockets tab and the meter form still fit (#977)
 await page.setViewportSize({ width: 320, height: 640 });
 const narrow = await page.evaluate(async () => {

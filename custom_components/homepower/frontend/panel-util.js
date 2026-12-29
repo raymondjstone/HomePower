@@ -223,6 +223,7 @@ button.helpq.light:hover{color:inherit;opacity:.8}
 .f label{font-size:13px;color:var(--secondary-text-color);overflow-wrap:anywhere}
 .hint,p.sub,div.sub{font-size:12px;color:var(--secondary-text-color)}span.sub{color:var(--secondary-text-color)}
 input[type=text],input[type=email],input[type=password],input[type=search],input[type=number],input[type=time],input[type=date],input[type=month],select,textarea{font:inherit;padding:9px 10px;border-radius:8px;border:1px solid var(--divider-color);background:var(--secondary-background-color);color:var(--primary-text-color);width:100%}
+input::-webkit-calendar-picker-indicator{margin-block:-4px}input::-webkit-datetime-edit{margin-block:-1px}
 input:focus,select:focus,textarea:focus{outline:2px solid var(--primary-color);outline-offset:-1px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
