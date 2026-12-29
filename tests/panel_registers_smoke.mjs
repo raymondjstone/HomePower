@@ -65,6 +65,9 @@ for (const tz of ["Pacific/Kiritimati", "Pacific/Pago_Pago"]) {
 // ---- readiness, what-if, decisions, labels
 p.live = { readiness: { usable_kwh: 8.2, hours: 11.5, capped: false, basis: "usual use at this time of day" }, currency: "£" };
 ok("readiness card", p._readinessCard().includes("about</b>") === false && p._readinessCard().includes("about 11.5 h") && p._readinessCard().includes("8.2 kWh"));
+ok("no reserve, no note about it", !p._readinessCard().includes("backup reserves"));
+p.live.readiness.reserve_kwh = 2.5;
+ok("the reserve in it is named (#1128)", p._readinessCard().includes("2.5 kWh of that is what the batteries' own backup reserves keep"));
 p.live = { readiness: { usable_kwh: 8, hours: null, capped: false, basis: "x" } };
 ok("readiness unknown", p._readinessCard().includes("is not worked out yet") && !p._readinessCard().includes("house for"));      // (#781)
 { // where the power comes from: not known without a grid reading while a battery charges; nothing flowing when it stands idle (#781)

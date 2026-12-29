@@ -390,12 +390,14 @@ async def main():
     coord.shown_actual = lambda did: _rep(real_sa(did) or Actual(online=True), online=True, soc=100.0)
     comb, whole = coord._combined({"a": coord.shown_actual("a")}), coord.readiness()["usable_kwh"]
     assert mgr.kept_back("a") == 35 and comb["usable_kwh"] == 6.5 and whole == 9.0, (comb, whole)
+    assert coord.readiness()["reserve_kwh"] == 2.5          # and the page says that is the difference (#1128)
     mgr._adapters["a"][1].driver._limits = None
     for soc in (101.0, 47.3, edge):
         coord.shown_actual = lambda did, s=soc: _rep(real_sa(did) or Actual(online=True), online=True, soc=s)
         acts = {a.config.device_id: coord.shown_actual(a.config.device_id) for a in coord.adapters}
         comb = coord._combined(acts)
         assert f"{coord.readiness()['usable_kwh']:.1f}" == f"{comb['usable_kwh']:.1f}", (soc, coord.readiness(), comb)
+        assert coord.readiness()["reserve_kwh"] == 0
     coord.shown_actual = real_sa
     coord.profile.expected_wh, coord._house_load = real_exp, real_hl
     print("new      : registers, labels, what-if, readiness, decisions, backups OK |", dig[:60])

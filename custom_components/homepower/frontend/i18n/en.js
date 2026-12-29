@@ -1336,6 +1336,7 @@ export default {
  "overview.collecting_live_data": "Collecting live data…",
  "overview.command_results": "Command results ({length})",
  "overview.cover_assumes_house": "This assumes the batteries can power the house in a power cut. A plug-in battery powers only its own backup (EPS) sockets then: tick \"Its backup (EPS) sockets power the house\" on a battery whose backup sockets do, and this note goes once every battery is ticked.",
+ "overview.cover_counts_the_reserve": "{kwh} kWh of that is what the batteries' own backup reserves keep for a power cut: the usable figure for everyday use leaves it out.",
  "overview.cover_not_known_yet": "How long the batteries could run the house is not worked out yet: no usual-use pattern learned and no load reading ({usable_kwh} kWh usable).",
  "overview.delete": "Delete",
  "overview.device_s_own_control": "Device's own control",

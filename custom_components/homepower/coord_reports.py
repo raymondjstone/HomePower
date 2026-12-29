@@ -162,18 +162,21 @@ class ReportsMixin:
         usage: UsageHistory
         weather: Any
         _one_way: Any
+        _floor_pct: Any
         _offline_hint: Any
 
     def readiness(self) -> dict[str, Any] | None:
         """How long the batteries could run the house if the grid went down now: the usable energy (above each battery's
         minimum) against the usual household load for the coming hours, or the current load if that is not learned yet.
         Ignores solar, so it is the cautious figure. What each battery loses on the way out counts in the hours (#877)."""
-        now, wh, out, n, plug = dt_util.now(), 0.0, 0.0, 0, False
+        now, wh, out, n, plug, kept = dt_util.now(), 0.0, 0.0, 0, False, 0.0
         for a in self.adapters:
             act = self.shown_actual(a.config.device_id)       # a battery read a moment ago still counts
             if act and act.online and act.soc is not None:
                 mine = max(0.0, min(100.0, act.soc) - a.config.caps.min_soc) / 100 * a.config.caps.capacity_wh     # (as the total does)
                 wh, out = wh + mine, out + mine * self._one_way(a.config.device_id)
+                # (what its own backup reserve keeps from everyday use, which Overview's usable figure leaves out, #1128)
+                kept += mine - max(0.0, min(100.0, act.soc) - self._floor_pct(a)) / 100 * a.config.caps.capacity_wh
                 n += 1
                 # in a power cut a plug-in battery powers only its own backup sockets unless they power the house (#609)
                 plug = plug or not a.config.extra.get("backup_powers_house")
@@ -199,8 +202,8 @@ class ReportsMixin:
             now_w = self._whole_draw(acts, self.last_grid, self._house_load(acts, self.last_grid, self._solar_total(acts) or 0.0))
             basis = "the load right now"
             hours = out / now_w if now_w and now_w > 0 else None
-        # (rounded as Overview's total usable is shown, to 0.01 then 0.1, so the two figures side by side agree)
-        return {"usable_kwh": round(round(wh / 1000, 2), 1), "hours": None if hours is None else round(min(hours, 72.0), 1),
+        # (rounded as Overview's total usable is shown, to 0.01 then 0.1, so the two figures side by side agree when nothing is kept back)
+        return {"usable_kwh": round(round(wh / 1000, 2), 1), "reserve_kwh": round(kept / 1000, 1), "hours": None if hours is None else round(min(hours, 72.0), 1),
                 "capped": bool(hours is not None and hours >= 72), "basis": basis, "assumes_house": plug}
 
     def _cover_text(self) -> str:
