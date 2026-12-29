@@ -20,7 +20,7 @@ from .dayplan import DEFAULT_LOAD_W, ROUND_TRIP, DayPlan
 from .events import GOAL_ID as EVENT_GOAL_ID
 from .goals import Goal, next_deadline
 from .insights import auto_target_soc
-from .grid import BACKUP_MARGIN, PEAK_MARGIN, apply_load_rules, backup_desired, export_guard, peak_shave, split_power
+from .grid import BACKUP_MARGIN, PEAK_MARGIN, apply_load_rules, backup_desired, export_guard, kept_split, peak_shave, split_power
 from .limits import apply_totals, charge_ceiling, soc_guard
 from .models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from .report import hold_for_dearer
@@ -741,7 +741,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             soc = 50.0 if soc is None else soc
             weight = c.capacity_wh * ((_full_at(by_id[did]) - soc) if mode is Mode.CHARGE else soc) / 100
             items.append((did, max(weight, 1.0), c.max_charge_w if mode is Mode.CHARGE else c.max_discharge_w))
-        for did, p in split_power(cast(int, e.total_power_w), items).items():   # only entries with a total are grouped
+        split = split_power(cast(int, e.total_power_w), items)        # only entries with a total are grouped
+        for did, p in kept_split(split, {did: float(_set_to(mode, by_id[did])) for did in split}).items():
             old = res.wants[did]
             res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)
 

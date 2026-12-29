@@ -340,3 +340,28 @@ def test_charging_under_the_export_limit_is_not_split_again_at_every_reading():
     assert split((1600, 1400), (1500, 1500), held=("a",)) == {"a": 1600}            # one that only charges by itself is no part of it
     chargers = [("a", 1600.0, 6000, 1500.0), ("b", 1400.0, 6000, 1500.0)]
     assert _guarded({}, {}, chargers, {"a", "b"}, grid=-1925.0)[1] == {"a": 1750, "b": 1750}     # more to take in
+
+
+@pytest.mark.parametrize("mode", ["charge", "discharge"])
+def test_a_schedules_total_is_not_split_again_at_every_reading(mode):
+    """Two batteries under one total power traded some 100 W every minute as they came near full, or empty (#1168)."""
+    from datetime import datetime, time, timezone
+
+    from core.engine import DevIn, Settings, World, compute
+    from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
+    from core.schedule import ScheduleEntry
+    m = Mode(mode)
+
+    def told(socs, now):
+        level = [s if m is Mode.DISCHARGE else 100 - s for s in socs]
+        devs = [DevIn(DeviceConfig(k, k, "x", Capabilities(10000, 3000, 3000, 2)),
+                      Actual(True, soc=float(s), power_w=float(p if m is Mode.CHARGE else -p), mode=m if p else Mode.AUTO, set_power_w=p), commanded=m if p else None)
+                for k, s, p in zip("ab", level, now)]
+        w = World(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), devs, Settings(), grid_w=0.0,
+                  schedules=[ScheduleEntry("s", frozenset(), time(0), time(0), Desired(m), all_day=True, total_power_w=2400)])
+        got = compute(w).wants
+        return got["a"].power_w, got["b"].power_w
+    assert told((10, 10), (0, 0)) == (1200, 1200)
+    assert told((9, 10), (1200, 1200)) == told((10, 9), (1200, 1200)) == (1200, 1200)
+    assert told((10, 30), (1200, 1200)) == (600, 1800)                              # far from fair: split again
+    assert told((9, 10), (1200, 0)) != (1200, 0) and sum(told((9, 10), (1200, 0))) == 2400

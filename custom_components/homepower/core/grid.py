@@ -115,12 +115,12 @@ def export_guard(
     charges: dict[str, int] = {}
     if extra > 0 and pool:
         res = split_power(extra if most is None else min(extra, most), [(i, w, m) for i, _, m, w in pool])
-        res = _kept_split(res, {c[0]: c[1] for c in pool})
+        res = kept_split(res, {c[0]: c[1] for c in pool})
         charges = {k: v for k, v in res.items() if v > 0}
     return trims, charges
 
 
-def _kept_split(split: dict[str, int], now: dict[str, float]) -> dict[str, int]:
+def kept_split(split: dict[str, int], now: dict[str, float]) -> dict[str, int]:
     """What the batteries take in already, while together it is the same and each share is about right: split again by levels read
     in whole per cent, it went to and fro between them every other minute (#1168)."""
     if len(split) < 2 or abs(sum(now.values()) - sum(split.values())) > 20:
