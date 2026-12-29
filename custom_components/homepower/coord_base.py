@@ -63,6 +63,12 @@ def repair_id(key: str) -> str:
     return f"{slug}_{hashlib.sha1(key.encode()).hexdigest()[:8]}"
 
 
+def notify_exists(hass: Any, name: str) -> bool:
+    """Is there a notify service, or a notify entity (the newer kind, #1092), of this name?"""
+    dom, _, svc = name.partition(".")
+    return bool(svc) and (hass.services.has_service(dom, svc) or dom == "notify" and hass.states.get(name) is not None)
+
+
 def clear_repairs(hass: Any) -> None:
     """Drop every problem HomePower filed under Settings > Repairs."""
     try:

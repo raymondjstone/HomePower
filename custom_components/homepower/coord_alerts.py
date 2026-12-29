@@ -269,6 +269,10 @@ class AlertsMixin:
                     note["data"] = {"tag": nid}
                     if raised:                                     # the phone app shows these as buttons on the notification
                         note["data"]["actions"] = self._phone_buttons(key)
+                if domain == "notify" and not self.hass.services.has_service(domain, name) and (st := self.hass.states.get(svc)) is not None:
+                    if st.state == "unavailable":              # (Home Assistant leaves it out without a word)
+                        raise RuntimeError("it is unavailable")
+                    name, note = "send_message", {"entity_id": svc, "title": note["title"], "message": note["message"]}      # a notify entity (#1092)
                 await asyncio.wait_for(self.hass.services.async_call(domain, name, note, blocking=True), PHONE_TIMEOUT_S)
                 await self._phone_ok(svc)
             except Exception as err:  # noqa: BLE001 - alerts never break the control loop; but the failure is said, once

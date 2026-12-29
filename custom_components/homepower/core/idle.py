@@ -158,12 +158,12 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
     svc = s.notify_service
     if svc and not service_exists(svc):
         out.append(Idle("idle_notify", "The notify service does not exist",
-                        f"'{svc}' is not a service in Home Assistant, so no alert reaches the phone (they still show in Home "
+                        f"'{svc}' is not a notify service or entity in Home Assistant, so no alert reaches the phone (they still show in Home "
                         "Assistant). Pick another in Settings > Alerts.", "notify_service"))
     gone = sorted({t for ts in routes.values() for t in ts if t != "pushover" and not service_exists(t)})
     if gone:
         out.append(Idle("idle_routes", "A notify service in who gets which messages does not exist",
-                        f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not a service in Home Assistant, so those messages do "
+                        f"{', '.join(gone)} {'is' if len(gone) == 1 else 'are'} not a notify service or entity in Home Assistant, so those messages do "
                         "not reach that phone (they still show in Home Assistant). Correct it in Settings > Alerts.", "notify_routes"))
     for attr, label in ENTITY_SETTINGS:
         val = getattr(s, attr, "") or ""

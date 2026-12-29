@@ -27,7 +27,7 @@ from .core.rates import to_main_units
 from .core.reserve import limits_shown
 from .core.report import charge_efficiency, ecoflow_report, hw_report_due
 from .core.sanity import explain_idle
-from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY
+from .coord_base import _LOGGER, GRID_SLOW_AFTER_S, DeviceStatus, _PRIVATE_KEY, notify_exists
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -352,8 +352,7 @@ class ReportsMixin:
         s = self.settings
 
         def service_exists(svc: str) -> bool:
-            dom, _, name = svc.partition(".")
-            return not running or self.hass.services.has_service(dom, name)
+            return not running or notify_exists(self.hass, svc)
 
         def dead(e: str) -> bool:
             """Unavailable for a day, or for an hour with no integration behind it: Home Assistant only knows it from before (#1040)."""

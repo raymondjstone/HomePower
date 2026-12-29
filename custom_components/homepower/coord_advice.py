@@ -444,6 +444,7 @@ class AdviceMixin:
                   or bool(s.full_charge_days) or s.idle_drain_notify)
         if alerts and not s.notify_service and not s.pushover_on and not getattr(s, "notify_routes", None):
             names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if n not in NOT_PHONES)
+            names = names or sorted(st.entity_id[7:] for st in self.hass.states.async_all("notify") if st.state != "unavailable")     # (#1092)
             pick = next((n for n in names if n.startswith("mobile_app_")), names[0] if names else "")
             if pick:
                 hint("hint:notify", "Alerts are not sent to a phone",

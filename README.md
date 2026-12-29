@@ -1676,7 +1676,7 @@ battery. It has not been tested against a live EcoFlow account.
 | Backup reserve (%) | The charge kept for power cuts in backup mode |
 | Storm entity | While it is on, backup mode is on |
 | Away entity | While it shows you are away, away mode is on |
-| Notify service | Where alerts are sent, for example `notify.mobile_app_your_phone` |
+| Notify service | Where alerts are sent, for example `notify.mobile_app_your_phone`; a notify entity (`notify.…` in the list of entities) works too |
 
 **Prices, export and grid events**
 

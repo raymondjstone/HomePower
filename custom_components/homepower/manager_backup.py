@@ -132,6 +132,7 @@ class BackupMixin:
 
         notes: list[str] = []
         if is_setup(data):
+            from .coord_base import notify_exists
             from .core.settings import ENTITY_KEYS
             from .core.setup_copy import drop_missing
 
@@ -139,7 +140,7 @@ class BackupMixin:
                 data, notes = remap(data, list(self.devices.values()))
                 data["settings"], more = drop_missing(
                     data["settings"], (*ENTITY_KEYS, "appliance_energy_entities"), lambda e: self.hass.states.get(e) is not None,
-                    lambda svc: "." in svc and self.hass.services.has_service(*svc.split(".", 1)))
+                    lambda svc: notify_exists(self.hass, svc))
             except (TypeError, AttributeError, KeyError, ValueError) as err:
                 raise ValidationError("this setup copy is damaged and could not be read; nothing was changed") from err
             notes += more
