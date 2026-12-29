@@ -69,7 +69,18 @@ def test_a_power_missing_for_a_reading_is_bridged_too():
     assert s.reading("a", gone, 60) == full, "the last reading stands in"
     late = s.reading("a", gone, 61)
     assert (late.soc, late.power_w, late.pv_w) == (50.0, None, None), "a power changes faster than a charge level"
-    assert s.reading("a", Actual(False), 62) == Actual(False), "an offline battery has no reading"
+    assert s.reading("c", Actual(False), 62) == Actual(False), "a battery never read has no reading"
     assert s.reading("b", replace(full, pv_w=None), 0).pv_w is None, "one never read stays unknown"
     s.forget("a")
     assert s.reading("a", gone, 63) == gone and list(s.powers) == [("b", "power_w")]
+
+
+def test_a_battery_that_does_not_answer_once_goes_on_with_what_it_was_doing():
+    """The others took its share of the total charging limit at once, on top of what it went on taking (#1186)."""
+    s = Steady()
+    was = Actual(True, soc=50.0, power_w=3000.0, mode=Mode.CHARGE, set_power_w=3000)
+    assert s.reading("a", was, 0) == was == s.reading("a", Actual(False), 60)
+    assert not s.reading("a", Actual(False), 61).online and not s.reading("a", Actual(False, gone=True), 30).online
+    assert s.reading("a", replace(was, power_w=2900.0), 70).power_w == 2900.0
+    s.forget("a")
+    assert not s.reading("a", Actual(False), 71).online

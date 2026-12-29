@@ -27,13 +27,18 @@ class _Level:
 class Steady:
     levels: dict[str, _Level] = field(default_factory=dict)
     powers: dict[tuple[str, str], tuple[float, float]] = field(default_factory=dict)       # (battery, field) -> its last reading, when
+    whole: dict[str, tuple[Actual, float]] = field(default_factory=dict)                   # battery -> what was last decided with, when
 
     def reading(self, did: str, act: Actual, now: float) -> Actual:
-        """A battery's reading to decide with (one that is offline has none)."""
+        """A battery's reading to decide with. One that did not answer once or twice goes on with what it was doing: left out at
+        once, the others took its share of the limits on top (#1186). (Nothing is sent to it meanwhile: that goes by the reading itself.)"""
         if not act.online:
-            return act
+            last = self.whole.get(did)
+            return last[0] if last is not None and not act.gone and now - last[1] <= POWER_GAP_S else act
         known: dict[str, Any] = {k: self.power(did, k, getattr(act, k), now) for k in ("power_w", "pv_w")}
-        return replace(act, soc=self.level(did, act.soc, now), **known)
+        got = replace(act, soc=self.level(did, act.soc, now), **known)
+        self.whole[did] = (got, now)
+        return got
 
     def power(self, did: str, name: str, w: float | None, now: float) -> float | None:
         if w is not None:
@@ -61,5 +66,6 @@ class Steady:
 
     def forget(self, did: str) -> None:
         self.levels.pop(did, None)
+        self.whole.pop(did, None)
         for k in [k for k in self.powers if k[0] == did]:
             del self.powers[k]
