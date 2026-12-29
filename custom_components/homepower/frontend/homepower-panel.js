@@ -205,13 +205,15 @@ class HomePowerPanel extends HTMLElement {
       this._labelObs = new MutationObserver(() => { this._linkLabels(this.shadowRoot); this._plotRehover(); });
       this._labelObs.observe(this.shadowRoot, { childList: true, subtree: true });
     }
-    this.shadowRoot.addEventListener("click", (e) => this._click(e));
+    this.shadowRoot.addEventListener("click", (e) => { this._press = false; this._click(e); });
     this.shadowRoot.addEventListener("pointerdown", (e) => { this._finger = e.pointerType === "touch"; });
     this.shadowRoot.addEventListener("click", (e) => this._tipTap(e));
     this.shadowRoot.addEventListener("change", (e) => this._change(e));
     this.shadowRoot.addEventListener("input", (e) => this._input(e));
     this.shadowRoot.addEventListener("focusin", (e) => this._fillEntityList(e.target));
     this.shadowRoot.addEventListener("pointerdown", (e) => this._reserveHold(e));
+    this.shadowRoot.addEventListener("pointerdown", () => this._pressed());
+    for (const k of ["focusin", "input", "keydown", "pointerdown"]) this.shadowRoot.addEventListener(k, () => { this._handAt = Date.now(); });
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
     for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)
     this.shadowRoot.addEventListener("pointerout", (e) => this._plotOut(e));
@@ -383,7 +385,7 @@ class HomePowerPanel extends HTMLElement {
       this._resubAt = now;
       this._subscribe();
     }
-    if (this._modal) return;
+    if (this._modal || this._selecting(now) || this._typing(now)) return;
     const busy = this.tab === "diagnostics" && !!this.shadowRoot.querySelector('[id^="reg-t-"]');   // a register list is open: a refresh would wipe its filter
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
@@ -433,10 +435,38 @@ class HomePowerPanel extends HTMLElement {
     } catch (e) { /* storage unavailable: the panel opens on Overview as usual */ }
   }
 
+  // A button held down stays the same button until it is let go: drawn anew in between, the press would do nothing (#1116).
+  _pressed() {
+    if (this._press) return;
+    this._press = true;
+    const ends = ["pointerup", "pointercancel", "blur"];
+    const end = () => {
+      for (const k of ends) window.removeEventListener(k, end, true);
+      setTimeout(() => { this._press = false; if (this._late) { this._late = false; if (!this._modal) this._render(); } }, 60);      // (the click comes after it)
+    };
+    for (const k of ends) window.addEventListener(k, end, true);
+  }
+
+  // Text on the page is selected (to copy it): readings wait for it, for half a minute at most.
+  _selecting(now) {
+    const s = this.shadowRoot.getSelection ? this.shadowRoot.getSelection() : document.getSelection && document.getSelection();
+    if (!s || s.isCollapsed || !s.anchorNode || !this.shadowRoot.contains(s.anchorNode)) { this._selAt = 0; return false; }
+    this._selAt = this._selAt || now;
+    return now - this._selAt < 30000;
+  }
+
+  // A field on the page is being typed or chosen in: drawn anew, its open list would shut and its cursor jump to the end. Readings
+  // wait until it is left, or until nothing has been done in it for a quarter of a minute.
+  _typing(now) {
+    const e = this.shadowRoot.activeElement;
+    return !!e && e.matches("input:not([type=checkbox]):not([type=radio]), select, textarea") && now - (this._handAt || 0) < 15000;
+  }
+
   // ---- rendering -------------------------------------------------------
   _render() {
     const app = this.shadowRoot.getElementById("app");
     if (!app || this._rsvDrag) return;                 // (a reserve's handle is being dragged, #788)
+    if (this._press && !this._keepForm && this._drawnTab === this.tab) { this._late = true; return; }      // (drawn when the press ends: below)
     this._lastRender = Date.now();
     const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["inverters", "mdi:home-battery", _t("panel.inverters")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ...(this._pcOn() ? [["powercuts", "mdi:transmission-tower-off", _t("panel.power_cuts")]] : []), ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")], ["help", "mdi:help-circle-outline", _t("panel.help")]];
     if (this._loaded) this._rememberTab(tabs.map((x) => x[0]));

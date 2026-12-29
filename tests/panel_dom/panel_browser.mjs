@@ -242,6 +242,31 @@ const kept = await page.evaluate(async () => {
 must("scrolled boxes keep their place when the page is drawn again (#1115)", kept.same[0] === 120 && kept.same[1] === 40, JSON.stringify(kept));
 must("the chosen tab is in view, near or far; another tab's lists start at the top (#1115)", kept.far && kept.back && kept.fresh === 0, JSON.stringify(kept));
 
+// a press that readings come in the middle of still counts, and selected text stays selected (#1116)
+await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render(); p.shadowRoot.querySelector("nav").scrollLeft = 0; });
+const spot = await page.evaluate(() => { const r = window.__panel.shadowRoot.querySelector('[data-tab="flow"]').getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; });
+await page.mouse.move(...spot); await page.mouse.down();
+await page.evaluate(() => { const p = window.__panel; p._lastHtml = null; p._render(); });
+await page.mouse.up(); await page.waitForTimeout(150);
+must("a press with a redraw in its middle counts (#1116)", await page.evaluate(() => window.__panel.tab === "flow" && !window.__panel._press && !window.__panel._late));
+await page.mouse.move(5, 500); await page.mouse.down();
+await page.evaluate(() => { window.__mark = window.__panel.shadowRoot.querySelector("main"); window.__panel._lastHtml = null; window.__panel._render(); });
+const waited = await page.evaluate(() => window.__mark.isConnected);
+await page.mouse.up(); await page.waitForTimeout(150);
+must("what waited for the press is drawn after it (#1116)", waited && await page.evaluate(() => !window.__mark.isConnected));
+const sel = await page.evaluate(() => {
+  const p = window.__panel, R = p.shadowRoot, now = Date.now(); getSelection().selectAllChildren(R.querySelector("main h2, main .card"));
+  const out = [p._selecting(now), p._selecting(now + 29000), p._selecting(now + 31000)]; getSelection().removeAllRanges(); return [...out, p._selecting(now + 40000)];
+});
+must("selected text holds the readings back for half a minute (#1116)", JSON.stringify(sel) === "[true,true,false,false]", JSON.stringify(sel));
+
+const typing = await page.evaluate(() => {
+  const p = window.__panel, now = Date.now(); p.tab = "plan"; p._lastHtml = null; p._render();
+  const f = p.shadowRoot.querySelector("main input:not([type=checkbox])"), none = p._typing(now); f.focus(); const on = p._typing(Date.now()), later = p._typing(Date.now() + 16000); f.blur();
+  return [none, on, later, p._typing(Date.now())];
+});
+must("a field on the page being typed in holds the readings back (#1116)", JSON.stringify(typing) === "[false,true,false,false]", JSON.stringify(typing));
+
 // printed, the plan's bars and the charts' keys keep their colours, which browsers otherwise leave out (#1110)
 await page.emulateMedia({ media: "print" });
 const ink = await page.evaluate(() => { const p = window.__panel; p.tab = "overview"; p._lastHtml = null; p._render();
