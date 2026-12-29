@@ -24,7 +24,7 @@ from .core.insights import DEFAULT_SCENES, SceneError, clean_scene
 from .core.meters import meter_from_dict, solar_only
 from .core.sockets import socket_from_dict
 from .core.models import Desired, Mode
-from .core.profiles import PROFILE_BY_ID
+from .core.profiles import PROFILE_BY_ID, right_charge_w
 from .core.serde import (check_new_device, check_watts,
     ValidationError,
     device_from_dict,
@@ -194,6 +194,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         def rows(key: str, id_key: str) -> dict[str, Any]:     # a damaged row must never stop HomePower starting
             return {r[id_key]: r for r in seq(key) if isinstance(r, dict) and isinstance(r.get(id_key), str)}
         self.devices, self.schedules, self.goals = rows("devices", "device_id"), rows("schedules", "id"), rows("goals", "id")
+        self.devices = {k: right_charge_w(d) for k, d in self.devices.items()}
         self.meters = {}
         for mid, raw in rows("meters", "meter_id").items():   # checked once here: everything after can rely on their shape
             try:

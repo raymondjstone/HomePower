@@ -382,11 +382,12 @@ PROFILES: list[dict[str, Any]] = [
     _p("anker_x1", "Anker", "Anker SOLIX X1", "anker_modbus",
        _ANKER + " X1 also gets a comms watchdog so it reverts to the app's mode if HomePower stops talking to it.",
        watchdog=True, house_meter=True),   # installed at the grid connection: its meter sees the whole house
-    _p("ecoflow_stream_ac", "EcoFlow", "EcoFlow STREAM AC", "ecoflow_stream", _EF, default_charge_w=1200),
-    _p("ecoflow_stream_pro", "EcoFlow", "EcoFlow STREAM Pro", "ecoflow_stream", _EF, default_charge_w=1500),
-    _p("ecoflow_stream_ultra", "EcoFlow", "EcoFlow STREAM Ultra", "ecoflow_stream", _EF, default_charge_w=2300),
-    _p("ecoflow_stream_ultra_x", "EcoFlow", "EcoFlow STREAM Ultra X", "ecoflow_stream", _EF, default_charge_w=2300),
-    _p("ecoflow_stream_max", "EcoFlow", "EcoFlow STREAM Max", "ecoflow_stream", _EF, default_charge_w=1500),
+    # (default_charge_w: the AC charging input. Not the 2300 W their sockets pass on from the grid, as it was, #1127)
+    _p("ecoflow_stream_ac", "EcoFlow", "EcoFlow STREAM AC", "ecoflow_stream", _EF, default_charge_w=800),
+    _p("ecoflow_stream_pro", "EcoFlow", "EcoFlow STREAM Pro", "ecoflow_stream", _EF, default_charge_w=1050),
+    _p("ecoflow_stream_ultra", "EcoFlow", "EcoFlow STREAM Ultra", "ecoflow_stream", _EF, default_charge_w=1050),
+    _p("ecoflow_stream_ultra_x", "EcoFlow", "EcoFlow STREAM Ultra X", "ecoflow_stream", _EF, default_charge_w=1200),
+    _p("ecoflow_stream_max", "EcoFlow", "EcoFlow STREAM Max", "ecoflow_stream", _EF, default_charge_w=1050),
     _p("ecoflow_stream_ac_5000", "EcoFlow", "EcoFlow STREAM AC 5000 / ES5000 (model to confirm)", "ecoflow_stream",
        _EF + " This model uses EcoFlow's \"STREAM 5000 Series\" settings: Hold and Charge move its backup reserve switch and level, and "
        "HomePower puts it in Self-consumption while it manages it (your own operating mode is restored on Auto). Control is "
@@ -504,3 +505,16 @@ PROFILE_BY_ID = {p["id"]: p for p in PROFILES}
 
 def catalogue() -> dict[str, Any]:
     return {"profiles": PROFILES, "drivers": DRIVERS, "vendors": VENDORS}
+
+
+# what HomePower filled in for these before (#1127)
+_OLD_CHARGE_W = {"ecoflow_stream_ac": 1200, "ecoflow_stream_pro": 1500, "ecoflow_stream_ultra": 2300, "ecoflow_stream_ultra_x": 2300,
+                 "ecoflow_stream_max": 1500}
+
+
+def right_charge_w(d: dict[str, Any]) -> dict[str, Any]:
+    """A saved battery that has the charging power once filled in for its model, which it cannot reach: with the right one."""
+    kind = d.get("kind")
+    if isinstance(kind, str) and kind in _OLD_CHARGE_W and d.get("max_charge_w") == _OLD_CHARGE_W[kind]:
+        return {**d, "max_charge_w": PROFILE_BY_ID[kind]["default_charge_w"]}
+    return d

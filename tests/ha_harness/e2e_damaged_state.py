@@ -11,6 +11,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.util import dt as dt_util
 from custom_components.homepower.manager import HomePowerManager
 from custom_components.homepower.coordinator import HomePowerCoordinator
+from custom_components.homepower.core.serde import device_from_dict
 
 GOOD_DEVICE = {"device_id": "e", "name": "Eco", "kind": "ecoflow_ultra_x", "control_enabled": False,
                "connection": {"sn": "BK61", "access_key": "a", "secret_key": "b", "region": "eu"}}
@@ -51,6 +52,13 @@ async def main():
             print("FAIL", name, "->", repr(err))
             raise
         print("ok  ", name, "| safe =", mgr.safe, "| rates =", coord.rate_learner.rates)
+
+    # #1127: a STREAM saved with the charging power once filled in for it, which it cannot reach, gets the right one; one typed is kept
+    eco = {**GOOD_DEVICE, "kind": "ecoflow_stream_ultra_x", "capacity_wh": 3800, "max_discharge_w": 0, "min_soc": 10}
+    mgr, coord = await start({"devices": [{**eco, "max_charge_w": 2300}, {**eco, "device_id": "f", "max_charge_w": 1000},
+                                          {**eco, "device_id": "g", "kind": "ecoflow_stream_pro", "max_charge_w": 1500}, {**eco, "device_id": "h", "kind": ["?"]}]})
+    assert [mgr.devices[x]["max_charge_w"] for x in "efg"] == [1200, 1000, 1050], mgr.devices
+    assert device_from_dict(mgr.devices["e"]).caps.max_charge_w == 1200
 
     # random damage: junk in any of the saved fields, and in the settings (#647, #648, #649): it starts and runs a cycle every time
     import random

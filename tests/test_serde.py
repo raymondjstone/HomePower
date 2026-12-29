@@ -125,3 +125,15 @@ def test_kilowatts_typed_for_watts_are_refused_as_they_are_saved():
         for fine in (0, None, "", 100, 2400, -5, "x", 10 ** 400):
             check_watts({key: fine})
     check_watts({})
+
+
+def test_stream_batteries_are_planned_at_what_they_charge_at():
+    # #1127: 2300 W is what an Ultra X's sockets pass on; it charges at 1200 W (EcoFlow's specification, and 60 days of one's readings)
+    from core.profiles import PROFILE_BY_ID, right_charge_w
+
+    assert {k: PROFILE_BY_ID[f"ecoflow_stream_{k}"]["default_charge_w"] for k in ("ac", "pro", "ultra", "ultra_x", "max", "ac_5000")} == \
+        {"ac": 800, "pro": 1050, "ultra": 1050, "ultra_x": 1200, "max": 1050, "ac_5000": 3000}
+    old = {"kind": "ecoflow_stream_ultra", "max_charge_w": 2300, "name": "U"}
+    assert right_charge_w(old) == {**old, "max_charge_w": 1050} and old["max_charge_w"] == 2300
+    for kept in ({**old, "max_charge_w": 900}, {**old, "kind": "ecoflow_stream_ac_5000"}, {"max_charge_w": 2300}, {**old, "kind": []}):
+        assert right_charge_w(kept) is kept
