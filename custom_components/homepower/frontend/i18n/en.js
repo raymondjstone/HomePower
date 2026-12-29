@@ -205,7 +205,7 @@ export default {
  "charts.showing_the_last_min_so_far": "showing the last {covered} min so far (the page records while open{p0})",
  "charts.total_charging": "All charging",
  "charts.total_charging_at": "{p0}–{p1}: {p2} of charging in all",
- "charts.total_charging_hint": "The charging power planned across every battery, as the rows above show it: HomePower's schedules, else the maker's app's. A charging slot with no power or limit set counts as the battery's most. Solar-only charging has no set power and is left out.",
+ "charts.total_charging_hint": "The charging power planned across every battery, as the rows above show it: HomePower's schedules (within the total charge limit in Settings), else the maker's app's. A charging slot with no power or limit set counts as the battery's most. Solar-only charging has no set power and is left out.",
  "charts.zero_import_when_no_schedule_applies": "Zero-import when no schedule applies",
  "details.32_bit_word_order": "32-bit word order",
  "details.active_schedules": "Active schedules",

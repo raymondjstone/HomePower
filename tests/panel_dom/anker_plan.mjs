@@ -99,6 +99,9 @@ check(tot().join("|") === "00:00–01:00: 4.98 kW of charging in all|01:00–03:
 el.data.devices[1].max_charge_w = cap;
 el.data.devices[0].control_enabled = true; el._render();                     // (both batteries take the shared schedule now)
 check(tot().at(-1) === "20:00–22:00: 1.50 kW of charging in all", "a total shared across the batteries counted once");
+el.data.settings.total_charge_limit_w = 1200; el._render();
+check(tot().at(-1) === "20:00–22:00: 1.20 kW of charging in all" && tot()[0].endsWith(": 4.98 kW of charging in all"), "never over the total charge limit; the app's own charging is not HomePower's to limit (#1151)", tot().join("|"));
+delete el.data.settings.total_charge_limit_w;
 el.data.devices[0].control_enabled = false;
 const kept = el.data.schedules; el.data.schedules = [];
 set({ ...read, batteries: { [d0.device_id]: { ...plan, week: [{ days: [0, 1, 2, 3, 4, 5, 6], slots: [{ start: "00:00", end: "05:00", mode: "discharge", power_w: 700, soc: null }, { start: "05:00", end: "06:00", mode: "charge", power_w: 300, soc: 90 }] }] } } });

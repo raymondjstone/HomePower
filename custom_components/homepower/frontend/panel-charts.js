@@ -373,7 +373,7 @@ export default (U) => {
     const out = [];
     for (let i = 0; i + 1 < cuts.length; i++) {
       const a = cuts[i], b = cuts[i + 1], mid = (a + b) / 2, shared = new Map();
-      let w = 0;
+      let w = 0, app = 0;
       for (const { d, ownSpans, appSpans } of per) {
         const s = ownSpans.filter((x) => x.a <= mid && mid < x.b).map((x) => x.s).at(-1);
         if (s) {
@@ -384,9 +384,10 @@ export default (U) => {
           continue;
         }
         const sl = appSpans.find((x) => x.a <= mid && mid < x.b);
-        if (sl && sl.sl.mode === "charge") w += sl.sl.power_w || d.max_charge_w || 0;     // (no limit set, as an EcoFlow task may have: the battery's most, #626)
+        if (sl && sl.sl.mode === "charge") app += sl.sl.power_w || d.max_charge_w || 0;     // (no limit set, as an EcoFlow task may have: the battery's most, #626)
       }
       for (const [s, most] of shared) w += Math.min(s.total_power_w, most);     // (never more than its batteries can take, as the engine shares it, #936)
+      w = Math.min(w, this.data.settings.total_charge_limit_w || Infinity) + app;     // (the total charge limit holds for HomePower's own, #1151)
       if (w > 0 && out.length && out.at(-1).w === w && out.at(-1).b === a) out.at(-1).b = b;
       else if (w > 0) out.push({ a, b, w });
     }
