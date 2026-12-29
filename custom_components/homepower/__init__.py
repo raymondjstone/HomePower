@@ -403,7 +403,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """HomePower was deleted. Its batteries, schedules and history are kept and its settings are kept (so adding it again restores everything)
+    """HomePower was deleted. Its batteries, schedules, history and settings are kept (so adding it again restores everything)
     unless the user ticked 'erase everything when HomePower is removed' in Settings. Any X1 limits it wrote are taken off."""
     _remove_panel(hass)
     try:

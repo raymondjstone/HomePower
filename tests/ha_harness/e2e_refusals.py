@@ -243,6 +243,11 @@ async def removal():
     from homeassistant.components import persistent_notification as pn
     notes = pn._async_get_or_create_notifications(hass)
     assert "no disk" in notes["homepower_backup"]["message"], notes            # said, not only logged (#1101)
+    from custom_components.homepower.coord_base import clear_notifications
+    kept = dict(notes["homepower_backup"])
+    clear_notifications(hass)
+    assert "homepower_backup" not in notes                                    # HomePower removed or disabled: goes with it
+    notes["homepower_backup"] = kept
     await hp._backup_if_missing(hass, h.mgr, h.entry)
     assert "homepower_backup" not in notes                                    # written again: gone
     hp._notify(None, "k", "m")
