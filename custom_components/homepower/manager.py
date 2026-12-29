@@ -172,11 +172,15 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.hw_tokens: dict[str, dict[str, Any]] = {}        # HomeWizard battery API v2 tokens by address ({"token": ...})
         self.ecoflow_orig: dict[str, dict[str, Any]] = {}     # EcoFlow settings as they were before HomePower held/charged (kept across restarts)
         self._live_on = False                       # opt-in setting: EcoFlow live (MQTT) updates
+        self.lost = False
         self._hubs: dict[tuple[Any, ...], EcoFlowLive] = {}   # live-update connections, one per EcoFlow account
 
     # ------------------------------------------------------------------ persistence
     async def async_load(self) -> None:
-        data = await self._store.async_load() or {}
+        stored = await self._store.async_load()
+        data = stored or {}
+        # nothing saved although HomePower was set up before (its copies say so): the file was damaged or lost (#1090)
+        self.lost = stored is None or bool(data.get("lost"))
         def plain(key: str) -> dict[str, Any]:
             v = data.get(key)
             return v if isinstance(v, dict) else {}
@@ -253,8 +257,14 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
     async def _save(self) -> None:
         if self._closed:        # an action that ends after a removal or a reload: an erased file stays erased, a newer one is not undone
             return
+        if self.lost and self.devices:                   # restored, or set up again: no longer said (#1090)
+            from homeassistant.components import persistent_notification
+
+            self.lost = False
+            persistent_notification.async_dismiss(self.hass, "homepower_lost")
         c = self.coordinator
         await self._store.async_save({
+            "lost": self.lost,
             "devices": list(self.devices.values()), "schedules": list(self.schedules.values()), "meters": list(self.meters.values()),
             "sockets": list(self.sockets.values()), "socket_log": c.socket_log.dump() if c else self.socket_log_data,
             "goals": list(self.goals.values()), "paused": self.paused, "backup": self.backup, "away": self.away, "safe": self.safe,

@@ -81,7 +81,7 @@ def clear_notifications(hass: Any) -> None:
         from homeassistant.components import persistent_notification as pn
 
         for nid in list(pn._async_get_or_create_notifications(hass)):
-            if nid.startswith(("homepower_alert_", "homepower_phone_failed", "homepower_pushover_failed", "homepower_discovered")):
+            if nid.startswith(("homepower_alert_", "homepower_phone_failed", "homepower_pushover_failed", "homepower_discovered", "homepower_lost")):
                 pn.async_dismiss(hass, nid)
     except Exception:  # noqa: BLE001 - only tidying up
         _LOGGER.debug("could not take old notifications down", exc_info=True)

@@ -114,6 +114,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     entry.async_on_unload(coordinator.async_add_listener(_cycle_done))
     prepare_devices(hass, entry, manager.devices, manager.meters)
+    if manager.lost and not manager.devices:
+        await _say_lost(hass)
     manager.start_ihd()                                   # the IHD tab's Glow account, if there is a login
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
@@ -124,7 +126,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
     async def _backup(_now: datetime | None = None) -> None:
         try:
             await hass.async_add_executor_job(_write_backup, hass.config.path("homepower_backups"),
-                                              manager.export_all(dict(entry.options)), dt_util.now().date().isoformat())
+                                              manager.export_all(dict(entry.options)), dt_util.now().date().isoformat(), False, True)
         except Exception:  # noqa: BLE001 - a failed safety copy must never affect control
             _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
 
@@ -167,7 +169,7 @@ async def _backup_if_missing(hass: HomeAssistant, manager: HomePowerManager, ent
     day = dt_util.now().date().isoformat()          # Home Assistant's date, not the operating system's (a UTC container)
     try:
         # everything that touches the disk runs in the executor, the check for today's copy included
-        await hass.async_add_executor_job(_write_backup, folder, manager.export_all(dict(entry.options)), day, True)
+        await hass.async_add_executor_job(_write_backup, folder, manager.export_all(dict(entry.options)), day, True, True)
     except Exception:  # noqa: BLE001 - a failed safety copy must never affect control
         _LOGGER.warning("could not write the HomePower backup copy", exc_info=True)
 
@@ -175,9 +177,37 @@ async def _backup_if_missing(hass: HomeAssistant, manager: HomePowerManager, ent
 BACKUP_LOCK = threading.Lock()        # one copy is written at a time: the daily one and Back up now share the day's file (#1030)
 
 
-def _write_backup(folder: str, data: dict[str, Any], day: str | None = None, only_if_missing: bool = False) -> None:
+def _write_backup(folder: str, data: dict[str, Any], day: str | None = None, only_if_missing: bool = False,
+                  automatic: bool = False) -> None:
     with BACKUP_LOCK:
+        if automatic and not data.get("devices") and _last_with_batteries(Path(folder)) is not None:
+            return              # its batteries were lost (or removed): a daily copy of that must not push out the good ones (#1090)
         _write_backup_file(folder, data, day, only_if_missing)
+
+
+def _last_with_batteries(folder: Path) -> str | None:
+    """The date (YYYY-MM-DD) of the newest daily copy with a battery in it; None without one."""
+    for p in sorted(backup_files(folder), reverse=True):
+        try:
+            if json.loads(p.read_text(encoding="utf8")).get("devices"):
+                return p.stem.removeprefix("homepower-")
+        except (OSError, ValueError, AttributeError):
+            continue             # a damaged copy: the one before it
+    return None
+
+
+async def _say_lost(hass: HomeAssistant) -> None:
+    """HomePower starts with nothing saved while its daily copies have batteries: where to get them back (#1090). (A first start
+    has no copies, and removing HomePower deletes them.)"""
+    from datetime import date
+
+    day = await hass.async_add_executor_job(_last_with_batteries, Path(hass.config.path("homepower_backups")))
+    if day is None:
+        return
+    _LOGGER.warning("nothing was saved for HomePower, though it was set up before: its file was damaged or lost")
+    _notify(hass, "lost", f"HomePower's saved batteries, schedules and goals could not be found: the file was damaged or lost, "
+            f"so nothing is controlled now. It has a copy from {date.fromisoformat(day):%d-%m-%Y}: in HomePower, open Settings > System > "
+            "Backup & restore and press Restore beside it. Until then a battery that HomePower had charging or held may stay that way: its own app shows it.")
 
 
 def _write_backup_file(folder: str, data: dict[str, Any], day: str | None, only_if_missing: bool) -> None:

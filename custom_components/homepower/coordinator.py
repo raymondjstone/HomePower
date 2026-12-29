@@ -284,6 +284,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def _new_status(self, did: str) -> DeviceStatus:
         return DeviceStatus(release_pending=did in self._forced_ids)
 
+    def maybe_forced(self, did: str) -> None:
+        """A battery about to be added that HomePower may have left in a forced mode: given back unless something applies to it."""
+        self._forced_ids.add(did)
+
     def _set_release(self, did: str, st: DeviceStatus, value: bool) -> None:
         if st.release_pending == value:
             return

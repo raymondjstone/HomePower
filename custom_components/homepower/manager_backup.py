@@ -53,6 +53,8 @@ class BackupMixin:
         _let_go: Any
         _meter_with_saved_secret: Any
         coordinator: HomePowerCoordinator | None
+        lost: bool
+        ecoflow_orig: dict[str, dict[str, Any]]
         _with_saved_secret: Any
         hass: HomeAssistant
 
@@ -111,7 +113,8 @@ class BackupMixin:
                 "schedules": list(self.schedules.values()), "goals": list(self.goals.values()),
                 "scenes": list(self.scenes.values()), "settings": settings,
                 "suppressed": {k: dict(v) for k, v in getattr(self, "suppressed", {}).items()},
-                "setup_dismissed": sorted(getattr(self, "setup_dismissed", set()))}
+                "setup_dismissed": sorted(getattr(self, "setup_dismissed", set())),
+                "orig": {k: dict(v) for k, v in getattr(self, "ecoflow_orig", {}).items()}}
 
     def export_setup(self, settings: dict[str, Any]) -> dict[str, Any]:
         """A setup copy for another Home Assistant (#420): settings, schedules, goals and scenes, and each battery's name and
@@ -185,6 +188,11 @@ class BackupMixin:
                 self._check_not_twice(d)
                 await self._let_go(old, d)        # (control revoked, or another address, by the restore: not left forced)
                 self.devices[d["device_id"]] = d
+                if old is None and self.lost and self.coordinator is not None:
+                    # whether HomePower had it charging or held went with the lost file: handed back once if so (#1090)
+                    self.coordinator.maybe_forced(d["device_id"])
+                    if isinstance(orig := data.get("orig"), dict) and isinstance(was := orig.get(d["device_id"]), dict):
+                        self.ecoflow_orig[d["device_id"]] = dict(was)         # the mode it had before HomePower took it
                 added["devices"] += 1
             except (ValidationError, KeyError, TypeError, ValueError, AttributeError, OverflowError) as err:
                 name = self._row_name(raw, "name", "device_id")
