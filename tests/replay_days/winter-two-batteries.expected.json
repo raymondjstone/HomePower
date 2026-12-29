@@ -1591,8 +1591,8 @@
  {
   "t": "2026-12-03T06:55:00+00:00",
   "decisions": {
-   "garage": "charge 2267 W: goal 'Morning'",
-   "loft": "hold: held: its goal would only buy the charge back at this price or more"
+   "garage": "charge 1304 W: goal 'Morning'",
+   "loft": "charge 963 W: goal 'Morning'"
   }
  },
  {

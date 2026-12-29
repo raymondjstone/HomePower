@@ -240,6 +240,9 @@ def test_an_empty_battery_goes_on_taking_in_what_is_over_the_export_limit_in_a_g
         grid = -2500.0 + (told.power_w or 0)
         assert grid >= -1500
     assert set(modes) == {Mode.CHARGE}, modes
+    # its charge level lost meanwhile: not charged blindly, and no crash
+    lost = replace(dev, actual=replace(dev.actual, soc=None, power_w=1000.0), commanded=Mode.CHARGE)
+    assert compute(World(now=T0, devices=[lost], settings=Settings(export_limit_w=1500), grid_w=-1500.0, grid_event=True)).wants["a"].mode is Mode.AUTO
     # the sun gone again, it is handed back
     dev = replace(dev, actual=replace(dev.actual, power_w=1000.0), commanded=Mode.CHARGE)
     assert compute(World(now=T0, devices=[dev], settings=Settings(export_limit_w=1500), grid_w=800.0, grid_event=True)).wants["a"].mode is Mode.AUTO
