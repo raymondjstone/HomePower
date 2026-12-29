@@ -356,8 +356,10 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                 wait = GOAL_WAIT_PTS if sunny and _later_wh(slots, d, w.now) >= WAIT_ROOM * GOAL_WAIT_PTS / 100 * d.config.caps.capacity_wh else GOAL_TOLERANCE_PTS
                 return float(tgt(d)) if not charging_now(d) and 0 < short < wait else _soc(d)
 
+            # (one held until its charging may go on keeps its place too: the others run the house and are soon the emptier ones, #1178)
             needs = [Need(d.config.device_id, soc_for_plan(d), d.config.caps.capacity_wh, d.config.caps.max_charge_w, tgt(d),
-                          not d.config.caps.power_control, w.efficiency.get(d.config.device_id), d.config.priority, charging_now(d), _set_to(Mode.CHARGE, d)) for d in devs]
+                          not d.config.caps.power_control, w.efficiency.get(d.config.device_id), d.config.priority,
+                          charging_now(d) or d.commanded is Mode.HOLD, _set_to(Mode.CHARGE, d)) for d in devs]
             # By the published prices alone, though last night's say a cheap night is to come (#912, tried and measured on 214 days of
             # real Agile prices): waiting for it cost 1 to 3 % more, the battery filled at midday's cheap hour carries the dear evening.
             if not slots:
@@ -647,6 +649,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                             f"{PAID_REASON}: the price is {cast(float, w.price_now):.3f} a kWh")
         elif did in goal_plan:
             want, reason, goal_src[did] = goal_plan[did]
+            if goal_src[did] == "grid" and caps.power_control and (costly_export or did == S.zero_import_device):
+                goal_src[did] = "both"      # (it takes the spare sun without a goal: not less for having one, #1179)
         elif did == S.zero_import_device:
             # during a dispatch the house is on the cheap rate, and while importing pays it is paid for: following the meter would
             # empty the battery into the car, or turn down paid import (a full battery that cannot charge it)
