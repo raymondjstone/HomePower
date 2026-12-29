@@ -20,7 +20,7 @@ and a charge to 81-99 % is one to 100 % whose grid charging is switched off when
 Tesla's battery power sensor reads + while discharging; HomePower turns it round (+ charging). A kW sensor is read as W.
 """
 from __future__ import annotations
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import Any
 
 import logging
@@ -67,6 +67,10 @@ class PowerwallDriver:
     def _value(self, key: str) -> str | None:
         st = self._state(key)
         return None if st is None or st.state in BAD else str(st.state)
+
+    def _no_value(self, keys: Iterable[str]) -> str | None:
+        """The first of these entities, chosen for this battery, that has no value now."""
+        return next((self.ent[k] for k in keys if self.ent.get(k) and self._value(k) is None), None)
 
     def _watts(self, key: str) -> float | None:
         st = self._state(key)
@@ -140,6 +144,8 @@ class PowerwallDriver:
             if not (await self.read()).online:
                 raise PowerwallError(f"not handed back: {self.last_error}")
             o = self.orig or {}
+            if none := self._no_value(k for k in ("mode", "grid_charge") if o.get(k)):
+                raise PowerwallError(f"not handed back: {none} has no value")
             if o.get("reserve") is not None:
                 await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": o["reserve"]})
             if o.get("mode") and self.ent.get("mode"):
@@ -148,6 +154,8 @@ class PowerwallDriver:
                 await self._call("switch", "turn_" + o["grid_charge"], {"entity_id": self.ent["grid_charge"]})
             self.remember(None)
             return
+        if none := self._no_value(("reserve", "mode", "grid_charge")):           # (the same: its own setting could not be put back, #1143)
+            raise PowerwallError(f"nothing changed: {none} has no value, so what it was set to could not be put back afterwards")
         own = self.orig or {"reserve": num(self._value("reserve")), "mode": self._value("mode"),
                             "grid_charge": self._value("grid_charge")}
         soc = num(self._value("soc"))

@@ -197,6 +197,9 @@ class ZendureHaDriver:
                 raise ZendureHaError(f"not handed back: {self.last_error}")
             o = self.orig or {}
             for key in ("input_limit", "output_limit"):
+                if o.get(key) is not None and num(self._value(key)) is None:
+                    raise ZendureHaError(f"not handed back: {self.ent.get(key)} has no value")
+            for key in ("input_limit", "output_limit"):
                 if o.get(key) is not None:
                     await self._limit(key, o[key])
             if o.get("ac_mode") in (INPUT, OUTPUT) and not self._no_mode():
@@ -211,9 +214,6 @@ class ZendureHaDriver:
             raise ZendureHaError(f"Zendure-HA's own power manager is on (Zendure Manager > Operation: {manager}): set it to "
                                  "Off, or it changes the limits HomePower sets")
         warn = self._overridden
-        if self.orig is None:
-            self.remember({"ac_mode": self._value("ac_mode"), "input_limit": num(self._value("input_limit")),
-                           "output_limit": num(self._value("output_limit"))})
         caps = self.config.caps
         if desired.mode is Mode.CHARGE:
             w = int(max(0, min(desired.power_w if desired.power_w is not None else caps.max_charge_w, caps.max_charge_w)))
@@ -222,6 +222,14 @@ class ZendureHaDriver:
             w = 0 if desired.mode is Mode.HOLD else int(max(0, min(
                 desired.power_w if desired.power_w is not None else caps.max_discharge_w, caps.max_discharge_w)))
             key, option = "output_limit", OUTPUT
+        for k in ("ac_mode", key):                 # (it would take the command without an error and do nothing, #1143)
+            if self._value(k) is None:
+                raise ZendureHaError(f"nothing changed: {self.ent.get(k)} has no value")
+        if self.orig is None:
+            self.remember({"ac_mode": self._value("ac_mode"), "input_limit": num(self._value("input_limit")),
+                           "output_limit": num(self._value("output_limit"))})
+        elif self.orig.get(key) is None:           # (it had no value when the others were saved)
+            self.remember({**self.orig, key: num(self._value(key))})
         await self._limit(key, w)                  # the limit first, so the mode never runs on a stale one
         await self._mode(option)
         self._sent = {"ac_mode": option, key: w}

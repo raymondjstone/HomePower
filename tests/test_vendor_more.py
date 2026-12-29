@@ -661,3 +661,38 @@ def test_zendure_ha_finds_its_power_manager(monkeypatch):
     assert d2._manager_eid() is None
     monkeypatch.setattr(zh.time, "monotonic", lambda: 313.0)
     assert d2._manager_eid() == "select.zendure_manager_operation"
+
+
+@pytest.mark.parametrize("seed", range(8))
+def test_whatever_has_no_value_for_a_while_its_own_settings_come_back(seed):
+    """#1143: Home Assistant takes a command for an unavailable entity without an error and does nothing. An operation mode or a
+    limit with no value as control was taken was never put back; one with none at the hand-back was forgotten."""
+    import random
+
+    class Flaky(FakeHass):
+        async def _call(self, domain, service, data, blocking=False):
+            if self.st[data["entity_id"]].state != "unavailable":
+                await super()._call(domain, service, data, blocking)
+
+    rnd = random.Random(seed)
+    for make_one, states, own in (
+            (lambda h, kept: PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), h, on_orig=kept.append),
+             pw_states, ("number.pw_reserve", "select.pw_mode", "switch.pw_grid")),
+            (zendure_ha, zh_states, ("select.hyper_ac_mode", "number.hyper_input_limit", "number.hyper_output_limit"))):
+        for _ in range(60):
+            hass, saved = Flaky(states()), [None]
+            before, d = {e: hass.st[e].state for e in own}, make_one(hass, saved)
+            modes = [Mode.HOLD, Mode.CHARGE]
+            for n in range(rnd.randint(2, 7)):
+                gone = {e: hass.st[e] for e in own if rnd.random() < .3}
+                for e in gone:
+                    hass.st[e] = NS(state="unavailable", attributes={})
+                try:
+                    run(d.apply(Desired(Mode.AUTO if rnd.random() < .3 else rnd.choice(modes), 600, target_soc=80)))
+                except Exception:  # noqa: BLE001 - refused: tried again by the control loop
+                    pass
+                hass.st.update({e: st for e, st in gone.items() if hass.st[e].state == "unavailable"})
+            run(d.apply(Desired(Mode.AUTO)))
+            now = {e: hass.st[e].state for e in own}
+            assert {e: float(v) if v.replace(".", "").isdigit() else v for e, v in now.items()} == {
+                e: float(v) if v.replace(".", "").isdigit() else v for e, v in before.items()} and saved[-1] is None
