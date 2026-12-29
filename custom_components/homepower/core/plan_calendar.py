@@ -3,13 +3,16 @@ planned to do (goals' charging, schedules, holds) and grid events (saving sessio
 automations with a calendar trigger. Built from the Plan tab's look-ahead (coord_reports.preview_view). HA-free."""
 from __future__ import annotations
 
-from dataclasses import dataclass
+import re
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 
 MODE_WORDS = {"charge": "charge", "discharge": "discharge", "hold": "hold"}
 CHEAP = "Cheap rate"
 EVENT = "Grid event"
+_AT_W = re.compile(r" at (\d+) W")
+SAME_POWER = 0.1         # a planned power this much nearer or further is not a new event
 
 
 @dataclass(frozen=True)
@@ -67,6 +70,25 @@ def plan_events(preview: dict[str, Any], names: dict[str, str]) -> list[PlanEven
     for a, b, _k in _merge(evs):
         out.append(PlanEvent(a, b, EVENT, "A grid event (saving session): the batteries cover the house", f"event-{a.isoformat()}"))
     return sorted((e for e in out if e.end > e.start), key=lambda e: (e.start, e.summary))
+
+
+def carried(events: list[PlanEvent], before: list[PlanEvent], now: datetime) -> list[PlanEvent]:
+    """`events` with those under way keeping the start they had in `before` (the last look): the look-ahead begins at the time
+    it is made, so an event under way would start again at every look, and a calendar trigger fire again (#1097)."""
+    out = []
+    for e in events:
+        was = max((b for b in before if b.summary == e.summary and b.start < e.start <= b.end), key=lambda b: b.start, default=None) if e.start <= now else None
+        if was is not None:
+            text = was.description if _alike(was.description, e.description) else e.description
+            e = replace(e, start=was.start, uid=was.uid, description=text)
+        out.append(e)
+    return sorted(out, key=lambda e: (e.start, e.summary))
+
+
+def _alike(a: str, b: str) -> bool:
+    """The same words, with about the same power (a goal's is worked out afresh every minute)."""
+    x, y = _AT_W.search(a), _AT_W.search(b)
+    return bool(x and y and _AT_W.sub("", a) == _AT_W.sub("", b) and abs(int(x[1]) - int(y[1])) <= SAME_POWER * int(x[1]))
 
 
 def between(events: list[PlanEvent], start: datetime, end: datetime) -> list[PlanEvent]:
