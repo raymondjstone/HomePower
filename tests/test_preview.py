@@ -23,6 +23,14 @@ def test_a_window_off_the_quarter_hour_is_shown_as_it_is():
     assert [(c["start"].time(), c["end"].time()) for c in clash] == [(time(5, 25), time(5, 28))]
 
 
+def test_a_window_in_the_hour_the_clocks_repeat_is_shown_to_the_minute_both_times():
+    tz, utc = ZoneInfo("Europe/London"), timezone.utc
+    now = datetime(2026, 10, 24, 20, 24, tzinfo=tz)
+    got = preview([entry("s", time(1, 38), time(16, 34))], ["a"], now)["a"]
+    assert [(s.start.astimezone(utc), s.end.astimezone(utc)) for s in got] == [
+        (datetime(2026, 10, 25, 0, 38, tzinfo=utc), datetime(2026, 10, 25, 1, tzinfo=utc)), (datetime(2026, 10, 25, 1, 38, tzinfo=utc), datetime(2026, 10, 25, 16, 34, tzinfo=utc))]
+
+
 @pytest.mark.parametrize("zone,day", [("Europe/London", date(2026, 3, 28)), ("Europe/London", date(2026, 10, 24)),
                                       ("Australia/Lord_Howe", date(2026, 4, 4)), ("America/New_York", date(2026, 12, 31))])
 def test_the_look_ahead_is_what_the_schedules_say_each_minute(zone, day):

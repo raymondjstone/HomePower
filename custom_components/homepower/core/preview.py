@@ -26,8 +26,9 @@ def _cuts(schedules: list[ScheduleEntry], start: datetime, hours: int) -> list[d
     """The moments a schedule's window starts or ends in the look-ahead (one at 05:20 is not on a quarter hour)."""
     times = {t for e in schedules if e.enabled and not e.all_day for t in (e.start, e.end)}
     days = [start.date() + timedelta(days=i) for i in range(-1, hours // 24 + 3)]
-    out = {datetime.combine(d, t, start.tzinfo).replace(fold=f) for d in days for t in times for f in (0, 1)}
-    return sorted(c.astimezone(timezone.utc) if start.tzinfo else c for c in out)
+    both = (datetime.combine(d, t, start.tzinfo).replace(fold=f) for d in days for t in times for f in (0, 1))
+    # (real time before they go in a set: in one zone the two times of a repeated hour are equal, and the second was lost, #1175)
+    return sorted({c.astimezone(timezone.utc) if start.tzinfo else c for c in both})
 
 
 def _steps(start: datetime, hours: int, step_min: int, cuts: list[datetime] | None = None) -> Iterator[tuple[datetime, datetime]]:
