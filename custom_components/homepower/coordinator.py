@@ -228,7 +228,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._grid_window: tuple[float, float] | None = None      # (a counter's: how long ago it ended, how long it was)
         self.grid_shift = 0.0         # W: how far the batteries have moved the grid since its reading was taken (#739)
         self.grid_age_s: float | None = None   # how old that reading is; None = read directly just now
-        self._forced_ids = set(manager.forced)                     # persisted: devices we put into forced control
+        # persisted: devices we put into forced control. One deleted before it could be handed back stays in it: added again, it is
+        self._forced_ids = set(manager.forced)
+        self._held_at_start = len(self._forced_ids & set(manager.devices))       # for the start-up note (#1108)
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
         self._last_persist = _time.monotonic()
         self._snap = Snapshot(devices={a.config.device_id: self._new_status(a.config.device_id) for a in adapters})
@@ -1007,7 +1009,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                  ("learned charge rate", "learned charge rates", len(self.rate_learner.rates)),
                  ("command result", "command results", sum(len(v) for v in self.traces.results.values())),
                  ("day of plan history", "days of plan history", len(self.plan_log.days)),
-                 ("battery held from before", "batteries held from before", len(m.forced)))
+                 ("battery held from before", "batteries held from before", getattr(self, "_held_at_start", 0)))
         restored = {one if n == 1 else many: n for one, many, n in found}
         self._startup_restored = restored
         self._startup_down = [a.config.device_id for a in self.adapters if not (actuals.get(a.config.device_id) and actuals[a.config.device_id].online)]

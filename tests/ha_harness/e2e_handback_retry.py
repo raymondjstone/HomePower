@@ -158,6 +158,15 @@ async def main():
     coord2._snap.devices["b"].actual = None
     await mgr.delete_device("b")
     assert "homepower_still_held" in notes and "b" not in mgr.devices
+    assert "b" in coord2._forced_ids                                                    # added again, it is handed back
+    from hp.core.models import Actual
+    for held, said in (({"b"}, False), ({"b", "a"}, True)):                              # only those there are, held at the start (#1108)
+        mgr.forced = set(held); mgr.devices.setdefault("a", {"device_id": "a", "name": "A"})
+        c3 = HomePowerCoordinator(hass2, coord2.config_entry, mgr, [], [], [])
+        mgr.forced = {"a", "b", "c"}                                                    # (what the first cycle set since)
+        c3._startup_check({"a": Actual(online=True)})
+        assert ("1 battery held from before" in c3.startup_note) is said and "batteries held" not in c3.startup_note, c3.startup_note
+    mgr.devices.pop("a", None)
     notes.clear()
     await HP._tell_still_held(hass2)
     assert not notes                                                                    # nothing held any more: nothing said
