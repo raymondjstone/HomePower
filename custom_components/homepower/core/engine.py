@@ -326,7 +326,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                 return float(tgt(d)) if not charging_now(d) and 0 < short < GOAL_TOLERANCE_PTS else _soc(d)
 
             needs = [Need(d.config.device_id, soc_for_plan(d), d.config.caps.capacity_wh, d.config.caps.max_charge_w, tgt(d),
-                          not d.config.caps.power_control, w.efficiency.get(d.config.device_id), d.config.priority, charging_now(d)) for d in devs]
+                          not d.config.caps.power_control, w.efficiency.get(d.config.device_id), d.config.priority, charging_now(d), _set_to(Mode.CHARGE, d)) for d in devs]
             # By the published prices alone, though last night's say a cheap night is to come (#912, tried and measured on 214 days of
             # real Agile prices): waiting for it cost 1 to 3 % more, the battery filled at midday's cheap hour carries the dear evening.
             slots = w.rates.slots_between(w.now, deadline)

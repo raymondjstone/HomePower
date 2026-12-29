@@ -185,3 +185,19 @@ def test_a_way_of_sharing_that_is_as_good_and_stops_nothing_is_kept():
         carried, fresh = plan(soc, True), plan(soc, False)
         assert power_now(carried[0], "b", now) == 2500 and power_now(fresh[0], "b", now) == 0, soc
         assert _cost(carried[0], None) <= 1.02 * _cost(fresh[0], None) and sum(carried[1].values()) <= sum(fresh[1].values()) + 50
+
+
+def test_two_alike_that_are_charging_keep_their_share_of_the_limit():
+    """The one with more of the limit goes on with it: by need alone the two swapped full and half power every cycle (#1161)."""
+    from datetime import datetime, timedelta, timezone
+
+    from core.planner import Need, plan_charge, power_now
+    from core.rates import Slot
+    now = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    slots = [Slot(now + timedelta(minutes=30 * i), now + timedelta(minutes=30 * i + 30), 5.0) for i in range(6)]
+    for spread in (False, True):
+        for soc in (19.0, 20.0, 21.0):          # the slower one a little behind, level, a little ahead
+            needs = [Need("fast", 20.0, 12000, 3000, 100, charging=True, set_w=3000), Need("slow", soc, 12000, 3000, 100, charging=True, set_w=1500)]
+            for order in (needs, needs[::-1]):
+                allocs, _ = plan_charge(now, slots[-1].end, order, slots, 4500, spread=spread)
+                assert (power_now(allocs, "fast", now), power_now(allocs, "slow", now)) == (3000, 1500), (spread, soc)
