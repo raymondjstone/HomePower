@@ -990,9 +990,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def _startup_check(self, actuals: dict[str, Actual]) -> None:
         """Once after each start: what was picked up again, and which batteries cannot be reached."""
         m = self.manager
-        restored = {"saved hand-back settings": len(m.ecoflow_orig), "learned charge rates": len(self.rate_learner.rates),
-                    "command results": sum(len(v) for v in self.traces.results.values()),
-                    "days of plan history": len(self.plan_log.days), "batteries held from before": len(m.forced)}
+        found = (("saved hand-back setting", "saved hand-back settings", len(m.ecoflow_orig)),
+                 ("learned charge rate", "learned charge rates", len(self.rate_learner.rates)),
+                 ("command result", "command results", sum(len(v) for v in self.traces.results.values())),
+                 ("day of plan history", "days of plan history", len(self.plan_log.days)),
+                 ("battery held from before", "batteries held from before", len(m.forced)))
+        restored = {one if n == 1 else many: n for one, many, n in found}
         self._startup_restored = restored
         self._startup_down = [a.config.device_id for a in self.adapters if not (actuals.get(a.config.device_id) and actuals[a.config.device_id].online)]
         self._startup_later: list[str] = []
