@@ -632,12 +632,14 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.backup = on
         await self._save()
         if self.coordinator:
+            self.coordinator.async_update_listeners()        # its switch at once: a refresh soon after another waits (#1096)
             await self.coordinator.async_request_refresh()
 
     async def set_away(self, on: bool) -> None:
         self.away = on
         await self._save()
         if self.coordinator:
+            self.coordinator.async_update_listeners()        # its switch at once: a refresh soon after another waits (#1096)
             await self.coordinator.async_request_refresh()
 
     # ------------------------------------------------------------------ mutations (raise ValidationError on bad input)

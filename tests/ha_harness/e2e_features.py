@@ -66,7 +66,13 @@ async def main():
     v = coord.view()["devices"]["a"]
     print("backup   :", v["desired_mode"], v["reason"], "| setpoint", sp())
     assert v["reason"] == "backup reserve" and sp() < 0 and coord.view()["backup"] is True
-    await mgr.set_backup(False)
+    told = []                                    # its switch shows it at once, though a refresh soon after another waits (#1096)
+    stop = coord.async_add_listener(lambda: told.append((mgr.backup, mgr.away)))
+    real, coord.async_request_refresh = coord.async_request_refresh, lambda: asyncio.sleep(0)
+    await mgr.set_away(True); await mgr.set_away(False); await mgr.set_backup(False)
+    coord.async_request_refresh = real
+    stop()
+    assert told == [(True, True), (True, False), (False, False)], told
 
     # --- peak shaving using the grid reading the battery itself reports (300 W import)
     await coord._async_update_data()        # (the backup charge is let go first: it is not a peak to shave, #822)
