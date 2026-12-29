@@ -701,6 +701,8 @@ a reading is used, and an unticked one is never used:
 
 Settings shows which source is in use. The setup check warns when the reading is more than two minutes old, and a reading
 more than five minutes old is not used to steer solar charging.
+A reading that is missing once or twice (a battery, its charge level or power, or the grid) changes nothing: the last one stands in for up
+to a minute, a charge level for two. Nor does a charge level that goes back and forth by a point.
 
 A reading can also be later than it says, when a sensor passes on what its meter showed 10 or 20 seconds before. HomePower
 finds that out by itself from how the reading follows the batteries, and allows for it, so batteries do not swing up and down

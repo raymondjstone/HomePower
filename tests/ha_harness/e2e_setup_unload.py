@@ -180,6 +180,14 @@ async def main():
         fresh = __import__("types").SimpleNamespace(options=have, data={"currency": "€"})
         try: await HP.async_setup_entry(hass, fresh)
         except RuntimeError as err: assert str(err) == "far enough", err
+    # a saved file that was lost, and nothing set up since: said by the start itself (#1090)
+    async def all_lost(self): await real_load(self); self.kept_settings, self.lost = {}, True; self.devices.clear()
+    async def say(hass): raise RuntimeError("said")
+    HP.HomePowerManager.async_load, HP.HomePowerManager.build, real_say, HP._say_lost = all_lost, real_first, HP._say_lost, say
+    entry._async_set_state(hass, ConfigEntryState.SETUP_IN_PROGRESS, None)
+    try: await HP.async_setup_entry(hass, entry); raise AssertionError("not said")
+    except RuntimeError as err: assert str(err) == "said", err
+    HP._say_lost = real_say
     HP.HomePowerManager.async_load = real_load; HP.HomePowerManager.build = real_first
     del hass.config_entries.async_update_entry
     assert given == [{"options": {"currency": "€"}}], given

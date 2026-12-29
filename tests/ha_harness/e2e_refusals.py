@@ -3,6 +3,7 @@ import _home  # noqa: F401 - sets up the paths first
 import asyncio, json, tempfile
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 import custom_components.homepower as hp
 from custom_components.homepower import options_flow
 from custom_components.homepower.core.serde import ValidationError
@@ -233,6 +234,18 @@ async def removal():
     await hp.async_remove_entry(hass, SimpleNamespace(options={}))               # kept
     await hp.async_remove_entry(hass, SimpleNamespace(options={"erase_on_remove": True}))
     hp._release_x1_limits_on_remove, hp._erase_backups = real, real_erase
+    held, keep = hp._tell_still_held, hp._keep_settings
+    hp._tell_still_held = hp._keep_settings = cannot
+    await hp.async_remove_entry(hass, SimpleNamespace(options={}))               # nor is it stopped by what it could not say or keep
+    hp._tell_still_held, hp._keep_settings = held, keep
+    from custom_components.homepower import coord_base
+    with mock.patch("homeassistant.components.persistent_notification.async_create", side_effect=OSError("no notifications")) as said:
+        coord_base.tell_still_held(hass, ["A"])
+    assert said.called
+    coord, h.mgr.coordinator = h.mgr.coordinator, None
+    with h.mgr._leaving("a"):                                                    # with no control loop there is nothing to hold off
+        assert not coord.leaving["a"]
+    h.mgr.coordinator = coord
 
     async def fails(*a):
         raise OSError("no disk")
