@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.planner import Need, _plan, plan_charge, power_now
+from core.planner import Need, _cost, _plan, plan_charge, power_now
 from core.rates import Slot
 
 NOW = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
@@ -172,3 +172,16 @@ def test_one_that_needs_much_longer_goes_before_the_one_that_is_charging():
         allocs, _ = _plan(SLOTS[8].start, SLOTS[16].start, needs, SLOTS[8:16], 3000, 0.92, share=False, tight=True)
         return power_at(allocs, SLOTS[8], "slow")
     assert first(20) == 1000 and first(39) == 0            # 3.5 h and 2.65 h, against 2.54 h
+
+
+def test_a_way_of_sharing_that_is_as_good_and_stops_nothing_is_kept():
+    """Which way of sharing came out best changed with one step of a charge level, and the batteries took turns (#1156)."""
+    now = SLOTS[8].start + timedelta(minutes=26)
+
+    def plan(soc, charging):
+        needs = [Need("a", 20, 10000, 3000, 90), Need("b", soc, 5000, 2500, 90, fixed_rate=True, charging=charging)]
+        return plan_charge(now, SLOTS[-1].end, needs, SLOTS, 3000)
+    for soc in (44, 47, 50):
+        carried, fresh = plan(soc, True), plan(soc, False)
+        assert power_now(carried[0], "b", now) == 2500 and power_now(fresh[0], "b", now) == 0, soc
+        assert _cost(carried[0], None) <= 1.02 * _cost(fresh[0], None) and sum(carried[1].values()) <= sum(fresh[1].values()) + 50

@@ -30,6 +30,7 @@ class Need:
     charging: bool = False     # charging already: under a shared limit it carries on, before another that needs as much (#1156)
 
 
+CARRY_ON_WH, CARRY_ON_COST = 50, 0.02     # another way of sharing the limit that stops nothing may leave this much more short, or cost this share more
 CARRY_ON_H = 0.25              # (tight) a battery that is charging goes before one that needs up to this much longer
 
 
@@ -82,15 +83,24 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
     plan = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, left=left)
     if ceiling_w is not None and len(needs) > 1:
         rank = {n.device_id: n.priority for n in needs}
+        now_on = {n.device_id for n in needs if n.charging}
+        ways = [plan]
         # a shared house limit: also shared by need, and with the battery that has the least time to spare first. One that gets
         # further is better; else one that costs clearly less (a slow battery pushed out of the cheap hours pays the dear rate, #724)
         for other in (_plan(now, deadline, needs, slots, ceiling_w, efficiency, share=True, key=key, left=left),
                       _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, tight=True, left=left)):
             if any(short > plan[1].get(k, 0.0) + MIN_REMAINING_WH and any(r > rank[k] for r in rank.values()) for k, short in other[1].items()):
                 continue            # it would leave a battery shorter that the user put before another
+            ways.append(other)
             gain = sum(plan[1].values()) - sum(other[1].values())
             if gain > MIN_REMAINING_WH or (gain >= -MIN_REMAINING_WH and (now_costs := _cost(plan[0], key)) - _cost(other[0], key) > CHEAPER * abs(now_costs)):
                 plan = other
+        # as good as the one chosen, and it stops nothing that is charging: that one, or a step in a level read in whole per cent
+        # had them take turns (#1156)
+        def stopped(way: tuple[list[Alloc], dict[str, float]]) -> set[str]:
+            return {k for k in now_on if not power_now(way[0], k, now)}
+        short, costs = sum(plan[1].values()) + CARRY_ON_WH, _cost(plan[0], key)
+        plan = next((x for x in ways if stopped(x) < stopped(plan) and sum(x[1].values()) <= short and _cost(x[0], key) - costs <= CARRY_ON_COST * abs(costs)), plan)
     return plan
 
 

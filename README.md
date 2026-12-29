@@ -586,7 +586,8 @@ If a price sensor drops out, the prices it already gave are used until they run 
 Rates in pence/cents or pounds/euros are detected automatically, or you can say which: from the price sensor's own unit where it gives one (p/kWh, c/kWh or ct/kWh are pence/cents; GBP/kWh, EUR/kWh or £/kWh are pounds/euros), else from the whole price table (if any price is 5 or more it is pence/cents, so a 3.5p slot or a 4.1p export rate is read correctly). A sensor giving prices per MWh (Nord Pool can) is read per kWh. A sensor listing the same half-hours twice (in `rates` and in `today`/`tomorrow`) has each priced once. Clock-change days (23 and 25 hours) are planned in real time, so a fixed cheap window keeps its true length.
 
 **Save the battery for peak hours** (optional) holds the batteries during cheap-rate periods so their charge is kept for
-the expensive hours, the zero-import battery's too. It never holds while solar is producing. It is meant for a tariff with one cheap
+the expensive hours, the zero-import battery's too. It never holds a battery while that battery's own panels are producing, nor any while there is
+spare solar. It is meant for a tariff with one cheap
 rate, where it can save a lot with a battery that panels fill. With half-hourly prices "cheap" is much of the day, and on 130 days of
 real Agile prices it cost a little in most homes tried and more with a large battery and panels: leave it off there.
 
