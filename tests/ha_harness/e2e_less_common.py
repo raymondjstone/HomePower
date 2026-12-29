@@ -41,6 +41,17 @@ async def main():
     assert coord._cycling("a", gone, now) is None
     one = RateTable(slots=[Slot(now, now + hour, 0.10)])
     assert coord._cycling("a", one, now) is None                          # one price is no spread to store across
+    # ---- what paid export leaves for the house is on top of the battery's own backup reserve, where it stops (#1153)
+    later = RateTable(slots=[Slot(now, now + 2 * hour, 0.30), Slot(now + 2 * hour, now + 3 * hour, 0.10)])
+    kept_back, usual = mgr.kept_back, coord.profile.expected_wh
+    coord.profile.expected_wh = lambda *a, **k: 1000.0
+    levels = []
+    for own in (0, 40):
+        mgr.kept_back = lambda did, own=own: own
+        levels.append(coord._export_keep_pct(later, now))
+    low = coord.adapters[0].config.caps.min_soc
+    assert low < levels[0] < 40 and levels[1] == levels[0] - low + 40, levels
+    mgr.kept_back, coord.profile.expected_wh = kept_back, usual
     print("prices   : run out: no export judgement, the user's keep level, no cycling figure")
 
     # ---- a sensor that gives only the price now (a smart meter's rate) and cheap hours typed in: the hours say what is cheap

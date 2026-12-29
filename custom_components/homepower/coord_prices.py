@@ -581,7 +581,7 @@ class PricesMixin:
         need = (self.profile.expected_wh(now, hours, guess=True) or 0.0) / self._given() if hours >= 0.5 else 0.0      # (what they lose on the way out too, #877)
         if not need or cap <= 0:
             return keep
-        base = max((a.config.caps.min_soc for a in self.adapters), default=0)
+        base = max((self._floor_pct(a) for a in self.adapters), default=0)       # (its own backup reserve too, #1153)
         return min(100, max(keep, base + int(-(-need * 100 // cap))))
 
     def _event_entities(self) -> list[str]:
