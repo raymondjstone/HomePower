@@ -43,7 +43,7 @@ QUOTAS = ("backupReverseSoc", "f32ShowSoc", "soc", "cmsBattSoc", "powGetBpCms", 
 RAISED_RESERVE = 85   # a reserve at or above this, with no saved original, is taken to be one HomePower raised (lower ones are the user's own)
 HANDBACK_QUIET_S = 600  # after a hand-back the cloud may still show the raised reserve for a while: no second hand-back in that time
 HOLD_RESERVE = 95  # STREAM accepts a backup reserve of 3-95 %; Hold raises the reserve to the current charge level
-TOLD_S = 180.0   # a reserve set from the panel is taken as set for this long, until the cloud shows it
+TOLD_S = 180.0   # a reserve set from the panel, or put back on a hand-back, is taken as set for this long, until the cloud shows it
 WROTE_KEPT = 8   # reserve levels HomePower wrote during one takeover, kept to recognise them at hand-back
 SELF_MODE = "SELF_CONSUMPTION"   # STREAM 5000 series operating modes: SELF_CONSUMPTION, AI_MODE, TIMER_TASK, POU_MODE
 
@@ -285,6 +285,7 @@ class EcoFlowStreamDriver:
         self._blocked_until = 0.0       # reading: backing off after a rate limit on a read
         self._cmd_blocked_until = 0.0   # commands: backing off after a rate limit or a refusal of one (reading goes on: a
                                         # model that refuses commands must not look offline)
+        self._back: dict[str, Any] | None = None       # what the last hand-back put back, as it was saved
         self._set_reserve: tuple[dict[str, Any], float] | None = None     # the reserve last set from the panel, and when
         self._cmd_error: str | None = None      # why: said again while backing off (a good read clears last_error)
 
@@ -321,7 +322,19 @@ class EcoFlowStreamDriver:
             self._orig = {**self._orig, "wrote": wrote}
         await self.api.command(self.sn, params, cmd_id=cmd_id)
 
-    def _ours(self, level: float | None, q: dict[str, Any] | None = None) -> bool:
+    def _still_ours(self, level: Any, q: dict[str, Any]) -> dict[str, Any] | None:
+        """Taking control soon after a hand-back: what was saved then, while the reading still shows what HomePower had set. The
+        cloud is up to a minute behind, and its own raised reserve would be saved as the user's (#1144)."""
+        if self._back is None or time.monotonic() - self._handed_at > TOLD_S:
+            return None
+        o = self._back
+        mode = o.get("mode") not in (None, SELF_MODE) and q.get("workMode") == SELF_MODE
+        return dict(o) if mode or self._ours(level if isinstance(level, (int, float)) else None, q, o.get("wrote")) else None
+
+    def _handed_back(self) -> None:
+        self._back, self._orig, self._handed_at = self._orig, None, time.monotonic()
+
+    def _ours(self, level: float | None, q: dict[str, Any] | None = None, wrote: list[int] | None = None) -> bool:
         """True when a reserve reading is one HomePower wrote during this takeover. The battery keeps a reserve between its
         discharge limit + 3 and its charge limit (95 at most on the Ultra), so a value HomePower wrote may show clamped into
         that range, or rounded: within a point of what was written, or of that clamped value, still counts. (Mistaking a
@@ -334,7 +347,7 @@ class EcoFlowStreamDriver:
         hi_soc: Any = max_chg if isinstance(max_chg, (int, float)) and max_chg > 0 else 100
         lo, hi = max(3, (lo_soc or 0) + 3), min(HOLD_RESERVE if "backupReverseSoc" in q else 100, hi_soc)
         return any(abs(level - w) <= 1 or abs(level - min(max(w, lo), max(lo, hi))) <= 1
-                   for w in (self._orig or {}).get("wrote", []))
+                   for w in ((self._orig or {}).get("wrote", []) if wrote is None else wrote))
 
     def _changed_by_user(self, what: str, now: object) -> None:
         _LOGGER.info("%s: the %s was changed (to %s) while HomePower held the battery, so the new setting is kept on hand-back",
@@ -673,24 +686,27 @@ class EcoFlowStreamDriver:
                 await self.api.command(self.sn, {"bpBackupConfig": reserve}, cmd_id=38)
             if mode:
                 await self.api.command(self.sn, {"workMode": mode}, cmd_id=38)
-            self._orig = None
-            self._handed_at = time.monotonic()
+            self._handed_back()
             return
         if desired.mode not in (Mode.HOLD, Mode.CHARGE):
             raise ValueError(f"EcoFlow STREAM cannot {desired.mode.value} through the API")
         if soc is None:
             raise ValueError("cannot hold or charge: the battery's charge level is not known yet")
+        retaken = False
         if self._orig is None:              # taking control: read what the user has now, before the first write, and save it
             q = self._told(await self._fresh())
             soc = cast(float, self._decode(q).soc if self._decode(q).soc is not None else soc)     # the fresh charge level for the Hold level too
             level = q.get("backupSoc")
             # "on" is None when the reading did not include the switch (EcoFlow's fallback request leaves it out): unknown, so
             # hand-back leaves the reserve alone rather than switching it off
-            self._orig = {"on": bool(q["backupSocOnOff"]) if "backupSocOnOff" in q else None,
+            back = self._still_ours(level if q.get("backupSocOnOff") else None, q)
+            retaken = back is not None and back.get("mode") not in (None, SELF_MODE)       # (its mode was put back, whatever is shown yet)
+            self._orig = back or {
+                          "on": bool(q["backupSocOnOff"]) if "backupSocOnOff" in q else None,
                           "level": int(level) if isinstance(level, (int, float)) else None,
                           "mode": q.get("workMode") if isinstance(q.get("workMode"), str) else None, "wrote": []}
             self._warned_unknown = False
-        if isinstance(q.get("workMode"), str) and q["workMode"] != SELF_MODE:
+        if isinstance(q.get("workMode"), str) and (q["workMode"] != SELF_MODE or retaken):
             await self.api.command(self.sn, {"workMode": SELF_MODE}, cmd_id=38)
         target: float = soc
         if desired.mode is Mode.CHARGE:
@@ -728,10 +744,11 @@ class EcoFlowStreamDriver:
         if desired.mode in (Mode.HOLD, Mode.CHARGE) and self._orig is None:
             # Taking control: read the reserve the user has now, before the first write, and save it, so Auto puts exactly
             # that back. (Even a high one: putting back what was there is leaving it as it was found.)
-            cur = _first(self._told(await self._fresh()), "backupReverseSoc")
+            q = self._told(await self._fresh())
+            cur = _first(q, "backupReverseSoc")
             if cur is None:
                 raise ValueError("could not read the battery's backup reserve, so nothing was changed (it is needed to hand the battery back)")
-            self._orig = {"reserve": int(cur), "wrote": []}
+            self._orig = self._still_ours(cur, q) or {"reserve": int(cur), "wrote": []}
             self._warned_unknown = False
         if desired.mode is Mode.HOLD:
             # Raise the reserve to where the battery is now: it stops discharging, and is not told to charge from the grid
@@ -764,8 +781,7 @@ class EcoFlowStreamDriver:
             # Only the reserve is put back: Hold and Charge never change the energy strategy, so the user's own (AI, time-of-use,
             # scheduled...) is still in place and is not touched.
             await self.api.command(self.sn, {"cfgBackupReverseSoc": int(saved)})
-            self._orig = None
-            self._handed_at = time.monotonic()
+            self._handed_back()
         elif desired.mode is Mode.CHARGE:
             # A reserve above the charge level makes the battery top itself up from the grid, at its own rate (the power
             # cannot be set). It stops when it reaches the reserve, so the reserve is the target (95 % at most).

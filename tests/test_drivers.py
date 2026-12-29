@@ -1,6 +1,7 @@
 """Drivers against a simulated Anker Modbus TCP device (real sockets) and a fake EcoFlow API."""
 import asyncio
 import struct
+import types
 from contextlib import asynccontextmanager
 
 import pytest
@@ -2805,3 +2806,39 @@ def test_older_solarbank_firmware_gives_its_live_power_for_the_setpoint():
             assert await at(d, -500) == (Mode.AUTO, None) and d._told is None
             await d.close()
     asyncio.run(go())
+
+
+def test_ecoflow_held_again_before_the_cloud_shows_the_hand_back(monkeypatch):
+    """#1144: the cloud is up to a minute behind, and HomePower's own raised reserve was saved as the user's."""
+    from hp.drivers import ecoflow as E
+
+    clock = [1e5]
+    monkeypatch.setattr(E, "time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+
+    async def go(quota, raised, shown):
+        d = eco(dict(quota))
+        await d.read()
+        await d.apply(Desired(Mode.CHARGE, target_soc=80))
+        d.api._q = {**quota, **raised}                       # the cloud shows it
+        await d.apply(Desired(Mode.AUTO))
+        clock[0] += 10
+        d.api.sent.clear()                                   # ...and still does, ten seconds after the hand-back
+        await d.apply(Desired(Mode.HOLD))
+        held = list(d.api.sent)
+        await d.apply(Desired(Mode.AUTO))
+        assert d.api.sent[-len(shown):] == shown
+        clock[0] += 10                                       # the user's own change in that time is what is saved
+        d.api._q = {**quota, **{k: 44 for k in ("backupReverseSoc", "backupSoc") if k in quota}}
+        await d.apply(Desired(Mode.HOLD))
+        assert d._orig.get("reserve", d._orig.get("level")) == 44
+        d._orig = None
+        d.api._q = {**quota, **raised}                       # long after, a reading is what is really there
+        clock[0] += 1000
+        await d.apply(Desired(Mode.HOLD))
+        assert d._orig.get("reserve", d._orig.get("level")) == 80
+        return held
+    asyncio.run(go({"soc": 60, "backupReverseSoc": 20}, {"backupReverseSoc": 80}, [{"cfgBackupReverseSoc": 20}]))
+    held = asyncio.run(go({"soc": 60, "backupSocOnOff": True, "backupSoc": 20, "workMode": "AI_MODE"},
+                          {"backupSoc": 80, "workMode": "SELF_CONSUMPTION"},
+                          [{"bpBackupConfig": {"backupSocOnOff": True, "backupSoc": 20}}, {"workMode": "AI_MODE"}]))
+    assert {"workMode": "SELF_CONSUMPTION"} in held          # put back meanwhile, whatever is still shown: set again
