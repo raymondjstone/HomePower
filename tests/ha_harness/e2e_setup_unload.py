@@ -157,6 +157,23 @@ async def main():
     assert {"homepower-2026-01-01.json", "homepower-2026-01-02.json", "my-notes.txt"} <= set(os.listdir(bdir)), "backup copies were deleted without being asked"
     kept = await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load()
     assert kept and kept["devices"], "data was erased without being asked"
+    # added again: the settings Home Assistant deleted with the entry come back too (#1098)
+    opts = dict(entry.options)
+    assert opts and kept["kept_settings"] == opts, kept.get("kept_settings")
+    from custom_components.homepower.manager import HomePowerManager
+    again = HomePowerManager(hass); await again.async_load()
+    assert again.kept_settings == opts and again.devices
+    given, real_first = [], HP.HomePowerManager.build
+    def stop_here(self): raise RuntimeError("far enough")
+    HP.HomePowerManager.build = stop_here
+    hass.config_entries.async_update_entry = lambda e, **k: given.append(k)
+    for have in ({}, {"price_peak": 1}):
+        fresh = __import__("types").SimpleNamespace(options=have, data={})
+        try: await HP.async_setup_entry(hass, fresh)
+        except RuntimeError as err: assert str(err) == "far enough", err
+    HP.HomePowerManager.build = real_first
+    del hass.config_entries.async_update_entry
+    assert given == [{"options": opts}], given
     object.__setattr__(entry, "options", {"erase_on_remove": True})
     await HP.async_remove_entry(hass, entry)
     assert await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_load() is None, "data was not erased"

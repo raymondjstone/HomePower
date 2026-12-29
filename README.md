@@ -1993,7 +1993,7 @@ battery first seen part-full is assumed to hold energy bought at the cheapest ra
 ## Removing HomePower
 
 Deleting HomePower in Settings > Devices & services hands any battery it is controlling back to its own control. Your
-batteries, EcoFlow keys, schedules, goals, scenes and history stay saved, so adding HomePower again restores everything.
+batteries, EcoFlow keys, schedules, goals, scenes, history and settings stay saved, so adding HomePower again restores everything.
 Removing HomePower also takes any import/export limits it wrote into an X1 back off (this needs the X1 to be reachable at
 that moment). Afterwards, check each battery's settings in the vendor app (work mode, backup reserve, operating mode, and
 on an X1 the limits and watchdog): see [What to check in the vendor app afterwards](#what-to-check-in-the-vendor-app-afterwards).

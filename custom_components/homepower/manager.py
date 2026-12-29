@@ -181,6 +181,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         data = stored or {}
         # nothing saved although HomePower was set up before (its copies say so): the file was damaged or lost (#1090)
         self.lost = stored is None or bool(data.get("lost"))
+        kept = data.get("kept_settings")                       # left by a removal; not saved again
+        self.kept_settings: dict[str, Any] = dict(kept) if isinstance(kept, dict) else {}
         def plain(key: str) -> dict[str, Any]:
             v = data.get(key)
             return v if isinstance(v, dict) else {}

@@ -72,6 +72,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: HomePowerConfigEntry) ->
 
     manager = HomePowerManager(hass)
     await manager.async_load()
+    if manager.kept_settings and not entry.options:         # removed and added again: its settings come back too (#1098)
+        hass.config_entries.async_update_entry(entry, options=manager.kept_settings)
     adapters, schedules, goals = manager.build()
     coordinator = HomePowerCoordinator(hass, entry, manager, adapters, schedules, goals)
     coordinator.set_meters(manager.build_meters())
@@ -396,7 +398,7 @@ async def _release_x1_limits_on_remove(hass: HomeAssistant) -> None:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """HomePower was deleted. Its batteries, schedules and history are kept (so adding it again restores everything)
+    """HomePower was deleted. Its batteries, schedules and history are kept and its settings are kept (so adding it again restores everything)
     unless the user ticked 'erase everything when HomePower is removed' in Settings. Any X1 limits it wrote are taken off."""
     _remove_panel(hass)
     try:
@@ -406,6 +408,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     from .voice import remove_sentences
     await remove_sentences(hass)        # Settings > Voice (#292): nothing would answer its sentences any more
     if not entry.options.get("erase_on_remove"):
+        try:
+            await _keep_settings(hass, entry)
+        except Exception:  # noqa: BLE001 - removal must always finish
+            _LOGGER.warning("could not keep HomePower's settings for when it is added again", exc_info=True)
         _LOGGER.info("HomePower removed; its saved batteries, schedules and history were kept")
         return
     from homeassistant.helpers.storage import Store
@@ -417,6 +423,15 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     except Exception:  # noqa: BLE001 - removal must always finish
         _LOGGER.warning("could not delete HomePower's daily backup copies", exc_info=True)
     _LOGGER.info("HomePower removed; its saved batteries, keys, schedules, history and backup copies were erased")
+
+
+async def _keep_settings(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Home Assistant deletes the settings with the entry: kept beside the batteries, for the next time it is added (#1098)."""
+    from homeassistant.helpers.storage import Store
+
+    store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+    if entry.options and (raw := await store.async_load()):
+        await store.async_save({**raw, "kept_settings": dict(entry.options)})
 
 
 def _erase_backups(folder: str) -> None:
