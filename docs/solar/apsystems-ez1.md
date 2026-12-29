@@ -16,10 +16,10 @@ One request per cycle, `GET /getOutputData`; `GET /getDeviceInfo` for its detail
 
 | HomePower field | Taken from | Checks and scaling | Used for |
 |---|---|---|---|
-| `solar_w` (channel `pv`) | `p1` + `p2` (W, each panel input) | Numbers or numeric strings; one missing → none. | Its card (Inverters tab); solar from another inverter (`solar_ext_w`): the house figure, solar used, forecast against what came, room for solar, diversion, reports. |
+| `solar_w` (channel `pv`) | `p1` + `p2` (W, each panel input) | Numbers or numeric strings; one missing → the other alone, both → none. | Its card (Inverters tab); solar from another inverter (`solar_ext_w`): the house figure, solar used, forecast against what came, room for solar, diversion, reports. |
 | `input_w` | `p1`, `p2` | — | Its card's details (each panel). |
-| `today_kwh` | `e1` + `e2` (kWh since start-up today) | Both needed. | Its card's details. |
-| `lifetime_kwh` | `te1` + `te2` (kWh) | Both needed. | Its card's details. |
+| `today_kwh` | `e1` + `e2` (kWh since start-up today) | One missing → the other alone. | Its card's details. |
+| `lifetime_kwh` | `te1` + `te2` (kWh) | One missing → the other alone. | Its card's details. |
 | `serial` | `/getDeviceInfo` → `deviceId` | — | Its card's details; finding it again. |
 | `firmware` | `devVer` | — | Its card's details. |
 | `min_w`, `max_w` | `minPower`, `maxPower` (W) | Missing → 30 W and 800 W. | The output limit's range. |
