@@ -42,6 +42,11 @@ def test_the_symbol_of_a_currency():
     assert [S.currency_symbol(c) for c in ("GBP", "eur", "NOK", "CHF", "", None)] == ["£", "€", "kr", "CHF", "£", "£"]
 
 
+def test_a_symbol_of_letters_stands_apart_from_the_amount():
+    from core.monthly import money
+    assert [money(-12.3, S.build({"currency": c}).currency) for c in ("£", "kr", "CHF", "")] == ["-£12.30", "-kr\u00a012.30", "-CHF\u00a012.30", "-£12.30"]
+
+
 def test_only_a_key_that_can_name_an_alert_can_be_silenced():
     from core.alerts import silenceable
     assert silenceable("offline:e") and silenceable("tariffdrift")
