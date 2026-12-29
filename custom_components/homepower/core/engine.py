@@ -836,7 +836,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             chargers, held = [], set()
             # Batteries selling (or held beside one that sells) take in what the sun alone sends over the limit too: the guard
             # charges only once every discharge is trimmed to nothing, and all of them on Hold would let it go out (#819)
-            spare = [d for d in w.devices if d.config.device_id in waiting or (d.config.device_id in discharging
+            # (nor is one with nothing to give in a grid event handed back while it takes that in: it was told so every other cycle, #1159)
+            spare = [d for d in w.devices if d.config.device_id in waiting or (
+                     (d.config.device_id in discharging or (x := res.wants.get(d.config.device_id)) is not None and x.mode is Mode.AUTO)
                      and res.reasons[d.config.device_id].startswith((EXPORT_REASON, EVENT_REASON)))]
             for d in free + spare:
                 c = d.config.caps

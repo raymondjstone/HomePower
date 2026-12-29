@@ -226,3 +226,20 @@ def test_export_guard_counts_the_charging_that_ends():
     # its charging alone is over the limit once it ends: another battery takes that in at once
     trims, charges = export_guard(0.0, 1500, {"d": 0.0}, [("c", 0.0, 3000, 1.0)], commanded={"d": 1500.0}, turning={"d": 2500.0})
     assert trims == {"d": 0} and charges == {"c": 1075}
+
+
+def test_an_empty_battery_goes_on_taking_in_what_is_over_the_export_limit_in_a_grid_event():
+    """The event handed it back each time the export limit had told it to charge: a command every cycle (#1159)."""
+    caps, told, grid, modes = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), None, -2500.0, []
+    for _ in range(6):
+        act = Actual(online=True, soc=10, power_w=-2500.0 - grid if told is None else float(told.power_w or 0), mode=told.mode if told else Mode.AUTO,
+                     set_power_w=told.power_w if told else None)
+        dev = DevIn(DeviceConfig("a", "a", "x", caps), act, commanded=told.mode if told else None, release_pending=told is not None)
+        told = compute(World(now=T0, devices=[dev], settings=Settings(export_limit_w=1500), grid_w=grid, grid_event=True)).wants["a"]
+        modes.append(told.mode)
+        grid = -2500.0 + (told.power_w or 0)
+        assert grid >= -1500
+    assert set(modes) == {Mode.CHARGE}, modes
+    # the sun gone again, it is handed back
+    dev = replace(dev, actual=replace(dev.actual, power_w=1000.0), commanded=Mode.CHARGE)
+    assert compute(World(now=T0, devices=[dev], settings=Settings(export_limit_w=1500), grid_w=800.0, grid_event=True)).wants["a"].mode is Mode.AUTO
