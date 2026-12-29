@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from math import isfinite
@@ -91,6 +91,7 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
     if ceiling_w is not None and len(needs) > 1:
         rank = {n.device_id: n.priority for n in needs}
         now_on = {n.device_id for n in needs if n.charging}
+        need_wh = {n.device_id: _need_wh(n, efficiency) for n in needs}
         ways = [plan]
         # a shared house limit: also shared by need, and with the battery that has the least time to spare first. One that gets
         # further is better; else one that costs clearly less (a slow battery pushed out of the cheap hours pays the dear rate, #724)
@@ -100,7 +101,7 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
                 continue            # it would leave a battery shorter that the user put before another
             ways.append(other)
             gain = sum(plan[1].values()) - sum(other[1].values())
-            if gain > MIN_REMAINING_WH or (gain >= -MIN_REMAINING_WH and (now_costs := _cost(plan[0], key)) - _cost(other[0], key) > CHEAPER * abs(now_costs)):
+            if gain > MIN_REMAINING_WH or (gain >= -MIN_REMAINING_WH and (now_costs := _cost(plan[0], key, need_wh)) - _cost(other[0], key, need_wh) > CHEAPER * abs(now_costs)):
                 plan = other
         # as good as the one chosen, and it stops nothing that is charging: that one, or a step in a level read in whole per cent
         # had them take turns (#1156)
@@ -108,15 +109,43 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
             return {k for k in now_on if not power_now(way[0], k, now)}
         # (a level read in whole per cent may be this far out: one point of the largest, #1163)
         margin = max(CARRY_ON_WH, *(n.capacity_wh / 100 / (n.efficiency or efficiency) for n in needs))
-        short, costs = sum(plan[1].values()) + margin, _cost(plan[0], key)
-        plan = next((x for x in ways if stopped(x) < stopped(plan) and sum(x[1].values()) <= short and _cost(x[0], key) - costs <= CARRY_ON_COST * abs(costs)), plan)
+        short, costs = sum(plan[1].values()) + margin, _cost(plan[0], key, need_wh)
+        plan = next((x for x in ways if stopped(x) < stopped(plan) and sum(x[1].values()) <= short and _cost(x[0], key, need_wh) - costs <= CARRY_ON_COST * abs(costs)), plan)
+        if plan[1]:
+            return _flat_out(now, plan[0], needs, ceiling_w, left or {}), plan[1]
     return plan
 
 
-def _cost(allocs: list[Alloc], key: Callable[[Slot], tuple[Any, ...]] | None) -> float:
-    """What a plan costs, in price x kWh; with another order asked for (carbon), by that order's own figure."""
-    return sum(a.power_w * (a.end - a.start).total_seconds() / 3.6e6 * (a.price if key is None else float(key(Slot(a.start, a.end, a.price))[0]))
-               for a in allocs)
+def _flat_out(now: datetime, allocs: list[Alloc], needs: list[Need], ceiling_w: int, left: dict[datetime, int]) -> list[Alloc]:
+    """The same energy in this half-hour, sooner, where the limit has room for it: the time left over is for a battery that would
+    end short. Charging at half power through the half-hour, the rest of the limit went unused (#1171)."""
+    present = [a for a in allocs if a.start <= now < a.end]
+    room = min([ceiling_w, *(left[a.start] for a in present if a.start in left)]) - sum(a.power_w for a in present)
+    out = [a for a in allocs if a not in present]
+    most = {n.device_id: n.max_charge_w for n in needs if not n.fixed_rate}
+    for a in present:
+        more = max(0, min(room, most.get(a.device_id, 0) - a.power_w))
+        room -= more
+        out.append(replace(a, power_w=a.power_w + more, end=a.start + (a.end - a.start) * a.power_w / (a.power_w + more)) if more else a)
+    return sorted(out, key=lambda a: (a.start, a.device_id))
+
+
+def _need_wh(n: Need, efficiency: float) -> float:
+    return max(0.0, (n.target_soc - n.soc) / 100 * n.capacity_wh) / (n.efficiency or efficiency)
+
+
+def _cost(allocs: list[Alloc], key: Callable[[Slot], tuple[Any, ...]] | None, need_wh: dict[str, float] | None = None) -> float:
+    """What a plan costs, in price x kWh; with another order asked for (carbon), by that order's own figure. `need_wh`: what each
+    battery still takes. One that picks its own rate is booked for whole half-hours and stops at its target: counted in full, that
+    changed which way of sharing was the cheapest at every per cent, and two batteries took turns all day (#1170)."""
+    left, total = dict(need_wh or {}), 0.0
+    for a in sorted(allocs, key=lambda a: a.start):
+        wh = a.power_w * (a.end - a.start).total_seconds() / 3600
+        if need_wh is not None:
+            wh = min(wh, left[a.device_id])
+            left[a.device_id] -= wh
+        total += wh / 1000 * (a.price if key is None else float(key(Slot(a.start, a.end, a.price))[0]))
+    return total
 
 
 def _unit_price(allocs: list[Alloc]) -> float:
@@ -129,7 +158,7 @@ def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot
           efficiency: float, share: bool, key: Callable[[Slot], tuple[Any, ...]] | None = None,
           spread: bool = False, tight: bool = False, left: dict[datetime, int] | None = None) -> tuple[list[Alloc], dict[str, float]]:
     eff = {n.device_id: n.efficiency or efficiency for n in needs}
-    remaining = {n.device_id: max(0.0, (n.target_soc - n.soc) / 100 * n.capacity_wh) / eff[n.device_id] for n in needs}
+    remaining = {n.device_id: _need_wh(n, efficiency) for n in needs}
     maxw = {n.device_id: n.max_charge_w for n in needs}
     least = {n.device_id: min(MIN_REMAINING_WH, LEAST_SHARE * n.capacity_wh) for n in needs}
     first = {n.device_id: n.priority for n in needs}

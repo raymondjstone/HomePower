@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from core.planner import Need, _cost, _plan, plan_charge, power_now
+from core.planner import Alloc, Need, _cost, _plan, plan_charge, power_now
 from core.rates import Slot
 
 NOW = datetime(2026, 12, 1, 20, 0, tzinfo=timezone.utc)
@@ -365,3 +365,49 @@ def test_a_schedules_total_is_not_split_again_at_every_reading(mode):
     assert told((9, 10), (1200, 1200)) == told((10, 9), (1200, 1200)) == (1200, 1200)
     assert told((10, 30), (1200, 1200)) == (600, 1800)                              # far from fair: split again
     assert told((9, 10), (1200, 0)) != (1200, 0) and sum(told((9, 10), (1200, 0))) == 2400
+
+
+def _run(soc, prices):
+    """Two batteries on a 3 kW limit, one of which picks its own rate, planned again every minute until the deadline: (levels, changes)."""
+    slots = [Slot(NOW + i * HALF, NOW + (i + 1) * HALF, prices(i)) for i in range(12)]
+    soc, on, changes = {"set": soc[0], "own": soc[1]}, {"set": 3000}, 0
+    for minute in range(360):
+        now = NOW + timedelta(minutes=minute)
+        needs = [Need(d, int(soc[d]), 6000, 3000, 100, fixed_rate=d == "own", charging=d in on, set_w=on.get(d, 0)) for d in soc]
+        allocs, _ = plan_charge(now, slots[-1].end, needs, slots, 3000)
+        new = {d: w for d in soc if (w := power_now(allocs, d, now))}
+        assert sum(new.values()) <= 3000
+        changes += set(new) != set(on)
+        on = new
+        for d, w in on.items():
+            soc[d] = min(100.0, soc[d] + w / 60 * 0.92 / 60)
+    return soc, changes
+
+
+def test_a_battery_that_picks_its_own_rate_does_not_trade_places_with_another_at_every_step():
+    """Whole half-hours were counted in the cost though it stops at its target, so the cheapest way of sharing changed all day (#1170)."""
+    soc, changes = _run((38.0, 55.0), lambda i: 0.10 + 0.02 * (i // 2))
+    assert min(soc.values()) > 99.5 and changes <= 4, (soc, changes)          # (it was 9)
+
+
+@pytest.mark.parametrize("start", [(20.0, 20.0), (44.0, 47.0), (30.0, 62.0)])
+def test_the_limit_is_not_half_used_while_another_battery_goes_short(start):
+    """Half power through the half-hour, though the other could only start once this one is done: it ended short of its target (#1171)."""
+    soc, _ = _run(start, lambda i: 0.30 - 0.01 * (i // 2))
+    assert min(soc.values()) > 99.5, soc
+
+
+def test_one_goes_flat_out_now_where_another_would_end_short_and_leaves_what_others_have_booked():
+    needs = [Need("set", 87, 6000, 3000, 100, charging=True, set_w=1700), Need("own", 67, 6000, 3000, 100, fixed_rate=True)]
+    two = SLOTS[8:10]
+    allocs, unmet = plan_charge(two[0].start, two[1].end, needs, two, 3000)
+    mine = next(a for a in allocs if a.device_id == "set")
+    assert unmet and mine.power_w == 3000 and mine.end < two[0].end
+    allocs, unmet = plan_charge(two[0].start, two[1].end, needs, two, 3000, left={two[0].start: 2000})
+    assert unmet and power_now(allocs, "set", two[0].start) == 2000
+
+
+def test_what_a_plan_costs_counts_no_more_than_the_battery_takes():
+    whole = [Alloc("own", s.start, s.end, 3000, s.price) for s in (SLOTS[8], SLOTS[7])]       # 0.07, and 0.30 before it
+    assert _cost(whole, None) == pytest.approx(1.5 * 0.37)
+    assert _cost(whole, None, {"own": 2000.0}) == pytest.approx(1.5 * 0.30 + 0.5 * 0.07)
