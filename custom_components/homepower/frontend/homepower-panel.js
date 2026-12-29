@@ -633,6 +633,15 @@ ${esc(where)}</pre></div>`;
     if (this._modal && t.closest && t.closest("#modal") && !/^(close|edit-battery|battery-details|hist.*|socdur|setting-set|ha-set)$/.test(act || "")) this._modalEdited = true;
   }
 
+  // The first of these number boxes holding what its own limits do not allow, said in words ("": all of them are fine, #1125).
+  _outOfRange(...ids) {
+    for (const e of ids.map((id) => this.shadowRoot.getElementById(id))) {
+      const lo = +e.min, hi = +e.max;
+      if (!e.value.trim() ? e.validity && e.validity.badInput : !(+e.value >= lo && +e.value <= hi)) return _t("panel.enter_a_number_from_to", { what: e.closest(".f").querySelector("label").textContent, lo, hi });
+    }
+    return "";
+  }
+
   _err(m) { const e = this.shadowRoot.getElementById("m-err"); if (e) e.textContent = m; }
 
   _blankSchedule(tpl) {
@@ -783,6 +792,8 @@ ${esc(where)}</pre></div>`;
         const ids = [...r.querySelectorAll('input[name="o-dev"]:checked')].map((x) => x.value);
         if (!ids.length) return this._err(_t("panel.pick_at_least_one_battery"));
         const charging = mode === "charge", moving = charging || mode === "discharge";
+        const wrong = this._outOfRange(...(moving ? ["o-pw"] : []), ...(charging ? ["o-soc"] : []));
+        if (wrong) return this._err(wrong);
         const num = (id) => { const v = r.getElementById(id).value.trim(); return v === "" ? null : +v; };     // a cleared box means "not set", not 0
         if (!(await this._call({ type: "homepower/override", device_ids: ids, mode, power_w: moving ? num("o-pw") : null,
               target_soc: charging ? num("o-soc") : null, minutes: +r.getElementById("o-min").value }))) return;
@@ -882,6 +893,8 @@ ${esc(where)}</pre></div>`;
       case "whatif-run": {
         const r = this.shadowRoot, g = (k, d = 0) => { const v = r.getElementById("wi-" + k).value; return v === "" ? d : +v; };
         const inn = { br: g("br"), bc: g("bc"), ar: g("ar"), ac: g("ac"), ak: g("ak"), as: g("as", 100) };     // (an emptied solar box: no change)
+        const wrong = this._outOfRange("wi-br", "wi-bc", "wi-ar", "wi-ac", "wi-ak", "wi-as");
+        if (wrong) { this._whatif = { in: inn, error: wrong }; return this._render(); }
         try {
           const res = await this._hass.callWS({ type: "homepower/whatif", days: 30, base: { reserve: inn.br, cheap: inn.bc },
             alt: { reserve: inn.ar, cheap: inn.ac, add_kwh: inn.ak, solar_pct: inn.as } });    // (#363: more battery, more solar)

@@ -163,7 +163,7 @@ export default (U) => {
         : `<label><input type="checkbox" name="o-dev" value="${esc(d.device_id)}" ${d.device_id === did ? "checked" : ""}>${esc(d.name)}</label>`).join("")}</div>
       <h3>${_t("schedules.what_to_do")}</h3>
       <div class="seg-pick">${Object.entries(MODES).map(([k, m]) => `<label style="--c:${m.color}"><input type="radio" name="o-mode" value="${k}" ${k === "charge" ? "checked" : ""}><ha-icon icon="${m.icon}" style="color:${U.INK[k] || m.color}"></ha-icon><span>${m.label}</span></label>`).join("")}</div>
-      <div class="f"><label>${_t("schedules.power_w_for_charge_discharge")}</label><input type="number" id="o-pw" min="0" step="100" value="3000"></div>
+      <div class="f"><label>${_t("schedules.power_w_for_charge_discharge")}</label><input type="number" id="o-pw" min="0" max="50000" step="100" value="3000"></div>
       <div class="two"><div class="f"><label>${_t("schedules.stop_charging_at_soc")}</label><input type="number" id="o-soc" min="0" max="100" value="100"></div>
         <div class="f"><label>${_t("schedules.for_how_long")}</label><select id="o-min"><option value="30">${_t("schedules.30_minutes")}</option><option value="60" selected>${_t("schedules.1_hour")}</option><option value="120">${_t("schedules.2_hours")}</option><option value="240">${_t("schedules.4_hours")}</option><option value="720">${_t("schedules.12_hours")}</option></select></div></div>
       <div class="err" id="m-err" role="alert"></div>

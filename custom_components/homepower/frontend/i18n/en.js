@@ -1473,6 +1473,7 @@ export default {
  "panel.delete_scene": "Delete scene \"{id}\"?",
  "panel.delete_schedule": "Delete schedule \"{id}\"?",
  "panel.diagnostics": "Diagnostics",
+ "panel.enter_a_number_from_to": "{what}: enter a number from {lo} to {hi}",
  "panel.flow": "Flow",
  "panel.for_this_battery_only": " for this battery only",
  "panel.for_this_inverter_only": " for this inverter only",

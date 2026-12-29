@@ -131,6 +131,20 @@ const mc = card("Month by month");
 check(!!mc && mc.textContent.includes("11-2026") && !mc.textContent.includes("2026-11 ") && mc.textContent.includes("£21.50") && mc.textContent.includes("(3 days)") && mc.querySelector("a[download]"), "Insights: month by month with a CSV, a month so far marked by its days");
 el.live = { ...el.live, monthly: [{ ...el.live.monthly[0], days: 1 }, el.live.monthly[1]] }; el._lastHtml = null; el._render();
 check(card("Month by month").textContent.includes("(1 day)"), "a month on its first day: '(1 day)'");
+// ---- a number that cannot be, said in words with the box's name and limits, and not sent (#1125)
+{
+  el._render(); $("#wi-ar").value = "120"; sent.length = 0;
+  click($("[data-act=whatif-run]")); await tick();
+  const said = card("What if").textContent;
+  check(!sent.some((m) => m.type === "homepower/whatif") && /: enter a number from 0 to 100/.test(said) && $("#wi-ar").value === "120", "What if: a reserve of 120 % is refused in words");
+  el._whatif = null; el._overrideModal(el.data.devices[0].device_id);
+  const go = async (mode, pw, soc) => { $(`input[name=o-mode][value=${mode}]`).checked = true; $("#o-pw").value = pw; $("#o-soc").value = soc; $("#m-err").textContent = ""; sent.length = 0;
+    click($("[data-act=save-override]")); await tick(); return [$("#m-err") ? $("#m-err").textContent : "", sent.some((m) => m.type === "homepower/override")]; };
+  const a = await go("charge", "-1", "100"), b = await go("discharge", "60000", "100"), c = await go("charge", "3000", "101"), d = await go("discharge", "3000", "101");
+  check(/enter a number from 0 to 50000/.test(a[0]) && !a[1] && /50000/.test(b[0]) && !b[1] && /from 0 to 100$/.test(c[0]) && !c[1], "override: an impossible power or level is refused in words: " + JSON.stringify([a, b, c]));
+  check(d[1], "override: a box its mode does not use is not in the way");
+  el._closeModal(); el.tab = "insights"; el._lastHtml = null; el._render();
+}
 // ---- the what-if with more battery and solar (#363): the boxes go in the request; an emptied solar box is no change
 el._render();
 $("#wi-ak").value = "5"; $("#wi-as").value = "";
