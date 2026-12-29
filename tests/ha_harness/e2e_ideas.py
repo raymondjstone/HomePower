@@ -841,6 +841,13 @@ async def appliances(h):
     assert ap_core.load({"x": {**r9.dump(), "id": "x", "state": "stopping"}})["x"].state == "stopping"   # kept over a restart
     v3 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
     hass.services.async_remove("homeassistant", "turn_on")
+    was = hass.states.get("switch.dishwasher").state
+    hass.states.async_set("switch.dishwasher", "on")          # it went on, though the command failed: it runs (#1150)
+    before = coord.appliances[v3["id"]].state
+    await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
+    assert coord.appliances[v3["id"]].state == "running", coord.appliances[v3["id"]]
+    coord.appliances[v3["id"]].state = before
+    hass.states.async_set("switch.dishwasher", was if was != "on" else "off")
     await coord._run_appliances(dtm.datetime.fromisoformat(v3["start"]))
     assert coord.appliances[v3["id"]].state == "failed" and "could not switch on" in coord.appliances[v3["id"]].note
     # a switch that never answers: the run fails after the time limit instead of holding up the cycle

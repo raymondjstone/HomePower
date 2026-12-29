@@ -153,6 +153,8 @@ class ApplianceMixin:
             if how == "off":     # left on, it may run for hours at any price: tried again until it goes (a moment's outage)
                 self._off_tried()[run.id] = _time.monotonic()
                 run.state, run.note = "stopping", f"could not switch off: {str(err) or 'no answer'}; trying again"
+            elif (st := self.hass.states.get(run.entity_id)) is not None and st.state == "on":
+                return True          # it went on all the same: it runs, and is switched off at its end (#1150)
             elif run.note != "cancelled":            # (cancelled meanwhile: it stays that)
                 run.state, run.note = "failed", f"could not switch on: {str(err) or 'no answer'}"
             return False
