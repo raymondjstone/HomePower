@@ -117,7 +117,7 @@ click(card("Run an appliance at the cheapest time").querySelector("[data-act=app
 check(sent.some((m) => m.type === "homepower/appliance/plan" && m.minutes === 90 && m.by === "06:30" && m.switch_off === false), "Plan it sends the switch, run time, deadline and whether to switch off");
 el.live = { ...el.live, appliances: [{ id: "r1", entity_id: "switch.dishwasher", name: "Dishwasher", minutes: 120, start: "2026-12-04T02:00:00+00:00", price: 0.08, state: "waiting", note: "" }] }; el._render();
 sent.length = 0; click(card("Run an appliance at the cheapest time").querySelector("[data-act=appliance-cancel]")); await tick();
-check(sent.some((m) => m.type === "homepower/appliance/cancel" && m.id === "r1"), "Cancel sends the run");
+check(sent.some((m) => m.type === "homepower/appliance/cancel" && m.run_id === "r1" && m.id === undefined), "Cancel sends the run");
 let alerted = ""; w.alert = globalThis.alert = (m) => { alerted = m; };
 $("#ap-entity").value = ""; sent.length = 0; click(card("Run an appliance at the cheapest time").querySelector("[data-act=appliance-plan]")); await tick();
 check(!sent.length && /Pick the switch/.test(alerted), "no switch picked: nothing sent, and it says why");

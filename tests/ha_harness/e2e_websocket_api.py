@@ -49,7 +49,7 @@ async def main():
 
     async def call(type_, **kw):
         n[0] += 1
-        msg = {"id": n[0], "type": type_, **kw}
+        msg = {**kw, "id": n[0], "type": type_}          # (the number over anything of that name, as Home Assistant's client does: #1091)
         handler, schema = cmds[type_]
         out.pop("r", None)
         handler(hass, conn, msg if schema is False else schema(msg))
@@ -434,8 +434,8 @@ async def main():
     run = await must("homepower/appliance/plan", entity_id="switch.washer", minutes=60, by="07:00")
     assert run["state"] == "waiting" and run["entity_id"] == "switch.washer", run
     assert (await call("homepower/appliance/plan", entity_id="light.x", minutes=60, by="07:00"))[0] == "err"
-    await must("homepower/appliance/cancel", id=run["id"])
-    assert (await call("homepower/appliance/cancel", id=run["id"]))[0] == "err"
+    await must("homepower/appliance/cancel", run_id=run["id"])
+    assert (await call("homepower/appliance/cancel", run_id=run["id"]))[0] == "err"
     print("appliance: planned and cancelled over the websocket; a non-switch and a second cancel are refused")
 
     await coord.async_close(); srv.close(); await srv.wait_closed()

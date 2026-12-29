@@ -902,7 +902,7 @@ ${esc(where)}</pre></div>`;
         return;
       }
       case "appliance-cancel":
-        if (await this._call({ type: "homepower/appliance/cancel", id }, (m) => alert(m))) await this._reload();
+        if (await this._call({ type: "homepower/appliance/cancel", run_id: id }, (m) => alert(m))) await this._reload();
         return;
       case "trial-stop":
         if (await this._call({ type: "homepower/trial/stop", device_id: id, keep: t.dataset.keep === "1" }, (m) => alert(m))) await this._reload();

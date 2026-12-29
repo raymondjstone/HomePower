@@ -1080,13 +1080,14 @@ async def ws_appliance_plan(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
         raise ValidationError(str(err)) from err
 
 
-@websocket_api.websocket_command({vol.Required("type"): "homepower/appliance/cancel", vol.Required("id"): str})
+# (run_id, not id: that is the message's own number, which Home Assistant's client puts over whatever was there: #1091)
+@websocket_api.websocket_command({vol.Required("type"): "homepower/appliance/cancel", vol.Required("run_id"): str})
 @websocket_api.require_admin
 @websocket_api.async_response
 @_guard
 async def ws_appliance_cancel(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     try:
-        await _coord(hass).cancel_appliance(msg["id"])
+        await _coord(hass).cancel_appliance(msg["run_id"])
     except ValueError as err:
         raise ValidationError(str(err)) from err
     return {}
