@@ -93,6 +93,21 @@ def clear_notifications(hass: Any) -> None:
         _LOGGER.debug("could not take old notifications down", exc_info=True)
 
 
+def tell_still_held(hass: Any, names: list[str]) -> None:
+    """Batteries HomePower had set and could not hand back, and never will now (deleted, or HomePower removed): the user is
+    told, not only the log (#1100)."""
+    try:
+        from homeassistant.components import persistent_notification as pn
+
+        one = len(names) == 1
+        pn.async_create(hass, f"{', '.join(names)} did not answer, so HomePower could not hand {'it' if one else 'them'} back to {'its' if one else 'their'} "
+                        f"own control before letting go. {'It' if one else 'They'} may stay on the last command (hold, charge or discharge): "
+                        f"once {'it answers' if one else 'they answer'} again, choose {'its' if one else 'their'} usual mode in the maker's app.",
+                        title="HomePower", notification_id="homepower_still_held")
+    except Exception:  # noqa: BLE001 - what it is about goes on without it
+        _LOGGER.debug("could not create the notification", exc_info=True)
+
+
 def x1_limits_take(state: dict[str, Any], did: str) -> tuple[dict[str, Any], dict[str, Any]]:
     """The X1 limits HomePower wrote for a battery ({"export": W}) and what those slots had before ({"export": [mode, W]}),
     taken out of the saved state (put them back with x1_limits_keep). Kept as flag keys so they survive a restart:

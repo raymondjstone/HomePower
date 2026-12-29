@@ -140,6 +140,28 @@ async def main():
         assert coord2.last_result.reasons["b"].startswith("schedule")                   # (what it would do, were it not for that)
         await mgr.set_paused(False)
     print("5 safe mode  : a battery that did not answer is handed back when it does, whatever the plan wants")
+
+    # --- 6: it stops answering while forced, and then HomePower is removed, or the battery deleted: the user is told (#1100)
+    from homeassistant.components import persistent_notification as pn
+    import custom_components.homepower as HP
+    hass2 = mgr.hass
+    notes = pn._async_get_or_create_notifications(hass2)
+    for _ in range(2):
+        coord2._snap.devices["b"].last_apply = None
+        await coord2._async_update_data()
+    assert dev2.hold[10064] == 3 and "b" in mgr.forced
+    await mgr._save()
+    await HP._tell_still_held(hass2)
+    text = notes.pop("homepower_still_held")["message"]
+    assert text.startswith(mgr.devices["b"]["name"]) and "did not answer" in text, text
+    drv2.client.write_register = drv2.client.write_multiple = boom
+    coord2._snap.devices["b"].actual = None
+    await mgr.delete_device("b")
+    assert "homepower_still_held" in notes and "b" not in mgr.devices
+    notes.clear()
+    await HP._tell_still_held(hass2)
+    assert not notes                                                                    # nothing held any more: nothing said
+    print("6 gone       : a battery that could not be handed back is named to the user")
     print("E2E_HANDBACK OK")
     await coord2.async_close()
     await mgr.async_close()

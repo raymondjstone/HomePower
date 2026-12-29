@@ -888,6 +888,9 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
                 # reachable but refused: deleting now would abandon it in a forced mode with nothing left to retry
                 raise ValidationError("this battery is being held by HomePower and could not be handed back to its own control just now. "
                                       "Try again in a minute (or use Safe mode first); it was not deleted.")
+            from .coord_base import tell_still_held
+
+            tell_still_held(self.hass, [str((self.devices.get(device_id) or {}).get("name") or device_id)])
         self.register_notes.pop(device_id, None)
         gone = self.devices.pop(device_id, None) or {}
         from .core.warranty import without_samples

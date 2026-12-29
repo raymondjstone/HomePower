@@ -407,6 +407,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
         _LOGGER.warning("could not check for X1 limits HomePower wrote", exc_info=True)
     from .voice import remove_sentences
     await remove_sentences(hass)        # Settings > Voice (#292): nothing would answer its sentences any more
+    try:
+        await _tell_still_held(hass)
+    except Exception:  # noqa: BLE001 - removal must always finish
+        _LOGGER.debug("could not look for batteries still held", exc_info=True)
     if not entry.options.get("erase_on_remove"):
         try:
             await _keep_settings(hass, entry)
@@ -423,6 +427,19 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     except Exception:  # noqa: BLE001 - removal must always finish
         _LOGGER.warning("could not delete HomePower's daily backup copies", exc_info=True)
     _LOGGER.info("HomePower removed; its saved batteries, keys, schedules, history and backup copies were erased")
+
+
+async def _tell_still_held(hass: HomeAssistant) -> None:
+    """Batteries the unload could not hand back (not answering): nothing tries again once HomePower is gone (#1100)."""
+    from homeassistant.helpers.storage import Store
+
+    from .coord_base import tell_still_held
+
+    store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
+    raw = await store.async_load() or {}
+    held = set(raw.get("forced") or [])
+    if names := [str(d.get("name") or d["device_id"]) for d in raw.get("devices") or [] if d.get("device_id") in held]:
+        tell_still_held(hass, names)
 
 
 async def _keep_settings(hass: HomeAssistant, entry: ConfigEntry) -> None:
