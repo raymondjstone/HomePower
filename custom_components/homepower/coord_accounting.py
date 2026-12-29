@@ -474,8 +474,8 @@ class AccountingMixin:
                 continue
             w: float | None = None
             if want is not None and want.mode is not Mode.AUTO:
-                rate = (want.power_w or self.rate_learner.rates.get(did) or caps.max_charge_w) if want.mode is Mode.CHARGE \
-                    else (want.power_w or caps.max_discharge_w)
+                most = (self.rate_learner.rates.get(did) or caps.max_charge_w) if want.mode is Mode.CHARGE else caps.max_discharge_w
+                rate = most if want.power_w is None else want.power_w        # (0 W asked for is 0 W, #1135)
                 full = want.mode is Mode.CHARGE and want.target_soc is not None and act.soc is not None and act.soc >= want.target_soc
                 w = 0.0 if want.mode is Mode.HOLD or full else float(rate) * (1 if want.mode is Mode.CHARGE else -1)
                 if want.mode is Mode.HOLD and not caps.power_control:

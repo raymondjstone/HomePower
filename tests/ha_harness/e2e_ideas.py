@@ -243,6 +243,13 @@ async def shadow(h):
         coord._record_shadow(now, 2000.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=300.0)}, coord._rates(), -300.0)
     assert coord.shadow.days[day]["b"]["e"] == 0, coord.shadow.days
     bat.config.caps = real_caps
+    # told 0 W it does nothing: not its full power (#1135)
+    for zero in (Desired(Mode.CHARGE, 0), Desired(Mode.DISCHARGE, 0)):
+        coord.shadow = type(coord.shadow)()
+        coord.shadow_wants = {"b": zero}
+        for i in range(3):
+            coord._record_shadow(now, 2300.0 + i * 10, {"b": Actual(online=True, soc=50.0, power_w=0.0)}, coord._rates(), 300.0)
+        assert coord.shadow.days[day]["b"]["e"] == 0, (zero, coord.shadow.days)
     # ... and charging at its own charge limit (#1059)
     full = {}
     for limits in (None, (51, 10, None, False)):
