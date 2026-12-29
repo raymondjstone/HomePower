@@ -7,6 +7,7 @@ import logging
 import json
 import os
 import threading
+import zlib
 from inspect import signature
 from pathlib import Path
 
@@ -50,6 +51,31 @@ def _asset_tag() -> str:
 
 
 ASSET_TAG = _asset_tag()
+
+
+def _compress_assets(folder: Path) -> None:
+    """A .gz beside each of the page's scripts: Home Assistant's web server sends it instead to a browser that takes it, about a
+    third of the size (#1104). One left from other files would be sent in their place, so each is checked, and removed when it
+    cannot be made again."""
+    import gzip
+
+    for path in folder.rglob("*.js"):
+        packed, tmp = path.with_name(path.name + ".gz"), path.with_name(path.name + ".gz.tmp")
+        try:
+            raw = path.read_bytes()
+            try:
+                if gzip.decompress(packed.read_bytes()) == raw:
+                    continue
+            except (OSError, EOFError, zlib.error):          # none yet, or a damaged one
+                pass
+            tmp.write_bytes(gzip.compress(raw, 9, mtime=0))
+            tmp.replace(packed)
+        except OSError:                                      # a folder that cannot be written: sent as they are
+            for left in (packed, tmp):
+                try:
+                    left.unlink(missing_ok=True)
+                except OSError:
+                    pass
 PLATFORMS = ["binary_sensor", "calendar", "sensor", "switch"]
 
 
@@ -260,6 +286,7 @@ async def _async_setup_ui_api(hass: HomeAssistant, domain_data: dict[str, Any]) 
         from . import websocket_api
 
         websocket_api.async_register(hass)
+        await hass.async_add_executor_job(_compress_assets, Path(__file__).parent / "frontend")
         # Cached by the browser: every URL carries ASSET_TAG (the version and a hash of the files), so a changed file gets a
         # new URL. Without caching, each visit to the sidebar panel re-fetched all its files before showing anything.
         await hass.http.async_register_static_paths(

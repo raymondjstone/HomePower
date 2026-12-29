@@ -9,6 +9,9 @@ __pycache__/
 .coverage
 .coveragerc
 node_modules/
+# made at start beside the page's files (#1104)
+*.js.gz
+*.js.gz.tmp
 .ha-venvs/
 .coverage.*
 /docs/Interfaces/Anker
