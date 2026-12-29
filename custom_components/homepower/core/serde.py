@@ -162,6 +162,11 @@ def fill_from_probe(raw: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]
     return out
 
 
+def with_safe_floor(raw: dict[str, Any]) -> dict[str, Any]:
+    """No minimum typed, and none the battery reports: 10 %, never 0 (an empty box is sent as "", #1133)."""
+    return {**raw, "min_soc": 10} if raw.get("min_soc") in (None, "") else raw
+
+
 _HOST = re.compile(r"[A-Za-z0-9.:-]{1,253}")              # an IP address (v4 or v6) or a host name: nothing else may ride along
 _TEXT = re.compile(r"[A-Za-z0-9._@-]{1,128}")             # an id or a user name, as it is put into a topic or a header (no MQTT wildcard)
 
@@ -344,6 +349,9 @@ def schedule_from_dict(d: dict[str, Any]) -> ScheduleEntry:
     cond = str(d.get("condition_entity") or "").strip() or None
     if all_day and not cond:
         raise ValidationError("an all-day schedule needs a condition entity (otherwise it never stops)")
+    for key in () if all_day else ("start", "end"):
+        if key in d and d[key] in (None, ""):       # a box cleared: not midnight without a word (#1134)
+            raise ValidationError(f"the {key} time is missing")
     start, end = _time(d.get("start") or "00:00", "start"), _time(d.get("end") or "23:59", "end")
     if start == end and not all_day:
         raise ValidationError("start and end must differ")

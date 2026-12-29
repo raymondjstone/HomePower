@@ -137,3 +137,22 @@ def test_stream_batteries_are_planned_at_what_they_charge_at():
     assert right_charge_w(old) == {**old, "max_charge_w": 1050} and old["max_charge_w"] == 2300
     for kept in ({**old, "max_charge_w": 900}, {**old, "kind": "ecoflow_stream_ac_5000"}, {"max_charge_w": 2300}, {**old, "kind": []}):
         assert right_charge_w(kept) is kept
+
+
+def test_a_blank_minimum_is_a_safe_one():
+    # #1133: the form sends an empty box as "", which was saved as 0 %
+    from core.serde import with_safe_floor
+
+    for blank in ({**DEV, "min_soc": ""}, {**DEV, "min_soc": None}, {k: v for k, v in DEV.items() if k != "min_soc"}):
+        assert device_from_dict(with_safe_floor(blank)).caps.min_soc == 10
+    typed = {**DEV, "min_soc": 0}
+    assert with_safe_floor(typed) is typed
+
+
+@pytest.mark.parametrize("key", ["start", "end"])
+def test_a_schedule_with_a_time_cleared_is_refused(key):
+    # #1134: it ran from midnight, or until midnight, without a word
+    for blank in ("", None):
+        with pytest.raises(ValidationError, match=f"the {key} time is missing"):
+            schedule_from_dict({**SCH, key: blank})
+        assert schedule_from_dict({**SCH, key: blank, "all_day": True, "condition_entity": "binary_sensor.x"}).all_day

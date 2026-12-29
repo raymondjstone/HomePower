@@ -146,6 +146,9 @@ async def main():
         await mgr.delete_schedule("gone")
         res = await coord.test_control("delta")
         assert not res["ok"] and len(res["steps"]) == 1 and "read only" in res["steps"][0]["detail"] and not inv.sent, res
+        # the form's Minimum SOC box left empty: 10 %, not 0 (#1133)
+        await mgr.save_device({**mgr.devices["solis"], "min_soc": ""})
+        assert mgr.devices["solis"]["min_soc"] == 10, mgr.devices["solis"]
     finally:
         C.asyncio = real
         await h.stop()

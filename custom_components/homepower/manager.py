@@ -31,6 +31,7 @@ from .core.serde import (check_new_device, check_watts,
     current_abilities,
     device_to_dict,
     fill_from_probe,
+    with_safe_floor,
     goal_from_dict,
     goal_to_dict,
     schedule_from_dict,
@@ -651,7 +652,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         profile = PROFILE_BY_ID.get(raw.get("kind"), PROFILE_BY_ID["custom"])
         driver = profile["driver"]
         if driver == "entities":
-            return raw
+            return with_safe_floor(raw)
         need = ("capacity_wh", "max_charge_w", "max_discharge_w", "min_soc")
         if all(raw.get(k) not in (None, "") for k in need):
             return raw
@@ -663,8 +664,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             # No power setpoint exists, so these only size the plan: a per-model estimate (editable), nothing for discharge.
             raw.setdefault("max_charge_w", int(profile.get("default_charge_w", 0)))
             raw.setdefault("max_discharge_w", 0)
-        raw.setdefault("min_soc", 10)  # safe floor if the battery doesn't report one
-        return raw
+        return with_safe_floor(raw)
 
     @staticmethod
     def _map_controls(raw: dict[str, Any]) -> bool:
