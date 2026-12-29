@@ -1,14 +1,18 @@
-"""The charge level the decisions are made with: a battery's own reading without its flicker and its short gaps (#1184).
+"""The readings the decisions are made with: a battery's own without its flicker and its short gaps (#1184, #1185).
 
 A level on the edge of a point is read as 59, 60, 59, 60, and one that is missing for a single reading is no level at all: at a
-limit each of them stopped and started the battery again. What is shown and recorded stays the reading itself.
+limit each of them stopped and started the battery again; so did a power, or a grid meter, missing once. What is shown and recorded stays the reading itself.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from typing import Any
+
+from .models import Actual
 
 TURN_S = 300.0      # a step back of a point or less counts once it has lasted this long
 GAP_S = 120.0       # a level that is missing: the last one stands in for it this long
+POWER_GAP_S = 60.0  # and a power (a battery's, its panels', the grid's), which changes faster
 
 
 @dataclass(slots=True)
@@ -20,8 +24,23 @@ class _Level:
 
 
 @dataclass(slots=True)
-class SteadySoc:
+class Steady:
     levels: dict[str, _Level] = field(default_factory=dict)
+    powers: dict[tuple[str, str], tuple[float, float]] = field(default_factory=dict)       # (battery, field) -> its last reading, when
+
+    def reading(self, did: str, act: Actual, now: float) -> Actual:
+        """A battery's reading to decide with (one that is offline has none)."""
+        if not act.online:
+            return act
+        known: dict[str, Any] = {k: self.power(did, k, getattr(act, k), now) for k in ("power_w", "pv_w")}
+        return replace(act, soc=self.level(did, act.soc, now), **known)
+
+    def power(self, did: str, name: str, w: float | None, now: float) -> float | None:
+        if w is not None:
+            self.powers[did, name] = (w, now)
+            return w
+        last = self.powers.get((did, name))
+        return last[0] if last is not None and now - last[1] <= POWER_GAP_S else None
 
     def level(self, did: str, soc: float | None, now: float) -> float | None:
         """The level to decide with, for this reading at `now` (seconds)."""
@@ -42,3 +61,5 @@ class SteadySoc:
 
     def forget(self, did: str) -> None:
         self.levels.pop(did, None)
+        for k in [k for k in self.powers if k[0] == did]:
+            del self.powers[k]

@@ -9,24 +9,24 @@ from core.engine import DevIn, Settings, World, _set_to, compute  # noqa: E402
 from core.goals import Goal  # noqa: E402
 from core.grid import backup_desired  # noqa: E402
 from core.models import Actual, Capabilities, DeviceConfig, Mode  # noqa: E402
-from core.steady import SteadySoc  # noqa: E402
+from core.steady import Steady  # noqa: E402
 
 
 def test_a_level_on_the_edge_of_a_point_does_not_go_back_and_forth():
-    s = SteadySoc()
+    s = Steady()
     seen = [s.level("a", x, 60.0 * k) for k, x in enumerate([58, 59, 60, 59, 60, 59, 60, 61, 60, 61])]
     assert seen == [58, 59, 60, 60, 60, 60, 60, 61, 61, 61]
 
 
 def test_a_real_turn_is_followed():
-    s = SteadySoc()
+    s = Steady()
     assert [s.level("a", x, k) for k, x in enumerate([59, 60, 58, 57])] == [59, 60, 58, 57], "more than a point back is no flicker"
     assert s.level("a", 58, 10) == 57 and s.level("a", 58, 309) == 57 and s.level("a", 58, 310) == 58, "a point back that stays counts"
     assert s.level("a", 59, 311) == 59, "and from then on it goes that way"
 
 
 def test_a_gap_is_bridged_for_a_short_while_only():
-    s = SteadySoc()
+    s = Steady()
     assert s.level("a", None, 0) is None
     assert s.level("a", 40, 10) == 40 and s.level("a", None, 130) == 40 and s.level("a", None, 131) is None
     assert s.level("a", 39, 400) == 39 and s.level("a", 40, 401) == 40, "after a long gap there is nothing to compare it with"
@@ -59,3 +59,17 @@ def test_a_battery_that_does_not_report_its_mode_does_what_it_was_told():
     selling = replace(dev(None, Mode.DISCHARGE), actual=replace(dev(None, None).actual, power_w=-1200.0))
     known = replace(selling, actual=replace(selling.actual, mode=Mode.DISCHARGE))
     assert [told(x, 300.0, "a").power_w for x in (selling,)] == [told(x, 300.0, "a").power_w for x in (known,)]
+
+
+def test_a_power_missing_for_a_reading_is_bridged_too():
+    s = Steady()
+    full = Actual(True, soc=50.0, power_w=700.0, pv_w=300.0)
+    gone = Actual(True, soc=None, power_w=None, pv_w=None)
+    assert s.reading("a", full, 0) == full
+    assert s.reading("a", gone, 60) == full, "the last reading stands in"
+    late = s.reading("a", gone, 61)
+    assert (late.soc, late.power_w, late.pv_w) == (50.0, None, None), "a power changes faster than a charge level"
+    assert s.reading("a", Actual(False), 62) == Actual(False), "an offline battery has no reading"
+    assert s.reading("b", replace(full, pv_w=None), 0).pv_w is None, "one never read stays unknown"
+    s.forget("a")
+    assert s.reading("a", gone, 63) == gone and list(s.powers) == [("b", "power_w")]

@@ -76,7 +76,7 @@ async def replay(debug: dict[str, Any]) -> list[dict[str, Any]]:
         out = []
         for row in rows:
             at = dtm.datetime.fromisoformat(row["t"])
-            for level in coord._steady_soc.levels.values():        # (its clock does not move here: the time between two steps has gone by)
+            for level in coord._steady.levels.values():        # (its clock does not move here: the time between two steps has gone by)
                 gone = (at - clock[0]).total_seconds()
                 level.seen, level.back = level.seen - gone, None if level.back is None else level.back - gone
             clock[0] = at
