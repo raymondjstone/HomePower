@@ -122,4 +122,4 @@ el.tab = "insights"; el._lastHtml = null; el._render();
   must("every message place is announced", !silent.length, silent.join(", "));
 }
 console.log(failures ? `${failures} FAILED` : "all ok");
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

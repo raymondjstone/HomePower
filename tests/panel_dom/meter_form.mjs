@@ -484,4 +484,4 @@ const sw = root.getElementById("st-solar_curtail");
 must("Settings: a 'Limit plug-in solar output' switch, off by default", sw && sw.type === "checkbox" && sw.checked === !!(payload.get.settings || {}).solar_curtail && !(payload.get.settings || {}).solar_curtail
   && /Limit plug-in solar output/.test(sw.parentElement.textContent));
 console.log(failures ? `${failures} FAILED` : "all meter form checks passed");
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

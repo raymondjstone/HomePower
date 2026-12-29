@@ -98,4 +98,4 @@ el._checkVersion(undefined);
 must("no tag from the server: nothing happens", reloads === 5 && !el._staleTag);
 
 console.log(failures ? `${failures} FAILED` : "all reload-on-update checks passed");
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

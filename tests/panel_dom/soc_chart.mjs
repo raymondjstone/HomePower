@@ -68,4 +68,4 @@ must("its period buttons redraw the sheet, which stays open", el._modal && /Char
 // a battery with no samples yet and no sensor history
 el._hist = {}; get.entity_ids = {}; el.data.entity_ids = {}; el._socBack = null; el._closeModal(); el.tab = "overview"; el._render();
 must("no readings yet: says so instead of an empty chart", /Collecting readings/.test(card().textContent));
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

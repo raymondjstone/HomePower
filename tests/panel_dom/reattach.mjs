@@ -130,4 +130,4 @@ if (fld) {
   tapOn("in"); tapOn("t3"); must("a tap elsewhere hides it", box.hidden);
   tapOn("in", "mouse"); must("a mouse has the text already", box.hidden);
 }
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

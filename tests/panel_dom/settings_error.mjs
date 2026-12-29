@@ -142,4 +142,10 @@ const bandOk = bandHint(null, null).includes("£0.2886 standard and £0.1358 che
   && !/is used, from your meter|are used, from your meter/.test(bandHint(30, 9));
 el.live.band_prices = null; bandHint(null, null);
 console.log(bandOk ? "ok   blank prices say they come from the meter's price history" : "FAIL band prices hint");
-process.exit(ok && ok2 && ok3 && ok4 && onBackup && ok5 && kept && ok6 && ok7 && blankKept && redrawKeeps && eachOk && bkOk && bandOk ? 0 : 1);
+// after a restore, the settings left out are named by their labels too (#1102)
+{ let said = ""; const was = globalThis.alert; globalThis.alert = w.alert = (m) => { said = m; };
+  el._restored({ added: { devices: 1 }, skipped: ["battery my_house: no", "settings: load_rules for sensor.ev left out (not in this Home Assistant)", "settings: offline_after_min must be 1-1440 minutes"] });
+  globalThis.alert = was;
+  const okr = said.includes("battery my_house: no") && !said.includes("load_rules") && said.includes('"Show a battery offline after (minutes)" must be') && said.includes("sensor.ev");
+  console.log(okr ? "ok   a restore names the settings it left out by their labels" : "FAIL restore message: " + said); if (!okr) process.exitCode = 1; }
+process.exit(!process.exitCode && ok && ok2 && ok3 && ok4 && onBackup && ok5 && kept && ok6 && ok7 && blankKept && redrawKeeps && eachOk && bkOk && bandOk ? 0 : 1);

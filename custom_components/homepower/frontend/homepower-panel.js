@@ -600,6 +600,19 @@ ${esc(where)}</pre></div>`;
     catch (e) { return new Date().toISOString().slice(0, 10); }
   }
 
+  // A setting's key in what the server says: shown as the label it has on the page.
+  _named(m) {
+    return String(m).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (k) => {
+      const e = this.shadowRoot.getElementById(`st-${k}`), lab = (e?.closest(".f")?.querySelector("label") || e?.closest("label"))?.textContent.trim();
+      return lab ? `"${lab}"` : k;
+    });
+  }
+
+  _restored(res) {
+    const a = res.added || {}, left = (res.skipped || []).map((x) => (x.startsWith("settings: ") ? this._named(x) : x));      // (#1102)
+    alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + (left.length ? _t("panel.skipped", { p0: left.join("\n- ") }) : ""));
+  }
+
   // HomePower's update, with Settings > offer updates on (#281): what is newer, its notes, Install; then the restart it needs.
   _updateStrip() {
     const u = this.live.update;
@@ -872,9 +885,7 @@ ${esc(where)}</pre></div>`;
         const res = await this._call({ type: "homepower/backups/restore", name: id }, (m) => { if (msg) msg.textContent = m; }, true);
         if (!res) return;
         await this._reload();
-        const a = res.added || {};
-        alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + ((res.skipped || []).length ? _t("panel.skipped", { p0: res.skipped.join("\n- ") }) : ""));
-        return;
+        return this._restored(res);
       }
       case "scan-ports": return this._scanPorts(false);
       case "scan-ports-wide": return this._scanPorts(true);
@@ -941,11 +952,7 @@ ${esc(where)}</pre></div>`;
       case "help-go": return this._helpGo(id, t.dataset.sub);
       case "save-settings": {     // one sub-tab's settings (id), saved on their own
         const msg = this.shadowRoot.getElementById(`g-msg-${id}`);
-        const named = (m) => String(m).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (k) => {     // a setting's key in an error: shown as its label
-          const lab = this.shadowRoot.getElementById(`st-${k}`)?.closest(".f")?.querySelector("label")?.textContent;
-          return lab ? `"${lab}"` : k;
-        });
-        const ok = await this._call({ type: "homepower/settings/save", settings: this._collectSettings(id) }, (m) => { msg.style.color = ""; msg.textContent = named(m); });
+        const ok = await this._call({ type: "homepower/settings/save", settings: this._collectSettings(id) }, (m) => { msg.style.color = ""; msg.textContent = this._named(m); });
         if (ok) {
           for (const k of [...this._touched]) { const e = this.shadowRoot.getElementById(k); if (!e || e.closest(`.setpane[data-sub="${id}"]`)) this._touched.delete(k); }
           this._savedNote = id;     // survives the re-render that follows
@@ -1057,9 +1064,7 @@ ${esc(where)}</pre></div>`;
         const res = await this._call({ type: "homepower/import", data }, (m) => { msg.textContent = m; }, true);
         if (!res) return;
         await this._reload();
-        const a = res.added || {};
-        alert(_t("panel.restored_batteries_smart_meters_sockets_schedule", { p0: a.devices || 0, p1: a.meters || 0, p2: a.sockets || 0, p3: a.schedules || 0, p4: a.goals || 0, p5: a.scenes || 0 }) + ((res.skipped || []).length ? _t("panel.skipped", { p0: res.skipped.join("\n- ") }) : ""));
-        return;
+        return this._restored(res);
       }
       case "legend": return this._toggleSeries(t.dataset.chart, t.dataset.key);
       case "hist": return this._histModal(t.dataset.k);

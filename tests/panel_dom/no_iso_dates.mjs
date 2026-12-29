@@ -89,4 +89,4 @@ for (const d of get.devices || []) {
   clean(`details of ${d.name}`, text);
   el._closeModal && el._closeModal();
 }
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

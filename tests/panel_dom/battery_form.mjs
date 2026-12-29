@@ -321,4 +321,4 @@ must("a second click shows it again", lines() === 2 && top() === full);
   }
   el._closeModal(); el._hass = was; globalThis.alert = alertWas;
 }
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);

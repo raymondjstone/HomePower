@@ -94,4 +94,4 @@ const probe = (tz) => { el._hass = { ...el._hass, config: { time_zone: tz } }; c
 const hourIn = (tz) => +new Intl.DateTimeFormat("en-GB", { timeZone: tz, hour: "2-digit", hourCycle: "h23" }).format(new Date());
 must("the clock follows Home Assistant's time zone", probe("Pacific/Auckland") === hourIn("Pacific/Auckland") && probe("America/Los_Angeles") === hourIn("America/Los_Angeles"));
 must("an unknown time zone falls back instead of failing", typeof probe("Not/AZone") === "number");
-process.exit(failures ? 1 : 0);
+process.exit(failures || process.exitCode ? 1 : 0);
