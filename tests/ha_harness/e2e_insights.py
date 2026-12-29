@@ -302,8 +302,15 @@ async def main():
 
     # --- solar-surplus diverter: full battery + export -> the chosen switch goes on, then off when importing
     calls = []
-    hass.services.async_register("homeassistant", "turn_on", callback(lambda call: calls.append(("on", call.data["entity_id"]))))
-    hass.services.async_register("homeassistant", "turn_off", callback(lambda call: calls.append(("off", call.data["entity_id"]))))
+
+    def _immersion(to):                                                           # a real switch reads what it was told (else it is told again, #1148)
+        def told(call):
+            calls.append((to, call.data["entity_id"]))
+            hass.states.async_set("switch.immersion", to)
+        return callback(told)
+
+    hass.services.async_register("homeassistant", "turn_on", _immersion("on"))
+    hass.services.async_register("homeassistant", "turn_off", _immersion("off"))
     hass.states.async_set("switch.immersion", "off")
     coord.apply_settings({"divert_entity": "switch.immersion", "divert_export_w": 500, "divert_min_soc": 50})
     acts = {"a": coord._snap.devices["a"].actual}
