@@ -1774,7 +1774,7 @@ takes one ID or a list. A mistyped ID is refused with a message rather than igno
 could carry out (each one monitor-only, or unable to take that mode).
 
 **Dashboard card (optional):** `type: custom:homepower-card` shows the home battery. It finds the sensor by itself;
-`entity:`, `title:` and `show_batteries:` are optional. `battery: <name or id>` shows one battery instead (for a wall
+`entity:`, `title:` and `show_batteries:` are optional (all but `entity:` can be set in the dashboard editor's form). `battery: <name or id>` shows one battery instead (for a wall
 tablet beside it): its charge, power, mode, whether it is monitor-only, and what it is doing and why.
 
 **Home Power as the default dashboard:** Home Assistant lets only a dashboard be the default, not an integration's

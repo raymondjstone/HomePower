@@ -28,6 +28,13 @@ el.hass = { states: { ...states, "light.x": { entity_id: "light.x", state: "off"
 must("an unrelated state change does not redraw", el.shadowRoot.querySelector("[data-mark]") !== null);
 el.hass = { states: { ...states, "sensor.homepower_home_battery": { ...sensor, last_updated: "t2", attributes: { ...sensor.attributes, soc: 40 } } } };
 must("its own change redraws", el.shadowRoot.innerHTML.includes("40%") && el.shadowRoot.querySelector("[data-mark]") === null);
+// the form in the dashboard editor (#1087): the batteries to choose from are those on show
+{
+  const f = await customElements.get("homepower-card").getConfigForm(), by = Object.fromEntries(f.schema.map((x) => [x.name, x]));
+  must("editor: title, battery and the list", Object.keys(by).join() === "title,battery,show_batteries" && by.show_batteries.default === true);
+  must("editor: the batteries by name", JSON.stringify(by.battery.selector.select.options) === JSON.stringify([{ value: "<b>Garage</b>", label: "<b>Garage</b>" }, { value: "Shed", label: "Shed" }]), JSON.stringify(by.battery));
+  must("editor: every field has its label", f.schema.every((x) => f.computeLabel(x) && !f.computeLabel(x).startsWith("card.")) && f.computeHelper(by.battery) && !f.computeHelper(by.title));
+}
 // one battery only (battery: name or id)
 const one = { ...sensor, last_updated: "t3", attributes: { ...sensor.attributes, batteries: [
   { id: "x1", name: "Garden X1", soc: 71, power_w: 1500, online: true, mode: "charge", reason: "goal 'Morning': cheapest slots", capacity_kwh: 10, monitor_only: false },
