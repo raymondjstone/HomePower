@@ -395,12 +395,17 @@ def test_zendure_says_why_a_command_does_nothing():
     z.props["gridOffPower"] = -300                                 # a solar inverter on it
     assert run(d.read()).eps_w == 0
     z.props["gridOffPower"] = 98
-    for k, v in (("outputPackPower", 480), ("pass", 0), ("gridOffPower", 0), ("inputLimit", 0)):
+    for k, v in (("outputPackPower", 480), ("pass", 0), ("pass", 1), ("gridOffPower", 0), ("inputLimit", 0)):
         was = z.props[k]
         z.props[k] = v
         assert run(d.read()).not_charging is None, k
         z.props[k] = was
-    z.props.update(powerhubStatus=1, inputLimit=0)
+    z.props["powerhubStatus"] = 1
+    run(d.read())
+    run(d.apply(Desired(Mode.DISCHARGE, 300)))                     # paired, but nothing was put back: no complaint
+    assert run(d.read()).not_charging is None                      # (not asked to charge)
+    run(d.apply(Desired(Mode.CHARGE, 500)))
+    z.props["inputLimit"] = 0
     run(d.read())
     with pytest.raises(LocalApiError, match="PowerHub"):
         run(d.apply(Desired(Mode.CHARGE, 500)))
