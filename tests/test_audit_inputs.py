@@ -212,6 +212,20 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     calls.clear()
     asyncio.run(own.apply(Desired(Mode.DISCHARGE, 2000)))
     assert calls[0] == ("number", "set_value", {"entity_id": "number.w", "value": 2.0})
+    # no power given: its most, not the power set last (#1219); less than half a step of its entity is its Hold, where that is the same option (#1220)
+    Hass.states = types.SimpleNamespace(get=lambda e: {"number.w": St("0.3", "kW", min=0, max=2.5, step=0.1)}.get(e))
+    assert a.fit(Desired(Mode.CHARGE)).power_w == 2500 and a.fit(Desired(Mode.HOLD)).power_w is None
+    low = HaEntityAdapter(Hass(), DeviceConfig("w", "W", "custom", Capabilities(5000, 2000, 1000, 10), extra={
+        **extra, "mode_map": {**extra["mode_map"], "hold": "Discharge"}}))
+    assert low.fit(Desired(Mode.DISCHARGE)).power_w == 1000 and low.fit(Desired(Mode.DISCHARGE, 51)) == Desired(Mode.DISCHARGE, 51)
+    assert low.fit(Desired(Mode.DISCHARGE, 50, reserve_soc=20)) == Desired(Mode.HOLD, reserve_soc=20)
+    assert low.fit(Desired(Mode.CHARGE, 50)) == Desired(Mode.CHARGE, 50) and a.fit(Desired(Mode.DISCHARGE, 50)).mode is Mode.DISCHARGE
+    low.config.extra["strategy"] = "goodwe"                # its power is a percentage: 1 % is 20 W here
+    assert low.fit(Desired(Mode.DISCHARGE, 10)).mode is Mode.HOLD and low.fit(Desired(Mode.DISCHARGE, 11)) == Desired(Mode.DISCHARGE, 11)
+    assert low.fit(Desired(Mode.DISCHARGE)).power_w == 1000 and low.fit(Desired(Mode.CHARGE)).power_w == 2000
+    aim.config.extra["strategy"] = "generic"               # no power entity: left without one
+    assert aim.fit(Desired(Mode.CHARGE)).power_w is None
+    aim.config.extra["strategy"] = "goodwe"
     # a power limit set above what the number entity takes: the most it takes is sent, not a value Home Assistant refuses
     Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
                                                        "number.w": St("1.2", "kW", min=0.1, max=1.5)}.get(e))
