@@ -19,6 +19,7 @@ STEP_MIN = 60                 # each guided step lasts an hour
 SETTLE_MIN = 5                # readings in a step's first minutes are not judged (10 for batteries that pick their own rate)
 SLOW_SETTLE_MIN = 10
 FULL_PCT = 98                 # a battery this full has stopped charging by itself: its readings are not judged
+TAPER_PCT = 10                # this close to full a battery charges more slowly by itself: only that it charges is judged (#1213)
 MIN_READINGS = 10             # fewer readings than this in a step: it is not judged, it starts again
 MAX_TRIES = 3                 # hours of a step with readings that say nothing (no power figure, too cold): then it is not tried again (#937)
 STEP_PASS = 0.7               # share of the judged readings that must follow the step
@@ -124,6 +125,9 @@ def _cannot(t: Trial, act: Actual, caps: Capabilities, sent_w: int | None) -> bo
     it was held instead (too cold to charge: `sent_w` 0). Such readings are left out; a step with too few left starts again."""
     if t.stage != "charge":
         return False
+    if (t.mode == "charge" and act.soc is not None and act.soc >= own_range(act)[1] - TAPER_PCT and (act.power_w or 0.0) >= 50.0
+            and not _follows(t, act, caps, sent_w)):
+        return True
     return sent_w == 0 or _spent(t, act, caps)
 
 
@@ -170,7 +174,8 @@ def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, pla
         if since < timedelta(minutes=STEP_MIN):
             return None
         name = "Hold for an hour" if t.stage == "hold" else f"{t.mode.capitalize()} at {t.power_w} W for an hour"
-        if t.n + t.offline < MIN_READINGS:
+        read = t.n + t.skipped                   # (one that filled up was read all the same, #1213)
+        if t.n + t.offline < MIN_READINGS or t.n < MIN_READINGS and t.offline <= read:
             if (t.stage == "charge" and act is not None and act.online and act.soc is not None
                     and _spent(t, act, caps)):
                 # full (or at its lowest) now: the same step would only be left unjudged again, for ever (#326). It turns
@@ -191,7 +196,7 @@ def observe(t: Trial, now: datetime, act: Actual | None, caps: Capabilities, pla
                 return "next"
             hold_step(t, now)                    # HomePower was not running for most of the step (a restart): it starts again
             return None
-        if t.n == 0 or t.offline > t.n:
+        if t.offline > read:
             _next(t, now, name, False, "it could not be read for most of the step")
         else:
             share = t.ok / t.n
