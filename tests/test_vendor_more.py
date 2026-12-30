@@ -535,6 +535,7 @@ def test_powerwall_holds_what_the_sun_adds(monkeypatch):
     monkeypatch.setattr(powerwall.time, "monotonic", lambda: clock[0])
     hass = FakeHass({**pw_states(), "sensor.pw_charge": NS(state="50", attributes={})})
     d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), hass)
+    hass.st[PW_ENT["power"]] = NS(state="-1.5", attributes={"unit_of_measurement": "kW"})
     run(d.apply(Desired(Mode.HOLD)))
     for level, wait, want in ((52.9, 400, "50"), (54, 10, "54"), (58, 10, "54"), (58, 400, "58"), (56, 400, "58"), (82, 400, "100"), (97, 400, "100")):
         clock[0] += wait
@@ -543,6 +544,15 @@ def test_powerwall_holds_what_the_sun_adds(monkeypatch):
         assert hass.st["number.pw_reserve"].state == want, (level, wait)
     run(d.apply(Desired(Mode.AUTO)))
     assert float(hass.st["number.pw_reserve"].state) == 20
+    clock[0] += 400
+    hass.st["sensor.pw_charge"] = NS(state="50", attributes={})
+    run(d.apply(Desired(Mode.HOLD)))
+    for level, w, want in ((51.4, "0.05", "50"), (50.8, "0.4", "50"), (51.4, "0.4", "52")):    # a cloud: it gives back what came
+        clock[0] += 400
+        hass.st["sensor.pw_charge"] = NS(state=str(level), attributes={})
+        hass.st[PW_ENT["power"]] = NS(state=w, attributes={"unit_of_measurement": "kW"})
+        run(d.renew())
+        assert hass.st["number.pw_reserve"].state == want, (level, w)
 
 
 def test_powerwall_reserve_is_never_between_80_and_100():

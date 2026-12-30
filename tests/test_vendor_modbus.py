@@ -1144,6 +1144,12 @@ def test_sunsynk_holds_what_the_sun_adds():
         run(d.read())
         run(d.renew())
         assert fake.h[cap] == want and run(d.read()).mode is Mode.HOLD
+    for level, w, want in ((91, 50, 90), (90, 400, 90), (91, 400, 91)):        # a cloud: it gives back what came
+        fake.put("h", soc, [level])
+        fake.put("h", MAPS["single"]["power"], [w])
+        run(d.read())
+        run(d.renew())
+        assert fake.h[cap] == want
     run(d.apply(Desired(Mode.CHARGE, 1000, target_soc=80)))
     n = len(fake.writes)
     run(d.renew())

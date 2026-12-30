@@ -38,6 +38,7 @@ SELF = "self_consumption"
 LAG_S = 180.0                 # Tesla's cloud may go on giving HomePower's own settings this long after a hand-back (#1145)
 AGAIN_S = 600.0               # held, but its settings read otherwise this long after they were sent: sent again (#1194)
 HOLD_STEP_PCT = 3             # held, and the sun has added this much: held at the new level (#1200)
+GIVING_W = 100                # held, but giving this much: held at the new level from 1 % on, or a cloud takes back what was added
 TOP_RESERVE = 80              # the highest backup reserve below 100 % that Tesla takes
 
 
@@ -150,7 +151,7 @@ class PowerwallDriver:
         (#1194). One raised there (a storm coming) stays: it is held, or charged, all the same."""
         soc = num(self._value("soc"))
         if ((self.orig or {}).get("held") == "hold" and (at := num((self.orig or {}).get("wrote"))) is not None and soc is not None
-                and at + HOLD_STEP_PCT <= soc <= 100 and time.monotonic() - self._put_at >= LAG_S):
+                and at + (1 if (self._watts("power") or 0) >= GIVING_W else HOLD_STEP_PCT) <= soc <= 100 and time.monotonic() - self._put_at >= LAG_S):
             await self.apply(Desired(Mode.HOLD))                # what the sun adds while it is held is held too (#1200)
             return
         wrote, now, mode = num((self.orig or {}).get("wrote")), num(self._value("reserve")), self._value("mode")

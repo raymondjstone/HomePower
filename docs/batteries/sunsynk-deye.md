@@ -34,7 +34,7 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 | Wanted | What HomePower sends |
 |---|---|
-| Hold | The slot in force: capacity = charge level now (raised again for every 3 % the sun adds), its grid-charge flag off; Use Timer on and every weekday's bit. |
+| Hold | The slot in force: capacity = charge level now (raised again for every 3 % the sun adds, or 1 % once it starts to give power), its grid-charge flag off; Use Timer on and every weekday's bit. |
 | Charge to T % | The slot: capacity = T, grid-charge flag on; grid charge enabled and its current ≈ P / battery voltage, at most the battery charge current set in the inverter (210 / 108; 185 A where it does not say). |
 | Discharge at P W | Load limit = selling first, the slot's power = P, capacity = the reserve, sell flag on. |
 | Auto | Every register HomePower changed back as it was (saved before the first change, kept across a restart); nothing else. |

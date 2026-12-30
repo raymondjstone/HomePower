@@ -70,6 +70,7 @@ HV_TYPES = {0x0006, 0x0007, 0x0008, 0x0600, 0x0601, 0x0602, 0x0700, 0x0800}
 MAX_AMPS = 185                              # where the inverter does not say what it may charge with
 TOP_AMPS = 350                              # the most any of them takes: more is no current
 HOLD_STEP_PCT = 3                           # held, and the sun has added this much: held at the new level (#1200)
+GIVING_W = 100                              # held, but giving this much: held at the new level from 1 % on
 UNDONE_S = 300.0                            # settings gone back this soon after they were sent: the inverter did not keep them
 LO = "little"
 
@@ -284,7 +285,7 @@ class SunsynkDriver(VendorModbusDriver):
         """Each cycle while HomePower may write: what the sun adds while the battery is held is held too (#1200)."""
         held, soc = (self.orig or {}).get("held"), self.last_quota.get("soc")
         if (isinstance(held, dict) and held.get("mode") == "hold" and isinstance(held.get("cap"), int) and soc is not None
-                and soc >= held["cap"] + HOLD_STEP_PCT):
+                and soc >= held["cap"] + (1 if self.last_quota.get("battery_power", 0) >= GIVING_W else HOLD_STEP_PCT)):
             await self._command(Desired(Mode.HOLD))
 
     async def _write(self, regs: list[int], b: int, want: dict[int, int]) -> None:
