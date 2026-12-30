@@ -63,6 +63,8 @@ def _interpret_generic(extra: dict[str, Any], caps: Capabilities, st: dict[str, 
     # of them: the mode is left unknown and `maybe` says which, so neither of them is re-commanded every cycle, but any
     # other mode still is (#562).
     modes = tuple(Mode(k) for k, v in extra["mode_map"].items() if v == st["mode"])
+    if {Mode.CHARGE, Mode.DISCHARGE} <= set(modes) and not _both_ways(extra):
+        modes = tuple(m for m in modes if m is not Mode.DISCHARGE)      # never told to discharge there (#1217)
     mode = modes[0] if len(modes) == 1 else None
     into, out = _int(st.get("set_power")), _int(st.get("set_power_discharge"))
     if _both_ways(extra) and len(modes) > 1 and Mode.CHARGE in modes and into is not None and out is not None:

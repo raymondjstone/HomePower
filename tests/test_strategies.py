@@ -194,3 +194,8 @@ def test_charge_and_discharge_on_one_option():
     one = {k: v for k, v in ents.items() if k != "set_power_discharge"}
     c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": one, "mode_map": {"auto": "A", "hold": "H", "charge": "M", "discharge": "M"}})
     assert Mode.DISCHARGE not in c.caps.supported_modes and Mode.CHARGE in c.caps.supported_modes
+    st = {"soc": "50", "power": "0", "mode": "M", "set_power": "700"}
+    assert interpret(c.extra, c.caps, st).mode is Mode.CHARGE
+    c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": one, "mode_map": {"auto": "A", "hold": "M", "charge": "M", "discharge": "M"}})
+    assert interpret(c.extra, c.caps, st).mode is Mode.CHARGE and interpret(c.extra, c.caps, {**st, "set_power": "0"}).mode is Mode.HOLD
+    assert [x[2].get("value") for x in plan(c.extra, c.caps, Desired(Mode.HOLD))] == [0, None]

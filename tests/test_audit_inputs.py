@@ -221,6 +221,11 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     calls.clear()
     asyncio.run(a.apply(Desired(Mode.HOLD)))
     assert not [c for c in calls if c[1] == "set_value" and c[2]["value"] > 0], "a Hold's 0 W is never raised to the entity's minimum"
+    calls.clear()                                          # (but where Hold is the option of Charge, it would go on at 1.2 kW: the least, #1215)
+    runs = HaEntityAdapter(Hass(), DeviceConfig("z", "Z", "custom", Capabilities(5000, 3000, 3000, 10), extra={
+        **extra, "mode_map": {**extra["mode_map"], "hold": "Charge"}}))
+    asyncio.run(runs.apply(Desired(Mode.HOLD)))
+    assert [c[2].get("value") for c in calls] == [0.1, None], calls
     Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
                                                        "number.w": St("1.2", "kW", max=True)}.get(e))
     calls.clear()

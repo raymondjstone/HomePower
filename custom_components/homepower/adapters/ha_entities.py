@@ -77,12 +77,15 @@ class HaEntityAdapter(DeviceAdapter):
         if desired.mode is Mode.AUTO and not (await self.read()).online:
             # unavailable, its entities take the commands without an error and do nothing: not handed back, tried again (#829)
             raise RuntimeError("not handed back: its entities have no value in Home Assistant now")
+        mm = self.config.extra.get("mode_map") or {}
+        runs = desired.mode in (Mode.CHARGE, Mode.DISCHARGE) or (               # its option would go on at the power set last (#1215)
+            desired.mode is Mode.HOLD and bool(mm.get("hold")) and mm["hold"] in (mm.get("charge"), mm.get("discharge")))
         for domain, service, data in strategies.plan(self.config.extra, self.config.caps, desired):
             power = service == "set_value" and data.get("entity_id") in (self.ent.get("set_power"), self.ent.get("set_power_discharge"))
             if power and (k := self._scale("set_power" if data["entity_id"] == self.ent.get("set_power") else "set_power_discharge")) != 1:
                 data = {**data, "value": round(data["value"] / k, 6)}          # the setpoint entity takes kW
             if service == "set_value":
-                value = self._in_range(data["entity_id"], data["value"], may_raise=not power or desired.mode in (Mode.CHARGE, Mode.DISCHARGE))
+                value = self._in_range(data["entity_id"], data["value"], may_raise=not power or runs)
                 if value is None:
                     continue                                                    # below its min, and the mode says it: not sent
                 data = {**data, "value": value}
@@ -101,7 +104,7 @@ class HaEntityAdapter(DeviceAdapter):
         the whole command, the mode change after it too, every time. Above its max: the most it takes. Below its min: the least
         it takes (a charge of 40 W where 100 W is the least is sent as 100 W; a reserve below the lowest it allows, as that),
         except a power under Hold or Auto (may_raise False): the mode says it, so nothing is sent (None) rather than 0 W
-        becoming a charge."""
+        becoming a charge (but where Hold is the option of Charge or Discharge, the least it takes)."""
         st = self.hass.states.get(entity_id)
         hi, lo = self._limit(st, "max"), self._limit(st, "min")
         if hi is not None and value > hi:
