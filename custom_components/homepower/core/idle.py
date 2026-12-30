@@ -41,10 +41,11 @@ def _covers(ids: Iterable[str], all_ids: set[str]) -> set[str]:
 def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: Iterable[dict[str, Any]],
                   schedules: Iterable[dict[str, Any]], exists: Callable[[str], bool],
                   service_exists: Callable[[str], bool], has_export_price: bool, read_only: Collection[str] = (),
-                  dead: Callable[[str], bool] = lambda _e: False) -> list[Idle]:
+                  dead: Callable[[str], bool] = lambda _e: False, own_zero: Collection[str] = ()) -> list[Idle]:
     """Everything switched on that has nothing to work with. `s` is the AppSettings; goals and schedules are the stored
     dicts (id, name, device_ids, enabled); `controllable` = batteries HomePower may send commands to; `read_only` = those that take none at all;
-    `dead` = is this entity there, but unavailable for so long that its integration must be off (#1040)."""
+    `dead` = is this entity there, but unavailable for so long that its integration must be off (#1040);
+    `own_zero` = batteries that keep the grid at 0 W by themselves (#1199)."""
     out: list[Idle] = []
 
     def why(e: str) -> str:
@@ -121,6 +122,10 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_zero", "The zero-import battery cannot be controlled",
                         "The battery chosen to keep import at 0 W is monitor-only or has been removed. Allow its control, or "
                         "pick another in Settings > Zero-import battery.", "zero_import_device"))
+    elif zid in own_zero:
+        out.append(Idle("idle_zero", "The zero-import battery does this by itself",
+                        "This make of inverter keeps the grid at 0 W on its own control, and a power it is sent is kept in its settings "
+                        "memory, which wears with every write. HomePower leaves it to that: clear Settings > Zero-import battery.", "zero_import_device"))
     if s.weather_boost and not (s.weather_entity or s.forecast_temp_entity or s.weather_online):
         out.append(Idle("idle_weather", "Cold-weather target has no forecast",
                         "It needs tomorrow's temperature: pick a weather entity or a temperature sensor in Settings > Cold "

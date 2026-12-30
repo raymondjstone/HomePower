@@ -762,7 +762,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self.day_plan = None
         before_event = self._event_goal(now)
         world = World(
-            now=now, settings=_replace(self.settings.engine, wear_cost=self._wear(rates)), schedules=self.schedules,
+            now=now, settings=_replace(self.settings.engine, wear_cost=self._wear(rates), zero_import_device=self._zero_device()), schedules=self.schedules,
             goals=self.goals + ([before_event] if before_event else []), day_plan=self.day_plan,
             export_price_now=self._export_price_now(rates, now), buyback_price=self._buyback_price(rates, now),
             # with a day plan the house's own use is in the plan, so only the level the user set is kept back from paid export

@@ -346,6 +346,7 @@ class ReportsMixin:
         from homeassistant.core import CoreState
 
         from .core.idle import idle_settings
+        from .core.zero_import import OWN_ZERO_DRIVERS
 
         running = self.hass.state is CoreState.running
         ids = {a.config.device_id for a in self.adapters}
@@ -366,6 +367,7 @@ class ReportsMixin:
         return idle_settings(s, all_ids=ids, controllable=ctl, read_only=read_only, goals=list(self.manager.goals.values()),
                              schedules=list(self.manager.schedules.values()),
                              exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists, dead=dead,
+                             own_zero={a.config.device_id for a in self.adapters if a.config.extra.get("driver") in OWN_ZERO_DRIVERS},
                              has_export_price=any(getattr(s, k, None) is not None for k in ("export_price", "export_price_dear", "export_price_cheap"))
                              or bool(s.export_rates_entity))
 

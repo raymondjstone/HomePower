@@ -1319,7 +1319,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
   its power first. To keep a battery until the others have run down, use the Reserve role:
 - **Reserve battery:** give a battery the *Reserve* role and it is held back until the everyday batteries have run down.
   Needs control allowed and a battery that supports Hold; solar still charges it.
-- **Zero-import battery:** one battery can be chosen to keep grid import at 0 W whenever nothing else applies to it. Once it
+- **Zero-import battery:** one battery can be chosen to keep grid import at 0 W whenever nothing else applies to it. (Not a
+  Sunsynk / Deye: it does that by itself, and wears its settings memory with every power it is sent, so HomePower leaves it to it.) Once it
   has reached a goal and nothing cheaper is coming before the goal is due, it holds instead of discharging: the goal would
   only buy the same energy back.
 - **No energy round and round:** while one battery charges from the grid, the others are held, or they would feed it with

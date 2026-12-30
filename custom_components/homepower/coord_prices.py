@@ -19,6 +19,7 @@ from .core.report import window_drift
 from .core.insights import RECENT_WEEKS
 from .core.sanity import cycling_margin
 from .core.tariff_bands import kept
+from .core.zero_import import OWN_ZERO_DRIVERS
 from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real, answer
 
 BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
@@ -561,6 +562,11 @@ class PricesMixin:
             return to_main_units(p, kind)             # the export sensor says its own unit, which may not be the import one's (#709)
         return None if p is None else to_main_units(p, self._unit(rates))
 
+    def _zero_device(self) -> str | None:
+        """The battery HomePower keeps the grid at 0 W with; none when the one chosen does that better by itself (#1199)."""
+        zid = self.settings.engine.zero_import_device
+        return None if any(a.config.device_id == zid and a.config.extra.get("driver") in OWN_ZERO_DRIVERS for a in self.adapters) else zid
+
     def _wear(self, rates: RateTable | None) -> float:
         """Battery wear per kWh cycled (main units); 0 when not set."""
         w = getattr(self.settings, "wear_cost", None)
@@ -639,7 +645,7 @@ class PricesMixin:
             full += max(0.0, (own_charge_limit(act) or 100) - max(self._floor_pct(a), keep, floor_pct)) / 100 * c.capacity_wh * self._one_way(a.config.device_id)
             planned[a.config.device_id] = c
             house_w += c.max_discharge_w or 0
-            if c.power_control and Mode.DISCHARGE in c.supported_modes and a.config.device_id != s.engine.zero_import_device:
+            if c.power_control and Mode.DISCHARGE in c.supported_modes and a.config.device_id != self._zero_device():
                 export_w += c.max_discharge_w
         export_at = (lambda t: self._export_price_now(rates, t)) if s.engine.export_discharge else None
         plan = plan_day(now, imp, export_at, lambda t, h: self.profile.expected_wh(t, h, guess=True), budget, export_w, self._wear(rates),

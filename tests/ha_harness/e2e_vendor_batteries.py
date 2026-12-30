@@ -2,9 +2,11 @@
 HomePower (never in the battery's settings), and a battery's password is never sent to the panel, a backup or diagnostics."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
+import dataclasses
 import sys
 
 import custom_components.homepower.manager as M
+from custom_components.homepower.core.models import Actual
 from custom_components.homepower.core.serde import device_from_dict
 
 M.async_get_clientsession = lambda hass: None          # (no web session needed: nothing is contacted)
@@ -105,6 +107,24 @@ async def main():
         await again.async_load()
         assert again.hw_tokens == {"10.0.0.15": {"token": "BATTOKEN"}}
 
+        # a Sunsynk as the zero-import battery: it does that by itself, and each power sent wears its memory (#1199)
+        sun, other = "sunsynk_hybrid", "victron_gx_ess"
+        given, was, own = [], coord.adapters, coord.settings
+        coord.adapters = [mgr.make_adapter(device_from_dict({"device_id": k, "name": k, "kind": k, "capacity_wh": 5000, "max_charge_w": 2000,
+                                                             "max_discharge_w": 2000, "connection": CONN[k]})) for k in (sun, other)]
+        for a in coord.adapters:
+            a.read = lambda: asyncio.sleep(0, Actual(online=False))
+        import custom_components.homepower.coordinator as C
+        real = C.compute
+        C.compute = lambda w, *a, **k: given.append(w.settings.zero_import_device) or real(w, *a, **k)
+        for did in (sun, other):
+            coord.settings = dataclasses.replace(own, engine=dataclasses.replace(own.engine, zero_import_device=did))
+            await coord.async_refresh()
+        C.compute, coord.settings = real, own
+        for a in coord.adapters:
+            await a.close()
+        coord.adapters = was
+        assert given == [None, other], given
         # a battery's password: kept, never shown
         await mgr.save_device({"device_id": "sessy", "name": "Sessy", "kind": "sessy", "capacity_wh": 5000, "max_charge_w": 2200,
                                "max_discharge_w": 1700, "connection": {"host": "10.0.0.12", "username": "abc", "password": "pw"}})

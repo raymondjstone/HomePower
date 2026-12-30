@@ -11,6 +11,10 @@ from typing import cast
 
 from .models import Capabilities, Desired, Mode
 
+# Inverters that keep the grid at 0 W on their own control, and keep a power they are given in their settings memory, which wears
+# with every write (following the meter: thousands a day): left to it (#1199)
+OWN_ZERO_DRIVERS = ("sunsynk",)
+
 
 def setpoint(
     grid_import_w: float,
