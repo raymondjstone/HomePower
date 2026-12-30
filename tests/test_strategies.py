@@ -147,3 +147,19 @@ def test_ecoflow_cloud_auto_fill_finds_its_entities_by_name():
     assert rx["soc"].search("sensor.x_battery_level Socket room Battery Level")      # "Soc..." in a name is not the SOC copy
     for n in ("Solar (2) In Power", "Solar Input Power (MPPT 2)", "Solar In Current"):
         assert not rx["solar"].search(n), n
+
+
+def test_hold_on_the_option_of_discharge_or_charge_is_at_0_w():
+    """#1215: only the option was sent, and the battery went on at the power set last."""
+    ents = {"soc": "sensor.a", "power": "sensor.b", "mode": "select.c", "set_power": "number.d", "set_power_discharge": "number.e"}
+    for same, extra_ent, number in (("discharge", True, "number.e"), ("discharge", False, "number.d"), ("charge", True, "number.d")):
+        own = dict(ents) if extra_ent else {k: v for k, v in ents.items() if k != "set_power_discharge"}
+        mm = {"auto": "A", "charge": "C", "discharge": "D"}
+        c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": own, "mode_map": {**mm, "hold": mm[same]}})
+        cmds = plan(c.extra, c.caps, Desired(Mode.HOLD))
+        assert [(x[2]["entity_id"], x[2].get("value", x[2].get("option"))) for x in cmds] == [(number, 0), ("select.c", mm[same])]
+        key = "set_power_discharge" if number == "number.e" else "set_power"
+        st = {"soc": "50", "power": "0", "mode": mm[same], "set_power": "700", "set_power_discharge": "700"}
+        assert interpret(c.extra, c.caps, {**st, key: "0"}).mode is Mode.HOLD
+        a = interpret(c.extra, c.caps, st)
+        assert a.mode is Mode(same) and a.set_power_w == 700
