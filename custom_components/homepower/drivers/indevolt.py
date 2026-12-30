@@ -14,7 +14,8 @@ second between two (Indevolt asks for that, and recommends five): HomePower read
   1 model code
 
 Control writes only the realtime command 47015 (action 1 charge / 2 discharge, the power, and a target SOC where it stops by
-itself; 0,0,0 stops), which is kept in the device's working memory. Every other writable point is in its flash, so HomePower
+itself; 0,0,0 stops), which is kept in the device's working memory: gone when it restarts, and it cannot be read back, so a
+battery that stands still while it should charge or discharge is sent its command again (#1204). Every other writable point is in its flash, so HomePower
 never writes one: the battery must be put in Realtime mode in the Indevolt app first, and HomePower does not change the work
 mode. In Realtime mode the battery has no energy management of its own: Auto and Hold both stop it (0 W), so to have it
 cover the house choose it as the zero-import battery in Settings.
@@ -26,14 +27,17 @@ from __future__ import annotations
 from typing import Any
 
 import json
+import time
 from urllib.parse import quote
 
 from ..core.models import Actual, Desired, Mode
+from ..core.reconcile import UNSAID, other_level
 from .local_http import LocalApiError, LocalHttpDriver, num, pct
 
 REALTIME = 47015
 MODE_REALTIME = 4
-CHARGING, DISCHARGING = 1001, 1002
+STATIC, CHARGING, DISCHARGING = 1000, 1001, 1002
+AGAIN_S = 300.0                 # told to charge or discharge, but standing still: how often it is told again
 POINTS = (6000, 6001, 6002, 7101, 2278, 667, 1501, 9012, 7605, 6006, 6007)
 STOP = [0, 0, 0]
 TOP_W = 10800
@@ -71,6 +75,7 @@ class IndevoltDriver(LocalHttpDriver):
     def __init__(self, *a: Any, **kw: Any) -> None:
         super().__init__(*a, **kw)
         self._sent: Desired | None = None
+        self._sent_at = 0.0
 
     async def _data(self, points: tuple[int, ...]) -> dict[str, Any]:
         data = await self.request("POST", "/rpc/Indevolt.GetData", raw_query=_config({"t": list(points)}))
@@ -114,6 +119,34 @@ class IndevoltDriver(LocalHttpDriver):
                 "firmware": str(dev.get("f_ver") or dev.get("fw") or "") or None,
                 "max_charge_w": int(mc) if mc else None, "max_discharge_w": int(md) if md else None}
 
+    def _stop_at(self, desired: Desired) -> int:
+        """The charge level it stops at by itself."""
+        if desired.mode is Mode.CHARGE:
+            return int(desired.target_soc or 100)
+        return max(5, int(desired.reserve_soc if desired.reserve_soc is not None else self.config.caps.min_soc))
+
+    def behind(self, desired: Desired, soc: float | None = None) -> str | None:
+        """Why a command it reads as following must be sent all the same: what it was told before a restart is not known, and goes
+        on (#1207), or it stops at another charge level (#1208)."""
+        sent = self._sent
+        if sent is None:
+            return UNSAID
+        if sent.mode is not desired.mode or desired.mode is Mode.HOLD:
+            return None
+        return other_level(self._stop_at(sent), self._stop_at(desired), desired.mode, soc)
+
+    async def renew(self) -> None:
+        """Each cycle while HomePower may write: a command the battery has lost (it restarted) is sent again (#1204)."""
+        sent, soc = self._sent, num(self.last_quota.get("6002"))
+        if (sent is None or num(self.last_quota.get("6001")) != STATIC or not self.watts(sent, TOP_W)
+                or time.monotonic() - self._sent_at < AGAIN_S):
+            return
+        if soc is None or (soc < self._stop_at(sent) if sent.mode is Mode.CHARGE else soc > self._stop_at(sent)):
+            try:
+                await self._command(sent)
+            finally:
+                self._sent_at = time.monotonic()
+
     async def _command(self, desired: Desired) -> None:
         if desired.mode in (Mode.AUTO, Mode.HOLD):
             await self._set(STOP)
@@ -125,10 +158,7 @@ class IndevoltDriver(LocalHttpDriver):
             raise LocalApiError("the battery is not in Realtime mode: choose Realtime in the Indevolt app (HomePower never "
                                 "changes the work mode itself, as that is written to the battery's flash)")
         w = self.watts(desired, TOP_W)
-        if desired.mode is Mode.CHARGE:
-            await self._set([1, w, int(desired.target_soc or 100)])
-        else:
-            floor = desired.reserve_soc if desired.reserve_soc is not None else self.config.caps.min_soc
-            await self._set([2, w, max(5, int(floor))])
-        self._sent = desired
+        self._sent_at = float("inf")          # (one that fails never has the command before it sent again over it, #491)
+        await self._set([1 if desired.mode is Mode.CHARGE else 2, w, self._stop_at(desired)])
+        self._sent, self._sent_at = desired, time.monotonic()
         self.remember({"sent": desired.mode.value})          # kept over a restart: the battery goes on with the command

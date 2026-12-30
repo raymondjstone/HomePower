@@ -1195,6 +1195,18 @@ def test_at_its_reserve_a_battery_on_hold_or_told_by_hand():
     assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].reserve_soc is None, "the user's own order goes out as it is"
 
 
+def test_told_to_discharge_at_its_reserve_it_leaves_the_limit_to_one_that_shaves():
+    """A schedule has only the empty one: beside a battery that shaves the peak it kept most of the discharge limit (#1174)."""
+    def told(soc=20.0, by_hand=False, other=60.0):
+        order = {"overrides": {"a": Desired(Mode.DISCHARGE, 2000)}} if by_hand else {"schedules": [replace(sched(mode=Mode.DISCHARGE, power=2000), device_ids=frozenset("a"))]}
+        return compute(world([replace(dev(soc=soc), kept_pct=20), dev("b", soc=other)], now=datetime(2026, 6, 9, 21, 30, tzinfo=UTC), grid_w=5500.0,
+                             settings=Settings(import_limit_w=3000, peak_shaving=True, discharge_cap_w=2500), **order))
+    r = told()
+    assert r.wants["a"].mode is Mode.HOLD and r.reasons["a"].endswith("(held: down at its own reserve of 20%)") and r.wants["b"].power_w == 2500
+    assert told(soc=50.0).wants["a"].power_w == told(by_hand=True).wants["a"].power_w == 2000
+    assert told(other=10.0).wants["a"].power_w == 2000, "no other to give it"
+
+
 def test_one_that_gives_nothing_does_not_hold_the_others():
     """At its own reserve it sells nothing and has no charge to give; one that discharges all the same does (#1152)."""
     now = datetime(2026, 6, 9, 21, 30, tzinfo=UTC)
@@ -1255,3 +1267,40 @@ def test_the_others_are_decided_without_a_battery_that_takes_no_orders():
     for devs in ([off, b], [off]):
         r = compute(world(devs, now=now, goals=[Goal("g", frozenset({"a"}), 100, time(23, 30))], rates=RateTable(peak=0.3, offpeak=0.1)))
         assert any("none of its batteries can charge right now" in n for n in r.notes), r.notes
+
+
+def test_a_full_battery_is_held_while_importing_pays():
+    """On its own control it ran the house from its charge and was filled again a minute later, over and over (#1177)."""
+    def told(*xs, load=500.0, pv=0.0):
+        # (what the meter reads: the house less the sun, with the batteries as they are)
+        kw = {"grid_w": load - pv + sum(x.actual.power_w or 0.0 for x in xs), "rates": RateTable(peak=-0.05, offpeak=-0.05)}
+        return compute(world(list(xs), settings=Settings(paid_import=True), price_now=-0.05, **kw))
+    full = dev(soc=100.0, mode=Mode.CHARGE, set_w=3000, release=True)
+    r = told(full)
+    assert r.wants["a"].mode is Mode.HOLD and "importing" not in r.reasons["a"] and r.reasons["a"].startswith("paid to import: full")
+    held = replace(dev(soc=98.5, release=True), commanded=Mode.HOLD)
+    assert told(held).wants["a"].mode is Mode.HOLD, "not topped up for a trifle"
+    assert told(replace(held, commanded=Mode.CHARGE)).wants["a"].mode is Mode.CHARGE
+    assert told(replace(held, actual=replace(held.actual, soc=97.0))).wants["a"].mode is Mode.CHARGE
+    # its own sun: held where the house and the others take more than that, else left to give what the battery cannot store
+    sunny = replace(full, actual=replace(full.actual, pv_w=2000.0), has_solar=True)
+    assert told(sunny, load=4000.0, pv=2000.0).wants["a"].mode is Mode.HOLD
+    assert told(sunny, load=500.0, pv=2000.0).wants["a"].mode is Mode.AUTO
+    r = told(sunny, dev("b", soc=40.0), load=500.0, pv=2000.0)
+    assert (r.wants["a"].mode, r.wants["b"].mode) == (Mode.HOLD, Mode.CHARGE)
+    # one that cannot be held is let go, and filled again only once that is worth starting
+    modes = (Mode.CHARGE, Mode.AUTO, Mode.DISCHARGE)
+    assert told(dev(soc=100.0, modes=modes, release=True)).wants["a"].mode is Mode.AUTO
+    assert "a" not in told(dev(soc=96.0, modes=modes)).wants and told(dev(soc=94.0, modes=modes)).wants["a"].mode is Mode.CHARGE
+    assert told(replace(dev(soc=96.0, modes=modes), commanded=Mode.CHARGE)).wants["a"].mode is Mode.CHARGE, "one that charges goes on to full"
+
+
+def test_a_battery_that_cannot_be_held_is_charged_a_little_above_the_backup_reserve():
+    """Let go at the reserve it gave the house a point, was charged again, and so on for as long as the reserve was kept (#1183)."""
+    def told(soc, commanded=None, modes=(Mode.CHARGE, Mode.AUTO, Mode.DISCHARGE), pct=60):
+        x = replace(dev(soc=soc, modes=modes, release=commanded is not None), commanded=commanded)
+        return compute(world([x], settings=Settings(backup_pct=pct), backup_active=True)).wants.get("a")
+    assert told(59.0).mode is Mode.CHARGE and told(60.0) is None and told(62.0) is None
+    assert (told(61.0, Mode.CHARGE).mode, told(61.0, Mode.CHARGE).target_soc) == (Mode.CHARGE, 63)
+    assert told(63.0, Mode.CHARGE).mode is Mode.AUTO and told(99.0, Mode.CHARGE, pct=100).target_soc == 100
+    assert told(61.0, Mode.CHARGE, tuple(Mode)).mode is Mode.HOLD, "one that can be held is"

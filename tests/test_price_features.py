@@ -67,6 +67,7 @@ def test_costly_export_leaves_the_zero_import_battery_and_a_goal_alone():
     res = compute(w)
     assert res.reasons["a"] == "zero-import"
     assert res.reasons["b"].startswith(SOAK_REASON)
+    assert res.wants["a"].power_w == res.wants["b"].power_w == 400          # (the sun once, not all of it to both, #1180)
 
 
 def test_paid_to_import_is_a_setting_and_runs_the_surplus_load():
@@ -87,7 +88,7 @@ def test_while_paid_a_full_zero_import_battery_holds_and_paid_export_waits():
     # paid export does not empty a full battery that would only be charged straight back (a flip every cycle)
     w = World(now=NOW, devices=[dev("a", soc=100.0)], price_now=-0.05, export_price_now=0.15, buyback_price=0.07,
               settings=Settings(import_limit_w=None, paid_import=True, export_discharge=True))
-    assert "a" not in compute(w).wants
+    assert compute(w).wants["a"].mode is Mode.HOLD                          # (held, so that the house uses the grid too, #1177)
     w.settings = Settings(import_limit_w=None, paid_import=False, export_discharge=True)
     assert compute(w).wants["a"].mode is Mode.DISCHARGE                     # (off: paid export as before)
 

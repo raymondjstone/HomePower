@@ -14,6 +14,7 @@ HomeWizard's API v2 documentation. HomePower pairs when Test connection is press
 | `power_w` | P1 meter `/api/batteries` → `power_w` (+ charging) | — | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `own_kwh` | battery `energy_import_kwh` / `energy_export_kwh` | — | Cycles and the energy check (Insights). |
 | `mode` | `/api/batteries` → `mode` | zero or predictive → Auto, standby → Hold, to_full → Charge. | Compared with what HomePower wants, to decide whether to send again. |
+| `not_charging` | told to charge, and put on standby because every battery is full | — | A charge that adds nothing is then not counted as one that failed. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 
@@ -31,7 +32,7 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 |---|---|
 | Auto | `PUT /api/batteries` with the mode it had before HomePower changed it (`zero` or `predictive`; `zero` when unknown), and with `zero` the permissions it had (else both). Nothing when it runs by itself already. |
 | Hold | `{"mode": "standby"}` |
-| Charge | `{"mode": "to_full"}` (its own rate) |
+| Charge | `{"mode": "to_full"}` (its own rate). It ends by itself when every battery is full, and the group would go back to zero: told to charge still, it is put on standby until it can take more. |
 | Discharge | Not offered: on zero they cover the house themselves. |
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

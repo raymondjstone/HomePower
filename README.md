@@ -260,7 +260,7 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
    in Settings > Devices & services: see [Batteries found automatically](#batteries-found-automatically).
 2. **Check the readings.** A new battery is **monitor-only**: HomePower reads and shows it but sends no commands.
 3. **Allow control** on the battery when you are ready, then run **Test control** (Diagnostics). The test sends a tiny,
-   safe command, checks the battery follows it, and hands it back. Taking control changes settings in the battery itself
+   safe command, checks the battery follows it (that the setting reads back, and whether its power really changes), and hands it back. Taking control changes settings in the battery itself
    (its work mode, backup reserve or control point): note down your settings in the vendor app first, and check them
    there after HomePower hands the battery back. See [Taking and handing back control](#taking-and-handing-back-control).
 4. **Enter your tariff** (Settings > Tariff & prices) and, if you want peak shaving, the export limit or solar-only
@@ -640,7 +640,8 @@ energy back later**, and in the **best-paid half-hours** for what is stored:
 - A battery never goes below the level you set; the plan itself keeps what the house needs until the cheapest price
   comes round. Several batteries share the export power by the energy each has stored.
 - Paid export does not take a battery below its goal's level when the energy would have to be bought back, before the goal
-  is due, for more than it was sold for.
+  is due, for more than it was sold for, nor below the level of a goal that charges from solar: the sun would only put it back.
+  (A goal due only after another day's sun, 20 hours or more from now, does not keep a dear evening from being sold.)
 - While one battery sells, another that has nothing left to sell, or cannot be told to discharge, is held, so it does not
   charge from what is being sold. Spare solar goes straight out once more stored energy would not earn more later; only what would go over the export limit is stored.
 - Only batteries that can be told a discharge power take part (not EcoFlow over the cloud). Overrides, backup mode, grid
@@ -700,6 +701,8 @@ a reading is used, and an unticked one is never used:
 
 Settings shows which source is in use. The setup check warns when the reading is more than two minutes old, and a reading
 more than five minutes old is not used to steer solar charging.
+A reading that is missing once or twice (a battery, its charge level or power, or the grid) changes nothing: the last one stands in for up
+to a minute, a charge level for two. Nor does a charge level that goes back and forth by a point.
 
 A reading can also be later than it says, when a sensor passes on what its meter showed 10 or 20 seconds before. HomePower
 finds that out by itself from how the reading follows the batteries, and allows for it, so batteries do not swing up and down
@@ -1192,13 +1195,16 @@ is allowed, the first Charge, Discharge or Hold command changes:
 | Sunsynk / Deye (Modbus) | The program slot in force (capacity, power, grid-charge and sell flags), Use Timer, load limit, grid charge enable and current | Every one of those registers as it was |
 | Marstek (Modbus) | RS485 control mode switched on, force mode and power | Nothing: hand-back switches RS485 control off (its own mode) |
 | Zendure, Sessy (local API) | Zendure: AC mode and limits (in working memory). Sessy: active strategy set to API, setpoint | Zendure's mode and limits, Sessy's strategy |
-| Indevolt, Hoymiles, HomeWizard | Indevolt: the realtime command (working memory). Hoymiles: EMS mode mqtt_ctrl and its set point. HomeWizard: the group mode | Nothing: hand-back stops Indevolt, puts Hoymiles back on general and HomeWizard on zero |
+| Indevolt, Hoymiles, HomeWizard | Indevolt: the realtime command (working memory). Hoymiles: EMS mode mqtt_ctrl and its set point. HomeWizard: the group mode | Hand-back stops Indevolt, puts Hoymiles back on general, and HomeWizard on the mode and permissions it had (zero when unknown) |
 | Tesla Powerwall (entities) | Backup reserve, operation mode (self-consumption), grid charging | All three as they were |
 | Zendure through Zendure-HA (entities) | AC mode, AC input limit and output limit | All three as they were |
 | Generic Modbus map / Home Assistant entities | The mode and power registers or entities you mapped | Nothing is saved: hand-back writes the *Auto* value or option you mapped |
 
 What the battery had is read from the battery itself just before the first change, and saved with HomePower's other
-state, so a Home Assistant restart while a battery is held does not lose it.
+state, so a Home Assistant restart while a battery is held does not lose it. A command that a battery drops after a while
+(SolarEdge, Victron, AlphaESS, FoxESS, Huawei, Solis, Hoymiles) is sent once more after a restart, and kept going from then on.
+Choose another working mode in the app of a Sungrow,
+SolarEdge, Victron, Sessy or HomeWizard while HomePower holds it, and that one goes back instead.
 
 ### When HomePower hands a battery back
 
@@ -1316,7 +1322,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
   its power first. To keep a battery until the others have run down, use the Reserve role:
 - **Reserve battery:** give a battery the *Reserve* role and it is held back until the everyday batteries have run down.
   Needs control allowed and a battery that supports Hold; solar still charges it.
-- **Zero-import battery:** one battery can be chosen to keep grid import at 0 W whenever nothing else applies to it. Once it
+- **Zero-import battery:** one battery can be chosen to keep grid import at 0 W whenever nothing else applies to it. (Not a
+  Sunsynk / Deye: it does that by itself, and wears its settings memory with every power it is sent, so HomePower leaves it to it.) Once it
   has reached a goal and nothing cheaper is coming before the goal is due, it holds instead of discharging: the goal would
   only buy the same energy back.
 - **No energy round and round:** while one battery charges from the grid, the others are held, or they would feed it with
@@ -1353,7 +1360,7 @@ that only when it lasts an hour. A power cut, a battery's own alarm or protectio
   [Grid reading](#grid-reading)), or the cheap-rate hours no longer match the price
   history. Each clears itself from Repairs when
   resolved; any left from before a restart are cleared at start and raised again if still true. Some can be fixed right
-  there: a battery that is not following commands, or not charging when told to, offers *Run Test control now* and
+  there: a battery that is not following commands, or not charging (or not holding its charge) when told to, offers *Run Test control now* and
   *Switch this battery to monitor-only*; changed cheap-rate hours offer to use the hours found in the price history.
   **Snooze 1 day** / **Snooze 7 days** on an alert's banner silences it for that long (it comes back by itself), and
   **Suppress** silences that alert for that one battery or meter only, until you bring it back (for example the X1's meter
@@ -1616,7 +1623,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Limits | House import limit, peak shaving, export limit, max total charge, max total discharge, re-apply cooldown, show a battery offline after (minutes, 5 by default) |
 | Zero-import battery | Which battery keeps import at 0 W |
 | Anker X1 limits | Mirror the import and export limit into the X1's own registers (experimental) |
-| Tariff & prices | Quick-fill presets, rates sensor, rates unit, standard rate, cheap rate, export price, export prices in the peak and cheap hours, estimate the cheap period from history, cheap-rate start and end, more cheap periods, peak rate and peak hours, save the battery for peak hours, keep stored energy for dearer hours, battery wear per kWh, currency symbol (at first that of Home Assistant's own currency) |
+| Tariff & prices | Quick-fill presets, rates sensor, rates unit, standard rate, cheap rate, export price, export prices in the peak and cheap hours, estimate the cheap period from history, cheap-rate start and end, more cheap periods, peak rate and peak hours, save the battery for peak hours, keep stored energy for dearer hours, but not what the sun brings back first, battery wear per kWh, currency symbol (at first that of Home Assistant's own currency) |
 | Paid export | Export price sensor, discharge to the grid while exporting pays, the lowest charge to export down to |
 | Grid events | Entities that say when a saving session runs (binary sensor, calendar, the Octopus event entity, input_boolean), charge up before the next one |
 | Compare tariffs | Other tariffs, one per line, priced on your recorded use; your region for today's Octopus prices |
@@ -2023,7 +2030,7 @@ HomePower) before deleting; that also deletes its daily backup copies in `homepo
 - **Safe mode** (header button): hands every battery back to its own control, then sends nothing until you leave it. Pause only stops new commands and leaves batteries as they are (an X1 returns to its own control through its watchdog after 10 minutes).
 - **Battery control report** (Insights): per battery that picks its own charge rate (EcoFlow over the cloud, for example; batteries that take an exact power, such as Anker, are not listed), how many commands worked, the average reaction time, the real charge rate, how well it followed the plan, and a plain verdict. The wait before a slow battery counts as "not following commands" adapts to how long it has really taken to react (up to four retries).
 - **Warnings on save:** saving a schedule or goal still works, but you are told if it cannot do anything (a battery that cannot discharge), if its one-off date has passed, if its power setting is ignored (EcoFlow picks its own rate), or if its target is not above the battery's minimum charge.
-- **Price changes:** if the cheap hours in the price history differ clearly from the ones in Settings for six hours, you get an alert to update them. **Keep stored energy for dearer hours** (Settings, off by default) holds a battery while the day plan (see [Paid export](#paid-export)) keeps its energy for dearer half-hours later, up to when buying it back is cheapest, but not while solar is charging it. On 200 days of real Agile prices it saved about 5 % for a 5 kWh battery without panels, and nothing (or cost a little) where panels fill the batteries most days, as the energy kept takes the room the next sun needs. Without prices for the coming hours it holds when a clearly dearer price is coming within six hours. When several batteries compete for a limited import, the one with the better measured efficiency gets the cheapest slots.
+- **Price changes:** if the cheap hours in the price history differ clearly from the ones in Settings for six hours, you get an alert to update them. **Keep stored energy for dearer hours** (Settings, off by default) holds a battery while the day plan (see [Paid export](#paid-export)) keeps its energy for dearer half-hours later, up to when buying it back is cheapest, but not while solar is charging it. On 200 days of real Agile prices it saved about 5 % for a 5 kWh battery without panels, and nothing (or cost a little) where panels fill the batteries most days, as the energy kept takes the room the next sun needs. **...but not what the sun brings back first** (the setting below it, off by default, #1188) counts the solar forecast in: energy is only kept when the sun is not expected to bring it back before it is needed. In simulated homes with panels on real Agile prices, keeping energy without it cost about 2p a day more than not keeping any, and with it saved about 3p a day (still a little with a forecast that was often half or nearly twice what came). It needs a solar forecast, uses the share of it you set under Solar forecast, does nothing without one, and leaves paid export as it is. Without prices for the coming hours it holds when a clearly dearer price is coming within six hours. When several batteries compete for a limited import, the one with the better measured efficiency gets the cheapest slots.
 - **EcoFlow STREAM 5000 over local Modbus:** pick "EcoFlow STREAM 5000 / AC 5000 (ES5000) - local Modbus" when adding a battery. First switch it on in the EcoFlow app: STREAM system > **Energy management** (not the combined System settings page, which hides it) > Device integration > **Third-party control** > Modbus TCP. It is off by default and greyed out until EcoFlow's cloud accepts the firmware. HomePower then reads the battery every few seconds and sets its battery power in watts (control point 0x1610 = battery, target 0x1611), so Charge and Discharge work like the Anker batteries instead of the cloud reserve trick, with no rate limit. It writes EcoFlow's keep-alive register every 20 s and hands the battery back to its own energy management (control point 0) on Auto. The register map is from EcoFlow's official integration (EcoFlow-oasis-official/ha-EcoFlow-official, MIT); wire addresses are the register offset + 40001, unit id 1. **Not yet verified on hardware:** the sign of the power setpoint is assumed to be + charging; if Test control does the opposite, tick "Reverse the charge/discharge sign". Do not change the same setting in the app and in HomePower at once, and keep control off until Test control passes.
 - **Find local control ports** (Diagnostics): type a device's IP address and press Scan. It checks a short fixed list of ports local control usually uses (502 Modbus TCP, 1883 MQTT, 8883 MQTT over TLS, 80/443/8080 web, 4840 OPC UA and a few others) and shows which are open. Scan again after a firmware update, or after switching something on in the vendor app, and it shows what changed. The **Wide scan** button checks every port from 1 to 10,000 on that one device (a minute or two; it gives up and says "incomplete" after 90 seconds, only one runs at a time) and lists just the open ones with a count of the rest, in case local control uses an unusual port. Both only connect and listen for a few bytes: they send nothing, try no login, and refuse any address outside your own network (192.168.x.x, 10.x.x.x, 172.16-31.x.x, link-local and loopback). Meant for batteries that may have gained a local connection, for example an EcoFlow ES5000 after firmware 1.1.7.28, which adds third-party control. That local connection is Modbus TCP on port 502 (see the previous item and [EcoFlow protocol notes](#ecoflow-protocol-notes)): after switching it on in the EcoFlow app, a scan should show 502 open.
 - **Debug file:** Diagnostics > Download debug file saves readings, command results, plan against actual and recent events in one file with no keys, serial numbers or addresses. The same scrubbing covers error messages and the event log, where addresses and serials otherwise end up, and "Copy debug info" gives the same text. The on-screen Diagnostics keep your own address and serial but never show keys. After each restart the Events list and Diagnostics show what was restored and which batteries could not be reached. The Setup check lists "first command allowed" for EcoFlow batteries.

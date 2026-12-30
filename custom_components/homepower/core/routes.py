@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 
 GROUPS = ("urgent", "headsups", "reports", "tariff", "other")
-URGENT_KINDS = ("offline", "unusable", "error", "stuck", "grid", "alarm", "protect", "trial", "unconfirmed")
+URGENT_KINDS = ("offline", "unusable", "error", "stuck", "nothold", "grid", "alarm", "protect", "trial", "unconfirmed")
 # judged over whole days or weeks, so found the moment one ends: the phone is told in the morning, not at midnight (#899)
 DAILY_KINDS = ("fullcharge", "idledrain", "base_load", "health", "trend", "capacity", "countgap")
 MORNING_H = 8

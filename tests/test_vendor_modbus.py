@@ -102,6 +102,53 @@ def test_a_command_is_not_sent_again_for_nothing(cls, conn):
             assert a.online and diff(want, a) == [], (cls.__name__, cap, mode, w, a.set_power_w)
 
 
+@pytest.mark.parametrize("cls,addr,forced,first,then", [(SungrowDriver, 13049, 2, 0, 3), (SolarEdgeDriver, 57348, 4, 1, 2),
+                                                               (VictronDriver, 2902, 3, 1, 2)])
+def test_the_mode_chosen_last_goes_back(cls, addr, forced, first, then):
+    """#1195: chosen in the app while HomePower held it, and replaced on Auto by the one from before."""
+    d, fake, saved = make(cls, **({"vebus": FakeModbus()} if cls is VictronDriver else {}))
+    fake.put("h", addr, [first])
+    run(d.apply(Desired(Mode.CHARGE, 1000)))
+    n = len(saved)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert fake.h[addr] == forced and len(saved) == n                  # (HomePower's own is never taken for the user's)
+    fake.h[addr] = then
+    run(d.apply(Desired(Mode.CHARGE, 1000)))
+    assert fake.h[addr] == forced and len(saved) == n + 1
+    run(d.apply(Desired(Mode.AUTO)))
+    assert fake.h[addr] == then and d.orig is None
+
+
+@pytest.mark.parametrize("cls,conn", ROUND_TRIP, ids=lambda x: x.__name__ if isinstance(x, type) else x.get("model", ""))
+def test_what_must_be_sent_although_it_reads_back(cls, conn):
+    """#1207: a command that runs out is said again once after a restart. #1208: so is one that stops at another charge level."""
+    fake = FakeModbus()
+    fake.put("i", 30003, [7])
+    if cls is SunsynkDriver:
+        fake.put("h", MAPS[conn["model"]]["time"], [0, 400, 800, 1200, 1600, 2000])
+    kw = {"vebus": FakeModbus()} if cls is VictronDriver else {}
+    d, _, _ = make(cls, fake, conn, **kw)
+    own_stop = cls in (AlphaEssDriver, SunsynkDriver) or (cls is SolaxDriver and "charge")
+    for first, other, stops in ((Desired(Mode.CHARGE, 900, 60), Desired(Mode.CHARGE, 900, 90), bool(own_stop)),
+                                (Desired(Mode.DISCHARGE, 900, None, 40), Desired(Mode.DISCHARGE, 900, None, 20), own_stop is True),
+                                (Desired(Mode.HOLD, reserve_soc=40), Desired(Mode.HOLD, reserve_soc=20), False)):
+        if cls is SolisDriver and first.mode is Mode.HOLD:
+            continue
+        run(d.read())
+        run(d.apply(first))
+        assert run(d.read()).mode is first.mode and d.behind(first) is None
+        assert bool(d.behind(other)) is stops, (cls.__name__, first.mode)
+        if stops:
+            assert "(now " in d.behind(other) and "(now " in d.behind(other, 50)
+            near = replace(first, target_soc=61) if first.mode is Mode.CHARGE else replace(first, reserve_soc=39)
+            assert d.behind(near, 50) is None and d.behind(near, first.target_soc or first.reserve_soc)       # (#1216)
+            run(d.apply(other))
+            assert d.behind(other) is None and d.behind(replace(other, target_soc=None, reserve_soc=None))
+        again, _, _ = make(cls, fake, conn, kept=d.orig, **kw)                      # Home Assistant restarted
+        assert bool(again.behind(other)) is bool(cls.REFRESH_S)
+        assert d.behind(Desired(Mode.AUTO)) is None
+
+
 # ---------------------------------------------------------------- the shared base
 def test_helpers():
     assert u32([1, 2]) == 65538 and u32([2, 1], 0, "little") == 65538
@@ -305,6 +352,37 @@ def test_huawei():
 
 
 # ---------------------------------------------------------------- Marstek
+def test_marstek_that_does_not_let_go():
+    """#1211: RS485 control off not taken: told again, its own work mode is written too, which always ends the control."""
+    d, fake, _ = make(MarstekDriver, conn={"model": "e_v3"})
+    for own, more in ((2, [(43000, [2])]), (9, [])):
+        fake.put("h", 43000, [own])
+        run(d.apply(Desired(Mode.HOLD)))
+        for n, extra in enumerate(([], more)):
+            fake.writes.clear()
+            run(d.apply(Desired(Mode.AUTO)))
+            assert fake.writes == [(42010, [0]), (42000, [0x55BB]), *extra], (own, n)
+            run(d.read())
+            assert not d.clung()                         # it took it
+            fake.h[42000] = 0x55AA                       # ... and is back under control some seconds later
+            run(d.read())
+            assert d.clung()
+        run(d.apply(Desired(Mode.AUTO)))
+        fake.h[42000] = 0x55AA
+        run(d.read())
+        assert not d.clung()                             # told often enough
+        run(d.apply(Desired(Mode.HOLD)))
+        run(d.read())
+        assert not d.clung()                             # HomePower's own hold
+        run(d.apply(Desired(Mode.AUTO)))
+        fake.h[42000] = 0x55AA
+        run(d.read())
+        d._sent_at -= 1000
+        assert not d.clung()                             # so much later it is somebody else's doing
+    fake.fail[("h", 43000)] = 2                          # a version without it
+    run(d.apply(Desired(Mode.AUTO)))
+
+
 @pytest.mark.parametrize("model", ["e_v12", "e_v3", "a", "bogus"])
 def test_marstek(model):
     d, fake, _ = make(MarstekDriver, conn={"model": model})
@@ -430,12 +508,17 @@ def test_sungrow():
     run(d4.apply(Desired(Mode.AUTO)))
     assert len(fake.writes) == n and fake.h[13049] == 3
     fake.fail[("i", 5213)] = 2                           # some SH-RS: the power without a direction, and the flow's bits (#987)
-    for flow, raw, w in ((0x02, 1400, 1400), (0x05, 1400, -1400), (0x00, 0, 0), (0x01, 1400, None), (0x06, 1400, None), (0x02, 0xFFFF, None)):
+    for flow, raw, w in ((0x02, 1400, 1400), (0x05, 1400, -1400), (0x00, 0, 0), (0x01, 1400, None), (0x06, 1400, None), (0x02, 0xFFFF, None),
+                         (0x04, 65036, -500), (0x00, 65036, -500), (0x02, 500, 500)):      # newer firmware: signed (#1202)
         fake.put("i", 13000, [flow])
         fake.put("i", 13021, [raw])
         a = run(d.read())
         assert a.power_w == w and d.last_quota.get("battery_power") == (None if w is None else -w), (flow, raw)
     fake.fail[("i", 13000)] = 2
+    assert run(d.read()).power_w is None
+    fake.put("i", 13021, [65036])
+    assert run(d.read()).power_w == -500
+    fake.put("i", 13021, [0])
     assert run(d.read()).power_w is None
     # what its management allows now: 7 A in and 39 A out of a cold pack at 274.3 V, in whole hundreds of watts
     assert a.avail_charge_w is None and a.avail_discharge_w is None
@@ -497,6 +580,14 @@ def test_solax_gen5_and_gen6():
         a = run(d.read())
         assert (a.pv_w, a.soc, a.power_w) == (pv, soc, -1500), protocol
     fake.fail[("i", 0x2C)] = 2
+    assert run(d.read()).pv_w == 2500
+    d, fake = one("80210000000000")                      # an X3-Aelio: up to six solar inputs (#1203)
+    a = run(d.read())
+    assert (a.pv_w, a.soc, a.power_w) == (2590, 64, -1500) and d.last_quota["pv6"] == 50
+    d.config = replace(d.config, caps=replace(d.config.caps, max_discharge_w=50000))
+    run(d.apply(Desired(Mode.DISCHARGE, 50000)))
+    assert fake.writes[-1][1][2:4] == words32(-52590, "little")      # the battery's 50 kW and the solar: past 30 kW
+    fake.fail[("i", 0x2E)] = 2
     assert run(d.read()).pv_w == 2500
     d, fake = one("H3BC2500000000")
     fake.fail[("h", 0x82)] = 2                           # its protocol not answered: read as an early one
@@ -750,7 +841,9 @@ def _ss(fake, fam="single", soc=50, hhmm=(10, 30)):
     fake.put("h", m["time"], [0, 600, 1000, 1600, 2000, 2300])
     fake.put("h", m["pcap"], [20] * 6)
     fake.put("h", m["ppow"], [5000] * 6)
-    fake.put("h", 22, [0x1A0C, (12 << 8) | hhmm[0], hhmm[1] << 8])
+    fake.put("h", 22, [0x1A0C, (12 << 8) | hhmm[0], hhmm[1] << 8] if fam == "single" else [0x0203, 0, 0])      # (three-phase: inputs and phases)
+    if fam == "three":
+        fake.put("h", 62, [0x1A0C, (12 << 8) | hhmm[0], hhmm[1] << 8])
 
 
 @pytest.mark.parametrize("model", ["single", "three"])
@@ -798,9 +891,9 @@ def test_sunsynk_reads_what_belongs_together_at_once(model):
 
 def test_the_sunsynk_registers_are_the_published_ones():
     """The other tests write where the map says, so a wrong address in it would pass them: kellerza/sunsynk's numbers."""
-    pick = ("soc", "power", "volt", "temp", "grid", "ct", "load", "pv", "charged", "discharged", "time", "ppow", "pcap", "pflag", "load_limit", "timer", "grid_en", "grid_amps")
-    assert [MAPS["single"][k] for k in pick] == [184, 190, 183, 182, 169, 172, 178, (186, 187), 72, 74, 250, 256, 268, 274, 244, 248, 232, 230]
-    assert [MAPS["three"][k] for k in pick] == [588, 590, 587, 586, 625, 619, 653, (672, 673), 516, 518, 148, 154, 166, 172, 142, 146, 130, 128]
+    pick = ("soc", "power", "volt", "temp", "grid", "ct", "load", "pv", "charged", "discharged", "time", "ppow", "pcap", "pflag", "load_limit", "timer", "grid_en", "grid_amps", "clock", "top_amps")
+    assert [MAPS["single"][k] for k in pick] == [184, 190, 183, 182, 169, 172, 178, (186, 187), 72, 74, 250, 256, 268, 274, 244, 248, 232, 230, 22, 210]
+    assert [MAPS["three"][k] for k in pick] == [588, 590, 587, 586, 625, 619, 653, (672, 673), 516, 518, 148, 154, 166, 172, 142, 146, 130, 128, 62, 108]
 
 
 def test_solis_meter_two_on_a_solar_inverter():
@@ -879,7 +972,7 @@ def test_sunsynk_reads_and_hands_back(fam):
     assert run(d.read()).pv_w == 500
     before = {k: v for k, v in fake.h.items()}
     run(d.apply(Desired(Mode.HOLD)))
-    assert fake.h[m["pcap"] + 2] == 50 and fake.h[m["timer"]] & 1 and saved[-1]["held"] == {"slot": 2, "mode": "hold", "watts": 0}
+    assert fake.h[m["pcap"] + 2] == 50 and fake.h[m["timer"]] & 1 and saved[-1]["held"] == {"slot": 2, "mode": "hold", "watts": 0, "cap": 50}
     a = run(d.read())
     assert a.mode is Mode.HOLD and a.set_power_w == 0
     run(d.apply(Desired(Mode.CHARGE, 2600, target_soc=90)))
@@ -969,6 +1062,34 @@ def test_sunsynk_moves_with_the_slot_and_detects():
     assert run(d4.read()).mode is Mode.AUTO and d4.orig is None
 
 
+@pytest.mark.parametrize("fam", ["single", "three"])
+def test_sunsynk_changes_the_slot_its_own_clock_is_in(fam, monkeypatch):
+    """#1189: a three-phase one's clock is elsewhere, and what is at the single-phase address took it for midnight."""
+    monkeypatch.setattr("hp.drivers.sunsynk.stamp", lambda: "2026-12-30T21:15:00")
+    m = MAPS[fam]
+    for clock, slot in (([0x1A0C, (30 << 8) | 17, 5 << 8], 3), ([0, 0, 0], 4), ([0x1A0D, (30 << 8) | 17, 5 << 8], 4), ([0x1A0C, 17, 5 << 8], 4)):
+        d, fake, saved = make(SunsynkDriver)
+        _ss(fake, fam)
+        fake.put("h", m["clock"], clock)                      # (no date and time: this machine's, 21:15)
+        run(d.apply(Desired(Mode.HOLD)))
+        assert [fake.h[m["pcap"] + i] for i in range(6)] == [50 if i == slot else 20 for i in range(6)] and saved[-1]["held"]["slot"] == slot
+
+
+@pytest.mark.parametrize("fam", ["single", "three"])
+def test_sunsynk_charges_with_what_the_inverter_allows(fam):
+    """#1189: a 12 kW one charges with 240 A, not 185."""
+    m = MAPS[fam]
+    for top, amps in ((240, 231), (100, 100), (0, 185), (0xFFFF, 185), (None, 185)):
+        d, fake, _ = make(SunsynkDriver, max_c=12000)
+        _ss(fake, fam)
+        if top is None:
+            fake.fail[("h", m["top_amps"])] = 2
+        else:
+            fake.put("h", m["top_amps"], [top])
+        run(d.apply(Desired(Mode.CHARGE, 12000)))
+        assert fake.h[m["grid_amps"]] == amps, top
+
+
 def test_sunsynk_hands_back_only_what_it_changed():
     """#469: a setting changed in the inverter's menu while HomePower held the battery is the user's, and stays."""
     d, fake, saved = make(SunsynkDriver)
@@ -996,7 +1117,129 @@ def test_sunsynk_three_phase_switches_on_today():
     d2, fake2, _ = make(SunsynkDriver)
     _ss(fake2)
     run(d2.apply(Desired(Mode.HOLD)))
-    assert fake2.h[MAPS["single"]["timer"]] == 1              # (single-phase: no weekday bits)
+    assert fake2.h[MAPS["single"]["timer"]] == 0xFF           # (single-phase has them too, #1191)
+    # one whose firmware takes only on or off there: on; any other refusal is one
+    for was, code, ends in ((0, 3, 1), (0, 4, None), (1, 3, None)):
+        d3, fake3, _ = make(SunsynkDriver)
+        _ss(fake3)
+        fake3.put("h", 248, [was])
+        real = fake3.write_multiple
+
+        async def write(addr, values, real=real, code=code):
+            if addr == 248 and values[0] > 1:
+                raise ModbusError("refused", code=code)
+            await real(addr, values)
+        fake3.write_multiple = d3.client.write_multiple = write
+        if ends is None:
+            with pytest.raises(ModbusError):
+                run(d3.apply(Desired(Mode.HOLD)))
+        else:
+            run(d3.apply(Desired(Mode.HOLD)))
+        assert fake3.h[248] == (was if ends is None else ends)
+
+
+@pytest.mark.parametrize("fam", ["single", "three"])
+def test_sunsynk_sees_a_command_that_was_undone(fam, monkeypatch):
+    """#1192: some RS485 ports take a setting and put it back; it was shown as followed."""
+    from hp.drivers import sunsynk
+    clock = [1000.0]
+    monkeypatch.setattr(sunsynk.time, "monotonic", lambda: clock[0])
+    d, fake, saved = make(SunsynkDriver, min_soc=15)
+    _ss(fake, fam)
+    m = MAPS[fam]
+    fake.put("h", m["load_limit"], [2])
+    fake.put("h", m["pflag"] + 2, [1])
+    cap, flag = m["pcap"] + 2, m["pflag"] + 2
+    mine = dict(fake.h)
+    hold, charge, sell = Desired(Mode.HOLD), Desired(Mode.CHARGE, 2600, target_soc=90), Desired(Mode.DISCHARGE, 3000)
+    for want, addr, to in ((hold, flag, 1), (hold, cap, 20), (hold, m["timer"], 0), (charge, flag, 0), (charge, cap, 50),
+                           (charge, m["grid_en"], 0), (sell, m["load_limit"], 2), (sell, m["timer"], 0)):
+        clock[0] += 1000                                      # (changed at its menu, long after: no fault of the port)
+        run(d.apply(want))
+        assert run(d.read()).mode is want.mode
+        clock[0] += 1000
+        fake.h[addr] = to
+        assert run(d.read()).mode is Mode.AUTO and saved[-1] is None and d._undone == 0, (want, addr)
+        # (what HomePower had not changed is as they set it: here charging was on already)
+        assert {a: v for a in mine if (v := fake.h.get(a, 0)) != mine[a]} == ({flag: 0} if (want, addr) == (charge, flag) else {})
+        fake.h.update(mine)
+    # limits the inverter keeps instead of ours are no undoing: held higher, charging to less, selling down to more
+    for want, to in ((hold, 55), (charge, 85), (sell, 20)):
+        run(d.apply(want))
+        fake.h[cap] = to
+        assert run(d.read()).mode is want.mode
+    # one kept by an earlier version, that did not note the capacity
+    run(d.apply(hold))
+    del d.orig["held"]["cap"]
+    fake.h[cap] = 20
+    assert run(d.read()).mode is Mode.HOLD
+    run(d.apply(Desired(Mode.AUTO)))
+    # put back soon after it was sent, again and again: said, and still tried
+    for n in range(3):
+        if n < 2:
+            run(d.apply(hold))
+        else:
+            with pytest.raises(ValueError, match="put them back"):
+                run(d.apply(hold))
+        assert run(d.read()).mode is Mode.HOLD
+        fake.h.update(mine)
+        clock[0] += 10
+        if n < 2:
+            assert run(d.read()).mode is Mode.AUTO and d._undone == n + 1
+    fake.h[cap], fake.h[flag], fake.h[m["timer"]] = 50, 0, 0xFF        # (this time it stays)
+    assert run(d.read()).mode is Mode.HOLD and d._undone == 2
+    clock[0] += 400
+    assert run(d.read()).mode is Mode.HOLD and d._undone == 0
+    run(d.apply(hold))
+
+
+def test_sunsynk_holds_what_the_sun_adds():
+    """#1200: held at the level it was sent at, it gave back what the sun had added since."""
+    d, fake, saved = make(SunsynkDriver)
+    _ss(fake)
+    cap, soc = MAPS["single"]["pcap"] + 2, MAPS["single"]["soc"]
+    run(d.renew())                                            # nothing held
+    run(d.apply(Desired(Mode.HOLD)))
+    for level, want in ((52, 50), (53, 53), (49, 53), (55, 53), (90, 90)):
+        fake.put("h", soc, [level])
+        run(d.read())
+        run(d.renew())
+        assert fake.h[cap] == want and run(d.read()).mode is Mode.HOLD
+    for level, w, want in ((91, 50, 90), (90, 400, 90), (91, 400, 91)):        # a cloud: it gives back what came
+        fake.put("h", soc, [level])
+        fake.put("h", MAPS["single"]["power"], [w])
+        run(d.read())
+        run(d.renew())
+        assert fake.h[cap] == want
+    run(d.apply(Desired(Mode.CHARGE, 1000, target_soc=80)))
+    n = len(fake.writes)
+    run(d.renew())
+    assert len(fake.writes) == n
+    run(d.apply(Desired(Mode.AUTO)))
+    assert fake.h[cap] == 20 and saved[-1] is None
+
+
+def test_sunsynk_counts_a_second_battery():
+    """#1190: larger three-phase models have two battery connections."""
+    d, fake, _ = make(SunsynkDriver)
+    _ss(fake, "three")
+    a = run(d.read())
+    assert (a.soc, a.power_w) == (50, 500) and "soc_2" not in d.last_quota
+    fake.put("h", 589, [70])
+    assert run(d.read()).soc == 50                            # nothing connected there: no voltage
+    fake.put("h", 593, [5210])
+    fake.put("h", 595, [1200])
+    a = run(d.read())
+    assert (a.soc, a.power_w) == (60, -700) and (d.last_quota["soc_1"], d.last_quota["soc_2"], d.last_quota["battery_2_power"]) == (50, 70, 1200)
+    assert run(d.probe())["power_w"] == -700
+    fake.put("h", 588, [300])                                 # (the first one's level is no reading)
+    assert run(d.read()).soc == 70
+    fake.put("h", 588, [50])
+    for addr in (589, 593, 595):
+        fake.fail[("h", addr)] = 2                            # older firmware: no such registers
+    d._apart.add(586)
+    a = run(d.read())
+    assert a.online and (a.soc, a.power_w) == (50, 500)
 
 
 # ---------------------------------------------------------------- Sigenergy (#482)

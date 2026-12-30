@@ -181,12 +181,52 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     assert act.power_w == 1500 and act.set_power_w == 1200
     asyncio.run(a.apply(Desired(Mode.CHARGE, 2000)))
     assert calls[0] == ("number", "set_value", {"entity_id": "number.w", "value": 2.0})
+    # a charge without a target does not stop at the last one's (#1209)
+    now = {"number.t": "85"}
+    Hass.states = types.SimpleNamespace(get=lambda e: St(now[e]) if e in now else {"sensor.soc": St("50", "%"), "select.m": St("Charge")}.get(e))
+    aim = HaEntityAdapter(Hass(), DeviceConfig("t", "T", "custom", Capabilities(5000, 3000, 3000, 10), extra={
+        **extra, "entities": {"soc": "sensor.soc", "mode": "select.m", "target_soc": "number.t"}}))
+
+    def charge(target):
+        want = aim.fit(Desired(Mode.CHARGE, target_soc=target))
+        calls.clear()
+        asyncio.run(aim.apply(want))
+        now.update({c[2]["entity_id"]: str(c[2]["value"]) for c in calls if c[1] == "set_value"})
+        return want.target_soc, now["number.t"]
+    assert charge(None) == (None, "85")                    # never set by HomePower: the user's own
+    assert charge(60) == (60, "60") and charge(70) == (70, "70")
+    assert charge(None) == (85, "85")
+    assert charge(60) == (60, "60")
+    now["number.t"] = "75"                                 # chosen by the user since
+    assert charge(None) == (None, "75")
+    now["number.t"] = "unavailable"
+    assert charge(60) == (60, "60") and charge(None) == (None, "60")        # (what it was is not known)
+    aim.config.extra["strategy"] = "goodwe"
+    assert aim.fit(Desired(Mode.CHARGE)).target_soc == 100 and aim.fit(Desired(Mode.HOLD)).target_soc is None
+    Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
+                                                     "number.w": St("1.2", "kW")}.get(e))
+    calls.clear()
     # a discharge set point of its own, in kW as well (#562)
     own = HaEntityAdapter(Hass(), DeviceConfig("y", "Y", "custom", Capabilities(5000, 3000, 3000, 10), extra={
         **extra, "entities": {**extra["entities"], "set_power": "number.other", "set_power_discharge": "number.w"}}))
     calls.clear()
     asyncio.run(own.apply(Desired(Mode.DISCHARGE, 2000)))
     assert calls[0] == ("number", "set_value", {"entity_id": "number.w", "value": 2.0})
+    # no power given: its most, not the power set last (#1219); less than half a step of its entity is its Hold, where that is the same option (#1220)
+    Hass.states = types.SimpleNamespace(get=lambda e: {"number.w": St("0.3", "kW", min=0, max=2.5, step=0.1)}.get(e))
+    assert a.fit(Desired(Mode.CHARGE)).power_w == 2500 and a.fit(Desired(Mode.HOLD)).power_w is None
+    low = HaEntityAdapter(Hass(), DeviceConfig("w", "W", "custom", Capabilities(5000, 2000, 1000, 10), extra={
+        **extra, "mode_map": {**extra["mode_map"], "hold": "Discharge"}}))
+    assert low.fit(Desired(Mode.DISCHARGE)).power_w == 1000 and low.fit(Desired(Mode.DISCHARGE, 51)) == Desired(Mode.DISCHARGE, 51)
+    assert low.fit(Desired(Mode.DISCHARGE, 50, reserve_soc=20)) == Desired(Mode.HOLD, reserve_soc=20)
+    assert low.fit(Desired(Mode.CHARGE, 50)) == Desired(Mode.CHARGE, 50) and a.fit(Desired(Mode.DISCHARGE, 50)).mode is Mode.DISCHARGE
+    low.config.extra["strategy"] = "goodwe"                # its power is a percentage: 1 % is 20 W here
+    assert low.fit(Desired(Mode.DISCHARGE, 10)).mode is Mode.HOLD and low.fit(Desired(Mode.DISCHARGE, 11)) == Desired(Mode.DISCHARGE, 11)
+    assert low.fit(Desired(Mode.DISCHARGE)).power_w == 1000 and low.fit(Desired(Mode.CHARGE)).power_w == 2000
+    aim.config.extra["strategy"] = "generic"               # no power entity: left without one
+    assert aim.fit(Desired(Mode.CHARGE)).power_w is None
+    aim.config.extra["strategy"] = "goodwe"
+    assert a.behind(Desired(Mode.CHARGE, 500, 80), 50) is None        # (all it was told reads back: nothing to say again)
     # a power limit set above what the number entity takes: the most it takes is sent, not a value Home Assistant refuses
     Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
                                                        "number.w": St("1.2", "kW", min=0.1, max=1.5)}.get(e))
@@ -196,6 +236,11 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     calls.clear()
     asyncio.run(a.apply(Desired(Mode.HOLD)))
     assert not [c for c in calls if c[1] == "set_value" and c[2]["value"] > 0], "a Hold's 0 W is never raised to the entity's minimum"
+    calls.clear()                                          # (but where Hold is the option of Charge, it would go on at 1.2 kW: the least, #1215)
+    runs = HaEntityAdapter(Hass(), DeviceConfig("z", "Z", "custom", Capabilities(5000, 3000, 3000, 10), extra={
+        **extra, "mode_map": {**extra["mode_map"], "hold": "Charge"}}))
+    asyncio.run(runs.apply(Desired(Mode.HOLD)))
+    assert [c[2].get("value") for c in calls] == [0.1, None], calls
     Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
                                                        "number.w": St("1.2", "kW", max=True)}.get(e))
     calls.clear()

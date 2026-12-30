@@ -10,6 +10,7 @@ export default (U) => {
     const TEXT = { offline: _t("plan.offline_homepower_cannot_read_it"), error: _t("plan.a_command_failed"), unconfirmed: _t("plan.is_not_following_homepower_s_commands"),
       protect: _t("plan.manufacturer_protection_is_active"), grid: _t("plan.reports_the_grid_is_down_and"),
       stuck: _t("plan.was_told_to_charge_but_is"),
+      nothold: _t("plan.was_told_to_hold_but_goes"),
       gridsign: _t("plan.its_grid_reading_points_the_opposite"),
       health: _t("plan.its_round_trip_efficiency_has_dropped"), countgap: _t("plan.homepower_is_missing_some_of_its"), trend: _t("plan.its_temperature_or_voltage_is_drifting"),
       capacity: _t("plan.it_holds_clearly_less_than_it"), handback: _t("plan.handback_choose_mode_in_app"), unusable: _t("plan.its_saved_settings_cannot_be_used") };

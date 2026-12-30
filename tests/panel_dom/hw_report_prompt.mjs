@@ -21,7 +21,10 @@ const el = document.createElement("homepower-panel"); document.body.appendChild(
 const clone = (x) => JSON.parse(JSON.stringify(x));
 const sent = [];
 el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Promise.resolve(() => {}) },
-  callWS: async (m) => { sent.push(m); return m.type === "homepower/get" ? clone(payload.get) : m.type === "homepower/hardware_report" ? { kind: "homepower hardware report", batteries: [] } : {}; } };
+  callWS: async (m) => { sent.push(m); return m.type === "homepower/get" ? clone(payload.get) : m.type === "homepower/hardware_report" ? { kind: "homepower hardware report", batteries: [
+    { kind: payload.get.devices[0].kind, control_test: { passed: false, steps: [{ name: "Hold", ok: true }, { name: "Charge", ok: false }] }, followed_plan_pct: 91, last_error: "no answer" },
+    { kind: payload.get.devices[0].kind, control_test: null, followed_plan_pct: null, last_error: null },
+    { kind: payload.get.devices[0].kind, control_test: { passed: true, steps: [] }, followed_plan_pct: 0 }, { kind: "another", followed_plan_pct: 5 }] } : {}; } };
 await new Promise((r) => setTimeout(r, 200));
 
 let failures = 0;
@@ -40,6 +43,9 @@ check(!!file && file.includes("hardware-report"), "Share downloads the report");
 const u = new URL(url);
 check(u.pathname === "/raymondjstone/HomePower/issues/new" && u.searchParams.get("title").includes(label), "and opens a GitHub issue titled with the model");
 check(!/192\.168|serial|SN\d/.test(u.searchParams.get("body")), "with no addresses or serial numbers");
+const said = u.searchParams.get("body");
+check(said.includes(`- ${label}: Test control failed (not: Charge); followed the plan 91%; last error: no answer`) && said.includes(`- ${label}: Test control not run; followed the plan unknown`)
+  && said.includes(`- ${label}: Test control passed; followed the plan 0%`) && !said.includes("another"), "the main results are in the text, for the types asked about (#1193)");
 const ans = sent.filter((m) => m.type === "homepower/hardware_report/answer");
 check(ans.length === 1 && ans[0].kinds[0] === kind && ans[0].never === false, "the answer is sent back");
 check(!btn("hw-share"), "and the prompt goes");

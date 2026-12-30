@@ -2,6 +2,10 @@
 export default (U) => {
   const { MODES, SERIES, DAYS, esc, fmtW, fmtDay, fmtDM, fmtWeek, fmtKwh, slug, CSS, _t, en } = U;
   const FC = "#4c8bf5", ACT = "#e26c08";       // solar forecast (blue, dashed with dots) and measured (orange bars): a pair that reads on light and dark
+  // the Energy dashboard's set-up by its old names: Home Assistant 2027.1 has new ones, and drops these in 2028.1 (#1218)
+  const OLD = { meter: "grid", production: "solar", storage: "battery" };
+  const oldForm = (p) => p.energy_sources || !p.sources ? p : { ...p, energy_sources: p.sources.filter((s) => s.resource === "electricity" && OLD[s.type])
+    .map((s) => ({ ...s, type: OLD[s.type], ...(s.rate_config ? { power_config: s.rate_config } : {}) })) };
   return {
   // ---- insights tab: savings, energy, long-term history -----------------------------
   async _loadHistory() {
@@ -226,7 +230,7 @@ export default (U) => {
   _energyGuideCard() {
     const e = (this.data.entity_ids || {}).energy;
     if (!e || !e.grid_in) return "";
-    const prefs = this._energyPrefs, used = new Set();
+    const prefs = this._energyPrefs && oldForm(this._energyPrefs), used = new Set();
     const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === "object") for (const [k, v] of Object.entries(x)) { if (k.startsWith("stat_") && typeof v === "string") used.add(v); else walk(v); } };
     if (prefs) walk(prefs.energy_sources || []);
     const nm = (id) => (((this._hass.states || {})[id] || {}).attributes || {}).friendly_name || id;

@@ -13,7 +13,10 @@ Port 502, unit id 1. The register map differs by version (the "model" connection
   Control: 42000 RS485 control (0x55AA on, 0x55BB off: a command word, a plain 0/1 is refused), 42010 force mode (0 none,
   1 charge, 2 discharge), 42020 / 42021 charge / discharge power (W). Powers first, the force mode last.
 
-Auto switches RS485 control off, so the battery goes back to the mode chosen in the Marstek app. Hold keeps RS485 control
+Auto switches RS485 control off, so the battery goes back to the mode chosen in the Marstek app. An E v3 does not always take
+that (it reads on again some seconds later, marstek_venus_modbus #294), and would stand still; writing the work mode (43000: 0
+manual, 1 self-consumption, 2 trade / AI) always ends the control. So when it is told again, the mode it reads is written back
+too (#1211): not at once, as it may read AI Optimization as self-consumption. Hold keeps RS485 control
 with no force mode (the battery stands still).
 
 The maps are from the ViperRNMC/marstek_venus_modbus and Omnibattery integrations (read for the protocol only, no code
@@ -21,6 +24,7 @@ taken); where they differ (the E v3's SOC register) ViperRNMC's is used. Not ver
 control first.
 """
 from __future__ import annotations
+import time
 from typing import Any
 
 from ..core.models import Actual, Desired, Mode
@@ -28,6 +32,8 @@ from .vendor_modbus import VendorModbusDriver, coldest, pct, s16, s32, text, u32
 
 RS485_ON, RS485_OFF = 0x55AA, 0x55BB
 FORCE_NONE, FORCE_CHARGE, FORCE_DISCHARGE = 0, 1, 2
+WORK_MODES = (0, 1, 2)
+CLUNG_S, LET_GO_TRIES = 600.0, 3             # still under control this soon after being let go: told again, this often at most
 TOP_W = 2500
 VERSIONS = {"e_v12": "Venus E v1/v2 (and C)", "e_v3": "Venus E v3", "a": "Venus A", "d": "Venus D"}
 
@@ -42,6 +48,13 @@ class MarstekDriver(VendorModbusDriver):
         "charged": ("Total charging energy", "kWh", "live"), "discharged": ("Total discharging energy", "kWh", "live"),
         "rs485_control": ("RS485 control mode", "", "live"), "force_mode": ("Forcible charge/discharge", "", "live"),
         "set_charge": ("Forcible charge power", "W", "live"), "set_discharge": ("Forcible discharge power", "W", "live")}
+
+    _let_go = 0                           # so many times in a row told to go back to its own mode
+
+    def clung(self) -> bool:
+        """Told to go back to its own mode a moment ago, and under control again (standing still) by its last reading?"""
+        return (0 < self._let_go < LET_GO_TRIES and time.monotonic() - self._sent_at < CLUNG_S
+                and self.last_quota.get("rs485_control") == "on" and self.last_quota.get("force_mode") == "none")
 
     @property
     def version(self) -> str:
@@ -100,7 +113,12 @@ class MarstekDriver(VendorModbusDriver):
         if desired.mode is Mode.AUTO:
             await w(42010, FORCE_NONE)
             await w(42000, RS485_OFF)                                     # back to the mode chosen in the Marstek app
+            self._let_go += 1
+            own = await self.optional(self.holding, 43000, 1) if self._let_go > 1 else None
+            if own and own[0] in WORK_MODES:
+                await w(43000, own[0])                                    # it did not let go when told so before
             return
+        self._let_go = 0
         watts = self.watts(desired, TOP_W)
         await w(42000, RS485_ON)
         await w(42021, watts if desired.mode is Mode.DISCHARGE else 0)

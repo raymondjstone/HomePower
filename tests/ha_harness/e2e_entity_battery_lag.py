@@ -72,7 +72,7 @@ async def main():
         ad.apply = no_auto
         res = await coord.test_control("solis")
         ad.apply = send
-        assert [s["ok"] for s in res["steps"]][-2:] == [True, False], res
+        assert [s["ok"] for s in res["steps"] if not s.get("info")][-2:] == [True, False], res
         C.asyncio = real
 
         # in normal control: the discharge power goes to its own set point; a force that timed out is sent again

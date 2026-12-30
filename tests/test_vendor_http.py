@@ -145,7 +145,7 @@ def test_zendure():
     d = ZendureDriver(cfg("zendure"), z, on_orig=saved.append)
     a = run(d.read())
     assert a.soc == 64 and a.power_w == 250 and a.ac_w == 50 and a.pv_w == 300 and a.temp_c == 25.0 and a.mode is Mode.AUTO
-    assert a.packs == ()
+    assert a.packs == () and a.eps_w is None and not a.ac_port_apart
     assert a.set_power_w is None
     assert "flag" not in d.last_quota
     run(d.apply(Desired(Mode.CHARGE, 1200)))
@@ -271,6 +271,12 @@ def test_sessy():
     assert run(d.read()).mode is Mode.HOLD
     run(d.apply(Desired(Mode.AUTO)))
     assert s.strategy == "POWER_STRATEGY_NOM" and saved[-1] is None
+    run(d.apply(Desired(Mode.HOLD)))
+    s.strategy = "POWER_STRATEGY_ROI"                        # chosen in its app meanwhile: that one goes back (#1195)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert s.strategy == "POWER_STRATEGY_API"
+    run(d.apply(Desired(Mode.AUTO)))
+    assert s.strategy == "POWER_STRATEGY_ROI"
     run(d.apply(Desired(Mode.AUTO)))                         # not on the API strategy: nothing sent
     s.strategy = "POWER_STRATEGY_API"
     d2 = SessyDriver(cfg("sessy"), s, orig={"strategy": "POWER_STRATEGY_API"})
@@ -300,12 +306,15 @@ class FakeIndevolt(FakeServer):
         self.mode = 4
         self.cmd = [0, 0, 0]
         self.accept = True
+        self.state = None
 
     def handle(self, method, path, query, body):
         q = json.loads(unquote(parse_qs(query, keep_blank_values=True).get("config", ["{}"])[0])) if query else {}
         if path == "/rpc/Indevolt.GetData":
             vals = {6000: -800, 6002: 57, 7101: self.mode, 2278: 900, 667: 100, 1501: 400, 9012: 22, 6006: 10, 6007: 8,
                     114: 2400, 115: 2400, 1: "YZ-E2000G2"}
+            if self.state is not None:
+                vals[6000], vals[6001], vals[6002] = self.state
             return 200, {str(t): vals.get(t) for t in q["t"]}
         if path == "/rpc/Indevolt.SetData":
             assert q["f"] == 16 and q["t"] == 47015
@@ -374,6 +383,34 @@ def test_indevolt_direction_comes_from_its_state():
     assert a.power_w == -450 and a.temp_c == 28.1 and a.own_kwh is None and a.mode is Mode.AUTO
 
 
+def test_zendure_says_why_a_command_does_nothing():
+    """#1205: a PowerHub steers it, or its off-grid socket is in use."""
+    z = FakeZendure()
+    d = ZendureDriver(cfg("zendure"), z)
+    z.props.update({"outputPackPower": 0, "pass": 3, "gridOffPower": 98})
+    assert run(d.read()).not_charging is None                      # not asked to charge
+    run(d.apply(Desired(Mode.CHARGE, 500)))
+    a = run(d.read())
+    assert "off-grid socket" in a.not_charging and a.eps_w == 98 and a.ac_port_apart       # (its socket apart from its grid side, #1206)
+    z.props["gridOffPower"] = -300                                 # a solar inverter on it
+    assert run(d.read()).eps_w == 0
+    z.props["gridOffPower"] = 98
+    for k, v in (("outputPackPower", 480), ("pass", 0), ("pass", 1), ("gridOffPower", 0), ("inputLimit", 0)):
+        was = z.props[k]
+        z.props[k] = v
+        assert run(d.read()).not_charging is None, k
+        z.props[k] = was
+    z.props["powerhubStatus"] = 1
+    run(d.read())
+    run(d.apply(Desired(Mode.DISCHARGE, 300)))                     # paired, but nothing was put back: no complaint
+    assert run(d.read()).not_charging is None                      # (not asked to charge)
+    run(d.apply(Desired(Mode.CHARGE, 500)))
+    z.props["inputLimit"] = 0
+    run(d.read())
+    with pytest.raises(LocalApiError, match="PowerHub"):
+        run(d.apply(Desired(Mode.CHARGE, 500)))
+
+
 def test_zendure_trimmed_limit_is_not_hems():
     """#471: the SolarFlow trims a limit to its own maximum; only a changed AC mode or a limit put to 0 is HEMS."""
     z = FakeZendure()
@@ -386,6 +423,58 @@ def test_zendure_trimmed_limit_is_not_hems():
     run(d.read())
     with pytest.raises(LocalApiError, match="HEMS"):
         run(d.apply(Desired(Mode.DISCHARGE, 1200)))
+
+
+def test_indevolt_command_lost_in_a_restart_is_sent_again(monkeypatch):
+    """#1204: the realtime command is in the battery's working memory only, and cannot be read back."""
+    async def no_sleep(t):
+        return None
+    import hp.drivers.indevolt as iv
+    import hp.drivers.local_http as lh
+    monkeypatch.setattr(lh.asyncio, "sleep", no_sleep)
+    clock = [1000.0]
+    monkeypatch.setattr(iv, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
+    f = FakeIndevolt()
+    d = IndevoltDriver(cfg("indevolt"), f)
+
+    def later(s, state):
+        clock[0] += s
+        f.state, f.cmd = state, [0, 0, 0]
+        run(d.read())
+        run(d.renew())
+        return f.cmd
+    lost = [0, 0, 0]
+    assert later(900, (0, 1000, 40)) == lost                          # nothing was asked of it
+    assert d.behind(Desired(Mode.HOLD))                               # what it was told before a restart may go on (#1207)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert d.behind(Desired(Mode.HOLD)) is None and d.behind(Desired(Mode.CHARGE, 1000)) is None
+    run(d.apply(Desired(Mode.CHARGE, 1000, target_soc=90)))
+    assert d.behind(Desired(Mode.CHARGE, 1000, target_soc=90)) is None
+    assert d.behind(Desired(Mode.CHARGE, 1000)) == "to stop at 100% (now 90%)"      # (#1208)
+    assert d.behind(Desired(Mode.CHARGE, 1000, target_soc=91), 60) is None and d.behind(Desired(Mode.CHARGE, 1000, target_soc=91), 90)
+    assert later(200, (0, 1000, 40)) == lost                          # it may just be slow
+    assert later(200, (-1000, 1001, 40)) == lost                      # charging
+    assert later(200, (0, 1000, 90)) == lost                          # where it was to stop
+    assert later(200, (0, 1000, 40)) == [1, 1000, 90]
+    assert later(200, (0, 1000, 40)) == lost                          # not at every cycle
+    assert later(200, (0, 1000, None)) == [1, 1000, 90]
+    run(d.apply(Desired(Mode.DISCHARGE, 1000, reserve_soc=20)))
+    assert later(400, (0, 1000, 20)) == lost and later(1, (0, 1000, 21)) == [2, 1000, 20]
+    f.accept = False
+    with pytest.raises(LocalApiError):
+        later(400, (0, 1000, 60))
+    assert f.cmd == [2, 1000, 20]
+    f.accept = True
+    assert later(200, (0, 1000, 60)) == lost and later(200, (0, 1000, 60)) == [2, 1000, 20]     # tried again, not at once
+    f.accept = False
+    with pytest.raises(LocalApiError):
+        run(d.apply(Desired(Mode.CHARGE, 500)))
+    f.accept = True
+    assert later(900, (0, 1000, 60)) == lost                          # one that failed: the controller sends it, not the old one
+    run(d.apply(Desired(Mode.CHARGE, 0)))
+    assert later(900, (0, 1000, 60)) == lost
+    run(d.apply(Desired(Mode.HOLD)))
+    assert later(900, (0, 1000, 60)) == lost
 
 
 def test_left_over_from_before_a_restart_is_handed_back(monkeypatch):

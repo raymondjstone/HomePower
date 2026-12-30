@@ -22,6 +22,7 @@ class HaEntityAdapter(DeviceAdapter):
         super().__init__(config)
         self.hass = hass
         self.ent: dict[str, str] = config.extra["entities"]
+        self._target: tuple[float, float] | None = None       # what its target entity said before HomePower set it, and what it was set to
 
     def _scale(self, key: str) -> float:
         """Watts in one of this power entity's units. HomePower works in W; a kW sensor read as W would be 1000 times too small."""
@@ -41,9 +42,12 @@ class HaEntityAdapter(DeviceAdapter):
         a = strategies.interpret(self.config.extra, self.config.caps, self._states())
         if a.set_power_w is None or a.set_power_step_w is not None:
             return a
-        key = self._power_key(a.mode)
-        step = self._limit(self.hass.states.get(self.ent.get(key, "")), "step")       # (a device may round to it, #738)
-        return replace(a, set_power_step_w=step * self._scale(key)) if step and step > 0 else a
+        step = self._step(self._power_key(a.mode))                          # (a device may round to it, #738)
+        return replace(a, set_power_step_w=step) if step else a
+
+    def _step(self, key: str) -> float:
+        """The steps its power entity takes, in watts; 0 when it does not say."""
+        return max(0.0, self._limit(self.hass.states.get(self.ent.get(key, "")), "step") or 0.0) * self._scale(key)
 
     def _power_key(self, mode: Mode | None) -> str:
         return "set_power_discharge" if mode is Mode.DISCHARGE and self.ent.get("set_power_discharge") else "set_power"
@@ -57,26 +61,48 @@ class HaEntityAdapter(DeviceAdapter):
             got = self._in_range(self.ent[key], value / k, may_raise=True)
             return value if got is None else int(round(got * k))
 
-        power = desired.power_w
-        if desired.mode in (Mode.CHARGE, Mode.DISCHARGE) and self.config.extra.get("strategy") != "goodwe":      # (GoodWe's is a percentage)
-            key = self._power_key(desired.mode)
-            power = within(key, power, self._scale(key))
-        return replace(desired, power_w=power, target_soc=within("target_soc", desired.target_soc),
+        power, caps = desired.power_w, self.config.caps
+        if desired.mode in (Mode.CHARGE, Mode.DISCHARGE) and self.ent.get(key := self._power_key(desired.mode)):
+            if power is None:                                               # its most, not the power set last (#1219)
+                power = caps.max_charge_w if desired.mode is Mode.CHARGE else caps.max_discharge_w
+            if self.config.extra.get("strategy") == "goodwe":               # (a whole percentage of the inverter's power)
+                step = max(caps.max_charge_w, caps.max_discharge_w) / 100
+            else:
+                power, step = within(key, power, self._scale(key)) or 0, self._step(key)
+            mm = self.config.extra.get("mode_map") or {}
+            if power <= step / 2 and mm.get("hold") and mm["hold"] == mm.get(desired.mode.value):
+                desired, power = replace(desired, mode=Mode.HOLD, target_soc=None), None          # it would be 0 there, which is its Hold (#1220)
+        target = desired.target_soc
+        if target is None and desired.mode is Mode.CHARGE and self.ent.get("target_soc"):       # not the last charge's (#1209)
+            target = 100 if self.config.extra.get("strategy") == "goodwe" else self._own_target()
+        return replace(desired, power_w=power, target_soc=within("target_soc", target),
                        reserve_soc=within("reserve_soc", desired.reserve_soc))
+
+    def _own_target(self) -> int | None:
+        """The target its entity had before HomePower changed it; None when HomePower has not, or it was set elsewhere since."""
+        now = strategies.num(self._states().get("target_soc"))
+        return int(self._target[0]) if self._target is not None and now is not None and abs(now - self._target[1]) < 1 else None
 
     async def apply(self, desired: Desired) -> None:
         if desired.mode is Mode.AUTO and not (await self.read()).online:
             # unavailable, its entities take the commands without an error and do nothing: not handed back, tried again (#829)
             raise RuntimeError("not handed back: its entities have no value in Home Assistant now")
+        mm = self.config.extra.get("mode_map") or {}
+        runs = desired.mode in (Mode.CHARGE, Mode.DISCHARGE) or (               # its option would go on at the power set last (#1215)
+            desired.mode is Mode.HOLD and bool(mm.get("hold")) and mm["hold"] in (mm.get("charge"), mm.get("discharge")))
         for domain, service, data in strategies.plan(self.config.extra, self.config.caps, desired):
             power = service == "set_value" and data.get("entity_id") in (self.ent.get("set_power"), self.ent.get("set_power_discharge"))
             if power and (k := self._scale("set_power" if data["entity_id"] == self.ent.get("set_power") else "set_power_discharge")) != 1:
                 data = {**data, "value": round(data["value"] / k, 6)}          # the setpoint entity takes kW
             if service == "set_value":
-                value = self._in_range(data["entity_id"], data["value"], may_raise=not power or desired.mode in (Mode.CHARGE, Mode.DISCHARGE))
+                value = self._in_range(data["entity_id"], data["value"], may_raise=not power or runs)
                 if value is None:
                     continue                                                    # below its min, and the mode says it: not sent
                 data = {**data, "value": value}
+                if data["entity_id"] == self.ent.get("target_soc"):
+                    own, now = self._own_target(), strategies.num(self._states().get("target_soc"))
+                    before = now if own is None else own
+                    self._target = None if before is None else (before, value)
             await self.hass.services.async_call(domain, service, data, blocking=True)
 
     def _limit(self, st: Any, key: str) -> float | None:
@@ -88,7 +114,7 @@ class HaEntityAdapter(DeviceAdapter):
         the whole command, the mode change after it too, every time. Above its max: the most it takes. Below its min: the least
         it takes (a charge of 40 W where 100 W is the least is sent as 100 W; a reserve below the lowest it allows, as that),
         except a power under Hold or Auto (may_raise False): the mode says it, so nothing is sent (None) rather than 0 W
-        becoming a charge."""
+        becoming a charge (but where Hold is the option of Charge or Discharge, the least it takes)."""
         st = self.hass.states.get(entity_id)
         hi, lo = self._limit(st, "max"), self._limit(st, "min")
         if hi is not None and value > hi:

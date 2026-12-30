@@ -29,5 +29,13 @@ class DirectAdapter(DeviceAdapter):
         if fn:
             await fn()
 
+    def behind(self, desired: Desired, soc: float | None = None) -> str | None:
+        fn = getattr(self.driver, "behind", None)
+        return fn(desired, soc) if fn else None
+
+    def clung(self) -> bool:
+        fn = getattr(self.driver, "clung", None)
+        return bool(fn and fn())
+
     async def close(self) -> None:
         await self.driver.close()

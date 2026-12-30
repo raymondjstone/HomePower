@@ -18,6 +18,7 @@ READ_TIMEOUT_S = 20
 BRIEF_S = 2.0         # ... and one whose last read failed slowly holds up the cycle, and so all the others, this long at most (#1020)
 HANDBACK_TIMEOUT_S = 20   # per battery at shutdown: Home Assistant is waiting
 APPLY_TIMEOUT_S = 60   # a command that hangs (e.g. another integration's service call) must not stall control of every battery
+POWER_WAIT_S = 30      # how long Test control gives a battery to act on what it was told (#1197)
 PERSIST_EVERY_S = 300
 ASK_AGAIN_S = 300              # an hourly forecast or calendar that gave nothing (not loaded yet, not answering) is asked again after this
 TARIFF_REFRESH_S = 6 * 3600
@@ -41,7 +42,7 @@ OTHER_SOLAR = "~other_solar"   # in pv_seen: solar from another inverter has bee
 FORCING_REASONS = ("schedule", "goal", "manual override", "backup reserve")
 REPAIR_KINDS = {   # alert kinds shown under Settings > Repairs (until fixed), with the title shown there
     "offline": "battery offline", "unusable": "battery settings cannot be used", "error": "command failed", "unconfirmed": "battery not following commands",
-    "grid": "grid down", "protect": "battery protection active", "stuck": "battery not charging", "gridsign": "grid readings disagree",
+    "grid": "grid down", "protect": "battery protection active", "stuck": "battery not charging", "nothold": "battery not holding its charge", "gridsign": "grid readings disagree",
     "alarm": "battery alarm", "health": "battery health", "trend": "battery health trend", "capacity": "battery capacity", "pv": "solar string",
     "tariffdrift": "cheap-rate hours changed", "meteroffline": "smart meter offline", "solaroffline": "solar inverter offline",
     "griddisagree": "whole-house grid readings disagree", "meterreversed": "smart meter reads the wrong way round",

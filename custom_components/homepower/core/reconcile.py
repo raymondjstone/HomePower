@@ -58,6 +58,24 @@ def in_words(diffs: list[Diff], sending: bool = True) -> str:
     return ", ".join(out)
 
 
+UNSAID = "again, as HomePower has started since: it would run out"
+
+
+LEVEL_STEP = 3                      # a stop level moved by less than this (the room left for solar does, all night) can wait
+
+
+def other_level(told: float | None, want: float | None, mode: Mode, soc: float | None = None) -> str | None:
+    """In words, when a battery was told to stop at another charge level than is wanted now (#1208). One only a little different
+    is not sent until the battery would stop too early by it (#1216): some keep every write in their settings memory."""
+    if told is None or want is None or told == want:
+        return None
+    if soc is not None and abs(want - told) < LEVEL_STEP:
+        early = want > told and soc >= told - 1 if mode is Mode.CHARGE else want < told and soc <= told + 1
+        if not early:
+            return None
+    return f"to stop at {want:g}% (now {told:g}%)"
+
+
 def decide(
     desired: Desired,
     actual: Actual,

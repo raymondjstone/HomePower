@@ -183,7 +183,10 @@ def test_guards_only_worlds_and_charge_ceiling():
                 assert want.mode is Mode.DISCHARGE or (want.mode is Mode.HOLD and S.discharge_cap_w is not None), f"world {n}: {want}"
             if why == "export limit":
                 fired[why] += 1
-                assert S.export_limit_w and w.grid_w is not None and -w.grid_w > S.export_limit_w * 0.95 - 1
+                # (what those told to discharge will give more than now, and what they or those held take in no longer, goes out as well)
+                turns = sum(max(0.0, (0 if o.mode is Mode.HOLD else by[x].config.caps.max_discharge_w if o.power_w is None else o.power_w) + (by[x].actual.power_w or 0.0))
+                            for x, o in r.wants.items() if o.mode in (Mode.DISCHARGE, Mode.HOLD) and by[x].actual.online)
+                assert S.export_limit_w and w.grid_w is not None and turns - w.grid_w > S.export_limit_w * 0.95 - 1
                 assert want.mode is Mode.CHARGE or (want.mode is Mode.HOLD and ceiling is not None), f"world {n}: {want}"   # HOLD = a cap cut it to zero
                 assert by[did].actual.soc < 98
     assert fired["peak shaving"] > 100 and fired["export limit"] > 100, fired

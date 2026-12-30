@@ -34,6 +34,9 @@ from ..core.models import Actual, Desired, Mode, Pack
 from .local_http import LocalApiError, LocalHttpDriver, err_words, num, pct
 
 AC_CHARGE, AC_DISCHARGE = 1, 2
+DIRECT = 3                      # "pass": the grid feeds its off-grid socket directly
+SOCKET_FIRST = ("Something is drawing power from its off-grid socket: with HEMS off, a SolarFlow does not charge from the grid while "
+                "that socket is in use (Zendure's design). Unplug it for the hours it charges.")
 PACK_STATE = {0: "standby", 1: "charging", 2: "discharging"}
 
 
@@ -80,6 +83,7 @@ class ZendureDriver(LocalHttpDriver):
         super().__init__(*a, **kw)
         self._sn: str | None = None
         self._sent: dict[str, int] | None = None
+        self._hub = False                 # paired with a PowerHub, which puts every local setpoint back (#1205)
         self._overridden = False          # a setpoint HomePower sent was changed back (HEMS on)
 
     async def _report(self) -> dict[str, Any]:
@@ -94,6 +98,7 @@ class ZendureDriver(LocalHttpDriver):
         data = await self._report()
         p: dict[str, Any] = data["properties"]
         self.last_quota = {k: v for k, v in p.items() if isinstance(v, (int, float, str)) and not isinstance(v, bool)}
+        self._hub = bool(num(p.get("powerhubStatus")))
         if self._sent:
             # its own loop (HEMS) took over: the AC mode changed back, or a limit HomePower set was put to 0 (a limit merely
             # trimmed to the device's own maximum is not that)
@@ -116,7 +121,10 @@ class ZendureDriver(LocalHttpDriver):
             mode, set_w = Mode.AUTO, None     # not set by HomePower: the device's own setting
         # (its settings saved but nothing sent since: left over from before a restart, read as it is so it is handed back)
         own = num(p.get("chargeMaxLimit" if mode is Mode.CHARGE else "inverseMaxPower"))        # it trims a limit to its own most
-        return Actual(online=True, set_power_top_w=int(own) if own else None, soc=pct(p.get("electricLevel")),
+        socket = num(p.get("gridOffPower"))        # not in its grid side's figures; below 0: a solar inverter on that socket (#1206)
+        held_up = mode is Mode.CHARGE and bool(set_w) and not into and num(p.get("pass")) == DIRECT and (socket or 0) > 0
+        return Actual(online=True, not_charging=SOCKET_FIRST if held_up else None, eps_w=None if socket is None else max(0.0, socket),
+                      ac_port_apart=socket is not None, set_power_top_w=int(own) if own else None, soc=pct(p.get("electricLevel")),
                       power_w=None if into is None or out is None else into - out,
                       ac_w=None if ac_in is None or ac_out is None else ac_out - ac_in, pv_w=num(p.get("solarInputPower")),
                       mode=mode, set_power_w=set_w, temp_c=temp, packs=found)
@@ -158,6 +166,9 @@ class ZendureDriver(LocalHttpDriver):
         sent = {"acMode": AC_CHARGE, "inputLimit": w} if desired.mode is Mode.CHARGE else {"acMode": AC_DISCHARGE, "outputLimit": w}
         await self._write({**sent, "smartMode": 1})
         self._sent = sent
+        if warn and self._hub:
+            raise LocalApiError("the SolarFlow changed HomePower's setpoint back by itself: it is paired with a PowerHub, which takes "
+                                "over all control of it. HomePower can only watch it then (switch off 'Let HomePower send commands')")
         if warn:
             raise LocalApiError("the SolarFlow changed HomePower's setpoint back by itself: switch HEMS off in the Zendure app "
                                 "(with HEMS on, its own loop overrides any setpoint within seconds)")

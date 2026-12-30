@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from .models import Capabilities, Desired, Mode
 
 PEAK_MARGIN = 0.95  # aim a little under the limit
+SPLIT_KEEP = 0.25   # batteries keep their split of a charge while each share is within this much of what it would be now
 
 
 def split_power(total_w: float, items: Sequence[tuple[str, float, float]]) -> dict[str, int]:
@@ -63,7 +64,7 @@ def peak_shave(grid_w: float, limit_w: float, candidates: Sequence[tuple[str, fl
 def export_guard(
     grid_w: float, limit_w: float, discharging: dict[str, float], chargers: Sequence[tuple[str, float, float, float]],
     commanded: dict[str, float] | None = None, held: set[str] | None = None, told: float | None = None,
-    turning: dict[str, float] | None = None,
+    turning: dict[str, float] | None = None, most: int | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Keep export under the limit: first trim scheduled discharge, then absorb the rest by charging.
 
@@ -71,6 +72,7 @@ def export_guard(
     chargers: (id, current_charge_w, max_charge_w, weight) for batteries free to be commanded. held: those already
     charging because we told them to. told: the discharge W asked for last time (None = the discharge now). turning: id -> W that a battery
     in `discharging` takes from the house now: told to discharge it stops taking that in too, so that much more goes out (#1155).
+    most: the total charge limit in Settings.
     Returns (new discharge W for trimmed batteries, charge W for chargers).
 
     The grid reading includes what the guard did last time, so both are worked out from it with that added back:
@@ -90,7 +92,9 @@ def export_guard(
         room = last + (room - last) / 2
     cut = sum(want.values()) - room     # asked for beyond what the limit has room for
     trims: dict[str, int] = {}
-    for did, w in sorted(want.items(), key=lambda kv: -kv[1]):
+    # the one that gives least of what it is asked for is cut first: an all but empty one took the whole sale from a full one each
+    # time the sun had put a point or two back, and was empty again minutes later (#1167)
+    for did, w in sorted(want.items(), key=lambda kv: (round(min(1.0, discharging.get(kv[0], 0.0) / max(kv[1], 1.0)), 1), -kv[1])):
         if cut < 1:
             break
         off = min(w, cut)
@@ -110,9 +114,18 @@ def export_guard(
         extra = 0.0                                      # still under the limit itself: charging is not started for the margin alone
     charges: dict[str, int] = {}
     if extra > 0 and pool:
-        res = split_power(extra, [(i, w, m) for i, _, m, w in pool])
+        res = split_power(extra if most is None else min(extra, most), [(i, w, m) for i, _, m, w in pool])
+        res = kept_split(res, {c[0]: c[1] for c in pool})
         charges = {k: v for k, v in res.items() if v > 0}
     return trims, charges
+
+
+def kept_split(split: dict[str, int], now: dict[str, float]) -> dict[str, int]:
+    """What the batteries take in already, while together it is the same and each share is about right: split again by levels read
+    in whole per cent, it went to and fro between them every other minute (#1168)."""
+    if len(split) < 2 or abs(sum(now.values()) - sum(split.values())) > 20:
+        return split
+    return {k: int(now[k]) for k in split} if all(abs(now[k] - p) <= max(50, SPLIT_KEEP * p) for k, p in split.items()) else split
 
 
 def apply_load_rules(d: Desired, blocks: set[str]) -> Desired:
@@ -125,14 +138,18 @@ def apply_load_rules(d: Desired, blocks: set[str]) -> Desired:
 BACKUP_MARGIN = 2   # points above the reserve where the battery is held, so it settles there instead of dipping under and being topped up again
 
 
-def backup_desired(soc: float | None, pct: int, caps: Capabilities, held: bool = False) -> Desired | None:
+def backup_desired(soc: float | None, pct: int, caps: Capabilities, held: bool = False, charging: bool = False) -> Desired | None:
     """Backup mode: top the battery up to the reserve (charging allowed only if the model can), then keep it from falling
     below it: just above the reserve it is held, so the reserve stays instead of being used and bought back again. `held`: it is
-    held now, and let go a point higher than it is held, or it changed on every step over the line (#1154)."""
+    held now, and let go a point higher than it is held, or it changed on every step over the line (#1154). `charging`: it is charged now; one that cannot be held goes on to a little above
+    the reserve, or it was started for every point it gave the house (#1183)."""
     if soc is None:
         return None
-    if soc < pct and Mode.CHARGE in caps.supported_modes:
+    # (held: not for a reading that goes back and forth over the edge of a point, #1184)
+    if soc < pct - (1 if held else 0) and Mode.CHARGE in caps.supported_modes:
         return Desired(Mode.CHARGE, caps.max_charge_w, target_soc=pct)
+    if charging and soc < (top := min(100, pct + BACKUP_MARGIN + 1)) and Mode.CHARGE in caps.supported_modes and Mode.HOLD not in caps.supported_modes:
+        return Desired(Mode.CHARGE, caps.max_charge_w, target_soc=top)
     if soc < pct + BACKUP_MARGIN + (1 if held else 0) and Mode.HOLD in caps.supported_modes:
         # also below the reserve when it cannot be told to charge: left alone it would run itself down further
         return Desired(Mode.HOLD, reserve_soc=pct)

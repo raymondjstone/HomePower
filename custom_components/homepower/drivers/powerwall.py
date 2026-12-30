@@ -29,6 +29,7 @@ import time
 
 from ..core.meter import watts_per
 from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.reconcile import other_level
 from ..core.reserve import IN_USE, Reserve, percent
 from ..core.strategies import BAD, num
 
@@ -36,6 +37,9 @@ _LOGGER = logging.getLogger(__name__)
 
 SELF = "self_consumption"
 LAG_S = 180.0                 # Tesla's cloud may go on giving HomePower's own settings this long after a hand-back (#1145)
+AGAIN_S = 600.0               # held, but its settings read otherwise this long after they were sent: sent again (#1194)
+HOLD_STEP_PCT = 3             # held, and the sun has added this much: held at the new level (#1200)
+GIVING_W = 100                # held, but giving this much: held at the new level from 1 % on, or a cloud takes back what was added
 TOP_RESERVE = 80              # the highest backup reserve below 100 % that Tesla takes
 
 
@@ -59,6 +63,8 @@ class PowerwallDriver:
         self.orig: dict[str, Any] | None = dict(orig) if isinstance(orig, dict) and orig else None
         self._on_orig = on_orig
         self._wrote: int | None = None                                   # the reserve HomePower last set
+        self._put_at = -AGAIN_S                                          # and when
+        self._stopped_at = -LAG_S                                        # when its grid charging was last switched off at the target
         self._back: tuple[dict[str, Any], int | None, float] | None = None   # what was last put back, over which reserve, and when
 
     async def close(self) -> None:
@@ -140,10 +146,34 @@ class PowerwallDriver:
             raise ValueError(f"Tesla takes a reserve of 0-{TOP_RESERVE} % or 100 %")
         await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": level})
 
+    def behind(self, desired: Desired, soc: float | None = None) -> str | None:
+        """Told to charge, but to another level (#1208)."""
+        o = self.orig or {}
+        if desired.mode is not Mode.CHARGE or o.get("held") != "charge":
+            return None
+        return other_level(num(o.get("stop") or o.get("wrote")), int(desired.target_soc or 100), desired.mode, soc)
+
     async def renew(self) -> None:
-        """Each cycle while HomePower may write: a charge to 81-99 % has its grid charging switched off at the target."""
-        stop, soc = num((self.orig or {}).get("stop")), num(self._value("soc"))
-        if stop is not None and soc is not None and soc >= stop and self._value("grid_charge") == "on":
+        """Each cycle while HomePower may write: a charge to 81-99 % has its grid charging switched off at the target, and a
+        reserve lowered or an operation mode changed elsewhere (the Tesla app) is set again while HomePower holds the battery
+        (#1194). One raised there (a storm coming) stays: it is held, or charged, all the same."""
+        soc, now = num(self._value("soc")), num(self._value("reserve"))
+        step = 1 if (self._watts("power") or 0) >= GIVING_W else HOLD_STEP_PCT
+        if ((self.orig or {}).get("held") == "hold" and (at := num((self.orig or {}).get("wrote"))) is not None and soc is not None
+                and at + step <= soc <= 100 and (now is None or now < soc) and time.monotonic() - self._put_at >= LAG_S):
+            await self.apply(Desired(Mode.HOLD))                # what the sun adds while it is held is held too (#1200)
+            return
+        wrote, mode = num((self.orig or {}).get("wrote")), self._value("mode")
+        if wrote is not None and now is not None and time.monotonic() - self._put_at >= AGAIN_S and (now < wrote or mode not in (None, SELF)):
+            _LOGGER.info("%s: its reserve or mode was changed elsewhere (%s %%, %s): set again", self.config.device_id, now, mode)
+            self._put_at = time.monotonic()
+            if mode not in (None, SELF):
+                await self._call("select", "select_option", {"entity_id": self.ent["mode"], "option": SELF})
+            if now < wrote:
+                await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": int(wrote)})
+        stop = num((self.orig or {}).get("stop"))
+        if stop is not None and soc is not None and soc >= stop and self._value("grid_charge") == "on" and time.monotonic() - self._stopped_at >= LAG_S:
+            self._stopped_at = time.monotonic()                # (Tesla may show it on for minutes: not said at every cycle, #1201)
             await self._call("switch", "turn_off", {"entity_id": self.ent["grid_charge"]})
 
     async def apply(self, desired: Desired) -> None:
@@ -169,6 +199,8 @@ class PowerwallDriver:
         if none := self._no_value(("reserve", "mode", "grid_charge")):           # (the same: its own setting could not be put back, #1143)
             raise PowerwallError(f"nothing changed: {none} has no value, so what it was set to could not be put back afterwards")
         again = None if self.orig else self._put_back_just_now()       # (all put back, whatever is shown yet: everything sent again)
+        # sent something a moment ago: what is shown may be from before it, so everything is sent (#1201)
+        unsure = again is not None or time.monotonic() - self._put_at < LAG_S or time.monotonic() - self._stopped_at < LAG_S
         own = self.orig or again or {"reserve": num(self._value("reserve")), "mode": self._value("mode"),
                                      "grid_charge": self._value("grid_charge")}
         soc = num(self._value("soc"))
@@ -177,17 +209,18 @@ class PowerwallDriver:
             reserve = max(self.config.caps.min_soc, int(math.ceil(soc))) if soc is not None else int(own.get("reserve") or 0)
         else:
             reserve = int(desired.target_soc or 100)
-        kept: dict[str, Any] = {**{k: v for k, v in own.items() if k not in ("held", "stop")}, "held": desired.mode.value}
+        kept: dict[str, Any] = {**{k: v for k, v in own.items() if k not in ("held", "stop", "wrote")}, "held": desired.mode.value}
         if TOP_RESERVE < reserve < 100:
             if desired.mode is Mode.CHARGE:
                 kept["stop"] = reserve
             # (held with no switch to keep it off the grid: 80 %, rather than buying the rest at any price)
             reserve = 100 if desired.mode is Mode.CHARGE or self.ent.get("grid_charge") else TOP_RESERVE
+        kept["wrote"] = self._wrote = min(100, reserve)
         self.remember(kept)
-        if self.ent.get("mode") and (again or self._value("mode") != SELF):
+        self._put_at = time.monotonic()
+        if self.ent.get("mode") and (unsure or self._value("mode") != SELF):
             await self._call("select", "select_option", {"entity_id": self.ent["mode"], "option": SELF})
         grid_on = desired.mode is Mode.CHARGE              # Hold: never from the grid, whatever the user's own setting
-        if self.ent.get("grid_charge") and (again or self._value("grid_charge") != ("on" if grid_on else "off")):
+        if self.ent.get("grid_charge") and (unsure or self._value("grid_charge") != ("on" if grid_on else "off")):
             await self._call("switch", "turn_" + ("on" if grid_on else "off"), {"entity_id": self.ent["grid_charge"]})
-        self._wrote = min(100, reserve)
         await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": self._wrote})

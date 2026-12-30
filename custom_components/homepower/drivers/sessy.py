@@ -103,8 +103,8 @@ class SessyDriver(LocalHttpDriver):
             self.remember(None)
             return
         now = await self._strategy()
-        if now != API and self.orig is None:
-            self.remember({"strategy": now})           # put back on Auto
+        if now not in (API, (self.orig or {}).get("strategy")):
+            self.remember({"strategy": now})           # put back on Auto: the last one chosen in its app (#1195)
         w = self.watts(desired, MAX_CHARGE_W if desired.mode is Mode.CHARGE else MAX_DISCHARGE_W)
         if now != API:
             await self.request("POST", "/api/v1/power/active_strategy", body={"strategy": API})

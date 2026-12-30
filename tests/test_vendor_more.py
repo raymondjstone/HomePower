@@ -104,6 +104,63 @@ class FakeHw22(FakeHw):
         return super().request(method, url, json=json, **kw)
 
 
+@pytest.mark.parametrize("level", [99, None])
+@pytest.mark.parametrize("falls_to", ["zero", "before"])
+def test_homewizard_battery_that_is_full(monkeypatch, level, falls_to):
+    """#1210: to_full ends by itself. Told to charge still, the group is kept on standby (not told again and again, nor left to
+    run the house), and what it fell to is not the user's choice."""
+    from hp.drivers import homewizard_battery
+    clock = [100.0]
+    monkeypatch.setattr(homewizard_battery.time, "monotonic", lambda: clock[0])
+    conf = cfg("homewizard_battery", {"host": "10.0.0.2", **({"battery_host": "10.0.0.3"} if level else {})},
+               frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}))
+    hw, saved = FakeHw22("predictive", BOTH), [None]
+    d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, on_orig=saved.append)
+
+    def at(soc):
+        if level:
+            hw.fail["/api/measurement"] = Resp(200, {"state_of_charge_pct": soc})
+    fell = "zero" if falls_to == "zero" else "standby"
+    at(60)
+    run(d.apply(Desired(Mode.HOLD)))
+    run(d.read())
+    real = d._meter._call
+
+    async def refused(method, path, body=None):
+        if method == "PUT":
+            raise RuntimeError("refused")
+        return await real(method, path, body)
+    d._meter._call = refused
+    with pytest.raises(RuntimeError):
+        run(d.apply(Desired(Mode.CHARGE)))
+    d._meter._call = real
+    run(d.apply(Desired(Mode.CHARGE)))                        # (one that failed is not one that has ended)
+    assert hw.mode == "to_full" and run(d.read()).mode is Mode.CHARGE
+    hw.mode, hw.perm = fell, list(BOTH) if fell == "zero" else []           # full
+    at(level)
+    a = run(d.read())
+    assert a.mode is not Mode.CHARGE and a.not_charging is None
+    for _ in range(2):
+        run(d.apply(Desired(Mode.CHARGE)))
+        assert hw.mode == "standby" and run(d.read()).mode is Mode.CHARGE          # resting: nothing more is sent
+        assert run(d.read()).not_charging == "It is full."                 # (so it is not taken for a command that had no effect)
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, orig=saved[-1], on_orig=saved.append)      # (and over a restart)
+        run(d.read())
+    run(d.apply(Desired(Mode.CHARGE)))
+    clock[0] += 4000                                          # its level has gone down, or may have
+    at(90)
+    assert run(d.read()).mode is Mode.HOLD
+    run(d.apply(Desired(Mode.CHARGE)))
+    assert hw.mode == "to_full"
+    hw.mode = fell
+    at(level)
+    run(d.read())
+    run(d.apply(Desired(Mode.HOLD)))
+    assert hw.mode == "standby" and run(d.read()).mode is Mode.HOLD
+    run(d.apply(Desired(Mode.AUTO)))
+    assert hw.mode == "predictive" and saved[-1] is None
+
+
 def test_homewizard_battery_goes_back_to_its_own_mode():
     """#759: Auto puts back the group's own mode and permissions; zero alone after standby would stay in standby."""
     modes = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD})
@@ -120,6 +177,17 @@ def test_homewizard_battery_goes_back_to_its_own_mode():
         run(d.apply(Desired(Mode.CHARGE)))
         run(d.apply(Desired(Mode.AUTO)))
         assert hw.mode == mode and saved[-1] is None and (mode != "zero" or hw.perm == perm)
+    # another mode chosen in its app while HomePower held it: that one goes back, or stays (#1195)
+    for again in (True, False):
+        hw = FakeHw22("zero", BOTH)
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get)
+        run(d.apply(Desired(Mode.HOLD)))
+        hw.mode, hw.perm = "predictive", list(BOTH)
+        if again:
+            run(d.apply(Desired(Mode.CHARGE)))
+            assert hw.mode == "to_full"
+        run(d.apply(Desired(Mode.AUTO)))
+        assert hw.mode == "predictive" and d.orig is None
     hw = FakeHw22("standby", [])
     d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get)
     run(d.apply(Desired(Mode.AUTO)))                                 # nothing known of what it had
@@ -206,13 +274,13 @@ def test_hoymiles(monkeypatch):
     a = run(d.read())
     assert a.online and a.soc == 64 and a.power_w == 400 and a.ac_w == 380 and a.temp_c == 21.5 and a.mode is None
     m.send("system", json.dumps({"ems_mode": "general"}))
-    assert run(d.read()).mode is Mode.AUTO
+    assert run(d.read()).mode is Mode.AUTO and d.behind(Desired(Mode.HOLD))      # (not sent since the start, #1207)
     run(d.apply(Desired(Mode.CHARGE, 5000)))
     assert m.published[-2:] == [("homeassistant/select/hm1/ems_mode/command", "mqtt_ctrl"),
                                 ("homeassistant/number/hm1/power_ctrl/set", "-2000")]
     m.send("system", json.dumps({"ems_mode": "mqtt_ctrl"}))
     a = run(d.read())
-    assert a.mode is Mode.CHARGE and a.set_power_w == 2000
+    assert a.mode is Mode.CHARGE and a.set_power_w == 2000 and d.behind(Desired(Mode.CHARGE)) is None
     n = len(m.published)
     d._sent_at -= 31
     run(d.read())
@@ -330,7 +398,7 @@ def test_powerwall():
     assert a.soc == 61.4 and a.power_w == -1500 and a.grid_w == 300 and a.pv_w is None and a.mode is Mode.AUTO
     assert a.reserve_soc is None and d.last_quota["reserve"] == 20        # (on the sheet, not compared: #489)
     run(d.apply(Desired(Mode.HOLD)))
-    assert saved[-1] == {"reserve": 20, "mode": "autonomous", "grid_charge": "off", "held": "hold"}
+    assert saved[-1] == {"reserve": 20, "mode": "autonomous", "grid_charge": "off", "held": "hold", "wrote": saved[-1]["wrote"]}
     assert hass.calls[-2:] == [("select", "select_option", {"entity_id": "select.pw_mode", "option": "self_consumption"}),
                                ("number", "set_value", {"entity_id": "number.pw_reserve", "value": 62})]
     assert run(d.read()).mode is Mode.HOLD
@@ -446,6 +514,112 @@ def test_goodwe_small_power_reads_back_as_the_same():
     a = strategies.interpret(extra, caps, {"mode": "eco_discharge", "set_power": str(sent)})
     assert sent == 4 and a.set_power_w == 400 and a.set_power_step_w == 100 and diff(want, a) == []
     assert [d.field for d in diff(Desired(Mode.DISCHARGE, 600), a)] == ["power_w"]    # (a real change still differs)
+
+
+def test_powerwall_settings_changed_elsewhere_are_set_again(monkeypatch):
+    """#1194: held by its reserve and mode; a change in the Tesla app left it shown as held, doing something else."""
+    from hp.drivers import powerwall
+    clock = [50.0]
+    monkeypatch.setattr(powerwall.time, "monotonic", lambda: clock[0])
+    modes, saved = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), []
+    hass = FakeHass(pw_states())
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=modes, extra={"entities": PW_ENT}), hass, on_orig=saved.append)
+    assert d.behind(Desired(Mode.CHARGE, target_soc=80)) is None
+    run(d.apply(Desired(Mode.CHARGE, target_soc=90)))
+    assert d.behind(Desired(Mode.CHARGE, target_soc=90)) is None and d.behind(Desired(Mode.HOLD)) is None
+    assert d.behind(Desired(Mode.CHARGE)) and d.behind(Desired(Mode.CHARGE, target_soc=80)) == "to stop at 80% (now 90%)"      # (#1208)
+    assert d.behind(Desired(Mode.CHARGE, target_soc=91), 60) is None and d.behind(Desired(Mode.CHARGE, target_soc=91), 90)
+    run(d.apply(Desired(Mode.CHARGE, target_soc=80)))
+    n = len(hass.calls)
+    clock[0] += 300
+    hass.st["number.pw_reserve"] = NS(state="20", attributes={})
+    run(d.renew())
+    assert len(hass.calls) == n                                           # Tesla's cloud may still show the old one
+    clock[0] += 300
+    run(d.renew())
+    assert hass.st["number.pw_reserve"].state == "80" and len(hass.calls) == n + 1
+    hass.st["number.pw_reserve"] = NS(state="20", attributes={})
+    run(d.renew())
+    assert len(hass.calls) == n + 1                                       # not again at once
+    # after a restart too, and its mode
+    hass.st["number.pw_reserve"] = NS(state="80", attributes={})
+    hass.st[PW_ENT["mode"]] = NS(state="autonomous", attributes={})
+    d = PowerwallDriver(d.config, hass, orig=saved[-1])
+    run(d.renew())
+    assert hass.st[PW_ENT["mode"]].state == "self_consumption" and len(hass.calls) == n + 2
+    clock[0] += 700
+    hass.st["number.pw_reserve"] = NS(state="100", attributes={})         # raised, for a storm coming: left
+    run(d.renew())
+    assert len(hass.calls) == n + 2
+    run(d.apply(Desired(Mode.AUTO)))
+    clock[0] += 700
+    hass.st["number.pw_reserve"] = NS(state="33", attributes={})
+    n = len(hass.calls)
+    run(d.renew())
+    assert len(hass.calls) == n                                           # handed back: it is the user's
+
+
+def test_powerwall_does_not_go_by_what_tesla_still_shows(monkeypatch):
+    """#1201: its cloud shows the old settings for minutes: a Charge soon after a Hold saw the grid switch still on, and left it."""
+    from hp.drivers import powerwall
+    clock = [5.0]
+    monkeypatch.setattr(powerwall.time, "monotonic", lambda: clock[0])
+    hass = FakeHass(pw_states())
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), hass)
+
+    def sent(want):
+        n = len(hass.calls)
+        run(d.apply(want))
+        hass.st["switch.pw_grid"] = NS(state="on", attributes={})      # as it was before, for a while yet
+        return [c[1] for c in hass.calls[n:]]
+    hass.st["switch.pw_grid"] = NS(state="on", attributes={})
+    assert sent(Desired(Mode.HOLD)) == ["select_option", "turn_off", "set_value"]
+    clock[0] += 60
+    assert sent(Desired(Mode.CHARGE, target_soc=90)) == ["select_option", "turn_on", "set_value"]
+    clock[0] += 400
+    assert sent(Desired(Mode.CHARGE, target_soc=90)) == ["set_value"]         # (shown for long: as it is)
+    hass.st["sensor.pw_charge"] = NS(state="90", attributes={})
+    n = len(hass.calls)
+    for wait, calls in ((10, 1), (10, 1), (100, 1), (100, 2)):               # stopped at the target: once, and again when it still shows on
+        clock[0] += wait
+        run(d.renew())
+        hass.st["switch.pw_grid"] = NS(state="on", attributes={})
+        assert len(hass.calls) == n + calls
+    clock[0] += 100
+    d._put_at -= 1000
+    assert "turn_on" in sent(Desired(Mode.CHARGE, target_soc=100))
+
+
+def test_powerwall_holds_what_the_sun_adds(monkeypatch):
+    """#1200"""
+    from hp.drivers import powerwall
+    clock = [50.0]
+    monkeypatch.setattr(powerwall.time, "monotonic", lambda: clock[0])
+    hass = FakeHass({**pw_states(), "sensor.pw_charge": NS(state="50", attributes={})})
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), hass)
+    hass.st[PW_ENT["power"]] = NS(state="-1.5", attributes={"unit_of_measurement": "kW"})
+    run(d.apply(Desired(Mode.HOLD)))
+    for level, wait, want in ((52.9, 400, "50"), (54, 10, "54"), (58, 10, "54"), (58, 400, "58"), (56, 400, "58"), (82, 400, "100"), (97, 400, "100")):
+        clock[0] += wait
+        hass.st["sensor.pw_charge"] = NS(state=str(level), attributes={})
+        run(d.renew())
+        assert hass.st["number.pw_reserve"].state == want, (level, wait)
+    run(d.apply(Desired(Mode.AUTO)))
+    assert float(hass.st["number.pw_reserve"].state) == 20
+    clock[0] += 400
+    hass.st["sensor.pw_charge"] = NS(state="50", attributes={})
+    run(d.apply(Desired(Mode.HOLD)))
+    for level, w, want in ((51.4, "0.05", "50"), (50.8, "0.4", "50"), (51.4, "0.4", "52")):    # a cloud: it gives back what came
+        clock[0] += 400
+        hass.st["sensor.pw_charge"] = NS(state=str(level), attributes={})
+        hass.st[PW_ENT["power"]] = NS(state=w, attributes={"unit_of_measurement": "kW"})
+        run(d.renew())
+        assert hass.st["number.pw_reserve"].state == want, (level, w)
+    hass.st["number.pw_reserve"] = NS(state="80", attributes={})          # raised in the Tesla app: not lowered to what the sun adds
+    hass.st["sensor.pw_charge"] = NS(state="60", attributes={})
+    clock[0] += 400
+    run(d.renew())
+    assert hass.st["number.pw_reserve"].state == "80"
 
 
 def test_powerwall_reserve_is_never_between_80_and_100():

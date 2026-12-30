@@ -47,13 +47,20 @@ export default (U) => {
   // GitHub's "new issue" page with the versions and battery types filled in, for the user to finish and send. Only model names
   // from HomePower's own list go in: never a battery's name, address, serial number or key.
   // GitHub's "new issue" page for sharing a hardware report: the model names only; the user attaches the downloaded file.
-  _hwIssueUrl(kinds) {
+  // The main results are in the text too, so they arrive even when attaching the file is forgotten (#1193).
+  _hwIssueUrl(kinds, report) {
     const v = this.data.versions || {}, profiles = (this.data.catalogue || {}).profiles || [];
     const names = (kinds || []).map((k) => (profiles.find((p) => p.id === k) || {}).label || k);
+    const results = ((report && report.batteries) || []).filter((b) => (kinds || []).includes(b.kind)).map((b) => {
+      const test = b.control_test, bad = ((test && test.steps) || []).filter((s) => s.ok === false).map((s) => s.name);
+      return en(`- ${(profiles.find((p) => p.id === b.kind) || {}).label || b.kind}: Test control ${!test ? "not run" : `${test.passed ? "passed" : "failed"}${bad.length ? ` (not: ${bad.join(", ")})` : ""}`}; `
+        + `followed the plan ${b.followed_plan_pct == null ? "unknown" : `${b.followed_plan_pct}%`}${b.last_error ? `; last error: ${String(b.last_error).slice(0, 200)}` : ""}`);
+    });
     // the issue is read by HomePower's maintainer: in English whatever the panel's language
     const title = en(`Hardware report: ${names.join(", ") || "battery"}`);
     const body = en(`Attach the hardware report file that was just downloaded (homepower-hardware-report-....json) by dragging it here.\n\n`
       + `**Batteries**\n${names.map((n) => `- ${n}`).join("\n")}\n\n- HomePower: ${v.homepower || "unknown"}\n- Home Assistant: ${v.home_assistant || "unknown"}\n\n`
+      + (results.length ? `**Results**\n${results.join("\n")}\n\n` : "")
       + `Anything else worth knowing (the battery's app settings, anything odd you saw):\n`);
     return `https://github.com/raymondjstone/HomePower/issues/new?title=${encodeURIComponent(title)}&labels=hardware-report&body=${encodeURIComponent(body)}`;
   },
@@ -277,10 +284,11 @@ export default (U) => {
   async _runTest(id) {
     const el = this.shadowRoot.getElementById("test-" + id);
     // how long the test really waits (coordinator.test_control): EcoFlow's cloud is given up to 45 s to show Hold and again
-    // to show Charge; the local ES5000 also checks which way its power moves; the others need one 6 s wait
+    // to show Charge; the local ES5000 also checks which way its power moves; the others need one 6 s wait, and up to 30 s
+    // more for the battery's power to follow (#1197); through entities the setting itself may take 45 s to show
     const d = (this.data.devices || []).find((x) => x.device_id === id) || {};
     const takes = d.power_control === false ? _t("diag.this_can_take_up_to_two")
-      : d.driver === "ecoflow_modbus" ? _t("diag.this_takes_about_20_seconds") : _t("diag.this_takes_about_10_seconds");
+      : d.driver === "ecoflow_modbus" ? _t("diag.this_takes_about_20_seconds") : _t("diag.this_takes_10_to_45_seconds");
     if (el) el.innerHTML = `<div class="sub">${_t("diag.testing_homepower_sends_a_tiny_safe", { takes })}</div>`;
     let html;
     try {

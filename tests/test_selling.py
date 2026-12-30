@@ -246,3 +246,41 @@ def test_an_empty_battery_goes_on_taking_in_what_is_over_the_export_limit_in_a_g
     # the sun gone again, it is handed back
     dev = replace(dev, actual=replace(dev.actual, power_w=1000.0), commanded=Mode.CHARGE)
     assert compute(World(now=T0, devices=[dev], settings=Settings(export_limit_w=1500), grid_w=800.0, grid_event=True)).wants["a"].mode is Mode.AUTO
+
+
+@pytest.mark.parametrize("source", ["solar", "both"])
+@pytest.mark.parametrize("plan", [None, DayPlan([PlanSlot(T0, T0 + timedelta(minutes=30), .25, .25, 150.0, export_wh=1500.0)], export_now_w=3000)])
+def test_nothing_is_sold_below_what_a_goal_fills_from_the_sun(source, plan):
+    """It sold a little, filled up from the sun and sold again, all afternoon (#1164). What is above the target is sold."""
+    from core.rates import RateTable
+
+    def told(soc, was, limits=None):
+        d = DevIn(DeviceConfig("b", "b", "x", Capabilities(10000, 3000, 3000, 10)), Actual(True, soc=soc, power_w=-3000.0 if was else 0.0,
+                  mode=was or Mode.AUTO, set_power_w=3000 if was else None, limits=limits), commanded=was)
+        w = World(T0, [d], Settings(export_discharge=True), goals=[Goal("g", frozenset(), 80, time(18), source=source)], grid_w=-4000.0 if was else -1000.0,
+                  rates=RateTable(PRICES), export_price_now=.25, buyback_price=.08, day_plan=plan)
+        return compute(w).wants.get("b", Desired()).mode
+    assert told(80.0, Mode.DISCHARGE) is not Mode.DISCHARGE and told(79.0, Mode.DISCHARGE) is not Mode.DISCHARGE
+    assert told(90.0, None) is Mode.DISCHARGE and told(85.0, Mode.DISCHARGE) is Mode.DISCHARGE
+    assert told(75.0, None, limits=(70, 10, None, False)) is Mode.DISCHARGE      # its own charge limit is lower: that is its level
+
+
+@pytest.mark.parametrize("source", ["solar", "both"])
+def test_a_goal_due_after_another_days_sun_leaves_the_dear_evening_to_be_sold(source):
+    """Past today's deadline the goal is tomorrow's: the evening's dear half-hours went unsold for it, or sold and refilled in turn (#1169)."""
+    def told(hour, soc, by, selling=True, planned=True, on=True):
+        now = datetime(2026, 6, 1, hour, 30, tzinfo=timezone.utc)
+        slot = PlanSlot(now, now + timedelta(minutes=30), .5, .4, 150.0, export_wh=1500.0 if selling else 0.0)
+        d = DevIn(DeviceConfig("b", "b", "x", Capabilities(10000, 3000, 3000, 10)), Actual(True, soc=soc, power_w=0.0))
+        w = World(now, [d], Settings(export_discharge=on), goals=[Goal("g", frozenset(), 80, time(by), source=source)], grid_w=-1000.0,
+                  rates=RateTable([], peak=50.0, offpeak=8.0, offpeak_start=time(1), offpeak_end=time(5)), price_scale=.01,
+                  export_price_now=.4 if selling or planned else .05, buyback_price=.08, export_better=False,
+                  day_plan=DayPlan([slot], export_now_w=3000 if selling else 0) if planned else None)
+        return compute(w).wants.get("b", Desired()).mode
+    from core.rates import RateTable
+    assert told(17, 60.0, 16) is Mode.DISCHARGE                         # due in 22.5 hours: sold, and no sun taken in
+    assert told(17, 60.0, 16, planned=False) is Mode.DISCHARGE          # without a day plan too
+    assert told(17, 60.0, 16, selling=False) is Mode.CHARGE             # nothing to sell now: it takes the sun
+    assert told(17, 60.0, 16, selling=False, planned=False) is Mode.CHARGE
+    assert told(17, 60.0, 16, on=False) is Mode.CHARGE                  # selling is off
+    assert told(14, 60.0, 18) is Mode.CHARGE                            # due today: kept for it

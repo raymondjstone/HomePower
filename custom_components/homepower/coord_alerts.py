@@ -17,7 +17,7 @@ from .const import DOMAIN
 from .core.clock import message_due
 from .core.meter import _ENERGY_KWH, unit_key
 from .core.meters import meter_label, solar_only
-from .core.models import Actual
+from .core.models import Actual, Mode, backup_port_w
 from .core.anker_x1_map import X1_ALARMS
 from .core.alarm_help import FAULT, with_help
 from .core.rates import RateTable
@@ -43,7 +43,7 @@ if TYPE_CHECKING:
     from .core.insights import HealthTrend
     from .core.insights import UsageHistory
     from .core.pv_health import PvHealth
-    from .core.sanity import ChargeWatch
+    from .core.sanity import ChargeWatch, HoldWatch
     from .core.settings import AppSettings
     from .manager import HomePowerManager
 
@@ -80,6 +80,7 @@ class AlertsMixin:
         alerts: AlertTracker
         last_result: Any
         charge_watch: ChargeWatch
+        hold_watch: HoldWatch
         daily: DailyStats
         grid_events: GridEvents
         hass: HomeAssistant
@@ -185,12 +186,12 @@ class AlertsMixin:
             if raised:
                 # some have an obvious remedy, offered right there (repairs.py): test the battery or stop commanding it; use the
                 # cheap hours found in the price history
-                fix = {"unconfirmed": "battery", "stuck": "battery", "tariffdrift": "tariff"}.get(kind)
+                fix = {"unconfirmed": "battery", "stuck": "battery", "nothold": "battery", "tariffdrift": "tariff"}.get(kind)
                 data: dict[str, Any] = {"fix": fix, "message": message[:500], "title": REPAIR_KINDS[kind]}
                 if fix == "battery":
                     data["device_id"] = key.split(":", 1)[1]
                 ir.async_create_issue(self.hass, DOMAIN, iid, is_fixable=fix is not None, is_persistent=False, data=data if fix else None,
-                                      severity=ir.IssueSeverity.ERROR if kind in ("offline", "unusable", "error", "stuck", "grid") else ir.IssueSeverity.WARNING,
+                                      severity=ir.IssueSeverity.ERROR if kind in ("offline", "unusable", "error", "stuck", "nothold", "grid") else ir.IssueSeverity.WARNING,
                                       translation_key=f"alert_fix_{fix}" if fix else "alert",
                                       translation_placeholders={"title": REPAIR_KINDS[kind], "message": message})
             else:
@@ -605,11 +606,18 @@ class AlertsMixin:
                     wanted = (self._grid_charging(st) and act.avail_charge_w != 0 and did not in self.last_result.heating
                               and not (st.desired is not None and st.desired.power_w is not None and st.desired.power_w < 2 * CHARGING_W))
                     stuck = self.charge_watch.stuck(did, wanted, act.soc, act.power_w, tgt, now_s)
+                    leaking = self.hold_watch.leaking(did, st.desired is not None and st.desired.mode is Mode.HOLD and not act.off_grid,
+                                                      act.soc, act.power_w, backup_port_w(act), now_s)
                 else:
                     self.charge_watch.forget(did)
+                    self.hold_watch.forget(did)
+                    leaking = False
                     stuck = False                       # offline, being tested or not controlled: the alert (if raised) clears
                 checks[f"stuck:{did}"] = (stuck, f"{name} was told to charge but is not charging (no power and no rise in charge for "
-                                                 f"{int(self.charge_watch.after_s // 60)} min). Check the battery's own app for a mode or schedule overriding HomePower.", 0)
+                                                 f"{int(self.charge_watch.after_s // 60)} min). "
+                                                 + ((act.not_charging if act is not None else None) or "Check the battery's own app for a mode or schedule overriding HomePower."), 0)
+                checks[f"nothold:{did}"] = (leaking, f"{name} was told to hold its charge but goes on discharging. Check the battery's own app for "
+                                                     "a mode or schedule overriding HomePower, and run Test control on the Inverters tab.", 0)
                 if a.config.extra.get("driver") in ("ecoflow_stream", "ecoflow_modbus"):
                     checks[f"gridsign:{did}"] = (act is not None and act.online and grid_sign_mismatch(self.last_grid, act.grid_w),
                                                  f"{name}'s grid reading ({act.grid_w:g} W) points the opposite way to your grid meter ({self.last_grid:g} W). "

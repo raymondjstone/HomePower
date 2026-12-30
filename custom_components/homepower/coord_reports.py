@@ -346,6 +346,7 @@ class ReportsMixin:
         from homeassistant.core import CoreState
 
         from .core.idle import idle_settings
+        from .core.zero_import import OWN_ZERO_DRIVERS
 
         running = self.hass.state is CoreState.running
         ids = {a.config.device_id for a in self.adapters}
@@ -366,6 +367,7 @@ class ReportsMixin:
         return idle_settings(s, all_ids=ids, controllable=ctl, read_only=read_only, goals=list(self.manager.goals.values()),
                              schedules=list(self.manager.schedules.values()),
                              exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists, dead=dead,
+                             own_zero={a.config.device_id for a in self.adapters if a.config.extra.get("driver") in OWN_ZERO_DRIVERS},
                              has_export_price=any(getattr(s, k, None) is not None for k in ("export_price", "export_price_dear", "export_price_cheap"))
                              or bool(s.export_rates_entity))
 
@@ -571,6 +573,13 @@ class ReportsMixin:
         Only model, firmware, limits and results: no names, keys, serial numbers or addresses (scrubbed again to be sure)."""
         now = dt_util.now()
         bats = []
+        # an error may name a battery as its owner does, or the entities it is driven through (often a person's name)
+        own = {a.config.name: f"battery {n}" for n, a in enumerate(self.adapters, 1) if len(a.config.name) >= 3}
+        own |= {str(e): "<entity>" for a in self.adapters for e in (a.config.extra.get("entities") or {}).values() if e}
+        names = re.compile("|".join(rf"(?<!\w){re.escape(x)}(?!\w)" for x in sorted(own, key=len, reverse=True))) if own else None
+
+        def unnamed(text: Any) -> Any:
+            return names.sub(lambda m: own[m[0]], text) if names is not None and isinstance(text, str) else text
         for n, a in enumerate(self.adapters, 1):
             did, c = a.config.device_id, a.config.caps
             st = self._snap.devices.get(did) or DeviceStatus()
@@ -593,14 +602,14 @@ class ReportsMixin:
                             "recent_outages": len(getattr(drv, "outages", None) or [])},
                 "control_allowed": bool(a.config.extra.get("control_enabled", True)),
                 "control_test": {"passed": test.get("ok"), "at": test.get("at"),
-                                 "steps": [{k: s.get(k) for k in ("name", "ok", "detail", "info")} for s in test.get("steps", [])]} if test else None,
+                                 "steps": [{k: unnamed(s.get(k)) for k in ("name", "ok", "detail", "info")} for s in test.get("steps", [])]} if test else None,
                 # (only watched on a battery that picks its own rate: None for one told its watts, not "0 worked", #771)
                 "commands_watched": None if c.power_control else len(results),
                 "commands_worked": None if c.power_control else sum(1 for r in results if r.get("ok")),
                 "charge_verdict": self.traces.verdict(did) if not c.power_control else None,
                 "measured_charge_w": self.rate_learner.rates.get(did),
                 "followed_plan_pct": plan.get("match_pct"),
-                "not_confirmed_in_a_row": st.unconfirmed, "last_error": st.last_error,
+                "not_confirmed_in_a_row": st.unconfirmed, "last_error": unnamed(st.last_error),
                 "proven": bool(test.get("ok")) and (plan.get("match_pct") or 0) >= 80,
             })
         try:

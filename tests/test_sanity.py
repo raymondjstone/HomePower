@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 
 from hp.core.planner import Need, plan_charge
 from hp.core.rates import Slot
-from hp.core.sanity import ChargeWatch, cycling_margin, grid_sign_mismatch
+from hp.core.sanity import ChargeWatch, HoldWatch, cycling_margin, grid_sign_mismatch
 
 
 def test_charge_watch_flags_a_battery_that_never_starts():
@@ -20,6 +20,21 @@ def test_charge_watch_is_quiet_when_charging_or_done_or_not_asked():
     assert not w.stuck("a", True, 41, 900, 80, 1800)            # drawing power
     assert not w.stuck("a", True, 79.5, 0, 80, 3000)            # at its target
     assert not w.stuck("a", False, 41, 0, 80, 5000)             # not being asked to charge
+
+
+def test_hold_watch_flags_a_battery_that_goes_on_discharging():
+    """#1196: a Hold that landed in the wrong place (#1189) was not reported at all."""
+    w = HoldWatch(after_s=600)
+    assert not w.leaking("a", True, 60, -800, None, 0)
+    assert not w.leaking("a", True, 56, -800, None, 500)                  # not for long yet
+    assert not w.leaking("a", True, 57.5, -800, None, 700)                # nor by much
+    assert w.leaking("a", True, 56, -800, None, 800)
+    for case in ((False, 50, -800, None), (True, None, -800, None), (True, 50, None, None), (True, 50, -99, None), (True, 50, 700, None),
+                 (True, 50, -800, 750)):                                  # not held, not known, idle, charging, its own sockets
+        assert not w.leaking("a", *case, 900) and w._since == {}
+        w.leaking("a", True, 60, -800, 0, 0)
+    w.forget("a")
+    assert not w.leaking("a", True, 50, -800, None, 5000)
 
 
 def test_grid_sign_mismatch():

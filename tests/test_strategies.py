@@ -147,3 +147,58 @@ def test_ecoflow_cloud_auto_fill_finds_its_entities_by_name():
     assert rx["soc"].search("sensor.x_battery_level Socket room Battery Level")      # "Soc..." in a name is not the SOC copy
     for n in ("Solar (2) In Power", "Solar Input Power (MPPT 2)", "Solar In Current"):
         assert not rx["solar"].search(n), n
+
+
+def test_hold_on_the_option_of_discharge_or_charge_is_at_0_w():
+    """#1215: only the option was sent, and the battery went on at the power set last."""
+    ents = {"soc": "sensor.a", "power": "sensor.b", "mode": "select.c", "set_power": "number.d", "set_power_discharge": "number.e"}
+    for same, extra_ent, number in (("discharge", True, "number.e"), ("discharge", False, "number.d"), ("charge", True, "number.d")):
+        own = dict(ents) if extra_ent else {k: v for k, v in ents.items() if k != "set_power_discharge"}
+        mm = {"auto": "A", "charge": "C", "discharge": "D"}
+        c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": own, "mode_map": {**mm, "hold": mm[same]}})
+        cmds = plan(c.extra, c.caps, Desired(Mode.HOLD))
+        assert [(x[2]["entity_id"], x[2].get("value", x[2].get("option"))) for x in cmds] == [(number, 0), ("select.c", mm[same])]
+        key = "set_power_discharge" if number == "number.e" else "set_power"
+        st = {"soc": "50", "power": "0", "mode": mm[same], "set_power": "700", "set_power_discharge": "700"}
+        assert interpret(c.extra, c.caps, {**st, key: "0"}).mode is Mode.HOLD
+        a = interpret(c.extra, c.caps, st)
+        assert a.mode is Mode(same) and a.set_power_w == 700
+
+
+def test_charge_and_discharge_on_one_option():
+    """#1217: only the wanted way's power was set, and the other one stayed on."""
+    from dataclasses import replace
+
+    from core.reconcile import diff
+    ents = {"soc": "sensor.a", "power": "sensor.b", "mode": "select.c", "set_power": "number.d", "set_power_discharge": "number.e"}
+    key = {v: k for k, v in ents.items()}
+    orders = [Desired(Mode.CHARGE, 1000), Desired(Mode.DISCHARGE, 400), Desired(Mode.HOLD), Desired(Mode.CHARGE, 300), Desired(Mode.AUTO),
+              Desired(Mode.DISCHARGE, 900), Desired(Mode.AUTO)]
+    for mm in ({"auto": "A", "hold": "H"}, {"auto": "A", "hold": "M"}, {"auto": "M", "hold": "H"}, {"auto": "M", "hold": "M"}):
+        c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": ents, "mode_map": {**mm, "charge": "M", "discharge": "M"}})
+        assert Mode.DISCHARGE in c.caps.supported_modes
+        st = {"soc": "50", "power": "0", "mode": "A", "set_power": "500", "set_power_discharge": "700"}
+        for want in orders:
+            cmds = plan(c.extra, c.caps, want)
+            if want.mode in (Mode.CHARGE, Mode.DISCHARGE):
+                assert [x[2].get("value") for x in cmds] == [0, want.power_w, None]          # the other way's off first, the mode last
+            for _, _, data in cmds:
+                st[key[data["entity_id"]]] = str(data.get("value", data.get("option")))
+            net = float(st["set_power"]) - float(st["set_power_discharge"]) if st["mode"] == "M" else 0
+            assert net == {Mode.CHARGE: want.power_w, Mode.DISCHARGE: -(want.power_w or 0)}.get(want.mode, 0), (mm, want)
+            assert diff(want, interpret(c.extra, c.caps, st)) == [], (mm, want)
+        both = interpret(c.extra, c.caps, {**st, "mode": "M", "set_power": "1000", "set_power_discharge": "600"})
+        assert both.mode is Mode.CHARGE and both.set_power_w == 400 and diff(orders[0], both)
+        rest = interpret(c.extra, c.caps, {**st, "mode": "M", "set_power": "0", "set_power_discharge": "0"})       # neither way
+        own = [Mode(k) for k, v in mm.items() if v == "M"]
+        assert (rest.mode, list(rest.maybe)) == ((own[0], []) if len(own) == 1 else (None, own or [Mode.CHARGE, Mode.DISCHARGE])), mm
+        assert plan(c.extra, c.caps, replace(orders[1], power_w=None))[1][2]["value"] == c.caps.max_discharge_w
+    # one power entity: nothing would say which way, so it is never told to discharge
+    one = {k: v for k, v in ents.items() if k != "set_power_discharge"}
+    c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": one, "mode_map": {"auto": "A", "hold": "H", "charge": "M", "discharge": "M"}})
+    assert Mode.DISCHARGE not in c.caps.supported_modes and Mode.CHARGE in c.caps.supported_modes
+    st = {"soc": "50", "power": "0", "mode": "M", "set_power": "700"}
+    assert interpret(c.extra, c.caps, st).mode is Mode.CHARGE
+    c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": one, "mode_map": {"auto": "A", "hold": "M", "charge": "M", "discharge": "M"}})
+    assert interpret(c.extra, c.caps, st).mode is Mode.CHARGE and interpret(c.extra, c.caps, {**st, "set_power": "0"}).mode is Mode.HOLD
+    assert [x[2].get("value") for x in plan(c.extra, c.caps, Desired(Mode.HOLD))] == [0, None]

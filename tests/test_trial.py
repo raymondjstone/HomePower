@@ -260,3 +260,20 @@ def test_a_battery_at_its_own_charge_limit_is_full():
     for m in range(1, 61):
         tr.observe(t, T0 + timedelta(minutes=m), at(31, low=30), CAPS, sent_w=500)
     assert t.mode == "charge"
+
+
+def test_a_small_battery_that_fills_up_does_not_fail():
+    """#1213: read all the hour but for a few misses, and slower near the top as every battery is."""
+    def hour(readings, own_top=None):
+        t = tr.start("a", 7, T0, CAPS, 80)
+        t.stage = "charge"
+        for m, (soc, p) in enumerate(readings, 1):
+            tr.observe(t, T0 + timedelta(minutes=m), Actual(online=soc is not None, soc=soc, power_w=p, limits=(own_top, None)), CAPS)
+        return t
+    t = hour([(88, 480.0)] * 7 + [(None, None)] * 5 + [(100, 0.0)] * 48)
+    assert t.stage == "charge" and t.mode == "discharge" and not t.steps          # full too soon to judge: it turns round
+    assert hour([(88, 480.0)] * 25 + [(96, 180.0)] * 35).stage == "watch"         # slower near the top
+    assert hour([(68, 480.0)] * 25 + [(76, 180.0)] * 35, 80).stage == "watch"     # ... of its own limit
+    assert hour([(88, 480.0)] * 25 + [(88, 180.0)] * 35).stage == "failed"
+    assert hour([(92, 10.0)] * 60).stage == "failed"                              # not charging at all
+    assert hour([(92, 480.0)] * 25 + [(None, None)] * 35).reason == "it could not be read for most of the step"

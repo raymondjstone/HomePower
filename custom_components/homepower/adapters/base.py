@@ -17,6 +17,15 @@ class DeviceAdapter(ABC):
         """Send again a command that runs out on the battery's side, when it is due (default: nothing). The controller calls
         it each cycle, under its send lock, only while it may write to the battery (#492)."""
 
+    def behind(self, desired: Desired, soc: float | None = None) -> str | None:
+        """Why a command the battery reads as following must be sent all the same, in words for the activity log; None: it need
+        not be (#1207, #1208). `soc`: its charge level now."""
+        return None
+
+    def clung(self) -> bool:
+        """Did the battery, handed back and confirmed, go under control again by itself, so that it must be told again (#1211)?"""
+        return False
+
     async def close(self) -> None:
         """Release connections (default: nothing to release)."""
 

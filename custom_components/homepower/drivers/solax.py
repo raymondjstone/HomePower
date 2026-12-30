@@ -7,7 +7,7 @@ Port 502, unit id 1. 32-bit values are sent low word first.
   PV1 / PV2 power (W), 0x46-47 feed-in power (i32, W, + exporting)
   Gen5 and Gen6 (told by the serial at holding 0x00, #990) can have more: PV3 at 0x124, a second battery's power at 0x129, its
   charge at 0x12D and temperature at 0x131, and both batteries' charge at 0x3C (protocol 100 and later, holding 0x82) or 0x12E.
-  Gen6: PV4 at 0x2E, or before protocol 100 PV3 at 0x2C and PV4 at 0x30
+  X3-Aelio (Gen5, serial 8021...): PV4, PV5 and PV6 at 0x2E to 0x30 (#1203). Gen6: PV4 at 0x2E, or before protocol 100 PV3 at 0x2C and PV4 at 0x30
   Remote control ("VPP" mode 1, power control; Gen4 and later): one FC16 write at 0x7C of mode (1), target set type (1 =
   set), active power (i32, W: + charging, - discharging, on the inverter's AC side), reactive power (i32, 0), duration (s),
   target SOC, target energy (u32), charge/discharge power (i32), timeout (s). Mode 0 (all zeros) ends it.
@@ -31,8 +31,9 @@ from .vendor_modbus import SUN_REFRESH_S, SUN_W, VendorModbusDriver, ac_side, pc
 RC = 0x7C
 DURATION_S = 180
 LO = "little"
-TOP_W = 30000
-GEN5 = ("H53", "H55", "H56", "H58", "H35", "P35", "H3B")      # X1-IES, X3-IES, X3-Ultra
+TOP_W = 60000                                                 # the largest (X3-Aelio); the battery's own limits come first
+GEN5 = ("H53", "H55", "H56", "H58", "H35", "P35", "H3B", "8021")      # X1-IES, X3-IES, X3-Ultra, X3-Aelio
+AELIO = "8021"
 GEN6 = ("10M", "10K")                                         # X1-VAST, X3-Hybrid-G4 Pro
 
 
@@ -43,6 +44,7 @@ class SolaxDriver(VendorModbusDriver):
         "soc": ("Battery capacity", "%", "live"), "battery_power": ("Battery power charge", "W", "live"),
         "temp": ("Battery temperature", "°C", "live"), "pv1": ("PV power 1", "W", "live"), "pv2": ("PV power 2", "W", "live"),
         "pv3": ("PV power 3", "W", "live"), "pv4": ("PV power 4", "W", "live"),
+        "pv5": ("PV power 5", "W", "live"), "pv6": ("PV power 6", "W", "live"),
         "soc_1": ("Battery 1 capacity", "%", "live"), "soc_2": ("Battery 2 capacity", "%", "live"),
         "battery_2_power": ("Battery 2 power charge", "W", "live"), "temp_2": ("Battery 2 temperature", "°C", "live"),
         "feedin": ("Measured power (+ export)", "W", "live")}
@@ -52,6 +54,7 @@ class SolaxDriver(VendorModbusDriver):
         self._sent: tuple[Mode, int] | None = None     # remote control does not read back: what HomePower last sent
         self._gen: int | None = None                    # 5 or 6; 0: an earlier one (None: not asked yet)
         self._protocol = 0
+        self._aelio = False
         self._metered = False                           # its grid meter has read something: there is one
 
     async def _more(self, q: dict[str, Any]) -> None:
@@ -62,6 +65,7 @@ class SolaxDriver(VendorModbusDriver):
                 return                                       # (not answered: asked again at the next read)
             name = text(sn) or ""
             self._gen = 5 if name.startswith(GEN5) else 6 if name.startswith(GEN6) else 0
+            self._aelio = name.startswith(AELIO)
             if self._gen:
                 ver = await self.optional(self.holding, 0x82, 1)
                 self._protocol = ver[0] if ver else 0
@@ -70,6 +74,8 @@ class SolaxDriver(VendorModbusDriver):
         q["pv3"], new = x[0], self._protocol >= 100
         if self._gen == 6 and (pv := await self.optional(self.inputs, 0x2C, 5)) is not None:
             q["pv3"], q["pv4"] = (x[0], pv[2]) if new else (pv[0], pv[4])
+        if self._aelio and (pv := await self.optional(self.inputs, 0x2E, 3)) is not None:
+            q.update(pv4=pv[0], pv5=pv[1], pv6=pv[2])
         if not 0 < x[9] <= 100:
             return                                                                             # no second battery
         both = await self.optional(self.inputs, 0x3C, 1) if new else [x[10]]
@@ -88,13 +94,16 @@ class SolaxDriver(VendorModbusDriver):
         self.last_quota = q
         mode, set_w = (self._sent if self._sent else (Mode.AUTO, None))
         return Actual(online=True, soc=q["soc"], power_w=float(q["battery_power"] + q.get("battery_2_power", 0)), grid_w=-q["feedin"],
-                      pv_w=float(sum(q.get(f"pv{n}", 0) for n in range(1, 5))),
+                      pv_w=float(sum(q.get(f"pv{n}", 0) for n in range(1, 7))),
                       mode=mode, set_power_w=set_w, temp_c=float(min(q["temp"], q.get("temp_2", q["temp"]))))
 
     async def _probe(self) -> dict[str, Any]:
         self._gen = None                               # (asked again: another inverter may be there now)
         a = await self._read()
         return {"soc": a.soc, "power_w": a.power_w, "model": "SolaX Hybrid"}
+
+    def _stop_at(self, desired: Desired) -> int:
+        return desired.target_soc or 100
 
     async def _command(self, desired: Desired) -> None:
         if desired.mode is Mode.AUTO:
@@ -107,7 +116,7 @@ class SolaxDriver(VendorModbusDriver):
         house = (now.pv_w or 0.0) - (now.power_w or 0.0) + (now.grid_w or 0.0) if self._metered else None
         ap = -max(-TOP_W, min(TOP_W, ac_side(desired.mode, w, now.pv_w, house, now.soc)))
         self.REFRESH_S = SUN_REFRESH_S if (now.pv_w or 0.0) >= SUN_W else type(self).REFRESH_S
-        block = [1, 1, *words32(ap, LO), *words32(0, LO), DURATION_S, desired.target_soc or 100, *words32(0, LO),
+        block = [1, 1, *words32(ap, LO), *words32(0, LO), DURATION_S, self._stop_at(desired), *words32(0, LO),
                  *words32(0, LO), 0]
         await self.client.write_multiple(RC, block)
         self._sent = (desired.mode, 0 if desired.mode is Mode.HOLD else w)

@@ -82,6 +82,33 @@ async def main() -> None:
         was, off = coord.meter.get("load_in"), off + 10
         coord._account(dt_util.now(), time.time(), actuals, 200.0, None)
         assert abs((coord.meter.get("load_in") - was) / (1800 * 10 / 3.6e6) - 1) < 0.05
+        # what the batteries are steered by: a reading missing once or twice does not change it, one missing for longer does (#1185)
+        worlds, real_compute, mono, ahead = [], coordinator.compute, time.monotonic, 0.0
+        coordinator.compute = lambda w: worlds.append(w) or real_compute(w)
+        time.monotonic = lambda: mono() + ahead
+        try:
+            def steered():
+                w = worlds[-1]
+                return None if w.grid_w is None else round(w.grid_w), {d.config.device_id: d.actual.power_w for d in w.devices}
+            coord._grid_window = None
+            await cycle(250.0, seen)
+            assert steered() == (250, now_w), steered()
+            for wait, grid in ((20, 250), (30, 250), (30, None)):
+                ahead += wait
+                await cycle(None, seen)
+                assert steered()[0] == grid, (ahead, steered())
+            await cycle(250.0, seen, age=290.0)
+            ahead += 20
+            await cycle(None, seen)
+            assert steered()[0] is None, "a reading that was old already is not used for longer"
+            full = dict(now_w)
+            now_w["a"], ahead = None, ahead + 20
+            await cycle(250.0, seen)
+            assert steered()[1] == full, steered()
+            assert coord._snap.devices["a"].actual.power_w is None, "shown as it was read"
+            now_w.update(full)
+        finally:
+            coordinator.compute, time.monotonic = real_compute, mono
         # a battery removed: one added again within minutes under the same name counts nothing from before (#1026)
         assert "bat:a" in coord.meter._last and coord.meter.get("bat:a_out") > 0
         await h.mgr.delete_device("a")
