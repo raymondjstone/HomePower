@@ -1,5 +1,6 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.39", items: [
+  [1188, "Keep stored energy for dearer hours: plan with the solar forecast", "new"],
   [1187, "Two batteries sharing a limit, one almost full: their powers change every minute", "fixed"],
   [1186, "A battery that misses one reading: the others take its share of the total charging limit at once", "fixed"],
   [1185, "A grid meter or battery power missing for a single reading stops and starts the batteries", "fixed"],
