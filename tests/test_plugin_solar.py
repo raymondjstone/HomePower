@@ -580,3 +580,13 @@ def test_solar_turned_down_comes_back_for_what_a_battery_runs():
     assert day(False)[0] < 15
     soc, sets = day(True)
     assert soc > 90 and sets < 10, (soc, sets)
+
+
+def test_the_inverter_at_its_limit_is_raised_first():
+    """#1212: the room went to one that cloud kept well under its limit, which gave nothing more for it."""
+    held = {"cloudy": Held(5000.0, 2250.0), "held": Held(480.0, 250.0), "gone": Held(800.0, 100.0)}
+    invs = [Inverter("cloudy", 2250, 0, 5000, 900.0), Inverter("held", 250, 0, 1500, 250.0)]
+    acts, left, _ = decide(0.0, 400.0, invs, held, 0)
+    assert acts == [("held", 480.0)] and set(left) == {"cloudy", "gone"}
+    acts, _, _ = decide(0.0, 900.0, invs, held, 0)
+    assert [m for m, _ in acts] == ["held", "cloudy"]                # and what is left over still raises the other

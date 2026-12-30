@@ -106,6 +106,10 @@ def back_to(inv: Inverter, h: Held) -> float:
     return h.base if h.base is not None else inv.max_w
 
 
+def _at_limit(inv: Inverter | None, h: Held) -> bool:
+    return inv is not None and (inv.solar_w is None or inv.solar_w >= h.set_to - step_w(inv))
+
+
 def decide(allow: float | None, grid_w: float | None, inverters: list[Inverter], held: dict[str, Held],
            over: int, unmet_w: float = 0.0) -> tuple[list[tuple[str, float]], dict[str, Held], int]:
     """One check: (the limits to set now, meter id -> W; what is held afterwards; the checks in a row with too much export).
@@ -145,7 +149,8 @@ def decide(allow: float | None, grid_w: float | None, inverters: list[Inverter],
         return actions, held, over
     if excess - unmet_w < -RAISE_UNDER_W:
         room = unmet_w - excess - RAISE_UNDER_W / 2
-        for mid, h in list(held.items()):
+        # those giving all their limit allows first: one that cloud keeps under it has nothing more to give (#1212)
+        for mid, h in sorted(held.items(), key=lambda x: not _at_limit(by_id.get(x[0]), x[1])):
             one = by_id.get(mid)
             if one is None or room <= 0:
                 continue
