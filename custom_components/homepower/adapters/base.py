@@ -22,6 +22,10 @@ class DeviceAdapter(ABC):
         not be (#1207, #1208)."""
         return None
 
+    def clung(self) -> bool:
+        """Did the battery, handed back and confirmed, go under control again by itself, so that it must be told again (#1211)?"""
+        return False
+
     async def close(self) -> None:
         """Release connections (default: nothing to release)."""
 

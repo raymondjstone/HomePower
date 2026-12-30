@@ -370,6 +370,27 @@ async def said_again():
     coord._snap.devices["s"].last_apply -= 1000
     assert 0x0880 in await cycle(fake, 90) and fake.h[0x0886] == round(90 / 0.392)
     assert any("to stop at 90% (now 60%)" in str(x) for x in coord._snap.events), "said in the activity list"
+    for paused in (False, True):                                     # handed back, and under control again by itself (#1211)
+        fake = FakeModbus()
+        coord._snap.devices.clear()
+        a = battery("marstek_venus", "marstek", fake)
+        fake.put("h", 34002, [500])
+        fake.put("h", 43000, [1])
+        await cycle(fake, 90)
+        assert fake.h[42010] == 1
+        coord.clear_override(["s"])
+        await coord.async_refresh()
+        st = coord._snap.devices["s"]
+        assert fake.h[42000] == 0x55BB and not st.release_pending
+        mgr.paused = paused
+        fake.h[42000] = 0x55AA                                       # it did not stay let go: it stands still
+        fake.writes.clear()
+        st.last_apply -= 1000
+        await coord.async_refresh()
+        assert (43000, [1]) in fake.writes and fake.h[42000] == 0x55BB, (paused, fake.writes)
+        await coord.async_refresh()
+        assert not coord._snap.devices["s"].release_pending and "s" not in coord._retry_handback
+        mgr.paused = False
     await h.stop()
 
 

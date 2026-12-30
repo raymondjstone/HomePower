@@ -350,6 +350,37 @@ def test_huawei():
 
 
 # ---------------------------------------------------------------- Marstek
+def test_marstek_that_does_not_let_go():
+    """#1211: RS485 control off not taken: told again, its own work mode is written too, which always ends the control."""
+    d, fake, _ = make(MarstekDriver, conn={"model": "e_v3"})
+    for own, more in ((2, [(43000, [2])]), (9, [])):
+        fake.put("h", 43000, [own])
+        run(d.apply(Desired(Mode.HOLD)))
+        for n, extra in enumerate(([], more)):
+            fake.writes.clear()
+            run(d.apply(Desired(Mode.AUTO)))
+            assert fake.writes == [(42010, [0]), (42000, [0x55BB]), *extra], (own, n)
+            run(d.read())
+            assert not d.clung()                         # it took it
+            fake.h[42000] = 0x55AA                       # ... and is back under control some seconds later
+            run(d.read())
+            assert d.clung()
+        run(d.apply(Desired(Mode.AUTO)))
+        fake.h[42000] = 0x55AA
+        run(d.read())
+        assert not d.clung()                             # told often enough
+        run(d.apply(Desired(Mode.HOLD)))
+        run(d.read())
+        assert not d.clung()                             # HomePower's own hold
+        run(d.apply(Desired(Mode.AUTO)))
+        fake.h[42000] = 0x55AA
+        run(d.read())
+        d._sent_at -= 1000
+        assert not d.clung()                             # so much later it is somebody else's doing
+    fake.fail[("h", 43000)] = 2                          # a version without it
+    run(d.apply(Desired(Mode.AUTO)))
+
+
 @pytest.mark.parametrize("model", ["e_v12", "e_v3", "a", "bogus"])
 def test_marstek(model):
     d, fake, _ = make(MarstekDriver, conn={"model": model})

@@ -761,6 +761,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self._log_failure("day plan", "day plan failed; using the simpler rules this cycle")
             self.day_plan = None
         before_event = self._event_goal(now)
+        for a in adapters:
+            did, held = a.config.device_id, self._snap.devices.get(a.config.device_id)
+            if held is not None and not held.release_pending and did not in self.testing and actuals[did].online and a.clung():
+                self._log(did, "handed back, but under control again by itself: told again")
+                self._set_release(did, held, True)
+                self._retry_handback.add(did)           # (while paused too)
         world = World(
             now=now, settings=_replace(self.settings.engine, wear_cost=self._wear(rates), zero_import_device=self._zero_device()), schedules=self.schedules,
             goals=self.goals + ([before_event] if before_event else []), day_plan=self.day_plan,

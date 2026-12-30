@@ -36,6 +36,6 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 |---|---|
 | Charge / Discharge at P W | 42000 = 0x55AA (RS485 control on), 42020 / 42021 = P, 42010 = 1 / 2. |
 | Hold | RS485 control on, 42010 = 0. |
-| Auto | 42010 = 0, then 42000 = 0x55BB (RS485 control off: its own mode). |
+| Auto | 42010 = 0, then 42000 = 0x55BB (RS485 control off: its own mode). If it is still under control after that, or is again within ten minutes, it is told again (three times at most), and the next attempt also writes the work mode it reads (43000) back to itself, which ends the control. |
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).
