@@ -217,13 +217,13 @@ def test_hoymiles(monkeypatch):
     a = run(d.read())
     assert a.online and a.soc == 64 and a.power_w == 400 and a.ac_w == 380 and a.temp_c == 21.5 and a.mode is None
     m.send("system", json.dumps({"ems_mode": "general"}))
-    assert run(d.read()).mode is Mode.AUTO
+    assert run(d.read()).mode is Mode.AUTO and d.behind(Desired(Mode.HOLD))      # (not sent since the start, #1207)
     run(d.apply(Desired(Mode.CHARGE, 5000)))
     assert m.published[-2:] == [("homeassistant/select/hm1/ems_mode/command", "mqtt_ctrl"),
                                 ("homeassistant/number/hm1/power_ctrl/set", "-2000")]
     m.send("system", json.dumps({"ems_mode": "mqtt_ctrl"}))
     a = run(d.read())
-    assert a.mode is Mode.CHARGE and a.set_power_w == 2000
+    assert a.mode is Mode.CHARGE and a.set_power_w == 2000 and d.behind(Desired(Mode.CHARGE)) is None
     n = len(m.published)
     d._sent_at -= 31
     run(d.read())
@@ -467,6 +467,10 @@ def test_powerwall_settings_changed_elsewhere_are_set_again(monkeypatch):
     modes, saved = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), []
     hass = FakeHass(pw_states())
     d = PowerwallDriver(cfg("tesla_powerwall", modes=modes, extra={"entities": PW_ENT}), hass, on_orig=saved.append)
+    assert d.behind(Desired(Mode.CHARGE, target_soc=80)) is None
+    run(d.apply(Desired(Mode.CHARGE, target_soc=90)))
+    assert d.behind(Desired(Mode.CHARGE, target_soc=90)) is None and d.behind(Desired(Mode.HOLD)) is None
+    assert d.behind(Desired(Mode.CHARGE)) and d.behind(Desired(Mode.CHARGE, target_soc=80)) == "to stop at 80% (now 90%)"      # (#1208)
     run(d.apply(Desired(Mode.CHARGE, target_soc=80)))
     n = len(hass.calls)
     clock[0] += 300

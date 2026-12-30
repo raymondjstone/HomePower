@@ -329,8 +329,53 @@ async def renewals():
     await h.stop()
 
 
+async def said_again():
+    """A battery that reads as doing what is wanted, and must be told all the same: after a restart, or its command runs out
+    unnoticed (#1207), and when only the level to stop at has changed (#1208)."""
+    from custom_components.homepower.core.serde import device_from_dict
+    from test_vendor_modbus import FakeModbus
+    h = await _home.Home().start(batteries=())
+    coord, mgr = h.coord, h.mgr
+    coord._async_schedule = None
+
+    def battery(kind, driver, fake):
+        a = mgr.make_adapter(device_from_dict({"device_id": "s", "name": "S", "kind": kind, "driver": driver, "capacity_wh": 10000,
+                                               "max_charge_w": 5000, "max_discharge_w": 5000, "min_soc": 10,
+                                               "connection": {"host": "127.0.0.1"}}))
+        a.config.extra["control_enabled"], a.driver.client = True, fake
+        mgr.tests["s"] = {"ok": True, "at": "2026-01-01T00:00:00+00:00"}
+        coord.set_config([a], [], [])
+        return a
+
+    async def cycle(fake, target):
+        """One cycle; what it wrote."""
+        coord.set_override(["s"], Desired(Mode.CHARGE, 1000, target_soc=target), 60)
+        fake.writes.clear()
+        await coord.async_refresh()
+        return [addr for addr, _ in fake.writes]
+    fake = FakeModbus()
+    battery("solaredge_storedge", "solaredge", fake)
+    assert 57357 in await cycle(fake, 90)
+    assert await cycle(fake, 90) == []
+    coord._snap.devices.clear()                                      # Home Assistant restarted: nothing sent since
+    battery("solaredge_storedge", "solaredge", fake)
+    assert 57355 in await cycle(fake, 90), "the command's clock starts again"
+    assert coord._snap.devices["s"].decision == "apply" and await cycle(fake, 90) == []
+    fake = FakeModbus()
+    coord._snap.devices.clear()
+    battery("alphaess", "alphaess", fake)
+    fake.put("h", 0x0102, [400])
+    await cycle(fake, 60)
+    assert fake.h[0x0886] == round(60 / 0.392) and await cycle(fake, 90) == []      # (soon after the last: not yet)
+    coord._snap.devices["s"].last_apply -= 1000
+    assert 0x0880 in await cycle(fake, 90) and fake.h[0x0886] == round(90 / 0.392)
+    assert any("to stop at 90% (now 60%)" in str(x) for x in coord._snap.events), "said in the activity list"
+    await h.stop()
+
+
 async def main():
     await renewals()
+    await said_again()
     await loop()
     await conditional_schedule()
     await test_control()

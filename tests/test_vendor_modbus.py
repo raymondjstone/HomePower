@@ -119,6 +119,34 @@ def test_the_mode_chosen_last_goes_back(cls, addr, forced, first, then):
     assert fake.h[addr] == then and d.orig is None
 
 
+@pytest.mark.parametrize("cls,conn", ROUND_TRIP, ids=lambda x: x.__name__ if isinstance(x, type) else x.get("model", ""))
+def test_what_must_be_sent_although_it_reads_back(cls, conn):
+    """#1207: a command that runs out is said again once after a restart. #1208: so is one that stops at another charge level."""
+    fake = FakeModbus()
+    fake.put("i", 30003, [7])
+    if cls is SunsynkDriver:
+        fake.put("h", MAPS[conn["model"]]["time"], [0, 400, 800, 1200, 1600, 2000])
+    kw = {"vebus": FakeModbus()} if cls is VictronDriver else {}
+    d, _, _ = make(cls, fake, conn, **kw)
+    own_stop = cls in (AlphaEssDriver, SunsynkDriver) or (cls is SolaxDriver and "charge")
+    for first, other, stops in ((Desired(Mode.CHARGE, 900, 60), Desired(Mode.CHARGE, 900, 90), bool(own_stop)),
+                                (Desired(Mode.DISCHARGE, 900, None, 40), Desired(Mode.DISCHARGE, 900, None, 20), own_stop is True),
+                                (Desired(Mode.HOLD, reserve_soc=40), Desired(Mode.HOLD, reserve_soc=20), False)):
+        if cls is SolisDriver and first.mode is Mode.HOLD:
+            continue
+        run(d.read())
+        run(d.apply(first))
+        assert run(d.read()).mode is first.mode and d.behind(first) is None
+        assert bool(d.behind(other)) is stops, (cls.__name__, first.mode)
+        if stops:
+            assert "(now " in d.behind(other)
+            run(d.apply(other))
+            assert d.behind(other) is None and d.behind(replace(other, target_soc=None, reserve_soc=None))
+        again, _, _ = make(cls, fake, conn, kept=d.orig, **kw)                      # Home Assistant restarted
+        assert bool(again.behind(other)) is bool(cls.REFRESH_S)
+        assert d.behind(Desired(Mode.AUTO)) is None
+
+
 # ---------------------------------------------------------------- the shared base
 def test_helpers():
     assert u32([1, 2]) == 65538 and u32([2, 1], 0, "little") == 65538

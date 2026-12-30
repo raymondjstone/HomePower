@@ -49,6 +49,7 @@ import math
 import time
 
 from ..core.models import Actual, Desired, Mode
+from ..core.reconcile import other_level
 from .modbus import PASSING, ModbusError
 from .stamp import stamp
 from .vendor_modbus import VendorModbusDriver, pct, s16, text, u32
@@ -231,6 +232,17 @@ class SunsynkDriver(VendorModbusDriver):
                 "load_w": q["load"], "model": "Sunsynk / Deye hybrid (" + ("single-phase" if fam == "single" else "three-phase") + ")",
                 "serial": text(sn) if sn else None}
 
+    def _stop_at(self, desired: Desired) -> int:
+        if desired.mode is Mode.CHARGE:
+            return int(desired.target_soc or 100)
+        return int(desired.reserve_soc if desired.reserve_soc is not None else max(self.config.caps.min_soc, 10))
+
+    def behind(self, desired: Desired) -> str | None:
+        held = (self.orig or {}).get("held")                       # (kept over a restart)
+        if desired.mode is Mode.HOLD or not isinstance(held, dict) or held.get("mode") != desired.mode.value:
+            return None
+        return other_level(held.get("cap"), self._stop_at(desired))
+
     async def _command(self, desired: Desired) -> None:
         await self._detect()
         m, regs = self._m(), await self._settings()
@@ -262,14 +274,14 @@ class SunsynkDriver(VendorModbusDriver):
             want[flag] = own[flag] & ~1
         elif desired.mode is Mode.CHARGE:
             volts = flow.get("battery_voltage") or 50.0
-            want[cap] = int(desired.target_soc or 100)
+            want[cap] = self._stop_at(desired)
             want[flag] = own[flag] | 1
             want[m["grid_en"]] = own[m["grid_en"]] | 1
             want[m["grid_amps"]] = max(1, min(await self._top_amps(), int(math.ceil(watts / max(volts, 10.0)))))
         else:
             want[m["load_limit"]] = 0                              # selling first
             want[ppow] = watts
-            want[cap] = int(desired.reserve_soc if desired.reserve_soc is not None else max(self.config.caps.min_soc, 10))
+            want[cap] = self._stop_at(desired)
             want[flag] = (own[flag] & ~1) | m["sell"]
         touched |= {a for a, v in want.items() if v != own.get(a)}
         self.remember({"regs": {str(k): v for k, v in own.items()}, "touched": sorted(touched),

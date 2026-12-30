@@ -29,6 +29,7 @@ import time
 
 from ..core.meter import watts_per
 from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.reconcile import other_level
 from ..core.reserve import IN_USE, Reserve, percent
 from ..core.strategies import BAD, num
 
@@ -144,6 +145,13 @@ class PowerwallDriver:
         if TOP_RESERVE < level < 100:
             raise ValueError(f"Tesla takes a reserve of 0-{TOP_RESERVE} % or 100 %")
         await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": level})
+
+    def behind(self, desired: Desired) -> str | None:
+        """Told to charge, but to another level (#1208)."""
+        o = self.orig or {}
+        if desired.mode is not Mode.CHARGE or o.get("held") != "charge":
+            return None
+        return other_level(num(o.get("stop") or o.get("wrote")), int(desired.target_soc or 100))
 
     async def renew(self) -> None:
         """Each cycle while HomePower may write: a charge to 81-99 % has its grid charging switched off at the target, and a

@@ -445,7 +445,12 @@ def test_indevolt_command_lost_in_a_restart_is_sent_again(monkeypatch):
         return f.cmd
     lost = [0, 0, 0]
     assert later(900, (0, 1000, 40)) == lost                          # nothing was asked of it
+    assert d.behind(Desired(Mode.HOLD))                               # what it was told before a restart may go on (#1207)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert d.behind(Desired(Mode.HOLD)) is None and d.behind(Desired(Mode.CHARGE, 1000)) is None
     run(d.apply(Desired(Mode.CHARGE, 1000, target_soc=90)))
+    assert d.behind(Desired(Mode.CHARGE, 1000, target_soc=90)) is None
+    assert d.behind(Desired(Mode.CHARGE, 1000)) == "to stop at 100% (now 90%)"      # (#1208)
     assert later(200, (0, 1000, 40)) == lost                          # it may just be slow
     assert later(200, (-1000, 1001, 40)) == lost                      # charging
     assert later(200, (0, 1000, 90)) == lost                          # where it was to stop

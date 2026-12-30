@@ -99,12 +99,15 @@ class AlphaEssDriver(VendorModbusDriver):
                 "serial": text(sn) if sn else None, "capacity_wh": cap or None,
                 "max_charge_w": b[0x2C] or None, "max_discharge_w": b[0x2D] or None}
 
+    def _stop_at(self, desired: Desired) -> float:
+        if desired.mode is Mode.CHARGE:
+            return desired.target_soc or 100
+        return desired.reserve_soc if desired.reserve_soc is not None else max(10, self.config.caps.min_soc)
+
     async def _command(self, desired: Desired) -> None:
         if desired.mode is Mode.AUTO:
             await self.client.write_multiple(DISPATCH, [0])               # stop: back to its own energy management
             return
         w = self.watts(desired, TOP_W)
         wire = -w if desired.mode is Mode.CHARGE else w
-        soc = (desired.target_soc or 100) if desired.mode is Mode.CHARGE else (
-            desired.reserve_soc if desired.reserve_soc is not None else max(10, self.config.caps.min_soc))
-        await self.client.write_multiple(DISPATCH, dispatch_block(wire, soc, DISPATCH_S))
+        await self.client.write_multiple(DISPATCH, dispatch_block(wire, self._stop_at(desired), DISPATCH_S))

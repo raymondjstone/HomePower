@@ -58,6 +58,14 @@ def in_words(diffs: list[Diff], sending: bool = True) -> str:
     return ", ".join(out)
 
 
+UNSAID = "again, as HomePower has started since: it would run out"
+
+
+def other_level(told: float | None, want: float | None) -> str | None:
+    """In words, when a battery was told to stop at another charge level than is wanted now (#1208)."""
+    return None if told is None or want is None or told == want else f"to stop at {want:g}% (now {told:g}%)"
+
+
 def decide(
     desired: Desired,
     actual: Actual,

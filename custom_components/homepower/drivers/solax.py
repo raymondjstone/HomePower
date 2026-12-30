@@ -102,6 +102,9 @@ class SolaxDriver(VendorModbusDriver):
         a = await self._read()
         return {"soc": a.soc, "power_w": a.power_w, "model": "SolaX Hybrid"}
 
+    def _stop_at(self, desired: Desired) -> int:
+        return desired.target_soc or 100
+
     async def _command(self, desired: Desired) -> None:
         if desired.mode is Mode.AUTO:
             await self.client.write_multiple(RC, [0] * 13)
@@ -113,7 +116,7 @@ class SolaxDriver(VendorModbusDriver):
         house = (now.pv_w or 0.0) - (now.power_w or 0.0) + (now.grid_w or 0.0) if self._metered else None
         ap = -max(-TOP_W, min(TOP_W, ac_side(desired.mode, w, now.pv_w, house, now.soc)))
         self.REFRESH_S = SUN_REFRESH_S if (now.pv_w or 0.0) >= SUN_W else type(self).REFRESH_S
-        block = [1, 1, *words32(ap, LO), *words32(0, LO), DURATION_S, desired.target_soc or 100, *words32(0, LO),
+        block = [1, 1, *words32(ap, LO), *words32(0, LO), DURATION_S, self._stop_at(desired), *words32(0, LO),
                  *words32(0, LO), 0]
         await self.client.write_multiple(RC, block)
         self._sent = (desired.mode, 0 if desired.mode is Mode.HOLD else w)

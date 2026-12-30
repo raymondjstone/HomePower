@@ -19,6 +19,7 @@ import logging
 import time
 
 from ..core.models import Actual, Desired, DeviceConfig, Mode
+from ..core.reconcile import UNSAID, other_level
 from ..core.reserve import Reserve, percent
 from .modbus import ModbusError, ModbusTcpClient, describe_failure, known_down, to_text
 
@@ -196,6 +197,19 @@ class VendorModbusDriver:
         if self._held is not None and self.REFRESH_S and time.monotonic() - self._sent_at >= self.REFRESH_S:
             await self._command(self._held)
             self._sent_at = time.monotonic()
+
+    def _stop_at(self, desired: Desired) -> float | None:
+        """The charge level this make is told to stop at by itself, with a Charge or Discharge (None: it is told none)."""
+        return None
+
+    def behind(self, desired: Desired) -> str | None:
+        """Why a command the battery reads as following must be sent all the same: it was not sent since the start, so it would
+        not be kept going (#1207), or it stops at another charge level (#1208)."""
+        if self._held is None:
+            return UNSAID if self.REFRESH_S else None
+        if desired.mode is Mode.HOLD or self._held.mode is not desired.mode:
+            return None
+        return other_level(self._stop_at(self._held), self._stop_at(desired))
 
     async def read(self) -> Actual:
         try:

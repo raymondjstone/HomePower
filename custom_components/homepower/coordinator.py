@@ -838,11 +838,15 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             fresh = materially_different(st.last_applied, st.desired)   # new instruction: no cooldown
             st.decision, diffs = decide(st.desired, st.actual, now=mono, last_apply=None if fresh else st.last_apply,
                                         cooldown_s=self.settings.cooldown_s)
+            again = None
+            if (st.decision is Decision.OK and st.desired.mode is not Mode.AUTO and not st.actual.protected
+                    and (st.last_apply is None or mono - st.last_apply >= self.settings.cooldown_s) and (again := a.behind(st.desired))):
+                st.decision = Decision.APPLY
             if st.decision is Decision.SKIP_PROTECTED:
                 self._log_unsent(did, st, "protected", st.desired, f"the battery's own protection is active: {st.desired.mode.value}"
                                  f"{f' {st.desired.power_w} W' if st.desired.power_w else ''} not sent")
             elif st.decision is Decision.APPLY:
-                to_send.append((a, self._apply_and_verify(a, st, st.desired, diffs)))
+                to_send.append((a, self._apply_and_verify(a, st, st.desired, diffs, again)))
             elif st.decision is Decision.OK:
                 st.unconfirmed = 0
                 if st.last_error is not None:        # it took the command after all (only its answer was lost): not failed (#1198)
@@ -1083,7 +1087,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         st.last_said = (kind, want, now)
         self._log(did, msg)
 
-    async def _apply_and_verify(self, a: DeviceAdapter, st: DeviceStatus, want: Desired, diffs: list[Diff]) -> None:
+    async def _apply_and_verify(self, a: DeviceAdapter, st: DeviceStatus, want: Desired, diffs: list[Diff],
+                                again: str | None = None) -> None:
         did = a.config.device_id
         st.last_apply = _time.monotonic()
         if self.settings.dry_run and want.mode is not Mode.AUTO:   # test run: show what would be sent, send nothing (re-logged once per cooldown); handing back is still sent
@@ -1101,7 +1106,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                              "until tomorrow (it can still hand the battery back).")
             self._log_unsent(did, st, "budget", want, st.last_error)
             return
-        self._log(did, f"{st.reason or 'plan'}: sending {in_words(diffs)}")
+        self._log(did, f"{st.reason or 'plan'}: sending {in_words(diffs) if again is None else f'{want.mode.value} {again}'}")
         st.awaiting_confirm = False
         st.last_applied = want
         if want.mode is not Mode.AUTO:

@@ -1201,7 +1201,9 @@ is allowed, the first Charge, Discharge or Hold command changes:
 | Generic Modbus map / Home Assistant entities | The mode and power registers or entities you mapped | Nothing is saved: hand-back writes the *Auto* value or option you mapped |
 
 What the battery had is read from the battery itself just before the first change, and saved with HomePower's other
-state, so a Home Assistant restart while a battery is held does not lose it. Choose another working mode in the app of a Sungrow,
+state, so a Home Assistant restart while a battery is held does not lose it. A command that a battery drops after a while
+(SolarEdge, Victron, AlphaESS, FoxESS, Huawei, Solis, Hoymiles) is sent once more after a restart, and kept going from then on.
+Choose another working mode in the app of a Sungrow,
 SolarEdge, Victron, Sessy or HomeWizard while HomePower holds it, and that one goes back instead.
 
 ### When HomePower hands a battery back
