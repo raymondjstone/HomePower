@@ -102,6 +102,23 @@ def test_a_command_is_not_sent_again_for_nothing(cls, conn):
             assert a.online and diff(want, a) == [], (cls.__name__, cap, mode, w, a.set_power_w)
 
 
+@pytest.mark.parametrize("cls,addr,forced,first,then", [(SungrowDriver, 13049, 2, 0, 3), (SolarEdgeDriver, 57348, 4, 1, 2),
+                                                               (VictronDriver, 2902, 3, 1, 2)])
+def test_the_mode_chosen_last_goes_back(cls, addr, forced, first, then):
+    """#1195: chosen in the app while HomePower held it, and replaced on Auto by the one from before."""
+    d, fake, saved = make(cls, **({"vebus": FakeModbus()} if cls is VictronDriver else {}))
+    fake.put("h", addr, [first])
+    run(d.apply(Desired(Mode.CHARGE, 1000)))
+    n = len(saved)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert fake.h[addr] == forced and len(saved) == n                  # (HomePower's own is never taken for the user's)
+    fake.h[addr] = then
+    run(d.apply(Desired(Mode.CHARGE, 1000)))
+    assert fake.h[addr] == forced and len(saved) == n + 1
+    run(d.apply(Desired(Mode.AUTO)))
+    assert fake.h[addr] == then and d.orig is None
+
+
 # ---------------------------------------------------------------- the shared base
 def test_helpers():
     assert u32([1, 2]) == 65538 and u32([2, 1], 0, "little") == 65538

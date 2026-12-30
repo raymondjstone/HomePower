@@ -106,7 +106,7 @@ class VictronDriver(VendorModbusDriver):
             self.remember(None)
             return
         ess = (await self.holding(ESS_MODE, 1))[0]
-        if ess != EXTERNAL and self.orig is None:
+        if ess not in (EXTERNAL, (self.orig or {}).get("ess_mode")):              # (the last one chosen in its app, #1195)
             self.remember({"ess_mode": ess})
         q = await self._system()
         battery = self.watts(desired) * (1 if desired.mode is Mode.CHARGE else -1)

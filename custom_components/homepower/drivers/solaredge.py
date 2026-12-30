@@ -184,6 +184,8 @@ class SolarEdgeDriver(VendorModbusDriver):
             return
         if self.orig is None and cur[0] != REMOTE:
             self.remember({"control": cur[0], "policy": cur[1], "default": cur[6], "timeout": u32(cur, 7, LO)})
+        elif self.orig and cur[0] not in (REMOTE, self.orig.get("control")):
+            self.remember({**self.orig, "control": cur[0]})         # (chosen in its app meanwhile: that one goes back, #1195)
         await self._set(cur, CONTROL, [REMOTE])                     # first: the remote-control registers apply only in it
         w = self.watts(desired)
         if desired.mode is Mode.CHARGE:

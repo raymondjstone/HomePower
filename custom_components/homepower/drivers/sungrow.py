@@ -130,10 +130,9 @@ class SungrowDriver(VendorModbusDriver):
                 await w(13049, back)
             self.remember(None)
             return
-        if self.orig is None:
-            ems = (await self.holding(13049, 1))[0]
-            if ems != EMS_FORCED:
-                self.remember({"ems": ems})                      # the inverter's own EMS mode, put back on Auto
+        ems = (await self.holding(13049, 1))[0]
+        if ems not in (EMS_FORCED, (self.orig or {}).get("ems")):
+            self.remember({"ems": ems})                          # its own EMS mode, put back on Auto: the last one chosen (#1195)
         cmd = CMD_CHARGE if desired.mode is Mode.CHARGE else CMD_DISCHARGE if desired.mode is Mode.DISCHARGE else CMD_STOP
         if self._rated is None:
             got = await self.optional(self.inputs, 5627, 1)

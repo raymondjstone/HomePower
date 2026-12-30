@@ -271,6 +271,12 @@ def test_sessy():
     assert run(d.read()).mode is Mode.HOLD
     run(d.apply(Desired(Mode.AUTO)))
     assert s.strategy == "POWER_STRATEGY_NOM" and saved[-1] is None
+    run(d.apply(Desired(Mode.HOLD)))
+    s.strategy = "POWER_STRATEGY_ROI"                        # chosen in its app meanwhile: that one goes back (#1195)
+    run(d.apply(Desired(Mode.HOLD)))
+    assert s.strategy == "POWER_STRATEGY_API"
+    run(d.apply(Desired(Mode.AUTO)))
+    assert s.strategy == "POWER_STRATEGY_ROI"
     run(d.apply(Desired(Mode.AUTO)))                         # not on the API strategy: nothing sent
     s.strategy = "POWER_STRATEGY_API"
     d2 = SessyDriver(cfg("sessy"), s, orig={"strategy": "POWER_STRATEGY_API"})

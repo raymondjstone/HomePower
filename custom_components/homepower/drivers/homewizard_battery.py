@@ -155,14 +155,16 @@ class HomeWizardBatteryDriver:
         now = group if isinstance(group, dict) else {}
         body: dict[str, Any] = {"mode": MODES[desired.mode]}
         if desired.mode is Mode.AUTO:
-            if self.orig is None and now.get("mode") in OWN:
-                return                              # running by itself already, as the user set it
+            if now.get("mode") in OWN:
+                if self.orig is not None:
+                    self.remember(None)
+                return                              # running by itself already, as the user set it (or chose since, #1195)
             own = self.orig or {}
             if own.get("mode") in OWN:
                 body["mode"] = own["mode"]
             if "permissions" in now and body["mode"] == "zero":
                 body["permissions"] = own.get("permissions") or BOTH
-        elif self.orig is None and now.get("mode") in OWN:
+        elif now.get("mode") in OWN and (self.orig is None or now["mode"] != self.orig.get("mode")):
             self.remember({"mode": now["mode"], "permissions": now.get("permissions")})
         await meter._call("PUT", "/api/batteries", body)
         if desired.mode is Mode.AUTO and self.orig is not None:

@@ -120,6 +120,17 @@ def test_homewizard_battery_goes_back_to_its_own_mode():
         run(d.apply(Desired(Mode.CHARGE)))
         run(d.apply(Desired(Mode.AUTO)))
         assert hw.mode == mode and saved[-1] is None and (mode != "zero" or hw.perm == perm)
+    # another mode chosen in its app while HomePower held it: that one goes back, or stays (#1195)
+    for again in (True, False):
+        hw = FakeHw22("zero", BOTH)
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get)
+        run(d.apply(Desired(Mode.HOLD)))
+        hw.mode, hw.perm = "predictive", list(BOTH)
+        if again:
+            run(d.apply(Desired(Mode.CHARGE)))
+            assert hw.mode == "to_full"
+        run(d.apply(Desired(Mode.AUTO)))
+        assert hw.mode == "predictive" and d.orig is None
     hw = FakeHw22("standby", [])
     d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get)
     run(d.apply(Desired(Mode.AUTO)))                                 # nothing known of what it had
