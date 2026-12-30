@@ -64,12 +64,25 @@ def _interpret_generic(extra: dict[str, Any], caps: Capabilities, st: dict[str, 
     # other mode still is (#562).
     modes = tuple(Mode(k) for k, v in extra["mode_map"].items() if v == st["mode"])
     mode = modes[0] if len(modes) == 1 else None
+    into, out = _int(st.get("set_power")), _int(st.get("set_power_discharge"))
+    if _both_ways(extra) and len(modes) > 1 and Mode.CHARGE in modes and into is not None and out is not None:
+        still = tuple(m for m in modes if m not in (Mode.CHARGE, Mode.DISCHARGE)) or modes      # what it is at 0 W
+        mode = Mode.CHARGE if into > out else Mode.DISCHARGE if out > into else still[0] if len(still) == 1 else None
+        return Actual(online=True, soc=num(st.get("soc")), power_w=_power(extra, st), mode=mode, maybe=() if mode else still,
+                      set_power_w=abs(into - out), target_soc=_int(st.get("target_soc")), reserve_soc=_int(st.get("reserve_soc")),
+                      protected=_is_on(st.get("protected")))
     apart = (mode is Mode.DISCHARGE or set(modes) == {Mode.DISCHARGE, Mode.HOLD}) and bool(extra["entities"].get("set_power_discharge"))
     return _held_at_zero(Actual(
         online=True, soc=num(st.get("soc")), power_w=_power(extra, st), mode=mode, maybe=modes if len(modes) > 1 else (),
         set_power_w=_int(st.get("set_power_discharge" if apart else "set_power")), target_soc=_int(st.get("target_soc")),
         reserve_soc=_int(st.get("reserve_soc")), protected=_is_on(st.get("protected")),
     ))
+
+
+def _both_ways(extra: dict[str, Any]) -> bool:
+    """Does it charge and discharge under one option, with a power entity for each? Which of the two is on says which (#1217)."""
+    mm = extra["mode_map"]
+    return bool(mm.get("charge") and mm.get("charge") == mm.get("discharge") and extra["entities"].get("set_power_discharge"))
 
 
 def _plan_generic(extra: dict[str, Any], caps: Capabilities, d: Desired) -> list[Command]:
@@ -79,7 +92,11 @@ def _plan_generic(extra: dict[str, Any], caps: Capabilities, d: Desired) -> list
         out += _number(ent, "reserve_soc", d.reserve_soc)
     if d.target_soc is not None:
         out += _number(ent, "target_soc", d.target_soc)
-    if d.mode is Mode.HOLD and (as_ := next((m for m in (Mode.DISCHARGE, Mode.CHARGE) if mm.get(m.value) == mm["hold"]), None)):
+    if _both_ways(extra) and mm[d.mode.value] == mm["charge"]:
+        for m, key, limit in ((Mode.CHARGE, "set_power", caps.max_charge_w), (Mode.DISCHARGE, "set_power_discharge", caps.max_discharge_w)):
+            w = max(0, min(limit if d.power_w is None else d.power_w, limit)) if d.mode is m else 0
+            out = out + _number(ent, key, int(w)) if w else _number(ent, key, 0) + out                  # the other one's off first
+    elif d.mode is Mode.HOLD and (as_ := next((m for m in (Mode.DISCHARGE, Mode.CHARGE) if mm.get(m.value) == mm["hold"]), None)):
         # held by discharging (or charging) at 0 W: without it, it would go on at the power set last (#1215)
         out += _number(ent, "set_power_discharge" if as_ is Mode.DISCHARGE and ent.get("set_power_discharge") else "set_power", 0)
     elif d.power_w is not None:   # defence in depth: never above the battery's own limit

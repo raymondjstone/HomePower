@@ -263,6 +263,8 @@ def device_from_dict(d: dict[str, Any]) -> DeviceConfig:
                 raise ValidationError(f"select option for '{m['label']}' is required")
             if m["k"] not in mode_map:
                 modes -= {Mode(m["k"])}         # a mode it does not have is never planned (#562)
+        if mode_map.get("charge") and mode_map.get("charge") == mode_map.get("discharge") and not ents.get("set_power_discharge"):
+            modes -= {Mode.DISCHARGE}           # nothing would tell it which way: a discharge would be sent as a charge (#1217)
         caps = replace(caps, supported_modes=modes)
         extra.update(strategy=str(spec.get("strategy") or "generic"), entities=ents, mode_map=mode_map,
                      invert_power=_flag(d.get("invert_power"), "invert power", False), control_enabled=_flag(d.get("control_enabled"), "control enabled", True))

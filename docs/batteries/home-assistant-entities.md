@@ -25,6 +25,9 @@ mode map gives.
 A battery with a separate set point for discharging: pick it under *Discharge power setpoint*. A battery with no hold or idle mode:
 leave *Hold / idle* unused, and HomePower never plans one.
 
+One option for both *Charge* and *Discharge* ("Manual", say) needs a power set point for each: HomePower sets the other one to
+0 W first. With only one set point nothing would say which way the power goes, so such a battery is never told to discharge.
+
 *Test control* waits up to 45 seconds for the new mode to show, as some integrations show it only at their next refresh.
 
 ### Solis through the Solis Modbus integration (Pho3niX90/solis_modbus)
