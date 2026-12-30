@@ -237,11 +237,11 @@ class SunsynkDriver(VendorModbusDriver):
             return int(desired.target_soc or 100)
         return int(desired.reserve_soc if desired.reserve_soc is not None else max(self.config.caps.min_soc, 10))
 
-    def behind(self, desired: Desired) -> str | None:
+    def behind(self, desired: Desired, soc: float | None = None) -> str | None:
         held = (self.orig or {}).get("held")                       # (kept over a restart)
         if desired.mode is Mode.HOLD or not isinstance(held, dict) or held.get("mode") != desired.mode.value:
             return None
-        return other_level(held.get("cap"), self._stop_at(desired))
+        return other_level(held.get("cap"), self._stop_at(desired), desired.mode, soc)
 
     async def _command(self, desired: Desired) -> None:
         await self._detect()

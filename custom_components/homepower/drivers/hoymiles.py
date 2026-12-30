@@ -129,7 +129,7 @@ class HoymilesDriver:
         limit = caps.max_charge_w if desired.mode is Mode.CHARGE else caps.max_discharge_w
         return int(max(0, min(desired.power_w if desired.power_w is not None else limit, limit, TOP_W)))
 
-    def behind(self, desired: Desired) -> str | None:
+    def behind(self, desired: Desired, soc: float | None = None) -> str | None:
         """A Hold read back after a restart was not sent since, so its set point would not be kept going (#1207)."""
         return UNSAID if self._held is None else None
 

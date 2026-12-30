@@ -451,6 +451,7 @@ def test_indevolt_command_lost_in_a_restart_is_sent_again(monkeypatch):
     run(d.apply(Desired(Mode.CHARGE, 1000, target_soc=90)))
     assert d.behind(Desired(Mode.CHARGE, 1000, target_soc=90)) is None
     assert d.behind(Desired(Mode.CHARGE, 1000)) == "to stop at 100% (now 90%)"      # (#1208)
+    assert d.behind(Desired(Mode.CHARGE, 1000, target_soc=91), 60) is None and d.behind(Desired(Mode.CHARGE, 1000, target_soc=91), 90)
     assert later(200, (0, 1000, 40)) == lost                          # it may just be slow
     assert later(200, (-1000, 1001, 40)) == lost                      # charging
     assert later(200, (0, 1000, 90)) == lost                          # where it was to stop

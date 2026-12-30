@@ -1,7 +1,7 @@
 from datetime import date, datetime, time
 
 from core.models import Actual, Desired, Mode
-from core.reconcile import Decision, clamp, decide
+from core.reconcile import Decision, clamp, decide, other_level
 from core.schedule import WEEKDAYS, WEEKEND, ScheduleEntry, resolve
 
 CHARGE = Desired(Mode.CHARGE, power_w=3000)
@@ -126,3 +126,15 @@ def test_a_monitor_only_battery_takes_none_of_the_charge_limit_or_a_goals_power(
     goal = [Goal("am", frozenset(), 90, time(7, 0), max_power_w=3000)]
     r = compute(World(now=now, devices=[dev(0, False), dev(1, True)], goals=goal, rates=rates, grid_w=500.0))
     assert r.wants["b1"].power_w == 3000, r.wants
+
+
+def test_a_stop_level_that_moves_a_little_can_wait():
+    c, d = Mode.CHARGE, Mode.DISCHARGE
+    assert other_level(60, 60, c, 60) is None and other_level(None, 60, c) is None and other_level(60, None, c) is None
+    assert other_level(60, 61, c) == "to stop at 61% (now 60%)"                 # its charge level is not known: sent
+    for told, want in ((60, 62), (62, 60), (61, 60)):                           # wobbling, far from full (#1216)
+        assert other_level(told, want, c, 50) is None and other_level(told, want, d, 80) is None
+    assert other_level(60, 63, c, 50) and other_level(63, 60, c, 50) and other_level(20, 17, d, 50)      # a real change: at once
+    assert other_level(60, 62, c, 59) and other_level(60, 62, c, 58) is None      # it would stop too early: told in time
+    assert other_level(62, 60, c, 62) is None                                     # and never too late by more than this little
+    assert other_level(22, 20, d, 23) and other_level(22, 20, d, 24) is None and other_level(20, 22, d, 20) is None

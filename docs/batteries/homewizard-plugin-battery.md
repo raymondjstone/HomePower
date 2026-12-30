@@ -14,6 +14,7 @@ HomeWizard's API v2 documentation. HomePower pairs when Test connection is press
 | `power_w` | P1 meter `/api/batteries` → `power_w` (+ charging) | — | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `own_kwh` | battery `energy_import_kwh` / `energy_export_kwh` | — | Cycles and the energy check (Insights). |
 | `mode` | `/api/batteries` → `mode` | zero or predictive → Auto, standby → Hold, to_full → Charge. | Compared with what HomePower wants, to decide whether to send again. |
+| `not_charging` | told to charge, and put on standby because every battery is full | — | A charge that adds nothing is then not counted as one that failed. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 

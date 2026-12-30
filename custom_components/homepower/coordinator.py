@@ -846,7 +846,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                                         cooldown_s=self.settings.cooldown_s)
             again = None
             if (st.decision is Decision.OK and st.desired.mode is not Mode.AUTO and not st.actual.protected
-                    and (st.last_apply is None or mono - st.last_apply >= self.settings.cooldown_s) and (again := a.behind(st.desired))):
+                    and (st.last_apply is None or mono - st.last_apply >= self.settings.cooldown_s) and (again := a.behind(st.desired, st.actual.soc))):
                 st.decision = Decision.APPLY
             if st.decision is Decision.SKIP_PROTECTED:
                 self._log_unsent(did, st, "protected", st.desired, f"the battery's own protection is active: {st.desired.mode.value}"

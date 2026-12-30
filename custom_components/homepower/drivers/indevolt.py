@@ -125,7 +125,7 @@ class IndevoltDriver(LocalHttpDriver):
             return int(desired.target_soc or 100)
         return max(5, int(desired.reserve_soc if desired.reserve_soc is not None else self.config.caps.min_soc))
 
-    def behind(self, desired: Desired) -> str | None:
+    def behind(self, desired: Desired, soc: float | None = None) -> str | None:
         """Why a command it reads as following must be sent all the same: what it was told before a restart is not known, and goes
         on (#1207), or it stops at another charge level (#1208)."""
         sent = self._sent
@@ -133,7 +133,7 @@ class IndevoltDriver(LocalHttpDriver):
             return UNSAID
         if sent.mode is not desired.mode or desired.mode is Mode.HOLD:
             return None
-        return other_level(self._stop_at(sent), self._stop_at(desired))
+        return other_level(self._stop_at(sent), self._stop_at(desired), desired.mode, soc)
 
     async def renew(self) -> None:
         """Each cycle while HomePower may write: a command the battery has lost (it restarted) is sent again (#1204)."""

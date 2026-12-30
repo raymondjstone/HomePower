@@ -528,6 +528,7 @@ def test_powerwall_settings_changed_elsewhere_are_set_again(monkeypatch):
     run(d.apply(Desired(Mode.CHARGE, target_soc=90)))
     assert d.behind(Desired(Mode.CHARGE, target_soc=90)) is None and d.behind(Desired(Mode.HOLD)) is None
     assert d.behind(Desired(Mode.CHARGE)) and d.behind(Desired(Mode.CHARGE, target_soc=80)) == "to stop at 80% (now 90%)"      # (#1208)
+    assert d.behind(Desired(Mode.CHARGE, target_soc=91), 60) is None and d.behind(Desired(Mode.CHARGE, target_soc=91), 90)
     run(d.apply(Desired(Mode.CHARGE, target_soc=80)))
     n = len(hass.calls)
     clock[0] += 300

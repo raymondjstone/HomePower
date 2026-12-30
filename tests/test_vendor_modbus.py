@@ -139,7 +139,9 @@ def test_what_must_be_sent_although_it_reads_back(cls, conn):
         assert run(d.read()).mode is first.mode and d.behind(first) is None
         assert bool(d.behind(other)) is stops, (cls.__name__, first.mode)
         if stops:
-            assert "(now " in d.behind(other)
+            assert "(now " in d.behind(other) and "(now " in d.behind(other, 50)
+            near = replace(first, target_soc=61) if first.mode is Mode.CHARGE else replace(first, reserve_soc=39)
+            assert d.behind(near, 50) is None and d.behind(near, first.target_soc or first.reserve_soc)       # (#1216)
             run(d.apply(other))
             assert d.behind(other) is None and d.behind(replace(other, target_soc=None, reserve_soc=None))
         again, _, _ = make(cls, fake, conn, kept=d.orig, **kw)                      # Home Assistant restarted
