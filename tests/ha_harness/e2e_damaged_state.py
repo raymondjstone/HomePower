@@ -53,6 +53,20 @@ async def main():
             raise
         print("ok  ", name, "| safe =", mgr.safe, "| rates =", coord.rate_learner.rates)
 
+    # #1229: the live view reads the stored rows too. Never turn a damaged target into "all batteries".
+    schedule = {"id": "night", "start": "23:30", "end": "07:30", "mode": "charge", "power_w": 3000, "device_ids": ["e"]}
+    goal = {"id": "morning", "target_soc": 80, "by": "08:00", "days": [1, 3]}
+
+    def damaged(row):
+        return [row, {**row, "id": "bad batteries", "device_ids": 7}, {**row, "id": "bad days", "days": 2},
+                {**row, "id": "text days", "days": "12"}, {**row, "id": "null batteries", "device_ids": None}]
+
+    mgr, coord = await start({"devices": [GOOD_DEVICE], "schedules": damaged(schedule), "goals": damaged(goal)})
+    assert mgr.schedules == {"night": schedule}, mgr.schedules
+    assert mgr.goals == {"morning": goal}, mgr.goals
+    await mgr.delete_device("e")
+    assert not mgr.schedules["night"]["enabled"]
+
     # #1127: a STREAM saved with the charging power once filled in for it, which it cannot reach, gets the right one; one typed is kept
     eco = {**GOOD_DEVICE, "kind": "ecoflow_stream_ultra_x", "capacity_wh": 3800, "max_discharge_w": 0, "min_soc": 10}
     mgr, coord = await start({"devices": [{**eco, "max_charge_w": 2300}, {**eco, "device_id": "f", "max_charge_w": 1000},

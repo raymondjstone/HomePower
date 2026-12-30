@@ -194,8 +194,22 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
 
         def rows(key: str, id_key: str) -> dict[str, Any]:     # a damaged row must never stop HomePower starting
             return {r[id_key]: r for r in seq(key) if isinstance(r, dict) and isinstance(r.get(id_key), str)}
-        self.devices, self.schedules, self.goals = rows("devices", "device_id"), rows("schedules", "id"), rows("goals", "id")
-        self.devices = {k: right_charge_w(d) for k, d in self.devices.items()}
+
+        def rules(key: str, kind: str) -> dict[str, dict[str, Any]]:
+            result = {}
+            for rid, raw in rows(key, "id").items():
+                # A missing list has a default, but replacing a damaged one could target every battery or day.
+                for field in ("device_ids", "days"):
+                    if field in raw and not isinstance(raw[field], list):
+                        _LOGGER.warning("a stored %s (%s) is damaged and was left out: %s must be a list", kind, rid, field)
+                        break
+                else:
+                    result[rid] = raw
+            return result
+
+        self.devices = {k: right_charge_w(d) for k, d in rows("devices", "device_id").items()}
+        self.schedules = rules("schedules", "schedule")
+        self.goals = rules("goals", "goal")
         self.meters = {}
         for mid, raw in rows("meters", "meter_id").items():   # checked once here: everything after can rely on their shape
             try:
