@@ -520,6 +520,11 @@ def test_solax_gen5_and_gen6():
         assert (a.pv_w, a.soc, a.power_w) == (pv, soc, -1500), protocol
     fake.fail[("i", 0x2C)] = 2
     assert run(d.read()).pv_w == 2500
+    d, fake = one("80210000000000")                      # an X3-Aelio: up to six solar inputs (#1203)
+    a = run(d.read())
+    assert (a.pv_w, a.soc, a.power_w) == (2590, 64, -1500) and d.last_quota["pv6"] == 50
+    fake.fail[("i", 0x2E)] = 2
+    assert run(d.read()).pv_w == 2500
     d, fake = one("H3BC2500000000")
     fake.fail[("h", 0x82)] = 2                           # its protocol not answered: read as an early one
     assert run(d.read()).soc == 66
