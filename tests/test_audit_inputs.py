@@ -181,6 +181,31 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     assert act.power_w == 1500 and act.set_power_w == 1200
     asyncio.run(a.apply(Desired(Mode.CHARGE, 2000)))
     assert calls[0] == ("number", "set_value", {"entity_id": "number.w", "value": 2.0})
+    # a charge without a target does not stop at the last one's (#1209)
+    now = {"number.t": "85"}
+    Hass.states = types.SimpleNamespace(get=lambda e: St(now[e]) if e in now else {"sensor.soc": St("50", "%"), "select.m": St("Charge")}.get(e))
+    aim = HaEntityAdapter(Hass(), DeviceConfig("t", "T", "custom", Capabilities(5000, 3000, 3000, 10), extra={
+        **extra, "entities": {"soc": "sensor.soc", "mode": "select.m", "target_soc": "number.t"}}))
+
+    def charge(target):
+        want = aim.fit(Desired(Mode.CHARGE, target_soc=target))
+        calls.clear()
+        asyncio.run(aim.apply(want))
+        now.update({c[2]["entity_id"]: str(c[2]["value"]) for c in calls if c[1] == "set_value"})
+        return want.target_soc, now["number.t"]
+    assert charge(None) == (None, "85")                    # never set by HomePower: the user's own
+    assert charge(60) == (60, "60") and charge(70) == (70, "70")
+    assert charge(None) == (85, "85")
+    assert charge(60) == (60, "60")
+    now["number.t"] = "75"                                 # chosen by the user since
+    assert charge(None) == (None, "75")
+    now["number.t"] = "unavailable"
+    assert charge(60) == (60, "60") and charge(None) == (None, "60")        # (what it was is not known)
+    aim.config.extra["strategy"] = "goodwe"
+    assert aim.fit(Desired(Mode.CHARGE)).target_soc == 100 and aim.fit(Desired(Mode.HOLD)).target_soc is None
+    Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
+                                                     "number.w": St("1.2", "kW")}.get(e))
+    calls.clear()
     # a discharge set point of its own, in kW as well (#562)
     own = HaEntityAdapter(Hass(), DeviceConfig("y", "Y", "custom", Capabilities(5000, 3000, 3000, 10), extra={
         **extra, "entities": {**extra["entities"], "set_power": "number.other", "set_power_discharge": "number.w"}}))

@@ -22,6 +22,7 @@ class HaEntityAdapter(DeviceAdapter):
         super().__init__(config)
         self.hass = hass
         self.ent: dict[str, str] = config.extra["entities"]
+        self._target: tuple[float, float] | None = None       # what its target entity said before HomePower set it, and what it was set to
 
     def _scale(self, key: str) -> float:
         """Watts in one of this power entity's units. HomePower works in W; a kW sensor read as W would be 1000 times too small."""
@@ -61,8 +62,16 @@ class HaEntityAdapter(DeviceAdapter):
         if desired.mode in (Mode.CHARGE, Mode.DISCHARGE) and self.config.extra.get("strategy") != "goodwe":      # (GoodWe's is a percentage)
             key = self._power_key(desired.mode)
             power = within(key, power, self._scale(key))
-        return replace(desired, power_w=power, target_soc=within("target_soc", desired.target_soc),
+        target = desired.target_soc
+        if target is None and desired.mode is Mode.CHARGE and self.ent.get("target_soc"):       # not the last charge's (#1209)
+            target = 100 if self.config.extra.get("strategy") == "goodwe" else self._own_target()
+        return replace(desired, power_w=power, target_soc=within("target_soc", target),
                        reserve_soc=within("reserve_soc", desired.reserve_soc))
+
+    def _own_target(self) -> int | None:
+        """The target its entity had before HomePower changed it; None when HomePower has not, or it was set elsewhere since."""
+        now = strategies.num(self._states().get("target_soc"))
+        return int(self._target[0]) if self._target is not None and now is not None and abs(now - self._target[1]) < 1 else None
 
     async def apply(self, desired: Desired) -> None:
         if desired.mode is Mode.AUTO and not (await self.read()).online:
@@ -77,6 +86,10 @@ class HaEntityAdapter(DeviceAdapter):
                 if value is None:
                     continue                                                    # below its min, and the mode says it: not sent
                 data = {**data, "value": value}
+                if data["entity_id"] == self.ent.get("target_soc"):
+                    own, now = self._own_target(), strategies.num(self._states().get("target_soc"))
+                    before = now if own is None else own
+                    self._target = None if before is None else (before, value)
             await self.hass.services.async_call(domain, service, data, blocking=True)
 
     def _limit(self, st: Any, key: str) -> float | None:
