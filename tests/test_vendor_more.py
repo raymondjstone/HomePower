@@ -138,10 +138,12 @@ def test_homewizard_battery_that_is_full(monkeypatch, level, falls_to):
     assert hw.mode == "to_full" and run(d.read()).mode is Mode.CHARGE
     hw.mode, hw.perm = fell, list(BOTH) if fell == "zero" else []           # full
     at(level)
-    assert run(d.read()).mode is not Mode.CHARGE
+    a = run(d.read())
+    assert a.mode is not Mode.CHARGE and a.not_charging is None
     for _ in range(2):
         run(d.apply(Desired(Mode.CHARGE)))
         assert hw.mode == "standby" and run(d.read()).mode is Mode.CHARGE          # resting: nothing more is sent
+        assert run(d.read()).not_charging == "It is full."                 # (so it is not taken for a command that had no effect)
         d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, orig=saved[-1], on_orig=saved.append)      # (and over a restart)
         run(d.read())
     run(d.apply(Desired(Mode.CHARGE)))

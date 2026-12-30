@@ -1129,7 +1129,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self._note_link(st, st.actual, _time.monotonic())     # a failed re-read is stale readings too, not offline at once
             st.last_error = None
             if not a.config.caps.power_control and want.mode in (Mode.CHARGE, Mode.HOLD):
-                room = want.mode is Mode.HOLD or st.actual.soc is None or st.actual.soc < (want.target_soc or 95) - 3
+                room = want.mode is Mode.HOLD or (st.actual.soc is None or st.actual.soc < (want.target_soc or 95) - 3) and not st.actual.not_charging
                 if room:
                     self.traces.start(did, want.mode.value, _time.time(), dt_util.now().isoformat(), st.actual.soc, st.actual.power_w,
                                       a.config.caps.max_charge_w)

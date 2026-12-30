@@ -38,6 +38,7 @@ MODES = {Mode.AUTO: "zero", Mode.HOLD: "standby", Mode.CHARGE: "to_full"}
 READ_BACK = {**{v: k for k, v in MODES.items()}, "predictive": Mode.AUTO}
 OWN = ("zero", "predictive")                 # the modes a group runs by itself in
 BOTH = ["charge_allowed", "discharge_allowed"]
+FULL = "It is full."
 FULL_PCT = 95.0                              # a group whose to_full has ended is full, unless its battery reads less than this
 FULL_S = 3600.0                              # with no charge level to go by, it is told to charge again after this long
 
@@ -133,7 +134,7 @@ class HomeWizardBatteryDriver:
         # its counters are one battery's, the capacity the whole group's: with more than one HomePower counts for itself (#700)
         alone = (num(q.get("battery_count")) or 1) <= 1
         resting = self._full_at is not None and q.get("mode") == "standby" and self._is_full()       # told to charge, and full
-        return Actual(online=True, soc=pct(q.get("state_of_charge_pct")), power_w=num(q.get("power_w")),
+        return Actual(online=True, soc=pct(q.get("state_of_charge_pct")), power_w=num(q.get("power_w")), not_charging=FULL if resting else None,
                       mode=Mode.CHARGE if resting else READ_BACK.get(str(q.get("mode"))), own_kwh=(imp, exp) if alone and imp is not None and exp is not None else None)
 
     def _forget(self, err: Exception) -> None:

@@ -370,6 +370,22 @@ async def said_again():
     coord._snap.devices["s"].last_apply -= 1000
     assert 0x0880 in await cycle(fake, 90) and fake.h[0x0886] == round(90 / 0.392)
     assert any("to stop at 90% (now 60%)" in str(x) for x in coord._snap.events), "said in the activity list"
+    import dataclasses
+    for says in (None, "It is full."):                               # a charge that says why it takes nothing did not fail (#1210)
+        fake = FakeModbus()
+        coord._snap.devices.clear()
+        coord.traces.cancel("s")
+        a = battery("solaredge_storedge", "solaredge", fake)
+        a.config.caps = dataclasses.replace(a.config.caps, power_control=False)
+        mgr.confirmed.add("s")
+        real = a.driver.read
+
+        async def read(real=real, says=says):
+            return dataclasses.replace(await real(), soc=None, power_w=0.0, not_charging=says)
+        a.driver.read = read
+        assert 57357 in await cycle(fake, 90)
+        assert ("s" in coord.traces._open) is (says is None), says
+    coord.traces.cancel("s")
     for paused in (False, True):                                     # handed back, and under control again by itself (#1211)
         fake = FakeModbus()
         coord._snap.devices.clear()
