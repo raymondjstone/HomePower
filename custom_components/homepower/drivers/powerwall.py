@@ -62,6 +62,7 @@ class PowerwallDriver:
         self._on_orig = on_orig
         self._wrote: int | None = None                                   # the reserve HomePower last set
         self._put_at = -AGAIN_S                                          # and when
+        self._stopped_at = -LAG_S                                        # when its grid charging was last switched off at the target
         self._back: tuple[dict[str, Any], int | None, float] | None = None   # what was last put back, over which reserve, and when
 
     async def close(self) -> None:
@@ -160,7 +161,8 @@ class PowerwallDriver:
             if now != wrote:
                 await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": int(wrote)})
         stop = num((self.orig or {}).get("stop"))
-        if stop is not None and soc is not None and soc >= stop and self._value("grid_charge") == "on":
+        if stop is not None and soc is not None and soc >= stop and self._value("grid_charge") == "on" and time.monotonic() - self._stopped_at >= LAG_S:
+            self._stopped_at = time.monotonic()                # (Tesla may show it on for minutes: not said at every cycle, #1201)
             await self._call("switch", "turn_off", {"entity_id": self.ent["grid_charge"]})
 
     async def apply(self, desired: Desired) -> None:
@@ -186,6 +188,8 @@ class PowerwallDriver:
         if none := self._no_value(("reserve", "mode", "grid_charge")):           # (the same: its own setting could not be put back, #1143)
             raise PowerwallError(f"nothing changed: {none} has no value, so what it was set to could not be put back afterwards")
         again = None if self.orig else self._put_back_just_now()       # (all put back, whatever is shown yet: everything sent again)
+        # sent something a moment ago: what is shown may be from before it, so everything is sent (#1201)
+        unsure = again is not None or time.monotonic() - self._put_at < LAG_S or time.monotonic() - self._stopped_at < LAG_S
         own = self.orig or again or {"reserve": num(self._value("reserve")), "mode": self._value("mode"),
                                      "grid_charge": self._value("grid_charge")}
         soc = num(self._value("soc"))
@@ -203,9 +207,9 @@ class PowerwallDriver:
         kept["wrote"] = self._wrote = min(100, reserve)
         self.remember(kept)
         self._put_at = time.monotonic()
-        if self.ent.get("mode") and (again or self._value("mode") != SELF):
+        if self.ent.get("mode") and (unsure or self._value("mode") != SELF):
             await self._call("select", "select_option", {"entity_id": self.ent["mode"], "option": SELF})
         grid_on = desired.mode is Mode.CHARGE              # Hold: never from the grid, whatever the user's own setting
-        if self.ent.get("grid_charge") and (again or self._value("grid_charge") != ("on" if grid_on else "off")):
+        if self.ent.get("grid_charge") and (unsure or self._value("grid_charge") != ("on" if grid_on else "off")):
             await self._call("switch", "turn_" + ("on" if grid_on else "off"), {"entity_id": self.ent["grid_charge"]})
         await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": self._wrote})

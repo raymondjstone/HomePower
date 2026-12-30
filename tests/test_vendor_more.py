@@ -496,6 +496,37 @@ def test_powerwall_settings_changed_elsewhere_are_set_again(monkeypatch):
     assert len(hass.calls) == n                                           # handed back: it is the user's
 
 
+def test_powerwall_does_not_go_by_what_tesla_still_shows(monkeypatch):
+    """#1201: its cloud shows the old settings for minutes: a Charge soon after a Hold saw the grid switch still on, and left it."""
+    from hp.drivers import powerwall
+    clock = [5.0]
+    monkeypatch.setattr(powerwall.time, "monotonic", lambda: clock[0])
+    hass = FakeHass(pw_states())
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), hass)
+
+    def sent(want):
+        n = len(hass.calls)
+        run(d.apply(want))
+        hass.st["switch.pw_grid"] = NS(state="on", attributes={})      # as it was before, for a while yet
+        return [c[1] for c in hass.calls[n:]]
+    hass.st["switch.pw_grid"] = NS(state="on", attributes={})
+    assert sent(Desired(Mode.HOLD)) == ["select_option", "turn_off", "set_value"]
+    clock[0] += 60
+    assert sent(Desired(Mode.CHARGE, target_soc=90)) == ["select_option", "turn_on", "set_value"]
+    clock[0] += 400
+    assert sent(Desired(Mode.CHARGE, target_soc=90)) == ["set_value"]         # (shown for long: as it is)
+    hass.st["sensor.pw_charge"] = NS(state="90", attributes={})
+    n = len(hass.calls)
+    for wait, calls in ((10, 1), (10, 1), (100, 1), (100, 2)):               # stopped at the target: once, and again when it still shows on
+        clock[0] += wait
+        run(d.renew())
+        hass.st["switch.pw_grid"] = NS(state="on", attributes={})
+        assert len(hass.calls) == n + calls
+    clock[0] += 100
+    d._put_at -= 1000
+    assert "turn_on" in sent(Desired(Mode.CHARGE, target_soc=100))
+
+
 def test_powerwall_holds_what_the_sun_adds(monkeypatch):
     """#1200"""
     from hp.drivers import powerwall
