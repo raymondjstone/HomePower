@@ -13,7 +13,7 @@ Sungrow's hybrid Modbus document, as the mkaiser Sungrow-SHx-Inverter-Modbus-Hom
 | `soc` | 13022 (0.1 %) | Of the window between the lowest and highest charge set in the inverter: 0 % is that lowest. | Battery card, `… Charge` sensor, planning, reserve guards, Test control. |
 | `soh` | 13023 (0.1 %) | — | `… State of health` sensor. |
 | `temp_c` | 13024 (0.1 °C) | — | Battery temperature (cold-weather checks, health trend). |
-| `power_w` | 5213 (s32, W, + discharging) where present | Turned round.  0x7FFFFFFF (no value, as while the inverter restarts) is unknown. Where the inverter refuses it: 13021 with 13000's charging and discharging bits. | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
+| `power_w` | 5213 (s32, W, + discharging) where present | Turned round.  0x7FFFFFFF (no value, as while the inverter restarts) is unknown. Where the inverter refuses it: 13021 with 13000's charging and discharging bits (13021 has no sign up to October 2024's firmware, and is negative while discharging since). | Battery card, `… Power` sensor, own energy counters, Test control, zero-import. |
 | `load_w` | 13007 (s32, W) | — | House load when no other meter gives it. |
 | `grid_w` | 13009 (s32, W, + export) | Turned round. | The house's grid figure (once it has read anything but 0), unless a meter or sensor is chosen, or "measures the whole house" is No. |
 | `pv_w` | 5016 (u32, W) | — | `… Solar power` sensor, solar used. |

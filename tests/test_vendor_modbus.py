@@ -447,12 +447,17 @@ def test_sungrow():
     run(d4.apply(Desired(Mode.AUTO)))
     assert len(fake.writes) == n and fake.h[13049] == 3
     fake.fail[("i", 5213)] = 2                           # some SH-RS: the power without a direction, and the flow's bits (#987)
-    for flow, raw, w in ((0x02, 1400, 1400), (0x05, 1400, -1400), (0x00, 0, 0), (0x01, 1400, None), (0x06, 1400, None), (0x02, 0xFFFF, None)):
+    for flow, raw, w in ((0x02, 1400, 1400), (0x05, 1400, -1400), (0x00, 0, 0), (0x01, 1400, None), (0x06, 1400, None), (0x02, 0xFFFF, None),
+                         (0x04, 65036, -500), (0x00, 65036, -500), (0x02, 500, 500)):      # newer firmware: signed (#1202)
         fake.put("i", 13000, [flow])
         fake.put("i", 13021, [raw])
         a = run(d.read())
         assert a.power_w == w and d.last_quota.get("battery_power") == (None if w is None else -w), (flow, raw)
     fake.fail[("i", 13000)] = 2
+    assert run(d.read()).power_w is None
+    fake.put("i", 13021, [65036])
+    assert run(d.read()).power_w == -500
+    fake.put("i", 13021, [0])
     assert run(d.read()).power_w is None
     # what its management allows now: 7 A in and 39 A out of a cold pack at 274.3 V, in whole hundreds of watts
     assert a.avail_charge_w is None and a.avail_discharge_w is None

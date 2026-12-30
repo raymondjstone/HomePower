@@ -3,8 +3,8 @@
 Port 502, unit id 1. Addresses below are the ones sent (the document's register number less one); 32-bit values are sent
 low word first. A WiNet-S takes few connections at a time and needs current firmware for Modbus: the connection is kept open.
 
-  Input: 13019 battery voltage (0.1 V), 13021 battery power (u16, W, no direction: for models that refuse 5213, with 13000's
-  bits 0x02 charging and 0x04 discharging), 5634 / 5635 the most the battery takes / gives now (A), 13022 SOC (0.1 %, of the
+  Input: 13019 battery voltage (0.1 V), 13021 battery power (W, for models that refuse 5213: no direction up to October
+  2024's firmware, i16 + charging since; the direction from 13000's bits 0x02 charging and 0x04 discharging), 5634 / 5635 the most the battery takes / gives now (A), 13022 SOC (0.1 %, of the
   window between its lowest and highest charge set in the inverter: 0 is that lowest, not empty), 13023 SOH (0.1 %), 13024 battery temperature (i16, 0.1 degC), 5213-14 battery power (i32, W,
   + discharging), 13009-10 export power (i32, W, + exporting), 13007-08 load power (i32, W), 5016-17 total DC (solar) power
   (u32, W), 5627 rated battery power of the inverter (0.1 kW; a forced power above it is refused), 13040-41 / 13026-27 lifetime battery charge / discharge (u32, 0.1 kWh), 4989-98 serial (text), 4999 device type
@@ -81,10 +81,13 @@ class SungrowDriver(VendorModbusDriver):
         if bp is not None:
             q["battery_power"] = _i32(bp)
             power = None if q["battery_power"] is None else -float(q["battery_power"])
-        elif head[2] != 0xFFFF and (flags := await self.optional(self.inputs, 13000, 1)):       # refused by some SH-RS (#987)
-            way = {0x02: 1, 0x04: -1}.get(flags[0] & 0x06, 0)
-            if way or not head[2]:
-                power = float(way * head[2])
+        elif head[2] != 0xFFFF:                                                                 # refused by some SH-RS (#987)
+            raw, flags = s16(head[2]), await self.optional(self.inputs, 13000, 1)
+            way = {0x02: 1, 0x04: -1}.get(flags[0] & 0x06, 0) if flags else 0
+            if raw < 0:                                     # newer firmware gives it signed, + charging (#1202)
+                way = -1
+            if way or (flags and not raw):
+                power = float(way * abs(raw))
                 q["battery_power"] = -power
         # what the battery's management allows at this moment, in whole hundreds of watts (its voltage never stands still)
         can: list[int | None] = [None, None]
