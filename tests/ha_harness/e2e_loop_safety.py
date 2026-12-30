@@ -51,6 +51,25 @@ async def loop():
     await coord.async_refresh()
     assert coord._snap.devices["a"].last_error
     st = coord._snap.devices["a"]
+
+    # one the battery took, with only its answer lost: not failed any more once it reads back (#1198)
+    async def answer_lost(want):
+        await real_apply(want)
+        raise RuntimeError("the answer was lost")
+    adapter.apply, st.last_apply = answer_lost, None
+    await coord.async_refresh()
+    assert "lost" in st.last_error and "error:a" in coord.alerts.active()
+    await coord.async_refresh()
+    assert st.last_error is None and st.last_command["result"] == "confirmed" and "error:a" not in coord.alerts.active()
+    # (whatever put the error there: also with no command on record)
+    st.last_error, st.last_command = "old", None
+    await coord.async_refresh()
+    assert st.last_error is None and st.last_command is None
+    for said, then in (("not yet confirmed", "confirmed"), ("waiting for the cloud to show it", "confirmed"), ("dry run: not sent",) * 2):
+        st.last_command = {"at": "", "mode": "charge", "power_w": 500, "result": said}
+        await coord.async_refresh()
+        assert st.last_command["result"] == then
+    adapter.apply = aboom
     st.release_pending, st.last_keepalive = True, -1e9
     adapter.config.extra["watchdog"] = True
     adapter.keepalive = aboom

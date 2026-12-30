@@ -845,6 +845,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 to_send.append((a, self._apply_and_verify(a, st, st.desired, diffs)))
             elif st.decision is Decision.OK:
                 st.unconfirmed = 0
+                if st.last_error is not None:        # it took the command after all (only its answer was lost): not failed (#1198)
+                    st.last_error = None
+                    self._log(did, "confirmed: the battery is doing it, although the command seemed to fail")
+                if st.last_command and str(st.last_command["result"]).startswith(("failed", "not yet", "waiting")):
+                    st.last_command["result"] = "confirmed"          # (the Diagnostics tab said "not yet confirmed" until the next one)
         # Every decision is made above; the commands go out together, so a battery that is slow to answer (EcoFlow's cloud
         # can take several 15 s requests) does not hold up the commands to the others.
         async with self._send_lock():
