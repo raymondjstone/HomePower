@@ -881,7 +881,7 @@ def test_sunsynk_reads_and_hands_back(fam):
     assert run(d.read()).pv_w == 500
     before = {k: v for k, v in fake.h.items()}
     run(d.apply(Desired(Mode.HOLD)))
-    assert fake.h[m["pcap"] + 2] == 50 and fake.h[m["timer"]] & 1 and saved[-1]["held"] == {"slot": 2, "mode": "hold", "watts": 0}
+    assert fake.h[m["pcap"] + 2] == 50 and fake.h[m["timer"]] & 1 and saved[-1]["held"] == {"slot": 2, "mode": "hold", "watts": 0, "cap": 50}
     a = run(d.read())
     assert a.mode is Mode.HOLD and a.set_power_w == 0
     run(d.apply(Desired(Mode.CHARGE, 2600, target_soc=90)))
@@ -1045,6 +1045,61 @@ def test_sunsynk_three_phase_switches_on_today():
         else:
             run(d3.apply(Desired(Mode.HOLD)))
         assert fake3.h[248] == (was if ends is None else ends)
+
+
+@pytest.mark.parametrize("fam", ["single", "three"])
+def test_sunsynk_sees_a_command_that_was_undone(fam, monkeypatch):
+    """#1192: some RS485 ports take a setting and put it back; it was shown as followed."""
+    from hp.drivers import sunsynk
+    clock = [1000.0]
+    monkeypatch.setattr(sunsynk.time, "monotonic", lambda: clock[0])
+    d, fake, saved = make(SunsynkDriver, min_soc=15)
+    _ss(fake, fam)
+    m = MAPS[fam]
+    fake.put("h", m["load_limit"], [2])
+    fake.put("h", m["pflag"] + 2, [1])
+    cap, flag = m["pcap"] + 2, m["pflag"] + 2
+    mine = dict(fake.h)
+    hold, charge, sell = Desired(Mode.HOLD), Desired(Mode.CHARGE, 2600, target_soc=90), Desired(Mode.DISCHARGE, 3000)
+    for want, addr, to in ((hold, flag, 1), (hold, cap, 20), (hold, m["timer"], 0), (charge, flag, 0), (charge, cap, 50),
+                           (charge, m["grid_en"], 0), (sell, m["load_limit"], 2), (sell, m["timer"], 0)):
+        clock[0] += 1000                                      # (changed at its menu, long after: no fault of the port)
+        run(d.apply(want))
+        assert run(d.read()).mode is want.mode
+        clock[0] += 1000
+        fake.h[addr] = to
+        assert run(d.read()).mode is Mode.AUTO and saved[-1] is None and d._undone == 0, (want, addr)
+        # (what HomePower had not changed is as they set it: here charging was on already)
+        assert {a: v for a in mine if (v := fake.h.get(a, 0)) != mine[a]} == ({flag: 0} if (want, addr) == (charge, flag) else {})
+        fake.h.update(mine)
+    # limits the inverter keeps instead of ours are no undoing: held higher, charging to less, selling down to more
+    for want, to in ((hold, 55), (charge, 85), (sell, 20)):
+        run(d.apply(want))
+        fake.h[cap] = to
+        assert run(d.read()).mode is want.mode
+    # one kept by an earlier version, that did not note the capacity
+    run(d.apply(hold))
+    del d.orig["held"]["cap"]
+    fake.h[cap] = 20
+    assert run(d.read()).mode is Mode.HOLD
+    run(d.apply(Desired(Mode.AUTO)))
+    # put back soon after it was sent, again and again: said, and still tried
+    for n in range(3):
+        if n < 2:
+            run(d.apply(hold))
+        else:
+            with pytest.raises(ValueError, match="put them back"):
+                run(d.apply(hold))
+        assert run(d.read()).mode is Mode.HOLD
+        fake.h.update(mine)
+        clock[0] += 10
+        if n < 2:
+            assert run(d.read()).mode is Mode.AUTO and d._undone == n + 1
+    fake.h[cap], fake.h[flag], fake.h[m["timer"]] = 50, 0, 0xFF        # (this time it stays)
+    assert run(d.read()).mode is Mode.HOLD and d._undone == 2
+    clock[0] += 400
+    assert run(d.read()).mode is Mode.HOLD and d._undone == 0
+    run(d.apply(hold))
 
 
 def test_sunsynk_counts_a_second_battery():

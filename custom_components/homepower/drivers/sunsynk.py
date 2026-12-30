@@ -46,6 +46,7 @@ from __future__ import annotations
 from typing import Any
 
 import math
+import time
 
 from ..core.models import Actual, Desired, Mode
 from .modbus import PASSING, ModbusError
@@ -68,6 +69,7 @@ THREE_TYPES = {0x0005, 0x0500}
 HV_TYPES = {0x0006, 0x0007, 0x0008, 0x0600, 0x0601, 0x0602, 0x0700, 0x0800}
 MAX_AMPS = 185                              # where the inverter does not say what it may charge with
 TOP_AMPS = 350                              # the most any of them takes: more is no current
+UNDONE_S = 300.0                            # settings gone back this soon after they were sent: the inverter did not keep them
 LO = "little"
 
 
@@ -98,6 +100,8 @@ class SunsynkDriver(VendorModbusDriver):
         super().__init__(*a, **kw)
         self._large: bool | None = None     # single-phase, 15 kW or more: some of their firmware gives the grid in tens of watts
         self._apart: set[int] = set()       # blocks this inverter refuses: read one by one
+        self._undone = 0                    # times in a row that what was sent had gone back soon after (#1192)
+        self._put_at = 0.0
         self._ct = False                    # the external clamp has read something: there is one
         self._family: str | None = {"single": "single", "three": "three"}.get(str(self.conn.get("model") or ""))
 
@@ -182,16 +186,40 @@ class SunsynkDriver(VendorModbusDriver):
         mode: Mode = Mode.AUTO
         set_w: int | None = None
         if self.orig:
-            if isinstance(held, dict) and held.get("slot") == slot and held.get("mode") in ("hold", "charge", "discharge"):
-                mode, set_w = Mode(held["mode"]), int(held.get("watts") or 0)
+            since = time.monotonic() - self._put_at
+            sent: dict[str, Any] | None = (held if isinstance(held, dict) and held.get("slot") == slot
+                                           and held.get("mode") in ("hold", "charge", "discharge") else None)
+            if sent and self._in_force(sent, regs, q["soc"]):
+                mode, set_w = Mode(sent["mode"]), int(sent.get("watts") or 0)
+                if since > UNDONE_S:
+                    self._undone = 0
             else:
-                # the time has passed into another slot (or what was held is unreadable): the user's own settings go back now,
-                # and reading Auto makes the controller send its command again for the slot in force
+                # the time has passed into another slot, the inverter or somebody at its menu has undone the command (#1192), or
+                # what was held is unreadable: the user's own settings go back now, and reading Auto makes the controller send
+                # its command again for the slot in force
+                if sent:
+                    self._undone = self._undone + 1 if since <= UNDONE_S else 0
                 await self._command(Desired(Mode.AUTO))
         return Actual(online=True, soc=q["soc"], power_w=-float(q["battery_power"]), grid_w=float(q["grid_ct"] if clamp else q["grid"]),
                       grid_metered=False if self._large else None,
                       pv_w=float(q["pv1"] + q["pv2"] + q["pv3"] + q["pv4"]), load_w=float(q["load"]), mode=mode, set_power_w=set_w,
                       temp_c=q["battery_temp"], own_kwh=(q["charged"], q["discharged"]))
+
+    def _in_force(self, held: dict[str, Any], regs: list[int], soc: float | None) -> bool:
+        """The settings still do what was asked. Judged by what they do, not by every value: an inverter may keep a limit of its
+        own instead of the one sent."""
+        m = self._m()
+        b, slot, mode = m["block"], held["slot"], held["mode"]
+        grid, cap, asked = regs[m["pflag"] + slot - b] & 1, regs[m["pcap"] + slot - b], held.get("cap")
+        if not regs[m["timer"] - b] & 1 or grid != (mode == "charge"):
+            return False
+        if mode == "discharge":
+            return bool(regs[m["load_limit"] - b] == 0)
+        if not isinstance(asked, int):                             # (kept by a version that did not note it)
+            return True
+        if mode == "hold":
+            return bool(cap >= asked)
+        return bool(regs[m["grid_en"] - b] & 1 and not (soc is not None and cap <= soc < asked))
 
     async def _probe(self) -> dict[str, Any]:
         fam = await self._detect()
@@ -223,7 +251,8 @@ class SunsynkDriver(VendorModbusDriver):
         watts = self.watts(desired)
         flow = self.last_quota if "soc" in self.last_quota else await self._flow()      # (a command before the first read)
         # the program slots must apply: Use Timer on, and every weekday's bit too (bits 1-7, Monday on; #1191), not only
-        # today's: a slot that runs past midnight is not commanded again, and must go on applying the next day (#480, #485). They go back as they were on Auto.
+        # today's: a slot that runs past midnight is not commanded again, and must go on applying the next day (#480, #485).
+        # They go back as they were on Auto.
         want[m["timer"]] = own[m["timer"]] | 0xFF
         if desired.mode is Mode.HOLD:
             soc = flow.get("soc")
@@ -242,8 +271,13 @@ class SunsynkDriver(VendorModbusDriver):
             want[flag] = (own[flag] & ~1) | m["sell"]
         touched |= {a for a, v in want.items() if v != own.get(a)}
         self.remember({"regs": {str(k): v for k, v in own.items()}, "touched": sorted(touched),
-                       "held": {"slot": slot, "mode": desired.mode.value, "watts": 0 if desired.mode is Mode.HOLD else watts}})
+                       "held": {"slot": slot, "mode": desired.mode.value, "watts": 0 if desired.mode is Mode.HOLD else watts,
+                                "cap": want[cap]}})
         await self._write(regs, b, want)
+        self._put_at = time.monotonic()
+        if self._undone >= 2:
+            raise ValueError("the inverter took the settings and put them back soon after, more than once: some of its RS485 ports can "
+                             "only be read (try the other one), or something else (its app, another integration) is changing them")
 
     async def _write(self, regs: list[int], b: int, want: dict[int, int]) -> None:
         """Only what differs from what the inverter holds (its settings memory wears with every write)."""

@@ -43,6 +43,10 @@ The slot in force is the one the inverter's own clock is in (22–24 / 62–64),
 
 Only registers that differ are written (they are kept in the inverter's settings memory). One Modbus client at a time on RS485.
 
+Each reading checks that the slot still does what was asked (Use Timer on, the grid-charge flag, the capacity, selling first for
+Discharge). If not, the battery is shown on Auto and the command is sent again; when that happens twice in a row within 5 minutes
+of sending, the command is reported as failed: some RS485 ports of these inverters can only be read (#1192).
+
 Only the registers HomePower changed go back on Auto: a setting changed in the inverter's menu while it held the battery is yours, and stays. Every weekday's bit in register 248 / 146 (bits 1-7, Monday first) is switched on with Use Timer, or the slot would not apply (a slot that runs past midnight must still apply the next day).
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).
