@@ -523,6 +523,9 @@ def test_solax_gen5_and_gen6():
     d, fake = one("80210000000000")                      # an X3-Aelio: up to six solar inputs (#1203)
     a = run(d.read())
     assert (a.pv_w, a.soc, a.power_w) == (2590, 64, -1500) and d.last_quota["pv6"] == 50
+    d.config = replace(d.config, caps=replace(d.config.caps, max_discharge_w=50000))
+    run(d.apply(Desired(Mode.DISCHARGE, 50000)))
+    assert fake.writes[-1][1][2:4] == words32(-52590, "little")      # the battery's 50 kW and the solar: past 30 kW
     fake.fail[("i", 0x2E)] = 2
     assert run(d.read()).pv_w == 2500
     d, fake = one("H3BC2500000000")
