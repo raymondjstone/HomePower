@@ -31,7 +31,7 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 |---|---|
 | Auto | `PUT /api/batteries` with the mode it had before HomePower changed it (`zero` or `predictive`; `zero` when unknown), and with `zero` the permissions it had (else both). Nothing when it runs by itself already. |
 | Hold | `{"mode": "standby"}` |
-| Charge | `{"mode": "to_full"}` (its own rate) |
+| Charge | `{"mode": "to_full"}` (its own rate). It ends by itself when every battery is full, and the group would go back to zero: told to charge still, it is put on standby until it can take more. |
 | Discharge | Not offered: on zero they cover the house themselves. |
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

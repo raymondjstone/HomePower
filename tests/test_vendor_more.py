@@ -104,6 +104,61 @@ class FakeHw22(FakeHw):
         return super().request(method, url, json=json, **kw)
 
 
+@pytest.mark.parametrize("level", [99, None])
+@pytest.mark.parametrize("falls_to", ["zero", "before"])
+def test_homewizard_battery_that_is_full(monkeypatch, level, falls_to):
+    """#1210: to_full ends by itself. Told to charge still, the group is kept on standby (not told again and again, nor left to
+    run the house), and what it fell to is not the user's choice."""
+    from hp.drivers import homewizard_battery
+    clock = [100.0]
+    monkeypatch.setattr(homewizard_battery.time, "monotonic", lambda: clock[0])
+    conf = cfg("homewizard_battery", {"host": "10.0.0.2", **({"battery_host": "10.0.0.3"} if level else {})},
+               frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}))
+    hw, saved = FakeHw22("predictive", BOTH), [None]
+    d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, on_orig=saved.append)
+
+    def at(soc):
+        if level:
+            hw.fail["/api/measurement"] = Resp(200, {"state_of_charge_pct": soc})
+    fell = "zero" if falls_to == "zero" else "standby"
+    at(60)
+    run(d.apply(Desired(Mode.HOLD)))
+    run(d.read())
+    real = d._meter._call
+
+    async def refused(method, path, body=None):
+        if method == "PUT":
+            raise RuntimeError("refused")
+        return await real(method, path, body)
+    d._meter._call = refused
+    with pytest.raises(RuntimeError):
+        run(d.apply(Desired(Mode.CHARGE)))
+    d._meter._call = real
+    run(d.apply(Desired(Mode.CHARGE)))                        # (one that failed is not one that has ended)
+    assert hw.mode == "to_full" and run(d.read()).mode is Mode.CHARGE
+    hw.mode, hw.perm = fell, list(BOTH) if fell == "zero" else []           # full
+    at(level)
+    assert run(d.read()).mode is not Mode.CHARGE
+    for _ in range(2):
+        run(d.apply(Desired(Mode.CHARGE)))
+        assert hw.mode == "standby" and run(d.read()).mode is Mode.CHARGE          # resting: nothing more is sent
+        d = HomeWizardBatteryDriver(conf, hw, hw.tokens.get, orig=saved[-1], on_orig=saved.append)      # (and over a restart)
+        run(d.read())
+    run(d.apply(Desired(Mode.CHARGE)))
+    clock[0] += 4000                                          # its level has gone down, or may have
+    at(90)
+    assert run(d.read()).mode is Mode.HOLD
+    run(d.apply(Desired(Mode.CHARGE)))
+    assert hw.mode == "to_full"
+    hw.mode = fell
+    at(level)
+    run(d.read())
+    run(d.apply(Desired(Mode.HOLD)))
+    assert hw.mode == "standby" and run(d.read()).mode is Mode.HOLD
+    run(d.apply(Desired(Mode.AUTO)))
+    assert hw.mode == "predictive" and saved[-1] is None
+
+
 def test_homewizard_battery_goes_back_to_its_own_mode():
     """#759: Auto puts back the group's own mode and permissions; zero alone after standby would stay in standby."""
     modes = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD})

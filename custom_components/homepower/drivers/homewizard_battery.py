@@ -13,7 +13,8 @@ The tokens are kept by HomePower, never in the battery's settings, so they are n
 
 There is no power setpoint, only the group's mode: Auto = the mode the group had before HomePower changed it (zero: the
 batteries keep the P1 meter at zero themselves; predictive: HomeWizard's own planning, API 2.3), kept over a restart, Hold =
-standby, Charge = to_full (they charge at their own rate). No Discharge: on zero they discharge to cover the house.
+standby, Charge = to_full (they charge at their own rate). to_full ends by itself: with every battery full the group goes back to
+zero, or the mode before it, and would run the house: told to charge still, it is kept on standby then (#1210). No Discharge: on zero they discharge to cover the house.
 
 Since API 2.2 a group also has "permissions" (charge_allowed, discharge_allowed). standby empties them, and zero with none
 is standby again, so going back to zero sends them too: the ones it had, else both (#759).
@@ -26,6 +27,7 @@ from collections.abc import Callable
 from typing import Any
 
 import asyncio
+import time
 
 from ..core.homewizard import HwError
 from ..core.models import Actual, Desired, DeviceConfig, Mode
@@ -36,6 +38,8 @@ MODES = {Mode.AUTO: "zero", Mode.HOLD: "standby", Mode.CHARGE: "to_full"}
 READ_BACK = {**{v: k for k, v in MODES.items()}, "predictive": Mode.AUTO}
 OWN = ("zero", "predictive")                 # the modes a group runs by itself in
 BOTH = ["charge_allowed", "discharge_allowed"]
+FULL_PCT = 95.0                              # a group whose to_full has ended is full, unless its battery reads less than this
+FULL_S = 3600.0                              # with no charge level to go by, it is told to charge again after this long
 
 
 class HomeWizardBatteryDriver:
@@ -62,6 +66,12 @@ class HomeWizardBatteryDriver:
         self._battery: HomeWizardClient | None = None
         self.orig: dict[str, Any] | None = dict(orig) if isinstance(orig, dict) and orig else None
         self._on_orig = on_orig
+        self._full_at: float | None = None           # told to charge, and put on standby as it was full, then
+
+    def _is_full(self) -> bool:
+        """Its to_full having ended, is that because it is full?"""
+        soc = pct(self.last_quota.get("state_of_charge_pct"))
+        return soc >= FULL_PCT if soc is not None else self._full_at is None or time.monotonic() - self._full_at < FULL_S
 
     def remember(self, value: dict[str, Any] | None) -> None:
         """The group's own mode before HomePower changed it (None: handed back), kept across a restart."""
@@ -122,8 +132,9 @@ class HomeWizardBatteryDriver:
         imp, exp = num(q.get("energy_import_kwh")), num(q.get("energy_export_kwh"))
         # its counters are one battery's, the capacity the whole group's: with more than one HomePower counts for itself (#700)
         alone = (num(q.get("battery_count")) or 1) <= 1
+        resting = self._full_at is not None and q.get("mode") == "standby" and self._is_full()       # told to charge, and full
         return Actual(online=True, soc=pct(q.get("state_of_charge_pct")), power_w=num(q.get("power_w")),
-                      mode=READ_BACK.get(str(q.get("mode"))), own_kwh=(imp, exp) if alone and imp is not None and exp is not None else None)
+                      mode=Mode.CHARGE if resting else READ_BACK.get(str(q.get("mode"))), own_kwh=(imp, exp) if alone and imp is not None and exp is not None else None)
 
     def _forget(self, err: Exception) -> None:
         """A token refused: dropped, so the next connection pairs again (and a kept copy is forgotten)."""
@@ -158,14 +169,28 @@ class HomeWizardBatteryDriver:
             if now.get("mode") in OWN:
                 if self.orig is not None:
                     self.remember(None)
+                self._full_at = None
                 return                              # running by itself already, as the user set it (or chose since, #1195)
             own = self.orig or {}
             if own.get("mode") in OWN:
                 body["mode"] = own["mode"]
             if "permissions" in now and body["mode"] == "zero":
                 body["permissions"] = own.get("permissions") or BOTH
-        elif now.get("mode") in OWN and (self.orig is None or now["mode"] != self.orig.get("mode")):
-            self.remember({"mode": now["mode"], "permissions": now.get("permissions")})
+        # (kept over a restart: that it was told to charge, so what it falls to when full is not taken for the user's choice)
+        ended = bool(self.orig and self.orig.get("charging")) and now.get("mode") != "to_full" and self._is_full()
+        if desired.mode is not Mode.AUTO:
+            own = self.orig or {}
+            if now.get("mode") in OWN and now["mode"] != own.get("mode") and not (ended and now["mode"] == "zero"):
+                own = {"mode": now["mode"], "permissions": now.get("permissions")}
+            own = {k: v for k, v in own.items() if k != "charging"}
+            if own != (self.orig or {}):
+                self.remember(own)
+        full = desired.mode is Mode.CHARGE and ended
+        self._full_at = (self._full_at or time.monotonic()) if full else None
+        if full:
+            body["mode"] = "standby"
         await meter._call("PUT", "/api/batteries", body)
+        if desired.mode is Mode.CHARGE:
+            self.remember({**(self.orig or {}), "charging": True})
         if desired.mode is Mode.AUTO and self.orig is not None:
             self.remember(None)
