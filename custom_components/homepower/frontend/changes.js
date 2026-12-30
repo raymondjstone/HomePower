@@ -1,5 +1,6 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.39", items: [
+  [1189, "Hardware report: Sunsynk / Deye hybrid inverter (single- or three-phase LV)", "fixed"],
   [1188, "Keep stored energy for dearer hours: plan with the solar forecast", "new"],
   [1187, "Two batteries sharing a limit, one almost full: their powers change every minute", "fixed"],
   [1186, "A battery that misses one reading: the others take its share of the total charging limit at once", "fixed"],
