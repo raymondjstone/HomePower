@@ -10,6 +10,7 @@ three-phase models use a third map and are refused.
   190           590           battery power (i16, W, + discharging)
   183           587           battery voltage (0.01 V)
   182           586           battery temperature (0.1 degC, + 100 offset)
+  -             589, 593, 595 a second battery's SOC (%), voltage (0.01 V: 0 where there is none) and power (larger models, #1190)
   169           625           power at the inverter's grid port (i16, W, + import)
   172           619           power at the external clamp, at the house's supply (i16, W, + import): the grid figure where there is one (#999)
   178           653           load power (i16, W)
@@ -20,7 +21,7 @@ three-phase models use a third map and are refused.
   268-273       166-171       program 1-6 capacity (SOC % the slot keeps the battery at or above)
   274-279       172-177       program 1-6 flags: bit 0 charge from the grid, bit 1 from the generator, sell (0x40 / 0x20)
   244           142           load limit ("work mode": 0 selling first / allow export, 1 zero export to load, 2 to CT)
-  248 bit 0     146 bit 0     use timer (the program slots apply); three-phase: bits 1-7 each weekday, Monday first
+  248 bit 0     146 bit 0     use timer (the program slots apply); bits 1-7 each weekday, Monday first (single-phase too, #1191)
   232 bit 0     130           grid charge enabled
   230           128           grid charge current (A)
   16-17         -             rated power (low word first, 0.1 W)
@@ -58,7 +59,7 @@ MAPS: dict[str, dict[str, Any]] = {
     "three": {"soc": 588, "power": 590, "volt": 587, "temp": 586, "grid": 625, "ct": 619, "load": 653, "pv": (672, 673), "charged": 516,
               "discharged": 518, "time": 148, "ppow": 154, "pcap": 166, "pflag": 172, "sell": 0x20, "load_limit": 142,
               "timer": 146, "grid_en": 130, "grid_amps": 128, "block": 128, "clock": 62, "top_amps": 108,
-              "spans": ((586, 5), (619, 7), (653, 1), (672, 4), (516, 4))},
+              "spans": ((586, 10), (619, 7), (653, 1), (672, 4), (516, 4))},
 }
 BLOCK = 50                                  # the settings block: grid charge current ... program 6 flags
 # register 0, as kellerza/sunsynk and davidrapan/ha-solarman know it (some firmware gives the two bytes the other way round)
@@ -85,6 +86,7 @@ class SunsynkDriver(VendorModbusDriver):
                   "(the Sunsynk add-on, a Solarman integration) writing to the inverter at the same time?")
     QUOTA_NAMES = {
         "soc": ("Battery SOC", "%", "live"), "battery_power": ("Battery power (+ discharging)", "W", "live"),
+        "soc_1": ("Battery 1 SOC", "%", "live"), "soc_2": ("Battery 2 SOC", "%", "live"), "battery_2_power": ("Battery 2 power (+ discharging)", "W", "live"),
         "battery_voltage": ("Battery voltage", "V", "live"), "battery_temp": ("Battery temperature", "°C", "live"),
         "grid": ("Grid power (+ import)", "W", "live"),
         "grid_ct": ("Grid CT power (+ import)", "W", "live"), "load": ("Load power", "W", "live"), "pv1": ("PV1 power", "W", "live"),
@@ -134,8 +136,9 @@ class SunsynkDriver(VendorModbusDriver):
         and do not add up while something changes (#1004)."""
         m = self._m()
         pv = [m["pv"][0] + i for i in range(4)]
-        may_lack = {m["ct"], pv[2], pv[3]}
-        need = {*(m[k] for k in ("soc", "power", "volt", "temp", "grid", "load")), *pv, m["ct"],
+        two = [589, 593, 595] if self._family == "three" else []            # a second battery's (#1190)
+        may_lack = {m["ct"], pv[2], pv[3], *two}
+        need = {*(m[k] for k in ("soc", "power", "volt", "temp", "grid", "load")), *may_lack, *pv,
                 *(m[k] + i for k in ("charged", "discharged") for i in (0, 1))}
         v: dict[int, int] = {}
         for start, count in m["spans"]:
@@ -150,11 +153,15 @@ class SunsynkDriver(VendorModbusDriver):
                         self._apart.add(start)
             for a in sorted(need & set(range(start, start + count))):
                 v[a] = ((await self.optional(self.holding, a, 1) or [0]) if a in may_lack else await self.holding(a, 1))[0]
-        return {"soc": pct(float(v[m["soc"]])), "battery_power": s16(v[m["power"]]), "battery_voltage": v[m["volt"]] / 100,
+        q: dict[str, Any] = {"soc": pct(float(v[m["soc"]])), "battery_power": s16(v[m["power"]]), "battery_voltage": v[m["volt"]] / 100,
                 "battery_temp": round(v[m["temp"]] / 10 - 100, 1), "grid": s16(v[m["grid"]]), "grid_ct": s16(v[m["ct"]]), "load": s16(v[m["load"]]),
                 "pv1": v[pv[0]], "pv2": v[pv[1]], "pv3": v[pv[2]], "pv4": v[pv[3]],
                 "charged": u32([v[m["charged"]], v[m["charged"] + 1]], 0, LO) / 10,
                 "discharged": u32([v[m["discharged"]], v[m["discharged"] + 1]], 0, LO) / 10}
+        if two and v[593] >= 1000 and 0 < v[589] <= 100:                      # (10 V: something is connected there)
+            q.update(soc_1=q["soc"], soc_2=float(v[589]), battery_2_power=s16(v[595]), battery_power=q["battery_power"] + s16(v[595]))
+            q["soc"] = q["soc_2"] if q["soc_1"] is None else round((q["soc_1"] + q["soc_2"]) / 2, 1)
+        return q
 
     async def _read(self) -> Actual:
         await self._detect()
@@ -215,10 +222,9 @@ class SunsynkDriver(VendorModbusDriver):
         cap, flag, ppow = m["pcap"] + slot, m["pflag"] + slot, m["ppow"] + slot
         watts = self.watts(desired)
         flow = self.last_quota if "soc" in self.last_quota else await self._flow()      # (a command before the first read)
-        # the program slots must apply: Use Timer on, and on the three-phase models every weekday's bit too (bits 1-7, Monday
-        # on), not only today's: a slot that runs past midnight is not commanded again, and must go on applying the next day
-        # (#480, #485). They go back as they were on Auto.
-        want[m["timer"]] = own[m["timer"]] | 1 | (0xFE if self._family == "three" else 0)
+        # the program slots must apply: Use Timer on, and every weekday's bit too (bits 1-7, Monday on; #1191), not only
+        # today's: a slot that runs past midnight is not commanded again, and must go on applying the next day (#480, #485). They go back as they were on Auto.
+        want[m["timer"]] = own[m["timer"]] | 0xFF
         if desired.mode is Mode.HOLD:
             soc = flow.get("soc")
             want[cap] = max(int(math.ceil(soc)) if soc is not None else own[cap], self.config.caps.min_soc)
@@ -244,4 +250,9 @@ class SunsynkDriver(VendorModbusDriver):
         for addr in sorted(want):
             i = addr - b
             if 0 <= i < BLOCK and regs[i] != want[addr]:
-                await self.client.write_multiple(addr, [want[addr] & 0xFFFF])
+                try:
+                    await self.client.write_multiple(addr, [want[addr] & 0xFFFF])
+                except ModbusError as err:
+                    if err.code != 3 or addr != self._m()["timer"] or want[addr] & 0xFF != 0xFF or regs[i] & 1:
+                        raise
+                    await self.client.write_multiple(addr, [regs[i] | 1])      # (one that knows no weekdays: only on or off)

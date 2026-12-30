@@ -1026,7 +1026,48 @@ def test_sunsynk_three_phase_switches_on_today():
     d2, fake2, _ = make(SunsynkDriver)
     _ss(fake2)
     run(d2.apply(Desired(Mode.HOLD)))
-    assert fake2.h[MAPS["single"]["timer"]] == 1              # (single-phase: no weekday bits)
+    assert fake2.h[MAPS["single"]["timer"]] == 0xFF           # (single-phase has them too, #1191)
+    # one whose firmware takes only on or off there: on; any other refusal is one
+    for was, code, ends in ((0, 3, 1), (0, 4, None), (1, 3, None)):
+        d3, fake3, _ = make(SunsynkDriver)
+        _ss(fake3)
+        fake3.put("h", 248, [was])
+        real = fake3.write_multiple
+
+        async def write(addr, values, real=real, code=code):
+            if addr == 248 and values[0] > 1:
+                raise ModbusError("refused", code=code)
+            await real(addr, values)
+        fake3.write_multiple = d3.client.write_multiple = write
+        if ends is None:
+            with pytest.raises(ModbusError):
+                run(d3.apply(Desired(Mode.HOLD)))
+        else:
+            run(d3.apply(Desired(Mode.HOLD)))
+        assert fake3.h[248] == (was if ends is None else ends)
+
+
+def test_sunsynk_counts_a_second_battery():
+    """#1190: larger three-phase models have two battery connections."""
+    d, fake, _ = make(SunsynkDriver)
+    _ss(fake, "three")
+    a = run(d.read())
+    assert (a.soc, a.power_w) == (50, 500) and "soc_2" not in d.last_quota
+    fake.put("h", 589, [70])
+    assert run(d.read()).soc == 50                            # nothing connected there: no voltage
+    fake.put("h", 593, [5210])
+    fake.put("h", 595, [1200])
+    a = run(d.read())
+    assert (a.soc, a.power_w) == (60, -700) and (d.last_quota["soc_1"], d.last_quota["soc_2"], d.last_quota["battery_2_power"]) == (50, 70, 1200)
+    assert run(d.probe())["power_w"] == -700
+    fake.put("h", 588, [300])                                 # (the first one's level is no reading)
+    assert run(d.read()).soc == 70
+    fake.put("h", 588, [50])
+    for addr in (589, 593, 595):
+        fake.fail[("h", addr)] = 2                            # older firmware: no such registers
+    d._apart.add(586)
+    a = run(d.read())
+    assert a.online and (a.soc, a.power_w) == (50, 500)
 
 
 # ---------------------------------------------------------------- Sigenergy (#482)
