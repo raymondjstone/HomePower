@@ -330,7 +330,7 @@ def test_powerwall():
     assert a.soc == 61.4 and a.power_w == -1500 and a.grid_w == 300 and a.pv_w is None and a.mode is Mode.AUTO
     assert a.reserve_soc is None and d.last_quota["reserve"] == 20        # (on the sheet, not compared: #489)
     run(d.apply(Desired(Mode.HOLD)))
-    assert saved[-1] == {"reserve": 20, "mode": "autonomous", "grid_charge": "off", "held": "hold"}
+    assert saved[-1] == {"reserve": 20, "mode": "autonomous", "grid_charge": "off", "held": "hold", "wrote": saved[-1]["wrote"]}
     assert hass.calls[-2:] == [("select", "select_option", {"entity_id": "select.pw_mode", "option": "self_consumption"}),
                                ("number", "set_value", {"entity_id": "number.pw_reserve", "value": 62})]
     assert run(d.read()).mode is Mode.HOLD
@@ -446,6 +446,43 @@ def test_goodwe_small_power_reads_back_as_the_same():
     a = strategies.interpret(extra, caps, {"mode": "eco_discharge", "set_power": str(sent)})
     assert sent == 4 and a.set_power_w == 400 and a.set_power_step_w == 100 and diff(want, a) == []
     assert [d.field for d in diff(Desired(Mode.DISCHARGE, 600), a)] == ["power_w"]    # (a real change still differs)
+
+
+def test_powerwall_settings_changed_elsewhere_are_set_again(monkeypatch):
+    """#1194: held by its reserve and mode; a change in the Tesla app left it shown as held, doing something else."""
+    from hp.drivers import powerwall
+    clock = [50.0]
+    monkeypatch.setattr(powerwall.time, "monotonic", lambda: clock[0])
+    modes, saved = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), []
+    hass = FakeHass(pw_states())
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=modes, extra={"entities": PW_ENT}), hass, on_orig=saved.append)
+    run(d.apply(Desired(Mode.CHARGE, target_soc=80)))
+    n = len(hass.calls)
+    clock[0] += 300
+    hass.st["number.pw_reserve"] = NS(state="20", attributes={})
+    run(d.renew())
+    assert len(hass.calls) == n                                           # Tesla's cloud may still show the old one
+    clock[0] += 300
+    run(d.renew())
+    assert hass.st["number.pw_reserve"].state == "80" and len(hass.calls) == n + 1
+    hass.st["number.pw_reserve"] = NS(state="20", attributes={})
+    run(d.renew())
+    assert len(hass.calls) == n + 1                                       # not again at once
+    # after a restart too, and its mode
+    hass.st["number.pw_reserve"] = NS(state="80", attributes={})
+    hass.st[PW_ENT["mode"]] = NS(state="autonomous", attributes={})
+    d = PowerwallDriver(d.config, hass, orig=saved[-1])
+    run(d.renew())
+    assert hass.st[PW_ENT["mode"]].state == "self_consumption" and len(hass.calls) == n + 2
+    clock[0] += 700
+    run(d.renew())
+    assert len(hass.calls) == n + 2
+    run(d.apply(Desired(Mode.AUTO)))
+    clock[0] += 700
+    hass.st["number.pw_reserve"] = NS(state="33", attributes={})
+    n = len(hass.calls)
+    run(d.renew())
+    assert len(hass.calls) == n                                           # handed back: it is the user's
 
 
 def test_powerwall_reserve_is_never_between_80_and_100():
