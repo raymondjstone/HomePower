@@ -43,6 +43,10 @@ The slot in force is the one the inverter's own clock is in (22–24 / 62–64),
 
 Only registers that differ are written (they are kept in the inverter's settings memory). One Modbus client at a time on RS485.
 
+Most days that is some 20-60 writes. A house import limit adds to them: the charge current follows what the house leaves free,
+which in a simulated night came to 65 writes at a limit of 4 kW and 170 at 3 kW, with a load that changed every minute. Every
+write wears that memory a little, so set the limit no lower than your supply needs.
+
 Each reading checks that the slot still does what was asked (Use Timer on, the grid-charge flag, the capacity, selling first for
 Discharge). If not, the battery is shown on Auto and the command is sent again; when that happens twice in a row within 5 minutes
 of sending, the command is reported as failed: some RS485 ports of these inverters can only be read (#1192).
