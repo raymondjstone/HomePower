@@ -1195,13 +1195,14 @@ is allowed, the first Charge, Discharge or Hold command changes:
 | Sunsynk / Deye (Modbus) | The program slot in force (capacity, power, grid-charge and sell flags), Use Timer, load limit, grid charge enable and current | Every one of those registers as it was |
 | Marstek (Modbus) | RS485 control mode switched on, force mode and power | Nothing: hand-back switches RS485 control off (its own mode) |
 | Zendure, Sessy (local API) | Zendure: AC mode and limits (in working memory). Sessy: active strategy set to API, setpoint | Zendure's mode and limits, Sessy's strategy |
-| Indevolt, Hoymiles, HomeWizard | Indevolt: the realtime command (working memory). Hoymiles: EMS mode mqtt_ctrl and its set point. HomeWizard: the group mode | Nothing: hand-back stops Indevolt, puts Hoymiles back on general and HomeWizard on zero |
+| Indevolt, Hoymiles, HomeWizard | Indevolt: the realtime command (working memory). Hoymiles: EMS mode mqtt_ctrl and its set point. HomeWizard: the group mode | Hand-back stops Indevolt, puts Hoymiles back on general, and HomeWizard on the mode and permissions it had (zero when unknown) |
 | Tesla Powerwall (entities) | Backup reserve, operation mode (self-consumption), grid charging | All three as they were |
 | Zendure through Zendure-HA (entities) | AC mode, AC input limit and output limit | All three as they were |
 | Generic Modbus map / Home Assistant entities | The mode and power registers or entities you mapped | Nothing is saved: hand-back writes the *Auto* value or option you mapped |
 
 What the battery had is read from the battery itself just before the first change, and saved with HomePower's other
-state, so a Home Assistant restart while a battery is held does not lose it.
+state, so a Home Assistant restart while a battery is held does not lose it. Choose another working mode in the app of a Sungrow,
+SolarEdge, Victron, Sessy or HomeWizard while HomePower holds it, and that one goes back instead.
 
 ### When HomePower hands a battery back
 

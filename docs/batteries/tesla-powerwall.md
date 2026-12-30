@@ -28,10 +28,13 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 
 | Wanted | What HomePower sends |
 |---|---|
-| Hold | Operation mode self-consumption, backup reserve = charge level now (100 % when that is above 80 %: Tesla resets 81-99 % to 80 %), grid charging off. |
+| Hold | Operation mode self-consumption, backup reserve = charge level now (100 % when that is above 80 %: Tesla resets 81-99 % to 80 %), grid charging off. The reserve goes up along with what the sun adds, 3 % at a time. |
 | Charge to T % | Backup reserve = T, grid charging on. T of 81-99 %: reserve 100 %, and grid charging switched off at T. |
 | Auto | Backup reserve, operation mode and grid charging back as they were. |
 | Discharge | Not offered. |
+
+While HomePower holds or charges it, a reserve or operation mode that reads otherwise 10 minutes after it was sent (changed in the Tesla
+app) is set again. Within 3 minutes of a command everything is sent, whatever Tesla still shows.
 
 ## Backup reserve
 
