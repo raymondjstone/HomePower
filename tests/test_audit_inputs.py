@@ -226,6 +226,7 @@ def test_entities_battery_power_in_kw_is_read_and_written_in_watts():
     aim.config.extra["strategy"] = "generic"               # no power entity: left without one
     assert aim.fit(Desired(Mode.CHARGE)).power_w is None
     aim.config.extra["strategy"] = "goodwe"
+    assert a.behind(Desired(Mode.CHARGE, 500, 80), 50) is None        # (all it was told reads back: nothing to say again)
     # a power limit set above what the number entity takes: the most it takes is sent, not a value Home Assistant refuses
     Hass.states = types.SimpleNamespace(get=lambda e: {"sensor.p": St("1.5", "kW"), "sensor.soc": St("50", "%"), "select.m": St("Charge"),
                                                        "number.w": St("1.2", "kW", min=0.1, max=1.5)}.get(e))
