@@ -37,6 +37,7 @@ _LOGGER = logging.getLogger(__name__)
 SELF = "self_consumption"
 LAG_S = 180.0                 # Tesla's cloud may go on giving HomePower's own settings this long after a hand-back (#1145)
 AGAIN_S = 600.0               # held, but its settings read otherwise this long after they were sent: sent again (#1194)
+HOLD_STEP_PCT = 3             # held, and the sun has added this much: held at the new level (#1200)
 TOP_RESERVE = 80              # the highest backup reserve below 100 % that Tesla takes
 
 
@@ -145,6 +146,11 @@ class PowerwallDriver:
     async def renew(self) -> None:
         """Each cycle while HomePower may write: a charge to 81-99 % has its grid charging switched off at the target, and a
         reserve or operation mode changed elsewhere (the Tesla app) is set again while HomePower holds the battery (#1194)."""
+        soc = num(self._value("soc"))
+        if ((self.orig or {}).get("held") == "hold" and (at := num((self.orig or {}).get("wrote"))) is not None and soc is not None
+                and at + HOLD_STEP_PCT <= soc <= 100 and time.monotonic() - self._put_at >= LAG_S):
+            await self.apply(Desired(Mode.HOLD))                # what the sun adds while it is held is held too (#1200)
+            return
         wrote, now, mode = num((self.orig or {}).get("wrote")), num(self._value("reserve")), self._value("mode")
         if wrote is not None and now is not None and time.monotonic() - self._put_at >= AGAIN_S and (now != wrote or mode not in (None, SELF)):
             _LOGGER.info("%s: its reserve or mode was changed elsewhere (%s %%, %s): set again", self.config.device_id, now, mode)
@@ -153,7 +159,7 @@ class PowerwallDriver:
                 await self._call("select", "select_option", {"entity_id": self.ent["mode"], "option": SELF})
             if now != wrote:
                 await self._call("number", "set_value", {"entity_id": self.ent["reserve"], "value": int(wrote)})
-        stop, soc = num((self.orig or {}).get("stop")), num(self._value("soc"))
+        stop = num((self.orig or {}).get("stop"))
         if stop is not None and soc is not None and soc >= stop and self._value("grid_charge") == "on":
             await self._call("switch", "turn_off", {"entity_id": self.ent["grid_charge"]})
 

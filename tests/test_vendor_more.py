@@ -496,6 +496,23 @@ def test_powerwall_settings_changed_elsewhere_are_set_again(monkeypatch):
     assert len(hass.calls) == n                                           # handed back: it is the user's
 
 
+def test_powerwall_holds_what_the_sun_adds(monkeypatch):
+    """#1200"""
+    from hp.drivers import powerwall
+    clock = [50.0]
+    monkeypatch.setattr(powerwall.time, "monotonic", lambda: clock[0])
+    hass = FakeHass({**pw_states(), "sensor.pw_charge": NS(state="50", attributes={})})
+    d = PowerwallDriver(cfg("tesla_powerwall", modes=frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), extra={"entities": PW_ENT}), hass)
+    run(d.apply(Desired(Mode.HOLD)))
+    for level, wait, want in ((52.9, 400, "50"), (54, 10, "54"), (58, 10, "54"), (58, 400, "58"), (56, 400, "58"), (82, 400, "100"), (97, 400, "100")):
+        clock[0] += wait
+        hass.st["sensor.pw_charge"] = NS(state=str(level), attributes={})
+        run(d.renew())
+        assert hass.st["number.pw_reserve"].state == want, (level, wait)
+    run(d.apply(Desired(Mode.AUTO)))
+    assert float(hass.st["number.pw_reserve"].state) == 20
+
+
 def test_powerwall_reserve_is_never_between_80_and_100():
     """#752: Tesla resets a backup reserve of 81-99 % to 80 %."""
     modes = frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD})

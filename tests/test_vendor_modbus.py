@@ -1119,6 +1119,26 @@ def test_sunsynk_sees_a_command_that_was_undone(fam, monkeypatch):
     run(d.apply(hold))
 
 
+def test_sunsynk_holds_what_the_sun_adds():
+    """#1200: held at the level it was sent at, it gave back what the sun had added since."""
+    d, fake, saved = make(SunsynkDriver)
+    _ss(fake)
+    cap, soc = MAPS["single"]["pcap"] + 2, MAPS["single"]["soc"]
+    run(d.renew())                                            # nothing held
+    run(d.apply(Desired(Mode.HOLD)))
+    for level, want in ((52, 50), (53, 53), (49, 53), (55, 53), (90, 90)):
+        fake.put("h", soc, [level])
+        run(d.read())
+        run(d.renew())
+        assert fake.h[cap] == want and run(d.read()).mode is Mode.HOLD
+    run(d.apply(Desired(Mode.CHARGE, 1000, target_soc=80)))
+    n = len(fake.writes)
+    run(d.renew())
+    assert len(fake.writes) == n
+    run(d.apply(Desired(Mode.AUTO)))
+    assert fake.h[cap] == 20 and saved[-1] is None
+
+
 def test_sunsynk_counts_a_second_battery():
     """#1190: larger three-phase models have two battery connections."""
     d, fake, _ = make(SunsynkDriver)

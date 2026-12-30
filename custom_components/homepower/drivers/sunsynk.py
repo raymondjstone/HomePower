@@ -69,6 +69,7 @@ THREE_TYPES = {0x0005, 0x0500}
 HV_TYPES = {0x0006, 0x0007, 0x0008, 0x0600, 0x0601, 0x0602, 0x0700, 0x0800}
 MAX_AMPS = 185                              # where the inverter does not say what it may charge with
 TOP_AMPS = 350                              # the most any of them takes: more is no current
+HOLD_STEP_PCT = 3                           # held, and the sun has added this much: held at the new level (#1200)
 UNDONE_S = 300.0                            # settings gone back this soon after they were sent: the inverter did not keep them
 LO = "little"
 
@@ -278,6 +279,13 @@ class SunsynkDriver(VendorModbusDriver):
         if self._undone >= 2:
             raise ValueError("the inverter took the settings and put them back soon after, more than once: some of its RS485 ports can "
                              "only be read (try the other one), or something else (its app, another integration) is changing them")
+
+    async def renew(self) -> None:
+        """Each cycle while HomePower may write: what the sun adds while the battery is held is held too (#1200)."""
+        held, soc = (self.orig or {}).get("held"), self.last_quota.get("soc")
+        if (isinstance(held, dict) and held.get("mode") == "hold" and isinstance(held.get("cap"), int) and soc is not None
+                and soc >= held["cap"] + HOLD_STEP_PCT):
+            await self._command(Desired(Mode.HOLD))
 
     async def _write(self, regs: list[int], b: int, want: dict[int, int]) -> None:
         """Only what differs from what the inverter holds (its settings memory wears with every write)."""
