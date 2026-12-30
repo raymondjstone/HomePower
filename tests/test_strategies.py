@@ -180,7 +180,7 @@ def test_charge_and_discharge_on_one_option():
         st = {"soc": "50", "power": "0", "mode": "A", "set_power": "500", "set_power_discharge": "700"}
         for want in orders:
             cmds = plan(c.extra, c.caps, want)
-            if want.mode is Mode.DISCHARGE:
+            if want.mode in (Mode.CHARGE, Mode.DISCHARGE):
                 assert [x[2].get("value") for x in cmds] == [0, want.power_w, None]          # the other way's off first, the mode last
             for _, _, data in cmds:
                 st[key[data["entity_id"]]] = str(data.get("value", data.get("option")))
@@ -189,6 +189,9 @@ def test_charge_and_discharge_on_one_option():
             assert diff(want, interpret(c.extra, c.caps, st)) == [], (mm, want)
         both = interpret(c.extra, c.caps, {**st, "mode": "M", "set_power": "1000", "set_power_discharge": "600"})
         assert both.mode is Mode.CHARGE and both.set_power_w == 400 and diff(orders[0], both)
+        rest = interpret(c.extra, c.caps, {**st, "mode": "M", "set_power": "0", "set_power_discharge": "0"})       # neither way
+        own = [Mode(k) for k, v in mm.items() if v == "M"]
+        assert (rest.mode, list(rest.maybe)) == ((own[0], []) if len(own) == 1 else (None, own or [Mode.CHARGE, Mode.DISCHARGE])), mm
         assert plan(c.extra, c.caps, replace(orders[1], power_w=None))[1][2]["value"] == c.caps.max_discharge_w
     # one power entity: nothing would say which way, so it is never told to discharge
     one = {k: v for k, v in ents.items() if k != "set_power_discharge"}
