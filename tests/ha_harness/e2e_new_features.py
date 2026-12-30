@@ -168,10 +168,10 @@ async def main():
     print("persist  : ok")
 
     # settings: the new keys are accepted and applied
-    r = await must("homepower/settings/save", settings={"weather_boost": True, "weather_entity": "weather.home", "hold_for_dearer": True,
+    r = await must("homepower/settings/save", settings={"weather_boost": True, "weather_entity": "weather.home", "hold_for_dearer": True, "hold_with_sun": True,
                                                          "weather_online": False, "temp_sensor_entity": "sensor.out"}) if "homepower/settings/save" in cmds else None
     if r is not None:
-        assert coord.settings.weather_boost and coord.settings.weather_entity == "weather.home" and coord.settings.engine.hold_for_dearer
+        assert coord.settings.weather_boost and coord.settings.weather_entity == "weather.home" and coord.settings.engine.hold_for_dearer and coord.settings.hold_with_sun
         print("settings : ok")
     await coord.async_close()
     print("E2E7 OK")

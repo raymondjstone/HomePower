@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from homeassistant.util import dt as dt_util
 
 from .core.clock import later
+from .core.engine import own_charge_limit
 from .core.rates import (SLOT, RateTable, Slot, cut_at, dump_inferred, dump_slots, infer_offpeak, load_inferred, load_slots, parse_rates,
                          per_kwh_scale, scaled, to_main_units, unit_kind)
 from .core.report import window_drift
@@ -78,6 +79,10 @@ class PricesMixin:
         _price_ask: dict[str, float]
         _prices_busy: bool
         _forecast_by_day: Any
+        _sun_ahead: Any
+        _has_solar: Any
+        _takes_other_solar: Any
+        solar_room: dict[str, Any]
         _glow: Any
         _log: Any
         _measures_house: Any
@@ -613,6 +618,7 @@ class PricesMixin:
         now (a dull day, frost, backup mode): not energy to plan with (#710)."""
         from .core.dayplan import plan_day
         from .core.models import Mode
+        from .core.sunplan import plan_hold
 
         s = self.settings
         if rates is None or not (s.engine.export_discharge or s.engine.hold_for_dearer):
@@ -623,19 +629,44 @@ class PricesMixin:
         if s.engine.export_discharge and self._exp_table is not None:
             imp = cut_at(imp, self._exp_table.slots)
         keep = int(getattr(s, "export_keep_pct", 0) or 0) if s.engine.export_discharge else 0   # the export setting's floor, only for export
-        budget = export_w = house_w = 0.0
+        budget = full = export_w = house_w = 0.0
+        planned = {}
         for a in self.adapters:
             act, c = actuals.get(a.config.device_id), a.config.caps
             if not (act and act.online and not act.protected and act.soc is not None and a.config.extra.get("control_enabled", True)):
                 continue
             budget += max(0.0, act.soc - max(self._floor_pct(a), keep, floor_pct)) / 100 * c.capacity_wh * self._one_way(a.config.device_id)      # (as it comes out, #877)
+            full += max(0.0, (own_charge_limit(act) or 100) - max(self._floor_pct(a), keep, floor_pct)) / 100 * c.capacity_wh * self._one_way(a.config.device_id)
+            planned[a.config.device_id] = c
             house_w += c.max_discharge_w or 0
             if c.power_control and Mode.DISCHARGE in c.supported_modes and a.config.device_id != s.engine.zero_import_device:
                 export_w += c.max_discharge_w
         export_at = (lambda t: self._export_price_now(rates, t)) if s.engine.export_discharge else None
-        return plan_day(now, imp, export_at, lambda t, h: self.profile.expected_wh(t, h, guess=True), budget, export_w, self._wear(rates),
+        plan = plan_day(now, imp, export_at, lambda t, h: self.profile.expected_wh(t, h, guess=True), budget, export_w, self._wear(rates),
                         horizon_h=horizon, discharge_max_w=house_w or None, export_limit_w=self._plan_export_limit(actuals),
                         round_trip=self._round_trip(), refill=not s.engine.export_discharge or self._refills(now))
+        sun = self._sun_ahead(now) if plan is not None and s.engine.hold_for_dearer and s.hold_with_sun else None
+        if plan is None or sun is None:
+            return plan
+        # kept for dearer hours only where the sun does not bring it back first (core/sunplan.py, #1188)
+        takers = {a.config.device_id for a in self.adapters if self._has_solar(a.config)} | self._takes_other_solar(actuals)
+        with_sun = plan_hold(now, imp, lambda t, h: self.profile.expected_wh(t, h, guess=True), sun, budget, full,
+                             sum(c.max_charge_w or 0 for did, c in planned.items() if did in takers), self._wear(rates), horizon_h=horizon,
+                             discharge_max_w=house_w or None, round_trip=self._round_trip(), refill=self._sun_refill(now))
+        if with_sun is None or not s.engine.export_discharge:
+            return with_sun or plan
+        plan.hold_now, plan.hold_on = plan.hold_now and with_sun.hold_now, plan.hold_on and with_sun.hold_on     # (selling stays as planned)
+        return plan
+
+    def _sun_refill(self, now: datetime) -> str:
+        """What the grid does for the batteries beside the sun to come (core/sunplan.py): fills them all the same, only adds what
+        the forecast leaves (a goal that uses it, or one that leaves room for it), or nothing."""
+        from .core.sunplan import GRID, NONE, REST
+
+        if not self._refills(now):
+            return REST if self._grid_goals(now) else NONE
+        room = any(b["ceiling"] < 100 for b in self.solar_room.get("batteries", {}).values())
+        return REST if room and not self._grid_refills(now)[1] else GRID
 
     def _refills(self, now: datetime) -> bool:
         """Does something charge the batteries from the grid: a goal due soon, a charge schedule, or (told elsewhere) what they

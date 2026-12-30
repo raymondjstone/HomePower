@@ -13,7 +13,8 @@ replaces its forecast with its own estimate of what came, and a forecast can be 
 from __future__ import annotations
 from typing import Any, cast
 
-from datetime import datetime, timedelta, tzinfo
+import math
+from datetime import datetime, timedelta, timezone, tzinfo
 
 from .energy import is_day
 
@@ -55,6 +56,28 @@ def remaining_kwh(hours: list[float] | None, now: datetime) -> float | None:
         return None
     part = 1 - (now.minute * 60 + now.second) / 3600
     return round(sum(hours[now.hour + 1:]) + hours[now.hour] * part, 2)
+
+
+def spread_day(kwh: float, sunrise: datetime, sunset: datetime) -> list[float]:
+    """A day's solar (kWh) over its 24 local hours (Wh each), as the sun climbs and sinks between sunrise and sunset."""
+    up, down = (t.hour + t.minute / 60 for t in (sunrise, sunset))
+    if down <= up:
+        return [0.0] * 24
+    done = [(1 - math.cos(math.pi * min(1.0, max(0.0, (h - up) / (down - up))))) / 2 for h in range(25)]
+    return [kwh * 1000 * (b - a) for a, b in zip(done, done[1:])]
+
+
+def sun_between(hours: dict[str, list[float]], start: datetime, length: float) -> float:
+    """The solar (Wh) in `length` real hours from `start`, out of {local day: [Wh x 24]}; a day not in it brings none."""
+    total, t = 0.0, start.astimezone(timezone.utc)
+    end = t + timedelta(hours=length)
+    while t < end:
+        local = t.astimezone(start.tzinfo)
+        nxt = min(end, t + timedelta(hours=1) - timedelta(minutes=local.minute, seconds=local.second, microseconds=local.microsecond))
+        day = hours.get(local.date().isoformat())
+        total += day[local.hour] * (nxt - t).total_seconds() / 3600 if day else 0.0
+        t = nxt
+    return total
 
 
 class SolarForecastLog:

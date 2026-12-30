@@ -1553,7 +1553,7 @@ def test_the_day_plan_leaves_the_reserve_out_of_what_it_plans_with():
     c = bare()
     caps = Capabilities(10000, 3000, 3000, 10)
     c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="a", caps=caps, extra={}))]
-    c.settings = types.SimpleNamespace(export_keep_pct=0, x1_export_limit_plan=False, rates_unit="main", wear_cost=None, engine=types.SimpleNamespace(
+    c.settings = types.SimpleNamespace(export_keep_pct=0, x1_export_limit_plan=False, hold_with_sun=False, rates_unit="main", wear_cost=None, engine=types.SimpleNamespace(
         export_discharge=False, hold_for_dearer=True, zero_import_device=None, export_limit_w=None))
     c._plan_horizon = lambda now: 24.0
     c.profile = types.SimpleNamespace(expected_wh=lambda t, h, **_k: 400.0 * h)
@@ -1751,3 +1751,54 @@ def test_a_solar_limit_that_shows_late_or_arrives_after_all_is_put_back(monkeypa
         await check(c, 5.0)
         assert not c.curtail_maybe_dump()
     asyncio.run(go())
+
+
+def test_keeping_energy_for_dearer_hours_counts_the_solar_forecast_in_when_asked():
+    """#1188: on a sunny morning nothing is kept for the evening that the sun brings back; only with the option and a forecast."""
+    from hp.core.energy import Ledger
+    from datetime import time
+    from hp.core.goals import Goal
+    from hp.core.models import Mode
+    from hp.core.rates import RateTable, Slot
+    t0 = datetime(2026, 6, 10, 8, 0, tzinfo=timezone.utc)
+    c = bare()
+    c.manager.pv_seen = set()
+    caps = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+    c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="a", caps=caps, extra={"solar": "yes"}))]
+    engine = types.SimpleNamespace(export_discharge=False, hold_for_dearer=True, zero_import_device=None, export_limit_w=None)
+    c.settings = types.SimpleNamespace(export_keep_pct=0, x1_export_limit_plan=False, rates_unit="main", wear_cost=None, event_charge_pct=0,
+                                       hold_with_sun=True, forecast_use_pct=100, engine=engine)
+    c.profile = types.SimpleNamespace(expected_wh=lambda t, h, **_k: 1000.0 * h)
+    c.health = types.SimpleNamespace(overall=lambda did, last=None: None)
+    c.goals, c.schedules, c.ledger, c._exp_table, c.solar_room = [], [], Ledger(), None, {}
+    c._export_price_now = lambda rates, t: 0.1
+    table = RateTable([Slot(t0 + timedelta(minutes=30 * i), t0 + timedelta(minutes=30 * i + 30), 0.05 if i == 38 else 0.4 if 18 <= i < 24 else 0.2)
+                       for i in range(48)])
+    act = {"a": Actual(online=True, soc=40.0)}
+    c.solar_hours, days = {}, {}
+    c._forecast_by_day = lambda now: days
+    c._sun = lambda day: (datetime(day.year, day.month, day.day, 5, tzinfo=timezone.utc), datetime(day.year, day.month, day.day, 21, tzinfo=timezone.utc))
+    assert c._sun_ahead(t0) is None and c._day_plan(table, t0, act).hold_now, "no forecast: by the prices alone"
+    days["2026-06-10"] = 30.0
+    assert abs(c._sun_ahead(t0)(t0.replace(hour=0), 24.0) - 30000) < 1e-6
+    assert not c._day_plan(table, t0, act).hold_now
+    c.settings.hold_with_sun = False
+    assert c._day_plan(table, t0, act).hold_now
+    c.settings.hold_with_sun = True
+    c.solar_hours = {"2026-06-10": [0.05] * 24}                                  # the hourly forecast is used where there is one
+    assert abs(c._sun_ahead(t0)(t0, 1.0) - 50) < 1e-6 and c._day_plan(table, t0, act).hold_now
+    c.settings.forecast_use_pct = 50
+    assert abs(c._sun_ahead(t0)(t0, 1.0) - 25) < 1e-6
+    c.settings.forecast_use_pct, c.solar_hours = 100, {}
+    # with paid export the selling stays as planned: only a hold is given up
+    c.settings.hold_with_sun, engine.export_discharge = False, True
+    was = c._day_plan(table, t0, act)
+    c.settings.hold_with_sun = True
+    new = c._day_plan(table, t0, act)
+    assert was.hold_now and not new.hold_now and [s.export_wh for s in was.slots] == [s.export_wh for s in new.slots]
+    # what the grid does beside the sun
+    goal, sunny = Goal("g", frozenset(), 90, time(7)), Goal("s", frozenset(), 90, time(7), use_forecast=True)
+    room = {"batteries": {"a": {"ceiling": 60}}}
+    for goals, ceilings, want in (([], {}, "none"), ([goal], {}, "grid"), ([goal], room, "rest"), ([sunny], {}, "rest")):
+        c.goals, c.solar_room = goals, ceilings
+        assert c._sun_refill(t0) == want, (goals, ceilings)

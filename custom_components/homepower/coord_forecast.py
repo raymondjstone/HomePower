@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, cast, overload
 
 import sys
 import time as _time
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 
 from homeassistant.util import dt as dt_util
@@ -16,7 +17,7 @@ from .core.meter import in_kwh
 from .core.engine import own_charge_limit
 from .core.models import Actual
 from .core.rates import RateTable
-from .core.solar_forecast import compare_days, compare_hours, hours_by_day, remaining_kwh
+from .core.solar_forecast import compare_days, compare_hours, hours_by_day, remaining_kwh, spread_day, sun_between
 from .core.weather import BASE_C, cold_extra_wh, day_delta_wh, parse_open_meteo, pick_tomorrow, recent_degree_days, to_celsius
 from .core.solar_room import SolarDay, charge_ceiling_pct, split_by_capacity
 from .coord_base import ASK_AGAIN_S, _LOGGER, FORECAST_PLATFORMS, _real, answer
@@ -349,6 +350,17 @@ class ForecastMixin:
             elif pct < 100:
                 out[did] = pct
         return out
+
+    def _sun_ahead(self, now: datetime) -> Callable[[datetime, float], float] | None:
+        """The solar expected (Wh) in the hours from a time on, as HomePower counts on it: the hourly forecast, else the day's
+        total spread between sunrise and sunset. None without a forecast for today or tomorrow."""
+        hours = {day: [self._used_kwh(h) * 1000 for h in v] for day, v in self.solar_hours.items()}
+        for day, kwh in self._forecast_by_day(now).items():
+            if day not in hours and (sun := self._sun(date.fromisoformat(day))) is not None:
+                hours[day] = spread_day(kwh, sun[0], sun[1])
+        if not any(day >= now.date().isoformat() for day in hours):
+            return None
+        return lambda start, length: sun_between(hours, start, length)
 
     @staticmethod
     def _coming_solar_day(now: datetime) -> str:

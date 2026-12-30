@@ -39,7 +39,8 @@ charging while importing is paid for > goal plan (charge to X % by a time in the
 zero-import battery > soaking up solar while exporting costs money > paid export; then,
 for batteries still without an instruction, peak shaving / export limiting, and finally handing back the ones HomePower
 forced earlier. The day plan (`core/dayplan.py`: where stored energy is worth most until refilling is cheapest) decides
-the paid-export half-hours and when to hold charge for dearer hours later. It decides with steadied readings
+the paid-export half-hours and when to hold charge for dearer hours later. With the solar forecast counted in
+(`core/sunplan.py`, optional) nothing is held that the sun brings back before it is needed; selling is not changed by it. It decides with steadied readings
 (`core/steady.py`: a missing reading bridged for a moment, a charge level without its flicker); what is shown, counted and warned about,
 and whether anything is sent to a battery, goes by the readings themselves. Safety clamps always apply:
 device limits, charge-level limits with hysteresis, load rules and the overall caps. Batteries that pick their own rate

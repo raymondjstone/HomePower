@@ -143,6 +143,7 @@ export default (U) => {
         { k: "dispatch_entity", t: "entity", dom: ["binary_sensor"], label: _t("settings.intelligent_octopus_dispatching_sensor_optional"), hint: (this.live.dispatch_found ? `${_t("settings.found_pick_it_to_use_it", { dispatch_found: this.live.dispatch_found })} ` : "") + (this.live.dispatching ? _t("settings.a_dispatch_is_running_now") : "") + _t("settings.the_octopus_energy_integration_s_intelligent") },
         { k: "save_for_peak", t: "bool", label: _t("settings.save_the_battery_for_peak_hours") },
         { k: "hold_for_dearer", t: "bool", label: _t("settings.keep_stored_energy_for_dearer_hours") },
+        { k: "hold_with_sun", t: "bool", label: _t("settings.keep_for_dearer_hours_with_the_sun") },
         { k: "paid_import", t: "bool", label: _t("settings.below_zero_prices_agile_plunge_while") + (this.live.paid_now ? _t("settings.right_now_you_are_paid_to") : "") },
         num("wear_cost", _t("settings.battery_wear_per_kwh_optional"), _t("settings.what_cycling_one_kwh_through_the"), "any"),
         { k: "currency", t: "text", label: _t("settings.currency_symbol") }]],
