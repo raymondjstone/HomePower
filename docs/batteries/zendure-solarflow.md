@@ -27,6 +27,7 @@ as plug-in solar is not offered.
 | `temp_c` | The coldest pack's `maxTemp`, else `hyperTmp` (0.1 K from 273.1 K) | To °C: (value − 2731) / 10, as Zendure-HA. | Battery temperature (cold-weather checks, health trend). |
 | `packs` | `packData`: `sn`, `socLevel`, `state` (0 standby, 1 charging, 2 discharging), `heatState`, `power`, `maxTemp`, `totalVol`, `softVersion` | Power signed by its state (+ charging); a voltage over 200 read as 0.01 V. | The packs on the battery card and its sheet. |
 | `mode, set_power_w` | `acMode`, `inputLimit`, `outputLimit` | Auto unless HomePower set it. | Compared with what HomePower wants, to decide whether to send again. |
+| `eps_w`, `ac_port_apart` | `gridOffPower` (W) | Its off-grid socket. Not part of `ac_w`; below 0 (a solar inverter on it) counts as 0. | The backup port's power, the sockets on it, the alert *not holding its charge*. |
 | `not_charging` | `pass` 3 with `gridOffPower` above 0, while told to charge and `outputPackPower` is 0 | — | The words of the alert *told to charge but is not charging*, and of Test control. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.

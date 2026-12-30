@@ -145,7 +145,7 @@ def test_zendure():
     d = ZendureDriver(cfg("zendure"), z, on_orig=saved.append)
     a = run(d.read())
     assert a.soc == 64 and a.power_w == 250 and a.ac_w == 50 and a.pv_w == 300 and a.temp_c == 25.0 and a.mode is Mode.AUTO
-    assert a.packs == ()
+    assert a.packs == () and a.eps_w is None and not a.ac_port_apart
     assert a.set_power_w is None
     assert "flag" not in d.last_quota
     run(d.apply(Desired(Mode.CHARGE, 1200)))
@@ -390,7 +390,11 @@ def test_zendure_says_why_a_command_does_nothing():
     z.props.update({"outputPackPower": 0, "pass": 3, "gridOffPower": 98})
     assert run(d.read()).not_charging is None                      # not asked to charge
     run(d.apply(Desired(Mode.CHARGE, 500)))
-    assert "off-grid socket" in run(d.read()).not_charging
+    a = run(d.read())
+    assert "off-grid socket" in a.not_charging and a.eps_w == 98 and a.ac_port_apart       # (its socket apart from its grid side, #1206)
+    z.props["gridOffPower"] = -300                                 # a solar inverter on it
+    assert run(d.read()).eps_w == 0
+    z.props["gridOffPower"] = 98
     for k, v in (("outputPackPower", 480), ("pass", 0), ("gridOffPower", 0), ("inputLimit", 0)):
         was = z.props[k]
         z.props[k] = v

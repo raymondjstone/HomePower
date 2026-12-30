@@ -121,8 +121,10 @@ class ZendureDriver(LocalHttpDriver):
             mode, set_w = Mode.AUTO, None     # not set by HomePower: the device's own setting
         # (its settings saved but nothing sent since: left over from before a restart, read as it is so it is handed back)
         own = num(p.get("chargeMaxLimit" if mode is Mode.CHARGE else "inverseMaxPower"))        # it trims a limit to its own most
-        held_up = mode is Mode.CHARGE and bool(set_w) and not into and num(p.get("pass")) == DIRECT and (num(p.get("gridOffPower")) or 0) > 0
-        return Actual(online=True, not_charging=SOCKET_FIRST if held_up else None, set_power_top_w=int(own) if own else None, soc=pct(p.get("electricLevel")),
+        socket = num(p.get("gridOffPower"))        # not in its grid side's figures; below 0: a solar inverter on that socket (#1206)
+        held_up = mode is Mode.CHARGE and bool(set_w) and not into and num(p.get("pass")) == DIRECT and (socket or 0) > 0
+        return Actual(online=True, not_charging=SOCKET_FIRST if held_up else None, eps_w=None if socket is None else max(0.0, socket),
+                      ac_port_apart=socket is not None, set_power_top_w=int(own) if own else None, soc=pct(p.get("electricLevel")),
                       power_w=None if into is None or out is None else into - out,
                       ac_w=None if ac_in is None or ac_out is None else ac_out - ac_in, pv_w=num(p.get("solarInputPower")),
                       mode=mode, set_power_w=set_w, temp_c=temp, packs=found)
