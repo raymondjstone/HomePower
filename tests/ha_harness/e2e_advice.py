@@ -281,6 +281,11 @@ async def main():
     await coord._refresh_advice()
     w = coord._advice_weather
     assert w["gust_for"] == "weather.home" and w["gust"] == 81 and w["low"] == -2.0 and w["energy_price"] == "sensor.price", w
+    old = prefs                                                            # as Home Assistant 2027.1 stores them (#1218)
+    prefs = {"sources": ["junk", {"resource": "gas", "type": "meter", "entity_energy_price": "sensor.gas"}, {"resource": "electricity", "type": "production"},
+                         {"resource": "electricity", "type": "meter", "stat_energy_from": "sensor.x", "entity_energy_price": "sensor.price"}]}
+    assert await coord._energy_price_entity() == "sensor.price"
+    prefs = old
     await coord._refresh_advice()                                          # within the hour: not asked again
     assert len(calls) == 6, calls
     # the forecast fails for an hour: the gust and the night's low last given still count (#802), a gust for 12 hours at most

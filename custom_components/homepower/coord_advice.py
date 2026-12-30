@@ -384,8 +384,9 @@ class AdviceMixin:
         except Exception:  # noqa: BLE001 - the Energy dashboard may not be set up
             _LOGGER.debug("energy preferences unavailable", exc_info=True)
             return None
-        for src in cast("list[Any]", prefs.get("energy_sources") or []):
-            if not isinstance(src, dict) or src.get("type") != "grid":
+        # (from Home Assistant 2027.1 on: "sources", each with its resource, and the grid is the electricity's meter, #1218)
+        for src in cast("list[Any]", prefs.get("energy_sources") or prefs.get("sources") or []):
+            if not isinstance(src, dict) or (src.get("resource"), src.get("type")) not in ((None, "grid"), ("electricity", "meter")):
                 continue
             for f in [src, *(src.get("flow_from") or [])]:
                 if isinstance(f, dict) and f.get("entity_energy_price"):
