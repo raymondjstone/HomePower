@@ -1,5 +1,18 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.39", items: [
+  [1220, "Battery from entities: an order too small for its power entity is sent again and again", "fixed"],
+  [1219, "Battery from entities: Charge or Discharge without a power runs at the power set last", "fixed"],
+  [1218, "Home Assistant 2027.1: the Energy dashboard's settings have a new form that HomePower does not read", "fixed"],
+  [1217, "Battery set up from entities: Charge and Discharge on the same option leaves the other power on", "fixed"],
+  [1216, "A stop level that moves by a percent is sent to the battery again each time", "fixed"],
+  [1215, "Battery set up from entities: Hold on the same option as Discharge (or Charge) goes on at the last power", "fixed"],
+  [1213, "Trial of control: a small battery that fills up during the charge step can fail its trial", "fixed"],
+  [1212, "Limit plug-in solar output: with several inverters, the limit is raised first on one that cannot give more", "fixed"],
+  [1211, "Marstek Venus: when the battery ignores 'RS485 control off', Auto leaves it standing still", "fixed"],
+  [1210, "HomeWizard Plug-In Battery: once full it is told to charge again and again, and its own mode can be lost", "fixed"],
+  [1209, "GoodWe and batteries set up from entities: a charge with no target stops at the target of an earlier one", "fixed"],
+  [1208, "A changed charge target is not sent while the battery is already charging", "fixed"],
+  [1207, "After a Home Assistant restart, a command that runs out on the battery's side is not kept going", "fixed"],
   [1206, "Zendure SolarFlow: what its off-grid socket gives is not read, and a plug on it makes the house's use too low", "fixed"],
   [1205, "Zendure: say so when a PowerHub or a load on the off-grid socket is why a command does nothing", "new"],
   [1204, "Indevolt: a command lost when the battery restarts is never sent again", "fixed"],
