@@ -123,11 +123,11 @@ check(/using the other/.test(card("Energy dashboard").textContent) && !/both Hom
   const NEW = { grid: "meter", solar: "production", battery: "storage" }, power = "sensor.hp_a_power", before = el.data;
   el.data = { ...el.data, entity_ids: { ...el.data.entity_ids, devices: { [id]: { power } } } };
   const as = (form, src) => { el._energyPrefs = form(src); el._lastHtml = null; el._render(); return card("Energy dashboard").innerHTML; };
-  const set = [{ type: "grid", stat_energy_from: e.grid_out, stat_energy_to: "sensor.other_out" }, { type: "solar", stat_energy_from: e.solar },
+  const set = [{ type: "grid", stat_energy_from: e.grid_out, stat_energy_to: "sensor.other_out" }, { type: "solar", stat_energy_from: e.solar }, { type: "solar", stat_energy_from: "sensor.x1_pv" },
     { type: "battery", stat_energy_from: b.out, stat_energy_to: b.in, stat_rate: "sensor.made", power_config: { stat_rate: power } }];
   const was = as((src) => ({ energy_sources: src }), set);
   check(was === as((src) => ({ sources: [{ resource: "gas", type: "meter", stat_energy_from: e.grid_in }, ...src.map(({ power_config, ...s }) => ({ ...s, resource: "electricity", type: NEW[s.type], ...(power_config ? { rate_config: power_config } : {}) }))] }), set)
-    && (was.match(/banner warn/g) || []).length === 2, "Home Assistant 2027.1's form of it reads the same: " + (was.match(/banner warn/g) || []).length);
+    && (was.match(/banner warn/g) || []).length === 3, "Home Assistant 2027.1's form of it reads the same: " + (was.match(/banner warn/g) || []).length);
   el.data = before;
   check(said({ type: "solar", stat_energy_from: b.out }).length === 1 && said(grid(e.solar)).length === 1, "a battery's as solar, the solar as grid");
 }
