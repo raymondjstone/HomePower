@@ -144,6 +144,13 @@ async def main():
     assert b["reading"]["reports_set_power"] is True and b["commands_watched"] is None and b["commands_worked"] is None, b
     coord.adapters[0].driver.model = "A-MODEL"
     assert coord.hardware_report()["batteries"][0]["model"] == "A-MODEL"
+    a, st = coord.adapters[0], coord._snap.devices[coord.adapters[0].config.device_id]
+    was = a.config.name, st.last_error
+    a.config.name, a.config.extra["entities"] = "Ann's room", {"mode": "select.anns_room_mode"}
+    st.last_error = "Ann's room: select.anns_room_mode has no value"            # it goes into a public ticket: no names
+    assert coord.hardware_report()["batteries"][0]["last_error"] == "battery 1: <entity> has no value"
+    a.config.name, st.last_error = was
+    del a.config.extra["entities"]
     print("report   :", {k: b[k] for k in ("kind", "commands_watched", "followed_plan_pct", "proven")})
 
     # ---- the day plan through real rate sensors: export 15p now but 30p in two hours, so the energy is kept for then
