@@ -1824,6 +1824,7 @@ export default {
  "plan.untick_reverse_on_its_grid_part": "Untick Reverse on its grid part (Meters tab): it is ticked.",
  "plan.use_this": "Use this",
  "plan.was_told_to_charge_but_is": "was told to charge but is not charging (check its own app for a mode or schedule overriding HomePower)",
+ "plan.was_told_to_hold_but_goes": "was told to hold its charge but goes on discharging (check its own app for a mode or schedule overriding HomePower)",
  "plan.what_will_happen_next_24_hours": "What will happen next (24 hours)",
  "plan.which_batteries": "Which batteries",
  "plan.work_the_target_out_from_my": "Work the target out from my usual use (the target above becomes the maximum; it learns for a few days first)",

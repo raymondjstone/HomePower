@@ -33,7 +33,7 @@ from .core.report import charge_efficiency, startup_summary
 from .core.steady import POWER_GAP_S, Steady
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
-from .core.sanity import ChargeWatch, CommandBudget, RateLearner, next_unconfirmed
+from .core.sanity import ChargeWatch, CommandBudget, HoldWatch, RateLearner, next_unconfirmed
 from .core.grid_lag import GridLag
 from .core.reconcile import Decision, decide, in_words, materially_different
 from .core.schedule import ScheduleEntry
@@ -172,6 +172,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.zero_seen = ZeroSeen()                         # a temperature of 0 °C that is a real one (#994)
         self.heat_watch = HeatWatch()                        # cold batteries asked to heat themselves (#689)
         self.charge_watch = ChargeWatch()                    # told to charge but nothing happens
+        self.hold_watch = HoldWatch()                        # told to hold but goes on discharging (#1196)
         self.traces = CommandTrace(manager.trace_data)       # what happened after each command to EcoFlow batteries
         self.plan_log = PlanLog(manager.plan_log_data)       # planned against actual power per half hour
         from .core.shadow import ShadowLog
@@ -351,7 +352,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._drop_reads(adapters)
         for gone in {a.config.device_id for a in self.adapters} - {a.config.device_id for a in adapters}:
             dismissed: list[str] = []
-            for kind in ("offline", "error", "grid", "unconfirmed", "stuck", "gridsign", "protect", "health", "trend", "capacity",
+            for kind in ("offline", "error", "grid", "unconfirmed", "stuck", "nothold", "gridsign", "protect", "health", "trend", "capacity",
                          "handback"):
                 dismissed += self.alerts.forget(f"{kind}:{gone}")
             dismissed += self.alerts.forget(f"alarm:{gone}:")
@@ -360,6 +361,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             for key in dismissed:                      # a notification about a battery that no longer exists must not stay on screen
                 self.hass.async_create_task(self._notify(key, "", False))
             self.charge_watch.forget(gone)
+            self.hold_watch.forget(gone)
             self.rate_learner.forget(gone)
             self.traces.forget(gone)
             self._forget_plan(gone)
@@ -1147,13 +1149,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def repair_done(self, device_id: str, tested_ok: bool = False) -> None:
         """A Repairs fix for this battery finished, and Home Assistant removed the issue. Its alerts are forgotten so they are
         raised again (with a new issue) if the problem carries on; after a passed test the old count of missed commands goes."""
-        for kind in ("unconfirmed", "stuck"):
+        for kind in ("unconfirmed", "stuck", "nothold"):
             self.alerts.forget(f"{kind}:{device_id}")
         if tested_ok:
             st = self._snap.devices.get(device_id)
             if st is not None:
                 st.unconfirmed = 0
             self.charge_watch.forget(device_id)
+            self.hold_watch.forget(device_id)
 
     async def test_control(self, device_id: str) -> dict[str, Any]:
         """Send a tiny safe command, check the battery follows it, then hand it back. Pauses normal control of it."""

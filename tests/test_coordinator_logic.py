@@ -86,6 +86,8 @@ def bare(manager=None):
     c._set_release = lambda *a, **k: None
     c._rates = lambda: None
     c.settings = types.SimpleNamespace(dry_run=False, cooldown_s=120, rates_unit="main")
+    from hp.core.sanity import HoldWatch
+    c.hold_watch = HoldWatch(after_s=60)
     return c
 
 
@@ -297,6 +299,15 @@ def test_stuck_and_grid_sign_alerts_clear_when_the_battery_goes_offline():
         st.actual = Actual(online=False)
         await c._check_alerts(540, [a])
         assert ("stuck:e", False) in sent and "stuck:e" not in c.alerts.active()
+        # told to hold, and it goes on discharging (#1196); not in a power cut
+        for soc, now_s, off in ((60, 1000, True), (50, 1100, True), (50, 1200, False), (46, 1300, False)):
+            assert ("nothold:e", True) not in sent
+            st.desired, st.actual = Desired(Mode.HOLD), Actual(online=True, soc=soc, power_w=-900, grid_w=800.0, off_grid=off)
+            await c._check_alerts(now_s, [a])
+        assert ("nothold:e", True) in sent
+        st.desired = Desired(Mode.AUTO)
+        await c._check_alerts(1400, [a])
+        assert ("nothold:e", False) in sent
 
         # what the battery itself reports is not "resolved" by a missed read (a power cut often takes the network too, #733)
         text = next(iter(X1_ALARMS.values()))

@@ -33,6 +33,27 @@ class ChargeWatch:
         self._since.pop(did, None)
 
 
+LEAK_W, LEAK_PCT = 100, 3     # told to hold, but giving this much all the while, and the charge level down by this much
+
+
+class HoldWatch:
+    """Notices a battery that was told to hold its charge, and goes on discharging (#1196). One entry per battery."""
+
+    def __init__(self, after_s: float = STUCK_AFTER_S) -> None:
+        self.after_s = after_s
+        self._since: dict[str, tuple[float, float]] = {}      # id -> (since when it has been giving power, charge level then)
+
+    def leaking(self, did: str, held: bool, soc: float | None, power_w: float | None, own_sockets_w: float | None, now_s: float) -> bool:
+        if not held or soc is None or power_w is None or -power_w - (own_sockets_w or 0.0) < LEAK_W:
+            self._since.pop(did, None)
+            return False
+        since, soc0 = self._since.setdefault(did, (now_s, soc))
+        return now_s - since >= self.after_s and soc <= soc0 - LEAK_PCT
+
+    def forget(self, did: str) -> None:
+        self._since.pop(did, None)
+
+
 DISAGREE_MIN_W, DISAGREE_SHARE = 300.0, 0.3
 
 

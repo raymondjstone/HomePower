@@ -1356,7 +1356,7 @@ that only when it lasts an hour. A power cut, a battery's own alarm or protectio
   [Grid reading](#grid-reading)), or the cheap-rate hours no longer match the price
   history. Each clears itself from Repairs when
   resolved; any left from before a restart are cleared at start and raised again if still true. Some can be fixed right
-  there: a battery that is not following commands, or not charging when told to, offers *Run Test control now* and
+  there: a battery that is not following commands, or not charging (or not holding its charge) when told to, offers *Run Test control now* and
   *Switch this battery to monitor-only*; changed cheap-rate hours offer to use the hours found in the price history.
   **Snooze 1 day** / **Snooze 7 days** on an alert's banner silences it for that long (it comes back by itself), and
   **Suppress** silences that alert for that one battery or meter only, until you bring it back (for example the X1's meter
