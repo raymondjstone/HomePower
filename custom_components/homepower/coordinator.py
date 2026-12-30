@@ -40,7 +40,7 @@ from .core.schedule import ScheduleEntry
 from .core.settings import AppSettings, build as build_settings, damaged as damaged_settings
 from .core.solar_forecast import SolarForecastLog
 from .coord_base import (  # noqa: F401 - shared names, also re-exported from coordinator.py
-    _LOGGER, BRIEF_S, READ_TIMEOUT_S, HANDBACK_TIMEOUT_S, APPLY_TIMEOUT_S, PERSIST_EVERY_S, TARIFF_REFRESH_S,
+    _LOGGER, BRIEF_S, READ_TIMEOUT_S, HANDBACK_TIMEOUT_S, APPLY_TIMEOUT_S, POWER_WAIT_S, PERSIST_EVERY_S, TARIFF_REFRESH_S,
     TARIFF_HISTORY_DAYS, FORECAST_PLATFORMS, GLOW_DOMAIN, KEEPALIVE_EVERY_S, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S,
     UNCONFIRMED_ALERT_AFTER, GRID_SLOW_AFTER_S, GRID_STALE_AFTER_S, ACTION_PAUSE, ACTION_HAND_BACK, FORCING_REASONS,
     REPAIR_KINDS, repair_id, DeviceStatus, x1_limits_take, x1_limits_keep, Snapshot, _PRIVATE_KEY, _real, MONEY_SAVED, MONEY_EXPORT,
@@ -1274,6 +1274,23 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 else:
                     detail, good = f"asked to {want.mode.value} {want.power_w} W; the battery's power is {p:.0f} W (it had not clearly moved yet, so the direction could not be checked).", True
                 steps.append({"name": "power moves the right way", "ok": good, "info": True, "detail": detail})
+            elif caps.power_control and want.mode in (Mode.CHARGE, Mode.DISCHARGE) and ok_mode and after.power_w is not None:
+                # the setting reads back; does the battery do it (#1197)? Some take half a minute
+                sign, w, waited, p = (1 if want.mode is Mode.CHARGE else -1), want.power_w or 100, 0, after.power_w
+                while p * sign < w * 0.4 and waited < POWER_WAIT_S:
+                    await asyncio.sleep(5)
+                    waited += 5
+                    if drv is not None and hasattr(drv, "_cache"):
+                        drv._cache = None
+                    if (now := (await within(a.read())).power_w) is not None:
+                        p = now
+                did = p * sign >= w * 0.4
+                was = did and before.power_w is not None and before.power_w * sign >= w * 0.4
+                verb = "charging" if want.mode is Mode.CHARGE else "discharging"
+                steps.append({"name": "battery's power followed", "ok": did, "info": True, "detail":
+                              f"asked to {want.mode.value} {w} W; " + (f"it was {verb} already ({p:.0f} W now), so this does not show whether it follows." if was
+                              else f"its power is {p:.0f} W." if did else f"after {waited} s its power is still {p:.0f} W: it took the setting but has not acted on it. "
+                              "It may be slow; if a schedule does nothing either, check its own app for a mode or schedule overriding HomePower.")})
             await within(a.apply(Desired(Mode.AUTO)))
             final, waited = None, 0
             while final is None or (by_entities and waited < 45 and not final.could_be(Mode.AUTO)):

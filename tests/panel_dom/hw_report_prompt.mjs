@@ -44,7 +44,7 @@ const u = new URL(url);
 check(u.pathname === "/raymondjstone/HomePower/issues/new" && u.searchParams.get("title").includes(label), "and opens a GitHub issue titled with the model");
 check(!/192\.168|serial|SN\d/.test(u.searchParams.get("body")), "with no addresses or serial numbers");
 const said = u.searchParams.get("body");
-check(said.includes(`- ${label}: Test control failed (Charge); followed the plan 91%; last error: no answer`) && said.includes(`- ${label}: Test control not run; followed the plan unknown`)
+check(said.includes(`- ${label}: Test control failed (not: Charge); followed the plan 91%; last error: no answer`) && said.includes(`- ${label}: Test control not run; followed the plan unknown`)
   && said.includes(`- ${label}: Test control passed; followed the plan 0%`) && !said.includes("another"), "the main results are in the text, for the types asked about (#1193)");
 const ans = sent.filter((m) => m.type === "homepower/hardware_report/answer");
 check(ans.length === 1 && ans[0].kinds[0] === kind && ans[0].never === false, "the answer is sent back");

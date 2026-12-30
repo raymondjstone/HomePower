@@ -260,7 +260,7 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
    in Settings > Devices & services: see [Batteries found automatically](#batteries-found-automatically).
 2. **Check the readings.** A new battery is **monitor-only**: HomePower reads and shows it but sends no commands.
 3. **Allow control** on the battery when you are ready, then run **Test control** (Diagnostics). The test sends a tiny,
-   safe command, checks the battery follows it, and hands it back. Taking control changes settings in the battery itself
+   safe command, checks the battery follows it (that the setting reads back, and whether its power really changes), and hands it back. Taking control changes settings in the battery itself
    (its work mode, backup reserve or control point): note down your settings in the vendor app first, and check them
    there after HomePower hands the battery back. See [Taking and handing back control](#taking-and-handing-back-control).
 4. **Enter your tariff** (Settings > Tariff & prices) and, if you want peak shaving, the export limit or solar-only

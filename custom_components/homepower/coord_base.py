@@ -18,6 +18,7 @@ READ_TIMEOUT_S = 20
 BRIEF_S = 2.0         # ... and one whose last read failed slowly holds up the cycle, and so all the others, this long at most (#1020)
 HANDBACK_TIMEOUT_S = 20   # per battery at shutdown: Home Assistant is waiting
 APPLY_TIMEOUT_S = 60   # a command that hangs (e.g. another integration's service call) must not stall control of every battery
+POWER_WAIT_S = 30      # how long Test control gives a battery to act on what it was told (#1197)
 PERSIST_EVERY_S = 300
 ASK_AGAIN_S = 300              # an hourly forecast or calendar that gave nothing (not loaded yet, not answering) is asked again after this
 TARIFF_REFRESH_S = 6 * 3600

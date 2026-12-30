@@ -165,6 +165,21 @@ async def test_control():
     assert "sent hold" in results(await coord.test_control("a"))
     adapter.config.caps, battery["soc"] = caps, 50.0
 
+    # does its power follow, not only its setting (#1197)? (what each reading says, the first one before the command)
+    for powers, ok, words in (((0.0, 90.0), True, "its power is 90 W"), ((95.0, 100.0), True, "charging already"),
+                              ((-700.0, -650.0, None, 60.0), True, "its power is 60 W"), ((-700.0, -650.0), False, "still -650 W"), ((0.0, None), None, "")):
+        battery["mode"], left = Mode.AUTO, list(powers)
+
+        async def read_next(left=left):
+            a = await read()
+            return dataclasses.replace(a, power_w=left.pop(0) if len(left) > 1 else left[0])
+
+        adapter.read = read_next
+        r = await coord.test_control("a")
+        got = [s for s in r["steps"] if s["name"] == "battery's power followed"]
+        assert r["ok"] and [s["ok"] for s in got] == ([] if ok is None else [ok]) and all(s["info"] and words in s["detail"] for s in got), (powers, r)
+    adapter.read = read
+
     # the local EcoFlow driver also checks which way the power moved
     adapter.config.extra["driver"] = "ecoflow_modbus"
     seen = []

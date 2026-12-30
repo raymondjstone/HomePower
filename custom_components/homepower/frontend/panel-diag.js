@@ -53,7 +53,7 @@ export default (U) => {
     const names = (kinds || []).map((k) => (profiles.find((p) => p.id === k) || {}).label || k);
     const results = ((report && report.batteries) || []).filter((b) => (kinds || []).includes(b.kind)).map((b) => {
       const test = b.control_test, bad = ((test && test.steps) || []).filter((s) => s.ok === false).map((s) => s.name);
-      return en(`- ${(profiles.find((p) => p.id === b.kind) || {}).label || b.kind}: Test control ${!test ? "not run" : test.passed ? "passed" : `failed${bad.length ? ` (${bad.join(", ")})` : ""}`}; `
+      return en(`- ${(profiles.find((p) => p.id === b.kind) || {}).label || b.kind}: Test control ${!test ? "not run" : `${test.passed ? "passed" : "failed"}${bad.length ? ` (not: ${bad.join(", ")})` : ""}`}; `
         + `followed the plan ${b.followed_plan_pct == null ? "unknown" : `${b.followed_plan_pct}%`}${b.last_error ? `; last error: ${String(b.last_error).slice(0, 200)}` : ""}`);
     });
     // the issue is read by HomePower's maintainer: in English whatever the panel's language
