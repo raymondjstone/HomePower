@@ -750,7 +750,9 @@ def _ss(fake, fam="single", soc=50, hhmm=(10, 30)):
     fake.put("h", m["time"], [0, 600, 1000, 1600, 2000, 2300])
     fake.put("h", m["pcap"], [20] * 6)
     fake.put("h", m["ppow"], [5000] * 6)
-    fake.put("h", 22, [0x1A0C, (12 << 8) | hhmm[0], hhmm[1] << 8])
+    fake.put("h", 22, [0x1A0C, (12 << 8) | hhmm[0], hhmm[1] << 8] if fam == "single" else [0x0203, 0, 0])      # (three-phase: inputs and phases)
+    if fam == "three":
+        fake.put("h", 62, [0x1A0C, (12 << 8) | hhmm[0], hhmm[1] << 8])
 
 
 @pytest.mark.parametrize("model", ["single", "three"])
@@ -798,9 +800,9 @@ def test_sunsynk_reads_what_belongs_together_at_once(model):
 
 def test_the_sunsynk_registers_are_the_published_ones():
     """The other tests write where the map says, so a wrong address in it would pass them: kellerza/sunsynk's numbers."""
-    pick = ("soc", "power", "volt", "temp", "grid", "ct", "load", "pv", "charged", "discharged", "time", "ppow", "pcap", "pflag", "load_limit", "timer", "grid_en", "grid_amps")
-    assert [MAPS["single"][k] for k in pick] == [184, 190, 183, 182, 169, 172, 178, (186, 187), 72, 74, 250, 256, 268, 274, 244, 248, 232, 230]
-    assert [MAPS["three"][k] for k in pick] == [588, 590, 587, 586, 625, 619, 653, (672, 673), 516, 518, 148, 154, 166, 172, 142, 146, 130, 128]
+    pick = ("soc", "power", "volt", "temp", "grid", "ct", "load", "pv", "charged", "discharged", "time", "ppow", "pcap", "pflag", "load_limit", "timer", "grid_en", "grid_amps", "clock", "top_amps")
+    assert [MAPS["single"][k] for k in pick] == [184, 190, 183, 182, 169, 172, 178, (186, 187), 72, 74, 250, 256, 268, 274, 244, 248, 232, 230, 22, 210]
+    assert [MAPS["three"][k] for k in pick] == [588, 590, 587, 586, 625, 619, 653, (672, 673), 516, 518, 148, 154, 166, 172, 142, 146, 130, 128, 62, 108]
 
 
 def test_solis_meter_two_on_a_solar_inverter():
@@ -967,6 +969,34 @@ def test_sunsynk_moves_with_the_slot_and_detects():
     d4, fake4, _ = make(SunsynkDriver, kept={"regs": {}, "held": "junk"})
     _ss(fake4)
     assert run(d4.read()).mode is Mode.AUTO and d4.orig is None
+
+
+@pytest.mark.parametrize("fam", ["single", "three"])
+def test_sunsynk_changes_the_slot_its_own_clock_is_in(fam, monkeypatch):
+    """#1189: a three-phase one's clock is elsewhere, and what is at the single-phase address took it for midnight."""
+    monkeypatch.setattr("hp.drivers.sunsynk.stamp", lambda: "2026-12-30T21:15:00")
+    m = MAPS[fam]
+    for clock, slot in (([0x1A0C, (30 << 8) | 17, 5 << 8], 3), ([0, 0, 0], 4), ([0x1A0D, (30 << 8) | 17, 5 << 8], 4), ([0x1A0C, 17, 5 << 8], 4)):
+        d, fake, saved = make(SunsynkDriver)
+        _ss(fake, fam)
+        fake.put("h", m["clock"], clock)                      # (no date and time: this machine's, 21:15)
+        run(d.apply(Desired(Mode.HOLD)))
+        assert [fake.h[m["pcap"] + i] for i in range(6)] == [50 if i == slot else 20 for i in range(6)] and saved[-1]["held"]["slot"] == slot
+
+
+@pytest.mark.parametrize("fam", ["single", "three"])
+def test_sunsynk_charges_with_what_the_inverter_allows(fam):
+    """#1189: a 12 kW one charges with 240 A, not 185."""
+    m = MAPS[fam]
+    for top, amps in ((240, 231), (100, 100), (0, 185), (0xFFFF, 185), (None, 185)):
+        d, fake, _ = make(SunsynkDriver, max_c=12000)
+        _ss(fake, fam)
+        if top is None:
+            fake.fail[("h", m["top_amps"])] = 2
+        else:
+            fake.put("h", m["top_amps"], [top])
+        run(d.apply(Desired(Mode.CHARGE, 12000)))
+        assert fake.h[m["grid_amps"]] == amps, top
 
 
 def test_sunsynk_hands_back_only_what_it_changed():

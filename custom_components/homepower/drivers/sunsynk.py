@@ -24,7 +24,9 @@ three-phase models use a third map and are refused.
   232 bit 0     130           grid charge enabled
   230           128           grid charge current (A)
   16-17         -             rated power (low word first, 0.1 W)
-  3-7                         serial (text)       22-24 the inverter's clock (YY MM / DD hh / mm ss, a byte each)
+  22-24         62-64         the inverter's clock (YY MM / DD hh / mm ss, a byte each; 22 on a three-phase one is its inputs and phases, #1189)
+  210           108           the most the battery may be charged with (A): 185 on the smaller models, 240 and more on large ones (#1189)
+  3-7                         serial (text)
 
 There is no plain power setpoint: HomePower rewrites the program slot in force on the inverter's own clock (as the inverter's
 schedule works), and only what has to change is written (these are settings in the inverter's memory):
@@ -52,10 +54,10 @@ from .vendor_modbus import VendorModbusDriver, pct, s16, text, u32
 MAPS: dict[str, dict[str, Any]] = {
     "single": {"soc": 184, "power": 190, "volt": 183, "temp": 182, "grid": 169, "ct": 172, "load": 178, "pv": (186, 187), "charged": 72,
                "discharged": 74, "time": 250, "ppow": 256, "pcap": 268, "pflag": 274, "sell": 0x40, "load_limit": 244,
-               "timer": 248, "grid_en": 232, "grid_amps": 230, "block": 230, "spans": ((169, 23), (72, 4))},
+               "timer": 248, "grid_en": 232, "grid_amps": 230, "block": 230, "clock": 22, "top_amps": 210, "spans": ((169, 23), (72, 4))},
     "three": {"soc": 588, "power": 590, "volt": 587, "temp": 586, "grid": 625, "ct": 619, "load": 653, "pv": (672, 673), "charged": 516,
               "discharged": 518, "time": 148, "ppow": 154, "pcap": 166, "pflag": 172, "sell": 0x20, "load_limit": 142,
-              "timer": 146, "grid_en": 130, "grid_amps": 128, "block": 128,
+              "timer": 146, "grid_en": 130, "grid_amps": 128, "block": 128, "clock": 62, "top_amps": 108,
               "spans": ((586, 5), (619, 7), (653, 1), (672, 4), (516, 4))},
 }
 BLOCK = 50                                  # the settings block: grid charge current ... program 6 flags
@@ -63,7 +65,8 @@ BLOCK = 50                                  # the settings block: grid charge cu
 SINGLE_TYPES = {0x0002, 0x0003, 0x0004, 0x0103, 0x0200, 0x0300, 0x0400}
 THREE_TYPES = {0x0005, 0x0500}
 HV_TYPES = {0x0006, 0x0007, 0x0008, 0x0600, 0x0601, 0x0602, 0x0700, 0x0800}
-MAX_AMPS = 185
+MAX_AMPS = 185                              # where the inverter does not say what it may charge with
+TOP_AMPS = 350                              # the most any of them takes: more is no current
 LO = "little"
 
 
@@ -115,11 +118,16 @@ class SunsynkDriver(VendorModbusDriver):
 
     async def _clock(self) -> int:
         """The inverter's own time as HHMM (its schedule runs on it); this machine's if it cannot be read."""
-        r = await self.optional(self.holding, 22, 3)
-        if r and 0 <= (r[1] & 0xFF) < 24 and 0 <= (r[2] >> 8) < 60:
+        r = await self.optional(self.holding, self._m()["clock"], 3)
+        if r and 1 <= (r[0] & 0xFF) <= 12 and 1 <= (r[1] >> 8) <= 31 and (r[1] & 0xFF) < 24 and (r[2] >> 8) < 60:      # (a date too, or it is no clock)
             return (r[1] & 0xFF) * 100 + (r[2] >> 8)
         now = stamp()                   # (Home Assistant's zone: the system's may be left on UTC)
         return int(now[11:13]) * 100 + int(now[14:16])
+
+    async def _top_amps(self) -> int:
+        """The most its battery may be charged with, as set in the inverter: the grid charge current stays within it (#1189)."""
+        r = await self.optional(self.holding, self._m()["top_amps"], 1)
+        return r[0] if r and 0 < r[0] <= TOP_AMPS else MAX_AMPS
 
     async def _flow(self) -> dict[str, Any]:
         """The figures that belong together, in as few reads as it takes: read one by one they are from different moments,
@@ -220,7 +228,7 @@ class SunsynkDriver(VendorModbusDriver):
             want[cap] = int(desired.target_soc or 100)
             want[flag] = own[flag] | 1
             want[m["grid_en"]] = own[m["grid_en"]] | 1
-            want[m["grid_amps"]] = max(1, min(MAX_AMPS, int(math.ceil(watts / max(volts, 10.0)))))
+            want[m["grid_amps"]] = max(1, min(await self._top_amps(), int(math.ceil(watts / max(volts, 10.0)))))
         else:
             want[m["load_limit"]] = 0                              # selling first
             want[ppow] = watts

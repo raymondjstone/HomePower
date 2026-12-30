@@ -35,9 +35,11 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Wanted | What HomePower sends |
 |---|---|
 | Hold | The slot in force: capacity = charge level now, its grid-charge flag off; Use Timer on (and every weekday's bit on the three-phase models). |
-| Charge to T % | The slot: capacity = T, grid-charge flag on; grid charge enabled and its current ≈ P / battery voltage. |
+| Charge to T % | The slot: capacity = T, grid-charge flag on; grid charge enabled and its current ≈ P / battery voltage, at most the battery charge current set in the inverter (210 / 108; 185 A where it does not say). |
 | Discharge at P W | Load limit = selling first, the slot's power = P, capacity = the reserve, sell flag on. |
 | Auto | Every register HomePower changed back as it was (saved before the first change, kept across a restart); nothing else. |
+
+The slot in force is the one the inverter's own clock is in (22–24 / 62–64), or Home Assistant's time where that is no date and time.
 
 Only registers that differ are written (they are kept in the inverter's settings memory). One Modbus client at a time on RS485.
 
