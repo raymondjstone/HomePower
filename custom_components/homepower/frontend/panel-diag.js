@@ -284,10 +284,11 @@ export default (U) => {
   async _runTest(id) {
     const el = this.shadowRoot.getElementById("test-" + id);
     // how long the test really waits (coordinator.test_control): EcoFlow's cloud is given up to 45 s to show Hold and again
-    // to show Charge; the local ES5000 also checks which way its power moves; the others need one 6 s wait
+    // to show Charge; the local ES5000 also checks which way its power moves; the others need one 6 s wait, and up to 30 s
+    // more for the battery's power to follow (#1197); through entities the setting itself may take 45 s to show
     const d = (this.data.devices || []).find((x) => x.device_id === id) || {};
     const takes = d.power_control === false ? _t("diag.this_can_take_up_to_two")
-      : d.driver === "ecoflow_modbus" ? _t("diag.this_takes_about_20_seconds") : _t("diag.this_takes_about_10_seconds");
+      : d.driver === "ecoflow_modbus" ? _t("diag.this_takes_about_20_seconds") : _t("diag.this_takes_10_to_45_seconds");
     if (el) el.innerHTML = `<div class="sub">${_t("diag.testing_homepower_sends_a_tiny_safe", { takes })}</div>`;
     let html;
     try {

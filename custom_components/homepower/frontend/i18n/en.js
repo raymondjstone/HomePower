@@ -506,7 +506,7 @@ export default {
  "diag.text": "Text",
  "diag.the_reading_that_agrees_with_the": "the reading that agrees with the most others (add a Glow display for the supplier's own figure)",
  "diag.this_can_take_up_to_two": "this can take up to two minutes (a battery that picks its own charge rate can be slow to show a change)",
- "diag.this_takes_about_10_seconds": "this takes about 10 seconds",
+ "diag.this_takes_10_to_45_seconds": "this takes 10 to 45 seconds, or up to two minutes for a battery controlled through another integration",
  "diag.this_takes_about_20_seconds": "this takes about 20 seconds",
  "diag.type_the_device_s_ip_address": "Type the device's IP address first (find it in your router's device list).",
  "diag.unconfirmed": "{unconfirmed} unconfirmed",
