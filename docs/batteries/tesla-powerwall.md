@@ -33,8 +33,8 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Auto | Backup reserve, operation mode and grid charging back as they were. |
 | Discharge | Not offered. |
 
-While HomePower holds or charges it, a reserve or operation mode that reads otherwise 10 minutes after it was sent (changed in the Tesla
-app) is set again. Within 3 minutes of a command everything is sent, whatever Tesla still shows.
+While HomePower holds or charges it, a reserve that reads lower, or another operation mode, 10 minutes after it was sent (changed in
+the Tesla app) is set again; a reserve raised there stays until Auto. Within 3 minutes of a command everything is sent, whatever Tesla still shows.
 
 ## Backup reserve
 

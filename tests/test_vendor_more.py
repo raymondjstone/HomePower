@@ -486,6 +486,7 @@ def test_powerwall_settings_changed_elsewhere_are_set_again(monkeypatch):
     run(d.renew())
     assert hass.st[PW_ENT["mode"]].state == "self_consumption" and len(hass.calls) == n + 2
     clock[0] += 700
+    hass.st["number.pw_reserve"] = NS(state="100", attributes={})         # raised, for a storm coming: left
     run(d.renew())
     assert len(hass.calls) == n + 2
     run(d.apply(Desired(Mode.AUTO)))
