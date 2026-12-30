@@ -826,9 +826,10 @@ ${esc(where)}</pre></div>`;
       case "hw-share": case "hw-later": case "hw-never": {
         const kinds = (this.live && this.live.hw_report_ask) || [];
         if (act === "hw-share") {
-          window.open(this._hwIssueUrl(kinds), "_blank", "noopener");     // first, while the click still counts (popup blockers)
+          // the report first (it is quick: the click still counts for popup blockers), as its results go in the issue's text
           const r = await this._call({ type: "homepower/hardware_report" }, (m) => alert(m), true);
           if (!r) return;
+          window.open(this._hwIssueUrl(kinds, r), "_blank", "noopener");
           const a = document.createElement("a");
           a.href = URL.createObjectURL(new Blob([JSON.stringify(r, null, 2)], { type: "application/json" }));
           a.download = `homepower-hardware-report-${this._today()}.json`;
