@@ -107,10 +107,10 @@ async def main():
     sent.clear()
     real_av = coord._apply_and_verify
 
-    async def av(a, st, want, diffs):
+    async def av(a, st, want, diffs, again=False):
         if a.config.device_id == "a":
             raise RuntimeError("bookkeeping bug")
-        return await real_av(a, st, want, diffs)
+        return await real_av(a, st, want, diffs, again)
 
     coord._apply_and_verify = av
     for st in coord._snap.devices.values():
