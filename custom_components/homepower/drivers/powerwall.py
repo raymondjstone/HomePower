@@ -149,12 +149,13 @@ class PowerwallDriver:
         """Each cycle while HomePower may write: a charge to 81-99 % has its grid charging switched off at the target, and a
         reserve lowered or an operation mode changed elsewhere (the Tesla app) is set again while HomePower holds the battery
         (#1194). One raised there (a storm coming) stays: it is held, or charged, all the same."""
-        soc = num(self._value("soc"))
+        soc, now = num(self._value("soc")), num(self._value("reserve"))
+        step = 1 if (self._watts("power") or 0) >= GIVING_W else HOLD_STEP_PCT
         if ((self.orig or {}).get("held") == "hold" and (at := num((self.orig or {}).get("wrote"))) is not None and soc is not None
-                and at + (1 if (self._watts("power") or 0) >= GIVING_W else HOLD_STEP_PCT) <= soc <= 100 and time.monotonic() - self._put_at >= LAG_S):
+                and at + step <= soc <= 100 and (now is None or now < soc) and time.monotonic() - self._put_at >= LAG_S):
             await self.apply(Desired(Mode.HOLD))                # what the sun adds while it is held is held too (#1200)
             return
-        wrote, now, mode = num((self.orig or {}).get("wrote")), num(self._value("reserve")), self._value("mode")
+        wrote, mode = num((self.orig or {}).get("wrote")), self._value("mode")
         if wrote is not None and now is not None and time.monotonic() - self._put_at >= AGAIN_S and (now < wrote or mode not in (None, SELF)):
             _LOGGER.info("%s: its reserve or mode was changed elsewhere (%s %%, %s): set again", self.config.device_id, now, mode)
             self._put_at = time.monotonic()

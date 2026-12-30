@@ -553,6 +553,11 @@ def test_powerwall_holds_what_the_sun_adds(monkeypatch):
         hass.st[PW_ENT["power"]] = NS(state=w, attributes={"unit_of_measurement": "kW"})
         run(d.renew())
         assert hass.st["number.pw_reserve"].state == want, (level, w)
+    hass.st["number.pw_reserve"] = NS(state="80", attributes={})          # raised in the Tesla app: not lowered to what the sun adds
+    hass.st["sensor.pw_charge"] = NS(state="60", attributes={})
+    clock[0] += 400
+    run(d.renew())
+    assert hass.st["number.pw_reserve"].state == "80"
 
 
 def test_powerwall_reserve_is_never_between_80_and_100():
