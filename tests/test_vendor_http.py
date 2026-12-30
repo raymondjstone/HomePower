@@ -306,12 +306,15 @@ class FakeIndevolt(FakeServer):
         self.mode = 4
         self.cmd = [0, 0, 0]
         self.accept = True
+        self.state = None
 
     def handle(self, method, path, query, body):
         q = json.loads(unquote(parse_qs(query, keep_blank_values=True).get("config", ["{}"])[0])) if query else {}
         if path == "/rpc/Indevolt.GetData":
             vals = {6000: -800, 6002: 57, 7101: self.mode, 2278: 900, 667: 100, 1501: 400, 9012: 22, 6006: 10, 6007: 8,
                     114: 2400, 115: 2400, 1: "YZ-E2000G2"}
+            if self.state is not None:
+                vals[6000], vals[6001], vals[6002] = self.state
             return 200, {str(t): vals.get(t) for t in q["t"]}
         if path == "/rpc/Indevolt.SetData":
             assert q["f"] == 16 and q["t"] == 47015
@@ -392,6 +395,52 @@ def test_zendure_trimmed_limit_is_not_hems():
     run(d.read())
     with pytest.raises(LocalApiError, match="HEMS"):
         run(d.apply(Desired(Mode.DISCHARGE, 1200)))
+
+
+def test_indevolt_command_lost_in_a_restart_is_sent_again(monkeypatch):
+    """#1204: the realtime command is in the battery's working memory only, and cannot be read back."""
+    async def no_sleep(t):
+        return None
+    import hp.drivers.indevolt as iv
+    import hp.drivers.local_http as lh
+    monkeypatch.setattr(lh.asyncio, "sleep", no_sleep)
+    clock = [1000.0]
+    monkeypatch.setattr(iv, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
+    f = FakeIndevolt()
+    d = IndevoltDriver(cfg("indevolt"), f)
+
+    def later(s, state):
+        clock[0] += s
+        f.state, f.cmd = state, [0, 0, 0]
+        run(d.read())
+        run(d.renew())
+        return f.cmd
+    lost = [0, 0, 0]
+    assert later(900, (0, 1000, 40)) == lost                          # nothing was asked of it
+    run(d.apply(Desired(Mode.CHARGE, 1000, target_soc=90)))
+    assert later(200, (0, 1000, 40)) == lost                          # it may just be slow
+    assert later(200, (-1000, 1001, 40)) == lost                      # charging
+    assert later(200, (0, 1000, 90)) == lost                          # where it was to stop
+    assert later(200, (0, 1000, 40)) == [1, 1000, 90]
+    assert later(200, (0, 1000, 40)) == lost                          # not at every cycle
+    assert later(200, (0, 1000, None)) == [1, 1000, 90]
+    run(d.apply(Desired(Mode.DISCHARGE, 1000, reserve_soc=20)))
+    assert later(400, (0, 1000, 20)) == lost and later(1, (0, 1000, 21)) == [2, 1000, 20]
+    f.accept = False
+    with pytest.raises(LocalApiError):
+        later(400, (0, 1000, 60))
+    assert f.cmd == [2, 1000, 20]
+    f.accept = True
+    assert later(200, (0, 1000, 60)) == lost and later(200, (0, 1000, 60)) == [2, 1000, 20]     # tried again, not at once
+    f.accept = False
+    with pytest.raises(LocalApiError):
+        run(d.apply(Desired(Mode.CHARGE, 500)))
+    f.accept = True
+    assert later(900, (0, 1000, 60)) == lost                          # one that failed: the controller sends it, not the old one
+    run(d.apply(Desired(Mode.CHARGE, 0)))
+    assert later(900, (0, 1000, 60)) == lost
+    run(d.apply(Desired(Mode.HOLD)))
+    assert later(900, (0, 1000, 60)) == lost
 
 
 def test_left_over_from_before_a_restart_is_handed_back(monkeypatch):

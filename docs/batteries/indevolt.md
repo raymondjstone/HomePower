@@ -36,6 +36,9 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Discharge at P W | 47015 = [2, P, reserve SOC]. |
 | Hold, Auto | 47015 = [0, 0, 0] (stop). |
 
+The command cannot be read back and is lost when the battery restarts: one that reports it stands still (6001 = 1000), short of the
+charge level it was to stop at, is sent the command again every 5 minutes.
+
 HomePower never writes the work mode (it is kept in flash): put the battery in Realtime mode in the Indevolt app.
 
 HomePower keeps the command it sent across a restart: a command left running after a restart reads as Hold, so it is stopped.
