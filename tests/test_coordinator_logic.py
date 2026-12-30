@@ -74,6 +74,7 @@ def eco_cfg(power_control=False):
 
 def bare(manager=None):
     c = Coord.__new__(Coord)
+    c._epoch = 0.0
     c.manager = manager or FakeManager()
     c.rate_learner, c.traces, c.budget = RateLearner(), CommandTrace(), CommandBudget()
     c.plan_log, c.zero_seen = PlanLog(), coordinator.ZeroSeen()
@@ -843,6 +844,7 @@ def test_one_battery_that_cannot_be_shown_does_not_blank_the_view_for_the_others
     out = c.devices_view()
     assert out["good"]["online"] and out["good"]["soc"] == 55.0 and "view_error" not in out["good"]
     assert out["bad"] == {**out["bad"], "online": False, "view_error": True}
+    assert set(c.devices_view(only="good")) == {"good"}
 
 
 def test_one_battery_whose_alerts_fail_does_not_silence_the_others(monkeypatch):
@@ -1813,3 +1815,158 @@ def test_keeping_energy_for_dearer_hours_counts_the_solar_forecast_in_when_asked
     for goals, ceilings, want in (([], {}, "none"), ([goal], {}, "grid"), ([goal], room, "rest"), ([sunny], {}, "rest")):
         c.goals, c.solar_room = goals, ceilings
         assert c._sun_refill(t0) == want, (goals, ceilings)
+
+
+def test_a_price_list_is_read_again_only_when_it_may_have_changed(monkeypatch):
+    from datetime import datetime, timezone
+    from hp import coord_prices
+    from hp.core.rates import RateTable, Slot
+    clock, reads, real = [1000.0], [], coord_prices.parse_rates
+    monkeypatch.setattr(coord_prices, "_time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(coord_prices, "parse_rates", lambda *a: reads.append(1) or real(*a))
+    parsed = coordinator.HomePowerCoordinator._parsed
+    rows = [{"start": "2026-11-18T00:00:00+00:00", "end": "2026-11-18T00:30:00+00:00", "value": 0.1}]
+    st, me = types.SimpleNamespace(state="0.1", attributes={"rates": rows}), types.SimpleNamespace()
+    first = parsed(me, "sensor.a", st)
+    first.clear()                                             # what is handed out is the caller's own
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.1] and len(reads) == 1
+    rows[0]["value"] = 0.2                                    # changed in place: seen within a minute
+    clock[0] += coord_prices.PARSED_FOR_S
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.2] and len(reads) == 2
+    st = types.SimpleNamespace(state="0.1", attributes={"rates": [{**rows[0], "value": 0.3}]})      # a new state: at once
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.3] and len(reads) == 3
+    assert parsed(me, "sensor.b", types.SimpleNamespace(state="1", attributes={})) == []
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.3] and len(reads) == 4
+
+    # and the unit is worked out once for a table, again when the sensor says another one
+    asked, real_unit = [], coord_prices.unit_of
+    monkeypatch.setattr(coord_prices, "unit_of", lambda *a: asked.append(1) or real_unit(*a))
+    states = {"sensor.a": types.SimpleNamespace(state="0.1", attributes={})}
+    me = types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="auto", export_price=None, export_rates_entity=""),
+                               _rates_entity=lambda: "sensor.a", hass=types.SimpleNamespace(states=states))
+    t0 = datetime(2026, 11, 18, tzinfo=timezone.utc)
+    table, unit = RateTable([Slot(t0, t0.replace(hour=1), 0.1)]), coordinator.HomePowerCoordinator._unit
+    assert unit(me, table) == unit(me, table) == "main" and len(asked) == 1
+    states["sensor.a"] = types.SimpleNamespace(state="10", attributes={"unit_of_measurement": "p/kWh"})
+    assert unit(me, table) == "pence" and len(asked) == 2
+    assert unit(me, RateTable(table.slots)) == "pence" and unit(me, None) == "pence" and len(asked) == 4
+
+
+def test_a_month_that_is_over_is_reported_once_a_day(monkeypatch):
+    from datetime import datetime
+    from hp import coord_alerts
+    from hp.core import monthly
+    asked, real = [], monthly.month_report
+    monkeypatch.setattr(monthly, "month_report", lambda m, *a: asked.append(m) or real(m, *a))
+    days = {f"2026-{m:02d}-05": {"value": 2.0, "cost": 1.0, "discharged": 3.0} for m in (9, 10, 11)}
+    co2 = {"2026-10": 7.0}
+    me = types.SimpleNamespace(adapters=[], ledger=types.SimpleNamespace(days=days), daily=types.SimpleNamespace(days={}),
+                               settings=types.SimpleNamespace(currency="£"), month_archive=types.SimpleNamespace(months={}), carbon_month_kg=co2.get)
+    def reports(day):
+        return coord_alerts.AlertsMixin.monthly_reports(me, datetime(2026, 11, day, 12))
+    days["2027-11-05"] = dict(days["2026-11-05"])       # written while the clock was a year ahead: no month of its own yet
+    first = reports(6)
+    assert [r["month"] for r in first] == ["2026-11", "2026-10", "2026-09"] == asked and first[1]["co2_kg"] == 7.0
+    asked.clear()
+    co2.clear()                                         # (the CO2 report switched off: not left in what was kept)
+    days["2026-11-05"]["value"] = 5.0
+    again = reports(6)
+    assert asked == ["2026-11"] and again[0]["saved"] == 4.0 and "co2_kg" not in again[1]
+    asked.clear()
+    me.month_archive.months["2026-10"] = {"days": 1}    # its kept report is another one now
+    reports(6)
+    assert asked == ["2026-11", "2026-10"]
+    asked.clear()
+    me.settings.currency = "€"
+    assert "€" in reports(6)[2]["text"] and len(asked) == 3
+    asked.clear()
+    reports(7)
+    assert len(asked) == 3
+
+
+def _priced(monkeypatch, unit, typed, scale=1.0, listed=True, export=None, now=0.28, **more):
+    """A coordinator's prices with a rates sensor (7p from 00:30 to 05:30, else 28p; `unit`, figures x `scale`) and typed ones:
+    (now, cheap now, 26 hours on, export, wear), in pounds."""
+    from datetime import datetime, timedelta, timezone
+    from hp.coord_prices import PricesMixin
+    noon = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    dt = PricesMixin._base_rates.__globals__["dt_util"]
+    attrs = {"unit_of_measurement": unit} if unit else {}
+    if listed:
+        attrs["rates"] = [{"start": (noon + timedelta(minutes=30 * i - 720)).isoformat(), "value_inc_vat": (0.07 if 1 <= i < 11 else 0.28) * scale}
+                          for i in range(48)]
+    states = {"sensor.in": types.SimpleNamespace(state=str(now * scale), attributes=attrs)}
+    if export:
+        states["sensor.out"] = types.SimpleNamespace(state="unknown", attributes={"unit_of_measurement": export})
+    me = PricesMixin.__new__(PricesMixin)
+    me.hass, me.manager = types.SimpleNamespace(states=states), types.SimpleNamespace(anker=None)
+    me.tariff_bands = me._tariff = me._tariff_key = me._exp_table = None
+    me._price_lists, me._prices_seen, me._dispatch_last, me._event_seen = {}, {}, ("", []), {}
+    from hp.core.settings import build
+    me.settings = build({"rates_entity": "sensor.in", "export_rates_entity": "sensor.out" if export else "", "offpeak_start": "00:30",
+                         "offpeak_end": "05:30", **dict(zip(("price_peak", "price_offpeak", "export_price", "wear_cost"), typed)), **more})
+    monkeypatch.setattr(dt, "now", lambda tz=None: noon)
+    monkeypatch.setattr(dt, "utcnow", lambda: noon, raising=False)
+    r = me._base_rates()
+    p = me._price_now(r, noon)
+    return tuple(x if x is None or isinstance(x, bool) else round(x, 5) for x in (
+        p, me._is_cheap(r, noon, p), me._price_now(r, noon + timedelta(hours=26)), me._export_price_now(r, noon), me._wear(r)))
+
+
+def test_prices_typed_in_another_unit_than_the_sensors_are_read_in_their_own(monkeypatch):
+    def priced(*a, **k):
+        return _priced(monkeypatch, *a, **k)
+    pence, pounds, right = (28, 7, 15, 2), (0.28, 0.07, 0.15, 0.02), (0.28, False, 0.28, 0.15, 0.02)
+    for listed in (True, False):
+        for unit, scale in (("GBP/kWh", 1.0), ("p/kWh", 100.0), ("GBP/MWh", 1000.0)):
+            for typed in (pence, pounds):
+                assert priced(unit, typed, scale, listed) == right, (unit, typed, listed)
+    # a sensor that names no unit: its own list tells, whatever is typed beside it
+    for typed in (pence, pounds):
+        assert priced(None, typed, 1.0) == right and priced(None, typed, 100.0) == right, typed
+    assert priced(None, pounds, 100.0, listed=False) == right
+    # ... or the export sensor's unit
+    assert priced(None, pence, 1.0, listed=False, export="GBP/kWh") == right
+    # only an export price typed; nothing typed
+    assert priced("GBP/kWh", (None, None, 15)) == (0.28, False, None, 0.15, 0.0)
+    assert priced("GBP/kWh", ()) == (0.28, False, None, None, 0.0)
+    # only the wear typed: a few pence, never £2 a kWh, nor a fiftieth of a penny
+    for unit, scale in (("GBP/kWh", 1.0), ("p/kWh", 100.0)):
+        for wear in (2, 0.02):
+            assert priced(unit, (None, None, None, wear), scale)[4] == 0.02, (unit, wear)
+    assert priced("p/kWh", (None, None, None, 0.5), 100.0)[4] == 0.005 and priced("HUF/kWh", (None, None, None, 5), 100.0)[4] == 5.0
+    # where a kWh costs 5 or more of the main unit, a typed 36 is that; so is a plain 4.1 anywhere
+    assert priced("HUF/kWh", (36, 20, 15, 2), 100.0) == (28.0, False, 36.0, 15.0, 2.0)
+    assert priced("GBP/kWh", (4.1, 2))[2] == 4.1
+    # Settings > Rates are in: as chosen, for all of them
+    assert priced("GBP/kWh", pounds, rates_unit="main") == right and priced("p/kWh", pence, 100.0, rates_unit="pence") == right
+
+
+def test_the_currency_chosen_tells_when_the_sensor_is_not_there_to():
+    from hp.coord_prices import typed_scale
+    s = types.SimpleNamespace(price_peak=36, export_rates_entity="", currency="Ft")
+    me = types.SimpleNamespace(settings=s, _rates_entity=lambda: "sensor.in", hass=types.SimpleNamespace(states={}),
+                               _prices_seen={"sensor.in": ([], "main")})
+    assert typed_scale(me, []) == 1.0           # (gone, its last prices in main units: forints here)
+    s.currency = "£"
+    assert typed_scale(me, []) == 0.01
+
+
+def test_an_export_sensor_that_names_no_unit_beside_an_import_sensor_that_does():
+    from datetime import datetime, timedelta, timezone
+    from hp.core.rates import RateTable, Slot
+    t0 = datetime(2026, 11, 18, tzinfo=timezone.utc)
+
+    def day(price, n=48):
+        return RateTable([Slot(t0 + timedelta(minutes=30 * i), t0 + timedelta(minutes=30 * i + 30), price) for i in range(n)])
+
+    def sells(unit, imp, out):
+        c = bare()
+        c.settings = types.SimpleNamespace(rates_unit="auto", export_rates_entity="sensor.out", export_price=None, currency="£")
+        c._rates_entity = lambda: "sensor.in"
+        c.hass = types.SimpleNamespace(states={"sensor.in": types.SimpleNamespace(state="1", attributes={"unit_of_measurement": unit})})
+        c._exp_table = out
+        return c._export_price_now(day(imp), t0)
+    assert sells("GBP/kWh", 0.28, day(15.0)) == sells("GBP/kWh", 0.28, day(15.0, 1)) == 0.15
+    assert sells("p/kWh", 28.0, day(0.15)) == sells("p/kWh", 28.0, day(15.0)) == sells("GBP/kWh", 0.28, day(0.15)) == 0.15
+    assert sells("p/kWh", 28.0, day(0.5, 1)) == 0.005           # half a penny for this half-hour, for all one price can tell

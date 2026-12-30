@@ -67,7 +67,7 @@ async def main():
 
         target, wrote = watched(S.BatteryTarget(c, h.entry, "a", "A"))
         view = {"a": {"decision": "auto", "mode": "auto", "online": True, "power_w": 0, "soc": 50}}
-        c.devices_view = lambda now=None: view
+        c.devices_view = lambda now=None, only=None: view
         for i in range(12):
             view["a"].update(power_w=i, soc=50 + i / 10)
             cycle(target)

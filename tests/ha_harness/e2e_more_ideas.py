@@ -408,6 +408,13 @@ async def main():
     assert said(r) == "Backup mode is off." and not mgr.backup
     r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "on"}})
     assert said(r) == "HomePower is paused." and mgr.paused
+    # no state, or one that is neither on nor off, is refused: it is not "run again" (#1223)
+    for slots in ({}, {"state": {"value": "ON"}}, {"state": {"value": None}}, {"state": {}}):
+        try:
+            await I.async_handle(hass, "test", V.PAUSE, slots)
+            raise AssertionError(f"taken as off: {slots}")
+        except I.InvalidSlotInfo:
+            assert mgr.paused
     r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "off"}})
     assert said(r) == "HomePower is running again." and not mgr.paused
     # the replies when nothing is known

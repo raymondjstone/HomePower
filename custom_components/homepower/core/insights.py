@@ -230,6 +230,7 @@ def drop_impossible(usage: "UsageHistory", daily: DailyStats) -> float:
             for i, v in enumerate(d.get(key) or []):
                 if v > IMPOSSIBLE_HALF_HOUR_KWH:
                     d[key][i] = 0.0
+                    usage.kept.pop(day, None)
                     if key == "pv":
                         removed += v
                         if day in daily.days:
@@ -244,6 +245,7 @@ class UsageHistory:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, list[float]]] = {}
+        self.kept: dict[str, dict[str, list[float]]] = {}       # the days as last saved, but for those changed since
         def num(x: Any) -> float:
             f = float(x)
             if f != f or f in (float("inf"), float("-inf")):
@@ -272,7 +274,9 @@ class UsageHistory:
         """`port_kwh`: used by the sockets on the batteries' backup ports, which the house's load leaves out (#784)."""
         if import_kwh <= 0 and export_kwh <= 0 and load_kwh <= 0 and pv_kwh <= 0 and port_kwh <= 0:
             return
-        d = self.days.setdefault(t.strftime("%Y-%m-%d"), {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * 48})
+        day = t.strftime("%Y-%m-%d")
+        self.kept.pop(day, None)
+        d = self.days.setdefault(day, {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * 48})
         i = t.hour * 2 + t.minute // 30
         d["imp"][i] += import_kwh
         d["exp"][i] += export_kwh
@@ -285,7 +289,10 @@ class UsageHistory:
             del self.days[old]
 
     def dump(self) -> dict[str, Any]:
-        return {k: {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv", "port") if n in v} for k, v in self.days.items()}
+        """For the save, which Home Assistant waits for: a day that is over is not rounded again (200 of them: 40,000 figures)."""
+        self.kept = {k: self.kept.get(k) or {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv", "port") if n in v}
+                     for k, v in self.days.items()}
+        return dict(self.kept)
 
 
 # ---------------------------------------------------------------- weekly battery health
@@ -572,7 +579,8 @@ class HealthTrend:
         """`today`: the heat is only spoken of for today's readings (a battery that went quiet on a hot day is not still
         "at 66 °C today" a week later)."""
         d = self.days.get(did, {})
-        keys = sorted(d)
+        # (a day after today: written while the clock was wrong. Taken as the newest, nothing would be said until it came, #1225)
+        keys = sorted(k for k in d if today is None or k <= today)
         if not keys:
             return None
         last = d[keys[-1]]
@@ -751,6 +759,7 @@ class PlanLog:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[float]]]] = {}
+        self.kept: dict[str, dict[str, dict[str, list[float]]]] = {}     # as UsageHistory.kept
         from .energy import is_day
         for day, devs in (data.items() if isinstance(data, dict) else ()):
             for did, r in (devs.items() if isinstance(devs, dict) and is_day(day) else ()):
@@ -768,7 +777,9 @@ class PlanLog:
     def add(self, t: datetime, did: str, planned_w: float | None, actual_w: float | None) -> None:
         if planned_w is None and actual_w is None:
             return
-        r = self.days.setdefault(t.strftime("%Y-%m-%d"), {}).setdefault(did, {k: [0.0] * 48 for k in self.KEYS})
+        day = t.strftime("%Y-%m-%d")
+        self.kept.pop(day, None)
+        r = self.days.setdefault(day, {}).setdefault(did, {k: [0.0] * 48 for k in self.KEYS})
         i = t.hour * 2 + t.minute // 30
         if planned_w is not None:
             r["ps"][i] += planned_w
@@ -781,6 +792,11 @@ class PlanLog:
                 r["nt"][i] += 1
         for old in sorted(self.days)[:-self.KEEP_DAYS]:
             del self.days[old]
+
+    def forget(self, did: str) -> None:
+        self.kept.clear()
+        for devs in self.days.values():
+            devs.pop(did, None)
 
     def view(self, did: str, now: datetime, hours: int = 24) -> dict[str, Any]:
         """The last `hours` hours as half-hour rows [start iso, planned W, actual W] (None = no reading), plus how closely
@@ -806,4 +822,6 @@ class PlanLog:
         return {"rows": rows, "match_pct": round(100 * (1 - num / den)) if both >= 4 and den > 0 else None}
 
     def dump(self) -> dict[str, Any]:
-        return {d: {did: {k: [round(x, 1) for x in v] for k, v in r.items()} for did, r in devs.items()} for d, devs in self.days.items()}
+        self.kept = {d: self.kept.get(d) or {did: {k: [round(x, 1) for x in v] for k, v in r.items()} for did, r in devs.items()}
+                     for d, devs in self.days.items()}
+        return dict(self.kept)

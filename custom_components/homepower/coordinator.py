@@ -161,6 +161,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._solar_at, self._solar_busy, self._solar_pruned = -1e9, False, ""
         self._started = False
         self._began = _time.monotonic()   # a battery not read since start-up counts its failed reads from here
+        self._epoch = _time.time() - self._began       # see _wall
         self._read_fails: dict[str, str] = {}   # why a battery's read last ended in an error or ran out of time (_read)
         self._slow_fail: set[str] = set()         # batteries whose last read failed and took longer than BRIEF_S (#1020)
         self._reading: dict[str, tuple[DeviceAdapter, asyncio.Task[Actual], float]] = {}     # their reads still under way
@@ -699,8 +700,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             bad["soc"] = None        # no charge level (a register's 65535, a wrong scale): read as full it would pass the floor
         return _replace(act, **bad) if bad else act
 
+    def _wall(self, mono: float | None = None) -> float:
+        """The time in seconds that waits and energy are counted by: the clock at the start and the time gone by since. Not the
+        clock itself: put right by an hour (no network time at the start), all that waits by it stood still for that hour (#1226)."""
+        return float(self._epoch + (_time.monotonic() if mono is None else mono))
+
     async def _async_update_data(self) -> Snapshot:
-        now, mono, wall = dt_util.now(), _time.monotonic(), _time.time()
+        now, mono = dt_util.now(), _time.monotonic()
+        wall = self._wall(mono)
         adapters = list(self.adapters)   # a snapshot: the panel can add/remove batteries while we await I/O
         await self.glow_local.async_ensure(self.hass)     # a Glow display's MQTT feed, once there is a broker
         reads, _ = await asyncio.gather(asyncio.gather(*(self._read(a, cycle=True) for a in adapters)), self._read_meters())
@@ -1131,7 +1138,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if not a.config.caps.power_control and want.mode in (Mode.CHARGE, Mode.HOLD):
                 room = want.mode is Mode.HOLD or (st.actual.soc is None or st.actual.soc < (want.target_soc or 95) - 3) and not st.actual.not_charging
                 if room:
-                    self.traces.start(did, want.mode.value, _time.time(), dt_util.now().isoformat(), st.actual.soc, st.actual.power_w,
+                    self.traces.start(did, want.mode.value, self._wall(), dt_util.now().isoformat(), st.actual.soc, st.actual.power_w,
                                       a.config.caps.max_charge_w)
                 else:
                     self.traces.cancel(did)

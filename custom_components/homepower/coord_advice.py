@@ -76,6 +76,7 @@ class AdviceMixin:
         _init_extras: Any
         extras_dump: Any
         _forget_extras: Any
+        _wall: Callable[[], float]
         _watch_extras: Any
         _extras_messages: Any
         extras_view: Any
@@ -106,7 +107,7 @@ class AdviceMixin:
 
     def advice_dump(self) -> dict[str, Any]:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
-                "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump(),
+                "frost": self.frost.dump(), "runs": self.appliance_runs.dump(_time.time() - self._wall()), "power_eff": self.power_eff.dump(),
                 "out_log": self.out_log.dump(), "recent": recent.dump(dt_util.utcnow(), _time.monotonic(), self._load_seen,
                                                                       self._event_seen, self._storm_until, self._advice_weather,
                                                                       self._dispatch_last),

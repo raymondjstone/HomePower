@@ -194,6 +194,7 @@ class SocketLog:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, Any]]] = {}
+        self.kept: dict[str, dict[str, dict[str, Any]]] = {}        # the days as last saved, but for those changed since (#1222)
         for day, socks in (data or {}).items():
             if not is_day(day) or not isinstance(socks, dict):
                 continue
@@ -211,6 +212,7 @@ class SocketLog:
     def add(self, day: str, slot: int, sid: str, kwh: float, price: float | None) -> None:
         if kwh <= 0 or kwh != kwh or not 0 <= slot < 48:
             return
+        self.kept.pop(day, None)
         d = self.days.setdefault(day, {}).setdefault(sid, {"kwh": [0.0] * 48, "cost": 0.0, "priced": 0.0})
         d["kwh"][slot] += kwh
         if price is not None and price == price:
@@ -221,11 +223,13 @@ class SocketLog:
 
     def move(self, sid: str, to: str) -> None:
         """A socket now known by another id (#778): its days go with it."""
+        self.kept.clear()
         for socks in self.days.values():
             if sid in socks:
                 socks[to] = socks.pop(sid)
 
     def forget(self, sid: str) -> None:
+        self.kept.clear()
         for socks in self.days.values():
             socks.pop(sid, None)
 
@@ -248,5 +252,6 @@ class SocketLog:
                 "days": [{"day": k, "kwh": round(sum(((self.days.get(k) or {}).get(sid) or {"kwh": [0.0]})["kwh"]), 3)} for k in past]}
 
     def dump(self) -> dict[str, Any]:
-        return {day: {sid: {"kwh": [round(x, 5) for x in v["kwh"]], "cost": round(v["cost"], 4), "priced": round(v["priced"], 5)}
-                      for sid, v in socks.items()} for day, socks in self.days.items()}
+        self.kept = {day: self.kept.get(day) or {sid: {"kwh": [round(x, 5) for x in v["kwh"]], "cost": round(v["cost"], 4), "priced": round(v["priced"], 5)}
+                                                 for sid, v in socks.items()} for day, socks in self.days.items()}
+        return dict(self.kept)

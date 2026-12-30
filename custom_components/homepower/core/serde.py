@@ -423,6 +423,15 @@ def goal_from_dict(d: dict[str, Any]) -> Goal:
     )
 
 
+def sound_lists(row: dict[str, Any]) -> dict[str, Any]:
+    """A saved goal or schedule with its lists as lists: the live view and the panel go through them without looking (#1229)."""
+    try:
+        days = sorted({int(x) for x in row.get("days", ALL_DAYS)})
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValidationError("invalid weekdays") from e
+    return {**row, "device_ids": sorted(_ids(row.get("device_ids"))), "days": days}
+
+
 def goal_to_dict(g: Goal) -> dict[str, Any]:
     return {
         "id": g.id, "device_ids": sorted(g.device_ids), "target_soc": g.target_soc,

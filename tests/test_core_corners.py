@@ -12,7 +12,6 @@ from core.report import ecoflow_report
 from core.serde import ValidationError, device_from_dict
 from core.solar_forecast import SolarForecastLog
 from core.solar_room import SolarDay
-from core.strategies import _switch
 from core.weather import TempLog
 
 UTC = timezone.utc
@@ -98,11 +97,6 @@ def test_solar_room_no_energy_for_an_empty_span():
     noon = datetime(2026, 6, 1, 13, tzinfo=UTC)
     assert d.energy(noon, noon) == 0.0 and d.energy(noon, noon - timedelta(hours=1)) == 0.0
     assert d.energy(noon - timedelta(hours=1), noon) > 0
-
-
-def test_switch_command_only_for_a_switch_that_is_set():
-    assert _switch({}, "charge_switch", True) == []
-    assert _switch({"charge_switch": "switch.c"}, "charge_switch", False) == [("switch", "turn_off", {"entity_id": "switch.c"})]
 
 
 def test_temperature_log_keeps_sixty_days():

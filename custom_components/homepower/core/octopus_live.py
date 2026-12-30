@@ -129,7 +129,10 @@ def _windows_at(spans: list[tuple[datetime, datetime, float]], price: float, tz:
     """The local times of day the spans at `price` cover, back-to-back ones joined, one over midnight made whole."""
     windows: list[tuple[str, str]] = []
     for a, b, _p in sorted((s for s in spans if s[2] == price), key=lambda s: s[0]):
-        sa, sb = a.astimezone(tz).strftime("%H:%M"), b.astimezone(tz).strftime("%H:%M")
+        la, lb = a.astimezone(tz), b.astimezone(tz)
+        if lb.replace(tzinfo=None) <= la.replace(tzinfo=None):     # it ends as the clocks go back: 01:30 to 02:00, not to 01:00 (#1228)
+            lb = la + (b.astimezone(timezone.utc) - a.astimezone(timezone.utc))
+        sa, sb = la.strftime("%H:%M"), lb.strftime("%H:%M")
         if windows and windows[-1][1] == sa:
             windows[-1] = (windows[-1][0], sb)         # back to back: one window
         else:

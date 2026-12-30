@@ -114,6 +114,9 @@ class _Handler(intent.IntentHandler):
 
     async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
         state = str(((intent_obj.slots or {}).get("state") or {}).get("value") or "") or None
+        # (Home Assistant leaves the check to the handler: without it a request with no state, or "ON", was taken as off, #1223)
+        if self.intent_type in (BACKUP, PAUSE) and state not in ("on", "off"):
+            raise intent.InvalidSlotInfo(f"Received invalid slot info for {self.intent_type}: state must be on or off")
         if self.intent_type == BACKUP:
             await self.coord.manager.set_backup(state == "on")
         elif self.intent_type == PAUSE:

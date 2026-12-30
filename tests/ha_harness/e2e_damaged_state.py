@@ -85,6 +85,15 @@ async def main():
     good = {**GOOD_DEVICE, "kind": "ecoflow_stream_ultra_x", "capacity_wh": 5000, "max_charge_w": 2000, "max_discharge_w": 800, "min_soc": 10}
     mgr, coord = await start({"devices": [good], "tests": {"e": True, "f": {"ok": True}}})       # a test result that is not one (#651)
     assert mgr.tests == {"f": {"ok": True}}, mgr.tests
+    # a goal or schedule whose list of batteries or weekdays is not one (#1229): left out, never taken as "all batteries"; the rest stay
+    row = {"name": "n", "start": "01:00", "end": "05:00", "mode": "charge", "by": "07:00", "target_soc": 90, "enabled": True}
+    rows = [{**row, "id": "ok", "device_ids": ["e"], "days": [1, 0]}, {**row, "id": "none", "device_ids": None}, {**row, "id": "bad", "device_ids": 5},
+            {**row, "id": "days", "device_ids": [], "days": 1.5}]
+    mgr, coord = await start({"devices": [good], "goals": rows, "schedules": rows})
+    assert list(mgr.goals) == list(mgr.schedules) == ["ok", "none"], (mgr.goals, mgr.schedules)
+    assert mgr.goals["ok"]["days"] == [0, 1] and mgr.goals["none"]["device_ids"] == [] and mgr.goals["none"]["days"] == [0, 1, 2, 3, 4, 5, 6]
+    await coord._async_update_data()
+    assert coord.view()
     for _ in range(120):
         saved = {"devices": [good], **{k: j(1) for k in rnd.sample(fields, rnd.randint(1, 12))}}
         options = {k: rnd.choice(junk + ["25:00", "false"]) for k in rnd.sample(list(DEFAULTS), rnd.randint(0, 4))}

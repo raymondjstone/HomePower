@@ -254,3 +254,26 @@ def test_the_held_energy_reaches_the_sockets_totals():
     cycle(3650, 108.0, stale=True)
     c.set_sockets([sock("lamp")])
     assert not c._socket_gaps._gaps, "a socket taken away leaves nothing behind"
+
+
+def test_a_save_of_the_sockets_energy_keeps_the_finished_days_and_misses_no_change():
+    import random
+    from core.sockets import SocketLog
+    r, log = random.Random(4), SocketLog()
+
+    def fresh():
+        return {d: {s: {"kwh": [round(x, 5) for x in v["kwh"]], "cost": round(v["cost"], 4), "priced": round(v["priced"], 5)}
+                    for s, v in socks.items()} for d, socks in log.days.items()}
+    for n in range(600):
+        log.add(f"2026-11-{1 + n // 40 + r.randint(0, 1):02d}", r.randrange(48), r.choice("abc"), r.random() / 7, r.choice([None, 0.3]))
+        if n % 97 == 0:
+            log.move("c", "d")
+        if n % 211 == 0:
+            log.forget("b")
+        if n % 5 == 0:
+            assert log.dump() == fresh()
+    last = max(log.days)
+    was = log.dump()
+    log.add(last, 3, "a", 1.0, None)
+    now = log.dump()
+    assert now[last] is not was[last] and all(now[d] is was[d] for d in was if d != last)

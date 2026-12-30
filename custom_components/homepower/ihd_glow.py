@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 import asyncio
 import json
 import logging
+import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -159,7 +160,7 @@ class GlowAccount:
         self._lock = asyncio.Lock()
         self._stopped = False
         self._unsub: Callable[[], None] | None = None
-        self._next_try: datetime | None = None
+        self._next_try: float | None = None       # (monotonic time: the clock may be put right meanwhile, #1226)
         self._task: asyncio.Task[None] | None = None
         self._mqtt_unsub: Callable[[], None] | None = None
         self._mqtt_trying = False
@@ -232,7 +233,7 @@ class GlowAccount:
         if self.status == "auth_failed":
             return                 # until the login is saved again: never try a refused password every minute
         if not self.ready:
-            if self._next_try is not None and dt_util.utcnow() >= self._next_try:
+            if self._next_try is not None and time.monotonic() >= self._next_try:
                 self._spawn(self._setup())
             return
         self._spawn(self.poll())
@@ -258,7 +259,7 @@ class GlowAccount:
             raise
         except (GlowError, *MALFORMED) as err:
             self.status, self.error = "error", str(err)
-            self._next_try = dt_util.utcnow() + timedelta(seconds=RETRY_S)
+            self._next_try = time.monotonic() + RETRY_S
             _LOGGER.warning("Glow: could not read the account (tried again in 5 minutes): %s", err)
             return
         self.meters = meters

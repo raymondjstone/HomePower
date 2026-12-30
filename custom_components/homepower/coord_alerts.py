@@ -154,9 +154,24 @@ class AlertsMixin:
         from .core.monthly import month_report
 
         cap = sum(a.config.caps.capacity_wh for a in self.adapters)
-        months = sorted({k[:7] for k in list(self.ledger.days) + list(self.daily.days)}, reverse=True)[:n]
-        out = [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency,
-                                                       self.month_archive.months.get(m)))]
+        over = now.strftime("%Y-%m")        # (a month after this one: written while the clock was wrong, #1225)
+        months = sorted({m for k in (*self.ledger.days, *self.daily.days) if (m := k[:7]) <= over}, reverse=True)[:n]
+        # every live update asks: a month that is over is worked out once a day
+        about = (now.strftime("%Y-%m-%d"), cap, self.settings.currency, len(self.ledger.days), len(self.daily.days))
+        kept: dict[str, Any] = self.__dict__.setdefault("_months_was", {})
+        if kept.get("about") != about:
+            kept.clear()
+            kept["about"] = about
+        out = []
+        for m in months:
+            was = self.month_archive.months.get(m)
+            if m < over and m in kept and kept[m][0] is was:
+                r = kept[m][1]
+            else:
+                r = month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency, was)
+                kept[m] = (was, r)
+            if r:
+                out.append(dict(r))
         for r in out:                       # the CO2 the batteries and solar avoided, with that report on (#364)
             if (kg := self.carbon_month_kg(r["month"])) is not None:
                 r["co2_kg"] = kg

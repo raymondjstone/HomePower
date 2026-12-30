@@ -381,3 +381,13 @@ def test_a_few_watt_hours_at_the_standard_rate_are_not_a_day_to_explain():
     assert p.view() == [] and p.days["2026-12-29"]["kwh"] == 0.004
     p.add(now, 0.046, 0.2886, False, 35.3, {"a": "fixed_output"})
     assert [(r["day"], r["kwh"]) for r in p.view()] == [("2026-12-29", 0.05)]
+
+
+def test_a_run_under_way_is_carried_on_after_a_restart_when_the_clock_was_put_right_meanwhile():
+    from core.advice import RunLog
+    log, now = RunLog(), datetime(2026, 11, 3, 10, 0, tzinfo=timezone.utc)
+    log.power("sensor.p", now, 1000.0, 500.0, 0.0, 0.3)
+    log.power("sensor.p", now, 1060.0, 500.0, 60.0, 0.3)
+    again = RunLog(log.dump(86400.0))                              # the clock was a day behind at the start
+    again.power("sensor.p", now, 86400.0 + 1180.0, 500.0, 60.0, 0.3)
+    assert again.runs == {} and round(again.view("sensor.p")["now"]["kwh"], 4) == round(2 * 500 * 60 / 3.6e6, 3)

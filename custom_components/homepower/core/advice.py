@@ -645,8 +645,10 @@ class RunLog:
                 self._live[str(ent)] = _Live(finite(r.get("kwh")), finite(r.get("cost")), bool(r.get("priced", True)), str(r.get("start") or ""),
                                              t, _num(r.get("last_v")))
 
-    def dump(self) -> dict[str, Any]:
-        return {"runs": self.runs, "live": {e: asdict(x) for e, x in self._live.items()}}
+    def dump(self, clock_ahead_s: float = 0.0) -> dict[str, Any]:
+        """`clock_ahead_s`: how far the clock is ahead of the time readings are given by (it was put right since the start,
+        #1226): the times are saved as the clock has them, which is what the next start goes by."""
+        return {"runs": self.runs, "live": {e: {**asdict(x), "last_t": x.last_t + clock_ahead_s} for e, x in self._live.items()}}
 
     def keep_only(self, entities: set[str]) -> None:
         for ent in [e for e in self.runs if e not in entities]:

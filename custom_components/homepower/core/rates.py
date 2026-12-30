@@ -372,13 +372,16 @@ def _bucket(t: datetime) -> int:
     return t.hour * 2 + t.minute // 30
 
 
+MAX_LEVELS = 6       # more prices than this over the day: one that follows the market, not a set of rates
+
+
 def infer_offpeak(samples: list[tuple[datetime, float]], until: datetime, tz: tzinfo | None = None, min_days: float = 1.0,
                   min_spread: float = 0.2) -> InferredTariff | None:
     """Find the recurring cheap (night) window from a price sensor's history.
 
     `samples` are (changed_at, price) pairs; each price holds until the next change (the last until `until`).
     The history is read half-hour by half-hour in local time, the median price per time of day is taken, and the
-    longest run (it may wrap midnight) of below-midpoint half-hours is the cheap window. Returns None for a
+    longest run (it may wrap midnight) of half-hours at the lowest rate (with many prices: below the midpoint) is the cheap window. Returns None for a
     flat tariff, too little history, or prices that do not repeat as one block (e.g. a fully dynamic tariff)."""
     parsed: list[Any] = [(_dt(t, tz), p) for t, p in samples]
     pts: list[Any] = sorted(((t, p) for t, p in parsed if t is not None and p is not None), key=lambda x: x[0])
@@ -408,6 +411,11 @@ def infer_offpeak(samples: list[tuple[datetime, float]], until: datetime, tz: tz
     if hi <= 0 or (hi - lo) / abs(hi) < min_spread:
         return None
     mid = (lo + hi) / 2
+    levels = sorted(set(med))
+    if len(levels) <= MAX_LEVELS:
+        # a few rates, not a market price: the cheap one is the lowest (with any close to it). Flux's standard rate is half-way between its
+        # other two, so by the middle a penny's rounding made 21 hours a day the cheap ones (#1227)
+        mid = next(b for a, b in zip(levels, levels[1:]) if b - a >= (hi - lo) / MAX_LEVELS)
     cheap = [m < mid for m in med]
     for k in range(48):                           # a single odd half-hour inside a block is noise
         if not cheap[k] and cheap[k - 1] and cheap[(k + 1) % 48]:

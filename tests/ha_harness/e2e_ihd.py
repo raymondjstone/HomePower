@@ -368,7 +368,7 @@ async def main():
     assert acc.status == "error" and not acc.ready and acc._next_try is not None
     acc._tick()                                                     # not yet due
     fake.status.pop("virtualentity")
-    acc._next_try = dt_util.utcnow() - timedelta(seconds=1)
+    acc._next_try = 0.0
     acc._tick()
     await settle()
     assert acc.ready and acc.status == "ok"

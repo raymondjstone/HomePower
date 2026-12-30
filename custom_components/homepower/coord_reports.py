@@ -654,11 +654,13 @@ class ReportsMixin:
             }
         return out
 
-    def devices_view(self, now: datetime | None = None) -> dict[str, Any]:
-        """Per-battery part of the live view (also what the sensors' attributes are built from)."""
+    def devices_view(self, now: datetime | None = None, only: str | None = None) -> dict[str, Any]:
+        """Per-battery part of the live view (also what the sensors' attributes are built from; `only`: of this battery)."""
         now = now or dt_util.now()
         out = {}
         for a in self.adapters:
+            if only is not None and a.config.device_id != only:
+                continue
             try:
                 did = a.config.device_id
                 st = self._snap.devices.get(did) or DeviceStatus()
@@ -852,16 +854,15 @@ class ReportsMixin:
         from .core.tariff_guess import comparison_lines
 
         s, unit = self.settings, self._unit(rates)
-        peak = s.price_peak if s.price_peak is not None else (rates.peak if rates is not None else None)
-        cheap = s.price_offpeak if s.price_offpeak is not None else (rates.offpeak if rates is not None else None)
+        # (the table has the prices typed in Settings, in its own unit)
+        peak = rates.peak if rates is not None else s.price_peak
+        cheap = rates.offpeak if rates is not None else s.price_offpeak
         wins = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.windows if rates is not None else [])]
 
         def main(p: float | None) -> float | None:
             return None if p is None else round(to_main_units(p, unit), 4)
 
-        dear_p = getattr(s, "price_dear", None)                     # the peak rate in its hours (#421)
-        if dear_p is None and rates is not None:
-            dear_p = rates.dear                                     # (from the meter's price history, #612)
+        dear_p = rates.dear if rates is not None else getattr(s, "price_dear", None)      # the peak rate in its hours (#421)
         dear_w = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.dear_windows if rates is not None else [])]
         if peak is None and rates is not None and len(rates.slots) <= 1:   # a plain "price now" sensor (a Glow's rate)
             # (with a table of half-hourly prices, Agile say, one half-hour's price is no flat tariff: no line of your own)

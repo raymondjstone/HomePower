@@ -393,7 +393,7 @@ class BatteryTarget(_Base):
         return True
 
     def _shown(self) -> Any:
-        v = self.coordinator.devices_view().get(self._did) or {}
+        v = self.coordinator.devices_view(only=self._did).get(self._did) or {}
         return str([self.native_value] + [v.get(k) for k in ("decision", "desired_power_w", "mode", "online", "stale", "active_schedules",
                                                              "override", "last_error")])
 
@@ -402,7 +402,7 @@ class BatteryTarget(_Base):
 
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
-        v = self.coordinator.devices_view().get(self._did, {})
+        v = self.coordinator.devices_view(only=self._did).get(self._did, {})
         return {k: v.get(k) for k in ("decision", "desired_power_w", "mode", "soc", "power_w", "online", "stale",
                                      "active_schedules", "override", "last_error", "reason")}
 

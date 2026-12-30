@@ -516,8 +516,7 @@ class AccountingMixin:
         self.shadow.forget(did)
         self.trials.pop(did, None)
         self.firmware.forget(did)
-        for devs in self.plan_log.days.values():
-            devs.pop(did, None)
+        self.plan_log.forget(did)
 
     def _learn_rates(self, adapters: list[DeviceAdapter]) -> None:
         changed = False

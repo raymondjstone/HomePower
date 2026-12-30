@@ -28,6 +28,7 @@ from .core.profiles import PROFILE_BY_ID, right_charge_w
 from .core.serde import (check_new_device, check_watts,
     ValidationError,
     device_from_dict,
+    sound_lists,
     current_abilities,
     device_to_dict,
     fill_from_probe,
@@ -196,6 +197,13 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             return {r[id_key]: r for r in seq(key) if isinstance(r, dict) and isinstance(r.get(id_key), str)}
         self.devices, self.schedules, self.goals = rows("devices", "device_id"), rows("schedules", "id"), rows("goals", "id")
         self.devices = {k: right_charge_w(d) for k, d in self.devices.items()}
+        for what, table in (("schedule", self.schedules), ("goal", self.goals)):
+            for rid, row in list(table.items()):
+                try:                                            # (never guessed as "all batteries": it would move ones it was not for, #1229)
+                    table[rid] = sound_lists(row)
+                except ValidationError as err:
+                    del table[rid]
+                    _LOGGER.warning("a stored %s (%s) is damaged and was left out: %s", what, rid, err)
         self.meters = {}
         for mid, raw in rows("meters", "meter_id").items():   # checked once here: everything after can rely on their shape
             try:
