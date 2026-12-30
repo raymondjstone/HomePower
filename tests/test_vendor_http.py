@@ -383,6 +383,25 @@ def test_indevolt_direction_comes_from_its_state():
     assert a.power_w == -450 and a.temp_c == 28.1 and a.own_kwh is None and a.mode is Mode.AUTO
 
 
+def test_zendure_says_why_a_command_does_nothing():
+    """#1205: a PowerHub steers it, or its off-grid socket is in use."""
+    z = FakeZendure()
+    d = ZendureDriver(cfg("zendure"), z)
+    z.props.update({"outputPackPower": 0, "pass": 3, "gridOffPower": 98})
+    assert run(d.read()).not_charging is None                      # not asked to charge
+    run(d.apply(Desired(Mode.CHARGE, 500)))
+    assert "off-grid socket" in run(d.read()).not_charging
+    for k, v in (("outputPackPower", 480), ("pass", 0), ("gridOffPower", 0), ("inputLimit", 0)):
+        was = z.props[k]
+        z.props[k] = v
+        assert run(d.read()).not_charging is None, k
+        z.props[k] = was
+    z.props.update(powerhubStatus=1, inputLimit=0)
+    run(d.read())
+    with pytest.raises(LocalApiError, match="PowerHub"):
+        run(d.apply(Desired(Mode.CHARGE, 500)))
+
+
 def test_zendure_trimmed_limit_is_not_hems():
     """#471: the SolarFlow trims a limit to its own maximum; only a changed AC mode or a limit put to 0 is HEMS."""
     z = FakeZendure()

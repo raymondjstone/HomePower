@@ -1169,6 +1169,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         if a is None:
             return {"ok": False, "steps": [{"name": "find battery", "ok": False, "detail": "unknown battery"}]}
         steps: list[dict[str, Any]] = []
+        drv: Any = getattr(a, "driver", None)
         if device_id in self.testing:
             return {"ok": False, "steps": [{"name": "already testing", "ok": False, "detail": "a test of this battery is already running: wait for it to finish"}]}
         if self.manager.safe:
@@ -1180,6 +1181,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 return await asyncio.wait_for(coro, limit)
             except asyncio.TimeoutError as err:
                 raise RuntimeError(f"the battery did not answer within {limit:g} s") from err
+
+        async def fresh() -> Actual:
+            """What the battery says now: asked again, not its last answer repeated."""
+            if hasattr(drv, "_cache"):
+                drv._cache = None
+            return cast(Actual, await within(a.read()))
 
         def step(name: str, ok: bool, detail: str = "") -> bool:
             steps.append({"name": name, "ok": ok, "detail": detail})
@@ -1214,7 +1221,6 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 return {"ok": False, "steps": steps}
             want = a.fit(want)                      # (the least its number entity takes may be more than the test's power, #738)
             self._set_release(device_id, self._snap.devices[device_id], True)
-            drv = getattr(a, "driver", None)
             slow = not caps.power_control          # cloud batteries (EcoFlow) take a while to show a change
             if slow and want.mode is Mode.CHARGE and Mode.HOLD in caps.supported_modes:
                 # Guided check: first prove the simpler command (Hold) takes effect, then Charge.
@@ -1223,9 +1229,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 while held is None or (held.mode is not Mode.HOLD and waited_h < 45):
                     await asyncio.sleep(10)
                     waited_h += 10
-                    if drv is not None and hasattr(drv, "_cache"):
-                        drv._cache = None
-                    held = await within(a.read())
+                    held = await fresh()
                 step("sent hold", held.mode is Mode.HOLD,
                      f"after {waited_h} s {_reports(held)} (Hold raises its backup reserve to the current charge level)")
             await within(a.apply(want))
@@ -1240,16 +1244,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                                     and not (all(follows(after)) if by_entities else after.mode is want.mode)):
                 await asyncio.sleep(10 if slow else 6)
                 waited += 10 if slow else 6
-                if drv is not None and hasattr(drv, "_cache"):
-                    drv._cache = None                  # make the next read ask the battery, not repeat the last answer
-                after = await within(a.read())
+                after = await fresh()
             ok_mode, ok_pw = follows(after)
             step(f"sent {want.mode.value}" + (f" {want.power_w} W" if want.power_w and caps.power_control else ""), ok_mode and ok_pw,
                  _reports(after) + (", no set power" if after.set_power_w is None else f", set to {round(after.set_power_w)} W"))
             if slow and want.mode is Mode.CHARGE:
-                if drv is not None and hasattr(drv, "_cache"):
-                    drv._cache = None
-                later = await within(a.read())
+                later = await fresh()
                 moved = (later.power_w or 0) >= 50 or (later.soc or 0) > soc + 0.5
                 if moved:
                     self.traces.reset(device_id)       # proven by hand: Charge is offered again
@@ -1281,29 +1281,26 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 steps.append({"name": "power moves the right way", "ok": good, "info": True, "detail": detail})
             elif caps.power_control and want.mode in (Mode.CHARGE, Mode.DISCHARGE) and ok_mode and after.power_w is not None:
                 # the setting reads back; does the battery do it (#1197)? Some take half a minute
-                sign, w, waited, p = (1 if want.mode is Mode.CHARGE else -1), want.power_w or 100, 0, after.power_w
+                sign, w, waited, p, now = (1 if want.mode is Mode.CHARGE else -1), want.power_w or 100, 0, after.power_w, after
                 while p * sign < w * 0.4 and waited < POWER_WAIT_S:
                     await asyncio.sleep(5)
                     waited += 5
-                    if drv is not None and hasattr(drv, "_cache"):
-                        drv._cache = None
-                    if (now := (await within(a.read())).power_w) is not None:
-                        p = now
+                    now = await fresh()
+                    if now.power_w is not None:
+                        p = now.power_w
                 did = p * sign >= w * 0.4
                 was = did and before.power_w is not None and before.power_w * sign >= w * 0.4
                 verb = "charging" if want.mode is Mode.CHARGE else "discharging"
                 steps.append({"name": "battery's power followed", "ok": did, "info": True, "detail":
                               f"asked to {want.mode.value} {w} W; " + (f"it was {verb} already ({p:.0f} W now), so this does not show whether it follows." if was
                               else f"its power is {p:.0f} W." if did else f"after {waited} s its power is still {p:.0f} W: it took the setting but has not acted on it. "
-                              "It may be slow; if a schedule does nothing either, check its own app for a mode or schedule overriding HomePower.")})
+                              + (now.not_charging or "It may be slow; if a schedule does nothing either, check its own app for a mode or schedule overriding HomePower."))})
             await within(a.apply(Desired(Mode.AUTO)))
             final, waited = None, 0
             while final is None or (by_entities and waited < 45 and not final.could_be(Mode.AUTO)):
                 await asyncio.sleep(3)
                 waited += 3
-                if drv is not None and hasattr(drv, "_cache"):
-                    drv._cache = None
-                final = await within(a.read())
+                final = await fresh()
             ok_back = final.could_be(Mode.AUTO)
             step("handed back", ok_back, _reports(final))
             if ok_back:

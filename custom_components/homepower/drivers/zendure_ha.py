@@ -235,4 +235,5 @@ class ZendureHaDriver:
         self._sent = {"ac_mode": option, key: w}
         if warn:
             raise ZendureHaError("the Zendure changed HomePower's setting back by itself: set Zendure Manager > Operation to "
-                                 "Off in Zendure-HA, and leave the device's own schedule off in the Zendure app")
+                                 "Off in Zendure-HA, and leave the device's own schedule off in the Zendure app (one paired with a PowerHub is always "
+                                 "steered by that: HomePower can only watch it)")

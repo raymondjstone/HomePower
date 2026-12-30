@@ -5,6 +5,9 @@ Profile `zendure_solarflow` · driver `zendure` · connection: **local HTTP API*
 Zendure's zenSDK local API: `GET /properties/report`, `POST /properties/write`. Switch it on first: in the Zendure app add
 HEMS for the device, then leave HEMS again (newer firmware keeps the local API off until then). HEMS must stay off.
 
+With HEMS off, a SolarFlow does not charge from the grid while something draws power from its off-grid socket (`pass` 3): that is
+Zendure's design. The alert *told to charge but is not charging* says so when it is the cause.
+
 Found by itself: a SolarFlow with its local API on announces itself (mDNS `_zendure._tcp`, named `Zendure-<model>-<MAC>`)
 and is offered in Settings > Devices & services; its MAC address tells two apart and follows one that moves to another
 address. A Zendure smart meter announces itself the same way and is left alone. A SolarFlow with no battery pack
@@ -24,6 +27,7 @@ as plug-in solar is not offered.
 | `temp_c` | The coldest pack's `maxTemp`, else `hyperTmp` (0.1 K from 273.1 K) | To °C: (value − 2731) / 10, as Zendure-HA. | Battery temperature (cold-weather checks, health trend). |
 | `packs` | `packData`: `sn`, `socLevel`, `state` (0 standby, 1 charging, 2 discharging), `heatState`, `power`, `maxTemp`, `totalVol`, `softVersion` | Power signed by its state (+ charging); a voltage over 200 read as 0.01 V. | The packs on the battery card and its sheet. |
 | `mode, set_power_w` | `acMode`, `inputLimit`, `outputLimit` | Auto unless HomePower set it. | Compared with what HomePower wants, to decide whether to send again. |
+| `not_charging` | `pass` 3 with `gridOffPower` above 0, while told to charge and `outputPackPower` is 0 | — | The words of the alert *told to charge but is not charging*, and of Test control. |
 
 The battery's sheet (the cog on its card) lists every value read, named as in the vendor's own integration, with units.
 
@@ -45,7 +49,7 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Hold | `acMode` 2 at 0 W. |
 | Auto | The mode and limits it had, `smartMode` 0. |
 
-The AC mode changed back, or a limit HomePower set put to 0, means HEMS is on: the next command says so. A limit merely trimmed to the device's own maximum is not that.
+The AC mode changed back, or a limit HomePower set put to 0, means HEMS is on, or the device is paired with a PowerHub (`powerhubStatus` 1), which puts every local setpoint back: the next command says which. A limit merely trimmed to the device's own maximum is not that.
 
 HomePower keeps the mode and limits the SolarFlow had across a restart; after a restart while held the device is read as it is (not as Auto), so it is handed back.
 

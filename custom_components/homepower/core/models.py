@@ -105,6 +105,7 @@ class Actual:
         """Nothing it reports says it is in another mode than this one."""
         return self.mode is mode or (self.mode is None and (not self.maybe or mode in self.maybe))
     totals: dict[str, float] | None = None   # Solarbank: the system's own lifetime kWh: charge, discharge, load, grid_in, grid_out
+    not_charging: str | None = None     # why it takes no power although told to charge, where it says so (a whole sentence, #1205)
     # the setpoint's resolution where it is coarse (GoodWe's eco mode power: 1 % of the inverter's power): a set_power_w read
     # back within half a step of what was asked is the same setpoint (#490)
     set_power_step_w: float | None = None

@@ -614,7 +614,8 @@ class AlertsMixin:
                     leaking = False
                     stuck = False                       # offline, being tested or not controlled: the alert (if raised) clears
                 checks[f"stuck:{did}"] = (stuck, f"{name} was told to charge but is not charging (no power and no rise in charge for "
-                                                 f"{int(self.charge_watch.after_s // 60)} min). Check the battery's own app for a mode or schedule overriding HomePower.", 0)
+                                                 f"{int(self.charge_watch.after_s // 60)} min). "
+                                                 + ((act.not_charging if act is not None else None) or "Check the battery's own app for a mode or schedule overriding HomePower."), 0)
                 checks[f"nothold:{did}"] = (leaking, f"{name} was told to hold its charge but goes on discharging. Check the battery's own app for "
                                                      "a mode or schedule overriding HomePower, and run Test control on the Inverters tab.", 0)
                 if a.config.extra.get("driver") in ("ecoflow_stream", "ecoflow_modbus"):
