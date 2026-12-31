@@ -9,7 +9,7 @@ from core.modbus_map import MapError, parse_map
 from core.pv_health import PvHealth
 from core.rates import RateTable
 from core.report import ecoflow_report
-from core.serde import ValidationError, check_new_device, device_from_dict
+from core.serde import ValidationError, check_new_device, device_from_dict, goal_from_dict, schedule_from_dict
 from core.solar_forecast import SolarForecastLog
 from core.solar_room import SolarDay
 from core.weather import TempLog
@@ -116,3 +116,11 @@ def test_a_long_battery_name_is_refused_as_a_name_not_as_an_id(length, words):
         return
     with pytest.raises(ValidationError, match=words):
         check_new_device(raw, {})
+
+
+def test_a_blank_name_is_asked_for_as_a_name():
+    """A name of only spaces, typed in Configure: its form has no "id" (#1291)."""
+    with pytest.raises(ValidationError, match="give the schedule a name"):
+        schedule_from_dict({"id": "  ", "start": "01:00", "end": "05:00", "mode": "charge"})
+    with pytest.raises(ValidationError, match="give the goal a name"):
+        goal_from_dict({"id": "", "target_soc": 90, "by": "07:00"})

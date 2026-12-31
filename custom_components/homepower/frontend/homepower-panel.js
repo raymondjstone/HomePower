@@ -682,10 +682,10 @@ ${esc(where)}</pre></div>`;
     catch (e) { return new Date().toISOString().slice(0, 10); }
   }
 
-  // A setting's key in what the server says: shown as the label it has on the page.
+  // A setting's key in what the server says: shown as the label it has on the page, or in the scene's form (#1291).
   _named(m) {
     return String(m).replace(/\b[a-z][a-z0-9]*(?:_[a-z0-9]+)+\b/g, (k) => {
-      const e = this.shadowRoot.getElementById(`st-${k}`), lab = (e?.closest(".f")?.querySelector("label") || e?.closest("label"))?.textContent.trim();
+      const e = this.shadowRoot.getElementById(`sc-${k}`) || this.shadowRoot.getElementById(`st-${k}`), lab = (e?.closest(".f")?.querySelector("label") || e?.closest("label"))?.textContent.trim();
       return lab ? `"${lab}"` : k;
     });
   }
@@ -1139,7 +1139,7 @@ ${esc(where)}</pre></div>`;
         if (!sc.name) return this._err(_t("panel.give_the_scene_a_name"));
         if (orig !== sc.name && (this.data.scenes || []).some((x) => x.name === sc.name)) return this._err(_t("panel.a_scene_with_that_name_already"));
         if (orig && !(await this._stillAsOpened("scenes", "name", orig, sc))) return;
-        if (!(await this._call({ type: "homepower/scene/save", scene: sc, new: orig !== sc.name, ...(orig && orig !== sc.name ? { was: orig } : {}) }, (m) => this._err(m)))) return;
+        if (!(await this._call({ type: "homepower/scene/save", scene: sc, new: orig !== sc.name, ...(orig && orig !== sc.name ? { was: orig } : {}) }, (m) => this._err(this._named(m))))) return;
         await this._reload(); return this._formDone(t);
       }
       case "del-scene":

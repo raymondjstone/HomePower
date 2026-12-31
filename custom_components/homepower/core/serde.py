@@ -313,7 +313,7 @@ def device_to_dict(c: DeviceConfig) -> dict[str, Any]:
 def schedule_from_dict(d: dict[str, Any]) -> ScheduleEntry:
     sid = str(d.get("id") or "").strip()
     if not sid:
-        raise ValidationError("id is required")
+        raise ValidationError("give the schedule a name")
     if len(sid) > 120:
         raise ValidationError("the name is too long (120 characters at most)")
     try:
@@ -403,7 +403,7 @@ def _goal_source(v: object) -> str:
 def goal_from_dict(d: dict[str, Any]) -> Goal:
     gid = str(d.get("id") or "").strip()
     if not gid:
-        raise ValidationError("id is required")
+        raise ValidationError("give the goal a name")
     if len(gid) > 120:
         raise ValidationError("the name is too long (120 characters at most)")
     try:

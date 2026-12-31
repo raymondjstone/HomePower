@@ -27,13 +27,14 @@ const sched = { id: "Night", device_ids: [], all_day: false, condition_entity: n
 const goal = { id: "Full by 7", device_ids: [], target_soc: 90, by: "07:00", days: [0, 1, 2, 3, 4, 5, 6], use_forecast: false, auto_target: false, max_power_w: null, enabled: true, source: "grid" };
 const scene = { name: "Party", backup: false, away: false, paused: false, settings: { peak_shaving: true, import_limit_w: 6000 } };
 Object.assign(base, { schedules: [sched], goals: [goal], scenes: [scene], sockets: [{ socket_id: "k_che", name: "Küche", entity: "sensor.k", group: "", icon: "", parent: "", invert: false, feeds_battery: false }], meter_circuits: [] });
-let saved = base, sent = [], refuse = () => false, down = false;      // (down: what is saved now cannot be read)
+let saved = base, sent = [], refuse = () => false, down = false, failing = "";      // (down: what is saved now cannot be read)
 const answers = { "homepower/preview": payload.preview || { segments: {}, conflicts: [], plan: [] }, "homepower/diagnostics": { devices: { [id]: { name: dev.name, driver: "anker_modbus", online: true, connection: {} } }, events: [], decisions: [] },
   "homepower/backups": { backups: [] }, "homepower/device/registers": { values: { 10000: 1 }, names: { 10000: ["Status", "RO", ""] } } };
 const callWS = async (m) => {
   await null;
   if (m.type === "homepower/get") { if (down) throw new Error("gone"); return copy(saved); }
   sent.push(copy(m));
+  if (failing) throw new Error(failing);
   if (refuse(m)) throw new Error("not now");
   return copy(answers[m.type] ?? {});
 };
@@ -101,6 +102,8 @@ await reset(); await go("overview"); await edit("edit-scene", "Party"); must("a 
 await press('[data-act="save-scene"]'); must("a scene saved unchanged keeps all of it", JSON.stringify(last("homepower/scene/save").scene.settings) === JSON.stringify({ import_limit_w: 6000, peak_shaving: true }), JSON.stringify(last("homepower/scene/save")));
 for (const [v, want] of [["0", '{"peak_shaving":false}'], ["", "{}"]]) { await edit("edit-scene", "Party"); set("sc-import_limit_w", ""); set("sc-peak_shaving", v); await press('[data-act="save-scene"]');
   must(`its peak shaving "${v}"`, JSON.stringify(last("homepower/scene/save").scene.settings) === want, JSON.stringify(last("homepower/scene/save").scene.settings)); }
+await edit("edit-scene", "Party"); { const was = failing; failing = "import_limit_w cannot be negative"; await press('[data-act="save-scene"]'); failing = was; }
+must("a scene's refused limit is named as its box is (#1291)", /^"House import limit.*" cannot be negative$/.test(byId("m-err").textContent), byId("m-err").textContent); el._closeModal(); asked.length = 0;
 await edit("edit-scene", "Party"); saved.scenes[0].away = true; answer = false; await press('[data-act="save-scene"]'); must("a scene changed elsewhere is asked about", asked.length === 1 && el._modal);
 
 // ---- names already used, and new names that make the same id (#1286)
