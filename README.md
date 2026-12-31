@@ -1466,7 +1466,7 @@ small), so a card has something to show the day it is switched on.
   lower power means less heat and conversion loss. A battery whose charge power cannot be set still takes whole half-hours.
 - **Warranty** (Settings > Warranty): one battery per line, `X1: from 15-01-2026, 10 years, 6000 cycles, 30 MWh` (any
   of the three). Dates are day-month-year (`15-01-2026`, `15/01/2026` or `15.1.2026`, the year in full); it may be written
-  loosely (`6,000 cycles`, `10 yrs`, `10-year warranty`, `30000 kWh`, a `70%` capacity, commas or none), and a line for a
+  loosely (`6,000 cycles` or `6.000 cycles`, `10 yrs`, `10-year warranty`, `30000 kWh`, a `70%` capacity, commas or none), and a line for a
   name none of your batteries has is refused when saved. Each battery gets a sample line, starting `#` so nothing is
   tracked, with the day it was added and common terms (`# X1: from 05-06-2025, 10 years, 6000 cycles`): put its date and
   terms right from your warranty and take the `#` away. A rename moves its lines to the new name; removing the battery
