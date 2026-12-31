@@ -69,6 +69,7 @@ class MoreMixin:
         _carbon_lookup: Any
         _solar_total: Any
         _house_now: Any
+        _whole_draw: Any
         _combined: Any
         shown_actuals: Any
         _forecast_by_day: Any
@@ -493,7 +494,8 @@ class MoreMixin:
         acts = self.shown_actuals()
         age = self.grid_age_s
         grid = self.last_grid if age is None or age <= 120 else None
-        out["surplus"] = surplus(grid, self._solar_total(acts), self._house_now(acts),
+        used = self._whole_draw(acts, self.last_grid, self._house_now(acts))      # (the backup sockets' use too, #1302)
+        out["surplus"] = surplus(grid, self._solar_total(acts), used,
                                  sum(max(0.0, -(a.power_w or 0.0)) for a in acts.values() if a.online))   # (their export is not solar's, #610)
         return out
 

@@ -415,6 +415,16 @@ async def main():
     assert coord.good_time() is first                    # (the entities updating together share one look)
     coord._good_cache = (coord._good_cache[0] - 10, first)
     assert coord.good_time() is not first
+    # solar the batteries' backup sockets use is not spare (#1302): 800 W of it, 450 W in the house, on the sockets 0 or 500 W
+    own = {n: coord.__dict__.get(n) for n in ("_house_now", "_solar_total", "_ports_total_w")}
+    coord.last_grid, coord._house_now, coord._solar_total = 0.0, lambda _a: 450, lambda _a: 800.0
+    seen = []
+    for port in (0.0, 500.0):
+        coord._ports_total_w = lambda _a, port=port: port
+        seen.append(coord.good_time(now)["surplus"])
+    assert seen == [True, False], seen
+    for n, f in own.items():
+        coord.__dict__.pop(n) if f is None else setattr(coord, n, f)
     coord._rates = lambda: None
     coord._carbon_lookup = lambda: None
     coord.grid_age_s = 1000.0
