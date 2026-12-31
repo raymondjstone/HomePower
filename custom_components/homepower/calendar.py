@@ -3,7 +3,7 @@ to do and grid events, over the next two days. Unavailable while the setting is 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from homeassistant.components.calendar import CalendarEntity, CalendarEvent
 from homeassistant.config_entries import ConfigEntry
@@ -24,7 +24,15 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
 
 
 def _event(e: PlanEvent) -> CalendarEvent:
-    return CalendarEvent(start=e.start, end=e.end, summary=e.summary, description=e.description, uid=e.uid)
+    """Home Assistant goes by an event's local clock times, and refuses one that ends "before" it starts: 01:30 to 02:00 as the
+    clocks go back ends at 01:00, and every event asked for with it was lost (#1236). Such a one ends just before they do."""
+    start, end = dt_util.as_local(e.start), dt_util.as_local(e.end)
+    if end.replace(tzinfo=None) < start.replace(tzinfo=None):
+        last = e.start
+        while dt_util.as_local(last + timedelta(minutes=1)).utcoffset() == start.utcoffset():
+            last += timedelta(minutes=1)
+        end = dt_util.as_local(last + timedelta(seconds=59))
+    return CalendarEvent(start=start, end=end, summary=e.summary, description=e.description, uid=e.uid)
 
 
 class PlanCalendar(HomePowerEntity, CalendarEntity):

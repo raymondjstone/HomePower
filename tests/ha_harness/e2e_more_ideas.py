@@ -5,7 +5,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
 import asyncio, json, tempfile
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -361,6 +361,17 @@ async def main():
     coord._cal_cache = None
     assert coord.plan_calendar() == [] and cal.event is None
     coord.preview_view = real_preview
+    # a half-hour that ends as the clocks go back ends at an earlier clock time: Home Assistant refused it, and all others with it (#1236)
+    zone = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
+    from custom_components.homepower.core.plan_calendar import PlanEvent
+    at = [datetime(2027, 10, 31, 0, m, tzinfo=timezone.utc) for m in (0, 30)] + [datetime(2027, 10, 31, 1, m, tzinfo=timezone.utc) for m in (0, 30)]
+    kept, coord.plan_calendar = coord.plan_calendar, lambda: [PlanEvent(a, b, f"n{n}") for n, (a, b) in enumerate(zip(at, at[1:]))]
+    evs = await cal.async_get_events(hass, at[0], at[-1])
+    assert [(e.start, e.start.strftime("%H:%M"), e.end.strftime("%H:%M:%S")) for e in evs] == [
+        (at[0], "01:00", "01:30:00"), (at[1], "01:30", "01:59:59"), (at[2], "01:00", "01:30:00")], evs
+    coord.plan_calendar = kept
+    dt_util.set_default_time_zone(zone)
     save(plan_calendar=False, price_peak=None, price_offpeak=None, offpeak_start="", offpeak_end="")
     print("calendar : ok")
 
