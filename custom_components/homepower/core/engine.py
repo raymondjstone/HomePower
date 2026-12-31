@@ -887,7 +887,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             res.reasons[did] += " (held: its charge level cannot be read)"
         res.guard_held[did] = guarded.mode is not want.mode
         if res.reasons[did] not in ("manual override", "backup reserve"):
-            guarded = apply_load_rules(guarded, w.load_blocks)
+            asked, guarded = guarded, apply_load_rules(guarded, w.load_blocks)
+            if guarded.mode is not asked.mode:          # (else it was a Hold by the name of what asked for the opposite, #1234)
+                res.reasons[did] += f" ({LOAD_REASON})"
         res.wants[did] = guarded
 
     # ---- 3b. a battery on its own control follows the house, and would run the car as well, or go below a reserve kept for a
