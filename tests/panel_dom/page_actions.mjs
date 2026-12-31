@@ -27,12 +27,12 @@ const sched = { id: "Night", device_ids: [], all_day: false, condition_entity: n
 const goal = { id: "Full by 7", device_ids: [], target_soc: 90, by: "07:00", days: [0, 1, 2, 3, 4, 5, 6], use_forecast: false, auto_target: false, max_power_w: null, enabled: true, source: "grid" };
 const scene = { name: "Party", backup: false, away: false, paused: false, settings: { peak_shaving: true, import_limit_w: 6000 } };
 Object.assign(base, { schedules: [sched], goals: [goal], scenes: [scene], sockets: [{ socket_id: "k_che", name: "Küche", entity: "sensor.k", group: "", icon: "", parent: "", invert: false, feeds_battery: false }], meter_circuits: [] });
-let saved = base, sent = [], refuse = () => false;
+let saved = base, sent = [], refuse = () => false, down = false;      // (down: what is saved now cannot be read)
 const answers = { "homepower/preview": payload.preview || { segments: {}, conflicts: [], plan: [] }, "homepower/diagnostics": { devices: { [id]: { name: dev.name, driver: "anker_modbus", online: true, connection: {} } }, events: [], decisions: [] },
   "homepower/backups": { backups: [] }, "homepower/device/registers": { values: { 10000: 1 }, names: { 10000: ["Status", "RO", ""] } } };
 const callWS = async (m) => {
   await null;
-  if (m.type === "homepower/get") return copy(saved);
+  if (m.type === "homepower/get") { if (down) throw new Error("gone"); return copy(saved); }
   sent.push(copy(m));
   if (refuse(m)) throw new Error("not now");
   return copy(answers[m.type] ?? {});
@@ -88,6 +88,15 @@ must("one removed elsewhere is asked about", /removed or renamed/.test(asked[0])
 await reset(); await go("plan"); await edit("edit-goal", "Full by 7"); saved.goals[0].target_soc = 70; answer = false; await press('[data-act="save-goal"]');
 must("a goal changed elsewhere is asked about", asked.length === 1 && !last("homepower/goal/save"));
 answer = true; await press('[data-act="save-goal"]'); must("and saved when wanted", +last("homepower/goal/save").goal.target_soc === 90 && !el._modal, JSON.stringify([last("homepower/goal/save"), el._modal, said]));
+await reset(); await go("plan"); await edit("edit-goal", "Full by 7"); saved.goals[0].enabled = false; await press('[data-act="save-goal"]');
+must("a goal switched off elsewhere stays off, nothing asked", !asked.length && last("homepower/goal/save").goal.enabled === false);
+await reset(); await go("plan"); await edit("edit-goal", "Full by 7"); await press('[data-act="save-goal"]'); must("and one that is on stays on", last("homepower/goal/save").goal.enabled === true);
+await reset(); await go("schedules"); await edit("edit-schedule", "Night"); down = true; await press('[data-act="save-schedule"]'); down = false;
+must("what is saved now cannot be read: nothing asked, the save itself decides", !asked.length && !!last("homepower/schedule/save"), asked.join());
+await reset(); await go("schedules"); await edit("edit-schedule", "Night"); saved.schedules[0].target_soc = 60;
+{ const b = $('[data-act="save-schedule"]'); press(b); press(b); await wait(60); } must("Save pressed twice: asked and saved once", asked.length === 1 && sent.filter((m) => m.type === "homepower/schedule/save").length === 1, JSON.stringify([asked, sent.map((m) => m.type)]));
+await reset(); await go("inverters"); await edit("edit-battery", id); saved.devices[0].connection = { ...saved.devices[0].connection, serial: "LEARNED", mac: "aa" }; await press('[data-act="save-battery"]');
+must("a serial number HomePower learned meanwhile is not a change", !asked.length && !!last("homepower/device/save"), asked.join());
 await reset(); await go("overview"); await edit("edit-scene", "Party"); must("a scene shows its peak shaving", byId("sc-peak_shaving").value === "1");
 await press('[data-act="save-scene"]'); must("a scene saved unchanged keeps all of it", JSON.stringify(last("homepower/scene/save").scene.settings) === JSON.stringify({ import_limit_w: 6000, peak_shaving: true }), JSON.stringify(last("homepower/scene/save")));
 for (const [v, want] of [["0", '{"peak_shaving":false}'], ["", "{}"]]) { await edit("edit-scene", "Party"); set("sc-import_limit_w", ""); set("sc-peak_shaving", v); await press('[data-act="save-scene"]');
@@ -113,7 +122,8 @@ const meters = (saved.meters = [{ meter_id: "z_hler", name: "Zähler", kind: "en
 el._meterModal({ kind: "entities", name: "Zöhler", channels: [], connection: {} }, true, false); await wait(); await press('[data-act="save-meter"]');
 must("a meter too", last("homepower/meter/save").meter.meter_id === "z_hler_2", JSON.stringify(last("homepower/meter/save")));
 el._meterModal({ kind: "entities", name: "Zähler", channels: [], connection: {} }, true, false); await wait(); await press('[data-act="save-meter"]'); must("its own name only once", /already/.test(byId("m-err").textContent));
-el._closeModal(); await edit("edit-meter", "z_hler"); saved.meters[0].name = "Elsewhere"; asked.length = 0; answer = false; await press('[data-act="save-meter"]'); must("a meter changed elsewhere is asked about", asked.length === 1);
+el._closeModal(); await edit("edit-meter", "z_hler"); saved.meters[0].name = "Elsewhere"; asked.length = 0; answer = false; await press('[data-act="save-meter"]'); must("a meter changed elsewhere is asked about", asked.length === 1 && !!el._modal);
+sent = []; answer = true; await press('[data-act="save-meter"]'); must("and saved when wanted", last("homepower/meter/save").meter.meter_id === "z_hler" && !el._modal);
 await reset(); await go("inverters");
 const battery = async (name) => { sent = []; el._batteryModal({ ...copy(dev), name, device_id: undefined }, true); await wait(); await press('[data-act="save-battery"]'); const m = last("homepower/device/save"); return m ? m.device.device_id : byId("m-err").textContent; };
 base.devices[0] = saved.devices[0] = { ...dev, name: "Büro", device_id: "b_ro" }; await el._reload();
@@ -150,7 +160,8 @@ set("watch-regs-" + id, "10000");
   ticks.length = 0; globalThis.setInterval = (f) => { ticks.push(f); return si(() => {}, 1e6); }; await press('[data-act="watch-start"]'); globalThis.setInterval = si;
   refuse = (m) => m.type === "homepower/device/registers"; for (let i = 0; i < 10; i++) await tick(); must("ten missed in a row end it", !el._watch.on && state() === "not now");
   refuse = () => false; ticks.length = 0; globalThis.setInterval = (f) => { ticks.push(f); return si(() => {}, 1e6); }; await press('[data-act="watch-start"]'); globalThis.setInterval = si;
-  await go("help"); await tick(); must("another tab stops it", !el._watch.on); await go("diagnostics"); await press('[data-act="scan-watch"]'); must("opened again it starts afresh", !/→/.test(seen()) && !state()); }
+  answers["homepower/device/registers"].values = { 10000: 9 }; await tick(); must("seen again", /7 → 9/.test(seen()), seen());
+  await go("help"); await tick(); must("another tab stops it", !el._watch.on); await go("diagnostics"); must("and coming back shows what was seen", /7 → 9/.test(seen())); await press('[data-act="scan-watch"]'); must("opened again it starts afresh", !/→/.test(seen()) && !state()); }
 { const live = (n) => Object.fromEntries(Array.from({ length: n }, (_, i) => [20000 + i, ["Power", "RO", "live"]]));
   for (const [n, want] of [[1, "1 live reading also moved"], [2, "2 live readings also moved"]]) { const regs = (v) => ({ holding: Object.fromEntries(Object.keys(live(n)).map((a) => [a, v])), input: {}, names: live(n) });
     answers["homepower/device/scan"] = regs(1); await press('[data-act="scan-save"]'); answers["homepower/device/scan"] = regs(2); await press('[data-act="scan-compare"]'); must(want, byId("scan-" + id).textContent.includes(want), byId("scan-" + id).textContent); } }
@@ -199,6 +210,17 @@ await edit("edit-meter", "m1"); refuse = (m) => m.type === "homepower/meter/dele
 refuse = () => false; await press('#modal [data-act="del-meter"]'); must("and is removed", !el._modal && last("homepower/meter/delete").meter_id === "m1");
 await press('[data-act="add-meter"]'); refuse = (m) => m.type === "homepower/meter/shelly"; set("mt-kind", "shelly"); await wait(); must("Shelly meters that cannot be listed: says why", /not now/.test(byId("modal").textContent), byId("modal").textContent.slice(0, 300));
 await reset(); refuse = (m) => m.type === "homepower/socket/candidates"; await el._loadSocketCands(); must("no list of sensors: an empty one", Array.isArray(el._socketCands) && !el._socketCands.length);
+
+// ---- an entity's own choices keep their spaces, with the one it is on chosen; a socket named like a meter circuit; one day, or more
+await reset(); el._hass.entities = { a: { entity_id: "select.m", device_id: "d1" } };
+{ const box = document.createElement("div"); box.innerHTML = el._haDeviceHtml({ id: "d1", name: "D" }, ""); const s = box.querySelector("select");
+  must("a select shows its options as they are, on the present one", JSON.stringify([...s.options].map((o) => o.value)) === JSON.stringify(states["select.m"].attributes.options) && s.value === "Off " && s.querySelectorAll("[selected]").length === 1, s.outerHTML); }
+delete el._hass.entities;
+saved.meter_circuits = [{ socket_id: "l_ft", name: "Lüft" }]; await el._reload(); await go("sockets"); must("a socket's id is not a circuit's", await socket("Löft") === "l_ft_2", await socket("Löft"));
+for (const [days, want] of [[1, /last day/i], [28, /28 days/]]) { el._tariffs = { days, tariffs: [{ name: "A", total: 1, import_cost: 1, standing: 0 }] }; must(`tariffs over ${days} day(s)`, want.test(el._tariffCard("£")), el._tariffCard("£").slice(0, 300)); }
+el._tariffs = null;
+el.data = { ...el.data, settings: { ...el.data.settings, price_offpeak: 0.08 } }; el._lastHtml = null; el.tab = "settings"; el._render();
+must("a setting is filled in with its value and step", byId("st-price_offpeak").value === "0.08" && byId("st-price_offpeak").step === "any", byId("st-price_offpeak").outerHTML);
 
 // ---- words and tables that only some homes have
 await reset(); await go("settings");
