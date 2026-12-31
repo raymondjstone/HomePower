@@ -424,7 +424,11 @@ def goal_from_dict(d: dict[str, Any]) -> Goal:
 
 
 def sound_lists(row: dict[str, Any]) -> dict[str, Any]:
-    """A saved goal or schedule with its lists as lists: the live view and the panel go through them without looking (#1229)."""
+    """A saved goal or schedule with its lists as lists: the live view and the panel go through them without looking (#1229).
+    A missing list has its default; one that is there but is not a list is damage, never "all batteries" or "every day"."""
+    for name in ("device_ids", "days"):
+        if name in row and not isinstance(row[name], list):
+            raise ValidationError(f"{name} must be a list")
     try:
         days = sorted({int(x) for x in row.get("days", ALL_DAYS)})
     except (TypeError, ValueError, OverflowError) as e:
