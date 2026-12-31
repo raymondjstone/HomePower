@@ -261,11 +261,32 @@ async def main():
             now_is = store[item.strip().capitalize()]
             assert now_is["enabled"] is on and {**now_is, "enabled": True} == {**kept, "enabled": True}, now_is
         await rejects(name, {"name": "No such one", "enabled": True})
+        real, saver = getattr(mgr, f"save_{name[4:]}"), f"save_{name[4:]}"
+
+        async def no(raw):
+            raise ValidationError("no longer accepted")
+
+        setattr(mgr, saver, no)
+        await rejects(name, {"name": item, "enabled": False})
+        setattr(mgr, saver, real)
     hass.states.async_set("switch.dish", "off", {"friendly_name": "Dishwasher"})
     due = dt_util.now() + timedelta(hours=8)
     run = await call("plan_appliance", {"entity_id": "switch.dish", "minutes": 60, "by": f"{due:%H:%M}"}, return_response=True)
     assert run["name"] == "Dishwasher" and run["state"] == "waiting" and run["minutes"] == 60 and run["switch_off"] and run["start"], run
     await rejects("plan_appliance", {"entity_id": "switch.gone", "minutes": 60, "by": "07:00"})
+    await call("plan_appliance", {"entity_id": "switch.dish", "minutes": 30, "by": f"{due:%H:%M}"})
+    real_cancel, tried = coord.cancel_appliance, []
+
+    async def one_fails(run_id):                                     # one that would not go off does not keep the other
+        tried.append(run_id)
+        if len(tried) == 1:
+            raise ValueError("may still be on")
+        await real_cancel(run_id)
+
+    coord.cancel_appliance = one_fails
+    await rejects("cancel_appliance", {"entity_id": "switch.dish"})
+    assert len(tried) == 2, tried
+    coord.cancel_appliance = real_cancel
     await call("cancel_appliance", {"entity_id": "switch.dish"})
     assert coord.appliances[run["id"]].note == "cancelled"
     await rejects("cancel_appliance", {"entity_id": "switch.dish"})

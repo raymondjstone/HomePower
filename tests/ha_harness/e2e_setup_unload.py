@@ -94,7 +94,17 @@ async def main():
     print("test svc :", res["ok"] if isinstance(res, dict) and "ok" in res else res)
 
     # options update is applied in place (no reload)
+    told, waits = [], coord.async_request_refresh
+
+    async def later():                                       # (a refresh soon after another waits up to 10 seconds)
+        told.append("refresh")
+
+    coord.async_request_refresh = later
+    stop = coord.async_add_listener(lambda: told.append("entities"))
     await HP._options_updated(hass, entry)
+    assert told == ["entities", "refresh"], told             # an optional feature's entities come at once (#1284)
+    stop()
+    coord.async_request_refresh = waits
 
     # graceful shutdown hands back a forced battery
     coord.set_override(["a"], __import__("hp.core.models", fromlist=["Desired"]).Desired(__import__("hp.core.models", fromlist=["Mode"]).Mode.CHARGE, 900), 30)

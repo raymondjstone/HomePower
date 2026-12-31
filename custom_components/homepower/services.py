@@ -70,6 +70,13 @@ def _named(items: Iterable[str], name: str, what: str) -> str:
     return found
 
 
+async def _save(saving: Coroutine[Any, Any, Any], what: str) -> None:
+    try:
+        await saving
+    except ValueError as err:             # one saved by an earlier version that would not be accepted now, say
+        raise _error("not_saved", f"The {what} was not changed: {err}", what=what, error=str(err)) from err
+
+
 def _coord(hass: HomeAssistant) -> HomePowerCoordinator:
     """The running HomePower's coordinator, or the same clear error as _mgr."""
     c = _mgr(hass).coordinator
@@ -149,13 +156,13 @@ def async_register(hass: HomeAssistant) -> None:
         m = _mgr(hass)
         s, on = m.schedules[_named(m.schedules, call.data["name"], "schedule")], bool(call.data["enabled"])
         if bool(s.get("enabled", True)) is not on:
-            await m.save_schedule({**s, "enabled": on})
+            await _save(m.save_schedule({**s, "enabled": on}), "schedule")
 
     async def set_goal(call: ServiceCall) -> None:
         m = _mgr(hass)
         g, on = m.goals[_named(m.goals, call.data["name"], "goal")], bool(call.data["enabled"])
         if bool(g.get("enabled", True)) is not on:
-            await m.save_goal({**g, "enabled": on})
+            await _save(m.save_goal({**g, "enabled": on}), "goal")
 
     async def plan_appliance(call: ServiceCall) -> ServiceResponse:
         try:
@@ -166,13 +173,14 @@ def async_register(hass: HomeAssistant) -> None:
     async def cancel_appliance(call: ServiceCall) -> None:
         c, ent = _coord(hass), call.data["entity_id"]
         runs = [r.id for r in c.appliances.values() if r.entity_id == ent and r.state in ACTIVE]
-        try:
-            if not runs:
-                raise ValueError(f"no run of {ent} is planned")
-            for run in runs:
+        problem = "" if runs else f"no run of {ent} is planned"
+        for run in runs:
+            try:
                 await c.cancel_appliance(run)
-        except ValueError as err:
-            raise _error("appliance_refused", str(err), error=str(err)) from err
+            except ValueError as err:         # its switch would not go off: the others are cancelled all the same
+                problem = str(err)
+        if problem:
+            raise _error("appliance_refused", problem, error=problem)
 
     def glow(what: str) -> _Handler:
         async def run(call: ServiceCall) -> None:

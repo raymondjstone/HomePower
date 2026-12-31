@@ -889,6 +889,9 @@
     "unknown_name": {
       "message": "no {what} called {name} (known: {known})"
     },
+    "not_saved": {
+      "message": "The {what} was not changed: {error}"
+    },
     "appliance_refused": {
       "message": "The appliance run: {error}"
     }
