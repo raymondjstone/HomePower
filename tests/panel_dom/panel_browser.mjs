@@ -404,6 +404,33 @@ const hc = await page.evaluate(async () => {
   return { lost, ...sw, tabs: nav.filter((c) => c !== nav[0]).length };
 });
 must("high contrast: colours that say something stay, a switch shows on from off, only the open tab is underlined", !hc.lost.length && hc.on && hc.off && hc.on !== hc.off && hc.on !== hc.knob && hc.tabs === 1, JSON.stringify(hc));
+// ... and so do the chosen days, the line for now, the chosen group in Settings, and what is picked in the form (#1293)
+const hcDays = await page.evaluate(async () => {
+  const p = window.__panel, R = p.shadowRoot, bg = (e) => e && getComputedStyle(e).backgroundColor, go = async (t) => { p.tab = t; p._lastHtml = null; await p._tabLoad(); p._render(); }, o = {}, diff = (a, b) => !!a && !!b && a !== b;
+  const s = p.data.schedules[0], g = p.data.goals[0], were = [s.days, g.days]; s.days = [0, 2]; g.days = [5];
+  await go("plan"); o.goal = diff(bg(R.querySelector(".dayrow span.on")), bg(R.querySelector(".dayrow span:not(.on)")));
+  await go("settings"); o.group = diff(bg(R.querySelector(".subtabs button.on")), bg(R.querySelector(".subtabs button:not(.on)")));
+  await go("schedules"); o.schedule = diff(bg(R.querySelector(".dayrow span.on")), bg(R.querySelector(".dayrow span:not(.on)"))); o.now = diff(bg(R.querySelector(".bar .now")), bg(R.querySelector(".bar")));
+  o.said = R.querySelector('.dayrow[role="img"]').getAttribute("aria-label");
+  R.querySelector('[data-act="edit-schedule"]').click(); await new Promise((r) => setTimeout(r, 50));
+  o.day = diff(bg(R.querySelector(".daypick input:checked+span")), bg(R.querySelector(".daypick input:not(:checked)+span")));
+  const line = (sel) => getComputedStyle(R.querySelector(sel)).outlineStyle; o.mode = line(".seg-pick label:has(input:checked)") !== "none" && line(".seg-pick label:has(input:not(:checked))") === "none";
+  [s.days, g.days] = were;
+  return o;
+});
+must("high contrast: chosen days, now, the group in Settings and the form's picks can be told; the days are said in words (#1294)",
+  ["goal", "group", "schedule", "now", "day", "mode"].every((k) => hcDays[k]) && hcDays.said === "Mon, Wed", JSON.stringify(hcDays));
+// the form's mode and days with the keyboard alone (#1295)
+const at = () => page.evaluate(() => { const e = window.__panel.shadowRoot.activeElement; return e ? { name: e.name, value: e.value, on: e.checked, ring: getComputedStyle(e.name === "s-day" ? e.nextElementSibling : e.closest("label") || e).outlineStyle } : {}; });
+const tabTo = async (name) => { for (let i = 0; i < 60; i++) { const x = await at(); if (x.name === name) return x; await page.keyboard.press("Tab"); } return {}; };
+await page.emulateMedia({ forcedColors: "none" });
+await page.evaluate(() => window.__panel.shadowRoot.querySelector(".modal").focus());
+const kMode = await tabTo("s-mode"); await page.keyboard.press("ArrowRight"); const kNext = await at();
+const kDay = await tabTo("s-day"); await page.keyboard.press("Space"); const kDay2 = await at();
+must("the keyboard reaches a schedule's mode and days, shows where it is and changes them", kMode.ring === "solid" && kNext.name === "s-mode" && kNext.value !== kMode.value && kNext.on && kDay.ring === "solid" && kDay2.on !== kDay.on,
+  JSON.stringify([kMode, kNext, kDay, kDay2]));
+await page.evaluate(() => { const p = window.__panel; p._modal = null; p._formChanged = false; p.shadowRoot.querySelector('.modal [data-act="close"], .modal [data-act="cancel"]')?.click(); p._lastHtml = null; p._render(); });
+await page.emulateMedia({ forcedColors: "active" });
 await page.screenshot({ path: path.join(SHOTS, "high-contrast.png") });
 await page.emulateMedia({ forcedColors: "none" });
 

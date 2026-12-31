@@ -168,7 +168,7 @@ class HomePowerCard extends HTMLElement {
       .top{display:flex;gap:16px;align-items:center;flex-wrap:wrap}.nums{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:8px 16px;flex:1;min-width:200px}
       .nums b{display:block;font-size:18px;color:var(--primary-text-color)}.nums span{font-size:12px;color:var(--secondary-text-color)}
       .bats{margin-top:14px;display:grid;gap:8px;grid-template-columns:fit-content(40%) minmax(36px,1fr) fit-content(45%)}.bat{grid-column:1/-1;display:grid;grid-template-columns:minmax(70px,1fr) 2fr auto;grid-template-columns:subgrid;gap:8px;align-items:center;font-size:13px;color:var(--primary-text-color)}
-      .bat span:last-child{text-align:right}.bat.off{opacity:.5}.bar{height:8px;border-radius:4px;background:var(--divider-color);overflow:hidden}.bar i{display:block;height:100%;background:var(--primary-color)}
+      .bat span:last-child{text-align:right}.bat.off{opacity:.5}.bar{height:8px;border-radius:4px;background:var(--divider-color);overflow:hidden}.bar i{display:block;height:100%;background:var(--primary-color)}@media (forced-colors:active){.bar{border:1px solid CanvasText}.bar i{background:Highlight}}
       .why{margin:12px 0 0;font-size:13px;color:var(--secondary-text-color)}.top.off{opacity:.6}
       .empty{color:var(--secondary-text-color)}code{background:var(--divider-color);color:var(--primary-text-color);padding:1px 4px;border-radius:4px}</style>
       <ha-card><h2>${esc(title)}</h2>${body}</ha-card>`;

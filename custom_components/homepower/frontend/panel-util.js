@@ -151,7 +151,7 @@ main{padding:16px 24px;margin:0 auto}
 @media (prefers-reduced-motion:reduce){.fglow.on{animation-duration:4s}}
 /* Windows' high contrast replaces every colour: what only its colour tells keeps it, and the open tab alone is underlined */
 @media print{:host{-webkit-print-color-adjust:exact;print-color-adjust:exact}.card{break-inside:avoid}h2,h3{break-after:avoid}}
-@media (forced-colors:active){.dot,.sw,.seg,.seg2,.fsoc i,.fbar i,.switch i,.switch i:before{forced-color-adjust:none}nav button{border-bottom-color:Canvas}nav button.on{border-bottom-color:Highlight}}
+@media (forced-colors:active){.dot,.sw,.seg,.seg2,.fsoc i,.fbar i,.switch i,.switch i:before,.rsvb>i{forced-color-adjust:none}nav button{border-bottom-color:Canvas}nav button.on{border-bottom-color:Highlight}}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card-background-color);border:1px solid var(--warning-color,#b45309);border-left-width:5px;border-radius:12px;padding:12px 16px;margin-bottom:16px}
 .banner .t{flex:1;min-width:200px}
 .scenes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -236,17 +236,17 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--primary-color);o
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .seg-pick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .seg-pick label{border:2px solid var(--divider-color);border-radius:10px;padding:10px 6px;text-align:center;cursor:pointer;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--primary-text-color)}
-.seg-pick input{display:none}
+/* not display:none: the Tab key and a screen reader would pass them by (#1295) */
+.seg-pick label,.daypick label,.presets label{position:relative}.seg-pick input,.daypick input,.presets label input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;margin:0;padding:0;border:0;pointer-events:none}
+.seg-pick label:has(input:focus-visible),.daypick label:has(input:focus-visible) span,.presets label:has(input:focus-visible){outline:3px solid var(--primary-text-color);outline-offset:2px}
 .seg-pick input:checked+span{font-weight:700}
 .seg-pick label:has(input:checked){border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
 .daypick{display:flex;gap:6px;flex-wrap:wrap}
 .daypick label{cursor:pointer}
-.daypick input{display:none}
 .daypick span{display:block;padding:8px 11px;border-radius:8px;border:1px solid var(--divider-color);font-size:13px}
 .daypick input:checked+span{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:transparent}
 .presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
 .presets label{border:2px solid var(--divider-color);border-radius:10px;padding:10px;cursor:pointer;font-size:13px}
-.presets input{display:none}
 .presets label:has(input:checked){border-color:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 14%,transparent)}
 .checks{display:flex;gap:8px;flex-wrap:wrap}
 .checks label{display:flex;gap:6px;align-items:center;border:1px solid var(--divider-color);border-radius:8px;padding:6px 10px;font-size:14px;color:var(--primary-text-color)}
@@ -281,6 +281,8 @@ a{color:var(--hp-auto)}
 .rule{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end;margin:6px 0}
 .steps div{padding:3px 0}.ok{color:var(--hp-ok)}.bad{color:var(--hp-err)}
 @media(max-width:430px){.chk .it{grid-template-columns:24px minmax(0,1fr)}.chk .it>:nth-child(3){grid-column:2}}
+/* (last: it must win over the rules above, #1293) */
+@media (forced-colors:active){.now{background:CanvasText}.dayrow span.on,.daypick input:checked+span,.subtabs button.on{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight}.seg-pick label:has(input:checked),.presets label:has(input:checked){border-color:Highlight;outline:2px solid Highlight}.seg-pick label:has(input:focus-visible),.presets label:has(input:focus-visible){outline:3px dashed CanvasText}}
 @media(max-width:600px){.plot-x span:nth-child(2),.plot-x span:nth-child(4){display:none}.tl .row,.axis{grid-template-columns:80px 1fr}.tl .nm{font-size:12px}.two,.three{grid-template-columns:1fr}.three>.f{grid-column:auto!important}.seg-pick{grid-template-columns:repeat(2,1fr)}}
 `;
 
@@ -342,10 +344,13 @@ const errText = (e) => {
   return (x && x.message) || String(x);
 };
 
+// The days something applies to: seven marks, and in words for whoever cannot see their colour (#1294)
+const dayRow = (days) => `<div class="dayrow" role="img" aria-label="${esc(days.length === 7 ? t("plan.anker_every_day") : DAYS.filter((_, i) => days.includes(i)).join(", "))}">${DAYS.map((d, i) => `<span class="${days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div>`;
+
 // one CSV cell, quoted; text that starts like a formula (a name typed as "=...", a register's text), not a number, is
 // prefixed with ' so a spreadsheet shows it rather than runs it
 // (with the mark that says it is UTF-8: without it Excel shows "Küche" and a £ sign as other letters, #845)
 const csvBlob = (csv) => new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
 const csvCell = (c) => { let s = String(c ?? ""); if (/^[=+\-@\t\r]/.test(s) && !isFinite(Number(s))) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
 
-export { MODES, SERIES, UNITS, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, freeId, sameName, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };
+export { MODES, SERIES, UNITS, DAYS, dayRow, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, freeId, sameName, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };

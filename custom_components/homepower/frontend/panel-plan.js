@@ -251,7 +251,7 @@ export default (U) => {
     return `<div class="card sch ${x.on === false ? "off" : ""}"><div class="meta">
       <div class="when">${x.start} – ${x.end} <span class="chip m" style="background:${m.color};color:${U.onFill(m.color)};vertical-align:middle;margin-left:6px"><ha-icon icon="${icon}" style="--mdc-icon-size:14px"></ha-icon>${esc(m.label)}</span></div>
       ${sub ? `<div class="sub">${esc(sub)}</div>` : ""}
-      <div class="dayrow">${(x.days || []).length ? DAYS.map((d, i) => `<span class="${x.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("") : `<span style="width:auto;padding:2px 6px">${x.once ? esc(new Date(`${x.once}T12:00`).toLocaleDateString(U.loc(), { weekday: "short", day: "numeric", month: "short", year: "numeric" })) : _t("plan.eco_other_days")}</span>`}</div></div>${x.edit || ""}</div>`;
+      ${(x.days || []).length ? U.dayRow(x.days) : `<div class="dayrow"><span style="width:auto;padding:2px 6px">${x.once ? esc(new Date(`${x.once}T12:00`).toLocaleDateString(U.loc(), { weekday: "short", day: "numeric", month: "short", year: "numeric" })) : _t("plan.eco_other_days")}</span></div>`}</div>${x.edit || ""}</div>`;
   },
 
   _ankerCards(name, b, known, p) {
@@ -492,7 +492,7 @@ export default (U) => {
       <label class="switch" title="${_t("schedules.enable_disable")}"><input type="checkbox" aria-label="${_t("schedules.enable_disable")}: ${esc(g.id)}" data-gtoggle="${esc(g.id)}" ${g.enabled ? "checked" : ""}><i></i></label>
       <div class="meta"><div class="when">${_t("plan.by", { target_soc: g.target_soc, by: g.by })}</div><div style="font-weight:600">${esc(g.id)}</div>
         <div class="sub">${esc(names(g))}${g.source === "solar" ? _t("plan.solar_only") : g.source === "both" ? _t("plan.solar_first_then_grid") : ""}${g.use_forecast ? _t("plan.less_when_solar_is_forecast") : ""}${g.max_power_w ? _t("plan.max") + fmtW(g.max_power_w) : ""}</div>
-        <div class="dayrow">${DAYS.map((d, i) => `<span class="${g.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div>${g.enabled ? this._goalRange(g) : ""}${g.enabled && g.source !== "solar" && this.live.solar_forecast && this.live.forecast_saves === !g.use_forecast ? `<div class="sub" style="font-size:12px">${g.use_forecast ? _t("plan.goal_forecast_costs") : _t("plan.goal_ignores_the_forecast")}</div>` : ""}${g.enabled && g.source !== "solar" && this._roomCosts() ? `<div class="sub" style="font-size:12px">${_t("plan.goal_stops_for_solar")} ${_t("plan.room_for_solar_costs")}</div>` : ""}</div>
+        ${U.dayRow(g.days)}${g.enabled ? this._goalRange(g) : ""}${g.enabled && g.source !== "solar" && this.live.solar_forecast && this.live.forecast_saves === !g.use_forecast ? `<div class="sub" style="font-size:12px">${g.use_forecast ? _t("plan.goal_forecast_costs") : _t("plan.goal_ignores_the_forecast")}</div>` : ""}${g.enabled && g.source !== "solar" && this._roomCosts() ? `<div class="sub" style="font-size:12px">${_t("plan.goal_stops_for_solar")} ${_t("plan.room_for_solar_costs")}</div>` : ""}</div>
       <div><button class="btn sm" data-act="edit-goal" data-id="${esc(g.id)}">${_t("plan.edit")}</button></div></div>`).join("");
     const pv = this._preview;
     let timeline = `<div class="sub" style="color:var(--secondary-text-color)">${_t("plan.loading")}</div>`;
