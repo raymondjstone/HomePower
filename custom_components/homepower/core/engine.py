@@ -887,8 +887,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             res.reasons[did] += " (held: its charge level cannot be read)"
         res.guard_held[did] = guarded.mode is not want.mode
         if res.reasons[did] not in ("manual override", "backup reserve"):
-            asked, guarded = guarded, apply_load_rules(guarded, w.load_blocks)
-            if guarded.mode is not asked.mode:          # (else it was a Hold by the name of what asked for the opposite, #1234)
+            before_rules, guarded = guarded, apply_load_rules(guarded, w.load_blocks)
+            if guarded.mode is not before_rules.mode:          # (else it was a Hold by the name of what asked for the opposite, #1234)
                 res.reasons[did] += f" ({LOAD_REASON})"
         res.wants[did] = guarded
 
