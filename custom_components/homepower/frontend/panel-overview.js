@@ -215,9 +215,9 @@ export default (U) => {
     if (r.stale || r.waiting) chips.push(this._linkChip(r));
     if (mode) chips.push(`<span class="chip"><span class="dot" style="background:${mode.color}"></span>${_t("overview.mode", { label: mode.label })}</span>`);
     const room = ((this.live.solar_room || {}).batteries || {})[d.device_id];
-    if (room && room.ceiling < 100) chips.push(`<span class="chip" title="${_t("overview.overnight_charging_stops_here_so_the", { solar_kwh: room.solar_kwh })}">${_t("overview.room_for_solar_up_to", { ceiling: room.ceiling })}</span>`);
+    if (room && room.ceiling < 100 && sent) chips.push(`<span class="chip" title="${_t("overview.overnight_charging_stops_here_so_the", { solar_kwh: room.solar_kwh })}">${_t("overview.room_for_solar_up_to", { ceiling: room.ceiling })}</span>`);
     if (lv.has_solar || (lv.pv_w || 0) > 0) chips.push(`<span class="chip" title="${_t("overview.solar_panels_attached_to_this_battery")}"><ha-icon icon="mdi:solar-power" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.solar", { p0: lv.pv_w != null ? " " + fmtW(lv.pv_w) : "" })}</span>`);
-    if ((this.live.forecast_reserve || {}).active) chips.push(`<span class="chip" title="${_t("overview.a_dull_day_is_forecast_so")}">${_t("overview.reserve_dull_forecast", { pct: this.live.forecast_reserve.pct })}</span>`);
+    if ((this.live.forecast_reserve || {}).active && sent) chips.push(`<span class="chip" title="${_t("overview.a_dull_day_is_forecast_so")}">${_t("overview.reserve_dull_forecast", { pct: this.live.forecast_reserve.pct })}</span>`);
     if (lv.off_grid) chips.push(`<span class="chip warn" title="${_t("overview.the_battery_reports_the_grid_is")}"><ha-icon icon="mdi:transmission-tower-off" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.grid_down")}</span>`);
     else if (lv.protected) chips.push(`<span class="chip warn"><ha-icon icon="mdi:shield-alert" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.protection_active")}</span>`);
     if (lv.limits) chips.push(`<span class="chip" title="${_t("overview.the_battery_s_own_limits_set", { p0: lv.limits[0], p1: lv.limits[1], p2: lv.limits[3] ? _t("overview.backup_reserve", { p0: lv.limits[2] }) : "" })}">${_t("overview.battery_limits", { p0: lv.limits[1], p1: lv.limits[0] })}</span>`);

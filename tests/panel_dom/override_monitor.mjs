@@ -52,5 +52,13 @@ el._diag = { ...(payload.diag || {}), devices: {}, events: [], decisions: [{ t: 
 const sums = (el._diagView().match(/<summary>.*?<\/summary>/gs) || []).filter((s) => s.includes("Watched"));
 const ok6 = sums.length === 3 && sums[0].includes("(planned, not sent: monitor only)") && !sums[1].includes("not sent") && !sums[2].includes("not sent");
 console.log(ok6 ? "ok   the decision log marks what was not sent" : "FAIL decisions: " + JSON.stringify(sums));
-if (!ok5 || !ok6) process.exitCode = 1;
+// nor the room for solar and the dull-day reserve, which HomePower does not keep on it (#1247)
+const rooms = { ceiling: 62, solar_kwh: 9.1 }, keepLive = el.live;
+el.live = { ...el.live, paused: false, forecast_reserve: { active: true, pct: 40 }, forecast_saves: false, solar_room: { day: "2027-01-01", batteries: { watch_only: rooms, [d0.device_id]: rooms } } };
+const on0 = { ...d0, control_enabled: true }, says = (h) => [h.includes("Room for solar: up to 62%"), h.includes("40%")];
+const words = (devs) => { const k = el.data; el.data = { ...k, devices: devs }; const h = el._planWords({ segments: {}, prices: [] }), c = el._roomCosts(); el.data = k; return [h.includes("Overnight charging stops at"), c]; };
+const got7 = JSON.stringify([says(cardOf(watchedDev)), says(cardOf(on0)), words([watchedDev]), words([on0])]);
+const ok7 = got7 === "[[false,false],[true,true],[false,false],[true,true]]";
+console.log(ok7 ? "ok   nor the room for solar or the dull-day reserve (#1247)" : "FAIL solar room: " + got7); el.live = keepLive;
+if (!ok5 || !ok6 || !ok7) process.exitCode = 1;
 process.exit(process.exitCode || 0);

@@ -540,7 +540,8 @@ export default (U) => {
   // Room for solar holds a battery's overnight charge back where selling the sun pays more than the cheap rate (#929).
   _roomCosts() {
     const r = this.live.solar_room || {};
-    return this.live.forecast_saves === false && r.enabled !== false && Object.values(r.batteries || {}).some((x) => x.ceiling < 100 && !x.full_due);
+    return this.live.forecast_saves === false && r.enabled !== false && Object.entries(r.batteries || {}).some(([id, x]) => x.ceiling < 100 && !x.full_due
+      && this.data.devices.some((d) => d.device_id === id && d.control_enabled !== false));
   },
 
   _planWords(pv) {
@@ -559,7 +560,7 @@ export default (U) => {
         return `<li>${hm(sg.start)}–${hm(sg.end)}: <b>${esc(m.label)}</b>${pw}, ${esc(why(sg.source))}</li>`;
       });
       const r = rb[d.device_id];
-      if (r && r.ceiling < 100) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(this._dayWord(room.day)) })}</li>`);
+      if (r && r.ceiling < 100 && d.control_enabled !== false) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(this._dayWord(room.day)) })}</li>`);
       if (!app) lines.push(`<li>${segs.length ? _t("plan.the_rest_of_the_time") : _t("plan.all_day")}: ${d.control_enabled === false ? _t("plan.monitor_only_nothing_is_sent_to") : _t("plan.it_runs_itself_within_homepower_s")}.</li>`);
       return `<div style="margin-top:8px"><b>${esc(d.name)}</b><ul style="margin:4px 0 0 18px;padding:0">${lines.join("")}</ul></div>`;
     }).join("");
