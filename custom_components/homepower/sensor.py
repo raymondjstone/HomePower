@@ -1104,8 +1104,12 @@ class HomeBattery(_Base):
     def extra_state_attributes(self) -> dict[str, Any]:
         fig = self._fig()
         v = self.coordinator.devices_view()
-        return {**fig, "homepower": True,
-                "batteries": [self._battery(a.config, v.get(a.config.device_id) or {}) for a in self.coordinator.adapters]}
+
+        def shown(did: str) -> dict[str, Any]:
+            """What is not sent to it is no reason for what it does: then what is in the way (a monitor-only one's card says it, #1246)."""
+            x = v.get(did) or {}
+            return x if self.coordinator._told(did) is not None else {**x, "reason": x.get("why") if x.get("control_enabled") else ""}
+        return {**fig, "homepower": True, "batteries": [self._battery(a.config, shown(a.config.device_id)) for a in self.coordinator.adapters]}
 
     @staticmethod
     def _battery(cfg: Any, x: dict[str, Any]) -> dict[str, Any]:

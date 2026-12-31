@@ -166,6 +166,24 @@ async def main():
     ad = next(x for x in coord.adapters if x.config.device_id == "a")    # control off: the target says so, not what the plan would want
     was = ad.config.extra.get("control_enabled", True); ad.config.extra["control_enabled"] = False
     assert S.BatteryTarget(coord, entry, "a", "A").native_value == "monitor_only"
+    # the card's reason is that of an order really given; else what is in the way (#1246)
+    st = coord._snap.devices["a"]
+    kept, dry = (st.desired, st.decision, st.reason, st.awaiting_confirm), coord.settings.dry_run
+    from custom_components.homepower.core.models import Desired, Mode
+    from custom_components.homepower.core.reconcile import Decision
+    def why():
+        return next(b for b in S.HomeBattery(coord, entry).extra_state_attributes["batteries"] if b["id"] == "a")["reason"]
+    st.desired, st.decision, st.reason, st.awaiting_confirm = Desired(Mode.CHARGE, 1000), None, "schedule 'Night'", False
+    assert why() == "", "monitor-only: the card says so itself"
+    ad.config.extra["control_enabled"], st.decision = True, Decision.OK
+    assert why() == "schedule 'Night'"
+    mgr.paused, st.decision = True, None
+    assert why() == "HomePower is paused."
+    mgr.paused, coord.settings.dry_run, st.decision = False, True, Decision.APPLY
+    assert why().startswith("Test run is on")
+    coord.settings.dry_run = dry
+    ad.config.extra["control_enabled"] = False
+    st.desired, st.decision, st.reason, st.awaiting_confirm = kept
     mgr.paused = True                                                    # paused: every battery's target says so, first
     assert S.BatteryTarget(coord, entry, "a", "A").native_value == "paused"
     mgr.paused = False
