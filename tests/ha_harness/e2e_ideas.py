@@ -382,6 +382,32 @@ async def trial(h):
     mgr.save_device = keep_save
     await coord._watch_trials(start + dtm.timedelta(minutes=63), on(0.0))
     assert not coord.trials["b"].hand_back and not mgr.devices["b"]["control_enabled"]
+    # an order given by hand, a control test or a power cut in a guided step: not judged, and it starts again afterwards (#1231)
+    from custom_components.homepower.core.models import Desired
+    await coord.start_trial("b", 1)
+    t, mine = coord.trials["b"], Desired(Mode.DISCHARGE, 900)
+    start = dtm.datetime.fromisoformat(t.stage_started)
+    down = {"b": Actual(online=True, soc=50.0, power_w=-900.0, off_grid=True, protected=True)}
+    for m in range(1, 200):
+        if m == 10:
+            coord.set_override(["b"], mine, 120)
+        if m == 70:
+            mgr.paused = True                                    # (paused: the order given by hand is left alone too)
+        if m == 75:
+            mgr.paused = False
+            assert coord.overrides["b"][0] == mine
+        if m == 80:
+            coord.clear_override(["b"])
+            coord.testing.add("b")
+        if m == 100:
+            coord.testing.discard("b")
+        await coord._watch_trials(start + dtm.timedelta(minutes=m), down if m >= 120 else on(-900.0 if 10 <= m < 100 else 0.0))
+        assert t.stage == "hold" and (m != 101 or coord.overrides["b"][0] == Desired(Mode.HOLD) and t.n == 0), (m, t)
+    assert t.ok == t.n == 0 and mgr.devices["b"]["control_enabled"]
+    coord.set_override(["b"], mine, 30)
+    await coord.stop_trial("b", keep=True)                       # control kept: so is the order given by hand
+    assert t.stage == "stopped" and coord.overrides.pop("b")[0] == mine
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
     # control switched off by hand during a trial: it simply ends
     await coord.start_trial("b", 1)
     await mgr.save_device({**mgr.devices["b"], "control_enabled": False})

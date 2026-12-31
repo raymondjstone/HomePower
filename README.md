@@ -1167,7 +1167,7 @@ A new battery is monitor-only. Two things help decide whether to let HomePower c
   days. If a step is not followed, cannot be judged after three tries (no power reading, say), or the battery follows the plan less than 60% of the time once it has had six hours,
   HomePower hands it back to its own control, switches control off again and tells you why (if switching control off
   cannot be saved at that moment, it is tried again every 10 seconds until it is). *End trial, keep control* and
-  *End trial and hand back* stop it early. Nothing is judged while HomePower is paused or in a test run, and days it did not watch (also with Home Assistant off or the battery offline) do not count.
+  *End trial and hand back* stop it early. Nothing is judged while HomePower is paused or in a test run, and a step starts again after an order you gave the battery by hand, a control test, a power cut or its own protection; days it did not watch (also with Home Assistant off or the battery offline) do not count.
 
 ## Taking and handing back control
 

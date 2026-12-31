@@ -29,6 +29,7 @@ class TrialMixin:
         manager: HomePowerManager
         overrides: dict[str, tuple[Desired, datetime]]
         plan_log: PlanLog
+        testing: set[str]
         trials: dict[str, tr.Trial]
         paused: Any
         settings: Any
@@ -46,6 +47,13 @@ class TrialMixin:
             self.overrides[t.device_id] = (want, later(now, timedelta(minutes=tr.STEP_MIN + 5)))
         elif prev in ("hold", "charge"):
             self.overrides.pop(t.device_id, None)
+
+    def _otherwise(self, t: tr.Trial, act: Actual | None) -> bool:
+        """Is something other than this guided step what the battery does now: an order given by hand, a control test, or its own
+        protection (or a power cut, with it running the house: sent nothing then)? No fault of the battery's (#1231)."""
+        want, ov = tr.desired(t), self.overrides.get(t.device_id)
+        return want is not None and (ov is not None and ov[0] != want or t.device_id in self.testing
+                                     or act is not None and act.online and act.protected)
 
     async def start_trial(self, device_id: str, days: int) -> dict[str, Any]:
         """Switch control on for a monitor-only battery and walk it through the guided steps, then `days` of watched control."""
@@ -86,7 +94,7 @@ class TrialMixin:
         if t is None or not t.active:
             raise ValueError("no trial of that battery is running")
         now = dt_util.now()
-        prev = t.stage
+        prev = "" if keep and self._otherwise(t, None) else t.stage          # (an order given by hand goes on, #1231)
         tr.stop(t, now, "ended early, control kept" if keep else "ended early, handed back")
         self._trial_steer(t, now, prev)
         try:
@@ -122,7 +130,7 @@ class TrialMixin:
                     self._log_failure(f"trial hand back {did}", "could not hand %s back after its trial", did)
         if self.paused or self.settings.dry_run:
             for t in self.trials.values():       # a guided step starts again once commands go out (its override kept alive)
-                if tr.hold_step(t, now):
+                if tr.hold_step(t, now) and not self._otherwise(t, None):
                     self._trial_steer(t, now)
             return
         for did, t in list(self.trials.items()):
@@ -135,6 +143,9 @@ class TrialMixin:
                 self._trial_steer(t, now, prev)
                 self._log(did, "trial of control ended: control was switched off")
                 await self.manager.save_runtime()
+                continue
+            if self._otherwise(t, actuals.get(did)):       # not judged: the step starts again once that has ended (#1231)
+                tr.hold_step(t, now)
                 continue
             pct = None
             if t.stage == "watch":

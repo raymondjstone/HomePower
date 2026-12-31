@@ -174,6 +174,10 @@ def test_plan_is_recorded_for_the_chart():
     assert rows["12:00"] == [1500, 1400] and rows["12:30"] == [None, -200]
     mrows = {r[0][11:16]: r[1:] for r in c.plan_log.view("m", now.replace(minute=40))["rows"]}
     assert mrows["12:00"] == [None, 0]                            # not scored against a plan it never got
+    st.desired, st.decision = Desired(Mode.CHARGE, 1500), Decision.SKIP_PROTECTED      # its own protection, or a power cut: sent nothing (#1232)
+    c._record_plan(now.replace(hour=11), {"e": Actual(online=True, power_w=-900, protected=True)})
+    assert c.plan_log.view("e", now.replace(hour=11))["rows"][-1][1:] == [None, -900]
+    st.decision = Decision.OK
     st.desired = Desired(Mode.HOLD)
     c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="e", caps=types.SimpleNamespace(power_control=False)))]
     c._record_plan(now.replace(hour=13), {"e": Actual(online=True, power_w=300)})     # Held through its reserve: its panels charge it

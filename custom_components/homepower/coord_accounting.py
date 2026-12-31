@@ -11,6 +11,7 @@ from datetime import datetime
 
 from .core.engine import own_charge_limit
 from .core.models import Actual, Desired, Mode
+from .core.reconcile import Decision
 from .core.insights import RECENT_WEEKS, Diverter
 from .core.rates import RateTable, to_main_units
 from .coord_base import _LOGGER, MONEY_SAVED, MONEY_EXPORT, OTHER_SOLAR
@@ -400,9 +401,9 @@ class AccountingMixin:
             st = self._snap.devices.get(did)
             want = st.desired if st else None
             planned = None
-            # only what it was actually told: monitor-only, paused or under test it is sent nothing (decision None), so it is
-            # not scored against a plan it never got
-            if st is not None and want is not None and want.mode is not Mode.AUTO and st.decision is not None:
+            # only what it was actually told: monitor-only, paused or under test it is sent nothing (decision None), nor while its
+            # own protection is active (#1232), so it is not scored against a plan it never got
+            if st is not None and want is not None and want.mode is not Mode.AUTO and st.decision not in (None, Decision.SKIP_PROTECTED):
                 pw = want.power_w
                 if pw is None and did in caps and want.mode is not Mode.HOLD:      # no power named: as fast as the battery can (#712)
                     pw = (caps[did].max_discharge_w if want.mode is Mode.DISCHARGE
