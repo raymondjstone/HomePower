@@ -113,11 +113,18 @@ class CapacityLog:
         self.est[did] = self._newest(self.est.get(did, []) + [(day, round(cap), run["dir"])])
         return cap
 
+    def _rows(self, did: str) -> list[tuple[str, float, int]]:
+        """The estimates to go by: not those of days marked as bad, nor, once there are enough whose kind is known, the older
+        ones (one of them among the newest kept the losses in the figure: 30 kWh for a battery of 25, #1296)."""
+        rows = [r for r in self.est.get(did, []) if not self.bad.day(did, r[0])]
+        known = [r for r in rows if r[2] != UNKNOWN]
+        return known if len(known) >= NEED else rows
+
     def measured(self, did: str) -> float | None:
         """The usable capacity (Wh), once there are enough estimates: between what charging and what discharging give. With one
         kind only, the median of the latest less (or plus) the losses its round trip tells of; as it is while that is not
-        known, or with estimates from before the kind was recorded."""
-        rows = [r for r in self.est.get(did, []) if not self.bad.day(did, r[0])]
+        known, or with too few estimates whose kind is."""
+        rows = self._rows(did)
         into, out = ([r[1] for r in rows if r[2] == kind][-LATEST:] for kind in (CHARGING, DISCHARGING))
         if into and out and len(into) + len(out) >= NEED:
             return round(sqrt(median(into) * median(out)), 1)
@@ -135,7 +142,7 @@ class CapacityLog:
 
     def _out_only(self, did: str) -> bool:
         """Discharging runs only, with their losses still in the figure."""
-        return self._one_way(did) is None and all(r[2] == DISCHARGING for r in self.est.get(did, []) if not self.bad.day(did, r[0]))
+        return self._one_way(did) is None and all(r[2] == DISCHARGING for r in self._rows(did))
 
     def warning(self, did: str, capacity_wh: float, soh: float | None = None) -> str | None:
         """Plain words when the battery holds clearly less than it should, else None."""
