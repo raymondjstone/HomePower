@@ -486,7 +486,7 @@ async def main():
     # ---- kept over a restart, and forgotten with the battery
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
-    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "recent", "cross", "full", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "heat_maybe", "heat_sent", "octopus", "curtail", "curtail_sent", "curtail_maybe", "prices"} and mgr2.advice_data["losses"]
+    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "recent", "cross", "full", "calibrate", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "heat_maybe", "heat_sent", "octopus", "curtail", "curtail_sent", "curtail_maybe", "prices"} and mgr2.advice_data["losses"]
     coord.set_config([], [], [])
     assert all("a" not in d for d in coord.losses.days.values())
     srv.close()

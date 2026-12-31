@@ -805,7 +805,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         except Exception:  # noqa: BLE001 - without a plan the simpler rules apply
             self._log_failure("day plan", "day plan failed; using the simpler rules this cycle")
             self.day_plan = None
-        before_event = self._event_goal(now)
+        self._calibrate(now, actuals)
+        before_event, full_goal = self._event_goal(now), self._full_goal(now)
         for a in adapters:
             did, held = a.config.device_id, self._snap.devices.get(a.config.device_id)
             if held is not None and not held.release_pending and did not in self.testing and actuals[did].online and a.clung():
@@ -814,7 +815,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 self._retry_handback.add(did)           # (while paused too)
         world = World(
             now=now, settings=_replace(self.settings.engine, wear_cost=self._wear(rates), zero_import_device=self._zero_device()), schedules=self.schedules,
-            goals=self.goals + ([before_event] if before_event else []), day_plan=self.day_plan,
+            goals=self.goals + [g for g in (before_event, full_goal) if g is not None], day_plan=self.day_plan,
             export_price_now=self._export_price_now(rates, now), buyback_price=self._buyback_price(rates, now),
             # with a day plan the house's own use is in the plan, so only the level the user set is kept back from paid export
             export_keep_pct=(0 if not self.settings.engine.export_discharge else int(self.settings.export_keep_pct or 0) if self.day_plan
@@ -841,6 +842,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             price_scale=to_main_units(1000.0, self._unit(rates)) / 1000,
             cold_extra_wh=self.weather.get("extra_wh", 0.0) if self.settings.weather_boost else 0.0,
             cold_note=self.weather.get("note", ""),
+            **self._full_world(),
         )
         try:
             res = compute(world)

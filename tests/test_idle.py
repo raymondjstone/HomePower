@@ -40,18 +40,20 @@ def test_goal_and_schedule_on_monitor_only_batteries():
 def test_switched_on_features_without_inputs():
     out = run({"export_discharge": True, "peak_shaving": True, "import_limit_w": 0, "event_charge_pct": 80,
                "divert_cheap": True, "zero_import_device": "b", "weather_boost": True, "divert_power_entity": "number.d",
-               "idle_drain_notify": True, "full_charge_lift": True, "quiet_start": "22:00", "quiet_end": "07:00", "payback_before": 300})
+               "idle_drain_notify": True, "full_charge_lift": True, "full_charge_now": True, "quiet_start": "22:00", "quiet_end": "07:00", "payback_before": 300})
     assert set(out) == {"idle_export", "idle_peak", "idle_event", "idle_divert", "idle_zero", "idle_weather", "idle_divert_power",
-                        "idle_drain", "idle_full_lift", "idle_quiet", "idle_payback"}
+                        "idle_drain", "idle_full_lift", "idle_full_now", "idle_quiet", "idle_payback"}
     # each names the setting its Fix opens (the Settings sub-tab holding it, #591)
     assert {k: x.setting for k, x in out.items()} == {"idle_export": "export_price", "idle_peak": "import_limit_w", "idle_event": "event_entity",
         "idle_divert": "divert_entity", "idle_zero": "zero_import_device", "idle_weather": "weather_entity", "idle_divert_power": "divert_entity",
-        "idle_drain": "losses_report", "idle_full_lift": "full_charge_days", "idle_quiet": "notify_service", "idle_payback": "payback_cost"}
+        "idle_drain": "losses_report", "idle_full_lift": "full_charge_days", "idle_full_now": "full_charge_days", "idle_quiet": "notify_service", "idle_payback": "payback_cost"}
     ok = run({"export_discharge": True, "peak_shaving": True, "import_limit_w": 5000, "event_charge_pct": 80, "event_entity": "binary_sensor.e",
               "divert_cheap": True, "divert_entity": "switch.x", "divert_power_entity": "number.d", "zero_import_device": "a",
               "idle_drain_notify": True, "losses_report": True, "full_charge_lift": True, "full_charge_days": 30, "weather_boost": True, "weather_online": True,
               "quiet_start": "22:00", "quiet_end": "07:00", "notify_service": "notify.phone", "payback_before": 300, "payback_cost": 6000}, export=True)
     assert ok == {}
+    assert run({"full_charge_days": 14, "full_charge_empty": True})["idle_full_empty"].setting == "full_charge_now"
+    assert run({"full_charge_days": 14, "full_charge_now": True, "full_charge_empty": True}) == {}
     assert run({"quiet_start": "22:00", "quiet_end": "07:00", "pushover_on": True}) == {}       # Pushover alone is a phone too
     assert run({"quiet_start": "22:00", "quiet_end": "07:00", "notify_routes": "urgent: notify.phone"}) == {}   # routes too (#432)
 

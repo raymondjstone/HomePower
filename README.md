@@ -277,7 +277,7 @@ available and live. It also names settings that are switched on but cannot do an
 whose batteries are all monitor-only (or removed), paid export with no export price, peak shaving with no import limit,
 charging before a grid event with no event entity, a surplus load with no switch, a diverter power number with no surplus
 load, a zero-import battery that cannot be controlled, a cold-weather target with no forecast, the idle drain message with
-the losses report off, letting the room for solar off with no full-charge reminder period, quiet hours with no phone to
+the losses report off, letting the room for solar off (or charging to 100 %) with no full-charge reminder period, emptying a battery before a full charge that is off, quiet hours with no phone to
 send alerts to, savings from before with no system cost for payback, the bill check's cost sensor with no import sensor,
 heating and hot water as storage with both its rise and its drop at 0 degrees, a backup mode number with no level (or a
 level with no number), a reserve for frosty nights without its temperature, heater or weather entity, a postcode for power
@@ -1489,6 +1489,17 @@ small), so a card has something to show the day it is switched on.
 - **Full-charge reminder** (Settings > Advice and extras): a message when a battery has not reached 100 % for the days you
   set (LFP batteries' charge readings drift unless they are full now and then), and in Insights the day each was last
   full. A battery capped below 100 % in its own app (a Solarbank's or an EcoFlow's charge limit) counts as full at its cap. It is not asked to charge beyond it either, and its share of the spare solar, of a schedule's total or of the import limit goes to the other batteries. In the same way one that is down at the discharge limit or reserve set in its own app leaves its share of a discharge to the others. So does one that is offline (for longer than Settings > Limits > "Show a battery offline after") or protecting itself (calibrating, a fault). Optionally the room kept for solar is let off an overdue battery until it gets there.
+- **Charge an overdue battery to 100 % once** (needs the reminder's number of days): its next goal or charge schedule goes to
+  100 % instead of the level you set, then back to normal, so a battery kept at 90 % day to day still gets its full charge every
+  so many days. With no goal or schedule to charge it from the grid, HomePower charges it in the cheapest hours before the cheap
+  rate ends (or before 07:00). One battery at a time. If a battery takes no more below 100 %, you are told to look for a charge
+  limit in its own app, which HomePower cannot go past; it is tried again a week later.
+- **Empty it to 0 % first** (not advised, off by default): a full charge alone is usually enough to put the charge reading
+  right. Emptying goes below the minimum you set, adds wear and leaves nothing for a power cut. It runs the house from that
+  battery outside cheap hours, never exporting, for up to two days, with no charging meanwhile, so it can cost a cheap night's
+  charge. It waits in backup mode, during a grid event, and while a reserve is kept for a dull or frosty day. Once empty, the
+  battery is taken straight back up to its minimum (5 % if none is set), then to 100 % at its next charge. It needs a grid meter
+  and a battery whose discharge power can be set.
 - **Idle drain** (with Battery losses on): the drain while idle as a cost per year at what charging that battery costs, and
   optionally a message when a battery's drain per hour idle over the last 3 days is half as much again as the days before
   (and 5 W more). Per hour idle, so a battery that simply sat idle longer (held full for a few days) is not flagged.
@@ -1636,7 +1647,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Backup & away | Backup reserve, reserve by solar forecast, entity that turns backup mode on, or a number that does (lightning distance or strikes, a weather entity's gusts: a level below or above), away entity (a binary sensor, a person, or `zone.home`: away while nobody is home), rest level while away |
 | Frost protection | Keep a reserve on nights forecast below a temperature, the frost heater (its power sensor or its switch), its power while switched on. See [Advice and extras](#advice-and-extras-optional) |
 | Heating and hot water as storage | The thermostats and water heaters, how much warmer at the cheap rate, how much cooler in the dearest hours |
-| Advice and extras | Each off until ticked: battery losses, the most efficient battery first, standard-rate import with charge stored (and its message), the overnight charge sized to the next day (and its margin), the always-on load, setup hints, appliance runs and delay start (and the appliance sensors), batteries charging from each other, the full-charge reminder, idle drain messages, CO2 avoided, payback and the grid voltage watch. See [Advice and extras](#advice-and-extras-optional) |
+| Advice and extras | Each off until ticked: battery losses, the most efficient battery first, standard-rate import with charge stored (and its message), the overnight charge sized to the next day (and its margin), the always-on load, setup hints, appliance runs and delay start (and the appliance sensors), batteries charging from each other, the full-charge reminder (and charging an overdue battery to 100 %, emptying it first if you choose), idle drain messages, CO2 avoided, payback and the grid voltage watch. See [Advice and extras](#advice-and-extras-optional) |
 | Warranty | Each battery's warranty terms, one per line |
 | Bad data | Periods when a battery was faulty or misread, left out of its efficiency, capacity and losses |
 | Updates | Off until ticked: offer HomePower's updates in the panel (a strip at the top of every tab with the version, its release notes and **Install**, done through HomePower's update entity in the Marketplace (HACS, before Home Assistant 2026.12), then **Restart now**, since Home Assistant needs a restart to use it), whether beta versions are included (whatever the Marketplace's own beta option says), and how often to look (every 15 minutes unless set, 1 to 1440, and whenever the panel is opened; asked "only if changed", which GitHub does not count against its 60 an hour). **Install** looks again first, so a release that has come out since is the one installed (betas only if included). Never offers an older version than the one installed: on a beta with betas off, the next offer is the release that follows it. Without the Marketplace or HACS it says where the update is |

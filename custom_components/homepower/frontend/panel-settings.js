@@ -226,6 +226,8 @@ export default (U) => {
         { k: "cross_charge_watch", t: "bool", label: _t("settings.cross_charge_watch") },
         num("full_charge_days", _t("settings.full_charge_days"), _t("settings.full_charge_days_hint")),
         { k: "full_charge_lift", t: "bool", label: _t("settings.full_charge_lift") },
+        { k: "full_charge_now", t: "bool", label: _t("settings.full_charge_now"), hint: _t("settings.full_charge_now_hint") },
+        { k: "full_charge_empty", t: "bool", label: _t("settings.full_charge_empty"), hint: _t("settings.full_charge_empty_hint") },
         { k: "idle_drain_notify", t: "bool", label: _t("settings.idle_drain_notify") },
         { k: "carbon_report", t: "bool", label: _t("settings.carbon_report") },
         num("payback_cost", _t("settings.payback_cost"), _t("settings.payback_cost_hint"), "any"),
@@ -317,7 +319,7 @@ export default (U) => {
     ];
     const field = (f) => {
       const v = s[f.k] ?? "";
-      if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>`;
+      if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}`;
       if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${String(f.blank ? v : v || "auto") === String(val) ? "selected" : ""}>${l}</option>`).join("")}</select>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
       if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="new-password" data-lpignore="true" data-1p-ignore></div>`;
       if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg" role="status"></div>`;

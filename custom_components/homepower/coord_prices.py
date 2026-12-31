@@ -182,6 +182,7 @@ class PricesMixin:
         hass: HomeAssistant
         health: Health
         profile: LoadProfile
+        _full_goal: Any
         settings: AppSettings
         usage: UsageHistory
 
@@ -809,7 +810,7 @@ class PricesMixin:
 
     def _grid_goals(self, now: datetime) -> list[Goal]:
         """The goals that charge from the grid, the charge before a grid event included."""
-        goals = list(getattr(self, "goals", []) or []) + [g for g in [self._event_goal(now)] if g is not None]
+        goals = list(getattr(self, "goals", []) or []) + [g for g in (self._event_goal(now), self._full_goal(now)) if g is not None]
         return [g for g in goals if g.enabled and g.source != "solar" and self._can_refill(g.device_ids)]
 
     def _can_refill(self, ids: frozenset[str]) -> bool:

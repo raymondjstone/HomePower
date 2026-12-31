@@ -17,9 +17,11 @@ from datetime import datetime, time, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core.alerts import Often
-from .core.extras import CarbonLog, CrossLog, FullCharge, VoltageLog, cross_w, divert_power, divert_scale, idle_risen, in_quiet, payback, yearly
+from .core.calibrate import CHARGE, EMPTY, Calibration
+from .core.extras import FULL_PCT, CarbonLog, CrossLog, FullCharge, VoltageLog, cross_w, divert_power, divert_scale, idle_risen, in_quiet, payback, yearly
 from .core.engine import own_charge_limit
-from .core.models import Actual
+from .core.goals import Goal, next_deadline
+from .core.models import Actual, Mode
 from .core.rates import RateTable
 from .core.routes import MORNING_H, URGENT_KINDS, for_the_morning
 from .coord_base import _LOGGER, MONEY_SAVED, _real
@@ -42,6 +44,8 @@ TIMELY_KEYS = ("event_cheap", "event_preview")     # (the evening preview, #412:
 RESTORED_GRACE = timedelta(hours=7)
 DIVERT_SETTLE_S = 35.0         # how long after a change of the diverter's power the grid reading must be from to steer it again
 GRID_FRESH_S = 120.0            # the grid reading used for batteries charging from each other: no older than this
+FULL_GOAL_ID = "full charge"     # the goal made for a battery overdue a full charge that no goal or schedule charges (#1250)
+FULL_BY = time(7)               # ... and when it is due, without cheap hours to go by
 PAYBACK_RATE_DAYS = 30          # payback's projected date: at the savings rate of the last this many days
 
 
@@ -52,6 +56,15 @@ class ExtrasMixin:
         _grid_taken: Any
         manager: HomePowerManager
         settings: AppSettings
+        goals: Any
+        schedules: Any
+        away: Any
+        link: Any
+        _effective_config: Any
+        _grid_last: Any
+        _rates: Any
+        _sends: Any
+        _told: Any
         adapters: list[DeviceAdapter]
         meter: EnergyMeter
         ledger: Ledger
@@ -77,6 +90,7 @@ class ExtrasMixin:
     def _init_extras(self, d: dict[str, Any]) -> None:
         self.cross = CrossLog(d.get("cross"))
         self.full_charge = FullCharge(d.get("full"))
+        self.calibration = Calibration(d.get("calibrate"))
         self.carbon_log = CarbonLog(d.get("carbon"))
         self.voltage_log = VoltageLog(d.get("voltage"))
         # phone messages held in quiet hours: key -> (message, raised); and the keys whose raised message went to the phone
@@ -99,11 +113,12 @@ class ExtrasMixin:
         self._init_more(d)                                   # the extras of coord_more.py (#410-#420)
 
     def extras_dump(self) -> dict[str, Any]:
-        return {"cross": self.cross.dump(), "full": self.full_charge.dump(), "carbon": self.carbon_log.dump(), "voltage": self.voltage_log.dump(),
+        return {"cross": self.cross.dump(), "full": self.full_charge.dump(), "calibrate": self.calibration.dump(), "carbon": self.carbon_log.dump(), "voltage": self.voltage_log.dump(),
                 "quiet": {"held": {k: list(v) for k, v in self._quiet_held.items()}, "sent": sorted(self._quiet_sent)}, **self.more_dump()}
 
     def _forget_extras(self, did: str) -> None:
         self.full_charge.forget(did)
+        self.calibration.forget(did)
         self._forget_more(did)
         self._idle_checked.pop(did, None)
         if self._event_state.pop(f"idle_day:{did}", None) is not None:
@@ -187,7 +202,7 @@ class ExtrasMixin:
                 self._event_state[f"full_day:{did}"] = today
                 n = self.full_charge.days_since(did, today)
                 msg = (f"{name} has not been full for {n} day{'' if n == 1 else 's'}. A full charge now and then keeps its charge reading true"
-                       + (": the room kept for solar is let off it until it gets there." if s.full_charge_lift else "."))
+                       + self._full_plan_words(did, today))
                 self._log(did, msg)
                 await self._notify(f"fullcharge:{did}", msg, True)
             elif not self.full_charge.overdue(did, today, s.full_charge_days) and self._event_state.pop(f"full_day:{did}", None) is not None:
@@ -277,7 +292,87 @@ class ExtrasMixin:
 
     def _full_due(self, did: str, now: datetime) -> bool:
         s = self.settings
-        return s.full_charge_lift and self.full_charge.overdue(did, now.strftime("%Y-%m-%d"), s.full_charge_days)
+        return ((s.full_charge_lift or s.full_charge_now and self.calibration.did == did)
+                and self.full_charge.overdue(did, now.strftime("%Y-%m-%d"), s.full_charge_days))
+
+    # ------------------------------------------------------------------ ... and is charged to 100 % by itself (#1250)
+
+    def _full_plan_words(self, did: str, today: str) -> str:
+        """What happens about an overdue battery, to end the reminder with."""
+        s, stopped = self.settings, self.calibration.stopped.get(did)
+        if s.full_charge_now and stopped is not None and self.calibration.waiting(did, today):
+            return "." + self._stopped_words(stopped[1])
+        if s.full_charge_now and any(a.config.device_id == did and self._can_fill(a) for a in self.adapters):
+            return ": HomePower charges it to 100% at its next charge from the grid, one battery at a time."
+        return ": the room kept for solar is let off it until it gets there." if s.full_charge_lift else "."
+
+    @staticmethod
+    def _stopped_words(level: float) -> str:
+        return (f" HomePower told it to charge to 100%, but it took no more at {level:g}%. Look for a charge limit in the battery's own "
+                "app: HomePower cannot charge past that. It is tried again in a week.")
+
+    def _can_fill(self, a: DeviceAdapter) -> bool:
+        return bool(a.config.extra.get("control_enabled", True)) and Mode.CHARGE in self._effective_config(a.config).caps.supported_modes
+
+    def _calibrate(self, now: datetime, actuals: dict[str, Actual]) -> None:
+        """Whose turn it is for a full charge, moved on once a cycle. Nothing moves while nothing is sent (paused, a test run)."""
+        s, cal, today = self.settings, self.calibration, now.strftime("%Y-%m-%d")
+        if not self._sends():
+            return
+        names = {a.config.device_id: a.config.name for a in self.adapters}
+        due: list[str] = []
+        if s.full_charge_now:
+            due = sorted((d for d in names if self.full_charge.overdue(d, today, s.full_charge_days)),
+                         key=lambda d: -(self.full_charge.days_since(d, today) or 0))
+        turn = cal.did or ""
+        act, told = actuals.get(turn), self._told(turn)
+        soc = act.soc if act is not None and act.online else None
+        if (s.full_charge_now and s.full_charge_days and turn in names and turn not in due and cal.phase == CHARGE and soc is not None
+                and FULL_PCT <= soc < 100 and told is not None and told.mode is Mode.CHARGE and own_charge_limit(cast(Actual, act)) is None):
+            due.append(turn)                 # it counts as full at 99 %, but is on its way to 100: the top is where its reading is put right
+        free = {a.config.device_id for a in self.adapters if self._can_fill(a) and self.link(a.config.device_id) != "offline"}
+        can_empty = {a.config.device_id for a in self.adapters if s.full_charge_empty and a.config.caps.power_control
+                     and Mode.DISCHARGE in a.config.caps.supported_modes and a.config.caps.max_discharge_w > 0 and self._grid_last is not None}
+        did_what = cal.step(now.timestamp(), today, due, free, can_empty, soc, None if told is None else told.mode.value)
+        if did_what is None:
+            return
+        did, what, level = did_what
+        at = "" if level is None else f" at {level:g}%"
+        if what == "stopped" and level is not None and level >= FULL_PCT:
+            what = "full"
+        if what == "full" and not (s.full_charge_now and s.full_charge_days and self.full_charge.last.get(did)):
+            return                            # (the option was switched off: no full charge to tell of)
+        self._log(did, {
+            "emptying": "a full charge is due: emptied into the house first, then charged to 100%",
+            "charging": "a full charge is due: charged to 100% at its next charge from the grid",
+            "empty": f"emptied{at}: now charged to 100% at its next charge from the grid",
+            "not_empty": f"not empty after two days{at and ' (' + at.strip() + ')'}: charged to 100% as it is",
+            "full": "full: back to its usual charging",
+            "stopped": f"it took no more{at} though told to charge to 100%",
+        }[what])
+        if what == "stopped" and level is not None:
+            self._event_state[f"full_day:{did}"] = today
+            self.hass.async_create_task(self._notify(f"fullcharge:{did}", names[did] + ":" + self._stopped_words(level), True))
+
+    def _full_world(self) -> dict[str, Any]:
+        """The engine's part of it (core/engine.World)."""
+        s, cal = self.settings, getattr(self, "calibration", None)
+        if cal is None or not (s.full_charge_now and s.full_charge_days):
+            return {}
+        return {"empty": cal.did} if cal.phase == EMPTY else {"fill": cal.did, "refill": cal.emptied}
+
+    def _full_goal(self, now: datetime) -> Goal | None:
+        """A goal of its own for the battery whose turn it is, where none of the user's goals or schedules charges it from the
+        grid soon: those are taken to 100 % instead, at the times the user chose."""
+        did, rates = self._full_world().get("fill"), self._rates()
+        if did is None or rates is None:
+            return None
+        if any(g.enabled and g.source != "solar" and g.covers(did) and next_deadline(g, now) is not None for g in self.goals):
+            return None
+        if any(e.desired.mode is Mode.CHARGE and e.source != "solar" and e.present(self.away) and e.runs_soon(now)
+               and (not e.device_ids or did in e.device_ids) for e in self.schedules):
+            return None
+        return Goal(FULL_GOAL_ID, frozenset({did}), 100, rates.offpeak_end or FULL_BY)
 
     # ------------------------------------------------------------------ a diverter's power (#367)
 
@@ -358,6 +453,13 @@ class ExtrasMixin:
             out["full_charge"] = {did: {"name": n, "days": self.full_charge.days_since(did, today), "last": self.full_charge.last.get(did),
                                         "overdue": self.full_charge.overdue(did, today, s.full_charge_days)} for did, n in names.items()}
             out["full_charge_days"], out["full_charge_lift"] = s.full_charge_days, s.full_charge_lift
+            out["full_charge_now"], out["full_charge_empty"] = s.full_charge_now, s.full_charge_now and s.full_charge_empty
+            if s.full_charge_now:
+                for did, row in out["full_charge"].items():
+                    if self.calibration.did == did:
+                        row["phase"] = self.calibration.phase
+                    elif did in self.calibration.stopped:
+                        row["stopped"] = self.calibration.stopped[did][1]
         if s.losses_report:
             price = self._avg_price(rates, now)
             out["idle_year"] = {did: yearly(v.get("idle_kwh_day"), price if v.get("charge_price") is None else v["charge_price"])

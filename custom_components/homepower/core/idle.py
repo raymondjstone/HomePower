@@ -100,6 +100,14 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_full_lift", "Letting the room for solar off has no full-charge reminder",
                         "It acts on a battery overdue a full charge, but no number of days is set for the reminder. Set one in "
                         "Settings > Advice and extras.", "full_charge_days"))
+    if s.full_charge_now and not s.full_charge_days:
+        out.append(Idle("idle_full_now", "Charging an overdue battery to 100% has no number of days",
+                        "It acts on a battery overdue a full charge, but no number of days is set for the reminder. Set one in "
+                        "Settings > Advice and extras.", "full_charge_days"))
+    if s.full_charge_empty and not s.full_charge_now:
+        out.append(Idle("idle_full_empty", "Emptying before a full charge has no full charge",
+                        "Emptying a battery first is on, but charging an overdue battery to 100% is off, so nothing is emptied. "
+                        "Switch that on in Settings > Advice and extras, or switch this off.", "full_charge_now"))
     routes = getattr(s, "notify_routes", None) or {}          # who gets which messages (#418): phones too
     if s.quiet_start and s.quiet_end and not s.notify_service and not s.pushover_on and not routes:
         out.append(Idle("idle_quiet", "Quiet hours have no phone to hold messages for",

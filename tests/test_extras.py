@@ -158,6 +158,7 @@ def test_divert_power_follows_the_spare_solar():
 def test_extra_settings_default_off_and_validate():
     s = build({})
     assert (s.cross_charge_watch, s.full_charge_days, s.full_charge_lift, s.idle_drain_notify, s.carbon_report) == (False, 0, False, False, False)
+    assert (s.full_charge_now, s.full_charge_empty) == (False, False)
     assert s.payback_cost is None and s.quiet_start is None and s.voltage_entity == "" and s.voltage_high == 253 and s.divert_power_entity == ""
     assert all(k in DEFAULTS for k in ("cross_charge_watch", "quiet_end", "divert_power_entity"))
     ok = clean({"quiet_start": "22:00", "quiet_end": "07:00", "voltage_entity": "sensor.v", "voltage_high": "", "full_charge_days": 14,
