@@ -1551,6 +1551,26 @@ def test_energy_nothing_buys_back_is_sold_only_for_a_good_price():
         plan = c._day_plan(table, t0, act)
         assert plan.export_now_w > 0 and plan.sell_above == plan.threshold, (goals, schedules, days)
     assert "buying back costs 0.020" in why(plan)
+    # nor does a schedule that will not run (its date gone, out of season, on other days), or one for batteries it does nothing to (#1240)
+    c.goals, c.ledger = [], Ledger({})
+    every = dict(id="s", device_ids=frozenset(), start=time(1), end=time(5), desired=Desired(Mode.CHARGE, 3000))
+    day = t0.date()
+    for more, want in (({}, True), ({"on_date": day - timedelta(days=7)}, False), ({"on_date": day + timedelta(days=1)}, True),
+                       ({"on_date": day + timedelta(days=9)}, False), ({"season_start": (6, 1), "season_end": (8, 31)}, False),
+                       ({"days": frozenset({(day.weekday() + 4) % 7})}, False), ({"enabled": False}, False), ({"source": "solar"}, False)):
+        c.schedules = [ScheduleEntry(**{**every, **more})]
+        assert c._refills(t0) is want and c._grid_refills(t0)[1] is want, more
+    kept, c.schedules = c.adapters, [ScheduleEntry(**every)]
+    for extra, modes, want in (({"control_enabled": False}, frozenset(Mode), False), ({}, frozenset({Mode.AUTO, Mode.HOLD}), False), ({}, frozenset(Mode), True)):
+        c.adapters = [types.SimpleNamespace(config=DeviceConfig("a", "a", "x", Capabilities(5000, 3000, 3000, 10, modes), extra=extra))]
+        c.goals = []
+        assert c._refills(t0) is want, (extra, modes)
+        c.goals, c.schedules = [goal], []
+        assert c._refills(t0) is want, (extra, modes)
+        c.goals, c.schedules = [], [ScheduleEntry(**every)]
+    c.schedules = [ScheduleEntry(**{**every, "device_ids": frozenset({"gone"})})]
+    assert c._refills(t0) is False
+    c.adapters = kept
     # a goal that charges less for the coming sun does not buy it back either (#919): not without a forecast, nor beside one that does
     sunny = Goal("s", frozenset(), 90, time(7), use_forecast=True)
     c.schedules, c.ledger = [], Ledger({"2026-11-15": {"charged": 5.0, "grid": 4.0}})

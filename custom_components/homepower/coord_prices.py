@@ -809,7 +809,15 @@ class PricesMixin:
     def _grid_goals(self, now: datetime) -> list[Goal]:
         """The goals that charge from the grid, the charge before a grid event included."""
         goals = list(getattr(self, "goals", []) or []) + [g for g in [self._event_goal(now)] if g is not None]
-        return [g for g in goals if g.enabled and g.source != "solar"]
+        return [g for g in goals if g.enabled and g.source != "solar" and self._can_refill(g.device_ids)]
+
+    def _can_refill(self, ids: frozenset[str]) -> bool:
+        """Is one of these batteries (none named: all) one HomePower can tell to charge? A goal or schedule for monitor-only ones
+        buys nothing back (#1240); what their own apps charge is seen in the ledger."""
+        from .core.models import Mode
+
+        return any((not ids or a.config.device_id in ids) and a.config.extra.get("control_enabled", True)
+                   and Mode.CHARGE in a.config.caps.supported_modes for a in self.adapters)
 
     def _grid_refills(self, now: datetime) -> tuple[list[datetime], bool]:
         """When goals next charge the batteries from the grid (within the longest look-ahead), and whether a schedule does."""
@@ -818,7 +826,8 @@ class PricesMixin:
         from .core.models import Mode
 
         refills = [d for g in self._grid_goals(now) if (d := next_deadline(g, now, int(MAX_HORIZON_H))) is not None]
-        charging = any(e.enabled and e.desired.mode is Mode.CHARGE and e.source != "solar" for e in getattr(self, "schedules", []) or [])
+        charging = any(e.desired.mode is Mode.CHARGE and e.source != "solar" and e.runs_soon(now) and self._can_refill(e.device_ids)
+                       for e in getattr(self, "schedules", []) or [])
         return refills, charging
 
     def _grid_event_on(self) -> bool:

@@ -65,6 +65,13 @@ class ScheduleEntry:
             return self._day_ok(now.date() - timedelta(days=1))
         return False
 
+    def runs_soon(self, now: datetime, days: int = 2) -> bool:
+        """Is it on now, or does it start within so many days (as far as its days, dates and season say)? One kept after its date, or
+        out of its season, does nothing (#1240)."""
+        today = now.date()
+        return self.on(now) or self.enabled and any(
+            self._day_ok(today + timedelta(days=n)) and (n > 0 or now.time() < self.start) for n in range(days + 1))
+
 
 def resolve_entry(
     entries: list[ScheduleEntry], device_id: str, now: datetime, condition_ok: Callable[[str], bool] | None = None,

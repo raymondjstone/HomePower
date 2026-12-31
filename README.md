@@ -633,7 +633,8 @@ energy back later**, and in the **best-paid half-hours** for what is stored:
   attributes, or a plain sensor whose state is the price now), or the fixed export price under Tariff.
 - Exporting must beat the cheapest import price in the next 24 hours divided by the batteries' own measured round trip (85%
   until it is known: the energy lost putting it back into the battery), plus the battery wear above.
-- That holds where something charges the batteries from the grid: a goal, a charge schedule, or the battery's own app (HomePower
+- That holds where something charges the batteries from the grid: a goal, or a charge schedule that runs within the next two days
+  (either for a battery HomePower can tell to charge, not a monitor-only one), or the battery's own app (HomePower
   sees whether they were charged from the grid in the last week). If nothing does, energy sold is not bought back at the
   cheapest price: the house pays the usual one later. Then the plan sells only for more than half the average import price. The
   same where the goal uses the solar forecast: it leaves what was sold to the sun.
