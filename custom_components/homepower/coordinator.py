@@ -475,13 +475,15 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """Remember what a battery was told to do, why, and the readings behind it (Diagnostics > Why it did that). Only
         a change is recorded, and power is rounded so a zero-import battery adjusting by a few watts is not a change."""
         d = st.desired
-        sig = (d.mode.value if d else None, round((d.power_w or 0) / 500) if d else 0, st.reason)
+        # why it is only a plan, not something the battery was told (#1246)
+        unsent = "" if d is None else "monitor_only" if did in self._watched_only() else "paused" if self.paused else "test_run" if self.settings.dry_run else ""
+        sig = (d.mode.value if d else None, round((d.power_w or 0) / 500) if d else 0, st.reason, unsent)
         if self._why_sig.get(did) == sig:
             return
         self._why_sig[did] = sig
         self.why.append({
             "t": now.isoformat(timespec="seconds"), "did": did, "name": name,
-            "mode": d.mode.value if d else "auto", "power_w": d.power_w if d else None, "reason": st.reason or "nothing manages it: the battery runs itself",
+            "mode": d.mode.value if d else "auto", "power_w": d.power_w if d else None, "reason": st.reason or "nothing manages it: the battery runs itself", "unsent": unsent,
             "inputs": {"charge_pct": act.soc, "grid_w": None if grid is None else round(grid), "price_now": self._price_now(world.rates, now),
                        "cheap_rate": world.cheap_now, "backup_mode": world.backup_active, "away": world.away, "paused": self.paused,
                        "forecast_kwh": world.forecast_kwh, "reserve_floor_pct": world.reserve_floor_pct or None,

@@ -19,7 +19,8 @@ def timeline(did: str, decisions: Iterable[dict[str, Any]], events: Iterable[tup
             continue
         mode, pw = d.get("mode") or "auto", d.get("power_w")
         inputs = {k: v for k, v in (d.get("inputs") or {}).items() if k in SHOWN and v not in (None, False)}
-        out.append({"t": d.get("t", ""), "kind": "decision", "text": f"{mode}{f' {pw} W' if pw else ''}: {d.get('reason', '')}",
+        unsent = f" (planned, not sent: {str(d['unsent']).replace('_', ' ')})" if d.get("unsent") else ""        # (#1246)
+        out.append({"t": d.get("t", ""), "kind": "decision", "text": f"{mode}{f' {pw} W' if pw else ''}: {d.get('reason', '')}{unsent}",
                     "inputs": inputs})
     for e in events:
         if len(e) >= 3 and e[1] == did:

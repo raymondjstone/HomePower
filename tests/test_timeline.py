@@ -20,3 +20,11 @@ def test_sorted_as_instants_and_bad_times_last():
            {"t": "2026-10-25T01:10:00+00:00", "did": "a", "mode": "hold", "reason": "second"},
            {"t": "junk", "did": "a", "mode": "hold", "reason": "odd"}]
     assert [x["text"] for x in timeline("a", dec, [])] == ["hold: second", "hold: first", "hold: odd"]
+
+
+def test_what_was_only_planned_is_marked():
+    """A monitor-only battery (paused, a test run) was not told it (#1246)."""
+    dec = [{"t": f"2026-12-31T1{i}:00:00+00:00", "did": "a", "mode": "charge", "power_w": 2000, "reason": "goal", **more}
+           for i, more in enumerate(({}, {"unsent": ""}, {"unsent": "monitor_only"}, {"unsent": "test_run"}))]
+    assert [x["text"] for x in timeline("a", dec, [])] == ["charge 2000 W: goal (planned, not sent: test run)", "charge 2000 W: goal (planned, not sent: monitor only)",
+                                                           "charge 2000 W: goal", "charge 2000 W: goal"]

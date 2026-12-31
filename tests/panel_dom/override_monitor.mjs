@@ -41,4 +41,16 @@ let card = ""; try { card = el._batCard(watchedDev, el._reading(watchedDev), 1);
 const ok4 = !card.includes("Target:") && card.includes("Monitor only");
 console.log(ok4 ? "ok   its Overview card shows no Target chip (nothing is sent)" : "FAIL card: " + card.slice(0, 300));
 if (!ok4) process.exitCode = 1;
+// nor the plan's reason as why it does what it does; a controlled battery's card has it (#1246)
+el.live.devices.watch_only.reason = "schedule 'Night'";
+const d0 = get.devices[0]; el.live.devices[d0.device_id] = { online: true, mode: "charge", desired_mode: "charge", reason: "schedule 'Night'" };
+const cardOf = (d) => el._batCard(d, el._reading(d), 0);
+const ok5 = !cardOf(watchedDev).includes("schedule &#39;Night") && !cardOf(watchedDev).includes("schedule 'Night") && /schedule (&#39;|')Night/.test(cardOf({ ...d0, control_enabled: true }));
+console.log(ok5 ? "ok   nor the plan's reason" : "FAIL reason chip");
+el._diag = { ...(payload.diag || {}), devices: {}, events: [], decisions: [{ t: "2026-12-31T10:00:00+00:00", did: "w", name: "Watched", mode: "charge", power_w: 2000, reason: "schedule 'Night'", unsent: "monitor_only", inputs: {} },
+  { t: "2026-12-31T09:00:00+00:00", did: "w", name: "Watched", mode: "hold", reason: "goal", unsent: "", inputs: {} }, { t: "2026-12-31T08:00:00+00:00", did: "w", name: "Watched", mode: "hold", reason: "older entry", inputs: {} }] };
+const sums = (el._diagView().match(/<summary>.*?<\/summary>/gs) || []).filter((s) => s.includes("Watched"));
+const ok6 = sums.length === 3 && sums[0].includes("(planned, not sent: monitor only)") && !sums[1].includes("not sent") && !sums[2].includes("not sent");
+console.log(ok6 ? "ok   the decision log marks what was not sent" : "FAIL decisions: " + JSON.stringify(sums));
+if (!ok5 || !ok6) process.exitCode = 1;
 process.exit(process.exitCode || 0);
