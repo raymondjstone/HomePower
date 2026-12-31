@@ -43,7 +43,7 @@ from typing import Any
 import re
 from dataclasses import dataclass, field
 
-from .address import PORT_APART, tidy, with_port
+from .address import bad_dots, PORT_APART, tidy, with_port
 from .meter import possible
 from .serde import ValidationError, _flag, _int
 
@@ -258,7 +258,7 @@ def meter_from_dict(raw: Any) -> dict[str, Any]:
                 raise ValidationError("the meter's IP address is required")
             if with_port(host):
                 raise ValidationError(f"the meter's IP address {PORT_APART}")
-            if spec["driver"] != "anker_meter" and (len(host) > 253 or not re.fullmatch(r"[A-Za-z0-9._:\-\[\]%]+", host)):
+            if bad_dots(host) or spec["driver"] != "anker_meter" and (len(host) > 253 or not re.fullmatch(r"[A-Za-z0-9._:\-\[\]%]+", host)):
                 # (it goes into a web address; an Anker meter's, saved before this check, is left as it was)
                 raise ValidationError("the meter's IP address should be an address or a host name")
             port = next((f.get("default") for f in spec["connection"] if f["k"] == "port"), 502)

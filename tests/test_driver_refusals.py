@@ -221,6 +221,9 @@ def test_only_a_name_on_the_local_network_can_be_scanned():
     for host in ("no-such-host.invalid", "bad host name \x00"):
         with pytest.raises(ValueError):
             run(check_host(host))
+    for host in ("192.168.1..5", ".local", "b" * 70):                # not "'idna' codec can't encode character ..." (#1249)
+        with pytest.raises(ValueError, match="enter the device's IP address"):
+            run(check_host(host))
 
 
 def test_a_device_that_only_takes_function_16_is_written_with_it():

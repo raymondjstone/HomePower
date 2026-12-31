@@ -15,6 +15,8 @@ import ipaddress
 import socket
 import time
 
+from ..core.address import bad_dots
+
 # A short, fixed list: the ports local control of an energy device is likely to use. Nothing else is ever tried.
 PORTS: dict[int, str] = {
     22: "SSH", 23: "Telnet", 80: "HTTP", 443: "HTTPS", 502: "Modbus TCP", 1883: "MQTT", 4840: "OPC UA",
@@ -44,7 +46,7 @@ def _is_local(ip: Any) -> bool:
 async def check_host(host: str) -> str:
     """The address to scan, or ValueError if it is not a device on a private network."""
     host = (host or "").strip()
-    if not host or len(host) > 253 or any(c in host for c in " /\\?#@"):
+    if not host or len(host) > 253 or any(c in host for c in " /\\?#@") or bad_dots(host):
         raise ValueError("enter the device's IP address, for example 192.168.1.50")
     try:
         ip = ipaddress.ip_address(host)

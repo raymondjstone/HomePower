@@ -8,7 +8,7 @@ from datetime import date, time
 from collections.abc import Container
 from typing import Any
 
-from .address import PORT_APART, impossible, tidy, with_port
+from .address import bad_dots, PORT_APART, impossible, tidy, with_port
 from .models import Capabilities, Desired, DeviceConfig, Mode
 from .modbus_map import MapError, has_control, parse_map
 from .profiles import DRIVERS, PROFILE_BY_ID
@@ -199,7 +199,7 @@ def _fields(fields: list[dict[str, Any]], raw: dict[str, Any], profile: dict[str
                 raise ValidationError(f"{label} is too long")
             if k.endswith("host") and with_port(text := tidy(text)):
                 raise ValidationError(f"{label} {PORT_APART}")
-            if k.endswith("host") and not _HOST.fullmatch(text):
+            if k.endswith("host") and (not _HOST.fullmatch(text) or bad_dots(text)):
                 raise ValidationError(f"{label} must be an IP address or a host name (letters, digits, dots and dashes)")
             if kind == "text" and not k.endswith("host") and not _TEXT.fullmatch(text):
                 raise ValidationError(f"{label} may hold only letters, digits and . _ @ -")
