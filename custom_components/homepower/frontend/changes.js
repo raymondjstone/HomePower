@@ -1,5 +1,8 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.40", items: [
+  [1298, "High contrast: the number in a battery's ring cannot be read when the theme is light and the contrast scheme is dark", "fixed"],
+  [1297, "If HomePower had controlled them: an old difference in charge is kept for ever", "fixed"],
+  [1296, "Measured capacity 20% too high while one old estimate is among the newest six", "fixed"],
   [1295, "The keyboard cannot reach the mode and the days in the schedule, goal and override forms", "fixed"],
   [1294, "A screen reader does not say which days a schedule or goal applies to", "fixed"],
   [1293, "High contrast: which days a schedule or goal applies to cannot be seen", "fixed"],
