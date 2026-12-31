@@ -140,6 +140,8 @@ def test_the_decision_log_marks_only_what_is_not_sent():
     assert said(Mode.AUTO, paused=True) == "paused" and said(Mode.AUTO, paused=True, _retry_handback={"e"}) == ""
     cfg.extra["control_enabled"] = False
     assert said(Mode.AUTO) == "" and said(Mode.CHARGE) == "monitor_only"
+    st.release_pending = False                                                              # (nothing to give back)
+    assert said(Mode.AUTO) == "monitor_only"
 
 
 def test_the_first_command_to_an_unproven_battery_waits_for_the_user():
