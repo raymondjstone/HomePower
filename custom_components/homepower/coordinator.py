@@ -681,6 +681,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             return None
         return st.desired.mode
 
+    def _sends(self) -> bool:
+        """Does it send any battery anything now: not paused, no test run, and one of them under control (#1244)?"""
+        return not self.paused and not self.settings.dry_run and any(a.config.extra.get("control_enabled", True) for a in self.adapters)
+
     def _told(self, did: str) -> Desired | None:
         """The order it really has been given, by which it can be judged: none in a test run, before the user allows its first command,
         or while its own protection is active (all sent nothing: #1232, #1237), nor where _commanded has none."""
@@ -766,7 +770,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         event = self._grid_event_on()
         if event != self.grid_event:
             self.grid_event = event
-            self._log("events", "grid event started: batteries discharge and nothing charges from the grid" if event else "grid event ended")
+            self._log("events", "grid event ended" if not event else "grid event started: "
+                      + ("batteries discharge and nothing charges from the grid" if self._sends() else "nothing is sent to the batteries"))
         # (what is shown, recorded and warned about stays the reading itself)
         level = {did: self._steady.reading(did, act, mono) for did, act in actuals.items()}
         reserve_floor, backup = max(self._forecast_floor(now), self._frost_floor(now)), self.backup_active

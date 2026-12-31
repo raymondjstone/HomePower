@@ -26,7 +26,10 @@ export default (U) => {
     if (this.live.backup) {
       const by = { storm: _t("plan.backup_on_storm"),
                    outage: _t("plan.backup_on_outage") }[this.live.backup_by];
-      out.push(`<div class="banner info">${_t("plan.backup_mode_is_on_batteries_are")}${by ? " " + by : ""}</div>`);
+      // nothing is sent to the batteries: said, not that they are topped up (#1244)
+      const idle = this.live.paused ? _t("plan.backup_idle_paused") : (this.data.settings || {}).dry_run ? _t("plan.backup_idle_test_run")
+        : this.data.devices.some((d) => d.control_enabled !== false) ? "" : _t("plan.backup_idle_monitor_only");
+      out.push(`<div class="banner ${idle ? "warn" : "info"}">${idle || _t("plan.backup_mode_is_on_batteries_are")}${by ? " " + by : ""}</div>`);
     }
     if (this.live.away) out.push(`<div class="banner info">${_t("plan.away_mode_is_on_only_schedules")}</div>`);
     return out.join("");

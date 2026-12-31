@@ -94,6 +94,20 @@ async def main():
     st = coord._snap.devices["a"]
     assert st.reason == "grid event" and st.desired.mode.value == "discharge", st.reason
     assert coord.view()["grid_event"] is True
+    said = [e[2] for e in coord._snap.events if "grid event started" in e[2]]
+    assert said == ["grid event started: batteries discharge and nothing charges from the grid"], said
+    # where nothing is sent to the batteries, it says so (#1244)
+    extra = coord.adapters[0].config.extra
+    assert coord._sends()
+    for on, off in ((lambda: setattr(mgr, "paused", True), lambda: setattr(mgr, "paused", False)),
+                    (lambda: extra.update(control_enabled=False), lambda: extra.update(control_enabled=True))):
+        on()
+        coord.grid_event = False
+        await coord.async_refresh()
+        assert "grid event started: nothing is sent to the batteries" in [e[2] for e in coord._snap.events], coord._snap.events
+        coord._snap.events.clear()
+        off()
+    await coord.async_refresh()
     hass.states.async_set("binary_sensor.saving_session", "off")
     await coord.async_refresh()
     assert coord._snap.devices["a"].reason != "grid event" and coord.view()["grid_event"] is False
