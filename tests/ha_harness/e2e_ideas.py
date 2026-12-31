@@ -754,6 +754,8 @@ async def appliances(h):
         await coord._run_appliances(sh)
         await coord._run_appliances(sh)
         assert (run_of(vh).state, run_of(vh).note, len(calls)) == ("waiting", note, n_calls), run_of(vh)
+        said = [m for _t, who, m in coord._snap.events if who == "appliance" and "waits: " in m]
+        assert said[-1] == "switch.dishwasher: " + note and said.count(said[-1]) == 1, said           # said once, not every cycle
         hold(False)
         await coord._run_appliances(sh)
         assert (run_of(vh).state, run_of(vh).note, len(calls)) == ("running", "", n_calls + 1), run_of(vh)
@@ -934,6 +936,7 @@ async def appliances(h):
     await coord._run_appliances(t13)
     await coord._run_appliances(t13)
     assert not calls and r13.state == "waiting" and "does not answer" in r13.note, r13
+    assert [m for _t, who, m in coord._snap.events if who == "appliance"][-1].endswith(f"{r13.note}, its run waits for it")
     reads("off")
     await coord._run_appliances(t13 + dtm.timedelta(minutes=2))
     assert calls == [("on", "switch.dishwasher")] and r13.state == "running" and not r13.note, r13
