@@ -1544,7 +1544,7 @@ def test_energy_nothing_buys_back_is_sold_only_for_a_good_price():
                              settings=Settings(export_discharge=True))).reasons["a"]
     assert "sold above 0.146, as it is not simply bought back" in why(plan), why(plan)
     sells[0] = 0.1
-    c.settings.away_entity, c.manager = "", types.SimpleNamespace(away=False, kept_back=lambda *_a: 0)
+    c.__class__ = type("AtHome", (type(c),), {"away": False})
     goal = Goal("g", frozenset(), 90, time(7))
     for goals, schedules, days in (([goal], [], {}), ([], [ScheduleEntry("s", "a", time(1), time(5), Desired(Mode.CHARGE, 3000))], {}),
                                    ([], [], {"2026-11-15": {"charged": 5.0, "grid": 4.0}})):
