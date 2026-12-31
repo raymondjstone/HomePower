@@ -14,6 +14,7 @@ override:
       selector:
         select:
           options: [auto, charge, discharge, hold]
+          translation_key: mode
     power_w:
       name: Power (W)
       selector:
@@ -60,7 +61,7 @@ backup:
         boolean:
 away:
   name: Away mode
-  description: Use only schedules marked for "away" while you are out.
+  description: Schedules for only when away take effect, and those for only when home stop.
   fields:
     enabled:
       name: Enabled

@@ -341,6 +341,14 @@
         "sat": "Saturday",
         "sun": "Sunday"
       }
+    },
+    "mode": {
+      "options": {
+        "auto": "Auto (hand back to the battery)",
+        "charge": "Charge",
+        "discharge": "Discharge",
+        "hold": "Hold (no charge or discharge)"
+      }
     }
   },
   "services": {
@@ -358,19 +366,19 @@
       "fields": {
         "mode": {
           "name": "Mode",
-          "description": "Mode"
+          "description": "What the batteries do meanwhile. Auto hands them back to their own control."
         },
         "power_w": {
           "name": "Power (W)",
-          "description": "Power (W)"
+          "description": "How fast to charge or discharge, in watts, for each battery. Left out: as fast as it can."
         },
         "target_soc": {
           "name": "Stop charging at SOC (%)",
-          "description": "Stop charging at SOC (%)"
+          "description": "A charge ends at this level. Left out: the battery is filled."
         },
         "minutes": {
           "name": "Duration (minutes)",
-          "description": "Duration (minutes)"
+          "description": "How long it lasts (up to 24 hours); schedules and goals take over again afterwards."
         },
         "device_ids": {
           "name": "Batteries (empty = all)",
@@ -394,17 +402,17 @@
       "fields": {
         "enabled": {
           "name": "Enabled",
-          "description": "Enabled"
+          "description": "On: top up to the backup reserve and never discharge below it. Off: back to normal."
         }
       }
     },
     "away": {
       "name": "Away mode",
-      "description": "Use only schedules for away.",
+      "description": "Schedules for only when away take effect, and those for only when home stop.",
       "fields": {
         "enabled": {
           "name": "Enabled",
-          "description": "Enabled"
+          "description": "On: you are away. Off: you are home."
         }
       }
     },

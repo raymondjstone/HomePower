@@ -50,6 +50,15 @@ def test_services_yaml_parses_and_matches_the_translations():
     services = yaml.safe_load((root / "services.yaml").read_text(encoding="utf8"))
     strings = json.loads((root / "strings.json").read_text(encoding="utf8"))["services"]
     assert set(services) == set(strings), set(services) ^ set(strings)
+    texts = json.loads((root / "strings.json").read_text(encoding="utf8"))["selector"]
+    for name, spec in services.items():
+        fields = spec.get("fields") or {}
+        assert set(fields) == set(strings[name].get("fields") or {}), name
+        for f, x in fields.items():                    # each explained, not its name said again (#1288), and choices in words
+            said = strings[name]["fields"][f]
+            assert said["name"] == x["name"] and said["description"].rstrip(".") != said["name"], (name, f)
+            if choice := x["selector"].get("select"):
+                assert set(texts[choice["translation_key"]]["options"]) == set(choice["options"]), (name, f)
     for name, spec in services.items():
         assert isinstance(spec.get("description"), str) and spec["name"], name
 
