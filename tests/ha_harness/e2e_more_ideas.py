@@ -368,8 +368,8 @@ async def main():
     at = [datetime(2027, 10, 31, 0, m, tzinfo=timezone.utc) for m in (0, 30)] + [datetime(2027, 10, 31, 1, m, tzinfo=timezone.utc) for m in (0, 30)]
     kept, coord.plan_calendar = coord.plan_calendar, lambda: [PlanEvent(a, b, f"n{n}") for n, (a, b) in enumerate(zip(at, at[1:]))]
     evs = await cal.async_get_events(hass, at[0], at[-1])
-    assert [(e.start, e.start.strftime("%H:%M"), e.end.strftime("%H:%M:%S")) for e in evs] == [
-        (at[0], "01:00", "01:30:00"), (at[1], "01:30", "01:59:59"), (at[2], "01:00", "01:30:00")], evs
+    assert [(e.start.timestamp(), e.start.strftime("%H:%M"), e.end.strftime("%H:%M:%S")) for e in evs] == [
+        (at[0].timestamp(), "01:00", "01:30:00"), (at[1].timestamp(), "01:30", "01:59:59"), (at[2].timestamp(), "01:00", "01:30:00")], evs
     coord.plan_calendar = kept
     dt_util.set_default_time_zone(zone)
     save(plan_calendar=False, price_peak=None, price_offpeak=None, offpeak_start="", offpeak_end="")
