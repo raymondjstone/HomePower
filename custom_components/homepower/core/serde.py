@@ -146,11 +146,11 @@ def check_new_device(raw: dict[str, Any], existing: Container[str]) -> None:
     """A new battery's id becomes part of entity ids and saved keys ("x1lim:<id>:..."): the panel and Configure always make
     it from the name (a-z, 0-9, _), so anything else comes from a hand-made request or file and is refused. A battery saved
     before keeps its id. A very long name would make entity ids Home Assistant cannot register."""
+    if len(str(raw.get("name") or "")) > 80:              # first: a long name makes a long id, which nobody typed (#1290)
+        raise ValidationError("the battery name is too long (80 characters at most)")
     did = str(raw.get("device_id") or "").strip()
     if did not in existing and not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", did):
         raise ValidationError("the battery id may only use letters, digits, _ and - (96 at most)")
-    if len(str(raw.get("name") or "")) > 80:
-        raise ValidationError("the battery name is too long (80 characters at most)")
 
 
 def fill_from_probe(raw: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
