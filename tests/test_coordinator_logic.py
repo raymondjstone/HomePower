@@ -464,6 +464,34 @@ def test_auto_price_unit_is_decided_by_the_whole_table():
     assert coordinator.HomePowerCoordinator._unit(types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="pence", export_price=None)), None) == "pence"
 
 
+def test_in_a_currency_of_small_units_five_or_more_a_kwh_is_a_price_not_pence(monkeypatch):
+    """6.50 Kč a kWh was read as 0.065 (#1303)."""
+    from hp.core.rates import RateTable
+    from hp.core.settings import build
+
+    def unit(symbol, **typed):
+        me = types.SimpleNamespace(settings=build({"currency": symbol, **typed}), _rates_entity=lambda: "",
+                                   hass=types.SimpleNamespace(states={}), _exp_table=None)
+        return coordinator.HomePowerCoordinator._unit(me, RateTable(peak=typed["price_peak"], offpeak=typed["price_offpeak"]))
+    for symbol in ("Kč", "¥", "HUF"):
+        assert unit(symbol, price_peak=6.5, price_offpeak=3.0, export_price=1.5) == "main", symbol
+    for symbol in ("£", "€", "kr", "zł"):
+        assert unit(symbol, price_peak=28.0, price_offpeak=7.0, export_price=15.0) == "pence", symbol
+    typed, right = (28, 7, 15, 2), (28.0, False, 28.0, 15.0, 2.0)
+    assert _priced(monkeypatch, None, typed, 100.0, currency="Kč") == right              # a sensor that names no unit
+    assert _priced(monkeypatch, "CZK/kWh", typed, 100.0, currency="Kč") == right          # one that does
+    assert _priced(monkeypatch, "", typed, 100.0, listed=False, currency="¥") == right
+    # blank prices filled from the price history of such a sensor: as they are, not times 100
+    from datetime import datetime, timezone
+    from hp.core.rates import Slot
+    t = {"offpeak": 3.0, "peak": 6.5, "dear": None, "cheap_windows": []}
+    now = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    for symbol, k in (("Kč", 1), ("£", 100)):
+        me = types.SimpleNamespace(settings=build({"currency": symbol}), hass=types.SimpleNamespace(states={}))
+        got = coordinator.HomePowerCoordinator._fill(me, t, "sensor.now", [Slot(now, now, 6.5)], None, None, None, None, None, [], [])
+        assert got[:2] == (6.5 * k, 3.0 * k), (symbol, got)
+
+
 def test_a_device_reading_with_nan_is_cleaned_before_the_engine_sees_it():
     a = coordinator.HomePowerCoordinator._finite(Actual(online=True, soc=50.0, power_w=float("inf"), grid_w=float("nan"), pv_w=100.0))
     assert a.soc == 50.0 and a.power_w is None and a.grid_w is None and a.pv_w == 100.0

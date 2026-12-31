@@ -28,6 +28,9 @@ PRICES_RETRY_S = 300           # and after this long when there was none
 EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
 WHOLE_DAY_S = 20 * 3600        # prices covering this long tell their unit by themselves
 LARGE_UNITS = ("£", "gbp", "€", "eur", "$", "usd", "chf", "fr", "fr.", "a$", "aud", "nz$", "nzd", "c$", "cad")   # a kWh never costs 5 of these
+# a kWh costs 5 or more of these, and nobody counts in their hundredths (#1303)
+SMALL_UNITS = ("kč", "czk", "¥", "jpy", "ft", "huf", "₹", "inr", "₩", "krw", "₴", "uah", "₺", "try", "isk", "₽", "rub", "฿", "thb", "₱", "php",
+               "nt$", "twd", "rsd", "₫", "vnd", "idr", "₸", "kzt", "clp", "cop", "ars", "pkr", "lkr", "bdt", "₦", "ngn", "kes", "egp", "mkd", "amd")
 PARSED_FOR_S = 60              # a price sensor's list is read again after this long though it says it has not changed
 
 if TYPE_CHECKING:
@@ -42,6 +45,11 @@ if TYPE_CHECKING:
     from .core.insights import LoadProfile
     from .core.insights import UsageHistory
     from .core.settings import AppSettings
+
+
+def _small_unit(coord: Any) -> bool:
+    """Is the currency one in which 5 or more a kWh is an ordinary price?"""
+    return str(getattr(coord.settings, "currency", "") or "").strip().lower() in SMALL_UNITS
 
 
 def _lost(st: Any) -> bool:
@@ -61,6 +69,8 @@ def sensor_kind(coord: Any, slots: list[Slot]) -> str | None:
     """The unit the price sensors' own figures are in, where they tell; None when they do not."""
     if kind := own_kind(coord, coord._rates_entity()):          # the sensor's own unit, where it says
         return kind
+    if _small_unit(coord):
+        return "main"
     top = max((abs(x.price) for x in slots), default=0.0)
     if top < 1 and _whole_day(slots):
         return "main"               # a day of prices all under 1, whatever is typed beside them: no tariff is in pence (#1224)
@@ -105,7 +115,7 @@ def _scale(coord: Any, slots: list[Slot], top: float) -> float:
     kind = sensor_kind(coord, slots) if top else None
     if kind == "pence" and top < 1:
         return 100.0
-    if kind == "main" and top >= 5:
+    if kind == "main" and top >= 5 and not _small_unit(coord):
         ent = next((e for e in (coord._rates_entity(), coord.settings.export_rates_entity) if own_kind(coord, e)), None)
         st = coord.hass.states.get(ent) if ent else None
         unit = str(st.attributes.get("unit_of_measurement") or "") if st is not None else ""
@@ -495,7 +505,7 @@ class PricesMixin:
         if t is None:
             return peak, off, a, b, dear, dear_w, extra
         s = self.settings
-        kind = s.rates_unit if s.rates_unit != "auto" else own_kind(self, ent)
+        kind = s.rates_unit if s.rates_unit != "auto" else own_kind(self, ent) or ("main" if _small_unit(self) else None)
         k = 100.0 if kind == "pence" or (kind is None and slots and abs(slots[0].price) >= 5) else 1.0
 
         def times(ws: list[tuple[str, str]]) -> list[tuple[Any, Any]]:
