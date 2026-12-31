@@ -79,6 +79,7 @@ class AlertsMixin:
         meter_readings: dict[str, Any]
         alerts: AlertTracker
         last_result: Any
+        _sends: Any
         charge_watch: ChargeWatch
         hold_watch: HoldWatch
         daily: DailyStats
@@ -882,6 +883,7 @@ class AlertsMixin:
                     self._log("events", f"the notification button's hold did nothing: {err}")
                     return
                 await self.async_request_refresh()
-                self._log("events", "every battery held for 2 hours from a notification button")
+                self._log("events", "every battery HomePower controls held for 2 hours from a notification button"
+                          + ("" if self._sends() else ": paused or a test run, so nothing is sent to it until that ends"))
         except Exception:  # noqa: BLE001 - a button must never break the control loop
             _LOGGER.warning("notification action failed", exc_info=True)

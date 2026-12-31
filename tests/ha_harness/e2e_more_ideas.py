@@ -328,6 +328,11 @@ async def main():
     coord.adapters[0].config.extra["control_enabled"] = True
     await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_HOLD"}))
     assert coord.overrides and all(v[0].mode.value == "hold" for v in coord.overrides.values())
+    assert any(e[2] == "every battery HomePower controls held for 2 hours from a notification button" for e in coord._snap.events)
+    mgr.paused = True                    # nothing goes out then: said (#1244)
+    await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_HOLD"}))
+    assert any("held for 2 hours" in e[2] and "nothing is sent to it" in e[2] for e in coord._snap.events), list(coord._snap.events)[-3:]
+    mgr.paused = False
     coord.adapters[0].config.extra["control_enabled"] = ctl
     await coord._on_action(Event("mobile_app_notification_action", {"action": 5}))
     await coord._on_action(Event("mobile_app_notification_action", {"action": "SOMETHING_ELSE"}))

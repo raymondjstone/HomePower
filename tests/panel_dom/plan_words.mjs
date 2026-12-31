@@ -61,5 +61,6 @@ for (const [what, live, devs, st, why] of [["monitor-only", {}, [off], {}, "moni
   const b = banner(live, devs, st);
   check(!b.includes("are topped up to") && b.includes("sends the batteries nothing") && b.includes(why), `backup mode with ${what}: said to do nothing, and why`);
 }
+check(!banner({}, []).includes("monitor-only"), "with no battery at all, not that every one is monitor-only");
 check(banner({ paused: true, backup_by: "storm" }, [on]).includes("storm warning"), "and still what switched it on");
 process.exit(failures ? 1 : 0);
