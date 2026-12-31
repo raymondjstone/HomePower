@@ -1493,7 +1493,8 @@ small), so a card has something to show the day it is switched on.
   100 % instead of the level you set, then back to normal, so a battery kept at 90 % day to day still gets its full charge every
   so many days. With no goal or schedule to charge it from the grid, HomePower charges it in the cheapest hours before the cheap
   rate ends (or before 07:00). One battery at a time. If a battery takes no more below 100 %, you are told to look for a charge
-  limit in its own app, which HomePower cannot go past; it is tried again a week later.
+  limit in its own app, which HomePower cannot go past; it is tried again a week later. The same goes for one that does not
+  get there in three days because its charging hours are too few, so it never keeps the other batteries waiting.
 - **Empty it to 0 % first** (not advised, off by default): a full charge alone is usually enough to put the charge reading
   right. Emptying goes below the minimum you set, adds wear and leaves nothing for a power cut. It runs the house from that
   battery outside cheap hours, never exporting, for up to two days, with no charging meanwhile, so it can cost a cheap night's

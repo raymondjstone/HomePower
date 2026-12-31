@@ -53,6 +53,7 @@ REPORTED_KINDS = frozenset({"grid", "protect", "alarm", "gridsign", "capacity"})
 
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        calibration: Any
         own_counters: Any
         _phone: Any
         _phone_taken_down: Any
@@ -620,7 +621,9 @@ class AlertsMixin:
                     # (nor one asked for so little power, all a cold or nearly full battery offers, that it reads as not charging)
                     # (nor a cold one asked for full power to heat itself: that is watched on its own, #689)
                     wanted = (self._grid_charging(st) and act.avail_charge_w != 0 and did not in self.last_result.heating
-                              and not (st.desired is not None and st.desired.power_w is not None and st.desired.power_w < 2 * CHARGING_W))
+                              and not (st.desired is not None and st.desired.power_w is not None and st.desired.power_w < 2 * CHARGING_W)
+                              # (one charged to 100 % for its full charge has its own message, which says where to look, #1258)
+                              and self.calibration.did != did)
                     stuck = self.charge_watch.stuck(did, wanted, act.soc, act.power_w, tgt, now_s)
                     leaking = self.hold_watch.leaking(did, st.desired is not None and st.desired.mode is Mode.HOLD and not act.off_grid,
                                                       act.soc, act.power_w, backup_port_w(act), now_s)

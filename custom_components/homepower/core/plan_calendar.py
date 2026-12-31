@@ -65,7 +65,8 @@ def plan_events(preview: dict[str, Any], names: dict[str, str], watched: frozens
                      else f" (its share of {shared} W)" if isinstance(shared, int) and shared > 0 else "")
             how = {"solar": " from spare solar only", "both": " from solar and the grid"}.get(via, "")     # (a charge's energy)
             why = (f" (schedule {src[9:]})" if src.startswith("schedule ") else " (for a goal)" if src == "goal plan"
-                   else f" ({src})" if src in ("manual override", "paid to import") else "")
+                   else f" ({src})" if src in ("manual override", "paid to import")
+                   else " (emptied before its full charge, two days at most)" if src == "emptying" else "")
             out.append(PlanEvent(a, b, f"{name}: {mode}", f"{name} is planned to {mode}{power}{how}{why}"
                                  + (": monitor-only, so it is sent nothing" if did in watched else ""), f"{did}-{mode}-{a.isoformat()}", did not in watched))
     evs = [(a, b, True) for x in preview.get("events") or [] if (a := _dt(x.get("start"))) is not None and (b := _dt(x.get("end"))) is not None]

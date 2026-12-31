@@ -406,7 +406,7 @@ p.live.alerts = [];
   const keepAdvice = p.live.advice;
   p.live.advice = { ...keepAdvice, idle_year: { a: 36.5 },
     cross: { days: [{ day: "2026-12-01", kwh: 1.2, lost_kwh: 0.18, cost: 0.05 }], today_kwh: 0.3, loss_share: 0.15 },
-    full_charge: { a: { name: "A", days: 9, last: "2026-11-28", overdue: true, phase: "charge" }, b: { name: "B", days: 2, last: null, overdue: false }, c: { name: "C", days: 9, last: null, overdue: true, phase: "empty" }, d: { name: "D", days: 9, last: null, overdue: true, stopped: 90 } }, full_charge_days: 7, full_charge_lift: true, full_charge_now: true, full_charge_empty: true,
+    full_charge: { a: { name: "A", days: 9, last: "2026-11-28", overdue: true, phase: "charge" }, b: { name: "B", days: 2, last: null, overdue: false }, c: { name: "C", days: 9, last: null, overdue: true, phase: "empty" }, d: { name: "D", days: 9, last: null, overdue: true, stopped: 90 }, e: { name: "E", days: 9, last: null, overdue: true, stopped: 71, short: true } }, full_charge_days: 7, full_charge_lift: true, full_charge_now: true, full_charge_empty: true,
     payback: { cost: 6000, saved: 1500, pct: 25, left: 4500, rate_day: 2, paid_back: false, date: "2033-02-03" },
     carbon: { days: [{ day: "2026-12-01", kg: 1.4 }], month_kg: 9.2, year_kg: 120, source: true },
     voltage: { days: [{ day: "2026-12-01", max_v: 258.4, min_v: 236, mins_high: 42, trips: 2 }], high: 253 }, quiet_held: 2 };
@@ -414,7 +414,7 @@ p.live.alerts = [];
   must("extras: idle drain a year (#361)", ex.includes("(£36.50 a year)"));
   must("extras: batteries charging from each other (#359)", ex.includes("Batteries charging from each other") && ex.includes("1.2 kWh") && ex.includes("About 15%"));
   must("extras: full charges (#360)", ex.includes("Full charges") && ex.includes("28-11-2026") && !ex.includes("2026-11-28") && ex.includes("overdue") && ex.includes("not since HomePower started watching") && ex.includes("no room kept for solar"));
-  must("extras: a full charge by itself (#1250)", ex.includes("to be charged to 100% at its next charge") && ex.includes("being emptied into the house first") && ex.includes("took no more at 90%") && ex.includes("Set to be emptied to 0%"));
+  must("extras: a full charge by itself (#1250)", ex.includes("to be charged to 100% at its next charge") && ex.includes("being emptied into the house first") && ex.includes("took no more at 90%") && ex.includes("no further than 71% in three days") && ex.includes("Set to be emptied to 0%"));
   must("settings: emptying is warned against where it is ticked (#1250)", (() => { p.setTab = "extras"; const h = p._settingsForm ? p._settingsForm() : p._settingsView(); return h.includes("⚠ Best left off") && h.includes("nothing for a power cut"); })());
   must("extras: payback (#362)", ex.includes("Saved so far: £1500.00 of £6000.00 (25%)") && ex.includes("03-02-2033") && !ex.includes("2033-02-03"));
   must("extras: CO2 avoided (#364)", ex.includes("This month: about 9.2 kg") && ex.includes("01-12: 1.4 kg") && !ex.includes("12-01: 1.4 kg") && !ex.includes("CO2 added"));

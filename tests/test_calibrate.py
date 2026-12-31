@@ -1,10 +1,11 @@
 """A battery overdue a full charge charged to 100 % by itself, emptied first where asked (#1250)."""
+import json
 from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 
 import pytest
 
-from core.calibrate import CHARGE, EMPTY, EMPTY_MAX_S, STALL_CHARGE_S, STALL_EMPTY_S, Calibration
+from core.calibrate import CHARGE, EMPTY, EMPTY_MAX_S, FILL_MAX_S, STALL_CHARGE_S, STALL_EMPTY_S, Calibration
 from core.engine import EMPTY_REASON, FILL_REASON, REFILL_REASON, Settings, compute
 from core.events import GOAL_ID
 from core.goals import Goal
@@ -39,7 +40,7 @@ def test_emptied_first_and_then_charged():
     kept = Calibration(c.dump())                                      # over a restart
     assert (kept.did, kept.phase, kept.emptied) == ("a", CHARGE, True)
     # the choice taken back half way: charged as it is
-    c = Calibration({"did": "a", "phase": EMPTY, "since": 0})
+    c = Calibration({"did": "a", "phase": EMPTY, "age": 0})
     assert c.step(60, DAY, ["a"], A, set(), 40, "discharge") == ("a", "charging", 40) and not c.emptied
 
 
@@ -52,7 +53,7 @@ def run(c, soc, told, hours, empty=()):
 
 
 def test_emptying_ends_when_it_gives_no_more_or_after_two_days():
-    start = {"did": "a", "phase": EMPTY, "since": 1000.0}
+    start = {"did": "a", "phase": EMPTY, "age": 0}
     out, h = run(c := Calibration(start), 10, "discharge", 50, A)
     assert out == ("a", "empty", 10) and h == pytest.approx(STALL_EMPTY_S / 3600, abs=0.1) and c.emptied
     out, h = run(c := Calibration(start), 60, None, 50, A)          # never told to (a backup mode, a hold): not taken for empty
@@ -63,20 +64,53 @@ def test_emptying_ends_when_it_gives_no_more_or_after_two_days():
 def test_one_that_takes_no_more_is_said_once_and_left_for_a_week():
     out, h = run(c := Calibration({"did": "a", "phase": CHARGE}), 90, "charge", 5)
     assert out == ("a", "stopped", 90) and h == pytest.approx(STALL_CHARGE_S / 3600, abs=0.1)
-    assert c.did is None and c.waiting("a", DAY) and Calibration(c.dump()).stopped == {"a": (DAY, 90.0)}
+    assert c.did is None and c.waiting("a", DAY) and Calibration(c.dump()).stopped == {"a": (DAY, 90.0, "stopped")}
     assert c.step(9e5, "2027-01-06", ["a"], A, set(), 80, None) is None
     assert c.step(9e5, "2027-01-07", ["a"], A, set(), 80, None) == ("a", "charging", None)
     c.step(9e5, "2027-01-07", [], A, set(), 100, None)               # full since: tried at once the next time
     assert c.stopped == {}
+    # #1254: due at midday at 60 %, down to 14 % by the evening, then charged through the night: judged from 14, not from 60
+    c = Calibration({"did": "a", "phase": CHARGE})
+    levels = [(60 - i / 10, None) for i in range(460)] + [(14 + i / 15, "charge") for i in range(1290)]
+    assert all(c.step(60.0 * i, DAY, ["a"], A, set(), int(x), told) is None for i, (x, told) in enumerate(levels))
+    # #1258: four cheap hours, the first two and a half spent on getting to 90: found in the rest of one night
+    c = Calibration({"did": "a", "phase": CHARGE})
+    night = [(20 + i * 70 / 150, None) for i in range(150)] + [(90, "charge")] * 90
+    assert [o[:2] for i, (x, told) in enumerate(night) if (o := c.step(60.0 * i, DAY, ["a"], A, set(), int(x), told))][0] == ("a", "stopped")
     # a level that rises starts the count again, and time apart (a restart) is not counted
     c = Calibration({"did": "a", "phase": CHARGE})
     assert all(c.step(3600.0 * i, DAY, ["a"], A, set(), 50, "charge") is None for i in range(20))
     assert run(Calibration({"did": "a", "phase": CHARGE}), 90, None, 5) == (None, None)
 
 
+def test_down_at_the_reserve_in_its_own_settings_is_empty():
+    c = Calibration({"did": "a", "phase": EMPTY, "age": 0})
+    assert c.step(60, DAY, ["a"], A, A, 21, "discharge", 20) is None
+    assert c.step(120, DAY, ["a"], A, A, 20, "discharge", 20) == ("a", "empty", 20) and c.emptied
+
+
+def test_one_that_cannot_be_filled_in_its_hours_does_not_keep_the_others_waiting():
+    """#1255: charged four hours a night and used up again by day, it kept its turn for good."""
+    c, out = Calibration({"did": "a", "phase": CHARGE}), None
+    for i in range(80 * 60):
+        soc = 20 + 50 * abs((i / 1440) % 1 - .5) * 2
+        if out := c.step(60.0 * i, DAY, ["a", "b"], AB, set(), int(soc), "charge" if (i / 1440) % 1 > .5 else None):
+            break
+    assert out == ("a", "short", 70) and i / 60 == pytest.approx(FILL_MAX_S / 3600, abs=0.1)
+    kept = Calibration(json.loads(json.dumps(c.dump())))
+    assert kept.stopped == {"a": (DAY, 70.0, "short")} and kept.waiting("a", DAY)
+    assert c.step(9e5, DAY, ["a", "b"], AB, set(), 50, None) == ("b", "charging", None)
+
+
+def test_a_clock_put_right():
+    c = Calibration({"did": "a", "phase": EMPTY, "age": 3600})
+    assert c.step(9e9, DAY, ["a"], A, A, 60, None) is None and c.step(1000.0, DAY, ["a"], A, A, 60, None) is None and c.age == 3600
+    assert not Calibration({"stopped": {"a": ["2030-01-01", 90]}}).waiting("a", DAY)
+
+
 def test_forgotten_and_damaged():
     c = Calibration({"did": "a", "phase": CHARGE, "stopped": {"b": [DAY, 90], "x": 1, "y": ["junk", 1]}})
-    assert c.stopped == {"b": (DAY, 90.0)}
+    assert c.stopped == {"b": (DAY, 90.0, "stopped")}
     c.forget("b")
     assert c.did == "a" and c.stopped == {}
     c.forget("a")
@@ -99,9 +133,24 @@ def test_a_goal_goes_to_100_for_the_one_whose_turn_it_is():
     # away, with the batteries kept at rest: not now
     rest = compute(world(devs, fill="a", away=True, settings=Settings(away_rest_pct=60), **kw))
     assert rest.wants["a"].mode is Mode.HOLD
-    # no time to get there: said with the level it goes for
+    # no time to get there: said of the level the user set
     late = compute(world([dev("a", soc=20)], fill="a", now=NIGHT + timedelta(hours=4), rates=FLAT, goals=[goal()]))
-    assert any("cannot fully reach 100%" in n for n in late.notes), late.notes
+    assert any("cannot fully reach 90%" in n for n in late.notes), late.notes
+
+
+def test_the_extra_charge_is_not_bought_at_the_day_rate():
+    """#1256: with more to charge than the cheap hours hold, the rest was bought by day, a point at a time, and used up again."""
+    slow = dev("a", soc=60, cap=20000, mc=800)                         # 4 % an hour: 6 cheap hours make 22 points
+    kw = dict(now=datetime(2026, 11, 10, 13, 0, tzinfo=timezone.utc), rates=FLAT, fill="a", grid_w=400.0)
+    for g in (goal(target_soc=80), goal(id="full charge", target_soc=100, device_ids=frozenset({"a"}))):
+        res = compute(world([slow], goals=[g], **kw))
+        assert res.allocs and all(x.price == 0.10 for x in res.allocs) and res.wants.get("a", Desired(Mode.HOLD)).mode is not Mode.CHARGE, (g, res.allocs)
+        assert not any("room for the solar" in n for n in res.notes)
+    # the user's own level is still reached, at any price
+    assert any(x.price == 0.30 for x in compute(world([slow], goals=[goal(target_soc=95)], **kw)).allocs)
+    # one price all day: nothing to wait for
+    one = RateTable(peak=0.2, offpeak=0.2, offpeak_start=time(23, 30), offpeak_end=time(5, 30))
+    assert compute(world([dev("a", soc=95)], goals=[goal()], **{**kw, "rates": one})).allocs
 
 
 def test_a_solar_goal_fills_it_too():
@@ -141,6 +190,30 @@ def test_emptied_into_the_house_below_its_minimum_and_never_exported():
 ])
 def test_what_comes_before_emptying(kw):
     assert empties(**kw)[1] != EMPTY_REASON
+
+
+def test_beside_other_batteries_it_covers_the_house_alone():
+    """#1251: two that follow the meter each covered the whole house, half of it going out; and beside one on its own control,
+    which leaves nothing at the meter to see, it never emptied."""
+    def pair(b, **kw):
+        a = kw.pop("a", None) or dev("a", soc=60, mode=Mode.HOLD)
+        return compute(world([a, b], **{"now": EVENING, "rates": FLAT, "grid_w": 0.0, "empty": "a", **kw}))
+    own = pair(dev("b", soc=60, power=-600.0))
+    assert own.wants["a"].mode is Mode.DISCHARGE and own.wants["a"].power_w == 600 and "b" not in own.wants
+    told = replace(dev("b", soc=60, power=-600.0, mode=Mode.DISCHARGE), commanded=Mode.DISCHARGE)       # by a schedule: its own to give
+    assert pair(told).wants["a"].mode is Mode.HOLD
+    zero = Settings(zero_import_device="b")
+    res = pair(replace(told, actual=replace(told.actual, set_power_w=600)), settings=zero)
+    assert res.wants["a"].power_w == 600 and res.wants["b"].mode is Mode.HOLD and "emptied" in res.reasons["b"]
+    # more than the one can give: the other gives the rest; and in cheap hours, with the one held, it is as ever
+    both = pair(dev("b", soc=60), a=dev("a", soc=60, power=-1000.0, md=1000, mode=Mode.DISCHARGE, set_w=1000), grid_w=800.0, settings=zero)
+    assert both.wants["a"].power_w == 1000 and both.wants["b"].mode is Mode.DISCHARGE and both.wants["b"].power_w == 800
+    assert pair(dev("b", soc=60), grid_w=800.0, settings=zero, cheap_now=True).wants["b"].mode is Mode.DISCHARGE
+    # sun to spare still goes into the other one
+    assert pair(dev("b", soc=60), grid_w=-900.0, settings=zero).wants["b"].mode is Mode.CHARGE
+    # told something else by hand: neither emptied, nor counted on
+    hand = pair(dev("b", soc=60), grid_w=800.0, settings=zero, overrides={"a": Desired(Mode.HOLD)})
+    assert hand.wants["b"].mode is Mode.DISCHARGE
 
 
 def test_not_left_flat_once_emptied():

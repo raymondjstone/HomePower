@@ -89,6 +89,8 @@ def bare(manager=None):
     c.settings = types.SimpleNamespace(dry_run=False, cooldown_s=120, rates_unit="main")
     from hp.core.sanity import HoldWatch
     c.hold_watch = HoldWatch(after_s=60)
+    from hp.core.calibrate import Calibration
+    c.calibration = Calibration()
     return c
 
 

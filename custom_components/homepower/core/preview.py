@@ -63,16 +63,20 @@ def preview(
     does: Callable[[str, ScheduleEntry], bool] | None = None, overrides: dict[str, tuple[Desired, datetime]] | None = None,
     events: list[tuple[datetime, datetime]] | None = None, event_w: dict[str, int] | None = None,
     paid: list[tuple[datetime, datetime]] | None = None, paid_w: dict[str, int] | None = None,
+    empty: tuple[str, datetime] | None = None, cheap: list[tuple[datetime, datetime]] | None = None,
 ) -> dict[str, list[Segment]]:
     """Per battery, merged segments of schedule (or planned goal) behaviour. Gaps mean 'no instruction'. `does`: whether a
     battery is told anything by a schedule (carries_out). `overrides`: what each is told by hand and until when, which comes
     before all of it (#949). `events`: the grid events (saving sessions) known of: each battery in `event_w` runs the house
     at up to that power then, and any other is on its own control, whatever the schedules say (#950).
     `paid`: when importing pays (a price below zero): each battery in `paid_w` charges at that power, unless a schedule
-    says what it does (#951)."""
+    says what it does (#951). `empty`: the battery being emptied before its full charge, and until when at the latest: that
+    comes before its schedules, and it is held in the `cheap` hours (#1252)."""
     forced = overrides or {}
     ends = [until.astimezone(timezone.utc) if start.tzinfo else until for _, until in forced.values()]
-    ends += [x.astimezone(timezone.utc) if start.tzinfo else x for span in [*(events or []), *(paid or [])] for x in span]
+    ends += [x.astimezone(timezone.utc) if start.tzinfo else x for span in [*(events or []), *(paid or []), *(cheap or [] if empty else [])] for x in span]
+    ends += [empty[1].astimezone(timezone.utc) if start.tzinfo else empty[1]] if empty else []
+    cheaply = [(a.timestamp(), b.timestamp()) for a, b in cheap or []]
     sessions = [(a.timestamp(), b.timestamp()) for a, b in events or []]
     paying = [(a.timestamp(), b.timestamp()) for a, b in paid or []]
     out: dict[str, list[Segment]] = {d: [] for d in device_ids}
@@ -88,6 +92,9 @@ def preview(
                 key = (want.mode.value, want.power_w, "manual override", None, "") if want.mode is not Mode.AUTO else None
             elif event:
                 key = (Mode.DISCHARGE.value, event_w[did], "grid event", None, "") if event_w and did in event_w else None
+            elif empty and did == empty[0] and t.timestamp() < empty[1].timestamp() and not pays:
+                low = any(a <= t.timestamp() < b for a, b in cheaply)
+                key = (Mode.HOLD.value if low else Mode.DISCHARGE.value, None, "emptying", None, "")
             elif e is not None and does is not None and not does(did, e):
                 key = None
             elif e is not None:

@@ -93,13 +93,20 @@ async def main():
     # ---- full at 99 % by the reminder, but on its way to 100: it goes on; then full, once
     st.desired, st.decision, st.awaiting_confirm = Desired(Mode.CHARGE, 1000, target_soc=100), "sent", False
     coord.full_charge.last["a"] = today
-    act["a"] = Actual(online=True, soc=99.0, power_w=300.0)
+    act["a"] = Actual(online=True, soc=99.0, power_w=10.0)
     coord._calibrate(now, act)
     assert cal.did == "a"
     for i in range(1, 125):                                           # and stays at 99: as full as it gets
         coord._calibrate(now + timedelta(minutes=i), act)
     assert cal.did is None and words()[-1].startswith("full:") and not cal.stopped, words()[-2:]
     print("full     : goes on from 99 to 100, and then back to normal")
+
+    # ---- a big battery charged slowly: energy goes in, so it is not stuck
+    coord.full_charge.last = {}
+    act["a"] = Actual(online=True, soc=50.0, power_w=120.0)
+    for i in range(200):
+        coord._calibrate(now + timedelta(minutes=i), act)
+    assert cal.did == "a" and not cal.stopped
 
     # ---- takes no more at 90 %: said once, with where to look; the reminder repeats it, and it is left for a week
     coord.full_charge.last = {}
@@ -113,6 +120,26 @@ async def main():
     assert coord.extras_view(now, coord._rates())["full_charge"]["a"]["stopped"] == 90
     print("stopped  :", sent[-1][:80])
 
+    # ---- too few hours to fill it in three days: said so, and the others get their turn
+    cal.stopped.clear()
+    act["a"] = Actual(online=True, soc=60.0, power_w=0.0)
+    coord._calibrate(now, act)
+    cal.age = 72 * 3600.0
+    coord._calibrate(now + timedelta(minutes=1), act)
+    await hass.async_block_till_done()
+    assert "no further than 60%" in sent[-1] and "no fuller than 60%" in words()[-1], (sent[-1], words()[-1])
+    assert "more time" in coord._full_plan_words("a", today)
+    assert coord.extras_view(now, coord._rates())["full_charge"]["a"]["short"] is True
+    # ---- away with the batteries kept at rest: nothing moves
+    cal.stopped.clear()
+    save(away_rest_pct=60)
+    mgr.away, long = True, coord._away_long
+    coord._away_long = lambda now: True
+    coord._calibrate(now, act)
+    assert cal.did is None
+    mgr.away, coord._away_long = False, long
+    save(away_rest_pct=0)
+
     # ---- emptied first, where that is asked for
     cal.stopped.clear()
     save(full_charge_empty=True)
@@ -124,17 +151,28 @@ async def main():
     coord._calibrate(now, act)
     assert coord._full_world() == {"empty": "a"} and coord._full_goal(now) is None and "emptied into the house first" in words()[-1]
     assert coord.extras_view(now, coord._rates())["full_charge_empty"] is True
+    pv = coord.preview_view()["segments"]["a"]
+    assert {x["source"] for x in pv} == {"emptying"} and "discharge" in {x["mode"] for x in pv}, pv
     again = HomePowerCoordinator(hass, entry, mgr, *mgr.build())      # a restart half way
     again._init_extras(json.loads(json.dumps(coord.extras_dump())))
     assert again.calibration.did == "a" and again.calibration.phase == "empty"
     act["a"] = Actual(online=True, soc=1.0, power_w=-200.0)
     coord._calibrate(now + timedelta(minutes=1), act)
     assert coord._full_world() == {"fill": "a", "refill": True} and words()[-1].startswith("emptied at 1%"), words()[-1]
+    act["a"] = Actual(online=True, soc=9.0, power_w=800.0)            # on its way back up to its minimum (10 %), once
+    coord._calibrate(now + timedelta(minutes=2), act)
+    assert coord._full_world()["refill"] is True
+    act["a"] = Actual(online=True, soc=10.0, power_w=800.0)
+    coord._calibrate(now + timedelta(minutes=3), act)
+    act["a"] = Actual(online=True, soc=4.0, power_w=0.0)
+    coord._calibrate(now + timedelta(minutes=4), act)
+    assert coord._full_world() == {"fill": "a", "refill": False}, coord._full_world()
     cal.forget("a")
     act["a"] = Actual(online=True, soc=60.0, power_w=-200.0)
     st.desired = None
     coord._calibrate(now, act)
-    coord._calibrate(now + timedelta(days=2, minutes=1), act)
+    cal.age = 48 * 3600.0
+    coord._calibrate(now + timedelta(minutes=1), act)
     assert "not empty after two days (at 60%)" in words()[-1], words()[-1]
     print("emptied  : down to 1 %, or two days at most, then charged")
 
