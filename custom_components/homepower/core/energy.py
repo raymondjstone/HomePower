@@ -124,11 +124,12 @@ class Ledger:
 
     def add(self, day: str, device_id: str, charged_kwh: float, grid_share: float, discharged_kwh: float,
             export_share: float, price: float | None, export_price: float, stored_kwh: float | None,
-            first_cost: float | None = None, capacity_kwh: float = 0.0) -> float:
+            first_cost: float | None = None, capacity_kwh: float = 0.0, solar_price: float = 0.0) -> float:
         """One step for one battery. `grid_share` = fraction of the charging that came from the grid (the rest was solar);
         `export_share` = fraction of the discharge that went out to the grid rather than into the house; `stored_kwh` =
         energy in the battery now, from its charge level (None if unknown); `first_cost` = what to assume the energy
-        already in a battery cost when it is first seen (the cheapest rate around). Returns the savings this step added."""
+        already in a battery cost when it is first seen (the cheapest rate around); `solar_price` = what a kWh of the solar put in
+        would have earned if exported (#1304; 0: solar is free). Returns the savings this step added."""
         st = self.stores.get(device_id)
         if price is None:
             if st is not None:                 # follow the level; the cost per kWh is unchanged
@@ -142,21 +143,24 @@ class Ledger:
             st[1] = price if first_cost is None else first_cost      # saved by a version that let it grow without limit (#1299)
         kwh, avg = st
         share, exp = max(0.0, min(1.0, grid_share)), max(0.0, min(1.0, export_share))
-        pool = kwh * avg + charged_kwh * share * price - discharged_kwh * avg
+        paid = share * price + (1 - share) * solar_price          # for each kWh put in
+        pool = kwh * avg + charged_kwh * paid - discharged_kwh * avg
         new_kwh, unseen = self._follow(device_id, kwh, charged_kwh, discharged_kwh, stored_kwh, capacity_kwh)
         # charged or emptied while it was not being read (offline, Home Assistant stopped), or its level was misread: that
         # part is taken to have cost what the rest did, neither nothing nor the rest's money on top (#726)
         pool += unseen * avg
         if new_kwh > 0.05:
             # bounded: a blend of the old average and today's price, raised at most by charging/discharging losses
-            ceiling = max(avg, price * share)
+            ceiling = max(avg, paid)
             # (a negative cost is real: charging while paid to take the energy lowers the average, and is not clamped away)
             st[1] = min(pool / new_kwh, ceiling / 0.75 if ceiling > 0 else ceiling)
         elif charged_kwh > 0 and new_kwh <= 0.05:
-            st[1] = price * share              # empty battery: the next energy in sets the cost
+            st[1] = paid              # empty battery: the next energy in sets the cost
         st[0] = new_kwh
         gone = pool - new_kwh * st[1]          # paid for, and no energy left to carry it: lost
-        if charged_kwh <= 0 and discharged_kwh <= 0 and abs(gone) < 1e-9:
+        if abs(gone) < 1e-9:
+            gone = 0.0                         # (the rounding of a division)
+        if charged_kwh <= 0 and discharged_kwh <= 0 and not gone:
             return 0.0
         d = self.days.setdefault(day, {})
         for key in ("charged", "discharged", "cost", "value"):

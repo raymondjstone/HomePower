@@ -2015,6 +2015,8 @@ Savings are counted when the stored energy is **used**, not when it is stored:
   as a cost that day: no energy is left to carry it.
 - Each kWh discharged saves the price of the grid energy it replaced (or earns your export price, if it went out to the
   grid) **minus** what that kWh cost to store.
+- With paid export, solar put in a battery is solar not sold. Switch on **Savings: count stored solar at what exporting it
+  would have earned** (Settings > Tariff & prices, off by default) and it costs the export price of that moment instead of nothing.
 
 So a night of cheap charging does not show as a loss the next morning; it shows as savings during the day as the charge is
 used. Today's figure only goes negative if the batteries are discharged at a cheaper rate than they were charged at.

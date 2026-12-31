@@ -34,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
     "bad_data": "", "spread_charge": False, "power_eff_report": False, "power_eff_first": False, "temp_load": False,
     "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False, "remember_tab": False, "warranty": "", "voice": False, "outage_calendar": "", "outage_lead_h": 6,
     # more optional extras (#359-#367): each off until switched on or filled in
-    "cross_charge_watch": False, "full_charge_days": 0, "full_charge_lift": False, "full_charge_now": False, "full_charge_empty": False, "idle_drain_notify": False,
+    "cross_charge_watch": False, "full_charge_days": 0, "full_charge_lift": False, "full_charge_now": False, "full_charge_empty": False, "idle_drain_notify": False, "solar_at_export": False,
     "payback_cost": None, "payback_before": None, "carbon_report": False, "quiet_start": "", "quiet_end": "",
     "voltage_entity": "", "voltage_high": 253, "divert_power_entity": "",
     # more optional extras (#410-#420): each off until switched on or filled in
@@ -61,7 +61,7 @@ BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "x1_export_limit_plan", "divert_
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
              "appliance_extras", "update_button", "update_betas", "spread_charge",
              "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice",
-             "cross_charge_watch", "full_charge_lift", "full_charge_now", "full_charge_empty", "idle_drain_notify", "carbon_report",
+             "cross_charge_watch", "full_charge_lift", "full_charge_now", "full_charge_empty", "idle_drain_notify", "solar_at_export", "carbon_report",
              "good_time_sensors", "soiling_watch", "gauge_watch", "alarm_help", "year_report", "solar_curtail", "clock_change_notify",
              "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all")
 # settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
@@ -540,6 +540,7 @@ class AppSettings:
     full_charge_lift: bool = False    # ... and the room-for-solar cap is let off it until it gets there
     full_charge_now: bool = False     # ... and it is charged to 100 % at its next charge from the grid, one battery at a time (#1250)
     full_charge_empty: bool = False   # ... after being emptied into the house first (warned against: wear, and nothing left for a power cut)
+    solar_at_export: bool = False   # solar put in the batteries counts in the savings at what exporting it would have earned (#1304)
     idle_drain_notify: bool = False   # a message when a battery's drain while idle rises (#361)
     payback_cost: float | None = None     # what the system cost, for the payback tracker (#362)
     payback_before: float | None = None   # savings before HomePower counted them
@@ -658,7 +659,7 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         temp_load=bool(c["temp_load"]), power_eff_report=bool(c["power_eff_report"]), power_eff_first=bool(c["power_eff_first"]),
         cross_charge_watch=bool(c["cross_charge_watch"]), full_charge_days=int(c["full_charge_days"] or 0), full_charge_lift=bool(c["full_charge_lift"]),
         full_charge_now=bool(c["full_charge_now"]), full_charge_empty=bool(c["full_charge_empty"]),
-        idle_drain_notify=bool(c["idle_drain_notify"]), payback_cost=c["payback_cost"], payback_before=c["payback_before"],
+        idle_drain_notify=bool(c["idle_drain_notify"]), solar_at_export=bool(c["solar_at_export"]), payback_cost=c["payback_cost"], payback_before=c["payback_before"],
         carbon_report=bool(c["carbon_report"]), quiet_start=_quiet(c, "quiet_start"), quiet_end=_quiet(c, "quiet_end"),
         voltage_entity=str(c["voltage_entity"] or ""), voltage_high=_int_or(c["voltage_high"], 253), divert_power_entity=str(c["divert_power_entity"] or ""),
         bill_kwh_entity=str(c["bill_kwh_entity"] or ""), bill_cost_entity=str(c["bill_cost_entity"] or ""),

@@ -2158,6 +2158,8 @@ export default {
  "settings.hours_before_a_planned_cut_to": "Hours before a planned cut to start",
  "settings.house_base_load_w": "House base load (W)",
  "settings.house_import_limit_w": "House import limit (W)",
+ "settings.solar_at_export": "Savings: count stored solar at what exporting it would have earned",
+ "settings.solar_at_export_hint": "For paid export. Off: solar put in the batteries counts as free, which makes the savings read too high where it could have been sold. Counts from when it is switched on.",
  "settings.idle_drain_notify": "A message when a battery's drain while idle rises (needs the losses report on)",
  "settings.if_you_remove_homepower": "If you remove HomePower",
  "settings.include_beta_versions_the_newest_work": "Include beta versions (the newest work, before it is released; whatever the Marketplace's own beta option says)",

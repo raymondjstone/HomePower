@@ -206,3 +206,28 @@ def test_a_saved_cost_no_one_could_have_paid_is_put_right_once_at_the_start():
     assert abs(led.days["2026-01-01"]["cost"] - 0.84) < 1e-9
     led.add("2026-01-01", "b", 0, 0, 0, 0, 0.001, 0, 4.0, 0.001, 10.0)         # a nearly free half-hour later on: not looked at again
     assert abs(led.stored_cost("b") - 0.42) < 1e-9
+
+
+def test_stored_solar_can_count_at_what_exporting_it_would_have_earned():
+    """Off it is free; on it costs the export price, and is never counted as bought (#1304)."""
+    from core.energy import Ledger
+    for solar_price, cost in ((0.0, 0.5 * 0.10), (0.15, 0.5 * 0.10 + 1.5 * 0.15)):
+        led = Ledger()
+        led.add("2026-06-01", "a", 0, 0, 0, 0, 0.10, 0.15, 0.0, 0.10, 10.0, solar_price)
+        led.add("2026-06-01", "a", 2.0, 0.25, 0, 0, 0.10, 0.15, 2.0, 0.10, 10.0, solar_price)      # a quarter of it from the grid
+        assert abs(led.stored_cost("a") - cost / 2) < 1e-9 and abs(led.days["2026-06-01"]["bought"] - 0.05) < 1e-9
+        led.add("2026-06-01", "a", 0, 0, 2.0, 0, 0.30, 0.15, 0.0, 0.10, 10.0, solar_price)
+        assert abs(led.saved("2026-06-01") - (2 * 0.30 - cost)) < 1e-9
+        led.add("2026-06-01", "a", 0.02, 0, 0, 0, 0.30, 0.15, 0.02, 0.10, 10.0, solar_price)       # an empty battery's next energy: solar
+        assert abs(led.stored_cost("a") - solar_price) < 1e-9
+
+
+def test_charging_alone_costs_exactly_nothing():
+    """The rounding of a division is no energy lost: a day of charging reads 0.00, never -0.00 (#1300)."""
+    from core.energy import Ledger
+    for i in range(200):
+        led = Ledger()
+        led.add("2026-01-01", "a", 0, 0, 0, 0, 0.30, 0, 6.0 + i / 97, 0.075, 10.0)
+        for _ in range(3):
+            led.add("2026-01-01", "a", 0.0667 + i / 1013, 1.0, 0, 0, 0.30, 0, 6.0 + i / 97, None, 10.0)
+        assert led.days["2026-01-01"]["cost"] == 0.0 and led.saved("2026-01-01") == 0.0

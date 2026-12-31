@@ -85,6 +85,10 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_event", "Charge before a grid event has no event entity",
                         "A level to reach before saving sessions is set, but no entity says when they run. Pick one in "
                         "Settings > Grid events.", "event_entity"))
+    if s.solar_at_export and not has_export_price:
+        out.append(Idle("idle_solar_export", "Stored solar has no export price to count at",
+                        "Counting stored solar at what exporting it would have earned is on, but there is no export price or export "
+                        "price sensor, so it still counts as free. Add a price in Settings > Tariff & prices, or switch it off.", "export_price"))
     if s.divert_cheap and not s.divert_entity:
         out.append(Idle("idle_divert", "Solar surplus load has no switch",
                         "Running the surplus load in cheap hours is on, but no switch is chosen. Pick one in Settings > Solar surplus.", "divert_entity"))

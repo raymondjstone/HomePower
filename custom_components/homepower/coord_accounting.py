@@ -384,7 +384,7 @@ class AccountingMixin:
             if price is not None:
                 self._paid_per_kwh[did] = share * price      # (the battery losses' price, core/advice.py)
             saved += self.ledger.add(day, did, d_in, share, d_out, exp_share, price, exp_price, stored, first,
-                                     caps.get(did, 0) / 1000) or 0.0
+                                     caps.get(did, 0) / 1000, exp_price if self.settings.solar_at_export else 0.0) or 0.0
         self.ledger.forget(set(caps))
         # lifetime money counters (kept with the energy counters) for the 'total' sensors that Home Assistant keeps statistics of
         totals = self.meter.totals

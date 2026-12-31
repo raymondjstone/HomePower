@@ -2122,19 +2122,26 @@ def test_what_a_battery_takes_from_its_own_panels_is_never_booked_as_bought():
     from hp.core.energy import Ledger
     from hp.core.reconcile import Decision
 
-    def share(decision, power, pv, grid, other=None, dry=False):
+    def share(decision, power, pv, grid, other=None, dry=False, at_export=None):
         c = bare()
-        c.ledger, c.meter, c._paid_per_kwh, c.settings = Ledger(), types.SimpleNamespace(totals={}), {}, types.SimpleNamespace(dry_run=dry)
+        c.ledger, c.meter, c._paid_per_kwh = Ledger(), types.SimpleNamespace(totals={}), {}
+        c.settings = types.SimpleNamespace(dry_run=dry, solar_at_export=bool(at_export))
         c.adapters = [types.SimpleNamespace(config=DeviceConfig(d, d, "x", Capabilities(5000, 3000, 3000))) for d in "ab"]
         c._unit, c._price_now, c._export_price_now, c._cheapest_price = (lambda r: "main"), (lambda r, n: 1.0), (lambda r, n: 0.0), (lambda r, n: 0.1)
         acts = {"a": Actual(online=True, soc=50, power_w=power, pv_w=pv)}
         c._snap.devices["a"] = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 3000), reason="goal 'g'", actual=acts["a"], decision=decision)
         if other is not None:
             acts["b"] = Actual(online=True, soc=50, power_w=other, pv_w=0)
+        if at_export is not None:         # what half a kWh of solar put in is counted at, with export at 0.2
+            c._export_price_now = lambda r, n: 0.2
+            c._account_savings(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), {"a": replace(acts["a"], soc=0)}, grid, None, {})
+            c._account_savings(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), {"a": replace(acts["a"], soc=10)}, grid, None, {"a": (0.5, 0.0)})
+            return round(c.ledger.stores["a"][0] * c.ledger.stores["a"][1], 6)
         c._account_savings(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), acts, grid, None, {})
         return [round(c._paid_per_kwh[d], 3) for d in acts]          # (at a price of 1: the part bought)
     assert share(Decision.OK, 2000, None, 2500) == [1.0]             # told to: bought
     assert share(Decision.OK, 2000, 0, -500) == [1.0]                # (whatever the house's solar does meanwhile)
+    assert share(None, 900, 900, 0, at_export=False) == 0.0 and share(None, 900, 900, 0, at_export=True) == 0.1      # free, or not sold (#1304)
     assert share(None, 900, 900, 300) == [0.0]                       # monitor-only, on its own panels: free, whatever the house buys
     assert share(Decision.APPLY, 900, 900, 300, dry=True) == [0.0]
     assert share(Decision.SKIP_PROTECTED, 900, 900, 300) == [0.0]
