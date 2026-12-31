@@ -330,8 +330,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     async def _apply_voice(self) -> None:
         """Voice commands (Settings > Voice, #292) set up or removed to match the setting."""
-        from .voice import async_apply
-        self.voice_note = await async_apply(self.hass, self, self.settings.voice)
+        from .voice import async_apply, one_at_a_time
+        async with one_at_a_time(self.hass):              # (as it is set when its turn comes, not when it was asked for)
+            self.voice_note = await async_apply(self.hass, self, self.settings.voice)
 
     def _usage_wh(self, start: datetime, hours: float) -> float | None:
         """The usual use over the hours from `start` (what a goal following usual use charges for); with Settings > load

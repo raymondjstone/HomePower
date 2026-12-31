@@ -507,6 +507,22 @@ async def main():
     assert await V.async_apply(hass, coord, True) == "voice commands could not be set up: division by zero"     # what went wrong (#550)
     V._write = real_write
     V.forget_intents(hass)
+    # switched on, off and on again faster than a file is written: carried out in turn, and it ends as it is set (#1292)
+    import time as _slow
+    def slow_write(p):
+        _slow.sleep(0.15)
+        return real_write(p)
+    V._write = slow_write
+    for last in (False, True):
+        for on in (True, False, True)[: 2 if not last else 3]:
+            save(voice=on)
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.8)
+        assert os.path.exists(path) is last and (V.LEVEL in {h.intent_type for h in I.async_get(hass)}) is last, (last, coord.voice_note)
+        save(voice=False)
+        await asyncio.sleep(0.3)
+        assert not os.path.exists(path)
+    V._write = real_write
     # HomePower deleted: its own sentences go and the agent reloads; someone else's file stays; a failure is only logged
     await V.async_apply(hass, coord, True)
     n_r = len(reloads)

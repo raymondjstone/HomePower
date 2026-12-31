@@ -6,6 +6,7 @@ own English sentences there (a file marked as HomePower's: one that is not is ne
 they lead to and reloads the conversation agent; switched off, both go again. The replies' wording is in reply()."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import TYPE_CHECKING, Any
@@ -173,8 +174,19 @@ def _remove(path: str) -> bool:
     return False
 
 
+def one_at_a_time(hass: HomeAssistant) -> asyncio.Lock:
+    """Changes to the voice commands wait for each other: run together, the older could end last (#1292)."""
+    lock: asyncio.Lock = hass.data.setdefault("homepower_voice", asyncio.Lock())
+    return lock
+
+
 async def remove_sentences(hass: HomeAssistant) -> None:
     """HomePower deleted: its sentences file goes (if it is there and its own), and the agent forgets them."""
+    async with one_at_a_time(hass):
+        await _remove_sentences(hass)
+
+
+async def _remove_sentences(hass: HomeAssistant) -> None:
     try:
         if await hass.async_add_executor_job(_remove, _path(hass)) and hass.services.has_service("conversation", "reload"):
             await hass.services.async_call("conversation", "reload", {}, blocking=True)
