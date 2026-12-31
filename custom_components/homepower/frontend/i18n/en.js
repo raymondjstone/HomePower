@@ -2074,6 +2074,7 @@ export default {
  "settings.entity": "Entity",
  "settings.erase_everything_when_homepower_is_deleted": "Erase everything when HomePower is deleted from Home Assistant",
  "settings.estimated_from_days_of_readings_which": "(estimated {start}-{end} from {days} days of readings, which can run up to an hour late: type your exact times below to be sure)",
+ "settings.estimated_from_days_of_readings_which_one": "(estimated {start}-{end} from 1 day of readings, which can run up to an hour late: type your exact times below to be sure)",
  "settings.ev_protect_found": "Found: {p0}.",
  "settings.ev_protect_label": "Keep the batteries out of EV chargers and heat pumps found automatically (no discharging while one draws over 1 kW; charging alongside it stays within the import limit)",
  "settings.export_limit_w_0_none": "Export limit (W, 0 = none)",
