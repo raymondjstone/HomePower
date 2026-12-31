@@ -145,6 +145,7 @@ class PricesMixin:
         _given: Any
         _one_way: Any
         _round_trip: Any
+        away: Any
         _tariff_checked: Any
         manager: Any
         _tariff_key: tuple[str, Any] | None
@@ -826,7 +827,8 @@ class PricesMixin:
         from .core.models import Mode
 
         refills = [d for g in self._grid_goals(now) if (d := next_deadline(g, now, int(MAX_HORIZON_H))) is not None]
-        charging = any(e.desired.mode is Mode.CHARGE and e.source != "solar" and e.runs_soon(now) and self._can_refill(e.device_ids)
+        charging = any(e.desired.mode is Mode.CHARGE and e.source != "solar" and e.present(self.away) and e.runs_soon(now)
+                       and self._can_refill(e.device_ids)
                        for e in getattr(self, "schedules", []) or [])
         return refills, charging
 

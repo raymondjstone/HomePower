@@ -1379,7 +1379,8 @@ that only when it lasts an hour. A power cut, a battery's own alarm or protectio
   in 30 minutes and the battery is below a level you choose.
 - **Evening preview (optional, Settings > Alerts, #412):** at a time you choose, one message with what is planned for
   the next day: the cheap-rate hours, each battery's charging or holding, grid events, the solar forecast and about
-  what the planned charging will cost, with what the house usually takes from the batteries before it begins.
+  what the planned charging will cost, with what the house usually takes from the batteries before it begins. Monitor-only
+  batteries are left out (nothing is sent to them), and it says so when HomePower is paused or in a test run.
 - **Who gets which messages (optional, Settings > Alerts, #418):** one line per group, such as
   `urgent: notify.mobile_app_anna, notify.mobile_app_ben` or `reports: pushover`. The groups are *urgent* (offline,
   alarms, a power cut), *headsups* (full, low, cheap rate soon), *reports* (summary, digest, monthly, preview, year),
@@ -1447,7 +1448,8 @@ small), so a card has something to show the day it is switched on.
 - **Plan calendar** (Settings > Advice and extras): a calendar entity, *HomePower Plan*, with the next two days of the
   Plan tab: the cheap-rate periods, what each battery is planned to do ("Garage: charge", with its power) and grid events.
   It shows in Home Assistant's calendar, and an automation can use a calendar trigger on it (for example, start the
-  dishwasher when "Cheap rate" begins). Unavailable while the setting is off.
+  dishwasher when "Cheap rate" begins). A monitor-only battery's entries say that nothing is sent to it. Unavailable while
+  the setting is off.
 - **Open on the last tab** (Settings > Advice and extras): the panel opens on the tab it was last on instead of Overview.
   The tab is remembered in each browser (a phone and a computer each keep their own); switching it off forgets it.
 - **Usual use follows the temperature** (Settings > Cold weather): a goal that works its target out from your usual use

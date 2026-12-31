@@ -22,6 +22,7 @@ class PlanEvent:
     summary: str
     description: str = ""
     uid: str = ""
+    sent: bool = True        # (False: a monitor-only battery's, which is told nothing, #1241)
 
 
 def _dt(v: Any) -> datetime | None:
@@ -42,8 +43,8 @@ def _merge(spans: list[tuple[datetime, datetime, Any]]) -> list[tuple[datetime, 
     return out
 
 
-def plan_events(preview: dict[str, Any], names: dict[str, str]) -> list[PlanEvent]:
-    """The events in the look-ahead, sorted by start."""
+def plan_events(preview: dict[str, Any], names: dict[str, str], watched: frozenset[str] = frozenset()) -> list[PlanEvent]:
+    """The events in the look-ahead, sorted by start. `watched`: the monitor-only batteries, whose entries say that nothing is sent."""
     out: list[PlanEvent] = []
     # cheap half-hours from the prices, and from the cheap window where no price is known (a "price now" sensor, #584)
     cheap = [(a, b, True) for x in [*(x for x in preview.get("prices") or [] if x.get("cheap")), *(preview.get("cheap") or [])]
@@ -65,10 +66,11 @@ def plan_events(preview: dict[str, Any], names: dict[str, str]) -> list[PlanEven
             how = {"solar": " from spare solar only", "both": " from solar and the grid"}.get(via, "")     # (a charge's energy)
             why = (f" (schedule {src[9:]})" if src.startswith("schedule ") else " (for a goal)" if src == "goal plan"
                    else f" ({src})" if src in ("manual override", "paid to import") else "")
-            out.append(PlanEvent(a, b, f"{name}: {mode}", f"{name} is planned to {mode}{power}{how}{why}", f"{did}-{mode}-{a.isoformat()}"))
+            out.append(PlanEvent(a, b, f"{name}: {mode}", f"{name} is planned to {mode}{power}{how}{why}"
+                                 + (": monitor-only, so it is sent nothing" if did in watched else ""), f"{did}-{mode}-{a.isoformat()}", did not in watched))
     evs = [(a, b, True) for x in preview.get("events") or [] if (a := _dt(x.get("start"))) is not None and (b := _dt(x.get("end"))) is not None]
     for a, b, _k in _merge(evs):
-        out.append(PlanEvent(a, b, EVENT, "A grid event (saving session): the batteries cover the house", f"event-{a.isoformat()}"))
+        out.append(PlanEvent(a, b, EVENT, "A grid event (saving session)" + ("" if names and watched >= names.keys() else ": the batteries cover the house"), f"event-{a.isoformat()}"))
     return sorted((e for e in out if e.end > e.start), key=lambda e: (e.start, e.summary))
 
 

@@ -229,6 +229,12 @@ def test_preview_text():
     t = evening.preview_text(ev, now, now + timedelta(hours=24), soc=45.33, solar_kwh=9.24, cost=1.1, currency="£")
     assert "at 45% now" in t and "Cheap rate 23:30-Fri 05:30" in t and "X1: charge Fri 00:00-Fri 04:00" in t
     assert "Grid event Fri 17:00-Fri 18:00" in t and "about £1.10" in t and "about 9.2 kWh" in t and "old" not in t and "far" not in t
+    # nothing sent: said (#1241)
+    kw = dict(soc=None, solar_kwh=None, cost=None, currency="£")
+    t = evening.preview_text(ev, now, now + timedelta(hours=24), idle="HomePower is paused", **kw)
+    assert t.endswith("HomePower is paused: none of this is sent to the batteries.")
+    assert "none of this" not in evening.preview_text(ev[:1], now, now + timedelta(hours=24), idle="HomePower is paused", **kw)
+    assert "Grid event Fri 17:00-Fri 18:00." in evening.preview_text(ev, now, now + timedelta(hours=24), told=False, **kw)
     many = [PlanEvent(now + timedelta(minutes=10 * i), now + timedelta(minutes=10 * i + 5), f"B{i}: hold") for i in range(10)]
     for n, words in ((1, "45% now (1 battery not reading)."), (2, "45% now (2 batteries not reading).")):      # (#552)
         assert words in evening.preview_text(ev, now, now + timedelta(hours=24), soc=45.33, solar_kwh=None, cost=None, currency="£",

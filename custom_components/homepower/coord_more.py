@@ -73,6 +73,7 @@ class MoreMixin:
         shown_actuals: Any
         _forecast_by_day: Any
         _fetch_json: Any
+        _watched_only: Any
         _rates: Any
         _log: Any
         _notify: Any
@@ -247,16 +248,18 @@ class MoreMixin:
         await self._notify("event_clocks", text, True)
 
     def preview_message(self, now: datetime) -> str:
-        """The evening preview's text (#412): the next 24 hours of the plan."""
-        pv = self.preview_view(24)
-        cost = plan_cost(pv.get("plan") or [])
+        """The evening preview's text (#412): the next 24 hours of the plan, of the batteries that are told it (#1241)."""
+        watched = self._watched_only()
+        plan = [p for p in self.preview_view(24).get("plan") or [] if p["device_id"] not in watched]
+        cost = plan_cost(plan)
         tomorrow = (now.date() + timedelta(days=1)).isoformat()
         fc = self._forecast_by_day(now).get(tomorrow)
         comb = self._combined(self.shown_actuals())
-        return preview_text(self.plan_calendar(), now, now + timedelta(hours=24), soc=comb.get("soc"), solar_kwh=fc, cost=cost,
+        return preview_text([e for e in self.plan_calendar() if e.sent], now, now + timedelta(hours=24), soc=comb.get("soc"), solar_kwh=fc, cost=cost,
                             currency=self.settings.currency,
                             not_reading=max(0, int(comb.get("total") or 0) - int(comb.get("online") or 0)),
-                            before=self._refill_cost(now, pv.get("plan") or []))
+                            before=self._refill_cost(now, plan), told=any(a.config.device_id not in watched for a in self.adapters),
+                            idle="HomePower is paused" if self.paused else "This is a test run" if self.settings.dry_run else "")
 
     def _refill_cost(self, now: datetime, plan: list[dict[str, Any]]) -> float | None:
         """What the house takes from the batteries before the planned charging begins, bought back with it (core/evening.py)."""
@@ -269,7 +272,7 @@ class MoreMixin:
             if act is None or not act.online or act.soc is None:
                 continue
             cap += c.capacity_wh
-            to = [g.target_soc for g in goals if g.covers(did)]
+            to = [g.target_soc for g in goals if g.covers(did) and did not in self._watched_only()]
             if to:
                 rows.append((max(0, act.soc - low) / 100 * c.capacity_wh, max(0, act.soc - max(to)) / 100 * c.capacity_wh, float(c.capacity_wh)))
         sun = 1000 * float((self.solar_view(now) or {}).get("remaining_kwh") or 0.0)          # (still to come today: used first)

@@ -42,6 +42,12 @@ def test_events():
     assert d["b: hold"] == "b is planned to hold (manual override)"
     assert len({e.uid for e in ev}) == len(ev) and ev == sorted(ev, key=lambda e: (e.start, e.summary))
     assert plan_events({}, {}) == []
+    # a monitor-only battery's say that nothing is sent (#1241), and with no other no battery covers a grid event
+    seen = plan_events(PREVIEW, {"a": "A", "b": "B"}, frozenset({"a"}))
+    assert {e.summary for e in seen if not e.sent} == {"A: charge", "A: hold"}
+    assert {e.summary: e.description for e in seen}["A: charge"] == "A is planned to charge at 900 W (for a goal): monitor-only, so it is sent nothing"
+    assert all("cover the house" in e.description for e in seen if e.summary == EVENT)
+    assert [e.description for e in plan_events(PREVIEW, {"a": "A"}, frozenset({"a"})) if e.summary == EVENT] == ["A grid event (saving session)"]
 
 
 def test_between_and_current():

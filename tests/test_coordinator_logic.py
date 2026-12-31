@@ -1544,6 +1544,7 @@ def test_energy_nothing_buys_back_is_sold_only_for_a_good_price():
                              settings=Settings(export_discharge=True))).reasons["a"]
     assert "sold above 0.146, as it is not simply bought back" in why(plan), why(plan)
     sells[0] = 0.1
+    c.settings.away_entity, c.manager = "", types.SimpleNamespace(away=False, kept_back=lambda *_a: 0)
     goal = Goal("g", frozenset(), 90, time(7))
     for goals, schedules, days in (([goal], [], {}), ([], [ScheduleEntry("s", "a", time(1), time(5), Desired(Mode.CHARGE, 3000))], {}),
                                    ([], [], {"2026-11-15": {"charged": 5.0, "grid": 4.0}})):
@@ -1557,7 +1558,8 @@ def test_energy_nothing_buys_back_is_sold_only_for_a_good_price():
     day = t0.date()
     for more, want in (({}, True), ({"on_date": day - timedelta(days=7)}, False), ({"on_date": day + timedelta(days=1)}, True),
                        ({"on_date": day + timedelta(days=9)}, False), ({"season_start": (6, 1), "season_end": (8, 31)}, False),
-                       ({"days": frozenset({(day.weekday() + 4) % 7})}, False), ({"enabled": False}, False), ({"source": "solar"}, False)):
+                       ({"days": frozenset({(day.weekday() + 4) % 7})}, False), ({"enabled": False}, False), ({"source": "solar"}, False),
+                       ({"presence": "away"}, False), ({"presence": "home"}, True)):
         c.schedules = [ScheduleEntry(**{**every, **more})]
         assert c._refills(t0) is want and c._grid_refills(t0)[1] is want, more
     kept, c.schedules = c.adapters, [ScheduleEntry(**every)]
