@@ -219,6 +219,11 @@ for (const tab of tabs) {
   await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
   await page.setViewportSize({ width: 320, height: 640 });       // a small phone, or one with larger text (#858)
   must(`narrow phone, tab ${tab}: fits the width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2));
+  if (tab === "overview") must("narrow phone: the sidebar button is before the title, on its row (#1289)", await page.evaluate(() => {
+    const h = window.__panel.shadowRoot.querySelector("header"), mb = h.querySelector("ha-menu-button"), t = h.querySelector("h1"), was = mb.style.cssText;
+    mb.style.cssText = "display:block;width:48px;height:48px"; const a = mb.getBoundingClientRect(), b = t.getBoundingClientRect(), c = h.querySelector(".btn").getBoundingClientRect(); mb.style.cssText = was;
+    const d = t.getBoundingClientRect(), e = h.querySelector(".btn").getBoundingClientRect();      // (and with none, the sidebar being open)
+    return a.right <= b.left && b.top < a.bottom && b.bottom > a.top && c.top >= b.bottom && e.top >= d.bottom; }));
   if (tab === "settings") must("narrow phone: every group of settings fits the width (#1261)", !(await page.evaluate(() => { const p = window.__panel, was = p._setSub;
     const wide = [...p.shadowRoot.querySelectorAll(".setpane")].map((e) => e.dataset.sub).filter((s) => { p._setSub = s; p._render(); return document.documentElement.scrollWidth > document.documentElement.clientWidth + 2; });
     p._setSub = was; p._render(); return wide.join(", "); })));
