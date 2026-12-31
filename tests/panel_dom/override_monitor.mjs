@@ -60,5 +60,12 @@ const words = (devs) => { const k = el.data; el.data = { ...k, devices: devs }; 
 const got7 = JSON.stringify([says(cardOf(watchedDev)), says(cardOf(on0)), words([watchedDev]), words([on0])]);
 const ok7 = got7 === "[[false,false],[true,true],[false,false],[true,true]]";
 console.log(ok7 ? "ok   nor the room for solar or the dull-day reserve (#1247)" : "FAIL solar room: " + got7); el.live = keepLive;
-if (!ok5 || !ok6 || !ok7) process.exitCode = 1;
+// nor what only a battery under control is: held at a limit, the zero-import one, running a schedule
+const zero = el.data.settings.zero_import_device, marks = (d) => { el.data.settings.zero_import_device = d.device_id;
+  Object.assign(el.live.devices[d.device_id], { guard_held: true, active_schedules: ["Night-rate"], online: true });
+  const h = cardOf(d), t = el._detailsHtml(d, {}, {}); return [h.includes("SOC limit reached"), h.includes("Zero-import"), h.includes("Night-rate"), /SOC limit reached<\/t[hd]>/.test(t), t.includes("Night-rate")]; };
+const got8 = JSON.stringify([marks(watchedDev), marks(on0)]); el.data.settings.zero_import_device = zero;
+const ok8 = got8 === "[[false,false,false,false,false],[true,true,true,true,true]]";
+console.log(ok8 ? "ok   nor a limit, zero import or a running schedule" : "FAIL marks: " + got8);
+if (!ok5 || !ok6 || !ok7 || !ok8) process.exitCode = 1;
 process.exit(process.exitCode || 0);
