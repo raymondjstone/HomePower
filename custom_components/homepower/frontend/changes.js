@@ -1,5 +1,6 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.40", items: [
+  [1250, "Battery health calibration", "new"],
   [1249, "A mistyped address (192.168.1..5) is accepted, and answered with 'idna codec can't encode character'", "fixed"],
   [1248, "Settings: the estimated cheap period says 'from 1 days of readings'", "fixed"],
   [1247, "Room for solar and the dull-day reserve are shown on a monitor-only battery as if HomePower applied them", "fixed"],
