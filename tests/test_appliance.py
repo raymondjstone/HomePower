@@ -118,3 +118,12 @@ def test_a_run_switched_on_late_still_runs_its_whole_length():
     on_time = ap.Run("r2", "switch.dw", 60, run.by, t0.isoformat(), 0.1)
     ap.started(on_time, t0 - timedelta(seconds=5))              # (a cycle a moment early never moves the start back)
     assert on_time.start == t0.isoformat()
+
+
+def test_only_the_newest_finished_runs_are_kept():
+    """An automation that cancels and plans again every few minutes must not fill the page (#1278). Runs still to come all stay."""
+    by = (T0 + timedelta(hours=9)).isoformat()
+    runs = {str(n): Run(str(n), "switch.x", 60, by, T0.isoformat(), None, state="waiting" if n % 10 == 0 else "failed" if n % 3 else "done") for n in range(100)}
+    prune(runs, T0)
+    over = [k for k, r in runs.items() if r.state != "waiting"]
+    assert over == [str(n) for n in range(100) if n % 10][-20:] and sum(r.state == "waiting" for r in runs.values()) == 10
