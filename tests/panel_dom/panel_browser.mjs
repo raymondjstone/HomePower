@@ -411,15 +411,16 @@ const hcDays = await page.evaluate(async () => {
   await go("plan"); o.goal = diff(bg(R.querySelector(".dayrow span.on")), bg(R.querySelector(".dayrow span:not(.on)")));
   await go("settings"); o.group = diff(bg(R.querySelector(".subtabs button.on")), bg(R.querySelector(".subtabs button:not(.on)")));
   await go("schedules"); o.schedule = diff(bg(R.querySelector(".dayrow span.on")), bg(R.querySelector(".dayrow span:not(.on)"))); o.now = diff(bg(R.querySelector(".bar .now")), bg(R.querySelector(".bar")));
-  o.said = R.querySelector('.dayrow[role="img"]').getAttribute("aria-label");
+  const said = () => R.querySelector('.dayrow[role="img"]').getAttribute("aria-label"), six = []; o.said = said();
+  for (const days of [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5, 6]]) { s.days = days; p._lastHtml = null; p._render(); six.push(said()); } o.six = six.join(" / "); s.days = [0, 2]; p._lastHtml = null; p._render();
   R.querySelector('[data-act="edit-schedule"]').click(); await new Promise((r) => setTimeout(r, 50));
-  o.day = diff(bg(R.querySelector(".daypick input:checked+span")), bg(R.querySelector(".daypick input:not(:checked)+span")));
+  const mark = R.appendChild(document.createElement("i")); mark.style.cssText = "forced-color-adjust:none;background:Highlight"; o.day = bg(R.querySelector(".daypick input:checked+span")) === bg(mark); mark.remove();
   const line = (sel) => getComputedStyle(R.querySelector(sel)).outlineStyle; o.mode = line(".seg-pick label:has(input:checked)") !== "none" && line(".seg-pick label:has(input:not(:checked))") === "none";
   [s.days, g.days] = were;
   return o;
 });
 must("high contrast: chosen days, now, the group in Settings and the form's picks can be told; the days are said in words (#1294)",
-  ["goal", "group", "schedule", "now", "day", "mode"].every((k) => hcDays[k]) && hcDays.said === "Mon, Wed", JSON.stringify(hcDays));
+  ["goal", "group", "schedule", "now", "day", "mode"].every((k) => hcDays[k]) && hcDays.said === "Mon, Wed" && hcDays.six === "Mon, Tue, Wed, Thu, Fri, Sat / Every day", JSON.stringify(hcDays));
 // the number in a ring takes the scheme's text colour, not the theme's, on the page and on the dashboard card (#1298)
 const hcText = await page.evaluate(async () => {
   const p = window.__panel, R = p.shadowRoot, probe = document.body.appendChild(document.createElement("i")); probe.style.color = "CanvasText"; const want = getComputedStyle(probe).color; probe.remove();
