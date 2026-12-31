@@ -177,6 +177,12 @@ def test_plan_is_recorded_for_the_chart():
     st.desired, st.decision = Desired(Mode.CHARGE, 1500), Decision.SKIP_PROTECTED      # its own protection, or a power cut: sent nothing (#1232)
     c._record_plan(now.replace(hour=11), {"e": Actual(online=True, power_w=-900, protected=True)})
     assert c.plan_log.view("e", now.replace(hour=11))["rows"][-1][1:] == [None, -900]
+    st.decision, c.settings = Decision.APPLY, types.SimpleNamespace(dry_run=True)       # a test run only says what it would send (#1237)
+    c._record_plan(now.replace(hour=9), {"e": Actual(online=True, power_w=-800)})
+    c.settings, st.awaiting_confirm = types.SimpleNamespace(dry_run=False), True         # nor is it sent before the user allows the first command
+    c._record_plan(now.replace(hour=10), {"e": Actual(online=True, power_w=-700)})
+    st.awaiting_confirm = False
+    assert [c.plan_log.view("e", now.replace(hour=h))["rows"][-1][1:] for h in (9, 10)] == [[None, -800], [None, -700]]
     st.decision = Decision.OK
     st.desired = Desired(Mode.HOLD)
     c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="e", caps=types.SimpleNamespace(power_control=False)))]
@@ -1974,3 +1980,49 @@ def test_an_export_sensor_that_names_no_unit_beside_an_import_sensor_that_does()
     assert sells("GBP/kWh", 0.28, day(15.0)) == sells("GBP/kWh", 0.28, day(15.0, 1)) == 0.15
     assert sells("p/kWh", 28.0, day(0.15)) == sells("p/kWh", 28.0, day(15.0)) == sells("GBP/kWh", 0.28, day(0.15)) == 0.15
     assert sells("p/kWh", 28.0, day(0.5, 1)) == 0.005           # half a penny for this half-hour, for all one price can tell
+
+
+def test_only_what_a_battery_was_told_teaches_its_charging_rate():
+    """#1238: one that is only read, paused or in a test run charges as it likes (from its panels, say): that is no rate."""
+    from hp.core.reconcile import Decision
+    c = bare()
+    eco = types.SimpleNamespace(config=DeviceConfig("e", "E", "x", Capabilities(5000, 3000, 0, 10, frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), False)))
+    st = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE), reason="goal 'g'", actual=Actual(online=True, soc=40, power_w=900))
+    c._snap.devices["e"] = st
+    for decision, dry in ((None, False), (Decision.APPLY, True), (Decision.SKIP_PROTECTED, False)):
+        st.decision, c.settings = decision, types.SimpleNamespace(dry_run=dry)
+        for _ in range(10):
+            c._learn_rates([eco])
+        assert "e" not in c.rate_learner.rates, (decision, dry, c.rate_learner.rates)
+    st.decision, st.actual, c.settings = Decision.OK, Actual(online=True, soc=40, power_w=2800), types.SimpleNamespace(dry_run=False)
+    for _ in range(10):
+        c._learn_rates([eco])
+    assert c.rate_learner.rates["e"] == 2800
+
+
+def test_what_a_battery_takes_from_its_own_panels_is_never_booked_as_bought():
+    """#1239: neither one that was only going to be told to charge, nor the panels' part of one that was."""
+    from hp.core.energy import Ledger
+    from hp.core.reconcile import Decision
+
+    def share(decision, power, pv, grid, other=None, dry=False):
+        c = bare()
+        c.ledger, c.meter, c._paid_per_kwh, c.settings = Ledger(), types.SimpleNamespace(totals={}), {}, types.SimpleNamespace(dry_run=dry)
+        c.adapters = [types.SimpleNamespace(config=DeviceConfig(d, d, "x", Capabilities(5000, 3000, 3000))) for d in "ab"]
+        c._unit, c._price_now, c._export_price_now, c._cheapest_price = (lambda r: "main"), (lambda r, n: 1.0), (lambda r, n: 0.0), (lambda r, n: 0.1)
+        acts = {"a": Actual(online=True, soc=50, power_w=power, pv_w=pv)}
+        c._snap.devices["a"] = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 3000), reason="goal 'g'", actual=acts["a"], decision=decision)
+        if other is not None:
+            acts["b"] = Actual(online=True, soc=50, power_w=other, pv_w=0)
+        c._account_savings(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), acts, grid, None, {})
+        return [round(c._paid_per_kwh[d], 3) for d in acts]          # (at a price of 1: the part bought)
+    assert share(Decision.OK, 2000, None, 2500) == [1.0]             # told to: bought
+    assert share(Decision.OK, 2000, 0, -500) == [1.0]                # (whatever the house's solar does meanwhile)
+    assert share(None, 900, 900, 300) == [0.0]                       # monitor-only, on its own panels: free, whatever the house buys
+    assert share(Decision.APPLY, 900, 900, 300, dry=True) == [0.0]
+    assert share(Decision.SKIP_PROTECTED, 900, 900, 300) == [0.0]
+    assert share(None, 2000, 0, 1000) == [0.5]                       # by itself, from the grid: judged from the grid reading
+    assert share(Decision.OK, 3000, 2000, 1500) == [round(1 / 3, 3)]      # told to, and its panels give two thirds of it
+    assert share(Decision.OK, 1500, 2000, 0) == [0.0]
+    assert share(Decision.OK, 0, None, 500) == [1.0] == share(Decision.OK, None, None, 500) and share(None, 0, None, 500) == [0.0]
+    assert share(Decision.OK, 3000, 2000, 2000, other=1000) == [round(1 / 3, 3), 1.0]     # and the rest of the import is the other's

@@ -1996,8 +1996,10 @@ Savings are counted when the stored energy is **used**, not when it is stored:
 So a night of cheap charging does not show as a loss the next morning; it shows as savings during the day as the charge is
 used. Today's figure only goes negative if the batteries are discharged at a cheaper rate than they were charged at.
 
-Which charging came from the grid: all of it for a battery told to charge from the grid (schedule, goal, override, backup);
-for other batteries, the grid import beyond that, shared between them; with no grid reading, it is counted as solar. A
+What a battery takes from its own panels is never counted as bought. Of the rest, which charging came from the grid: all of
+it for a battery told to charge from the grid (schedule, goal, override, backup) and really sent that (not while monitor-only,
+paused or in a test run); for other batteries, the grid import beyond that, shared between them; with no grid reading, it is
+counted as solar. A
 battery first seen part-full is assumed to hold energy bought at the cheapest rate around. It is an estimate, not a bill.
 
 ## Removing HomePower

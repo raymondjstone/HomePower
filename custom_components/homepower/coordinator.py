@@ -681,6 +681,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             return None
         return st.desired.mode
 
+    def _told(self, did: str) -> Desired | None:
+        """The order it really has been given, by which it can be judged: none in a test run, before the user allows its first command,
+        or while its own protection is active (all sent nothing: #1232, #1237), nor where _commanded has none."""
+        st = self._snap.devices.get(did)
+        if st is None or st.decision in (None, Decision.SKIP_PROTECTED) or st.awaiting_confirm or self.settings.dry_run:
+            return None
+        return st.desired
+
     @staticmethod
     def _finite(act: Actual) -> Actual:
         """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved
@@ -897,7 +905,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         for a in adapters:
             did = a.config.device_id
             if (st := self._snap.devices.get(did)) is not None and a.config.extra.get("self_heats"):
-                self._watch_heating(did, st, did in res.heating and st.decision is not None, mono)
+                self._watch_heating(did, st, did in res.heating and self._told(did) is not None, mono)
 
         if not self._started:
             self._started = True

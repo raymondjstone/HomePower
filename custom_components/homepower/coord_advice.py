@@ -60,7 +60,7 @@ class AdviceMixin:
         socket_readings: dict[str, dict[str, Any]]
         _event_state: dict[str, Any]
         _cheap_now: bool | None
-        _commanded: Any
+        _told: Any
         _price_now: Any
         _unit: Any
         _rates: Any
@@ -155,7 +155,7 @@ class AdviceMixin:
                 floor = self._floor_pct(a)
                 usable += max(0.0, act.soc - floor) / 100 * c.capacity_wh / 1000
                 causes[did] = import_cause(act.soc, floor, act.power_w, c.max_discharge_w, self._advice_was.get(did),
-                                           self._commanded(did) in (Mode.HOLD, Mode.CHARGE) and not act.protected)
+                                           (told := self._told(did)) is not None and told.mode in (Mode.HOLD, Mode.CHARGE))
         self._advice_was = {did: act.power_w for did, act in actuals.items() if act.online}
         grid_kwh = self._step("grid_in")
         self.peak_import.add(now, grid_kwh, price, self._cheap_now, usable, causes)

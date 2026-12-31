@@ -115,12 +115,15 @@ async def main():
     # one HomePower holds itself is not said to be on its own schedule (#1233)
     st, still = coord._snap.devices["a"], Actual(online=True, soc=60, power_w=0)
     was = st.desired, st.decision
-    st.desired, st.decision = Desired(Mode.HOLD), Decision.OK
-    for i, act in enumerate((still, replace(still, protected=True))):       # (protected: it is sent nothing)
+    dry = coord.settings
+    for i, (mode, decision, test_run) in enumerate(((Mode.HOLD, Decision.OK, False), (Mode.CHARGE, Decision.OK, False),
+                                                    (Mode.HOLD, Decision.SKIP_PROTECTED, False), (Mode.HOLD, Decision.APPLY, True))):
+        # (protected, or in a test run: it is sent nothing, #1237)
+        st.desired, st.decision, coord.settings = Desired(mode), decision, replace(dry, dry_run=test_run)
         t["grid_in"] += 1.0
-        coord._watch_advice(now, 1250.0 + i, {"a": act}, flat)
-    st.desired, st.decision = was
-    assert coord.peak_import.days[day]["causes"]["a"] == {"fixed_output": 1, "told": 1, "not_discharging": 1}, coord.peak_import.days
+        coord._watch_advice(now, 1250.0 + i, {"a": replace(still, protected=decision is Decision.SKIP_PROTECTED)}, flat)
+    (st.desired, st.decision), coord.settings = was, dry
+    assert coord.peak_import.days[day]["causes"]["a"] == {"fixed_output": 1, "told": 2, "not_discharging": 2}, coord.peak_import.days
     # a battery not reading: the day's top and bottom level are not taken from the others' (#553)
     real_comb = coord._combined
     before = list(coord.nights.days[day]["soc"] or [])
