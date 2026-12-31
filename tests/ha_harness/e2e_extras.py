@@ -63,7 +63,8 @@ async def main():
     t = coord.meter.totals
     acts = {"a": Actual(online=True, soc=60, power_w=-900.0, pv_w=0.0), "b": Actual(online=True, soc=100, power_w=900.0, pv_w=2400.0)}
     for i, wall in enumerate((1000.0, 1060.0, 1120.0)):
-        t["load_in"], t["grid_in"] = 0.5 * i, 0.1 * i
+        t["load_in"], t["grid_in"] = 0.5 * i, 0.4 * i
+        t["ports_in"] = 0.3 * i                          # the backup sockets, fed from the grid: no CO2 of the batteries' doing (#1301)
         acts["b"] = Actual(online=True, soc=100, power_w=900.0, pv_w=2400.0 if i < 2 else 100.0)   # its panels drop out at 258 V
         acts["c"] = Actual(online=True, soc=50, power_w=900.0, pv_w=0.0)   # charging from a's discharge
         coord._watch_advice(now, wall, acts, flat)

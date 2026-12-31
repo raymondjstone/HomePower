@@ -1512,7 +1512,7 @@ small), so a card has something to show the day it is switched on.
   HomePower). Insights shows what they have saved so far against it (HomePower's *Battery savings*), and the date they
   would be paid back at the last 30 days' rate, once a week of savings is recorded.
 - **CO2 avoided** (Settings > Advice and extras, with a carbon intensity forecast in Settings > Lowest carbon): each
-  half-hour, (house use - grid import) x the grid's intensity then: solar used at home and battery energy used instead
+  half-hour, (house use, backup sockets included - grid import) x the grid's intensity then: solar used at home and battery energy used instead
   of import count, charging from the grid counts against. Insights shows the days, the month and the year; the monthly
   report and the month-by-month table carry each month's figure.
 - **Quiet hours** (Settings > Alerts): phone messages that are not urgent are held from the start to the end you set,

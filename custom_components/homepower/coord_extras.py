@@ -148,7 +148,8 @@ class ExtrasMixin:
             if a.online:
                 self.full_charge.observe(did, a.soc, day, own_charge_limit(a))
         look = self._carbon_lookup() if self.settings.carbon_report else None
-        self.carbon_log.add(day, self._step("load_in"), grid_kwh, look(now) if look is not None else None)
+        # (with what the backup sockets use, which the house's figure leaves out: the grid import has it in, #1301)
+        self.carbon_log.add(day, self._step("load_in") + self._step("ports_in"), grid_kwh, look(now) if look is not None else None)
         s = self.settings
         if s.voltage_entity:
             st = self.hass.states.get(s.voltage_entity)
