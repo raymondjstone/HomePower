@@ -78,6 +78,7 @@ class EnergyMeter:
 
 
 UNSEEN_KWH = 0.5     # a level this far (or 3 % of the battery) from what was counted is no rounding of a whole per cent, nor losses
+ABSURD = 20.0        # a stored kWh this many times the price of one now was never paid: no losses are that great
 
 
 class Ledger:
@@ -87,7 +88,12 @@ class Ledger:
     charging adds nothing, and the energy lost going in and out raises the average (the same money buys fewer usable
     kWh). The money is counted when the energy is *used*: every kWh discharged saves the price of the grid energy it
     replaced (or earns the export price, when it went out to the grid) minus what that kWh cost to store. So a night of
-    cheap charging does not show as a loss the next morning; it shows as savings through the day as the charge is used."""
+    cheap charging does not show as a loss the next morning; it shows as savings through the day as the charge is used.
+    Every pound spent is counted once: what energy that was lost had cost, and nothing is left to carry (a battery that
+    drained flat by itself), is a cost there and then.
+
+    Between two changes of a battery's charge level what it holds is counted from what goes in and out: a level that is
+    read slowly (every few minutes from a maker's cloud, or in whole per cents) says nothing of the energy since."""
 
     KEEP_DAYS = 400
 
@@ -96,6 +102,25 @@ class Ledger:
                                                   if isinstance(v, dict) and is_day(k)}
         # battery -> [kWh stored, cost per stored kWh]
         self.stores: dict[str, list[float]] = {k: [finite(v[0]), finite(v[1])] for k, v in (stores or {}).items() if isinstance(v, (list, tuple)) and len(v) == 2}
+        self._level: dict[str, list[float]] = {}      # battery -> [level last read (kWh), charged and discharged since it last changed]
+
+    def _follow(self, device_id: str, kwh: float, charged_kwh: float, discharged_kwh: float, stored_kwh: float | None,
+                capacity_kwh: float) -> tuple[float, float]:
+        """What the battery holds now, and how much of it came or went while it was not being read (0: none)."""
+        seen = self._level.get(device_id)
+        c_in = charged_kwh + (seen[1] if seen else 0.0)
+        c_out = discharged_kwh + (seen[2] if seen else 0.0)
+        counted = kwh + charged_kwh - discharged_kwh
+        if stored_kwh is None or (seen is not None and stored_kwh == seen[0]):
+            if seen is not None:
+                seen[1:] = [c_in, c_out]
+            return max(0.0, min(counted, capacity_kwh) if capacity_kwh > 0 else counted), 0.0
+        self._level[device_id] = [stored_kwh, 0.0, 0.0]
+        unseen = stored_kwh - counted
+        moved = 0.25 * (c_in + c_out)
+        if unseen < 0:
+            moved = max(moved, c_in)          # (all that went in since may have been lost: standby use at the floor)
+        return stored_kwh, unseen if abs(unseen) > max(UNSEEN_KWH, 0.03 * capacity_kwh) + moved else 0.0
 
     def add(self, day: str, device_id: str, charged_kwh: float, grid_share: float, discharged_kwh: float,
             export_share: float, price: float | None, export_price: float, stored_kwh: float | None,
@@ -106,21 +131,22 @@ class Ledger:
         already in a battery cost when it is first seen (the cheapest rate around). Returns the savings this step added."""
         st = self.stores.get(device_id)
         if price is None:
-            if st is not None and stored_kwh is not None:
-                st[0] = stored_kwh             # follow the level; the cost per kWh is unchanged
+            if st is not None:                 # follow the level; the cost per kWh is unchanged
+                st[0], _ = self._follow(device_id, st[0], charged_kwh, discharged_kwh, stored_kwh, capacity_kwh)
             return 0.0
         if st is None:
             # (its level now already has this step's energy in it)
             st = self.stores[device_id] = [max(0.0, (stored_kwh or 0.0) - charged_kwh + discharged_kwh), price if first_cost is None else first_cost]
+        dearest = max(price, first_cost or 0.0)
+        if device_id not in self._level and 0 < dearest * ABSURD < st[1]:
+            st[1] = price if first_cost is None else first_cost      # saved by a version that let it grow without limit (#1299)
         kwh, avg = st
         share, exp = max(0.0, min(1.0, grid_share)), max(0.0, min(1.0, export_share))
         pool = kwh * avg + charged_kwh * share * price - discharged_kwh * avg
-        new_kwh = stored_kwh if stored_kwh is not None else max(0.0, kwh + charged_kwh - discharged_kwh)
-        unseen = new_kwh - (kwh + charged_kwh - discharged_kwh)
-        if abs(unseen) > max(UNSEEN_KWH, 0.03 * capacity_kwh) + 0.25 * (charged_kwh + discharged_kwh):
-            # charged or emptied while it was not being read (offline, Home Assistant stopped), or its level was misread: that
-            # part is taken to have cost what the rest did, neither nothing nor the rest's money on top (#726)
-            pool += unseen * avg
+        new_kwh, unseen = self._follow(device_id, kwh, charged_kwh, discharged_kwh, stored_kwh, capacity_kwh)
+        # charged or emptied while it was not being read (offline, Home Assistant stopped), or its level was misread: that
+        # part is taken to have cost what the rest did, neither nothing nor the rest's money on top (#726)
+        pool += unseen * avg
         if new_kwh > 0.05:
             # bounded: a blend of the old average and today's price, raised at most by charging/discharging losses
             ceiling = max(avg, price * share)
@@ -129,12 +155,13 @@ class Ledger:
         elif charged_kwh > 0 and new_kwh <= 0.05:
             st[1] = price * share              # empty battery: the next energy in sets the cost
         st[0] = new_kwh
-        if charged_kwh <= 0 and discharged_kwh <= 0:
+        gone = pool - new_kwh * st[1]          # paid for, and no energy left to carry it: lost
+        if charged_kwh <= 0 and discharged_kwh <= 0 and abs(gone) < 1e-9:
             return 0.0
         d = self.days.setdefault(day, {})
         for key in ("charged", "discharged", "cost", "value"):
             d.setdefault(key, 0.0)                         # (also in a saved day that lost one, #922)
-        cost = discharged_kwh * avg                                               # what the energy used had cost to store
+        cost = discharged_kwh * avg + gone                                        # what the energy used (or lost) had cost to store
         value = discharged_kwh * ((1 - exp) * price + exp * export_price)        # the import it replaced, or export earnings
         d["charged"] += charged_kwh
         d["discharged"] += discharged_kwh
@@ -158,6 +185,7 @@ class Ledger:
     def forget(self, keep: set[str]) -> None:
         for did in [d for d in self.stores if d not in keep]:
             del self.stores[did]
+            self._level.pop(did, None)
 
     def stored_cost(self, device_id: str) -> float | None:
         st = self.stores.get(device_id)

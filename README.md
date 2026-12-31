@@ -2011,7 +2011,8 @@ read-only. Types: `u16 i16 u32 i32`; `scale` multiplies the raw value; `word_ord
 Savings are counted when the stored energy is **used**, not when it is stored:
 
 - Each battery keeps the average cost of the energy in it. Grid charging adds its price; solar charging adds nothing; the
-  energy lost going in and out raises the average.
+  energy lost going in and out raises the average. When a battery runs flat by itself, what that energy had cost is counted
+  as a cost that day: no energy is left to carry it.
 - Each kWh discharged saves the price of the grid energy it replaced (or earns your export price, if it went out to the
   grid) **minus** what that kWh cost to store.
 
