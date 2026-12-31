@@ -118,7 +118,7 @@ async def main():
     assert r["reason"] == "battery_added" and "blank_2" in mgr.devices and mgr.devices["blank"]["connection"]["serial"] == "BLANK001"
     await mgr.delete_device("blank_2")
 
-    # ---- the save is refused (say, a battery of that name was added in the panel meanwhile): a clear abort, nothing half-added
+    # ---- the save is refused (say, a battery of that name was added in the panel meanwhile): the form again, nothing half-added
     real_save = mgr.save_device
 
     async def refuse(raw, new=False):
@@ -130,9 +130,10 @@ async def main():
     mgr.save_device = refuse
     r = await f.async_step_discovery_details({"capacity_wh": 5120, "max_charge_w": 1200, "max_discharge_w": 1200})
     mgr.save_device = real_save
-    assert r["type"] == "abort" and r["reason"] == "invalid" and "already exists" in r["description_placeholders"]["error"], r
+    assert r["type"] == "form" and r["errors"] == {"base": "invalid"} and "already exists" in r["description_placeholders"]["error"], r
+    assert {k.schema: k.description["suggested_value"] for k in r["data_schema"].schema}["max_charge_w"] == 1200, "what was typed stays (#1283)"
     assert "refused" not in mgr.devices
-    print("refused  : a refused save aborts with the reason")
+    print("refused  : a refused save shows the form again with the reason")
 
     # ---- a known battery that moved, whose new address cannot be saved: still "known", not offered as a new one
     mgr.save_device = refuse

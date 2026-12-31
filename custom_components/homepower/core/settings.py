@@ -208,10 +208,9 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         try:
             if k in BLANK_IS_USUAL and v in (None, ""):
                 out[k] = DEFAULTS[k]
-            elif k == "forecast_use_pct" and float(v) < 0:
-                out[k] = -1                       # refused below (not quietly turned into 0)
             elif k in INT_KEYS:
-                out[k] = max(0, int(float(v or 0)))
+                n = float(v or 0)
+                out[k] = int(n) if n >= 0 else min(-1, int(n))       # (below zero: refused below, not quietly turned into 0, #1282)
             elif k in FLOAT_KEYS:
                 out[k] = None if v in (None, "") else _finite(v)
             elif k in BOOL_KEYS:
@@ -378,6 +377,9 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
             out["pushover_priority"] = "0"
     if out.get("notify_service") and "." not in out["notify_service"]:
         raise SettingsError("notify service must look like notify.mobile_app_phone")
+    for k in INT_KEYS:
+        if k in out and out[k] < 0:                # (for a limit, 0 is "no limit": -3680 typed for 3680 switched it off, #1282)
+            raise SettingsError(f"{k} cannot be negative")
     return out
 
 

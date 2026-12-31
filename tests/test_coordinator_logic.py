@@ -138,12 +138,43 @@ def test_the_decision_log_marks_only_what_is_not_sent():
     c.manager.confirmed.add("e")
     assert said(Mode.CHARGE) == "" and said(Mode.CHARGE, paused=True) == "paused" and said(Mode.CHARGE, settings=dry) == "test_run"
     assert said(Mode.AUTO, settings=dry) == "" and said(Mode.AUTO, paused=True) == "paused"
+    off = Actual(online=False)                                                              # nothing reaches it (#1274)
+    assert said(Mode.CHARGE, off) == "offline" and said(Mode.CHARGE, off, paused=True) == "paused" and said(Mode.AUTO, off) == ""
+    for _ in range(c.budget.limit):
+        assert said(Mode.CHARGE) == "" and c.budget.allow("e", f"{coordinator.dt_util.now():%Y-%m-%d}", False)
+    assert said(Mode.CHARGE) == "limit" and said(Mode.AUTO) == ""                           # today's commands are used up
+    st.last_applied = Desired(Mode.CHARGE, 2000)
+    assert said(Mode.CHARGE) == "" and said(Mode.HOLD) == "limit"                           # (the last of them is what it does)
+    c.budget._n.clear()
     st.release_pending = True
+    assert said(Mode.AUTO, off) == "offline"
     assert said(Mode.AUTO, paused=True) == "paused" and said(Mode.AUTO, paused=True, _retry_handback={"e"}) == ""
     cfg.extra["control_enabled"] = False
     assert said(Mode.AUTO) == "" and said(Mode.CHARGE) == "monitor_only"
     st.release_pending = False                                                              # (nothing to give back)
     assert said(Mode.AUTO) == "monitor_only"
+
+
+def test_an_order_given_before_a_battery_went_offline_is_not_logged_again():
+    """A battery that goes offline keeps the order it was given: only one it was never given is marked as not sent (#1274)."""
+    c = bare()
+    c._retry_handback, c.why, c._why_sig = set(), [], {}
+    c.manager.safe = False
+    c.manager.confirmed.add("e")
+    c.__class__ = type("Logs", (type(c),), {"paused": False})
+    c._price_now = lambda *a: None
+    a, on, off = FakeAdapter(eco_cfg(), Actual(online=True, soc=40, power_w=0)), Actual(online=True, soc=40, power_w=0), Actual(online=False)
+    world = types.SimpleNamespace(rates=None, cheap_now=False, backup_active=False, away=False, forecast_kwh=None, reserve_floor_pct=0, solar_ceiling={})
+    st = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 2000), reason="schedule x")
+    note = lambda act: c._note_decision(a, st, act, world, types.SimpleNamespace(notes=[]), None, coordinator.dt_util.now())
+    note(on), note(off), note(on)
+    assert [w["unsent"] for w in c.why] == [""]
+    note(off)
+    st.desired, st.reason = Desired(Mode.HOLD), "schedule y"                     # a new one, that it never got
+    note(off), note(off)
+    assert [w["unsent"] for w in c.why] == ["", "offline"]
+    note(on)                                                                    # it answers again: told now
+    assert [w["unsent"] for w in c.why] == ["", "offline", ""]
 
 
 def test_the_first_command_to_an_unproven_battery_waits_for_the_user():

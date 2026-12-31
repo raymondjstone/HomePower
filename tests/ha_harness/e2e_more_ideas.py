@@ -343,13 +343,13 @@ async def main():
     save(notify_service="")
     print("pushover : ok")
 
-    # ---- the plan as a calendar (#290): unavailable and empty while off
+    # ---- the plan as a calendar (#290): not there while off
     from custom_components.homepower.calendar import PlanCalendar
     from custom_components.homepower import calendar as CAL
     added = []
     object.__setattr__(entry, "runtime_data", SimpleNamespace(coordinator=coord))
     await CAL.async_setup_entry(hass, entry, added.extend)
-    assert len(added) == 1 and isinstance(added[0], PlanCalendar)
+    assert added == []                                       # (made once its setting is on: e2e_devices.py, #1284)
     cal = PlanCalendar(coord, entry)
     assert not cal.available and cal.event is None
     assert await cal.async_get_events(hass, dt_util.now(), dt_util.now() + timedelta(days=2)) == []
@@ -419,7 +419,7 @@ async def main():
     r = await I.async_handle(hass, "test", V.RUNTIME, {})
     assert "last" in said(r), said(r)
     r = await I.async_handle(hass, "test", V.BACKUP, {"state": {"value": "on"}})
-    assert said(r) == "Backup mode is on." and mgr.backup
+    assert said(r) == "Backup mode is on, but HomePower only monitors the battery, so the battery is not topped up." and mgr.backup      # (#1280)
     r = await I.async_handle(hass, "test", V.BACKUP, {"state": {"value": "off"}})
     assert said(r) == "Backup mode is off." and not mgr.backup
     r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "on"}})
@@ -432,7 +432,25 @@ async def main():
         except I.InvalidSlotInfo:
             assert mgr.paused
     r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "off"}})
-    assert said(r) == "HomePower is running again." and not mgr.paused
+    assert said(r) == "HomePower is no longer paused, but it only monitors the battery: nothing is sent." and not mgr.paused
+    # nothing is sent to the batteries: the answer says so (#1280)
+    sends = coord.settings
+    told = lambda: (V.reply(V.BACKUP, coord, "on"), V.reply(V.PAUSE, coord, "off"))
+    mgr.paused = True
+    was_on = {a.config.device_id: a.config.extra.get("control_enabled") for a in coord.adapters}
+    for a in coord.adapters: a.config.extra["control_enabled"] = True
+    assert told()[0].startswith("Backup mode is on, but HomePower is paused, so the batter"), told()
+    mgr.paused = False
+    coord.settings = dc_replace(coord.settings, dry_run=True)
+    assert told()[0].startswith("Backup mode is on, but a test run is on, so") and told()[1] == "HomePower is no longer paused, but a test run is on: nothing is sent.", told()
+    coord.settings = sends
+    assert told() == ("Backup mode is on.", "HomePower is running again."), told()
+    for a in coord.adapters: a.config.extra["control_enabled"] = False
+    assert told()[1].startswith("HomePower is no longer paused, but it only monitors the batter"), told()
+    for a in coord.adapters: a.config.extra["control_enabled"] = was_on[a.config.device_id]
+    real_adapters, coord.adapters = coord.adapters, []
+    assert told() == ("Backup mode is on.", "HomePower is running again."), told()
+    coord.adapters = real_adapters
     # the replies when nothing is known
     real_comb, real_ready = coord._combined, coord.readiness
     coord._combined = lambda a: {"soc": None}

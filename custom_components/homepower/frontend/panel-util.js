@@ -44,6 +44,10 @@ const fmtMoney = (cur, v) => { const r = Math.round((+v || 0) * 100) / 100; retu
 // A price per kWh the same way, to `d` places: prices go below zero (Agile, export), −£0.050 rather than £-0.050.
 const fmtPrice = (cur, v, d = 3) => { const n = +v || 0, f = Math.abs(n).toFixed(d); return `${n < 0 && +f !== 0 ? "−" : ""}${cur}${f}`; };
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+// A new thing's id is made from its name, and keeps only a-z and 0-9: two names may give the same one ("Küche", "Köche"), so one
+// that is taken is numbered, as Configure does (#1286). Only a name that really is the same is refused.
+const freeId = (id, taken) => { const has = new Set(taken); let x = id; for (let n = 2; has.has(x); n++) x = `${id}_${n}`; return x; };
+const sameName = (list, name) => (list || []).some((x) => String(x.name || "").trim().toLowerCase() === name.trim().toLowerCase());
 
 const CSS = `
 :host{color-scheme:light;--hp-ok:#166534;--hp-warn:#b45309;--hp-err:#b91c1c;--hp-auto:#1d4ed8;--hp-charge:#15803d;--hp-discharge:#b45309;--hp-hold:#4b5563;--hp-solar:#ca8a04;--hp-gas:#c2410c}
@@ -134,7 +138,8 @@ main{padding:16px 24px;margin:0 auto}
 #fn-house .fcirc{--bc:var(--primary-color);border-width:4px}
 #fn-grid .fcirc{--bc:var(--hp-auto)}#fn-solar .fcirc{--bc:var(--hp-solar)}
 
-.fnode.off{opacity:.45}
+.fnode.off .fcirc{border-color:color-mix(in srgb,var(--bc,var(--divider-color)) 45%,transparent);box-shadow:none}.fnode.off ha-icon,.fnode.off .fsoc{opacity:.45}
+.fcirc .fp.fw{display:block;white-space:nowrap;text-overflow:ellipsis;max-width:78%}
 .fcirc .ficons{display:flex;align-items:flex-end;justify-content:center;gap:2cqi}
 .fcirc .fsock{display:flex}.fcirc .fsock[hidden]{display:none}
 .fcirc .fsock ha-icon{--mdc-icon-size:15cqi;color:var(--hp-ok)}
@@ -343,4 +348,4 @@ const errText = (e) => {
 const csvBlob = (csv) => new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
 const csvCell = (c) => { let s = String(c ?? ""); if (/^[=+\-@\t\r]/.test(s) && !isFinite(Number(s))) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
 
-export { MODES, SERIES, UNITS, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };
+export { MODES, SERIES, UNITS, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, freeId, sameName, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };

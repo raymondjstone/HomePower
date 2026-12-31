@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import re
+from copy import copy
 
 from homeassistant import config_entries
 from homeassistant.data_entry_flow import AbortFlow
@@ -74,12 +75,26 @@ def _readings(info: dict[str, Any]) -> str:
     return ", ".join(bits)
 
 
+def again(shown: config_entries.ConfigFlowResult, typed: dict[str, Any], err: object) -> config_entries.ConfigFlowResult:
+    """The same page once more, with what was typed still in it and why it was refused above it (#1283)."""
+    fields: dict[Any, Any] = {}
+    for key, selector in cast(vol.Schema, shown["data_schema"]).schema.items():
+        marker = copy(key)
+        marker.description = {"suggested_value": typed[key.schema]} if typed.get(key.schema) is not None else None     # (one cleared stays empty)
+        fields[marker] = selector
+    shown["data_schema"] = vol.Schema(fields)
+    shown["errors"] = {"base": "invalid"}
+    shown["description_placeholders"] = {**(shown.get("description_placeholders") or {}), "error": str(err)}
+    return shown
+
+
 class HomePowerOptionsFlow(config_entries.OptionsFlow):
     def __init__(self) -> None:
         self._d: dict[str, Any] = {}
         self._info: dict[str, Any] = {}
         self._found: list[dict[str, Any]] | None = None
         self._eco_devices: list[dict[str, Any]] = []
+        self._typed: dict[str, dict[str, Any]] = {}       # what was typed on the last pages of adding a battery, should it be refused
 
     def _mgr(self) -> HomePowerManager:
         """The running HomePower. Unloaded (or reloading) while this dialog is open: the dialog ends, as it would on opening."""
@@ -286,7 +301,10 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                 self._d.setdefault("max_charge_w", 0)
                 self._d.setdefault("max_discharge_w", 0)
             self._d.setdefault("min_soc", 10)  # safe floor when the battery reports none
-            return await self._save_battery()
+            try:
+                return await self._save_battery()
+            except ValidationError as err:
+                return again(await self.async_step_battery_details(), user_input, err)
         selectors = {"capacity_wh": _num(100, 200000, "Wh", 10), "max_charge_w": _num(0, 50000, "W", 50), "max_discharge_w": _num(0, 50000, "W", 50)}
         fields: dict[str, Any] = {vol.Required(k): selectors[k] for k in missing}
         fields[vol.Optional("control_enabled", default=False)] = bool
@@ -302,12 +320,13 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
     async def async_step_entity_details(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         spec = self._entity_spec()
         if user_input is not None:
+            self._typed["entities"] = user_input
             self._d.update({k: user_input[k] for k in ("capacity_wh", "max_charge_w", "max_discharge_w", "min_soc") if k in user_input})
             self._d["invert_power"] = bool(user_input.get("invert_power", False))
             self._d["entities"] = {f["k"]: user_input[f"e_{f['k']}"] for f in spec["entities"] if user_input.get(f"e_{f['k']}")}
             if not spec["mode_map"]:
                 self._d["mode_map"], self._d["control_enabled"] = {}, True
-                return await self._save_battery()
+                return await self._save_entities()
             return await self.async_step_battery_modes()
         fields: dict[str, Any] = {
             vol.Required("capacity_wh"): _num(100, 200000, "Wh", 10),
@@ -328,16 +347,24 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
         if user_input is not None:
             self._d["mode_map"] = {m["k"]: user_input[f"mm_{m['k']}"] for m in spec["mode_map"] if user_input.get(f"mm_{m['k']}")}
             self._d["control_enabled"] = True
-            return await self._save_battery()
+            self._typed["modes"] = user_input
+            return await self._save_entities()
         fields: dict[str, Any] = {}
         for m in spec["mode_map"]:
             st = self.hass.states.get(self._d["entities"].get(m["entity"], ""))
             opts = list((st.attributes.get("options") if st else None) or [])
-            guess = next((o for o in opts if m["rx"] and re.search(m["rx"], o, re.I)), None)
+            guess = self._typed.get("modes", {}).get(f"mm_{m['k']}") or next((o for o in opts if m["rx"] and re.search(m["rx"], o, re.I)), None)
             marker = vol.Optional if m["optional"] else vol.Required
             key = marker(f"mm_{m['k']}", default=guess) if guess else marker(f"mm_{m['k']}")
             fields[key] = _dropdown(opts, custom=True) if opts else str
         return self.async_show_form(step_id="battery_modes", data_schema=vol.Schema(fields))
+
+    async def _save_entities(self) -> config_entries.ConfigFlowResult:
+        """Refused: back to its first page, where the figures and entities can be put right (the mode names follow again)."""
+        try:
+            return await self._save_battery()
+        except ValidationError as err:
+            return again(await self.async_step_entity_details(), self._typed["entities"], err)
 
     async def _save_battery(self) -> config_entries.ConfigFlowResult:
         mgr = self._mgr()
@@ -345,11 +372,7 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
         did, n = base, 2
         while did in mgr.devices:   # two batteries with the same name must not overwrite each other
             did, n = f"{base}_{n}", n + 1
-        raw = {**self._d, "device_id": did}
-        try:
-            await mgr.save_device(raw)
-        except ValidationError as err:
-            return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
+        await mgr.save_device({**self._d, "device_id": did})
         return self._done()
 
     async def async_step_control_battery(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
@@ -358,7 +381,10 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             dev = mgr.devices.get(user_input["device"])
             if dev is None:                 # deleted (in the panel) while this form was open
                 return self.async_abort(reason="invalid", description_placeholders={"error": "that battery no longer exists"})
-            await mgr.save_device({**dev, "control_enabled": bool(user_input["enabled"])})
+            try:
+                await mgr.save_device({**dev, "control_enabled": bool(user_input["enabled"])})
+            except ValidationError as err:      # e.g. it is being held and could not be handed back just now
+                return again(await self.async_step_control_battery(), user_input, err)
             return self._done()
         opts = [{"value": d["device_id"], "label": f"{d['name']} - {'control ON' if d.get('control_enabled', True) else 'monitor only'}"} for d in mgr.devices.values()]
         return self.async_show_form(step_id="control_battery", data_schema=vol.Schema({
@@ -379,11 +405,11 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                 "source": user_input.get("source", "grid"),
             }
             if raw["id"] in mgr.schedules:
-                return self.async_abort(reason="invalid", description_placeholders={"error": f"a schedule called '{raw['id']}' already exists"})
+                return again(await self.async_step_add_schedule(), user_input, f"a schedule called '{raw['id']}' already exists")
             try:
                 row = await mgr.save_schedule(raw)
             except ValidationError as err:
-                return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
+                return again(await self.async_step_add_schedule(), user_input, err)
             return await self._saved("schedule", row)
         devices: list[sel.SelectOptionDict] = [{"value": d["device_id"], "label": d["name"]} for d in mgr.devices.values()]
         fields: dict[str, Any] = {
@@ -413,11 +439,11 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                    "days": [DAYS.index(d) for d in user_input.get("days", DAYS)],
                    "use_forecast": bool(user_input.get("use_forecast", False))}
             if raw["id"] in mgr.goals:
-                return self.async_abort(reason="invalid", description_placeholders={"error": f"a goal called '{raw['id']}' already exists"})
+                return again(await self.async_step_add_goal(), user_input, f"a goal called '{raw['id']}' already exists")
             try:
                 row = await mgr.save_goal(raw)
             except ValidationError as err:
-                return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
+                return again(await self.async_step_add_goal(), user_input, err)
             return await self._saved("goal", row)
         devices: list[sel.SelectOptionDict] = [{"value": d["device_id"], "label": d["name"]} for d in mgr.devices.values()]
         return self.async_show_form(step_id="add_goal", data_schema=vol.Schema({
@@ -451,7 +477,7 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                     if new.get(k):
                         new[k] = new[k][:5]
             except (SettingsError, ValidationError) as err:
-                return self.async_abort(reason="invalid", description_placeholders={"error": _plain(err)})
+                return again(await self.async_step_settings(), user_input, _plain(err))
             return self.async_create_entry(data={**self.config_entry.options, **new})
 
         def ent(domains: list[str]) -> sel.EntitySelector:
@@ -495,7 +521,7 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
                 # the peak hours are set on the other page: checked with them, so an export peak price is not kept with none (#421)
                 new = clean({**{k: ("" if v is None else v) for k, v in full.items()}, "dear_windows": cur.get("dear_windows") or ""})
             except SettingsError as err:
-                return self.async_abort(reason="invalid", description_placeholders={"error": _plain(err)})
+                return again(await self.async_step_money(), user_input, _plain(err))
             return self.async_create_entry(data={**self.config_entry.options, **new})
 
         def opt(key: str, default: Any = None) -> Any:
@@ -564,7 +590,7 @@ class HomePowerOptionsFlow(config_entries.OptionsFlow):
             try:
                 row = await mgr.save_schedule(raw)
             except ValidationError as err:
-                return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
+                return again(await self.async_step_edit_schedule_form(), user_input, err)
             return await self._saved("schedule", row)
 
         def opt(key: str) -> Any:   # optional field pre-filled with the current value, which the user can still clear

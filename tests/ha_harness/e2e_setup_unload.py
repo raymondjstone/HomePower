@@ -52,6 +52,8 @@ async def main():
     assert coord.view()["devices"]["a"]["soc"] == 62
 
     # the registered services work
+    from homeassistant.helpers import device_registry as dr
+    dr.async_get = lambda hass: SimpleNamespace(async_get=lambda i: None)       # (no device registry on this bare Home Assistant)
     await hass.services.async_call(DOMAIN, "override", {"mode": "charge", "power_w": 1200.0, "minutes": 10.0, "device_ids": ["a"]}, blocking=True)
     await asyncio.sleep(0.2)
     from hp.drivers.modbus import to_i32

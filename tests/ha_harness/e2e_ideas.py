@@ -744,6 +744,27 @@ async def appliances(h):
     assert (r14.start, r14.price, r14.note) == (at(8), 0.12, ""), r14
     await coord.cancel_appliance(r14.id)
     coord._rates = real_rates
+    # paused, or in a test run: a run that is due waits and says so, then begins; one already running is still switched off (#1273)
+    run_of = lambda v: coord.appliances[v["id"]]
+    for hold, note in ((lambda on: setattr(mgr, "paused", on), "waits: HomePower is paused"),
+                       (lambda on: coord.apply_settings({**coord.config_entry.options, "dry_run": on}), "waits: a test run is on")):
+        vh = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+        sh, n_calls = dtm.datetime.fromisoformat(vh["start"]), len(calls)
+        hold(True)
+        await coord._run_appliances(sh)
+        await coord._run_appliances(sh)
+        assert (run_of(vh).state, run_of(vh).note, len(calls)) == ("waiting", note, n_calls), run_of(vh)
+        hold(False)
+        await coord._run_appliances(sh)
+        assert (run_of(vh).state, run_of(vh).note, len(calls)) == ("running", "", n_calls + 1), run_of(vh)
+        hold(True)
+        await coord._run_appliances(sh + dtm.timedelta(minutes=31))
+        assert run_of(vh).state == "done" and len(calls) == n_calls + 2, run_of(vh)
+        vm = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+        await coord._run_appliances(dtm.datetime.fromisoformat(vm["start"]))
+        await coord._run_appliances(dtm.datetime.fromisoformat(vm["by"]))
+        assert run_of(vm).state == "failed" and run_of(vm).note == f"missed: it could no longer finish in time ({note[7:]})", run_of(vm)
+        hold(False)
     # left on at the end: the run is over without touching the switch
     v6 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"), switch_off=False)
     s6 = dtm.datetime.fromisoformat(v6["start"])

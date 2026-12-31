@@ -1,6 +1,6 @@
 """HomePower binary sensors: whether each Glow display (the IHD tab's Glow account, sensor_ihd.py) is online; and a good
 time to use power (Settings > Advice and extras, #414): now is one of the cheap half-hours, one of the greener ones, or solar
-is spare. Those three are unavailable while the setting is off."""
+is spare. Those three are there while the setting is on."""
 from __future__ import annotations
 
 import logging
@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
 from .coordinator import HomePowerCoordinator
-from .entity import HomePowerEntity
+from .entity import HomePowerEntity, follow_setting
 from .sensor_ihd import ihd_binary_sensors
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator does the fetching
@@ -20,7 +20,7 @@ _LOGGER = logging.getLogger(__name__)
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
     coord: HomePowerCoordinator = entry.runtime_data.coordinator
-    add([GoodTime(coord, entry, k) for k in ("cheap", "green", "surplus")])
+    follow_setting(hass, entry, coord, add, "good_time_sensors", lambda: [GoodTime(coord, entry, k) for k in ("cheap", "green", "surplus")])
     made: set[str] = set()
     gen = [coord.manager.ihd_gen]
 

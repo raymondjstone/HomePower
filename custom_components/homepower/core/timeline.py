@@ -12,7 +12,8 @@ SHOWN = ("charge_pct", "grid_w", "price_now", "cheap_rate", "backup_mode", "away
 
 
 UNSENT = {"monitor_only": "monitor only", "test_run": "test run", "protected": "the battery's own protection is active",
-          "waiting": "waiting for you to allow the first command"}
+          "waiting": "waiting for you to allow the first command", "offline": "the battery is offline",
+          "limit": "today's limit of commands reached"}
 
 
 def timeline(did: str, decisions: Iterable[dict[str, Any]], events: Iterable[tuple[str, str, str] | list[str]], limit: int = 60) -> list[dict[str, Any]]:

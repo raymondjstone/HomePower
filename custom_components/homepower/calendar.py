@@ -1,5 +1,5 @@
 """HomePower's plan as a calendar (Settings > Advice and extras, #290): the cheap-rate periods, what each battery is planned
-to do and grid events, over the next two days. Unavailable while the setting is off."""
+to do and grid events, over the next two days. It is there while the setting is on."""
 from __future__ import annotations
 
 import logging
@@ -13,14 +13,15 @@ from homeassistant.util import dt as dt_util
 
 from .coordinator import HomePowerCoordinator
 from .core.plan_calendar import PlanEvent, between, current
-from .entity import HomePowerEntity
+from .entity import HomePowerEntity, follow_setting
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator works the plan out
 _LOGGER = logging.getLogger(__name__)
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
-    add([PlanCalendar(entry.runtime_data.coordinator, entry)])
+    coord: HomePowerCoordinator = entry.runtime_data.coordinator
+    follow_setting(hass, entry, coord, add, "plan_calendar", lambda: [PlanCalendar(coord, entry)])
 
 
 def _event(e: PlanEvent) -> CalendarEvent:

@@ -42,6 +42,22 @@ async def sensors_and_log():
     coord.adapters[0].config.extra["control_enabled"] = False
     assert target.native_value == "monitor_only"
     assert "reason" in target.extra_state_attributes
+    # what it shows is only planned: its attributes say so, and why (#1279); one missed reading is not offline yet
+    from custom_components.homepower.core.models import Desired, Mode
+    cut = lambda: (lambda x: (x["sent"], x["not_sent_because"]))(target.extra_state_attributes)
+    states["a"].desired, a_conf = Desired(Mode.HOLD), coord.adapters[0].config
+    assert cut() == (False, "monitor_only"), cut()
+    a_conf.extra["control_enabled"] = True
+    assert cut() == (False, "offline"), cut()
+    before = target._shown()
+    states["a"].link = "stale"
+    assert cut() == (True, None) and target._shown() != before, cut()
+    states["a"].link, states["a"].actual = "online", Actual(online=True, soc=50)
+    plain_settings, coord.settings = coord.settings, __import__("dataclasses").replace(coord.settings, dry_run=True)
+    assert cut() == (False, "test_run") and target.native_value == "hold", cut()
+    coord.settings, states["a"].desired = plain_settings, None
+    offline("a")
+    a_conf.extra["control_enabled"] = False
     for e in made:                      # every sensor can be read without an error, with batteries offline
         e.native_value
         e.native_unit_of_measurement

@@ -330,7 +330,10 @@ export default (U) => {
         const m = this._collectMeter();
         if (!m.name) { this._err(this._meterSolar ? _t("meters.give_the_inverter_a_name") : _t("meters.give_the_meter_a_name")); return true; }
         if (this._meterSolar && !m.channels.some((c) => c.role === "solar")) { this._err(_t("meters.pick_its_output_sensor")); return true; }
-        if (!this._meterEditing && (this.data.meters || []).some((x) => x.meter_id === m.meter_id)) { this._err(this._meterSolar ? _t("meters.a_meter_or_inverter_with_that") : _t("meters.a_meter_with_that_name_already")); return true; }
+        if (!this._meterEditing) {
+          if (U.sameName(this.data.meters, m.name)) { this._err(this._meterSolar ? _t("meters.a_meter_or_inverter_with_that") : _t("meters.a_meter_with_that_name_already")); return true; }
+          m.meter_id = U.freeId(m.meter_id, (this.data.meters || []).map((x) => x.meter_id));
+        } else if (!(await this._stillAsOpened("meters", "meter_id", this._meterEditing, m))) return true;
         if (!(await this._call({ type: "homepower/meter/save", meter: m, new: !this._meterEditing }))) return true;
         this._meterEditing = null;
         // one that is now of solar alone, or no longer, is on the other tab (#499): go there, where its card is

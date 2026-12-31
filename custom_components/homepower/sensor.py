@@ -18,7 +18,7 @@ from .coordinator import HomePowerCoordinator
 from .core.models import Actual, Mode, heating_w
 from .drivers.anker import EPS_MODELS, TOTALS_MODELS
 from .core.meters import KINDS as METER_KINDS, meter_energy_keys, meter_house_key, solar_only
-from .entity import METER_SENSOR_SUFFIXES, HomePowerEntity, battery_device_name, battery_identifier, battery_unique_id, find_device, meter_device, meter_identifier, meter_unique_id
+from .entity import METER_SENSOR_SUFFIXES, HomePowerEntity, battery_device_name, battery_identifier, battery_unique_id, find_device, follow_setting, meter_device, meter_identifier, meter_unique_id
 
 PARALLEL_UPDATES = 0    # read-only: the coordinator does the fetching
 _LOGGER = logging.getLogger(__name__)
@@ -33,7 +33,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEnt
          Savings(coord, entry, "today"), Savings(coord, entry, "month"), PriceNow(coord, entry),
          MoneyTotal(coord, entry, MONEY_EXPORT, "export_earnings"), MoneyTotal(coord, entry, MONEY_SAVED, "battery_savings"),
          HomeBattery(coord, entry), DailyShare(coord, entry, "self_consumption"), DailyShare(coord, entry, "cheap_share"),
-         ExtSolarPower(coord, entry), HousePower(coord, entry), UnmeteredLoad(coord, entry), NextCheap(coord, entry)])
+         ExtSolarPower(coord, entry), HousePower(coord, entry)])
+    follow_setting(hass, entry, coord, add, "base_load_watch", lambda: [UnmeteredLoad(coord, entry)])
+    follow_setting(hass, entry, coord, add, "good_time_sensors", lambda: [NextCheap(coord, entry)])
     known: set[str] = set()
     known_meters: dict[str, tuple[str, frozenset[str], bool]] = {}     # meter id -> (name, what it has sensors for, solar only)
     names: dict[str, str] = {}              # each battery's name when its sensors were made, to follow a rename
@@ -394,7 +396,7 @@ class BatteryTarget(_Base):
 
     def _shown(self) -> Any:
         v = self.coordinator.devices_view(only=self._did).get(self._did) or {}
-        return str([self.native_value] + [v.get(k) for k in ("decision", "desired_power_w", "mode", "online", "stale", "active_schedules",
+        return str([self.native_value, self._not_sent()] + [v.get(k) for k in ("decision", "desired_power_w", "mode", "online", "stale", "active_schedules",
                                                              "override", "last_error")])
 
     def _waits(self, value: Any, was: Any) -> bool:
@@ -403,8 +405,16 @@ class BatteryTarget(_Base):
     @property
     def extra_state_attributes(self) -> dict[str, Any]:
         v = self.coordinator.devices_view(only=self._did).get(self._did, {})
-        return {k: v.get(k) for k in ("decision", "desired_power_w", "mode", "soc", "power_w", "online", "stale",
-                                     "active_schedules", "override", "last_error", "reason")}
+        why = self._not_sent()
+        return {**{k: v.get(k) for k in ("decision", "desired_power_w", "mode", "soc", "power_w", "online", "stale",
+                                         "active_schedules", "override", "last_error", "reason")}, "sent": not why, "not_sent_because": why or None}
+
+    def _not_sent(self) -> str:
+        """Why what it shows is only planned (#1279): a test run, say. The words are the decision log's own keys."""
+        c = self.coordinator
+        st, a = c._snap.devices.get(self._did), next((x for x in c.adapters if x.config.device_id == self._did), None)
+        why = "" if st is None or a is None else c._why_unsent(a, st, st.actual or Actual(online=False))
+        return "" if why == "offline" and st is not None and st.link != "offline" else why     # (one missed reading is not offline yet)
 
 
 class GridPower(_Base):
@@ -951,7 +961,7 @@ class PriceNow(_Base):
 
 
 class NextCheap(_Base):
-    """When the next cheap period starts (#414: with Settings > good time to use power on; unavailable otherwise)."""
+    """When the next cheap period starts (#414: there with Settings > good time to use power on)."""
 
     _attr_translation_key = "next_cheap"
     _attr_device_class = SensorDeviceClass.TIMESTAMP
@@ -1046,7 +1056,7 @@ class HousePower(_Base):
 
 
 class UnmeteredLoad(_Base):
-    """The house's always-on night load that no socket measures (W): Settings > always-on load (#259). Unavailable with it off."""
+    """The house's always-on night load that no socket measures (W): there with Settings > always-on load on (#259)."""
 
     _attr_translation_key = "unmetered_load"
     _attr_device_class = SensorDeviceClass.POWER

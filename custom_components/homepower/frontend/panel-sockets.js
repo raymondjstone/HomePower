@@ -117,7 +117,10 @@ export default (U) => {
         const s = this._collectSocket();
         if (!s.name) { this._err(_t("sockets.give_the_socket_a_name")); return true; }
         if (!s.entity) { this._err(_t("sockets.pick_the_sensor_that_measures_this")); return true; }
-        if (!this._socketEditing && (this.data.sockets || []).some((x) => x.socket_id === s.socket_id)) { this._err(_t("sockets.a_socket_with_that_name_already")); return true; }
+        if (!this._socketEditing) {
+          if (U.sameName(this.data.sockets, s.name)) { this._err(_t("sockets.a_socket_with_that_name_already")); return true; }
+          s.socket_id = U.freeId(s.socket_id, [...(this.data.sockets || []), ...(this.data.meter_circuits || [])].map((x) => x.socket_id));
+        } else if (!(await this._stillAsOpened("sockets", "socket_id", this._socketEditing, s))) return true;
         if (!(await this._call({ type: "homepower/socket/save", socket: s, new: !this._socketEditing }))) return true;
         this._socketEditing = null;
         await this._reload(); this._formDone(t); return true;

@@ -470,7 +470,7 @@ export default (U) => {
     if (!t.tariffs.length) return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.tariff_comparison")}</h2><p class="sub" style="color:var(--secondary-text-color)">${_t("insights.list_other_tariffs_in_settings_compare")}</p></div>`;
     const best = t.tariffs[0].total;
     const rows = t.tariffs.map((x, i) => `<tr><td>${esc(x.name)}${i === 0 ? ` <span class="chip">${_t("insights.cheapest")}</span>` : ""}</td><td>${U.fmtMoney(cur, x.import_cost)}</td><td>${x.export_earned ? U.fmtMoney(cur, -x.export_earned) : "–"}</td><td>${x.standing ? cur + x.standing.toFixed(2) : "–"}</td><td><b>${U.fmtMoney(cur, x.total)}</b></td><td>${i === 0 ? "" : "+" + cur + (x.total - best).toFixed(2)}</td></tr>`).join("");
-    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.tariff_comparison_last_day", { days: t.days, p0: t.days === 1 ? "" : "s" })}</h2>
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${t.days === 1 ? _t("insights.tariff_comparison_last_days_one") : _t("insights.tariff_comparison_last_days", { days: t.days })}</h2>
       <div class="tblw"><table class="tbl"><tr><th>${_t("insights.tariff")}</th><th>${_t("insights.import")}</th><th>${_t("insights.export")}</th><th>${_t("insights.standing")}</th><th>${_t("insights.total")}</th><th>${_t("insights.vs_cheapest")}</th></tr>${rows}</table></div>
       ${this._monthChart(t.monthly, cur)}${this._tariffCsv(t)}
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.your_recorded_usage_kwh_imported_kwh", { import_kwh: t.import_kwh, export_kwh: t.export_kwh })}</p></div>`;

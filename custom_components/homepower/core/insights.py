@@ -684,9 +684,12 @@ def clean_scene(raw: dict[str, Any]) -> dict[str, Any]:
     for k in SCENE_SETTINGS:
         if k in st and st[k] not in (None, ""):
             try:
-                out["settings"][k] = _bool(st[k]) if k == "peak_shaving" else max(0, int(float(st[k])))
+                out["settings"][k] = _bool(st[k]) if k == "peak_shaving" else int(float(st[k]))
+                low = k != "peak_shaving" and float(st[k]) < 0
             except (TypeError, ValueError, OverflowError) as err:
                 raise SceneError(f"{k} is not a number") from err
+            if low:                                  # (0 is "no limit": never what a negative figure asks for, #1282)
+                raise SceneError(f"{k} cannot be negative")
     return out
 
 

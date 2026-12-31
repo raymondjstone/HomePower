@@ -74,9 +74,20 @@ def test_power_step_is_off_by_default_and_kept_in_range():
     assert build(clean({})).power_step_w == 0
     assert build(clean({"power_step_w": "20"})).power_step_w == 20
     assert build(clean({"power_step_w": ""})).power_step_w == 0
-    assert clean({"power_step_w": -1})["power_step_w"] == 0
-    with pytest.raises(SettingsError):
-        clean({"power_step_w": 501})
+    for bad in (-1, 501):
+        with pytest.raises(SettingsError):
+            clean({"power_step_w": bad})
+
+
+@pytest.mark.parametrize("typed", [-3680, "-3680", -0.4])
+def test_a_negative_limit_is_refused_not_no_limit(typed):
+    """0 is "no limit", so -3680 typed for 3680 switched the house's import limit off without a word (#1282)."""
+    from core.insights import SceneError, clean_scene
+    with pytest.raises(SettingsError, match="import_limit_w cannot be negative"):
+        clean({"import_limit_w": typed})
+    with pytest.raises(SceneError, match="import_limit_w cannot be negative"):
+        clean_scene({"name": "Guests", "settings": {"import_limit_w": typed}})
+    assert clean({"import_limit_w": 0})["import_limit_w"] == 0 and clean_scene({"name": "G", "settings": {"import_limit_w": "0"}})["settings"] == {"import_limit_w": 0}
 
 
 def test_a_nan_price_in_a_rates_entity_is_no_price():

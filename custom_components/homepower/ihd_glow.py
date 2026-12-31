@@ -120,18 +120,21 @@ async def _probe(coro: Coroutine[Any, Any, Any], what: str) -> Any:
     return None
 
 
-async def _probe_passing(coro: Coroutine[Any, Any, Any], what: str, quiet: bool = False) -> tuple[Any, bool]:
+async def _probe_passing(coro: Coroutine[Any, Any, Any], what: str, tries: int = 0) -> tuple[Any, bool]:
     """As _probe, and whether a failure was a passing one (worth asking again later): anything but an answer that the
-    account does not have it. quiet: a failure is only logged at debug level (asked again, already said once)."""
+    account does not have it. tries: how often it was asked again already. A passing failure is a warning once, when the first
+    of those tries fails too (one that is over by then needs nobody, #1270); any other is one at once."""
     try:
         return await coro, False
     except GlowAuthError:
         raise
     except (GlowError, *MALFORMED) as err:
         gone = isinstance(err, GlowApiError) and err.status in ihd.UNSUPPORTED_STATUSES
+        passing = not gone and not isinstance(err, MALFORMED)
         if not gone:
-            (_LOGGER.debug if quiet else _LOGGER.warning)("Glow: could not %s (asked again in the next half hour): %s", what, err)
-        return None, not gone and not isinstance(err, MALFORMED)
+            _LOGGER.log(logging.WARNING if tries == int(passing) else logging.DEBUG,
+                        "Glow: could not %s%s: %s", what, " (asked again in the next half hour)" if passing else "", err)
+        return None, passing
 
 
 class GlowAccount:
@@ -147,6 +150,7 @@ class GlowAccount:
         self.meters: list[GlowMeter] = []
         self.meter_points: list[GlowMeterPoint] = []
         self.gateways: list[GlowDevice] = []
+        self._gw_tries = 0
         self.gateways_retry: list[GlowDevice] | None = []      # devices to ask about again (None: the device list itself)
         self._gw_window: Any = None
         self.last_seen: dict[str, datetime] = {}
@@ -351,20 +355,21 @@ class GlowAccount:
             out.append(GlowMeterPoint(point=point, inventory=inventory, meter=meter))
         return out
 
-    async def _discover_gateways(self, quiet: bool = False) -> list[GlowDevice]:
+    async def _discover_gateways(self, tries: int = 0) -> list[GlowDevice]:
         """The Glow displays: the devices that report when they last sent anything (the meters themselves never do). A
         device whose status failed for a passing reason (Hildebrand answering 500), or a device list that could not be
         read, is asked about again in the next half-hour window: otherwise the display would be missing until a restart."""
         gateways: list[GlowDevice] = []
-        devices, passing = await _probe_passing(self.client.get_devices(), "read the devices", quiet)
+        self._gw_tries = tries
+        devices, passing = await _probe_passing(self.client.get_devices(), "read the devices", tries)
         self.gateways_retry = None if passing else []
         for device in devices or []:
-            gateways += await self._probe_gateway(device, quiet)
+            gateways += await self._probe_gateway(device, tries)
         return gateways
 
-    async def _probe_gateway(self, device: GlowDevice, quiet: bool = False) -> list[GlowDevice]:
+    async def _probe_gateway(self, device: GlowDevice, tries: int = 0) -> list[GlowDevice]:
         """[device] if it is a display (it says when it was last seen), else []; kept to ask again if that failed for now."""
-        seen, passing = await _probe_passing(self.client.get_device_last_seen(device.id), "read when a display was last seen", quiet)
+        seen, passing = await _probe_passing(self.client.get_device_last_seen(device.id), "read when a display was last seen", tries)
         if seen is not None:
             self.last_seen[device.id] = seen
             return [device]
@@ -374,13 +379,14 @@ class GlowAccount:
 
     async def _retry_gateways(self) -> None:
         """The devices (or the device list) that failed for a passing reason, asked about again (#244)."""
+        self._gw_tries += 1
         if self.gateways_retry is None:
             known = {g.id for g in self.gateways}
-            self.gateways += [g for g in await self._discover_gateways(quiet=True) if g.id not in known]
+            self.gateways += [g for g in await self._discover_gateways(self._gw_tries) if g.id not in known]
             return
         again, self.gateways_retry = self.gateways_retry, []
         for device in again:
-            self.gateways += await self._probe_gateway(device, quiet=True)
+            self.gateways += await self._probe_gateway(device, self._gw_tries)
 
     # --- polling ------------------------------------------------------------------------------------------------------
 

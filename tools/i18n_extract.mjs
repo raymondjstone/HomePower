@@ -369,6 +369,21 @@ function transform(file) {
   return { out: crlf ? out.replace(/\r?\n/g, "\r\n") : out, changed: out !== src };
 }
 
+// English joined in by the code (#1268): an "s" for several, or a joining word, handed to a text as one of its values. A
+// translation would show it as it is: such a text needs one for "one", one for "several", and the word as a text of its own.
+function joinedIn(f) {
+  const src = fs.readFileSync(path.join(FRONT, f), "utf8"), found = [];
+  walk.full(acorn.parse(src, { ecmaVersion: "latest", sourceType: "module" }), (n) => {
+    if (n.type !== "CallExpression" || !/^_?t$/.test(n.callee.name || "") || !n.arguments[1]) return;
+    walk.full(n.arguments[1], (x) => {
+      const word = (y) => y && y.type === "Literal" && typeof y.value === "string" && /[a-z]/i.test(y.value);
+      if (x.type === "ConditionalExpression" && [x.consequent, x.alternate].some((y) => word(y) && /^e?s$/.test(y.value))) found.push(src.slice(x.start, x.end));
+      if (x.type === "CallExpression" && (x.callee.property || {}).name === "join" && word(x.arguments[0])) found.push(src.slice(x.arguments[0].start, x.arguments[0].end));
+    });
+  });
+  return found;
+}
+
 let left = 0;
 const ONLY = process.argv.find((a) => a.startsWith("--only="))?.slice(7);
 for (const f of FILES) {
@@ -376,6 +391,7 @@ for (const f of FILES) {
   const before = new Set(Object.keys(en));
   const { out, changed } = transform(f);
   if (CHECK) {
+    for (const x of joinedIn(f)) { left++; console.log(`${f}: English joined into a text: ${x}`); }
     if (changed) {      // (text already in en.js under a key is reused, so a change is reported even without a new key)
       const fresh = Object.keys(en).filter((x) => !before.has(x));
       left += Math.max(1, fresh.length);

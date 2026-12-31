@@ -30,6 +30,8 @@ DOMAINS = ("switch", "input_boolean")
 DELAY_DOMAINS = ("number", "input_number")   # an appliance's own delay-start setting (Settings > appliance extras, #262)
 SWITCH_TIMEOUT_S = 20
 NO_ANSWER = "its switch does not answer"
+HELD = {"paused": "waits: HomePower is paused", "test_run": "waits: a test run is on"}      # (#1273)
+WAITS = (NO_ANSWER, *HELD.values())        # why a run that is due has not begun
 GUESSED = "by today's prices, until tomorrow's are out"
 OFF_RETRY_S = 60            # a switch that would not go off: tried again at most this often (each try may wait SWITCH_TIMEOUT_S)
 
@@ -206,15 +208,19 @@ class ApplianceMixin:
                 continue
             if run.state == "stopping" and what == "off" and _time.monotonic() - self._off_tried().get(run.id, -1e18) < OFF_RETRY_S:
                 continue             # tried less than a minute ago
-            if what == "on" and self._silent(run.entity_id):       # waited for, as long as the run can still finish in time (#828)
-                if run.note != NO_ANSWER:
-                    run.note, changed = NO_ANSWER, True
-                    self._log("appliance", f"{run.entity_id}: {NO_ANSWER}, its run waits for it")
+            # waited for, as long as the run can still finish in time: its switch (#828), or HomePower, which switches nothing on
+            # while it is paused or in a test run (#1273; what is running already is still switched off at its end)
+            why = "" if what != "on" else HELD["paused"] if self.manager.paused else HELD["test_run"] if self.settings.dry_run else \
+                NO_ANSWER if self._silent(run.entity_id) else ""
+            if why:
+                if run.note != why:
+                    run.note, changed = why, True
+                    self._log("appliance", f"{run.entity_id}: {why}" + (", its run waits for it" if why == NO_ANSWER else ""))
                 continue
             changed = True
             if what == "missed":
                 run.state, run.note = "failed", ("missed: it could no longer finish in time"
-                                                   + (f" ({NO_ANSWER})" if run.note == NO_ANSWER else ""))
+                                                   + (f" ({run.note.removeprefix('waits: ')})" if run.note in WAITS else ""))
                 continue
             if what == "finish" or what == "off" and self._shared(run):
                 if run.state == "stopping":
@@ -238,7 +244,7 @@ class ApplianceMixin:
                     self._off_tried().pop(run.id, None)
                     run.note = "cancelled" if was_cancelled else "switched off late"
                 if what == "on":
-                    run.note = "" if run.note == NO_ANSWER else run.note
+                    run.note = "" if run.note in WAITS else run.note
                     ap.started(run, now)
                 else:
                     run.state = "done"

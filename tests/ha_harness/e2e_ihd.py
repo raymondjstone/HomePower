@@ -284,7 +284,10 @@ async def main():
     assert len(acc.meter_points) == had_points and acc.points_found and acc.points_ok and elec.mpxn == "1100", acc.meter_points
     # a display whose status failed for a moment (500) when the account was read: asked again next half hour, not dropped (#244)
     fake.status["device/disp1/status"] = 500
+    logged: list = []
+    keep_log, ihd_glow._LOGGER.log = ihd_glow._LOGGER.log, lambda level, *a: logged.append(level)
     acc.gateways = await acc._discover_gateways()
+    assert logged == [10], logged                                    # asked again by itself: nobody need know yet (#1270)
     assert acc.gateways == [] and [d.id for d in acc.gateways_retry or []] == ["disp1"], acc.gateways_retry
     ihd_glow.ihd.current_window = lambda now: ("w", 1, 1)
     acc._gw_window = ("w", 1, 1)
@@ -293,6 +296,10 @@ async def main():
     ihd_glow.ihd.current_window = lambda now: ("w", 2, 1)
     await acc.poll()                                                 # still failing: kept to ask again
     assert acc.gateways == [] and [d.id for d in acc.gateways_retry or []] == ["disp1"]
+    ihd_glow.ihd.current_window = lambda now: ("w", 2, 2)
+    await acc.poll()
+    assert logged == [10, 30, 10], logged                            # still failing: a warning, once
+    ihd_glow._LOGGER.log = keep_log
     fake.status.pop("device/disp1/status")
     ihd_glow.ihd.current_window = lambda now: ("w", 3, 1)
     await acc.poll()

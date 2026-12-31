@@ -371,7 +371,7 @@ class HomePowerPanel extends HTMLElement {
   }
 
   _tick(force) {
-    if (!this._loaded) {                            // the first load failed (Home Assistant still starting, a reload): keep trying
+    if (!this._loaded || this._loadError) {         // a load failed (Home Assistant still starting, the connection lost for a moment, #1287): keep trying
       if (!this._retrying && Date.now() - (this._lastTry || 0) > 8000) {
         this._retrying = true; this._lastTry = Date.now();
         this._reload().then(() => { if (this._loaded) this._subscribeIfNeeded(); }).finally(() => { this._retrying = false; });
@@ -579,6 +579,7 @@ ${esc(where)}</pre></div>`;
     const app = this.shadowRoot.getElementById("app");
     if (!this._modal) { this._opener = focusPlace(app, this.shadowRoot.activeElement); this._modalEdited = false; }
     this._modal = true;
+    this._formData = this.data;                                // what this form was filled in from (#1285)
     this._formStep();
     app.toggleAttribute("inert", true);
     this._modalHtml(html);
@@ -623,6 +624,26 @@ ${esc(where)}</pre></div>`;
     focusAgain(app, opener);
     setTimeout(() => this._formLeft(), 0);                    // (not when another form opens straight after)
     if (this._staleTag) this._checkVersion(this._staleTag);
+  }
+
+  // What an open form is about may have been changed somewhere else since it was opened (a phone, another tab, Configure): saving
+  // would put the old values back without a word, so it is asked first (#1285). Gives the item as it is saved now ({} when that is
+  // not known), or null: not to be saved. `mine` is what is about to be saved: only what the form holds is compared.
+  async _stillAsOpened(list, key, id, mine) {
+    if (this._asking) return null;                             // (Save pressed twice)
+    this._asking = true;
+    try {
+      const now = await this._hass.callWS({ type: "homepower/get" }).catch(() => null);
+      if (!now || !Array.isArray(now[list])) return {};        // (the save itself says what is wrong)
+      const find = (d) => ((d || {})[list] || []).find((x) => x[key] === id), was = find(this._formData), cur = find(now);
+      if (!was) return cur || {};
+      const text = (v) => JSON.stringify(v, (k, x) => (k === "serial" || k === "mac" ? undefined : x));      // (learned by HomePower itself)
+      const same = (k) => k === "enabled" || text(was[k]) === text(cur[k]);
+      if (cur && Object.keys(mine).every(same)) return cur;
+      if (confirm(cur ? _t("panel.changed_elsewhere") : _t("panel.removed_elsewhere"))) return cur || {};
+      this._err(_t("panel.not_saved_open_again"));
+      return null;
+    } finally { this._asking = false; }
   }
 
   // What button t was pressed for is done: its form closes. A form closed meanwhile and another opened: that one stays (#1068).
@@ -865,7 +886,9 @@ ${esc(where)}</pre></div>`;
         const s = this._collectSchedule(), orig = t.dataset.orig;
         if (!s.id) return this._err(_t("panel.give_the_schedule_a_name"));
         if (orig !== s.id && this.data.schedules.some((x) => x.id === s.id)) return this._err(_t("panel.a_schedule_with_that_name_already"));
-        if (orig) s.enabled = (this.data.schedules.find((x) => x.id === orig) || {}).enabled !== false;
+        const now = orig ? await this._stillAsOpened("schedules", "id", orig, s) : {};
+        if (!now) return;
+        s.enabled = now.enabled !== false;                     // its switch is not in the form: it stays as it is now
         const saved = await this._call({ type: "homepower/schedule/save", schedule: s, new: orig !== s.id, ...(orig && orig !== s.id ? { was: orig } : {}) }, undefined, true);
         if (!saved) return;
         await this._reload(); this._formDone(t);
@@ -1017,7 +1040,10 @@ ${esc(where)}</pre></div>`;
       case "save-battery": {
         const d = this._collectBattery(t.dataset.id);
         if (!d.name) return this._err(_t("panel.give_the_battery_a_name"));
-        if (!t.dataset.id && this.data.devices.some((x) => x.device_id === d.device_id)) return this._err(_t("panel.a_battery_with_that_name_already"));
+        if (!t.dataset.id) {
+          if (U.sameName(this.data.devices, d.name)) return this._err(_t("panel.a_battery_with_that_name_already"));
+          d.device_id = U.freeId(d.device_id, this.data.devices.map((x) => x.device_id));
+        } else if (!(await this._stillAsOpened("devices", "device_id", t.dataset.id, d))) return;
         if (!(await this._call({ type: "homepower/device/save", device: d, new: !t.dataset.id }))) return;     // the dialog stays open: Test still tests this battery
         if (t.closest("#modal")) this._editingId = null;
         await this._reload(); return this._formDone(t);
@@ -1057,7 +1083,9 @@ ${esc(where)}</pre></div>`;
         const g = this._collectGoal(), orig = t.dataset.orig;
         if (!g.id) return this._err(_t("panel.give_the_goal_a_name"));
         if (orig !== g.id && (this.data.goals || []).some((x) => x.id === g.id)) return this._err(_t("panel.a_goal_with_that_name_already"));
-        if (orig) g.enabled = ((this.data.goals || []).find((x) => x.id === orig) || {}).enabled !== false;
+        const now = orig ? await this._stillAsOpened("goals", "id", orig, g) : {};
+        if (!now) return;
+        g.enabled = now.enabled !== false;
         const saved = await this._call({ type: "homepower/goal/save", goal: g, new: orig !== g.id, ...(orig && orig !== g.id ? { was: orig } : {}) }, undefined, true);
         if (!saved) return;
         await this._reload(); this._formDone(t); this._tabLoad();
@@ -1077,7 +1105,7 @@ ${esc(where)}</pre></div>`;
       }
       case "setup-dismiss": case "setup-undismiss": {     // a setup item off Overview for good, or back (#243)
         const dismissed = act === "setup-dismiss";
-        if (!(await this._call({ type: "homepower/setup/dismiss", key: id, dismissed }))) return;
+        if (!(await this._call({ type: "homepower/setup/dismiss", key: id, dismissed }, (m) => alert(m)))) return;
         const it = (this.live.setup || []).find((x) => x.key === id);
         if (it) it.dismissed = dismissed;
         return this._render();
@@ -1110,6 +1138,7 @@ ${esc(where)}</pre></div>`;
         const sc = this._collectScene(), orig = t.dataset.orig;
         if (!sc.name) return this._err(_t("panel.give_the_scene_a_name"));
         if (orig !== sc.name && (this.data.scenes || []).some((x) => x.name === sc.name)) return this._err(_t("panel.a_scene_with_that_name_already"));
+        if (orig && !(await this._stillAsOpened("scenes", "name", orig, sc))) return;
         if (!(await this._call({ type: "homepower/scene/save", scene: sc, new: orig !== sc.name, ...(orig && orig !== sc.name ? { was: orig } : {}) }, (m) => this._err(m)))) return;
         await this._reload(); return this._formDone(t);
       }
@@ -1173,6 +1202,13 @@ ${esc(where)}</pre></div>`;
     }
   }
 
+  // A switch on the page was moved and sent. Refused, what is saved has not changed, nor has the page's HTML: drawn all the same,
+  // so that the switch goes back to what is saved (#1265).
+  async _switched(ok) {
+    if (!ok) this._lastHtml = null;
+    await this._reload();
+  }
+
   async _change(e) {
     const t = e.target;
     this._touch(t);
@@ -1182,12 +1218,12 @@ ${esc(where)}</pre></div>`;
     if (day && t.checked) { for (const box of this.shadowRoot.querySelectorAll(`[id$="-d${day[2]}"][id^="aw-"]`)) if (box !== t) box.checked = false; return; }
     if (t.dataset && t.dataset.gtoggle) {
       const g = (this.data.goals || []).find((x) => x.id === t.dataset.gtoggle);
-      if (g) { await this._call({ type: "homepower/goal/save", goal: { ...g, enabled: t.checked } }, (m) => alert(m)); await this._reload(); this._tabLoad(); }
+      if (g) { await this._switched(await this._call({ type: "homepower/goal/save", goal: { ...g, enabled: t.checked } }, (m) => alert(m))); this._tabLoad(); }
       return;
     }
     if (t.dataset && t.dataset.toggle) {
       const s = this.data.schedules.find((x) => x.id === t.dataset.toggle);
-      if (s) { await this._call({ type: "homepower/schedule/save", schedule: { ...s, enabled: t.checked } }, (m) => alert(m)); await this._reload(); }
+      if (s) await this._switched(await this._call({ type: "homepower/schedule/save", schedule: { ...s, enabled: t.checked } }, (m) => alert(m)));
       return;
     }
     if (t.name === "s-mode" || t.id === "s-allday" || t.id === "s-source") this._syncSchedForm();     // the source changes the help and which batteries can do it
@@ -1208,6 +1244,7 @@ ${esc(where)}</pre></div>`;
     if (e.target.id === "sk-ent") this._socketNow();
     if (e.target.id === "s-pw") this._syncSchedForm();
     if (String(e.target.id || "").startsWith("reg-q-")) this._regFilter(e.target.id.slice(6));
+    if (String(e.target.id || "").startsWith("watch-regs-")) ((this._watchText ||= {})[e.target.id.slice(11)] ||= {}).regs = e.target.value;      // kept across the tab's refresh (#1266)
     if (e.target.id === "help-q") this._helpFilter(e.target.value);
     if (e.target.id === "set-q") this._settingFilter(e.target.value);
     if (e.target.id === "ps-host") this._ports = { ...(this._ports || {}), host: e.target.value };   // kept across the tab's refresh

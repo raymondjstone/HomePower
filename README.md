@@ -376,7 +376,9 @@ Then, for batteries nobody has instructed: **peak shaving** and **export limitin
 peak hours, at its goal, beside a battery that charges from the grid or sells), and finally **hand-back** to the battery's own control. Device limits, charge-level limits and the overall
 caps are applied to whatever was decided. Every decision has a visible reason: the *Why* chip on each battery, and the
 battery's *target* sensor (*Paused* while HomePower is paused, *Monitor only* for a battery whose control is off, *Left to
-the battery* when nothing applies; in automations its states are `paused`, `monitor_only`, `unmanaged` and the modes).
+the battery* when nothing applies; in automations its states are `paused`, `monitor_only`, `unmanaged` and the modes). In a test
+run it shows the plan, as nothing is sent then: its `sent` attribute is false, and `not_sent_because` says why (`test_run`, `offline`,
+`waiting` for you to allow the first command, `protected`, `limit` for the day's commands, `paused` or `monitor_only`).
 
 ## Schedules
 
@@ -535,7 +537,9 @@ start, average price and state, and can be cancelled. A run still waiting is pla
 are usually published in the afternoon; until then today's at the same times are taken) and moves if they make it cheaper. With no prices for those hours (a plain "price now" sensor) it goes
 in the cheap-rate hours where they are known, and otherwise starts at once. A run left on at the end simply finishes. If the switch will
 not go off (at the end, or when cancelled), the run shows **switching off** and HomePower tries again each minute until it
-does, giving up 12 hours after the deadline. The appliance must start by itself when its power comes on.
+does, giving up 12 hours after the deadline. While HomePower is paused, or in a test run, a run that is due waits (and says so); it
+begins when that ends, if it can still finish in time. One that is running already is still switched off at its end.
+The appliance must start by itself when its power comes on.
 
 ## Tariff and prices
 
@@ -1416,7 +1420,7 @@ small), so a card has something to show the day it is switched on.
   less energy sitting in the batteries unused, and fuller cells age faster.
 - **Always-on load** (Insights): the house's use from 01:00 to 05:00 over the last 7 nights (median), split into the
   sockets HomePower knows and what no socket measures, each with a cost per year at the day's average price; the sensor
-  *Always-on load not on a socket* (unavailable with this off); and a message when the night load has been at least
+  *Always-on load not on a socket* (there while this is on); and a message when the night load has been at least
   80 W and 20 % above the 14 nights before for 3 nights running (something new staying on).
 - **Setup hints** (setup check): what is installed in Home Assistant but not used by HomePower, each with **Use this**,
   which changes that one setting (nothing changes until you press it; Dismiss hides it): a solar forecast integration
@@ -1448,8 +1452,8 @@ small), so a card has something to show the day it is switched on.
 - **Plan calendar** (Settings > Advice and extras): a calendar entity, *HomePower Plan*, with the next two days of the
   Plan tab: the cheap-rate periods, what each battery is planned to do ("Garage: charge", with its power) and grid events.
   It shows in Home Assistant's calendar, and an automation can use a calendar trigger on it (for example, start the
-  dishwasher when "Cheap rate" begins). A monitor-only battery's entries say that nothing is sent to it. Unavailable while
-  the setting is off.
+  dishwasher when "Cheap rate" begins). A monitor-only battery's entries say that nothing is sent to it. The
+  calendar is there while the setting is on, and removed when it is switched off.
 - **Open on the last tab** (Settings > Advice and extras): the panel opens on the tab it was last on instead of Overview.
   The tab is remembered in each browser (a phone and a computer each keep their own); switching it off forgets it.
 - **Usual use follows the temperature** (Settings > Cold weather): a goal that works its target out from your usual use
@@ -1561,7 +1565,7 @@ does not take in time is tried again: the next minute, or at the next start). Wi
   *Good time to use power: greener grid* (the lowest third of the coming day, with a carbon intensity forecast) and *Good time to use power: spare solar* (exporting
   at least 300 W more than the batteries are discharging, so their paid export is not counted, or solar at least 300 W above what the house uses: with batteries holding the grid at 0, the spare
   solar goes into them rather than out), and a *Next cheap period* timestamp sensor, for your own automations (a dishwasher, an EV charger).
-  They are unavailable while the setting is off.
+  They are there while the setting is on, and removed when it is switched off.
 
 ## The panel
 
@@ -1788,12 +1792,15 @@ display. See [In-home displays](#in-home-displays-ihd).
 | `homepower.backup` | Backup mode on or off |
 | `homepower.away` | Away mode on or off |
 | `homepower.apply_scene` | Switch to a saved scene by name |
+| `homepower.set_schedule` / `homepower.set_goal` | Switch a schedule or a goal on or off by name |
+| `homepower.plan_appliance` | Plan one run of an appliance at the cheapest time before a deadline (as on the Plan tab); answers with its start, average price and note |
+| `homepower.cancel_appliance` | Cancel what is planned for an appliance, by its switch |
 | `homepower.test_control` | Run the control test on a battery and return the result |
 | `homepower.glow_catchup` | The IHD tab's Glow account: ask Hildebrand to fetch the newest DCC readings, then read them |
 | `homepower.glow_clear_cache` | The IHD tab's Glow account: make Hildebrand drop its cached data, then read it again |
 
-Batteries are named by their ID, shown as *Battery ID (for actions)* in each battery's details in the panel; `device_ids`
-takes one ID or a list, and left out or empty it means every battery: if a template picks the batteries, put a condition before
+Batteries are picked from Home Assistant's list of devices, or named by their ID, shown as *Battery ID (for actions)* in each battery's
+details in the panel; `device_ids` takes one or a list, and left out or empty it means every battery: if a template picks the batteries, put a condition before
 the action for when it finds none. A mistyped ID is refused with a message rather than ignored, and so is an override that no battery
 could carry out (each one monitor-only, or unable to take that mode).
 

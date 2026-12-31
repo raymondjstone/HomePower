@@ -117,6 +117,33 @@ async def main():
     await hass.async_block_till_done()
     assert entities.async_get(own) is None and entities.async_get(total) is not None
     print("same name: a battery called Battery has its own power sensor, and the home's stays")
+    # an optional feature's entities: gone while its setting is off, also ones an earlier version left; the same ones when on (#1284)
+    from dataclasses import replace
+    from custom_components.homepower import binary_sensor, calendar, sensor as S
+    settings = {"base_load_watch": ("unmetered_load",), "good_time_sensors": ("next_cheap", "good_time_cheap", "good_time_green", "good_time_surplus"),
+                "plan_calendar": ("plan_calendar",)}
+    uids = {f"e1_{x}" for v in settings.values() for x in v}
+    domain = lambda u: "calendar" if u.endswith("calendar") else "binary_sensor" if "good_time" in u else "sensor"
+    for u in uids:
+        entities.async_get_or_create(domain(u), "homepower", u, config_entry=entry)
+    theirs = lambda: {e.unique_id for e in entities.entities.values() if e.unique_id in uids}
+    assert theirs() == uids
+    added: list = []
+    for p in (binary_sensor, calendar, S):
+        await p.async_setup_entry(hass, entry, added.extend)
+    assert not theirs() and not uids & {e.unique_id for e in added}, theirs()
+    for name, want in settings.items():
+        added.clear()
+        coord.settings = replace(coord.settings, **{name: True})
+        coord.async_update_listeners()
+        coord.async_update_listeners()
+        assert sorted(e.unique_id for e in added) == sorted(f"e1_{x}" for x in want), added
+        for e in added:
+            entities.async_get_or_create(domain(e.unique_id), "homepower", e.unique_id, config_entry=entry)
+        coord.settings = replace(coord.settings, **{name: False})
+        coord.async_update_listeners()
+        assert not theirs(), theirs()
+    print("optional : a feature's entities come and go with its setting")
     hp.prepare_devices(None, entry, mgr.devices)                          # a registry that is not there stops nothing
     hass.config_entries = real_entries
     await h.stop()

@@ -82,6 +82,7 @@ export default (U) => {
       <h3>${_t("overview.limits_this_scene_sets_leave_empty")}</h3>
       <div class="two">${num("import_limit_w", _t("overview.house_import_limit_w"))}${num("export_limit_w", _t("overview.export_limit_w"))}</div>
       <div class="two">${num("total_charge_limit_w", _t("overview.max_total_charge_w"))}${num("total_discharge_limit_w", _t("overview.max_total_discharge_w"))}</div>
+      <div class="f"><label>${_t("overview.scene_peak_shaving")}</label><select id="sc-peak_shaving">${[["", _t("overview.scene_unchanged")], ["1", _t("overview.scene_on")], ["0", _t("overview.scene_off")]].map(([v, l]) => `<option value="${v}" ${(st.peak_shaving == null ? "" : st.peak_shaving ? "1" : "0") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="err" id="m-err" role="alert"></div>
       <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-scene" data-id="${esc(x.name)}">${_t("overview.delete")}</button>`}
         <div class="r"><button class="btn" data-act="close">${_t("overview.cancel")}</button><button class="btn pri" data-act="save-scene" data-orig="${isNew ? "" : esc(x.name)}">${_t("overview.save")}</button></div></div>
@@ -91,6 +92,7 @@ export default (U) => {
   _collectScene() {
     const r = this.shadowRoot, v = (id) => r.getElementById(id).value, settings = {};
     for (const k of ["import_limit_w", "export_limit_w", "total_charge_limit_w", "total_discharge_limit_w"]) if (v("sc-" + k) !== "") settings[k] = +v("sc-" + k);
+    if (v("sc-peak_shaving") !== "") settings.peak_shaving = v("sc-peak_shaving") === "1";
     return { name: v("sc-name").trim(), backup: r.getElementById("sc-backup").checked, away: r.getElementById("sc-away").checked, paused: r.getElementById("sc-paused").checked, settings };
   },
 

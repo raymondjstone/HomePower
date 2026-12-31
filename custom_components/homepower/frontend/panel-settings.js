@@ -10,7 +10,7 @@ export default (U) => {
   _liveText() {
     const l = this.live.ecoflow_live;
     if (!l || !l.on) return "";
-    if (l.connected) return ` ${_t("settings.right_now_connected_update_received", { messages: l.messages, p0: l.messages === 1 ? "" : "s" })}`;
+    if (l.connected) return ` ${l.messages === 1 ? _t("settings.right_now_connected_updates_one") : _t("settings.right_now_connected_updates", { messages: l.messages })}`;
     return ` ${_t("settings.right_now_not_connected_so_readings", { p0: l.problem ? ` (${l.problem})` : "" })}`;
   },
 
@@ -106,7 +106,7 @@ export default (U) => {
 
   _settingsView() {
     const s = this.data.settings || {};
-    const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step });
+    const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step, min: step === 1 && !/^(storm|frost)_(below|above)/.test(k) ? 0 : null });
     // Pushover's sounds: as loaded from Pushover, else its built-in ones; a saved sound in neither is still offered, once
     const sounds = this._poSounds || Object.fromEntries((this.live.pushover_sounds || []).map((x) => [x, x]));
     // each smart meter with a grid part, to be put in its own place in the grid reading order (#634)
@@ -152,7 +152,7 @@ export default (U) => {
         { k: "carbon_entity", t: "entity", dom: ["sensor"], label: _t("settings.carbon_intensity_forecast_sensor_optional"), hint: _t("settings.a_sensor_listing_from_to_intensity") },
         { k: "carbon_online", t: "bool", label: _t("settings.or_ask_national_grid_eso_s") }]],
       [_t("settings.paid_export"), "mdi:transmission-tower-export", "prices", [
-        { k: "export_rates_entity", t: "entity", dom: ["sensor", "event"], label: _t("settings.export_price_sensor_agile_outgoing_flux"), hint: _t("settings.price_slots_in_its_attributes_or") + (this.live.export && this.live.export.price_now != null ? ` ${_t("settings.now_exporting_pays_buying_back_costs", { p0: this.live.export.price_now.toFixed(3), p1: this.live.export.buyback != null ? this.live.export.buyback.toFixed(3) : "?" })}` : "") },
+        { k: "export_rates_entity", t: "entity", dom: ["sensor", "event"], label: _t("settings.export_price_sensor_agile_outgoing_flux"), hint: _t("settings.price_slots_in_its_attributes_or") + (this.live.export && this.live.export.price_now != null ? ` ${_t("settings.now_exporting_pays_buying_back_costs", { p0: U.fmtPrice(this.live.currency || "£", this.live.export.price_now), p1: this.live.export.buyback != null ? U.fmtPrice(this.live.currency || "£", this.live.export.buyback) : "?" })}` : "") },
         { k: "export_discharge", t: "bool", label: _t("settings.discharge_to_the_grid_while_exporting") },
         num("export_keep_pct", _t("settings.but_never_below"), _t("settings.paid_export_also_keeps_enough_for") + (this.live.export && this.live.export.keep_pct != null ? ` ${_t("settings.right_now_it_would_stop_at", { keep_pct: this.live.export.keep_pct })}` : "")),
         { k: "x1_export_limit_plan", t: "bool", label: _t("settings.x1_export_limit_plan") + (this.live.export && this.live.export.x1_limit_w != null ? ` ${_t("settings.x1_export_limit_now", { p0: Math.round(this.live.export.x1_limit_w) })}` : "") },
@@ -366,7 +366,7 @@ export default (U) => {
       }
       const dl = f.t === "entity" ? `list="dl-st-${f.k}"` : "", opts = f.t === "entity" ? this._entityList(`dl-st-${f.k}`, f.dom) : "";
       const type = f.t === "num" ? "number" : f.t === "time" ? "time" : "text";
-      return `<div class="f"><label>${esc(f.label)}</label><input type="${type}" id="st-${f.k}" ${dl} value="${esc(v ?? "")}" ${f.t === "num" ? `step="${f.step || 1}"` : ""} autocomplete="off">${opts}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
+      return `<div class="f"><label>${esc(f.label)}</label><input type="${type}" id="st-${f.k}" ${dl} value="${esc(v ?? "")}" ${f.t === "num" ? `step="${f.step || 1}"${f.min === 0 ? ` min="0"` : ""}` : ""} autocomplete="off">${opts}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
     };
     this._settingKeys = SEC.flatMap(([, , , fs]) => fs);
     // The sections in sub-tabs, each saved on its own (all of them are in the page, the others hidden: what is typed in one

@@ -102,6 +102,8 @@ jobs:
       - run: python tests/ha_harness/dump_panel_payload.py tests/panel_dom/payload.json
       - run: npm install --no-save --prefix tests/panel_dom jsdom@29.1.1 acorn@8.14.0 acorn-walk@8.3.4   # (acorn: the translation check, tools/i18n_extract.mjs)
       - name: Panel tests
+        env:
+          NODE_V8_COVERAGE: ${{ runner.temp }}/v8cov
         run: |
           set -e
           for t in tests/panel_charts_smoke.mjs tests/panel_features_smoke.mjs tests/panel_registers_smoke.mjs \
@@ -110,9 +112,13 @@ jobs:
                    tests/panel_dom/audit_ui.mjs tests/panel_dom/link_states.mjs tests/panel_dom/solar_forecast.mjs \
                    tests/panel_dom/field_labels.mjs tests/panel_dom/override_monitor.mjs tests/panel_dom/settings_error.mjs tests/panel_dom/settings_search.mjs \
                    tests/panel_dom/report_issue.mjs tests/panel_dom/history_units.mjs tests/panel_dom/history_popup.mjs tests/panel_dom/forms_keyboard.mjs tests/panel_dom/flow_tab.mjs tests/panel_dom/reserve.mjs tests/panel_dom/flow_solar_late.mjs \
-                   tests/panel_dom/meter_form.mjs tests/panel_dom/reload_on_update.mjs tests/panel_dom/config_follow.mjs tests/panel_dom/input_styles.mjs tests/panel_dom/hw_report_prompt.mjs tests/panel_dom/alert_banners.mjs tests/panel_dom/soc_chart.mjs tests/panel_dom/energy_check.mjs tests/panel_dom/plan_words.mjs tests/panel_dom/anker_plan.mjs tests/panel_dom/ecoflow_plan.mjs tests/panel_dom/sockets_tab.mjs tests/panel_dom/powercuts_tab.mjs tests/panel_dom/help_tab.mjs tests/panel_dom/ideas.mjs tests/panel_dom/battery_packs.mjs tests/panel_dom/ihd_tab.mjs tests/panel_dom/homewizard_tab.mjs tests/panel_dom/octopus_tab.mjs tests/panel_dom/n3rgy_tibber_tab.mjs tests/panel_dom/chart_hover.mjs tests/panel_dom/update_strip.mjs tests/panel_dom/remember_tab.mjs tests/panel_dom/socket_icon.mjs tests/panel_dom/peak_rate.mjs tests/panel_dom/i18n.mjs tests/panel_dom/dates.mjs tests/panel_dom/no_iso_dates.mjs; do
+                   tests/panel_dom/meter_form.mjs tests/panel_dom/reload_on_update.mjs tests/panel_dom/config_follow.mjs tests/panel_dom/input_styles.mjs tests/panel_dom/hw_report_prompt.mjs tests/panel_dom/alert_banners.mjs tests/panel_dom/soc_chart.mjs tests/panel_dom/energy_check.mjs tests/panel_dom/plan_words.mjs tests/panel_dom/anker_plan.mjs tests/panel_dom/ecoflow_plan.mjs tests/panel_dom/sockets_tab.mjs tests/panel_dom/powercuts_tab.mjs tests/panel_dom/help_tab.mjs tests/panel_dom/ideas.mjs tests/panel_dom/battery_packs.mjs tests/panel_dom/ihd_tab.mjs tests/panel_dom/homewizard_tab.mjs tests/panel_dom/octopus_tab.mjs tests/panel_dom/n3rgy_tibber_tab.mjs tests/panel_dom/chart_hover.mjs tests/panel_dom/update_strip.mjs tests/panel_dom/remember_tab.mjs tests/panel_dom/socket_icon.mjs tests/panel_dom/peak_rate.mjs tests/panel_dom/i18n.mjs tests/panel_dom/dates.mjs tests/panel_dom/no_iso_dates.mjs tests/panel_dom/page_actions.mjs; do
             echo "::group::$t"; node "$t"; echo "::endgroup::"
           done
+      # How much of the panel's own code those tests run (#1271). Reported, not enforced
+      - run: |
+          node tools/js_coverage.mjs "$RUNNER_TEMP/v8cov" --lines | tee js_coverage.txt
+          { echo '### Panel test coverage'; cat js_coverage.txt; } >> "$GITHUB_STEP_SUMMARY"
       - name: Install Chromium for the browser test
         working-directory: tests/panel_dom
         run: npm install --no-save playwright@1.65.1 && npx playwright install --with-deps chromium

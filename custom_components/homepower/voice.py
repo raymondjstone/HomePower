@@ -66,6 +66,17 @@ def _n(v: float, unit: str) -> str:
     return f"{v:g} {unit}{'' if v == 1 else 's'}"
 
 
+def _held(coord: HomePowerCoordinator) -> str:
+    """Why nothing is sent to the batteries now, in a few words; "" when something is (#1280)."""
+    if coord._sends() or not coord.adapters:
+        return ""
+    if coord.paused:
+        return "HomePower is paused"
+    if coord.settings.dry_run:
+        return "a test run is on"
+    return "HomePower only monitors the battery" if len(coord.adapters) == 1 else "HomePower only monitors the batteries"
+
+
 def reply(kind: str, coord: HomePowerCoordinator, state: str | None = None) -> str:
     """What HomePower says back."""
     if kind == LEVEL:
@@ -88,11 +99,14 @@ def reply(kind: str, coord: HomePowerCoordinator, state: str | None = None) -> s
                 + (", if they can power the house in a power cut." if r.get("assumes_house") else "."))
     if kind == BACKUP:
         if state == "on":
-            return "Backup mode is on."
+            who = "battery is" if len(coord.adapters) == 1 else "batteries are"
+            return f"Backup mode is on, but {held}, so the {who} not topped up." if (held := _held(coord)) else "Backup mode is on."
         # a storm warning or a planned power cut keeps it on whatever the switch says (as the panel says, #293)
         why = {"storm": "a storm warning", "outage": "a planned power cut"}.get(str(coord.backup_by()))
         return f"Backup mode stays on for {why}." if why else "Backup mode is off."
-    return "HomePower is paused." if state == "on" else "HomePower is running again."
+    if state == "on":
+        return "HomePower is paused."
+    return f"HomePower is no longer paused, but {held.replace('HomePower', 'it')}: nothing is sent." if (held := _held(coord)) else "HomePower is running again."
 
 
 # what an AI assistant is told of each: Home Assistant offers the intents to it as tools (#1114)

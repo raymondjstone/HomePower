@@ -102,6 +102,7 @@ def test_command_budget_caps_commands_but_never_the_hand_back():
     b = CommandBudget(limit=3)
     assert [b.allow("e", "d1", False) for _ in range(4)] == [True, True, True, False]
     assert b.allow("e", "d1", True)                               # Auto always goes through
+    assert b.spent("e", "d1") and not b.spent("e", "d2") and not b.spent("f", "d1")
     assert b.allow("e", "d2", False)                              # a new day starts again
 
 

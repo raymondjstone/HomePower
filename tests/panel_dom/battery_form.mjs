@@ -180,7 +180,7 @@ must("GoodWe: its power is + discharging, so the box for that starts ticked (#76
   el.tab = "diagnostics"; el._render();
   const box = document.createElement("div"); box.id = "scan-" + id; if (!root.getElementById("scan-" + id)) root.appendChild(box);
   el._watchRegisters(id);
-  const state = () => root.getElementById("watch-state").textContent, timers = new Set(), si = globalThis.setInterval, ci = globalThis.clearInterval;
+  const state = () => root.getElementById("watch-state-" + id).textContent, timers = new Set(), si = globalThis.setInterval, ci = globalThis.clearInterval;
   globalThis.setInterval = (f, t) => { const h = si(f, t); timers.add(h); return h; }; globalThis.clearInterval = (h) => { timers.delete(h); ci(h); };
   const flush = async (l) => { l.splice(0).forEach((f) => f()); await wait(5); };
   el._watchStart(id); await wait(5); el._watchStop(); await flush(notes);

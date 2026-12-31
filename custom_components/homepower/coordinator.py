@@ -483,17 +483,28 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def _why_unsent(self, a: DeviceAdapter, st: DeviceStatus, act: Actual) -> str:
         """Why the order is only planned and not sent to the battery now (#1246); "" when it is sent."""
-        if st.desired is None or self._may_hand_back(a, st):
+        if st.desired is None:
             return ""
-        if not a.config.extra.get("control_enabled", True):
+        back = self._may_hand_back(a, st)
+        if not back and not a.config.extra.get("control_enabled", True):
             return "monitor_only"
-        if self.paused:
+        if not back and self.paused:
             return "paused"
+        auto = st.desired.mode is Mode.AUTO
+        if not act.online:                         # nothing goes out to one that cannot be reached (#1274)
+            return "" if auto and not st.release_pending else "offline"
+        if back:
+            return ""
         if act.protected:
             return "protected"
-        if st.desired.mode is Mode.AUTO:
+        if auto:
             return ""
-        return "test_run" if self.settings.dry_run else "waiting" if self._unproven(a) else ""
+        if self.settings.dry_run:
+            return "test_run"
+        if self._unproven(a):
+            return "waiting"
+        spent = not a.config.caps.power_control and self.budget.spent(a.config.device_id, dt_util.now().strftime("%Y-%m-%d"))
+        return "limit" if spent and materially_different(st.last_applied, st.desired) else ""
 
     def _note_decision(self, a: DeviceAdapter, st: DeviceStatus, act: Actual, world: World, res: Result, grid: float | None, now: datetime) -> None:
         """Remember what a battery was told to do, why, and the readings behind it (Diagnostics > Why it did that). Only
@@ -501,8 +512,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         did, name, d = a.config.device_id, a.config.name, st.desired
         unsent = self._why_unsent(a, st, act)
         sig = (d.mode.value if d else None, round((d.power_w or 0) / 500) if d else 0, st.reason, unsent)
-        if self._why_sig.get(did) == sig:
-            return
+        was = self._why_sig.get(did)
+        if was == sig or (unsent == "offline" and was is not None and was[:3] == sig[:3] and not was[3]):
+            return                                 # (an order it was given before it went offline is still the one it has)
         self._why_sig[did] = sig
         self.why.append({
             "t": now.isoformat(timespec="seconds"), "did": did, "name": name,
