@@ -282,7 +282,7 @@ a{color:var(--hp-auto)}
 .steps div{padding:3px 0}.ok{color:var(--hp-ok)}.bad{color:var(--hp-err)}
 @media(max-width:430px){.chk .it{grid-template-columns:24px minmax(0,1fr)}.chk .it>:nth-child(3){grid-column:2}}
 /* (last: it must win over the rules above, #1293) */
-@media (forced-colors:active){.now{background:CanvasText}.dayrow span.on,.daypick input:checked+span,.subtabs button.on{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight}.seg-pick label:has(input:checked),.presets label:has(input:checked){border-color:Highlight;outline:2px solid Highlight}.seg-pick label:has(input:focus-visible),.presets label:has(input:focus-visible){outline:3px dashed CanvasText}}
+@media (forced-colors:active){svg text{fill:CanvasText!important}.now{background:CanvasText}.dayrow span.on,.daypick input:checked+span,.subtabs button.on{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight}.seg-pick label:has(input:checked),.presets label:has(input:checked){border-color:Highlight;outline:2px solid Highlight}.seg-pick label:has(input:focus-visible),.presets label:has(input:focus-visible){outline:3px dashed CanvasText}}
 @media(max-width:600px){.plot-x span:nth-child(2),.plot-x span:nth-child(4){display:none}.tl .row,.axis{grid-template-columns:80px 1fr}.tl .nm{font-size:12px}.two,.three{grid-template-columns:1fr}.three>.f{grid-column:auto!important}.seg-pick{grid-template-columns:repeat(2,1fr)}}
 `;
 

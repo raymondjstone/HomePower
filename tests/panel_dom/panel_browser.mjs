@@ -420,6 +420,17 @@ const hcDays = await page.evaluate(async () => {
 });
 must("high contrast: chosen days, now, the group in Settings and the form's picks can be told; the days are said in words (#1294)",
   ["goal", "group", "schedule", "now", "day", "mode"].every((k) => hcDays[k]) && hcDays.said === "Mon, Wed", JSON.stringify(hcDays));
+// the number in a ring takes the scheme's text colour, not the theme's, on the page and on the dashboard card (#1298)
+const hcText = await page.evaluate(async () => {
+  const p = window.__panel, R = p.shadowRoot, probe = document.body.appendChild(document.createElement("i")); probe.style.color = "CanvasText"; const want = getComputedStyle(probe).color; probe.remove();
+  document.documentElement.style.setProperty("--primary-text-color", "rgb(1, 2, 3)"); p._modal = null; p.tab = "overview"; p._lastHtml = null; p._render();
+  await import("/homepower-card.js"); const c = document.body.appendChild(document.createElement("homepower-card")); c.setConfig({ type: "custom:homepower-card" });
+  c.hass = { language: "en", states: { "sensor.b": { entity_id: "sensor.b", state: "75", attributes: { homepower: true, soc: 75, batteries: [] } } } }; for (let i = 0; i < 50 && !c.shadowRoot.querySelector("svg text"); i++) await new Promise((r) => setTimeout(r, 20));
+  const o = { want, page: getComputedStyle(R.querySelector(".ring text")).fill, card: getComputedStyle(c.shadowRoot.querySelector("svg text")).fill };
+  c.remove(); document.documentElement.style.removeProperty("--primary-text-color"); p.tab = "schedules"; p._lastHtml = null; p._render(); R.querySelector('[data-act="edit-schedule"]').click();
+  return o;
+});
+must("high contrast: the number in a ring has the scheme's text colour", hcText.page === hcText.want && hcText.card === hcText.want, JSON.stringify(hcText));
 // the form's mode and days with the keyboard alone (#1295)
 const at = () => page.evaluate(() => { const e = window.__panel.shadowRoot.activeElement; return e ? { name: e.name, value: e.value, on: e.checked, ring: getComputedStyle(e.name === "s-day" ? e.nextElementSibling : e.closest("label") || e).outlineStyle } : {}; });
 const tabTo = async (name) => { for (let i = 0; i < 60; i++) { const x = await at(); if (x.name === name) return x; await page.keyboard.press("Tab"); } return {}; };
