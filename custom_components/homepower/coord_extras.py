@@ -303,6 +303,9 @@ class ExtrasMixin:
         s, stopped = self.settings, self.calibration.stopped.get(did)
         if s.full_charge_now and stopped is not None and self.calibration.waiting(did, today):
             return "." + self._stopped_words(*stopped[1:])
+        if s.full_charge_now and not self._sends():
+            return ". It is not charged for it while HomePower sends nothing (paused, or a test run)." if any(
+                a.config.device_id == did and self._can_fill(a) for a in self.adapters) else "."
         if s.full_charge_now and any(a.config.device_id == did and self._can_fill(a) for a in self.adapters):
             return ": HomePower charges it to 100% at its next charge from the grid, one battery at a time."
         return ": the room kept for solar is let off it until it gets there." if s.full_charge_lift else "."
@@ -477,7 +480,7 @@ class ExtrasMixin:
             out["full_charge_now"], out["full_charge_empty"] = s.full_charge_now, s.full_charge_now and s.full_charge_empty
             if s.full_charge_now:
                 for did, row in out["full_charge"].items():
-                    if self.calibration.did == did:
+                    if self.calibration.did == did and self._sends():
                         row["phase"] = self.calibration.phase
                     elif did in self.calibration.stopped:
                         row["stopped"], row["short"] = self.calibration.stopped[did][1], self.calibration.stopped[did][2] == "short"

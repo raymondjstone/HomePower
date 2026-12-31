@@ -93,12 +93,18 @@ def test_one_that_cannot_be_filled_in_its_hours_does_not_keep_the_others_waiting
     """#1255: charged four hours a night and used up again by day, it kept its turn for good."""
     c, out = Calibration({"did": "a", "phase": CHARGE}), None
     for i in range(80 * 60):
-        soc = 20 + 50 * abs((i / 1440) % 1 - .5) * 2
+        soc = 20 + (50 if i < 2 * 1440 else 40) * abs((i / 1440) % 1 - .5) * 2      # (the best night was not the last)
         if out := c.step(60.0 * i, DAY, ["a", "b"], AB, set(), int(soc), "charge" if (i / 1440) % 1 > .5 else None):
             break
     assert out == ("a", "short", 70) and i / 60 == pytest.approx(FILL_MAX_S / 3600, abs=0.1)
     kept = Calibration(json.loads(json.dumps(c.dump())))
     assert kept.stopped == {"a": (DAY, 70.0, "short")} and kept.waiting("a", DAY)
+    # #1263: a restart on the last day does not forget how far it got
+    c = Calibration({"did": "a", "phase": CHARGE, "age": FILL_MAX_S - 120})
+    c.step(0.0, DAY, ["a"], AB, set(), 85, None)
+    c = Calibration(json.loads(json.dumps(c.dump())))
+    got = [o for i in range(5) if (o := c.step(60.0 * i, DAY, ["a"], AB, set(), 40, None))]
+    assert got == [("a", "short", 85)]
     assert c.step(9e5, DAY, ["a", "b"], AB, set(), 50, None) == ("b", "charging", None)
 
 
@@ -146,6 +152,9 @@ def test_the_extra_charge_is_not_bought_at_the_day_rate():
         res = compute(world([slow], goals=[g], **kw))
         assert res.allocs and all(x.price == 0.10 for x in res.allocs) and res.wants.get("a", Desired(Mode.HOLD)).mode is not Mode.CHARGE, (g, res.allocs)
         assert not any("room for the solar" in n for n in res.notes)
+    # #1262: nor when the goal's time is after the cheap hours, with only the day rate left before it
+    late = {**kw, "now": datetime(2026, 11, 10, 6, 0, tzinfo=timezone.utc)}
+    assert not compute(world([slow], goals=[goal(target_soc=50, by=time(8))], **late)).allocs
     # the user's own level is still reached, at any price
     assert any(x.price == 0.30 for x in compute(world([slow], goals=[goal(target_soc=95)], **kw)).allocs)
     # one price all day: nothing to wait for
@@ -183,7 +192,7 @@ def test_emptied_into_the_house_below_its_minimum_and_never_exported():
 
 
 @pytest.mark.parametrize("kw", [
-    {"backup_active": True}, {"backup_active": True, "soc": 90}, {"grid_event": True}, {"load_blocks": {"discharge"}}, {"reserve_floor_pct": 50}, {"grid_w": None},
+    {"backup_active": True}, {"backup_active": True, "soc": 90}, {"grid_event": True}, {"load_blocks": {"discharge"}}, {"reserve_floor_pct": 50}, {"grid_w": None}, {"grid_fresh": False},
     {"price_now": -0.01, "settings": Settings(paid_import=True)}, {"away": True, "settings": Settings(away_rest_pct=60)},
     {"goals": [goal(id=GOAL_ID)]}, {"overrides": {"a": Desired(Mode.CHARGE, 500)}},
     {"d": dev("a", soc=40, modes={Mode.CHARGE, Mode.HOLD, Mode.AUTO})}, {"d": dev("a", online=False)},
@@ -211,6 +220,8 @@ def test_beside_other_batteries_it_covers_the_house_alone():
     assert pair(dev("b", soc=60), grid_w=800.0, settings=zero, cheap_now=True).wants["b"].mode is Mode.DISCHARGE
     # sun to spare still goes into the other one
     assert pair(dev("b", soc=60), grid_w=-900.0, settings=zero).wants["b"].mode is Mode.CHARGE
+    # a monitor-only one is told nothing, so the other still follows the meter
+    assert pair(dev("b", soc=60), a=replace(dev("a", soc=60), controllable=False), grid_w=800.0, settings=zero).wants["b"].mode is Mode.DISCHARGE
     # told something else by hand: neither emptied, nor counted on
     hand = pair(dev("b", soc=60), grid_w=800.0, settings=zero, overrides={"a": Desired(Mode.HOLD)})
     assert hand.wants["b"].mode is Mode.DISCHARGE

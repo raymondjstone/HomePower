@@ -178,3 +178,7 @@ def test_a_battery_being_emptied_is_shown_so_over_its_schedules():
     assert [(s.mode, s.source, (s.start - now) / timedelta(hours=1), (s.end - now) / timedelta(hours=1)) for s in got["a"]] == [
         ("discharge", "emptying", 0, 3.5), ("hold", "emptying", 3.5, 9.5), ("discharge", "emptying", 9.5, 12)]
     assert {s.source for s in got["b"]} == {"schedule s"}
+    # while importing is paid for, it is not emptied
+    paid = [(now + timedelta(hours=1), now + timedelta(hours=2))]
+    got = preview(rows, ["a"], now, hours=24, empty=("a", now + timedelta(hours=12)), cheap=cheap, paid=paid)["a"]
+    assert [((s.start - now) / timedelta(hours=1), (s.end - now) / timedelta(hours=1)) for s in got if s.source == "emptying"][:2] == [(0, 1), (2, 3.5)], got

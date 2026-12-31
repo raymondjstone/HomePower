@@ -107,6 +107,7 @@ class ReportsMixin:
         _price_now: Any
         _price_slots: Any
         _cheap_spans: Any
+        cheap_ahead: Any
         emptying_until: Any
         _rates: Any
         octopus_lines: Any
@@ -442,8 +443,7 @@ class ReportsMixin:
                                       and c.caps.power_control and c.caps.max_discharge_w > 0},
                              paid=paid, paid_w={did: c.caps.max_charge_w for did, c in cfgs.items()
                                                 if Mode.CHARGE in c.caps.supported_modes and c.caps.max_charge_w > 0},
-                             empty=self.emptying_until(), cheap=[(datetime.fromisoformat(x["start"]), datetime.fromisoformat(x["end"]))
-                                                                  for x in self._cheap_spans(now, hours)], **kw)
+                             empty=(empty := self.emptying_until()), cheap=self.cheap_ahead(now, hours) if empty else None, **kw)
         unit = self._unit(self._rates())
         return {
             "segments": {d: [{"start": s.start.isoformat(), "end": s.end.isoformat(), "mode": s.mode,

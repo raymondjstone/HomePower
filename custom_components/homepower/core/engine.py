@@ -189,13 +189,15 @@ def _fills(w: World, d: DevIn) -> bool:
     return d.config.device_id == w.fill and not (w.away and w.away_long and w.settings.away_rest_pct)
 
 
-def _fill_level(d: DevIn, slots: list[Slot], w: World) -> int:
-    """How far a full charge goes by the deadline: to the top, as far as the half-hours no dearer than the average allow. It can
+def _fill_level(d: DevIn, slots: list[Slot], w: World, deadline: datetime) -> int:
+    """How far a full charge goes by the deadline: to the top, as far as the half-hours no dearer than the day's average allow. It can
     wait for another night; bought at the day rate, a point at a time, the battery only gave each one back to the house (#1256)."""
     top = _full_at(d)
     if not slots:
         return top
-    mean = sum(s.price for s in slots) / len(slots)
+    # (the average of the whole day up to the deadline: of what is left of it after the cheap hours, the day rate is the average, #1262)
+    day = w.rates.slots_between(min(w.now, deadline - timedelta(days=1)), deadline) if w.rates is not None else slots
+    mean = sum(s.price * (s.end - s.start).total_seconds() for s in day) / sum((s.end - s.start).total_seconds() for s in day)
     wh = sum((s.end - max(s.start, w.now)).total_seconds() / 3600 for s in slots if s.price <= mean + 1e-9) * d.config.caps.max_charge_w
     gain = wh * w.efficiency.get(d.config.device_id, 0.92) / max(1, d.config.caps.capacity_wh) * 100
     return min(top, int(_soc(d) + gain))
@@ -203,9 +205,10 @@ def _fill_level(d: DevIn, slots: list[Slot], w: World) -> int:
 
 def _empties(w: World, d: DevIn) -> bool:
     """Is it emptied into the house now, before its full charge (#1250)? Whatever its charge is kept for comes first: a power
-    cut, a grid event (and the charge before one), a dull or frosty day, a busy load, being paid to import."""
+    cut, a grid event (and the charge before one), a dull or frosty day, a busy load, being paid to import. Without a meter that
+    can be steered by it goes on as usual (#1260)."""
     caps, act = d.config.caps, d.actual
-    return (d.config.device_id == w.empty and w.empty not in w.overrides and act.online and act.soc is not None and not act.off_grid and w.grid_w is not None
+    return (d.config.device_id == w.empty and w.empty not in w.overrides and act.online and act.soc is not None and not act.off_grid and w.grid_w is not None and w.grid_fresh
             and Mode.DISCHARGE in caps.supported_modes and caps.power_control and caps.max_discharge_w > 0
             and not (w.backup_active or w.grid_event or "discharge" in w.load_blocks or w.reserve_floor_pct > caps.min_soc)
             and not (w.settings.paid_import and w.price_now is not None and w.price_now < 0)
@@ -390,7 +393,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             res.notes.append(f"goal '{g.id}': away, so it charges no higher than the rest level, {rested}%")
 
         slots = w.rates.slots_between(w.now, deadline) if g.source != "solar" and w.rates is not None else []
-        fill_to = next((_fill_level(d, slots, w) for d in devs if _fills(w, d)), 0)
+        fill_to = next((_fill_level(d, slots, w, deadline) for d in devs if _fills(w, d)), 0)
 
         def tgt(d: DevIn, target: int = target, fill_to: int = fill_to) -> int:
             # grid charging stops short of the battery's room-for-solar ceiling; solar-only charging may fill it, and so may the

@@ -39,11 +39,11 @@ class Calibration:
             if isinstance(k, str) and isinstance(v, list) and len(v) in (2, 3) and is_day(v[0])}
         self._level: float | None = None        # where it got to, and how long it has been told to go on since
         self._told_s = 0.0
-        self._top = 0.0                         # the highest it got to since its charge was due
+        self._top = max(0.0, finite(d.get("top"))) if ok else 0.0        # the highest it got to since its charge was due (#1263)
         self._last: float | None = None
 
     def dump(self) -> dict[str, Any]:
-        return {"did": self.did, "phase": self.phase, "emptied": self.emptied, "age": self.age,
+        return {"did": self.did, "phase": self.phase, "emptied": self.emptied, "age": self.age, "top": self._top,
                 "stopped": {k: list(v) for k, v in self.stopped.items()}}
 
     def forget(self, did: str) -> None:
@@ -66,9 +66,9 @@ class Calibration:
     def step(self, now_s: float, today: str, due: Iterable[str], free: set[str], can_empty: set[str], soc: float | None,
              told: str | None, bottom: float = 0.0) -> tuple[str, str, float | None] | None:
         """One cycle. `due`: the batteries overdue a full charge; `free`: those that can be told to charge now; `can_empty`: those
-        to be emptied first; `soc` and `told` ("charge", "discharge" or None: also while energy does flow that way) are of the battery whose turn it is, and `bottom` the level its own
-        settings let it go no lower than. Returns what
-        changed: (battery, "emptying" / "charging" / "empty" / "not_empty" / "full" / "stopped" / "short", its level), or None."""
+        to be emptied first; `soc` and `told` ("charge", "discharge" or None: also while energy does flow that way) are of the
+        battery whose turn it is, and `bottom` the level its own settings let it go no lower than. Returns what changed:
+        (battery, "emptying" / "charging" / "empty" / "not_empty" / "full" / "stopped" / "short", its level), or None."""
         late = list(due)
         dt = 0.0 if self._last is None else min(MAX_STEP_S, max(0.0, now_s - self._last))
         self._last = now_s

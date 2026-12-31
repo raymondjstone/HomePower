@@ -923,6 +923,27 @@ class PricesMixin:
         return [{"start": x.start.isoformat(), "end": x.end.isoformat()}         # (cut where a window begins off the half-hour: #721)
                 for x in only.slots_between(lo, later(lo, timedelta(hours=hours))) if x.price == 0.0]
 
+    def cheap_ahead(self, now: datetime, hours: int) -> list[tuple[datetime, datetime]]:
+        """The times over the next `hours` that will count as cheap (`_is_cheap`), for a plan that depends on it (#1264): with
+        half-hourly prices those are not the cheap hours typed in. Where a price is not known yet, the typed hours tell."""
+        rates = self._rates()
+        if rates is None:
+            return []
+        lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0).astimezone(timezone.utc)
+        end = now.astimezone(timezone.utc) + timedelta(hours=hours)
+        # (cut wherever a price or the typed hours change, on the half-hour or not)
+        typed = {datetime.fromisoformat(x[k]).astimezone(timezone.utc) for x in self._cheap_spans(now, hours) for k in ("start", "end")}
+        edges = sorted({lo + timedelta(minutes=30 * i) for i in range(2 * hours + 1)} | typed
+                       | {s.start for s in rates.slots_between(lo.astimezone(now.tzinfo), end.astimezone(now.tzinfo))})
+        edges = [x for x in edges if x < end]
+        out: list[tuple[datetime, datetime]] = []
+        for a, b in zip(edges, [*edges[1:], end]):
+            t = a.astimezone(now.tzinfo)
+            price = self._price_now(rates, t)
+            if rates.in_cheap_window(t.time()) if price is None else self._is_cheap(rates, t, price):
+                out.append((a, b))
+        return out
+
     def _price_slots(self, now: datetime, hours: int) -> list[dict[str, Any]]:
         rates = self._rates()
         if rates is None:

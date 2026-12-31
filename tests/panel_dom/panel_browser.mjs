@@ -219,6 +219,9 @@ for (const tab of tabs) {
   await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
   await page.setViewportSize({ width: 320, height: 640 });       // a small phone, or one with larger text (#858)
   must(`narrow phone, tab ${tab}: fits the width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2));
+  if (tab === "settings") must("narrow phone: every group of settings fits the width (#1261)", !(await page.evaluate(() => { const p = window.__panel, was = p._setSub;
+    const wide = [...p.shadowRoot.querySelectorAll(".setpane")].map((e) => e.dataset.sub).filter((s) => { p._setSub = s; p._render(); return document.documentElement.scrollWidth > document.documentElement.clientWidth + 2; });
+    p._setSub = was; p._render(); return wide.join(", "); })));
   must(`narrow phone, tab ${tab}: a long name without spaces fits too (#1103)`, await page.evaluate(() => {      // (put in place of the names in headings and rows)
     const put = [...window.__panel.shadowRoot.querySelectorAll(".chk .it > div, .card h2, .legend button.lg")].map((e) => { const n = document.createTextNode("Solarbatterie_Dachgeschosswohnung"); e.prepend(n); return n; });
     const fits = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2;

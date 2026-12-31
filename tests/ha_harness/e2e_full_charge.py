@@ -6,7 +6,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
 import asyncio, json, tempfile
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta
 from types import MappingProxyType, SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 from custom_components.homepower.manager import HomePowerManager
 from custom_components.homepower.coordinator import HomePowerCoordinator
 from custom_components.homepower.core.models import Actual, Desired, Mode
+from custom_components.homepower.core.rates import RateTable, Slot
 
 
 async def main():
@@ -62,7 +63,8 @@ async def main():
     assert cal.did == "a" and coord._full_world() == {"fill": "a", "refill": False} and coord._full_due("a", now), cal.dump()
     g = coord._full_goal(now)
     assert g.target_soc == 100 and g.by == time(5, 30) and g in coord._grid_goals(now)
-    assert any(x.goal == "full charge" for x in coord.last_result.allocs), coord.last_result
+    if not time(5) < now.time() < time(5, 30):                        # (in the last minutes of the cheap hours it waits for the next night)
+        assert any(x.goal == "full charge" for x in coord.last_result.allocs), coord.last_result
     row = coord.extras_view(now, coord._rates())["full_charge"]["a"]
     assert row["phase"] == "charge" and row["overdue"], row
     json.dumps(coord.view()["advice"])
@@ -79,6 +81,8 @@ async def main():
     await mgr.delete_schedule("s")
     assert coord._full_goal(now) is not None
     real = coord._rates
+    coord._rates = lambda: SimpleNamespace(offpeak_end=None)
+    assert coord._full_goal(now).by == time(7)                        # no cheap hours to go by
     coord._rates = lambda: None
     assert coord._full_goal(now) is None                              # no prices to choose by
     coord._rates = real
@@ -88,6 +92,11 @@ async def main():
     before = cal.dump()
     save(dry_run=True)
     coord._calibrate(now + timedelta(days=3), act)
+    assert "while HomePower sends nothing" in coord._full_plan_words("a", today)
+    assert "phase" not in coord.extras_view(now, coord._rates())["full_charge"]["a"]
+    coord.adapters[0].config.extra["control_enabled"] = False         # monitor-only: it would not be charged anyway
+    assert coord._full_plan_words("a", today) == "."
+    coord.adapters[0].config.extra["control_enabled"] = True
     save(dry_run=False)
     assert cal.dump() == before
     # ---- full at 99 % by the reminder, but on its way to 100: it goes on; then full, once
@@ -111,8 +120,8 @@ async def main():
     # ---- takes no more at 90 %: said once, with where to look; the reminder repeats it, and it is left for a week
     coord.full_charge.last = {}
     act["a"] = Actual(online=True, soc=90.0, power_w=0.0)
-    for i in range(130):
-        coord._calibrate(now + timedelta(minutes=i), act)
+    for i in range(130):                                              # (up to now: run late in the evening, today stays today)
+        coord._calibrate(now + timedelta(minutes=i - 129), act)
     await hass.async_block_till_done()
     assert cal.did is None and cal.stopped["a"][1] == 90 and "took no more at 90%" in words()[-1], words()[-2:]
     assert "charge limit in the battery's own app" in sent[-1], sent[-1]
@@ -153,9 +162,38 @@ async def main():
     assert coord.extras_view(now, coord._rates())["full_charge_empty"] is True
     pv = coord.preview_view()["segments"]["a"]
     assert {x["source"] for x in pv} == {"emptying"} and "discharge" in {x["mode"] for x in pv}, pv
+    # #1264: with half-hourly prices it is held whenever the price is below the day's average, and the plan says so
+    lo = dt_util.now().replace(minute=0, second=0, microsecond=0)
+    slots = [Slot(lo + timedelta(minutes=30 * i), lo + timedelta(minutes=30 * i + 30), (0.10, 0.30)[i // 4 % 2]) for i in range(60)]
+    coord._rates = lambda: RateTable(slots=slots)
+    pv = coord.preview_view()["segments"]["a"]
+    assert {x["mode"] for x in pv} == {"discharge", "hold"}, pv
+    for x in pv:
+        t = datetime.fromisoformat(x["start"]) + timedelta(seconds=1)
+        assert (x["mode"] == "hold") is bool(coord._is_cheap(coord._rates(), t, coord._price_now(coord._rates(), t))), x
+    ahead = coord.cheap_ahead(dt_util.now(), 40)                      # past the last price known, by the cheap hours typed in, if any
+    assert ahead and max(b for _, b in ahead) <= slots[-1].end, ahead[-1]
+    coord._rates = lambda: RateTable(offpeak_start=time(6, 30), offpeak_end=time(17, 15))      # hours off the half-hour, no prices
+    ahead = coord.cheap_ahead(dt_util.now().replace(hour=1), 24)
+    assert dt_util.as_local(max(b for _, b in ahead)).time() == time(17, 15), ahead[-1]
+    coord._rates = lambda: None
+    assert coord.cheap_ahead(dt_util.now(), 24) == []
+    coord._rates = real
     again = HomePowerCoordinator(hass, entry, mgr, *mgr.build())      # a restart half way
     again._init_extras(json.loads(json.dumps(coord.extras_dump())))
     assert again.calibration.did == "a" and again.calibration.phase == "empty"
+    # what it gives counts as following, however slowly; and its own reserve is as low as it goes
+    st.desired, act["a"] = Desired(Mode.DISCHARGE, 200), Actual(online=True, soc=60.0, power_w=-200.0)
+    for i in range(300):
+        coord._calibrate(now + timedelta(minutes=i), act)
+    assert cal.phase == "empty" and (coord.emptying_until()[1] - dt_util.utcnow()).total_seconds() < 44 * 3600
+    kept = cal.dump()
+    act["a"] = Actual(online=True, soc=20.0, power_w=-200.0)
+    mgr.kept_back = lambda did: 20
+    coord._calibrate(now + timedelta(minutes=300), act)
+    assert cal.phase == "charge" and words()[-1].startswith("emptied at 20%"), words()[-1]
+    del mgr.kept_back
+    cal.phase, cal.emptied, cal.age = "empty", kept["emptied"], 0.0
     act["a"] = Actual(online=True, soc=1.0, power_w=-200.0)
     coord._calibrate(now + timedelta(minutes=1), act)
     assert coord._full_world() == {"fill": "a", "refill": True} and words()[-1].startswith("emptied at 1%"), words()[-1]
