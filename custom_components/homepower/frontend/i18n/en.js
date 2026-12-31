@@ -984,6 +984,7 @@ export default {
  "insights.h_min": "{p0} h {p1} min",
  "insights.has_been_cheaper_than_for_the": "{p0} has been cheaper than {p1} for the last {months} months running (about {cur}{p2} less in total).",
  "insights.health": "health {soh}%",
+ "insights.held_or_charging_as_homepower_told_it": "held or charging, as HomePower told it",
  "insights.history": "History {rng}",
  "insights.homepower_could_not_read_your_energy": " (HomePower could not read your Energy dashboard's set-up, so it cannot say which are in it.)",
  "insights.homepower_counted": "HomePower counted",

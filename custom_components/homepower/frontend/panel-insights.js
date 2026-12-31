@@ -106,7 +106,7 @@ export default (U) => {
         _t("insights.what_went_in_less_what_came", { p0: A.efficient_first ? _t("insights.the_most_efficient_battery_is_used") : _t("insights.settings_advice_and_extras_can_use") }));
     }
     if (A.peak_import) {
-      const causes = { reserve: _t("insights.at_its_lowest_allowed_charge"), limit: _t("insights.already_giving_all_it_can"), fixed_output: _t("insights.a_fixed_output_below_the_house"), not_discharging: _t("insights.not_discharging_its_own_schedule_or"), following: _t("insights.following_the_house") };
+      const causes = { reserve: _t("insights.at_its_lowest_allowed_charge"), limit: _t("insights.already_giving_all_it_can"), fixed_output: _t("insights.a_fixed_output_below_the_house"), not_discharging: _t("insights.not_discharging_its_own_schedule_or"), following: _t("insights.following_the_house"), told: _t("insights.held_or_charging_as_homepower_told_it") };
       const rows = A.peak_import.map((r) => `<tr><td class="nw">${esc(fmtDay(r.day))}</td><td>${r.kwh} kWh</td><td>${money(r.cost)}</td><td>${esc(r.from)}</td><td>${r.stored_kwh} kWh</td><td>${Object.entries(r.causes).filter(([, c]) => c).map(([did, c]) => `${name(did)}: ${causes[c]}`).join("<br>")}</td></tr>`).join("");
       out += card("mdi:transmission-tower-import", _t("insights.standard_rate_import_with_charge_stored"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.imported")}</th><th>${_t("insights.cost")}</th><th>${_t("insights.from")}</th><th>${_t("insights.stored_then")}</th><th>${_t("insights.why_the_batteries_did_not_cover")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.none_in_the_last_week")}</p>`,
         _t("insights.grid_energy_bought_outside_the_cheap"));

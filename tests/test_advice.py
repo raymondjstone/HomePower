@@ -80,6 +80,7 @@ def test_import_cause():
     assert import_cause(11, 10, 0, 1000) == "reserve"
     assert import_cause(50, 10, -950, 1000) == "limit"
     assert import_cause(50, 10, -400, 1000) == "fixed_output"
+    assert import_cause(50, 10, 0, 1000, told=True) == "told" and import_cause(11, 10, 0, 1000, told=True) == "reserve"      # (#1233)
     assert import_cause(50, 10, 0, 0) == "not_discharging" and import_cause(50, 10, None, 1000) == "not_discharging"
 
 

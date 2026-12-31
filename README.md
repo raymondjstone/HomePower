@@ -1405,7 +1405,7 @@ small), so a card has something to show the day it is switched on.
 - **Standard-rate import with charge stored** (Insights): each day's grid energy bought outside the cheap hours while
   at least 1 kWh was stored above the batteries' lowest levels, what it cost, from when, how much was stored, and why each
   battery was not covering it: at its lowest allowed charge, already giving all it can, a fixed output below the house's
-  use, following the house a few seconds behind, or not discharging (its own schedule or mode). Optionally a message the first time it passes 0.5 kWh in a day.
+  use, following the house a few seconds behind, held or charging because HomePower told it to, or not discharging (its own schedule or mode). Optionally a message the first time it passes 0.5 kWh in a day.
 - **Overnight charge for the next day** (Insights): the charge level that covers the usual use from the end of the cheap
   rate to its next start, less the solar forecast that reaches the batteries, plus a margin (15 % by default) and what the
   batteries lose giving it back (once their round trip has been measured), on top of their lowest level, against the levels the batteries have really reached lately. With monitor-only batteries it is

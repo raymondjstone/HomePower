@@ -8,6 +8,7 @@ sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
 import asyncio, json, tempfile
 from datetime import datetime, time, timedelta
+from dataclasses import replace
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -20,7 +21,8 @@ from custom_components.homepower.coordinator import HomePowerCoordinator
 from custom_components.homepower import websocket_api as H
 from custom_components.homepower import coord_advice as CA
 from custom_components.homepower.core.advice import HouseNights
-from custom_components.homepower.core.models import Actual
+from custom_components.homepower.core.models import Actual, Desired, Mode
+from custom_components.homepower.core.reconcile import Decision
 from custom_components.homepower.core.rates import RateTable, Slot
 from custom_components.homepower.sensor import UnmeteredLoad
 
@@ -110,6 +112,15 @@ async def main():
     day = now.strftime("%Y-%m-%d")
     assert abs(coord.losses.days[day]["a"]["in"] - 2.0) < 0.01 and coord.peak_import.days[day]["kwh"] == 1.0, (coord.losses.days, coord.peak_import.days)
     assert coord.peak_import.days[day]["causes"]["a"] == {"fixed_output": 1}
+    # one HomePower holds itself is not said to be on its own schedule (#1233)
+    st, still = coord._snap.devices["a"], Actual(online=True, soc=60, power_w=0)
+    was = st.desired, st.decision
+    st.desired, st.decision = Desired(Mode.HOLD), Decision.OK
+    for i, act in enumerate((still, replace(still, protected=True))):       # (protected: it is sent nothing)
+        t["grid_in"] += 1.0
+        coord._watch_advice(now, 1250.0 + i, {"a": act}, flat)
+    st.desired, st.decision = was
+    assert coord.peak_import.days[day]["causes"]["a"] == {"fixed_output": 1, "told": 1, "not_discharging": 1}, coord.peak_import.days
     # a battery not reading: the day's top and bottom level are not taken from the others' (#553)
     real_comb = coord._combined
     before = list(coord.nights.days[day]["soc"] or [])

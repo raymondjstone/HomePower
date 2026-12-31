@@ -280,17 +280,19 @@ class PowerEff:
 
 # ---------------------------------------------------------------- import at the standard rate while charge is stored (#257)
 
-CAUSES = ("reserve", "limit", "fixed_output", "not_discharging", "following")
+CAUSES = ("reserve", "limit", "fixed_output", "not_discharging", "following", "told")
 # "following" is counted when the output has just moved. On four real batteries an output that follows the house moves in 5 to 30 %
 # of the readings and a fixed one in 1 % at most, so this share of them tells the two apart (#874).
 FOLLOWS_W, FOLLOWS_SHARE, FOLLOWS_OF, FOLLOWS_MIN = 50.0, 0.15, 0.04, 3
 CAUSE_TEXT = {"reserve": "at its lowest allowed charge", "limit": "already giving all it can",
               "fixed_output": "giving a fixed output below the house's use", "not_discharging": "not discharging (its own schedule or mode)",
-              "following": "following the house's use, a few seconds behind"}
+              "following": "following the house's use, a few seconds behind", "told": "held or charging, as HomePower told it"}
 
 
-def import_cause(soc: float | None, floor_pct: float, power_w: float | None, max_discharge_w: float, was_w: float | None = None) -> str | None:
-    """Why a battery is not covering the house's import: None when it cannot tell (no charge level). `was_w`: its power a cycle ago."""
+def import_cause(soc: float | None, floor_pct: float, power_w: float | None, max_discharge_w: float, was_w: float | None = None,
+                 told: bool = False) -> str | None:
+    """Why a battery is not covering the house's import: None when it cannot tell (no charge level). `was_w`: its power a cycle ago;
+    `told`: HomePower has it on Hold or charging, so its own app is not where to look (#1233)."""
     if soc is None:
         return None
     if soc <= floor_pct + 2:
@@ -301,7 +303,7 @@ def import_cause(soc: float | None, floor_pct: float, power_w: float | None, max
     was = -(was_w or 0.0)
     if min(p, was) > 30 and abs(p - was) > max(FOLLOWS_W, FOLLOWS_SHARE * max(p, was)):
         return "following"
-    return "fixed_output" if p > 30 else "not_discharging"
+    return "fixed_output" if p > 30 else "told" if told else "not_discharging"
 
 
 class PeakImport:

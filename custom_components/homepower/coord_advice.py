@@ -22,7 +22,7 @@ from .core import recent
 from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, import_cause,
                           max_gust, night_low, night_of, outage_window, peak_text, sized_target, storm_from_number, yearly_cost)
 from .core.meter import POWER_W, in_kwh, unit_key
-from .core.models import Actual
+from .core.models import Actual, Mode
 from .core.rates import RateTable, to_main_units
 from .core.weather import to_celsius
 from .coord_base import ASK_AGAIN_S, _LOGGER, _real, answer
@@ -60,6 +60,7 @@ class AdviceMixin:
         socket_readings: dict[str, dict[str, Any]]
         _event_state: dict[str, Any]
         _cheap_now: bool | None
+        _commanded: Any
         _price_now: Any
         _unit: Any
         _rates: Any
@@ -153,7 +154,8 @@ class AdviceMixin:
             if act.soc is not None:
                 floor = self._floor_pct(a)
                 usable += max(0.0, act.soc - floor) / 100 * c.capacity_wh / 1000
-                causes[did] = import_cause(act.soc, floor, act.power_w, c.max_discharge_w, self._advice_was.get(did))
+                causes[did] = import_cause(act.soc, floor, act.power_w, c.max_discharge_w, self._advice_was.get(did),
+                                           self._commanded(did) in (Mode.HOLD, Mode.CHARGE) and not act.protected)
         self._advice_was = {did: act.power_w for did, act in actuals.items() if act.online}
         grid_kwh = self._step("grid_in")
         self.peak_import.add(now, grid_kwh, price, self._cheap_now, usable, causes)
