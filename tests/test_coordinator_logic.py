@@ -110,6 +110,38 @@ def test_effective_config_uses_the_measured_rate_and_drops_charge_that_does_not_
     assert c._effective_config(anker) is anker                       # batteries with a power setpoint are left alone
 
 
+def test_the_decision_log_marks_only_what_is_not_sent():
+    """Why it did that (#1246): an order that waits, or is only planned, is marked; giving a battery back is sent whatever is off."""
+    c = bare()
+    c._retry_handback = set()
+    c.manager.safe = False
+    c.__class__ = type("Logs", (type(c),), {"paused": False})
+    cfg, on = eco_cfg(), Actual(online=True, soc=40, power_w=0, mode=Mode.AUTO)
+    a = FakeAdapter(cfg, on)
+    st = coordinator.DeviceStatus(actual=on, reason="schedule x")
+
+    def said(mode, act=on, **over):
+        st.desired = None if mode is None else Desired(mode, 2000 if mode is Mode.CHARGE else None)
+        kept = {k: getattr(c, k) for k in over}
+        for k, v in over.items():
+            setattr(c, k, v)
+        try:
+            return c._why_unsent(a, st, act)
+        finally:
+            for k, v in kept.items():
+                setattr(c, k, v)
+    dry = types.SimpleNamespace(dry_run=True)
+    assert said(None) == "" and said(Mode.CHARGE) == "waiting"                              # its first command waits to be allowed
+    assert said(Mode.CHARGE, Actual(online=True, soc=40, power_w=0, protected=True)) == "protected"
+    c.manager.confirmed.add("e")
+    assert said(Mode.CHARGE) == "" and said(Mode.CHARGE, paused=True) == "paused" and said(Mode.CHARGE, settings=dry) == "test_run"
+    assert said(Mode.AUTO, settings=dry) == "" and said(Mode.AUTO, paused=True) == "paused"
+    st.release_pending = True
+    assert said(Mode.AUTO, paused=True) == "paused" and said(Mode.AUTO, paused=True, _retry_handback={"e"}) == ""
+    cfg.extra["control_enabled"] = False
+    assert said(Mode.AUTO) == "" and said(Mode.CHARGE) == "monitor_only"
+
+
 def test_the_first_command_to_an_unproven_battery_waits_for_the_user():
     async def go():
         c = bare()

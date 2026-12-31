@@ -109,7 +109,8 @@ export default (U) => {
       <div class="steps" id="scan-${esc(id)}" style="margin-top:8px">${this._scans && this._scans[id] ? this._scans[id].html || "" : ""}</div>
       <div class="steps" id="test-${esc(id)}" style="margin-top:8px">${this._tests && this._tests[id] ? this._tests[id] : ""}</div></div>`).join("");
     const ev = (dg.events || []).slice().reverse().slice(0, 40).map(([t, id, m]) => `<div><span class="t">${esc(this._logTime(t))}</span> <b>${esc(this._logWho(id))}</b> ${esc(m)}</div>`).join("");
-    const unsent = { monitor_only: _t("diag.planned_not_sent_monitor_only"), paused: _t("diag.planned_not_sent_paused"), test_run: _t("diag.planned_not_sent_test_run") };
+    const unsent = { monitor_only: _t("diag.planned_not_sent_monitor_only"), paused: _t("diag.planned_not_sent_paused"), test_run: _t("diag.planned_not_sent_test_run"),
+      waiting: _t("diag.planned_not_sent_waiting"), protected: _t("diag.planned_not_sent_protected") };
     const dec = (dg.decisions || []).map((e) => {
       const i = e.inputs || {};
       const bits = [i.charge_pct != null ? _t("diag.charge", { p0: Math.round(i.charge_pct) }) : "", i.grid_w != null ? _t("diag.grid_power", { p0: fmtW(i.grid_w) }) : "", i.price_now != null ? _t("diag.price_now", { p0: i.price_now }) : "",

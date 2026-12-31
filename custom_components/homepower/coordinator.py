@@ -471,12 +471,35 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def _condition_ok(self, entity_id: str) -> bool:
         return self._entity_on(entity_id)
 
-    def _note_decision(self, did: str, name: str, st: DeviceStatus, act: Actual, world: World, res: Result, grid: float | None, now: datetime) -> None:
+    def _may_hand_back(self, a: DeviceAdapter, st: DeviceStatus) -> bool:
+        """Giving a battery back to its own control: sent although it is monitor-only, paused or in safe mode?"""
+        return (st.desired is not None and st.desired.mode is Mode.AUTO and st.release_pending
+                and (not a.config.extra.get("control_enabled", True) or a.config.device_id in self._retry_handback or self.manager.safe))
+
+    def _unproven(self, a: DeviceAdapter) -> bool:
+        """A battery whose control is unproven: its first command waits for the user."""
+        did = a.config.device_id
+        return not a.config.caps.power_control and did not in self.manager.confirmed and not (self.manager.tests.get(did) or {}).get("ok")
+
+    def _why_unsent(self, a: DeviceAdapter, st: DeviceStatus, act: Actual) -> str:
+        """Why the order is only planned and not sent to the battery now (#1246); "" when it is sent."""
+        if st.desired is None or self._may_hand_back(a, st):
+            return ""
+        if not a.config.extra.get("control_enabled", True):
+            return "monitor_only"
+        if self.paused:
+            return "paused"
+        if act.protected:
+            return "protected"
+        if st.desired.mode is Mode.AUTO:
+            return ""
+        return "test_run" if self.settings.dry_run else "waiting" if self._unproven(a) else ""
+
+    def _note_decision(self, a: DeviceAdapter, st: DeviceStatus, act: Actual, world: World, res: Result, grid: float | None, now: datetime) -> None:
         """Remember what a battery was told to do, why, and the readings behind it (Diagnostics > Why it did that). Only
         a change is recorded, and power is rounded so a zero-import battery adjusting by a few watts is not a change."""
-        d = st.desired
-        # why it is only a plan, not something the battery was told (#1246)
-        unsent = "" if d is None else "monitor_only" if did in self._watched_only() else "paused" if self.paused else "test_run" if self.settings.dry_run else ""
+        did, name, d = a.config.device_id, a.config.name, st.desired
+        unsent = self._why_unsent(a, st, act)
         sig = (d.mode.value if d else None, round((d.power_w or 0) / 500) if d else 0, st.reason, unsent)
         if self._why_sig.get(did) == sig:
             return
@@ -844,7 +867,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 # still to be handed back (it did not answer when safe mode was switched on): whatever the plan wants of it (#824)
                 st.desired, st.reason, st.guard_held = Desired(Mode.AUTO), "handing back to the battery", False
             try:
-                self._note_decision(did, a.config.name, st, actuals[did], world, res, grid, now)
+                self._note_decision(a, st, actuals[did], world, res, grid, now)
             except Exception:  # noqa: BLE001 - the decision log is for people: a bug there must not stop control of this or the next battery
                 self._log_failure(f"decision log {did}", "could not record the decision for %s", did)
             if st.desired is None:  # nothing manages it: device runs its own logic
@@ -856,9 +879,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if st.desired.mode is Mode.AUTO and st.actual.online and st.actual.could_be(Mode.AUTO) and did not in self.testing:
                 self._set_release(did, st, False)  # handed back and confirmed
             control_on = bool(a.config.extra.get("control_enabled", True))
-            handing_back = st.desired.mode is Mode.AUTO and st.release_pending     # giving a battery back is always safe to send
-            may_hand_back = handing_back and (not control_on or did in self._retry_handback or self.manager.safe)
-            if did in self.testing or ((self.paused or not control_on) and not may_hand_back):
+            if did in self.testing or ((self.paused or not control_on) and not self._may_hand_back(a, st)):
                 st.decision = None  # monitor-only / paused / being tested: read and report, never write
                 if did not in self.testing:     # nothing is being sent, so "not following" / "failed" no longer apply
                     st.unconfirmed, st.last_error = 0, None
@@ -1124,8 +1145,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             st.last_command = {"at": dt_util.now().isoformat(), "mode": want.mode.value, "power_w": want.power_w, "result": "dry run: not sent"}
             self._log_unsent(did, st, "dry run", want, f"{st.reason or 'plan'}: DRY RUN: would send {what}")
             return
-        if (not a.config.caps.power_control and want.mode is not Mode.AUTO and did not in self.manager.confirmed
-                and not (self.manager.tests.get(did) or {}).get("ok")):
+        if want.mode is not Mode.AUTO and self._unproven(a):
             st.awaiting_confirm = True        # a battery whose control is unproven: the first command waits for the user
             self._log_unsent(did, st, "confirm", want, f"waiting for you to allow the first {want.mode.value} command (button on the battery's card), or pass Test control")
             return
