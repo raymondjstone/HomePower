@@ -823,7 +823,7 @@ class ReportsMixin:
 
     def _goal_ranges(self, now: datetime, actuals: dict[str, Actual]) -> dict[str, Any]:
         """Each enabled goal with a deadline ahead: where its batteries are likely to finish (core/confidence.py), or None
-        while too little charging has been recorded to say."""
+        while too little charging has been recorded to say. Only those it is sent to: nothing of a goal for monitor-only ones (#1243)."""
         from .core.confidence import charge_ratios, goal_range
         from .core.goals import next_deadline
 
@@ -832,7 +832,9 @@ class ReportsMixin:
             deadline = next_deadline(g, now) if g.enabled else None
             if deadline is None:
                 continue
-            ids = {a.config.device_id for a in self.adapters if g.covers(a.config.device_id)}
+            ids = {a.config.device_id for a in self.adapters if g.covers(a.config.device_id)} - self._watched_only()
+            if not ids:
+                continue
             caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters if a.config.device_id in ids}
             online = {d: act for d in ids if (act := actuals.get(d)) is not None and act.online and act.soc is not None}
             cap = sum(caps[d] for d in online)

@@ -593,6 +593,10 @@ async def planning_extras(h):
     r = coord._goal_ranges(now, acts)["G"]
     assert r["mid"] == 67 and r["slots"] == 48 and r["short"], r                    # 10 kWh battery, 2 kWh planned at 90%, 92% of it kept (#877)
     assert coord._goal_ranges(now, {"a": Actual(online=False)})["G"] is None        # nothing online: nothing to say
+    extra = next(x for x in coord.adapters if x.config.device_id == "a").config.extra
+    was, extra["control_enabled"] = extra.get("control_enabled", True), False
+    assert coord._goal_ranges(now, acts) == {}, "monitor-only: it is sent nothing (#1243)"
+    extra["control_enabled"] = was
     await mgr.delete_goal("G")
     await mgr.delete_goal("Off")
     coord.plan_log.days.pop(day)
