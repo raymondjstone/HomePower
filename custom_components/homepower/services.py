@@ -123,7 +123,7 @@ def async_register(hass: HomeAssistant) -> None:
         ids = _batteries(hass, c, call.data.get("device_ids") or ())
         try:
             c.set_override(ids or None, d, call.data["minutes"])
-        except ValueError as err:          # e.g. a mistyped battery id: say so instead of doing nothing
+        except ValueError as err:          # e.g. safe mode, or a monitor-only battery: say so instead of doing nothing
             raise _error("override_refused", str(err), error=str(err)) from err
         await c.async_request_refresh()
 

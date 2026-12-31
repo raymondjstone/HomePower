@@ -3,6 +3,7 @@ import _home  # noqa: F401 - sets up the paths first
 import asyncio
 from custom_components.homepower import services, websocket_api as H
 from custom_components.homepower.core.serde import ValidationError
+from homeassistant.exceptions import HomeAssistantError
 
 
 def raw(fn):
@@ -62,6 +63,19 @@ async def main():
     assert over() == [True, True]
     await act("clear_override", device_ids=["a"])
     assert over() == [False, True]
+    # an override that would do nothing is refused by the action too, with the reason, and nothing is set (#1277)
+    await act("clear_override")
+    mgr.safe = True
+    try:
+        await act("override", mode="hold", minutes=5, device_ids=["b"])
+    except HomeAssistantError as err:
+        assert err.translation_key == "override_refused" and "Safe mode is on" in err.translation_placeholders["error"], err
+    else:
+        raise AssertionError("an override was accepted in safe mode")
+    finally:
+        mgr.safe = False
+    assert over() == [False, False]
+    await act("override", mode="hold", minutes=5, device_ids=["b"])
 
     async def discover(region, access_key, secret_key):
         return [{"sn": "SN1"}]
