@@ -209,6 +209,14 @@ async def main():
     coord._init_warnings()                                             # a restart in the quiet hours: what they hold is still held
     await cycle(10)
     assert coord._quiet_held == held and orange in held and len(pushed) == 1 and not sent and set(shown) == {f"homepower_alert_{k}" for k in (orange, red)}, (held, coord._quiet_held, shown)
+    # one the phone has, changed in the night, then a restart: the change is still told in the morning (#1368)
+    answers[:] = [feed(warning("Y", 2), warning("O", 3), warning("R2", 3, refs="R", start=20, end=40))]
+    await cycle(1800)
+    assert red in coord._quiet_sent and "now amber, was red" in coord._quiet_held[red][0] and len(pushed) == 1, coord._quiet_held
+    coord._init_warnings()
+    coord._restored_sent = set(coord._quiet_sent)
+    await cycle(10)
+    assert coord._quiet_held[red][0].startswith("Amber weather warning") and len(pushed) == 1 and not sent, coord._quiet_held
     # the home somewhere else: the ones for the old place go without a word
     coord.apply_settings({**on, "warn_place": "53.8, -1.55"})
     await cycle(10)

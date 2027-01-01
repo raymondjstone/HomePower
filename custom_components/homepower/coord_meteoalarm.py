@@ -205,7 +205,9 @@ class WeatherWarningsMixin:
         if not self._wx_shown:
             self._wx_shown = True
             for key, text in news.standing:                  # Home Assistant forgets what is on screen at a restart (#1361)
-                if key not in self._quiet_held:
+                if key in self._quiet_held:
+                    self._restored_sent.discard(key)         # (the phone has an older one, or none: held until the quiet hours end, #1368)
+                else:
                     self._restored_sent.add(key)             # (the phone has had it)
                 await self._notify(key, text, True)
 
