@@ -28,7 +28,7 @@ while exporting does harm. See [Plug-in solar](#plug-in-solar).
 [Limits and protection](#limits-and-protection) · [Trying control first](#trying-control-first) · [Taking and handing back control](#taking-and-handing-back-control) ·
 [Modes, scenes and overrides](#modes-scenes-and-overrides) ·
 [Several batteries](#several-batteries) · [Messages and alerts](#messages-and-alerts) · [The panel](#the-panel) ·
-[Power cuts in your area](#power-cuts-in-your-area-uk-only) · [Settings reference](#settings-reference) · [Entities, services and card](#entities-services-and-card) ·
+[Power cuts in your area](#power-cuts-in-your-area-uk-only) · [Weather warnings](#weather-warnings) · [Settings reference](#settings-reference) · [Entities, services and card](#entities-services-and-card) ·
 [Troubleshooting](#troubleshooting) ·
 [EcoFlow protocol notes](#ecoflow-protocol-notes) · [Generic Modbus map](#generic-modbus-register-map) · [Savings](#how-savings-are-estimated) ·
 [Removing HomePower](#removing-homepower) · [Known limits](#known-limits) · [Disclaimer](#disclaimer)
@@ -129,6 +129,13 @@ UK only, and optional: the power cuts, live and planned, that your electricity n
 or every one it lists. See [Power cuts in your area](#power-cuts-in-your-area-uk-only).
 
 ![The Power cuts tab: a cut listed for the home's postcode, then all of the operator's live faults and planned cuts](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/powercuts.png)
+
+### Weather warnings
+
+Optional: the official weather warnings issued for your home, in the UK and 38 other countries, with messages to your phone if
+you want them. See [Weather warnings](#weather-warnings).
+
+![The Weather tab: a warning in force for the home and one to come, each with its level, times, area and what to do](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/weather.png)
 
 ### Insights
 
@@ -348,6 +355,7 @@ HomePower polls: the batteries do not push their readings to Home Assistant (the
 | Schedules set in the EcoFlow app ([optional](#schedules-set-in-the-ecoflow-app)) | The same: at start, every 30 minutes, and on *Refresh*. A read takes a few seconds up to about a minute (the STREAM Ultra X sends its schedule only in its full report) |
 | Cheap-rate hours learned from a price sensor's history | Re-checked every 6 hours |
 | Power cuts your network operator lists ([optional, UK only](#power-cuts-in-your-area-uk-only)) | At most once an hour, failed looks and restarts included, and on *Refresh now* (Power cuts tab or Settings), at most once a minute |
+| Official weather warnings ([optional](#weather-warnings)) | At most once an hour, every 30 minutes with messages on, failed looks and restarts included, and on *Refresh now* (Weather tab or Settings), at most once a minute |
 | Energy, money and plan history | Saved every 5 minutes, and at shutdown |
 
 When a battery stops answering, its last readings are shown as **stale**, and after the *offline after* setting (5 minutes
@@ -1396,7 +1404,7 @@ that only when it lasts an hour. A power cut, a battery's own alarm or protectio
 - **Who gets which messages (optional, Settings > Alerts, #418):** one line per group, such as
   `urgent: notify.mobile_app_anna, notify.mobile_app_ben` or `reports: pushover`. The groups are *urgent* (offline,
   alarms, a power cut), *headsups* (full, low, cheap rate soon), *reports* (summary, digest, monthly, preview, year),
-  *tariff* (tariff and bill check) and *other*. A group with no line goes where it always did.
+  *tariff* (tariff and bill check), *weather* (official weather warnings) and *other*. A group with no line goes where it always did.
 - **Daily summary (optional):** one message at a time you choose with the battery level, yesterday's charging and
   discharging, estimated savings, solar self-consumption and cheap-rate share, the alerts happening now (not suppressed
   or snoozed ones), and anything unusual about each battery's day: hard to read (with its dropouts), charged but never
@@ -1529,7 +1537,7 @@ small), so a card has something to show the day it is switched on.
 - **Quiet hours** (Settings > Alerts): phone messages that are not urgent are held from the start to the end you set,
   then sent together. A problem raised and resolved meanwhile is never sent, and the "cheap rate starts soon" heads-up is
   dropped rather than held (it would be out of date by then). A battery offline, failing, stuck, in alarm
-  or protection, the grid down and a trial handing back still go at once; Home Assistant's own notifications are shown as
+  or protection, the grid down, a red weather warning and a trial handing back still go at once; Home Assistant's own notifications are shown as
   usual. Messages worked out from whole days (the full-charge reminder, a risen idle drain or always-on load, efficiency,
   capacity, another tariff being cheaper) reach the phone from 08:00 even without quiet hours, never at midnight.
 - **Grid voltage watch** (Settings > Advice and extras): pick a voltage sensor (a smart meter, Glow, Shelly). Insights
@@ -1595,6 +1603,7 @@ does not take in time is tried again: the next minute, or at the next start). Wi
 | Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, most EcoFlow models over the cloud; a battery that reports no totals of its own, such as the STREAM 5000 series, is listed with HomePower's count only), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart). Hover over (or touch) a line chart to see the time and each line's value there; a bar shows its own value |
 | Settings | Everything in the [settings reference](#settings-reference) |
 | Power cuts | Only with a network operator set (UK only): the cuts, planned or not, the operator lists for your postcode, and others in the same district, or every one it lists. See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
+| Weather | Only with a country set: the official weather warnings for your home, and every one in the country if you ask for them. See [Weather warnings](#weather-warnings) |
 | Diagnostics | Setup check, **Which grid reading is right?** (every reading that should be your house's grid power, side by side over the last hour, against the Glow display when there is one, with what to change for one that is off), per-battery status and last command, Test control, the raw readings received, event log, copy debug info, hardware report, **Report an issue** (opens GitHub with your HomePower and Home Assistant versions and battery types filled in, for you to complete and send) |
 | Help (**?**) | What has changed since the last main release, each with a link to its issue; common questions and their answers, with a search box and a button to the tab where each is acted on; the **?** beside an offline battery, the paused banner and *Why idle* opens the matching one |
 
@@ -1607,7 +1616,7 @@ sessions).
 EcoFlow keys are only included if you tick the box.
 
 **Setup copy** (panel > Settings, #420): a file with your schedules, goals, scenes and settings but no addresses, keys,
-Pushover details, postcode or Octopus region, to set up another house or start again. Restored on another Home Assistant, its batteries are
+Pushover details, postcode, weather warning location or Octopus region, to set up another house or start again. Restored on another Home Assistant, its batteries are
 matched to that one's by name (else by model, where it has only one of that model); schedules and goals for batteries
 not found there are left out and listed, and so are settings naming an entity or notify service that Home Assistant does
 not have (its own choice is kept). Batteries, meters and sockets are not copied.
@@ -1643,9 +1652,49 @@ shows current and past power cuts across the UK on a map, with the weather and l
 [Google Play](https://play.google.com/store/apps/details?id=net.galcomp.naepower) and the
 [App Store](https://apps.apple.com/gb/app/nae-power/id6445875355). It is a separate app: HomePower gets nothing from it and sends it nothing.
 
+## Weather warnings
+
+Optional and off by default (#1358). In **Settings > Backup & loads > Weather warnings**, pick your **country**, then Save. A
+**Weather** tab, just after Power cuts, then shows the official warnings (wind, snow and ice, thunderstorms, fog, heat, cold, coast,
+forest fire, avalanches, rain, flooding) that your country's weather service has issued for your home: the Met Office's in the UK.
+They come from [MeteoAlarm](https://www.meteoalarm.org/), where Europe's national weather services publish them.
+
+![Settings, Weather warnings: country, location, every warning, messages and their level, when a list was last received, and Refresh now](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/weather-settings.png)
+
+**Countries:** Andorra, Austria, Belgium, Bosnia and Herzegovina, Bulgaria, Croatia, Cyprus, Czechia, Denmark, Estonia, Finland, France,
+Germany, Greece, Hungary, Iceland, Ireland, Israel, Italy, Latvia, Lithuania, Luxembourg, Malta, Moldova, Montenegro, the Netherlands,
+North Macedonia, Norway, Poland, Portugal, Romania, Serbia, Slovakia, Slovenia, Spain, Sweden, Switzerland, Ukraine and the United Kingdom.
+
+- **Where your home is** comes from Home Assistant (its Settings > System > General), so there is normally nothing to type. For
+  another place, type its latitude and longitude, such as `55.92, -3.30`. A postcode or an address is not asked for: it would have to
+  be sent to someone to be looked up.
+- Some services draw each warning on the map, others name the regions it is for. HomePower handles both, and the tab names the region
+  it found for you where there is one. A home within about a kilometre of an edge is given the warnings of both sides.
+- The country's whole list is read and searched here, so your location is **not sent**; it is also left out of the debug file, the
+  diagnostics download and a setup copy.
+- The list is read at most **once an hour**, or **every 30 minutes** with messages on. **Refresh now**, on the tab and in Settings, reads it
+  at once, at most **once a minute**. A list more than two hours old is marked as such and never shown as "no warnings".
+- **Show every warning in the country** (off by default) lists the others too, below your own.
+
+**Messages (off by default).** *Send me a message about warnings for my home* sends them where your other alerts go: on screen, to your
+notify service, and by **Pushover** if *Send alerts by Pushover* is on. To have them by Pushover only, add the line `weather: pushover` to
+[*Who gets which messages*](#messages-and-alerts). Choose the level they start at: yellow, orange (amber in the UK) or red.
+
+- A warning that is **updated** is followed as the same one: its new message takes the place of the old one on screen, and is sent again
+  only when its level, its type or its hours (by half an hour or more) have changed, with what they were before.
+- One **withdrawn** before its time is said too. One that runs its course is taken down without a word.
+- Quiet hours hold them like other messages, except a **red** warning, which is sent at once.
+
+They inform only: no battery is charged or held because of one. For that, see
+backup mode's storm entity under [Modes, scenes and overrides](#modes-scenes-and-overrides).
+
+Source: EUMETNET – MeteoAlarm and the national weather services named on each warning (terms equivalent to CC BY 4.0). Time delays between
+HomePower and www.meteoalarm.org are possible. For the most up-to-date information as published by the participating National
+Meteorological and Hydrological Services, please refer to [www.meteoalarm.org](https://www.meteoalarm.org/).
+
 ## Settings reference
 
-The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, zero-import battery, Anker X1 limits), **Prices & tariffs** (tariff & prices, paid export, grid events, compare tariffs, lowest carbon), **Solar & weather** (solar forecast, solar surplus, cold weather, frost protection, heat storage), **Backup & loads** (backup & away, power cuts, protect loads), **Alerts** (alerts & heads-ups, Pushover), **Insights & extras** (advice and extras, warranty, bad data) and **System** (EcoFlow, Anker app, finding batteries, updates, Home Assistant's database, backup & restore, default dashboard, test run, removing HomePower). Each sub-tab has its own Save button, which saves only that sub-tab's settings; what is typed in another sub-tab and not saved yet stays there.
+The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, zero-import battery, Anker X1 limits), **Prices & tariffs** (tariff & prices, paid export, grid events, compare tariffs, lowest carbon), **Solar & weather** (solar forecast, solar surplus, cold weather, frost protection, heat storage), **Backup & loads** (backup & away, power cuts, weather warnings, protect loads), **Alerts** (alerts & heads-ups, Pushover), **Insights & extras** (advice and extras, warranty, bad data) and **System** (EcoFlow, Anker app, finding batteries, updates, Home Assistant's database, backup & restore, default dashboard, test run, removing HomePower). Each sub-tab has its own Save button, which saves only that sub-tab's settings; what is typed in another sub-tab and not saved yet stays there.
 
 | Section | Settings |
 |---|---|
@@ -1673,6 +1722,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Pushover | Send alerts by Pushover, its user key and API token (not needed with Home Assistant's own Pushover integration), device, sound and priority |
 | Solar surplus | The switch to run, export needed (50 W at least; a cleared box means the usual 500 W), minimum home battery charge, a number that follows the spare solar (a diverter's power) |
 | Power cuts (UK only) | Your postcode, your network operator, show every live fault and planned cut. See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
+| Weather warnings | Your country, where the home is (empty: Home Assistant's home location), show every warning in the country, messages and the level they start at. See [Weather warnings](#weather-warnings) |
 | EcoFlow | Live feed (see below) |
 | Anker app | Fill blank prices from the rate plan in the app, wait for the battery's own answer when a schedule is saved |
 | Finding batteries | Find batteries automatically (on by default: see [Batteries found automatically](#batteries-found-automatically)) |
