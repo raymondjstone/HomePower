@@ -1395,3 +1395,33 @@ def test_peak_shaving_raises_a_battery_that_is_selling():
     r = run(6000, sells(md=2500), dev("b", soc=60, mode=Mode.HOLD), goals=[Goal("g", frozenset({"b"}), 95, time(1, 0))],
             rates=RateTable([Slot(NOW + timedelta(minutes=30 * i), NOW + timedelta(minutes=30 * i + 30), .07) for i in range(8)]))
     assert r.reasons["b"] == "peak shaving" and r.wants["a"].power_w + r.wants["b"].power_w == pytest.approx(2000 + 6000 - 2850, abs=3), r.wants
+
+
+def test_raising_a_seller_never_cuts_another_battery():
+    """#1347: the raise used up what the export limit lets more be given at a time, and the battery beside it was cut for it."""
+    from core.dayplan import DayPlan, PlanSlot
+
+    def run(grid, *devs, export=2000, **kw):
+        plan = DayPlan([PlanSlot(NOW, NOW + timedelta(hours=4), 0.3, 0.3, 1200.0, export_wh=8000.0)], export_now_w=1000)
+        return compute(world(list(devs), settings=Settings(import_limit_w=2000, export_limit_w=export, peak_shaving=True, export_discharge=True),
+                             grid_w=grid, day_plan=plan, export_price_now=.3, price_now=.3, buyback_price=.07, **kw))
+    seller = replace(dev("a", soc=80, mode=Mode.DISCHARGE, power=-300, set_w=300, md=5000), commanded=Mode.DISCHARGE)
+    beside = {"schedules": [sched(devs={"b"}, mode=Mode.DISCHARGE, power=4000)]}
+    # room = 9000 + 1900 + 300 given - 1000 that b stops taking = 10200; from the 300 told last, half of it at a time = 5250
+    r = run(9000, seller, dev("b", soc=80, power=1000, md=5000), **beside)
+    assert r.wants["b"].power_w == 4000 and "trimmed" not in r.reasons["b"], (r.wants, r.reasons)
+    assert r.wants["a"].power_w == pytest.approx(1250, abs=2)
+    # with no export limit it gives all the house needs: 9000 - 1000 that b stops taking - 4000 that b gives - 1900, above its own 300
+    r = run(9000, seller, dev("b", soc=80, power=1000, md=5000), export=None, **beside)
+    assert r.wants["b"].power_w == 4000 and r.wants["a"].power_w == pytest.approx(2400, abs=2)
+    # where even the sale itself does not fit, the guard trims as it always did
+    r = run(-2500, seller, dev("b", soc=80, md=5000), **beside)
+    assert any("trimmed" in x for x in r.reasons.values())
+
+
+def test_shaving_counts_the_charging_that_stops():
+    """#1347: a battery told to discharge stops taking power in too; one that is to charge for a goal was sent to shave for that as well."""
+    rates = RateTable([Slot(NOW + timedelta(minutes=30 * i), NOW + timedelta(minutes=30 * i + 30), .07) for i in range(8)])
+    r = compute(world([dev("a", soc=80, power=1500, md=3000), dev("b", soc=60, mode=Mode.HOLD)], settings=Settings(import_limit_w=3000, peak_shaving=True), grid_w=5000,
+                      schedules=[sched(devs={"a"}, mode=Mode.DISCHARGE, power=1000)], goals=[Goal("g", frozenset({"b"}), 95, time(1, 0))], rates=rates))
+    assert r.wants["a"].power_w == 1000 and r.reasons["b"] != "peak shaving", (r.wants, r.reasons)      # 5000 - 1500 - 1000 = 2500

@@ -1005,6 +1005,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     if w.grid_w is not None and w.grid_fresh:
         free = [d for d in w.devices if d.config.device_id not in res.wants and d.actual.online
                 and d.controllable and d.actual.soc is not None]
+        raised: dict[str, float] = {}           # selling battery -> W it was raised by for the import limit
         if S.peak_shaving and S.import_limit_w and "discharge" not in w.load_blocks:
             # What other batteries are told to charge from the grid is not a peak to shave: it is cut to the room under the limit
             # below (6.), and a battery discharging for it would only pass its energy on, with the losses (#821)
@@ -1022,7 +1023,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # (those told to discharge come before it: what they are still to give, and their part of the discharge limit)
             told_w = {did: float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w) for did, x in res.wants.items()
                       if x.mode is Mode.DISCHARGE and by_id[did].actual.online and not _idle_spent(by_id[did])}
-            to_come = sum(max(0.0, p + min(0.0, by_id[did].actual.power_w or 0.0)) for did, p in told_w.items())
+            # (what one takes from the house now stops as well; of one told to charge that is out of `drawn` already)
+            stops = sum(max(0.0, meter_net_w(by_id[did].actual)) for did in told_w if by_id[did].commanded is not Mode.CHARGE)
+            to_come = stops + sum(max(0.0, p + min(0.0, by_id[did].actual.power_w or 0.0)) for did, p in told_w.items())
             for d in free + busy:
                 c = d.config.caps
                 # under the limit, only what was already told to shave goes on: a battery that covers the house by itself would
@@ -1044,11 +1047,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # one that is selling gives more than it sells while the house needs it (#1347)
             gives = {did: max(0.0, -(by_id[did].actual.power_w or 0.0)) for did in told_w}
             selling = [did for did in told_w if res.reasons[did].startswith(EXPORT_REASON)]
-            others_add = sum(max(0.0, p - gives[did]) for did, p in told_w.items() if did not in selling) + sum(shaved.values()) - sum(x[1] for x in cands if x[0] in shaved)
+            others_add = stops + sum(max(0.0, p - gives[did]) for did, p in told_w.items() if did not in selling) + sum(shaved.values()) - sum(x[1] for x in cands if x[0] in shaved)
             for did, p in peak_shave(drawn - others_add, S.import_limit_w, [(did, gives[did], (c := by_id[did].config.caps).max_discharge_w, max(c.capacity_wh * _soc(by_id[did]) / 100, 1.0)
                                                                              * w.wear.get(did, 1.0)) for did in selling]).items():
                 if (more := min(p - told_w[did], cap_left)) > 0:
                     res.wants[did], cap_left = replace(res.wants[did], power_w=int(told_w[did] + more)), cap_left - more
+                    raised[did] = int(told_w[did] + more) - told_w[did]
             for did, p in shaved.items():
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=own_floor.get(did, _floor(by_id[did].config.caps, w)))
                 res.reasons[did] = "peak shaving"
@@ -1064,6 +1068,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                            and by_id[did].actual.power_w is not None}      # unknown is not 0: trimming from 0 would flap
             commanded = {did: float(cast(int, res.wants[did].power_w) if res.wants[did].power_w is not None else by_id[did].config.caps.max_discharge_w)
                          for did in discharging}
+            commanded = {did: p - raised.get(did, 0.0) for did, p in commanded.items()}
             # One taking power in stops doing that once told to discharge, and that goes out as well (#1155): what it takes from the
             # house for certain; its own panels' sun only if it is told to (held, they go on charging it), so where that does not fit
             # under the limit too it stays held. (Charging because the guard told it to is counted there.)
@@ -1102,7 +1107,17 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                      max(c.capacity_wh * (_full_at(d) - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w, turning, S.charge_cap_w)
+            # what a seller was raised by goes first: never another battery cut for it (#1347)
+            above = {did: plus for did, plus in raised.items() if commanded.get(did)}
+            asked_w = {did: p + above.get(did, 0.0) for did, p in commanded.items()}
+            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, S.charge_cap_w)
+            if above and trims:
+                cut_w = sum(asked_w[did] - p for did, p in trims.items())
+                for did, plus in above.items():
+                    less_w = min(plus, cut_w)
+                    asked_w[did], cut_w = asked_w[did] - less_w, cut_w - less_w
+                    res.wants[did] = replace(res.wants[did], power_w=int(asked_w[did]))
+                trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, S.charge_cap_w)
             for did, p in trims.items():
                 old = res.wants[did]
                 res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)
