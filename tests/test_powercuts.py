@@ -233,3 +233,20 @@ def test_a_national_grid_answer_the_table_reader_gives_up_on_is_said_plainly():
     for raw in (b"<html><script>" + b"x" * 140000 + b"</script>", b"Incident ID,Planned,Postcodes\nA\rB,false,EH14 2BN\n"):
         with pytest.raises(ValueError, match="something other than its list of power cuts"):
             pc.parse("NG", [raw])
+
+
+def test_what_each_list_leaves_unsaid_stays_unsaid():
+    """A fault has no start of planned work, whatever else its row says; and the limits are those the README gives."""
+    (uk,) = pc.parse("UKPN", j([{"incidentreference": "I", "powercuttype": "Unplanned", "planneddate": "2026-12-28T09:00:00", "creationdatetime": "2026-07-25T14:39:57"}]))
+    assert uk["start"] is None and uk["reported"] == "2026-07-25T13:39+00:00"                     # (no zone given: UK time, an hour ahead in summer)
+    (ng,) = pc.parse("NG", [b"Incident ID,Planned,Postcodes\nA,false,EH14 2BN\n"])                # only the columns it cannot do without
+    assert (ng["ref"], ng["start"], ng["reported"]) == ("A", None, None)
+    (ng,) = pc.parse("NG", [b"Incident ID,Planned,Postcodes,Start Time\nA,false,EH14 2BN,2026-12-26T10:42:00\n"])
+    assert (ng["start"], ng["reported"]) == (None, "2026-12-26T10:42+00:00")
+    with pytest.raises(ValueError, match="something other than"):
+        pc.sp_count(b"[]")
+    assert pc._when("2100-01-01T00:00:00") is None and pc._when("2099-12-31T00:00:00") == "2099-12-31T00:00+00:00"
+    assert pc._count(10**9, 3) == 3 and pc._count(10**9 - 1) == 10**9 - 1
+    assert pc._text("x" * pc.MESSAGE_LEN) == "x" * pc.MESSAGE_LEN and len(pc._text("x " * pc.MESSAGE_LEN)) <= pc.MESSAGE_LEN
+    assert (pc.AUTO_S, pc.MANUAL_S, pc.OLD_S) == (3600, 60, 7800)
+    assert pc.stored({"SP": {"asked": 5, "received": 4, "error": "no answer", "cuts": []}})["SP"]["error"] == "no answer"
