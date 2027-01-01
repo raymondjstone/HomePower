@@ -77,11 +77,12 @@ def test_a_battery_with_its_own_panels_does_not_store_what_it_then_sells(pv, wat
     r = compute(World(now=T0, devices=d, settings=Settings(export_discharge=True), price_now=.25, buyback_price=.08, export_price_now=.2,
                       export_better=True, grid_w=300.0 - pv, export_keep_pct=12))
     assert (r.reasons.get("a") == "held: spare solar earns more going out now than stored") is held, r
-    # beside one that sells, with sun of its own that the house takes: left to charge from it, not held for the other's sake
+    # beside one that sells, with sun of its own that the house takes: held as well, or it took in all that the other sells (#1370)
     two = [d[0], DevIn(DeviceConfig("b", "b", "x", replace(caps, power_control=True), extra={"control_enabled": True}), Actual(online=True, soc=80, power_w=0.0), controllable=True)]
     r = compute(World(now=T0, devices=two, settings=Settings(export_discharge=True), price_now=.25, buyback_price=.08, export_price_now=.2,
                       grid_w=100.0, export_keep_pct=13))
-    assert r.wants["b"].mode is Mode.DISCHARGE and "a" not in r.wants, r
+    assert r.wants["b"].mode is Mode.DISCHARGE and ("a" in r.wants) is held, r
+    assert not held or r.wants["a"].mode is Mode.HOLD and r.reasons["a"] == "held: another battery is selling, and it would charge from that"
 
 
 @pytest.mark.parametrize("sun", [800, 2500, 4000])

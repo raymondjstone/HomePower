@@ -820,10 +820,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     # ---- 1b. batteries left to themselves while stored energy is being sold. On its own control a battery charges from whatever
     # goes out at the meter, so it is held:
-    #  * beside one that sells, with none left to sell itself or not able to: the energy would go round between the two (#818);
+    #  * beside one that sells, with none left to sell itself or not able to: the energy would go round between the two (#818). With
+    #    some sun of its own too (#1370): left to charge from that, it took in all that the other one sold;
     #  * with spare solar going out while selling pays and more stored energy could not earn more later: it would take in a little,
-    #    sell that, and so on all day long, with the losses and the wear (#820). One with its own panels too, where Hold sends their
-    #    sun straight out as selling does: told its watts, and with room in its inverter for them (#911). Else they are left to charge it.
+    #    sell that, and so on all day long, with the losses and the wear (#820).
+    # One with its own panels too, where Hold sends their sun straight out as selling does: told its watts, and with room in its
+    # inverter for them (#911). Else they are left to charge it.
     # (one down at its own reserve sells nothing: held for it, the others left the house to the grid, #1152)
     selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON))
                and not _idle_spent(by_id[did])]
@@ -848,7 +850,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         own_sun = d.actual.pv_w or 0
         if own_sun >= 100 and not (caps.power_control and own_sun < OWN_SUN_ROOM * caps.max_discharge_w):
             continue
-        if goes_out and own_sun < 100:
+        if goes_out:
             res.reasons[did] = "held: another battery is selling, and it would charge from that"
         elif sun_out and full and soc > keep:
             res.reasons[did] = "held: spare solar earns more going out now than stored"
