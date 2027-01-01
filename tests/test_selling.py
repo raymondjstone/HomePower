@@ -485,3 +485,24 @@ def test_one_let_go_for_the_cap_stays_so_while_another_is_told_less_for_it():
     r = compute(World(now=T0, devices=[own_control("a", -2500.0, soc=60, commanded=Mode.DISCHARGE), own_control("b", -3000.0, soc=60)], grid_w=500.0, price_now=.2, price_later_max=.45, buyback_price=.19,
                       settings=Settings(peak_shaving=True, import_limit_w=2500, discharge_cap_w=2500, hold_for_dearer=True)))
     assert r.wants["a"].mode is Mode.DISCHARGE and 600 <= r.wants["a"].power_w <= 650 and "b" not in r.wants, r
+
+
+@pytest.mark.parametrize("by_its_app", [False, True])
+def test_a_selling_battery_does_not_give_more_for_one_that_charges_from_the_grid(by_its_app):
+    """1,500 W is planned, and the house uses 500 W: what another battery charges is no use of the house (#1382)."""
+    b = own_control("b", 3000.0, soc=40, commanded=None if by_its_app else Mode.CHARGE)
+    sch = [] if by_its_app else [ScheduleEntry("s", frozenset(["b"]), time(0), time(23), Desired(Mode.CHARGE, 3000))]
+    a = own_control("a", -1500.0, soc=80, commanded=Mode.DISCHARGE)
+    r = compute(World(now=T0, devices=[replace(a, actual=replace(a.actual, set_power_w=1500)), replace(b, controllable=not by_its_app)], schedules=sch, settings=Settings(export_discharge=True),
+                      price_now=.38, buyback_price=.1, export_price_now=.28, grid_w=2000.0, day_plan=DayPlan([], .12, export_now_w=1500)))
+    assert r.wants["a"] == Desired(Mode.DISCHARGE, 1500, reserve_soc=r.wants["a"].reserve_soc), r
+
+
+@pytest.mark.parametrize("held, grid", [(True, 2600.0), (False, 2000.0)])
+def test_shaving_lets_none_go_for_what_another_charges_from_the_grid(held, grid):
+    """The house uses 600 W of a limit of 2,500, another battery charges 2,000 W of it: that is cut to the room there is, and the one that
+    is held beside it would only give it its own energy (#1383)."""
+    a, b = own_control("a", 2000.0, soc=40, commanded=Mode.CHARGE), no_discharge_order("b", 0.0 if held else -600.0, held=held)
+    r = compute(World(now=T0, devices=[a, b], grid_w=grid, schedules=[ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(Mode.CHARGE, 2000))],
+                      price_now=.1, price_later_max=.45, buyback_price=.1, settings=Settings(peak_shaving=True, import_limit_w=2500, hold_for_dearer=True)))
+    assert r.wants["b"].mode is Mode.HOLD and r.wants["a"].mode is Mode.CHARGE, r

@@ -708,6 +708,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     freed: set[str] = set()
 
+    def told_to_charge() -> float:
+        """What the batteries told to charge take from the house now (W): no use of the house, which another battery should run."""
+        return sum(max(0.0, (d.actual.power_w or 0.0) - max(0.0, d.actual.pv_w or 0.0)) for d in w.devices if d.actual.online
+                   and (d.commanded is Mode.CHARGE or (x := res.wants.get(d.config.device_id)) is not None and x.mode is Mode.CHARGE))
+
     def let_go(did: str, why: str) -> None:
         """Left to its own control. One HomePower never took over gets no order at all: told "auto", it would be switched out of a
         schedule its owner set in its own app."""
@@ -740,7 +745,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                     and w.grid_w is not None and w.grid_fresh):
                 # The plan's power is what the house is expected to use, and what is sold on top. While it uses more than that, at a price
                 # above the one it is sold for, the batteries give that too: it was bought dear beside batteries selling cheaper (#1382)
-                sell_w = max(sell_w, int(w.grid_w - sum(min(0.0, meter_net_w(d.actual)) for d in exporters)))
+                # (what another battery charges is not the house's use: the energy would only go round)
+                taken_w = sum(max(0.0, meter_net_w(d.actual)) for d in w.devices if d.actual.online)
+                sell_w = max(sell_w, int(w.grid_w - taken_w - sum(min(0.0, meter_net_w(d.actual)) for d in exporters)))
             export_w = split_power(sell_w, [
                 (d.config.device_id, max(1.0, d.config.caps.capacity_wh * _soc(d) / 100) * w.wear.get(d.config.device_id, 1.0),
                  d.config.caps.max_discharge_w) for d in exporters])
@@ -1089,8 +1096,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # What other batteries are told to charge from the grid is not a peak to shave: it is cut to the room under the limit
             # below (6.), and a battery discharging for it would only pass its energy on, with the losses (#821)
             # (one that is still charging as it is let go counts too: that stops by itself)
-            drawn = w.grid_w - sum(max(0.0, (d.actual.power_w or 0.0) - max(0.0, d.actual.pv_w or 0.0)) for d in w.devices if d.actual.online
-                                   and (d.commanded is Mode.CHARGE or (x := res.wants.get(d.config.device_id)) is not None and x.mode is Mode.CHARGE))
+            drawn = w.grid_w - told_to_charge()
             cands = []
             # One that is to charge for a goal or schedule only stood still while the house by itself was over the limit: it helps too,
             # after the others, and charges again once there is room (#1339). Not one asked by hand or charging for a power cut, and not
@@ -1330,8 +1336,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # ---- 4c. peak shaving: one that takes no order to discharge helps when it is let go, so it is not held back by our own choice while the
     # house would be over its limit with it standing still (#1383). The same where the total discharge limit leaves less to tell than that takes.
     if S.peak_shaving and S.import_limit_w and w.grid_w is not None and w.grid_fresh and "discharge" not in w.load_blocks:
-        drawn_w = w.grid_w - sum(_can_give(by_id[did], x.power_w) + min(0.0, by_id[did].actual.power_w or 0.0)
-                                for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and by_id[did].actual.online)
+        drawn_w = w.grid_w - told_to_charge() - sum(_can_give(by_id[did], x.power_w) + min(0.0, by_id[did].actual.power_w or 0.0)
+                                                    for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and by_id[did].actual.online)
         may_tell_w = max(0.0, S.discharge_cap_w - sum(float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w)
                                                       for did, x in res.wants.items() if x.mode is Mode.DISCHARGE)) if S.discharge_cap_w else None
         for did, x in list(res.wants.items()):
