@@ -178,6 +178,17 @@ async def main():
         coord.ledger.days[(now.date() - timedelta(days=i + 1)).isoformat()] = {"charged": 5, "discharged": 5, "cost": 0.5, "value": 2.5}
     p = coord.extras_view(now, flat)["payback"]
     assert p["saved"] == 1500 and p["pct"] == 25 and p["rate_day"] == 2.0 and p["date"], p
+    assert p["year"] is False
+    # twelve whole months recorded: their rate, whatever the last weeks saved (#1334)
+    kept, coord.month_archive.months = coord.month_archive.months, {}
+    y, m = now.year, now.month
+    for n in range(1, 13):
+        m -= 1
+        y, m = (y - 1, 12) if m == 0 else (y, m)
+        coord.month_archive.months[f"{y}-{m:02d}"] = {"month": f"{y}-{m:02d}", "days": 25, "saved": 25.0 * (4 if n <= 6 else 6)}
+    p = coord.extras_view(now, flat)["payback"]
+    assert p["year"] is True and p["rate_day"] == 5.0, p
+    coord.month_archive.months = kept
     print("payback  :", p)
 
     # ---- CO2 in the monthly report

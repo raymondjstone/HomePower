@@ -616,6 +616,17 @@ def test_a_battery_hovering_at_one_level_is_not_a_stuck_gauge():
     assert len(found) == 1 and found[0]["kind"] == "stuck" and 1.9 < found[0]["kwh"] < 2.1
 
 
+def test_the_savings_rate_of_a_whole_year():
+    """#1334: twelve whole months before this one, or no rate."""
+    a = yearly.MonthArchive()
+    for i in range(14):
+        a.months[f"{2025 + i // 12}-{1 + i % 12:02d}"] = {"days": 20, "saved": 1000.0 if i in (0, 13) else 20.0 * i}        # 01-2025 to 02-2026
+    assert a.year_rate("2026-02") == pytest.approx(sum(range(1, 13)) / 12)        # (not this month's, nor that of a year ago)
+    assert a.year_rate("2026-04") is None                                             # (nothing for March)
+    a.months["2025-07"]["days"] = 19
+    assert a.year_rate("2026-02") is None
+
+
 def test_evening_preview_gives_local_times_in_summer():
     """The cheap half-hours come in UTC: read as they are, the cheap rate was an hour early all summer (#901)."""
     now = datetime(2027, 7, 1, 20, 0, tzinfo=ZoneInfo("Europe/London"))

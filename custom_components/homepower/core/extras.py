@@ -150,8 +150,9 @@ def yearly(kwh_day: float | None, price: float | None) -> float | None:
 # ---------------------------------------------------------------- payback (#362)
 
 
-def payback(cost: float | None, before: float | None, saved: float, rate_day: float | None, today: date) -> dict[str, Any] | None:
-    """What the system cost against what it has saved: so far, the share, and when it would be paid back at the recent rate."""
+def payback(cost: float | None, before: float | None, saved: float, rate_day: float | None, today: date, year: bool = False) -> dict[str, Any] | None:
+    """What the system cost against what it has saved: so far, the share, and when it would be paid back at the recent rate (`year`:
+    that of a whole year, which no season pulls about, #1334)."""
     if not cost:
         return None
     total = max(0.0, before or 0.0) + saved
@@ -161,7 +162,7 @@ def payback(cost: float | None, before: float | None, saved: float, rate_day: fl
         days = left / rate_day
         when = (today + timedelta(days=round(days))).isoformat() if days < 365 * 60 else None
     return {"cost": round(cost, 2), "saved": round(total, 2), "pct": round(100 * total / cost, 1), "left": round(max(0.0, left), 2),
-            "rate_day": None if rate_day is None else round(rate_day, 3), "paid_back": left <= 0, "date": when}
+            "rate_day": None if rate_day is None else round(rate_day, 3), "paid_back": left <= 0, "date": when, "year": year}
 
 
 # ---------------------------------------------------------------- CO2 avoided (#364)

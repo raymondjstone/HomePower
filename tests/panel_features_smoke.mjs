@@ -429,6 +429,13 @@ p.live.alerts = [];
   p.live.advice = { ...p.live.advice, carbon: { days: [{ day: "2026-12-01", kg: -0.6 }], month_kg: -0.6, year_kg: 3, source: true } };
   must("extras: CO2 below 0 is said to be added", p._adviceCards().includes("A figure below 0 is CO2 added"));
   p.live.advice = { ...p.live.advice, payback: { cost: 6000, saved: 10, pct: 0.2, left: 5990, rate_day: -0.4, paid_back: false, date: null } };
+  p.live.advice = { ...p.live.advice, payback: { ...p.live.advice.payback, year: true } };
+  must("extras: payback by a whole year, too slow", p._adviceCards().includes("The last twelve months saved"));
+  p.live.advice = { ...p.live.advice, payback: { ...p.live.advice.payback, rate_day: 2, date: "2033-02-03" } };
+  must("extras: payback by a whole year", p._adviceCards().includes("At the last twelve months' rate") && !p._adviceCards().includes("moves with the season"));
+  p.live.advice = { ...p.live.advice, payback: { ...p.live.advice.payback, year: false } };
+  must("extras: payback by 30 days moves with the season", p._adviceCards().includes("moves with the season"));
+  p.live.advice = { ...p.live.advice, payback: { ...p.live.advice.payback, rate_day: -0.4, date: null } };
   must("extras: payback losing money: no 'needs a week'", p._adviceCards().includes("too little to project") && !p._adviceCards().includes("needs a week of savings"));
   // the extras of #410-#420: each card only with its figures
   p.live.advice = { ...keepAdvice,

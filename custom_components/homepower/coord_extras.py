@@ -46,7 +46,7 @@ DIVERT_SETTLE_S = 35.0         # how long after a change of the diverter's power
 GRID_FRESH_S = 120.0            # the grid reading used for batteries charging from each other: no older than this
 FLOWS_W = 40.0                  # this much going in (or out) is a battery that is not stuck
 FULL_BY = time(7)               # when a full charge with a goal of its own is due, without cheap hours to go by (#1250)
-PAYBACK_RATE_DAYS = 30          # payback's projected date: at the savings rate of the last this many days
+PAYBACK_RATE_DAYS = 30          # payback's projected date: at the savings rate of the last this many days, until a whole year is recorded
 
 
 class ExtrasMixin:
@@ -60,6 +60,7 @@ class ExtrasMixin:
         schedules: Any
         away: Any
         _away_long: Any
+        month_archive: Any
         link: Any
         _effective_config: Any
         _grid_last: Any
@@ -493,7 +494,8 @@ class ExtrasMixin:
         if s.payback_cost:
             days = sorted(d for d in self.ledger.days if d < today)[-PAYBACK_RATE_DAYS:]
             rate = sum(self.ledger.saved(d) for d in days) / len(days) if len(days) >= 7 else None
-            out["payback"] = payback(s.payback_cost, s.payback_before, self.meter.get(MONEY_SAVED), rate, now.date())
+            whole = self.month_archive.year_rate(today[:7])
+            out["payback"] = payback(s.payback_cost, s.payback_before, self.meter.get(MONEY_SAVED), rate if whole is None else whole, now.date(), whole is not None)
         if s.carbon_report:
             out["carbon"] = {**self.carbon_log.view(today), "source": bool(self._carbon_lookup())}
         if s.voltage_entity:

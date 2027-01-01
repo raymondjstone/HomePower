@@ -89,6 +89,7 @@ def test_payback():
     assert payback(5000, None, 6000, 2.0, today)["paid_back"] and payback(5000, None, 6000, 2.0, today)["date"] is None
     assert payback(5000, None, 10, None, today)["date"] is None              # no rate yet
     assert payback(5000, None, 10, 0.0001, today)["date"] is None            # centuries away: not a date
+    assert not p["year"] and payback(5000, 1000, 500, 2.0, today, True)["year"]
     assert payback(5000, -50, 10, -1, today)["saved"] == 10                  # (a negative 'before' is no savings)
 
 
