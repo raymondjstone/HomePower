@@ -577,6 +577,7 @@ async def planning_extras(h):
     from homeassistant.util import dt as dt_util
     from custom_components.homepower.core.models import Actual
     from custom_components.homepower.core.planner import Alloc
+    from dataclasses import replace as dtm_replace
 
     hass, mgr, coord = h.hass, h.mgr, h.coord
     notes = []
@@ -597,7 +598,19 @@ async def planning_extras(h):
                                 Alloc("a", now, now + dtm.timedelta(hours=1), 3000, 0.1, "Other"),     # another goal's: not G's (#313)
                                 Alloc("a", now + dtm.timedelta(hours=9), now + dtm.timedelta(hours=10), 2000, 0.1, "G")]
     r = coord._goal_ranges(now, acts)["G"]
-    assert r["mid"] == 67 and r["slots"] == 48 and r["short"], r                    # 10 kWh battery, 2 kWh planned at 90%, 92% of it kept (#877)
+    assert r["mid"] == 68 and r["slots"] == 48 and r["short"], r                    # 10 kWh battery, 2 kWh planned, 92% of it kept (#877); hours left to make up for the 90% (#1333)
+    # ... unless the limits leave no room for it: by the goal's own, the total charge limit, the import limit less the house's use
+    for key, cfg in (("max_power_w", None), ("total_charge_limit_w", {"total_charge_limit_w": 667, "import_limit_w": 0}), ("import_limit_w", {"import_limit_w": 1067})):
+        goal = coord.goals[0]
+        if cfg is None:
+            coord.goals[0] = dtm_replace(goal, max_power_w=667)
+        else:
+            coord.apply_settings(cfg)
+        real_use, coord._usage_wh = coord._usage_wh, (lambda start, hours: 400.0 * hours) if key == "import_limit_w" else coord._usage_wh
+        r = coord._goal_ranges(now, acts)["G"]
+        assert 66 <= r["mid"] <= 67, (key, r)
+        coord.goals[0], coord._usage_wh = goal, real_use
+        coord.apply_settings({})
     assert coord._goal_ranges(now, {"a": Actual(online=False)})["G"] is None        # nothing online: nothing to say
     extra = next(x for x in coord.adapters if x.config.device_id == "a").config.extra
     was, extra["control_enabled"] = extra.get("control_enabled", True), False

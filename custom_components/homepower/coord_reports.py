@@ -96,6 +96,7 @@ class ReportsMixin:
         _forecast_by_day: Any
         _has_solar: Any
         _effective_config: Any
+        _usage_wh: Any
         _house_load: Any
         _whole_draw: Any
         _solar_total: Any
@@ -828,6 +829,7 @@ class ReportsMixin:
         """Each enabled goal with a deadline ahead: where its batteries are likely to finish (core/confidence.py), or None
         while too little charging has been recorded to say. Only those it is sent to: nothing of a goal for monitor-only ones (#1243)."""
         from .core.confidence import charge_ratios, goal_range
+        from .core.dayplan import DEFAULT_LOAD_W
         from .core.goals import next_deadline
 
         out: dict[str, Any] = {}
@@ -843,9 +845,20 @@ class ReportsMixin:
             cap = sum(caps[d] for d in online)
             soc = sum(caps[d] * cast(float, online[d].soc) for d in online) / cap if cap else 0.0
             kept = {d: charge_efficiency(self.health.overall(d, RECENT_WEEKS)) for d in online}      # (as the planner counts it, #877)
-            planned = sum(x.power_w * kept[x.device_id] * (min(x.end, deadline) - max(x.start, now)).total_seconds() / 3600 for x in self.last_result.allocs
-                          if x.device_id in online and x.goal == g.id and x.start < deadline and x.end > now)   # (its own, still to come: #313)
-            out[g.id] = goal_range(soc, cap, planned, g.target_soc, charge_ratios(self.plan_log.days, set(online)))
+            # (what is missing is made up for in the time left, by the limits in Settings less the house's usual use, #1333)
+            hours = (deadline.timestamp() - now.timestamp()) / 3600          # (real hours, over a clock change too)
+            most = {d: self._effective_config(a.config).caps.max_charge_w for a in self.adapters if (d := a.config.device_id) in online}
+            tops = [x for x in (g.max_power_w, self.settings.engine.charge_cap_w) if x]
+            if limit := self.settings.engine.import_limit_w:
+                use = self._usage_wh(now, hours)
+                tops.append(max(0, int(limit - (DEFAULT_LOAD_W if use is None else use / hours))))
+            share = min(1.0, min(tops) / sum(most.values())) if tops and sum(most.values()) else 1.0
+            planned = dict.fromkeys(online, 0.0)
+            for x in self.last_result.allocs:
+                if x.device_id in online and x.goal == g.id and x.start < deadline and x.end > now:      # (its own, still to come: #313)
+                    planned[x.device_id] += x.power_w * kept[x.device_id] * (min(x.end, deadline) - max(x.start, now)).total_seconds() / 3600
+            parts = [(planned[d], most[d] * share * hours * kept[d]) for d in online]
+            out[g.id] = goal_range(soc, cap, parts, g.target_soc, charge_ratios(self.plan_log.days, set(online)))
         return out
 
     def _tariff_guess(self) -> dict[str, Any] | None:

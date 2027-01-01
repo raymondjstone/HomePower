@@ -520,7 +520,8 @@ before the deadline, re-planning every cycle as prices and the charge level chan
 
 - **Likely finish:** each goal card shows where its batteries are likely to finish, as a range ("between 84% and 90%, most
   likely 88%"), from how closely they have really charged at the power they were told (the poorer and better tenth of the
-  recorded charging half-hours). It says when the middle of the range falls short of the target, and that it is still
+  recorded charging half-hours) and the time left before the deadline to make up for it, within the limits set. It says when
+  the middle of the range falls short of the target, and that it is still
   learning until a few half-hours of charging are recorded.
 - **Rest level while away** (Settings > Backup & away, 0 = off): while away mode is on, goals charge no higher than this
   level (50-60% is typical for a long absence: cells age slowest about half full). Your own Away switch rests them at

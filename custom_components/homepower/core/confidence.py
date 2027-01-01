@@ -3,7 +3,8 @@
 A goal's plan charges just enough to reach its target, assuming every planned half-hour charges at the planned power. How
 closely each battery has really charged at the power it was told (plan against actual, charging half-hours only) says how
 far off that may be: the low and high ends use the poorer and better tenth of those half-hours (10th and 90th
-percentiles). With too little history there is no range: the panel says it is still learning. (A goal that counts on
+percentiles). The plan is worked out again all the time, so what is missing so far is charged in the time left before the
+deadline: only where that is too short, at the power really taken, does a goal end below its plan (#1333). With too little history there is no range: the panel says it is still learning. (A goal that counts on
 tomorrow's solar has a lower target to start with; that solar comes after the deadline, so it does not move the finish.)"""
 from __future__ import annotations
 
@@ -37,14 +38,16 @@ def charge_ratios(plan_days: dict[str, dict[str, dict[str, list[float]]]], devic
     return out
 
 
-def goal_range(soc_now: float, capacity_wh: float, planned_wh: float, target: int, ratios: list[float]) -> dict[str, Any] | None:
+def goal_range(soc_now: float, capacity_wh: float, parts: list[tuple[float, float]], target: int, ratios: list[float]) -> dict[str, Any] | None:
     """Where the goal's batteries are likely to finish (% of their capacity): low / mid / high, the target, how many
-    half-hours the range is drawn from, and whether the middle falls short. `planned_wh` = the charging planned before the
-    deadline, less what is lost on the way in. None with no capacity or too little history."""
+    half-hours the range is drawn from, and whether the middle falls short. `parts`: for each battery the charging planned before
+    the deadline, and the most it could take by then, both less what is lost on the way in. None with no capacity or too little history."""
     if capacity_wh <= 0 or len(ratios) < MIN_SAMPLES:
         return None
 
     def at(q: float) -> int:
-        return round(max(0.0, min(100.0, soc_now + 100 * planned_wh * _pct(ratios, q) / capacity_wh)))
+        ratio = _pct(ratios, q)
+        gets = sum(min(planned, max(planned, most) * ratio) for planned, most in parts)
+        return round(max(0.0, min(100.0, soc_now + 100 * gets / capacity_wh)))
     mid = at(0.5)
     return {"low": at(0.1), "mid": mid, "high": at(0.9), "target": target, "slots": len(ratios), "short": mid < target - SHORT_PTS}

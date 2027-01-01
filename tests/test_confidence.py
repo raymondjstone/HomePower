@@ -16,12 +16,21 @@ def test_ratios_from_charging_half_hours_only():
 
 
 def test_range():
-    ratios = [0.6, 0.8, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
-    r = goal_range(40, 10000, 5000, 90, ratios)
+    ratios, no_time = [0.6, 0.8, 0.9, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0], [(5000, 5000)]
+    r = goal_range(40, 10000, no_time, 90, ratios)
     assert r["high"] == 90 and r["mid"] == 90 and r["low"] < 90 and r["slots"] == 10 and not r["short"]
-    short = goal_range(40, 10000, 5000, 90, [0.5] * 6)
+    short = goal_range(40, 10000, no_time, 90, [0.5] * 6)
     assert short["mid"] == 65 and short["short"]
-    assert goal_range(95, 10000, 5000, 100, [1.0] * 5)["high"] == 100                 # never over full
-    assert goal_range(40, 10000, 5000, 90, [1.0] * 3) is None                          # still learning
-    assert not goal_range(40, 10000, 5000, 92, [1.0] * 5)["short"] and goal_range(40, 10000, 5000, 93, [1.0] * 5)["short"], "a point or two is on target"
-    assert goal_range(40, 0, 5000, 90, [1.0] * 5) is None
+    assert goal_range(95, 10000, no_time, 100, [1.0] * 5)["high"] == 100                 # never over full
+    assert goal_range(40, 10000, no_time, 90, [1.0] * 3) is None                          # still learning
+    assert not goal_range(40, 10000, no_time, 92, [1.0] * 5)["short"] and goal_range(40, 10000, no_time, 93, [1.0] * 5)["short"], "a point or two is on target"
+    assert goal_range(40, 0, no_time, 90, [1.0] * 5) is None
+
+
+def test_what_is_missing_is_made_up_for_in_the_time_left():
+    """#1333: said to end short, with hours left to charge the rest in."""
+    slow = [0.9] * 6
+    assert goal_range(40, 10000, [(5000, 9000)], 90, slow) == {"low": 90, "mid": 90, "high": 90, "target": 90, "slots": 6, "short": False}
+    assert goal_range(40, 10000, [(5000, 5200)], 93, slow)["mid"] == 87                     # not all of it
+    assert goal_range(40, 10000, [(5000, 9000)], 90, [1.3] * 6)["high"] == 90               # faster than told: it still stops there
+    assert goal_range(40, 10000, [(3000, 3000), (2000, 9000)], 90, slow)["mid"] == 87       # one's time is no use to the other
