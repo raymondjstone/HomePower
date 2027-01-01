@@ -157,10 +157,19 @@ class SteadyGaps:
     dead: its energy past STALE_S is held back here, and counted once its next reading comes (#872: a 3D printer on standby and
     printing lost a fifth of its day): a sensor's value stands until it sends another. It is dropped when the sensor goes
     unavailable (unless only for a moment, and back at about the same power: #1306), or when a different power comes only after
-    more than STEADY_MAX_S (a plug taken out and put back)."""
+    more than STEADY_MAX_S (a plug taken out and put back). Saved over a restart, which is a moment without a reading too (#1309)."""
 
-    def __init__(self) -> None:
+    def __init__(self, data: Any = None) -> None:
         self._gaps: dict[str, dict[str, Any]] = {}
+        for sid, g in (data.items() if isinstance(data, dict) else ()):
+            parts = g.get("parts") if isinstance(g, dict) else None
+            if not isinstance(parts, list) or not all(isinstance(p, list) and len(p) == 4 and is_day(p[0]) and p[1] in range(48) for p in parts):
+                continue
+            self._gaps[str(sid)] = {**{k: finite(g.get(k)) for k in ("w", "since", "last")}, "gone": True,
+                                    "parts": [[p[0], int(p[1]), max(0.0, finite(p[2])), None if p[3] is None else finite(p[3])] for p in parts]}
+
+    def dump(self) -> dict[str, Any]:
+        return {sid: {**{k: g[k] for k in ("w", "since", "last")}, "parts": [list(p) for p in g["parts"]]} for sid, g in self._gaps.items()}
 
     def forget(self, sid: str) -> None:
         self._gaps.pop(sid, None)
@@ -168,6 +177,7 @@ class SteadyGaps:
     def hold(self, sid: str, w: float, now_s: float, day: str, slot: int, price: float | None, read_s: float | None = None) -> None:
         """One more cycle with only the old reading `w`. `read_s`: the last cycle it was counted at: held back from there on."""
         g = self._gaps.setdefault(sid, {"w": w, "since": now_s, "last": now_s if read_s is None else read_s, "parts": []})
+        g.pop("gone", None)           # (after a restart: its old reading still stands)
         dt, g["last"] = now_s - g["last"], now_s
         if not 0 < dt <= MAX_GAP_S or now_s - g["since"] > STEADY_MAX_S:
             return

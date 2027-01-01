@@ -47,13 +47,13 @@ class CoordSocketsMixin:
     _socket_gaps: SteadyGaps
     _socket_last: dict[str, tuple[float, float]]   # each socket's last good reading (W) and when (monotonic)
 
-    def _init_sockets(self, data: dict[str, Any] | None) -> None:
+    def _init_sockets(self, data: dict[str, Any] | None, gaps: Any = None) -> None:
         self.sockets = []
         self._hand_sockets, self._circuits = [], []
         self.socket_readings = {}
         self._socket_last = {}
         self.socket_log = SocketLog(data)
-        self._socket_gaps = SteadyGaps()
+        self._socket_gaps = SteadyGaps(gaps)
         self._socket_reader = MeterReader(SOCKET_MAX_W)
 
     def set_sockets(self, sockets: list[dict[str, Any]]) -> None:

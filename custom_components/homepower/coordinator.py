@@ -103,7 +103,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         t = self.meter.totals
         t.setdefault("pv_used_from", max(0.0, t.get("pv_in", 0.0) - t.get("pv_used_in", 0.0)))
         self._meter = MeterReader()   # smart-meter sensors -> watts
-        self._init_sockets(getattr(manager, "socket_log_data", None))   # sockets: in-house power sensors (coord_sockets)
+        self._init_sockets(getattr(manager, "socket_log_data", None), getattr(manager, "socket_gaps_data", None))   # sockets: in-house power sensors (coord_sockets)
         self.meters: list[tuple[dict[str, Any], Any]] = []        # the smart meters (stored settings, reader): see set_meters
         self.meter_readings: dict[str, Any] = {}                    # each meter's last reading (core/meters.MeterReading)
         self._meter_good: dict[str, Any] = {}                       # each meter's last good reading and when (see _read_meters)

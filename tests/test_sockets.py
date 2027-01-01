@@ -239,6 +239,34 @@ def test_a_plug_gone_for_a_moment_keeps_the_energy_held_back():
     assert g.settle("p", None, 311.0) == [] and g.settle("p", 120.0, 20.0) == [], "gone for longer: dropped at once"
 
 
+def test_the_energy_held_back_outlives_a_restart():
+    """#1309: saved, and counted if the plug reads about the same within minutes; its old reading may also still stand."""
+    import json
+
+    from core.sockets import SteadyGaps
+
+    def saved():
+        g = SteadyGaps()
+        for i in range(361):
+            g.hold("p", 120.0, i * 10.0, "2027-01-01", 1, 0.2 if i < 100 else None)
+        return json.loads(json.dumps(g.dump()))
+    for wait, w, kwh in ((120.0, 118.0, 0.124), (301.0, 118.0, 0.0), (120.0, 0.0, 0.0)):
+        g = SteadyGaps(saved())
+        assert w == 0.0 or wait > 300 or g.settle("p", None, 3600.0 + wait / 2) == []              # (not back itself yet)
+        parts = g.settle("p", w, 3600.0 + wait)
+        assert sum(p[2] for p in parts) == pytest.approx(kwh, abs=1e-6), (wait, w)
+        assert [p[3] for p in parts] == ([0.2, None] if kwh else [])
+    g = SteadyGaps(saved())                                              # HomePower alone was reloaded: the same old reading
+    g.hold("p", 120.0, 3660.0, "2027-01-01", 1, None)
+    assert sum(p[2] for p in g.settle("p", 0.0)) == pytest.approx(0.122)  # then switched off: it was on all along
+    part = ["2027-01-01", 1, 0.5, None]
+    for bad in (None, 5, {"p": 5}, {"p": {"parts": 5}}, {"p": {"parts": [part, 5]}}, {"p": {"parts": [part[:3]]}},
+                {"p": {"parts": [["x", *part[1:]]]}}, {"p": {"parts": [[part[0], 48, 0.5, None]]}}):
+        assert SteadyGaps(bad).dump() == {}, bad
+    odd = SteadyGaps({"p": {"w": "x", "last": None, "parts": [[part[0], 1, -5, "x"]]}}).dump()
+    assert odd == {"p": {"w": 0.0, "since": 0.0, "last": 0.0, "parts": [[part[0], 1, 0.0, 0.0]]}}
+
+
 def test_the_held_energy_reaches_the_sockets_totals():
     from datetime import datetime
 

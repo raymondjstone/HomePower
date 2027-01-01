@@ -224,12 +224,17 @@ async def main():
     assert len(added) == n_before + 1 and added[-1].unique_id == "e1_socket_tv_energy" and added[-1] is not tv, "a new TV sensor"
 
     # kept across a restart; the debug file names no socket and no sensor
+    for at in (0.0, 60.0):                       # a quiet plug's energy held back is kept too (#1309)
+        coord._socket_gaps.hold("kettle", 600.0, at, today, 3, 0.2)
     await mgr._save()
     mgr2 = HomePowerManager(hass)
     await mgr2._store.async_save({**(await mgr2._store.async_load() or {}), "sockets": list(mgr.sockets.values()) + [{"socket_id": "bad", "name": ""}]})
     await mgr2.async_load()
     assert set(mgr2.sockets) == {"kettle", "toaster", "tv", "ebike"}, mgr2.sockets       # the damaged one left out
     assert sum(mgr2.socket_log_data[today]["kettle"]["kwh"]) > 0
+    gaps = type(coord)(hass, entry, mgr2, *mgr2.build())._socket_gaps
+    assert [round(x[2], 3) for x in gaps.settle("kettle", 600.0, 60.0)] == [0.01]
+    coord._socket_gaps.forget("kettle")
     dbg = json.dumps(coord.debug_bundle())
     assert '"sockets"' in dbg and "kettle" not in dbg.lower() and "Kitchen" not in dbg, "no names or sensors in the debug file"
     print("saved    : sockets and their days kept across a restart; the debug file names none")

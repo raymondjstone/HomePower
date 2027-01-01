@@ -116,6 +116,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.meters: dict[str, dict[str, Any]] = {}         # smart meters (core/meters.py), not batteries: read, never controlled
         self._meter_srcs: dict[str, tuple[dict[str, Any], Any]] = {}     # their readers, kept while their settings are unchanged
         self.sockets: dict[str, dict[str, Any]] = {}        # sockets (core/sockets.py): in-house power sensors, read, never controlled
+        self.socket_gaps_data: dict[str, Any] = {}         # ... and what is held back until a quiet one reads again (#1309)
         self.socket_log_data: dict[str, Any] = {}          # each socket's energy per half hour of each day
         self.found_meters: dict[str, dict[str, Any]] = {}   # Anker smart meters the network scan found, by address (not saved)
         self.coordinator: HomePowerCoordinator | None = None
@@ -217,6 +218,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             except ValidationError as err:
                 _LOGGER.warning("a stored socket (%s) is damaged and was left out: %s", sid, err)
         self.socket_log_data = dict(plain("socket_log"))
+        self.socket_gaps_data = dict(plain("socket_gaps"))
         self.ihd_conf = {k: dict(v) if isinstance(v, dict) else [dict(x) for x in v if isinstance(x, dict)]   # the IHD tab's logins
                          for k, v in plain("ihd").items() if isinstance(v, (dict, list))}                    # (and its P1 meters)
         self.paused = bool(data.get("paused", False))
@@ -279,6 +281,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             "lost": self.lost,
             "devices": list(self.devices.values()), "schedules": list(self.schedules.values()), "meters": list(self.meters.values()),
             "sockets": list(self.sockets.values()), "socket_log": c.socket_log.dump() if c else self.socket_log_data,
+            "socket_gaps": c._socket_gaps.dump() if c else self.socket_gaps_data,
             "goals": list(self.goals.values()), "paused": self.paused, "backup": self.backup, "away": self.away, "safe": self.safe,
             "forced": sorted(self.forced),
             "energy": c.meter.totals if c else self.energy, "ledger": c.ledger.dump() if c else self.ledger_days,
