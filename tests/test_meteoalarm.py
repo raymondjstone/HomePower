@@ -357,3 +357,60 @@ def test_settings():
     mine = {**DEFAULTS, "warn_country": "UK", "warn_place": "51.5, -0.12", "warn_all": True}
     assert not {"warn_country", "warn_place", "warn_all"} & set(export_setup([], [], [], [], mine)["settings"])
     assert "warn_country" not in remap({"settings": {"warn_country": "UK", "cooldown_s": 60}}, [])[0]["settings"]
+
+
+# ---------------------------------------------------------------- facts from elsewhere, so that a slip in the tables shows
+def test_the_corners_of_the_countries_without_region_shapes():
+    """Real places near each edge are in their country, and places beyond it are not."""
+    inside = {"AD": [(42.44, 1.49), (42.64, 1.49), (42.57, 1.73)], "EE": [(58.38, 21.83), (59.38, 28.19), (57.55, 26.6), (59.67, 25.02)],
+              "IL": [(29.55, 34.95), (33.28, 35.58), (31.5, 34.46), (33.2, 35.78)], "LU": [(49.46, 6.03), (50.17, 6.02), (49.81, 6.42), (49.54, 5.82)],
+              "NO": [(58.0, 7.05), (78.22, 15.65), (70.37, 31.1), (61.04, 4.51)], "SE": [(55.38, 13.35), (68.44, 22.48), (65.83, 24.14), (58.94, 11.17)],
+              "CH": [(46.15, 5.97), (45.83, 9.03), (46.63, 10.45), (47.79, 8.6)], "UA": [(48.43, 22.2), (44.4, 33.78), (49.37, 40.15), (52.33, 33.28)],
+              "UK": [(60.8, -0.8), (49.91, -6.3), (52.48, 1.76), (54.48, -8.09)]}
+    beyond = {"AD": [(42.36, 1.46), (42.72, 1.84)], "EE": [(56.95, 24.1), (60.17, 24.94), (59.33, 18.06), (59.93, 30.34)], "IL": [(33.89, 35.5), (29.3, 34.7), (31.95, 35.97), (31.2, 29.9)],
+              "LU": [(49.12, 6.18), (50.85, 4.35), (49.76, 6.64), (49.9, 5.3)], "NO": [(57.05, 9.92), (60.15, -1.15), (68.97, 35.5)], "SE": [(54.32, 10.14), (69.65, 18.96), (65.01, 25.47), (55.68, 10.4)],
+              "CH": [(45.46, 9.19), (48.0, 7.85), (47.27, 11.39), (45.76, 4.84)], "UA": [(41.01, 28.98), (53.9, 27.56), (48.15, 17.1), (48.71, 44.51)], "UK": [(62.01, -6.77), (48.86, 2.35), (49.18, -2.1), (53.27, -9.05)]}
+    assert set(inside) == set(beyond) == {k for k, c in m.COUNTRIES.items() if c.box}
+    for country, places in inside.items():
+        assert not any(m.find_home(country, p).outside for p in places), country
+        assert all(m.find_home(country, p).outside for p in beyond[country]), country
+
+
+def test_each_kind_of_weather_has_its_name():
+    """MeteoAlarm's own list of awareness types, and the words its short feeds use for them."""
+    kinds = {1: ("Wind", "wind"), 2: ("Snow-Ice", "snow and ice"), 3: ("Thunderstorm", "thunderstorms"), 4: ("Fog", "fog"), 5: ("High-Temperature", "high temperatures"),
+             6: ("Low-Temperature", "low temperatures"), 7: ("Coastalevent", "coastal conditions"), 8: ("Forest-Fire", "forest fire"), 9: ("Avalanches", "avalanches"), 10: ("Rain", "rain"),
+             12: ("Flooding", "flooding"), 13: ("Rain-Flood", "rain and flooding")}
+    for n, (word, said) in kinds.items():
+        raw = ATOM.format(ENTRY.format(where=CODE.format("DE1"), name="Köln", id="A", link=LINK, title=f"Yellow {word}")).encode()
+        (r,), _ = m.parse("DE", raw, "de", NOW)
+        assert r["type"] == n and r["level"] == 2
+        (_, text, _), = tell({}, row(kind=n)).say
+        assert text.startswith(f"Yellow weather warning for {said}, from")
+
+
+def test_exact_moments_and_lengths():
+    assert m._when("2027-07-01T10:00:00") == "2027-07-01T10:00:00+00:00"                     # no zone given: UTC, also in summer time
+    (r,), _ = read(alert())
+    at = m.stamp(r["expires"], 0)
+    assert m.over(r, at) and not m.over(r, at - 1) and m.begun(r, m.stamp(r["onset"], 0)) and not m.begun(r, m.stamp(r["onset"], 0) - 1)
+    assert len(m._text("x" * 100, 100)) == 100 and not m._text("x" * 100, 100).endswith("…") and m._text("ab cd ef", 6) == "ab…"
+    assert m.MANUAL_S == 60 and m.NOTIFY_S == 1800 and m.AUTO_S == 3600 and m.OLD_S == 7800           # as the README says
+    east = (51.5, 1.0 + 1.5 / (111.32 * math.cos(math.radians(51.5))))                             # 1.5 km out: too far for the kilometre allowed
+    assert not m.covers(r, m.Home(east)) and m.covers(r, m.Home((51.5, 1.0 + 0.9 / (111.32 * math.cos(math.radians(51.5))))))
+
+
+def test_which_of_two_goes_on_is_the_nearest():
+    told = {}
+    (a, _, _), (b, _, _) = tell(told, row("A", onset=13, expires=20), row("B", onset=18, expires=30)).say
+    assert tell(told, row("X", onset=18, expires=30), row("Y", onset=13, expires=20)).say == [] and told[a].id == "Y" and told[b].id == "X"
+    told = {}
+    (a, _, _), (b, _, _) = tell(told, row("A", kind=1), row("B", kind=2)).say                           # one that replaces both goes on as the one of its own kind
+    said = tell(told, row("C", kind=2, refs=["A", "B"])).say
+    assert said == [(a, "", False)] and told[b].id == "C"
+    told = {}
+    tell(told, row(expires=20))
+    assert len(tell(told, row("N", onset=20, expires=30)).say) == 2                                     # one that starts as another ends is another
+    told = {}
+    tell(told, row())
+    assert len(tell(told, row("B", refs=["A"], expires=20.5)).say) == 1                                 # half an hour more is said

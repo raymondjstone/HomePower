@@ -194,7 +194,10 @@ async def main():
     print("messages  : new, updated, withdrawn, over")
 
     # ---- quiet hours hold a yellow one, not a red one; who gets them
-    coord.apply_settings({**on, "quiet_start": "00:00", "quiet_end": "23:59", "warn_level": 3, "notify_routes": "weather: pushover"})
+    from datetime import timedelta
+    from homeassistant.util import dt as dt_util
+    quiet = {f"quiet_{k}": f"{dt_util.now() + timedelta(hours=h):%H:%M}" for k, h in (("start", -3), ("end", 3))}      # (whatever the time the test is run)
+    coord.apply_settings({**on, **quiet, "warn_level": 3, "notify_routes": "weather: pushover"})
     sent.clear(), pushed.clear()
     answers[:] = [feed(warning("Y", 2), warning("O", 3), warning("R", 4, start=20, end=30))]
     await cycle(1800)
