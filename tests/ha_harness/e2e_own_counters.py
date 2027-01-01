@@ -23,6 +23,9 @@ async def main():
     fake.put(10262, 12345); fake.put(10264, 9876)
     await cycle(); await cycle()
     assert coord._snap.devices["a"].actual.own_kwh == (1234.5, 987.6)
+    act, kwh = coord._snap.devices["a"].actual, coord.adapters[0].config.caps.capacity_wh / 1000
+    held = list(coord.own_counters.days["a"].values())[-1]["held"]           # what it holds, for its own round trip (#1319)
+    assert act.soc and held[1] == act.soc / 100 * kwh, held
     # they count at the cells (#341): the week stays on HomePower's AC-side counting while that sees everything...
     assert coord.health.base["a"]["own"] == 0.0, coord.health.base
     # ...and moves to them once HomePower's counting has been clearly short of them two days running

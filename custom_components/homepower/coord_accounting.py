@@ -342,7 +342,8 @@ class AccountingMixin:
         for did, act in actuals.items():
             self.availability.update(today, did, act.online, mono, *steps.get(did, (0.0, 0.0)))
             if act.online:
-                self.own_counters.update(today, did, act.own_kwh, (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out")))
+                self.own_counters.update(today, did, act.own_kwh, (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out")),
+                                         stored(did, act))
         self._account_savings(now, actuals, grid, rates, steps, g_out)
 
     def _own_for_efficiency(self, did: str, today: str) -> bool:

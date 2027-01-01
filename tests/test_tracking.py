@@ -62,6 +62,20 @@ def test_the_batterys_own_round_trip():
     assert oc.round_trip("a") == 90.0
 
 
+def test_the_own_round_trip_counts_what_the_battery_holds():
+    # 20 kWh, 90 % there and back: charged 10 kWh over the night and 2 kWh used so far: the other 7 are in it, not lost (#1319)
+    oc = OwnCounters()
+    oc.update("2026-11-28", "a", (100.0, 80.0), (0.0, 0.0), 4.0)
+    oc.update("2026-11-28", "a", (110.0, 82.0), (10.0, 2.0), 11.0)
+    assert oc.round_trip("a") == 90.0
+    oc.update("2026-11-28", "a", (110.0, 89.0), (10.0, 9.0), None)          # its level not read: as last known
+    assert oc.days["a"]["2026-11-28"]["held"] == [4.0, 11.0]
+    oc.update("2026-11-28", "a", (110.0, 89.0), (10.0, 9.0), 4.0)
+    assert oc.round_trip("a") == 90.0 == OwnCounters(oc.dump()).round_trip("a")       # kept over a restart
+    oc.update("2026-11-28", "a", (1.0, 1.0), (10.0, 9.0), 4.0)              # a reset: both start again
+    assert oc.days["a"]["2026-11-28"]["held"] == [4.0, 4.0]
+
+
 def test_dropouts_and_time_readable():
     av = Availability()
     t = 1000.0

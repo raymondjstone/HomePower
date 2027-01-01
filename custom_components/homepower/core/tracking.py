@@ -35,17 +35,22 @@ class OwnCounters:
             for day, rec in days.items():
                 if is_day(day) and isinstance(rec, dict) and all(_pair(rec.get(k)) for k in ("own0", "hp0", "own", "hp")):
                     kept[str(day)] = {k: _pair(rec[k]) for k in ("own0", "hp0", "own", "hp")}
+                    if held := _pair(rec.get("held")):          # (kWh it held at the day's first and last reading, #1319)
+                        kept[str(day)]["held"] = held
             if kept:
                 self.days[str(did)] = kept        # type: ignore[assignment]
 
-    def update(self, day: str, did: str, own: tuple[float, float] | None, hp: tuple[float, float]) -> None:
+    def update(self, day: str, did: str, own: tuple[float, float] | None, hp: tuple[float, float],
+               held: float | None = None) -> None:
+        """`held`: what the battery holds now (kWh), where its charge level is known."""
         if own is None or _pair(own) is None:
             return
         own_l, hp_l = [float(own[0]), float(own[1])], [float(hp[0]), float(hp[1])]
         days = self.days.setdefault(did, {})
-        rec = days.get(day)
+        rec, now_held = days.get(day), _num(held)
+        fresh = {"own0": own_l, "hp0": hp_l, "own": own_l, "hp": hp_l} | ({} if now_held is None else {"held": [now_held, now_held]})
         if rec is None:
-            days[day] = {"own0": own_l, "hp0": hp_l, "own": own_l, "hp": hp_l}
+            days[day] = fresh
             for old in sorted(days)[:-KEEP_DAYS]:
                 del days[old]
             return
@@ -53,9 +58,11 @@ class OwnCounters:
             rise = own_l[i] - rec["own"][i]
             if rise < 0 or (rise > JUMP_KWH and rise > 0.5 * rec["own"][i]):
                 # a reset or a change of steps: today's figures start again from here (both sides, so they stay comparable)
-                days[day] = {"own0": own_l, "hp0": hp_l, "own": own_l, "hp": hp_l}
+                days[day] = fresh
                 return
         rec["own"], rec["hp"] = own_l, hp_l
+        if "held" in rec and now_held is not None:
+            rec["held"] = [rec["held"][0], now_held]
 
     def forget(self, did: str) -> None:
         self.days.pop(did, None)
@@ -92,10 +99,12 @@ class OwnCounters:
         return out
 
     def round_trip(self, did: str) -> float | None:
-        """The battery's own round-trip figure over the days kept (what it says went out over what it says went in)."""
+        """The battery's own round-trip figure over the days kept: what it says went out, and what it holds more now than at
+        the start, over what it says went in. (Just after a night's charge that energy is in it, not lost, #1319.)"""
         rows = self.rows(did, KEEP_DAYS)
+        kept = sum(r["held"][1] - r["held"][0] for r in self.days.get(did, {}).values() if "held" in r)
         i, o = sum(r["own_in"] for r in rows), sum(r["own_out"] for r in rows)
-        return round(100 * o / i, 1) if i >= 5 and o >= 1 else None
+        return round(100 * max(0.0, o + kept) / i, 1) if i >= 5 and o >= 1 else None
 
     def gap(self, did: str, today: str) -> str | None:
         """A message when HomePower counted clearly less than the battery itself on the last two whole days: less in all, or

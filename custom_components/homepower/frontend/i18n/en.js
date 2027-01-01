@@ -863,7 +863,7 @@ export default {
  "insights.at_the_cheap_rate": "At the cheap rate",
  "insights.average_reaction": "Average reaction",
  "insights.batteries_since_homepower_started_recording": "Batteries (since HomePower started recording)",
- "insights.batteries_that_keep_their_own_lifetime": "Batteries that report their own lifetime totals (X1, Solarbank, most EcoFlow STREAM models over the cloud) are compared with HomePower's. One that reports none (such as the STREAM 5000 series) has nothing to compare: HomePower's count for it is shown, since it began counting. Well under 100% means HomePower is missing readings (see Readings below); HomePower's figures, and the efficiency worked out from them, are then too low. Its own round trip is over the last 14 days.",
+ "insights.batteries_that_keep_their_own_lifetime": "Batteries that report their own lifetime totals (X1, Solarbank, most EcoFlow STREAM models over the cloud) are compared with HomePower's. One that reports none (such as the STREAM 5000 series) has nothing to compare: HomePower's count for it is shown, since it began counting. Well under 100% means HomePower is missing readings (see Readings below); HomePower's figures, and the efficiency worked out from them, are then too low. Its own round trip is over the last 14 days, with what it holds more or less now than at their start counted.",
  "insights.battery": "Battery",
  "insights.battery_control_report": "Battery control report",
  "insights.battery_energy_coming_out": "Battery: energy coming out",
