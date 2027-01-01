@@ -1319,3 +1319,33 @@ def test_a_fast_battery_keeps_no_power_that_a_slow_one_needs_under_the_limit():
     fast, slow = sent(3600)
     assert slow >= 800 and fast + slow <= 3100, (fast, slow)
     assert sent(9000)[0] == 3000                                # room for both: kept as it is (#923)
+
+
+def test_peak_shaving_is_helped_by_a_battery_whose_charging_has_no_room():
+    """#1339: it was to charge for a goal, and only stood still while the house went over the import limit."""
+    slots = RateTable([Slot(NOW + timedelta(minutes=30 * i), NOW + timedelta(minutes=30 * i + 30), .07) for i in range(8)])
+    goal = [Goal("g", frozenset({"a"}), 95, time(1, 0))]
+
+    def run(mode=Mode.HOLD, power=0.0, grid=5000, extra=(), shave=True, **kw):
+        d = replace(dev(soc=60, mode=mode, power=power), commanded=mode, **kw.pop("state", {}))
+        args = {"goals": goal, "rates": slots, **kw}
+        return compute(world([d, *extra], settings=Settings(import_limit_w=3000, peak_shaving=shave), grid_w=grid, **args))
+    r = run()
+    assert r.wants["a"].mode is Mode.DISCHARGE and r.reasons["a"] == "peak shaving" and r.wants["a"].power_w == pytest.approx(5000 - 2850, abs=2)
+    assert run(goals=[], schedules=[sched()]).wants["a"].mode is Mode.DISCHARGE                      # a schedule's too
+    assert run(shave=False).wants["a"].mode is Mode.HOLD                                             # not asked to shave
+    assert run(Mode.CHARGE, 2000, 8000).wants["a"].mode is Mode.HOLD                                 # first it stops, then it gives
+    assert run(grid=2900).wants["a"].mode is not Mode.DISCHARGE                                      # not over the limit
+    assert run(Mode.DISCHARGE, -3000, 2900).wants["a"].mode is Mode.DISCHARGE                        # goes on while it is needed
+    assert run(Mode.DISCHARGE, -500, 200).wants["a"].mode is Mode.CHARGE                             # and charges again after
+    assert run(state={"controllable": False}).wants.get("a", Desired(Mode.HOLD)).mode is not Mode.DISCHARGE
+    assert run(overrides={"a": Desired(Mode.CHARGE, 2000)}).wants["a"].mode is Mode.HOLD              # by hand: left alone
+    assert run(backup_active=True).wants["a"].mode is not Mode.DISCHARGE                             # a power cut is coming
+    # one with nothing else to do gives first, and this one only what that leaves
+    r = run(grid=5000, extra=[dev("b", soc=80, md=5000)])
+    assert r.wants["b"].power_w == pytest.approx(5000 - 2850, abs=2) and r.wants["a"].mode is Mode.HOLD
+    r = run(grid=5000, extra=[dev("b", soc=80, md=1000)])
+    assert r.wants["b"].power_w == 1000 and r.wants["a"].power_w == pytest.approx(5000 - 2850 - 1000, abs=2)
+    # (what that one gives already is in the meter's figure)
+    r = run(grid=4000, extra=[replace(dev("b", soc=80, md=1000, mode=Mode.DISCHARGE, power=-1000), commanded=Mode.DISCHARGE)])
+    assert r.wants["b"].power_w == 1000 and r.wants["a"].power_w == pytest.approx(5000 - 2850 - 1000, abs=2)

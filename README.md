@@ -373,7 +373,7 @@ already doing it, and reads back to confirm. For each battery the first of these
 7. **Zero-import battery** (the one battery chosen to hold grid import at 0 W)
 8. **Paid export** (off by default: see [Paid export](#paid-export))
 
-Then, for batteries nobody has instructed: **peak shaving** and **export limiting**, **hold-back** (reserve role, save for
+Then, for batteries nobody has instructed (and, for peak shaving, those whose charging has no room under the limit): **peak shaving** and **export limiting**, **hold-back** (reserve role, save for
 peak hours, at its goal, beside a battery that charges from the grid or sells), and finally **hand-back** to the battery's own control. Device limits, charge-level limits and the overall
 caps are applied to whatever was decided. Every decision has a visible reason: the *Why* chip on each battery, and the
 battery's *target* sensor (*Paused* while HomePower is paused, *Monitor only* for a battery whose control is off, *Left to
@@ -1126,7 +1126,9 @@ For the power second by second, a Glow display or Glow Stick paired with the met
 - **House import limit:** caps total charging so charging never pushes import over it. A manual override gets its power first, then
   the batteries by their priority; a battery held or cut by the limit says so.
 - **Peak shaving:** with it on, batteries also discharge to keep whole-house import under the limit. What a
-  battery is told to charge from the grid does not count: that is cut to the room under the limit instead.
+  battery is told to charge from the grid does not count: that is cut to the room under the limit instead. While the house by
+  itself is over the limit, a battery that was to charge for a goal or schedule helps too, after the others, and charges again
+  once there is room; one charging by hand or for a power cut does not.
 - **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
 - **Overall caps** on total charge and total discharge power across all batteries. A battery that picks its own charge rate only
   charges when the cap has room for its full rate. They limit what HomePower tells the batteries: one on its own control follows the house.

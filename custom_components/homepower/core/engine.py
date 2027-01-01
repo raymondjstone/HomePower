@@ -1008,7 +1008,13 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             drawn = w.grid_w - sum(max(0.0, (d.actual.power_w or 0.0) - max(0.0, d.actual.pv_w or 0.0)) for d in w.devices if d.actual.online
                                    and (d.commanded is Mode.CHARGE or (x := res.wants.get(d.config.device_id)) is not None and x.mode is Mode.CHARGE))
             cands = []
-            for d in free:
+            # One that is to charge for a goal or schedule only stood still while the house by itself was over the limit: it helps too,
+            # after the others, and charges again once there is room (#1339). Not one asked by hand or charging for a power cut, and not
+            # straight from charging: the meter may not show yet that it stopped.
+            busy = [by_id[did] for did, x in res.wants.items() if x.mode is Mode.CHARGE and res.reasons[did].startswith(("goal '", "schedule '"))
+                    and by_id[did].actual.online and by_id[did].controllable and by_id[did].actual.soc is not None
+                    and not w.backup_active and (by_id[did].commanded is Mode.DISCHARGE or drawn > S.import_limit_w and by_id[did].commanded is not Mode.CHARGE)]
+            for d in free + busy:
                 c = d.config.caps
                 # under the limit, only what was already told to shave goes on: a battery that covers the house by itself would
                 # be cut down to what the limit needs, and the house would import the rest (#822)
@@ -1020,7 +1026,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # discharge limit from that one, #1152)
             others = any(x.mode is Mode.DISCHARGE and not _idle_spent(by_id[did]) for did, x in res.wants.items())
             cands = [x for x in cands if not _spent(by_id[x[0]])] or [x for x in cands if not (others and _idle_spent(by_id[x[0]]))]
-            for did, p in peak_shave(drawn, S.import_limit_w, cands).items():
+            first, later = [x for x in cands if by_id[x[0]] not in busy], [x for x in cands if by_id[x[0]] in busy]
+            shaved = peak_shave(drawn, S.import_limit_w, first)
+            shaved.update(peak_shave(drawn + sum(x[1] for x in first) - sum(shaved.values()), S.import_limit_w, later))
+            for did, p in shaved.items():
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
                 res.reasons[did] = "peak shaving"
                 if not _spent(by_id[did]):          # (one told to discharge that gives nothing would keep its share of the discharge limit, #1174)
