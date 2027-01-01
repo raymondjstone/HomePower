@@ -36,7 +36,7 @@ def test_bill_log_counts_rises_and_resets():
     b.add_supplier("2026-12-01", "kwh", 12.0)
     b.add_supplier("2026-12-01", "kwh", None)          # no reading: nothing
     b.add_supplier("2026-12-01", "kwh", 500.0)         # a jump no house makes: left out (but taken as the new count)
-    b.add_supplier("2026-12-02", "kwh", 0.5)           # a daily total starting again: all of it counts
+    b.add_supplier("2026-12-02", "kwh", 0.5, 0)        # a daily total starting again: all of it counts
     b.add_supplier("2026-12-02", "cost", 1.0)
     b.add_supplier("2026-12-02", "cost", 1.6)
     b.add_supplier("2026-12-02", "kwh", 0.0)           # a sensor reading 0 for a moment on the same day: ignored ...
@@ -87,6 +87,25 @@ def test_bill_log_leaves_out_days_whose_midnight_the_supplier_sensor_missed(life
     rows = b.rows("2026-12-13")
     assert [r["day"][-2:] for r in rows if r["whole"]] == ["02", "03", "04", "08"]
     assert all(r["own_kwh"] == r["sup_kwh"] for r in rows if r["whole"])
+
+
+@pytest.mark.parametrize("back,whole", [(0, True), (2, True), (3, False), (6, False)])
+def test_bill_log_does_not_take_a_day_first_read_in_the_morning_as_whole(back, whole):
+    """#1342: silent from 23:50 until after the cheap charging, a daily total stood above yesterday's: most of the night was lost."""
+    b = billcheck.BillLog()
+    for h in range(24):
+        b.add_supplier("2026-12-01", "kwh", 4.0 + h / 4, h)
+    b.add_supplier("2026-12-02", "kwh", 12.0, back)
+    b.add_supplier("2026-12-02", "kwh", 15.0, 23)
+    b.add_supplier("2026-12-03", "kwh", 0.1, 0)
+    b.days["2026-12-01"]["sup_whole"] = 1.0
+    assert b.days["2026-12-02"]["sup_whole"] == float(whole) and b.days["2026-12-03"]["sup_whole"] == 1.0
+    again = billcheck.BillLog()
+    again.add_supplier("2026-12-01", "kwh", 1.0, 0)
+    again.add_supplier("2026-12-01", "kwh", 9.0, 23)
+    again.days["2026-12-01"]["sup_whole"] = 1.0
+    again.add_supplier("2026-12-02", "kwh", 12.0, back)
+    assert again.days["2026-12-01"]["sup_whole"] == 1.0          # (the day before was read to its end)
 
 
 def _rows(n, own, sup, own_cost=None, sup_cost=None, whole=True):

@@ -18,7 +18,7 @@ MAX_RISE_COST = 100.0       # (in pounds, euros and the like)
 SMALL_UNITS_TIMES = 10_000   # ... and this many times it in yen, won or rupiah (#1310)
 WINDOW_DAYS = 7             # the drift is judged over this many whole days ...
 MIN_DAYS = 5                # ... once at least this many of them have both figures
-LAST_H = 23                 # a day is whole only when its supplier's sensor was read in its last hour, and the next day's follows it
+LAST_H = 23                 # a day is whole only when its supplier's sensor was read in its last hour, and the next day's follows it (by RESET_BY_H)
 RESET_BY_H = 3              # a daily total may start again this late after midnight (its supplier's data arriving late)
 
 
@@ -102,8 +102,11 @@ class BillLog:
                 return
             self.reset_day[key] = day
         self.last[key], self.last_day[key], self.last_hour[key] = value, day, hour
-        followed = last_day is not None and last_day < day and last_hour >= LAST_H and (date.fromisoformat(day) - date.fromisoformat(last_day)).days == 1
-        if last_day is not None and last_day < day and not followed and last_day in self.days:
+        ended = last_day is not None and last_day < day and last_hour >= LAST_H and (date.fromisoformat(day) - date.fromisoformat(last_day)).days == 1
+        # (first read again in the morning, after a night of cheap charging, a daily total can stand above where it ended: that it
+        # started again is not seen, and only the difference counted, #1342)
+        followed = ended and hour < RESET_BY_H
+        if last_day is not None and last_day < day and not ended and last_day in self.days:
             self.days[last_day]["sup_whole"] = 0.0
         top = MAX_RISE_KWH if key == "kwh" else MAX_RISE_COST * (SMALL_UNITS_TIMES if small_units else 1)
         if last is None:
