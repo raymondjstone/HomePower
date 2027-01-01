@@ -103,6 +103,7 @@ async def main():
     v = coord.view()["warnings"]
     assert asked == ["https://feeds.meteoalarm.org/api/v1/warnings/feeds-united-kingdom"]
     assert not v["day_before"] and v["status"] == "ahead" and v["level"] == 2 and [w["id"] for w in v["warnings"]] == ["A"] and v["total"] == 2 and v["warnings"][0]["sender"] == "UK Met Office" and not v["warnings"][0]["begun"], v
+    assert v["warnings"][0]["where"] == ["Little Snoring"] and v["warnings"][0]["where_more"] == 0
     json.dumps(v)
     assert not sent and not shown                                      # messages are off
     await cycle(3599)

@@ -54,8 +54,13 @@ check(R.querySelector('[data-tab="powercuts"]').textContent.includes("Power cuts
 check(/A power cut is listed for EH14 2BN/.test(text()) && /26-12-2026 11:22(?!:)/.test(text()) && /Expected back26-12-2026 14:00/.test(text()) && /Engineers on site/.test(text()) && /whole list: 7/.test(text()), "a cut, when it was received, and its details");
 check(!R.querySelector("main img, main script") && text().includes("R<1>") && text().includes("Sorry <script>"), "the operator's words are escaped");
 check(/UK only/.test(text()), "UK only on the tab too");
+const card = () => { const c = R.querySelector("[data-cut]"); return [...c.querySelectorAll(".chip")].map((x) => x.textContent).join("|") + " " + [...c.querySelectorAll(".tbl tr")].map((r) => [...r.children].map((x) => x.textContent).join("=")).join("|"); };
+check(card() === "Unplanned|Engineers on site Reported=26-12-2026 10:05|Expected back=26-12-2026 14:00|Customers affected=12|Reference=R<1>", "all that is known of a cut, each by its name: " + card());
+check(R.querySelector("main h2").textContent === "Power cuts" && /No power and nothing listed\? Call 105/.test(text()) && R.querySelector('[data-act="powercuts-refresh"]').textContent === "Refresh now" && R.querySelector('main [data-act="open-setting"]').textContent === "Settings"
+  && [...R.querySelectorAll("main a")].some((a) => a.textContent === "The operator's power cut page" && a.href === base.site) && R.querySelector("#pc-naepower h3").textContent === "Power cuts on your phone: NaePower", "the title, the buttons, the operator's own page, and 105 for a cut that is not listed");
 view({ status: "planned", cuts: [{ ...cut, planned: true, state: "on_way", start: "2026-12-28", reported: null, fix: null, where: "", message: "", customers: null }] }); show("powercuts");
 check(/A planned power cut is listed/.test(text()) && /Off from28-12-2026/.test(text()) && /on their way/.test(text()), "a planned one, on its day");
+check(card() === "Planned|Engineers on their way Off from=28-12-2026|Reference=R<1>", "and no row for what is not known: " + card());
 view({ status: "near", cuts: [], near: [cut], near_count: 25 }); show("powercuts");
 check(/No power cuts are listed for EH14 2BN/.test(text()) && /Others in EH14/.test(text()) && /And 24 more/.test(text()), "none here, others in the district");
 check([...R.querySelectorAll(".tbl tr")].every((r) => r.querySelector("th[scope=row]")), "each figure's label is its row's heading (a screen reader reads the two together)");
