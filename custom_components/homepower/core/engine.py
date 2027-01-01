@@ -1026,7 +1026,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # (what one takes from the house now stops as well; of one told to charge that is out of `drawn` already)
             stops = sum(max(0.0, meter_net_w(by_id[did].actual)) for did in told_w if by_id[did].commanded is not Mode.CHARGE)
             to_come = stops + sum(max(0.0, p + min(0.0, by_id[did].actual.power_w or 0.0)) for did, p in told_w.items())
-            for d in free + busy:
+            # (the zero-import battery where it is only kept from following the meter: held, the next cycle would stop the shaving, #1348)
+            kept_back = [by_id[did] for did, x in res.wants.items() if x.mode is Mode.HOLD and res.reasons[did].startswith("zero-import, held")
+                         and by_id[did].actual.online and by_id[did].controllable and by_id[did].actual.soc is not None]
+            for d in free + kept_back + busy:
                 c = d.config.caps
                 # under the limit, only what was already told to shave goes on: a battery that covers the house by itself would
                 # be cut down to what the limit needs, and the house would import the rest (#822)
