@@ -625,7 +625,7 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     if (mgr := running_manager(hass)) is not None:
         # a warranty or bad-data line for a battery there is no such name for would be saved and then silently do nothing
         from .core.baddata import parse as parse_bad
-        from .core.baddata import who_is
+        from .core.baddata import same_name, who_is
         from .core.warranty import parse as parse_warranty
         names = {k: str(d.get("name") or "") for k, d in mgr.devices.items()}
         for key, label, read in (("warranty", "warranty", parse_warranty), ("bad_data", "bad data", parse_bad)):
@@ -636,6 +636,9 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
             except ValueError:
                 kept = set()
             if new.get(key) and (miss := [t.who for t in read(new[key]) if who_is(t.who, names) is None and t.who.lower() not in kept]):
+                twins = [k for k, v in names.items() if same_name(v, miss[0])]
+                if len(twins) > 1:
+                    raise ValidationError(f"{label}: {len(twins)} batteries are called '{miss[0][:60]}': start the line with its id ({', '.join(twins)})")
                 have = ", ".join(str(d.get("name") or k) for k, d in mgr.devices.items()) or "none yet"
                 raise ValidationError(f"{label}: no battery is called '{miss[0][:60]}' (yours: {have[:300]})")
         if new.get("warranty"):

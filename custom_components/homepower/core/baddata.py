@@ -76,15 +76,24 @@ def parse(text: str) -> list[Period]:
     return out
 
 
+def same_name(a: Any, b: Any) -> bool:
+    """Two batteries' names that read the same (any case)."""
+    return bool(str(a or "").strip()) and str(a).strip().lower() == str(b or "").strip().lower()
+
+
 def who_is(who: str, names: dict[str, str]) -> str | None:
     """The battery (device id) a line by battery names (`names`: device id -> name): its id or its name, any case; else the
-    one battery whose name has it as whole words ("X1" for "Anker X1") (#566). None: no battery, or more than one."""
+    one battery whose name has it as whole words ("X1" for "Anker X1") (#566). None: no battery, or more than one (two of
+    the same name are told apart by their ids, #1326)."""
     typed = who.strip().lower()
     if not typed:
         return None
-    exact = {k.lower(): k for k in names} | {v.lower(): k for k, v in names.items() if v}
-    if typed in exact:
-        return exact[typed]
+    called = [k for k, v in names.items() if same_name(v, typed)]
+    if len(called) == 1:
+        return called[0]
+    by_id = next((k for k in names if k.lower() == typed), None)
+    if by_id is not None or called:
+        return by_id
     part = re.compile(rf"(?<!\w){re.escape(typed)}(?!\w)")
     found = [k for k, v in names.items() if v and part.search(v.lower())]
     return found[0] if len(found) == 1 else None

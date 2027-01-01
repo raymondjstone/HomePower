@@ -71,6 +71,10 @@ def test_part_of_a_name_matches_one_battery():
     assert who_is("Anker", names) is None and who_is("EcoFlow", names) is None      # (two batteries)
     assert who_is("X", names) == "ux" and who_is("E500", names) is None and who_is("", names) is None and who_is("blank", names) == "blank"
     assert who_is("x1 (old)", {"a": "Anker x1 (old)", "b": "x1 old"}) == "a"                            # (typed text is not a pattern)
+    # two of the same name: neither, and by their ids (#1326); a name is gone by before an id, unless two have it
+    twins = {"x1": "Anker X1", "x1_2": " anker x1", "b": "Shed", "shed": "Barn"}
+    assert who_is("Anker X1", twins) is None and who_is("x1_2", twins) == "x1_2" and who_is("x1", twins) == "x1" and who_is("shed", twins) == "b"
+    assert who_is("garage", {"garage": "Garage", "garage_2": "Garage"}) == "garage"
     bad = BadData(parse("X1: 01-11-2026 to 03-12-2026 13:00\nAnker: 01-12-2026 to 02-12-2026"), names)
     assert bad.day("x1_a", "2026-11-20") and bad.unmatched == ["Anker"]
 
