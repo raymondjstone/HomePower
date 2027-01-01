@@ -4,6 +4,7 @@ file made for sharing."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
 import json
+from datetime import datetime
 from types import SimpleNamespace
 from homeassistant.helpers import aiohttp_client
 from custom_components.homepower import coord_powercuts as CP, diagnostics, websocket_api as W
@@ -97,6 +98,10 @@ async def main():
     r = await call("homepower/powercuts/refresh")
     v = r[1]
     assert len(asked) == 4 and "503" in v["error"] and v["status"] == "cut" and v["received"] != v["asked"], v       # the last list stands
+    assert [round(datetime.fromisoformat(v[k]).timestamp() - clock["t"]) for k in ("asked", "manual_from", "next")] == [0, 60, 3600], v
+    clock["t"] += 20.5
+    await refused(coord.powercuts_refresh(), "try again in 40 s")
+    clock["t"] -= 20.5
     clock["t"] += 3599
     await coord._refresh_powercuts()
     assert len(asked) == 4                                             # a failed look counts too
@@ -112,7 +117,9 @@ async def main():
     assert "something other than" in v["error"] and not v["old"], v
     clock["t"] += 3600
     answers[:] = [Resp(200, sp(row("A", HOME)))] * (pc.MAX_PAGES + 1)
+    before = len(asked)
     await coord._refresh_powercuts()
+    assert len(asked) - before == pc.MAX_PAGES
     assert "does not end" in coord.powercuts_view()["error"] and coord.powercuts_view()["old"]
     print("failures  : the last list stands, the reason said")
 

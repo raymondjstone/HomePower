@@ -5,6 +5,7 @@ import _home  # noqa: F401 - sets up the paths first
 import asyncio
 import json
 import os
+import re
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from homeassistant.core import CoreState
@@ -115,6 +116,10 @@ async def main():
     answers[:] = [Resp(200, b"<html>")]
     v = (await call("homepower/warnings/refresh"))[1]
     assert "something other than" in v["error"] and v["total"] == 2 and not v["old"], v
+    assert [round(datetime.fromisoformat(v[k]).timestamp() - clock["t"]) for k in ("asked", "manual_from", "next")] == [0, 60, 3600], v
+    clock["t"] += 20.5
+    await refused(coord.warnings_refresh(), "try again in 40 s")
+    clock["t"] -= 20.5
     answers[:] = [Resp(200, b"", ma.MAX_BYTES + 1), TimeoutError()]
     await cycle(3600)
     assert "too long" in coord.warnings_view()["error"]
@@ -259,6 +264,15 @@ async def main():
     answers[:] = [atom(entry_("G1", code, link + "1"))]
     await cycle(3600)
     assert len(asked) == 4 and coord.warnings_view()["warnings"][0]["event"] == "Böen"                                   # not read twice
+    coord.apply_settings({"warn_country": "FR", "warn_place": "52.52, 13.4"})                                          # the same place, another country: not in it
+    answers[:] = [feed()]
+    await cycle(3600)
+    v = coord.warnings_view()
+    assert v["outside"] and v["status"] is None and v["received"] and not v["regions"], v
+    coord.apply_settings({"warn_country": "DE", "warn_place": "52.52, 13.4"})
+    answers[:] = [atom(entry_("G1", code, link + "1"))]
+    await cycle()
+    assert coord.warnings_view()["regions"] == ["Stadt Berlin"]
     print("short feed: each text once")
 
     # ---- the country changed while its list is on its way: nothing is said for the old one (#1364)
@@ -316,7 +330,7 @@ async def main():
     await cycle(3600)
     assert coord.warnings_view()["warnings"]
     for name, doc in (("debug file", coord.debug_bundle()), ("diagnostics", await diagnostics.async_get_config_entry_diagnostics(hass, entry))):
-        text = json.dumps(doc, default=str)
+        text = re.sub(r":\d\d\.\d+", "", json.dumps(doc, default=str))      # (without the times: one of 52.52 seconds is no place)
         assert "52.52" not in text and "13.40" not in text and "Berlin" not in text and "Snoring" not in text, name
     print("sharing   : no place")
 
