@@ -380,3 +380,51 @@ def test_batteries_held_for_selling_store_the_sun_by_themselves_where_the_charge
                 took[n] = min(5000.0, max(0.0, sun - sum(took.values())))
         seen.append((round(sun - sum(took.values())), tuple(told.values()), dict(r.reasons)))
     assert all(x[0] <= 3600 for x in seen[2:]) and len({x[1] for x in seen[2:]}) == 1, seen
+
+
+def no_discharge_order(name, power=0.0, soc=60, held=False, most=3000):
+    return DevIn(DeviceConfig(name, name, "x", Capabilities(10000, most, most, 10, frozenset(Mode) - {Mode.DISCHARGE}, False), extra={"control_enabled": True}),
+                 Actual(online=True, soc=soc, power_w=power, mode=Mode.HOLD if held else Mode.AUTO), controllable=True, release_pending=held, commanded=Mode.HOLD if held else None)
+
+
+def test_shaving_lets_go_of_batteries_that_cannot_be_told_to_discharge():
+    """Held to save their charge for dearer hours, they are let go while the house would be over its limit, one after the other, and no
+    sooner held again (#1383). The steps follow a house that uses 2 kW, then 6, 9 and 2 again, from a limit of 4 kW."""
+    use, held, gave, seen = [2000.0] * 3 + [6000.0] * 5 + [9000.0] * 5 + [2000.0] * 5, {"a": True, "b": True}, {"a": 0.0, "b": 0.0}, []
+    for k, w in enumerate(use):
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=[no_discharge_order(n, -gave[n], held=held[n]) for n in "ab"], grid_w=w - sum(gave.values()),
+                          settings=Settings(peak_shaving=True, import_limit_w=4000, hold_for_dearer=True), price_now=.2, price_later_max=.45, buyback_price=.19))
+        held = {n: n in r.wants and r.wants[n].mode is Mode.HOLD for n in "ab"}
+        gave = {}
+        for n in "ab":
+            gave[n] = 0.0 if held[n] else min(3000.0, w - sum(gave.values()))
+        seen.append(tuple(held.values()))
+        assert n in r.reasons and all(held[n] or r.reasons[n] == "peak shaving (own control)" for n in "ab"), r
+    assert seen[:3] == [(True, True)] * 3 and seen[4:8] == [(False, True)] * 4 and seen[10:13] == [(False, False)] * 3 and seen[-3:] == [(True, True)] * 3, seen
+
+
+@pytest.mark.parametrize("why", ["hold schedule", "load", "empty", "unread", "off"])
+def test_shaving_leaves_those_held_that_have_to_stay(why):
+    d = no_discharge_order("a", held=True, soc={"empty": 11, "unread": None}.get(why, 60))
+    sch = [ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(Mode.HOLD))] if why in ("hold schedule", "empty", "unread") else []
+    r = compute(World(now=T0, devices=[d], grid_w=6000.0, schedules=sch, load_blocks={"discharge"} if why == "load" else set(), price_now=.2, price_later_max=.45, buyback_price=.19,
+                      settings=Settings(peak_shaving=why != "off", import_limit_w=4000, hold_for_dearer=True)))
+    assert r.wants["a"].mode is Mode.HOLD, r
+
+
+def test_shaving_uses_one_that_waits_for_the_sun():
+    """A solar-only schedule without sun: it stands still, and helps as one charging from the grid does (#1383). Not one that is told to hold."""
+    for mode, source, helps in ((Mode.CHARGE, "solar", True), (Mode.HOLD, "grid", False)):
+        sch = [ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(mode, 2500 if mode is Mode.CHARGE else None), source=source)]
+        r = compute(World(now=T0, devices=[own_control("a", 0.0, soc=60)], grid_w=6000.0, schedules=sch, settings=Settings(peak_shaving=True, import_limit_w=2500)))
+        assert (r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w >= 3500) is helps, r
+
+
+def test_nothing_is_sold_while_the_house_uses_more_than_may_be_given():
+    """At most 2,500 W may be told: with 4 kW of use nothing would go out, and the battery gives the house more by itself (#1383)."""
+    def sells(grid, power, commanded=None):
+        r = compute(World(now=T0, devices=[own_control("a", power, soc=80, commanded=commanded)], grid_w=grid, price_now=.25, buyback_price=.1, export_price_now=.3, export_better=True,
+                          settings=Settings(export_discharge=True, discharge_cap_w=2500)))
+        return "a" in r.wants and r.wants["a"].mode is Mode.DISCHARGE
+    assert not sells(0.0, -4000.0) and not sells(1500.0, -2500.0, Mode.DISCHARGE) and sells(0.0, -500.0)
+    assert sells(-100.0, -2500.0, Mode.DISCHARGE) and not sells(0.0, -2400.0)       # (2,400 W of use: goes on, is not started)
