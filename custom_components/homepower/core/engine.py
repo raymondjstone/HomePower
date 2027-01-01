@@ -21,7 +21,7 @@ from .calibrate import GOAL_ID as FULL_GOAL_ID
 from .events import GOAL_ID as EVENT_GOAL_ID
 from .goals import Goal, next_deadline
 from .insights import auto_target_soc
-from .grid import BACKUP_MARGIN, PEAK_MARGIN, apply_load_rules, backup_desired, export_guard, kept_split, peak_shave, split_power
+from .grid import BACKUP_MARGIN, PEAK_MARGIN, apply_load_rules, backup_desired, better_alone, export_guard, kept_split, peak_shave, split_power
 from .limits import apply_totals, charge_ceiling, soc_guard
 from .models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from .report import hold_for_dearer
@@ -706,12 +706,17 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         worth_wh = SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in exporters)
         if (w.day_plan.export_now_w > 0 and exporters
                 and (w.day_plan.to_sell_wh >= worth_wh or any(d.commanded is Mode.DISCHARGE for d in exporters))):
-            export_w = split_power(w.day_plan.export_now_w, [
+            sell_w, now_w = w.day_plan.export_now_w, {d.config.device_id: _set_to(Mode.DISCHARGE, d) for d in exporters}
+            if (w.price_now is not None and w.export_price_now is not None and w.price_now > w.export_price_now and not w.dispatching
+                    and w.grid_w is not None and w.grid_fresh):
+                # The plan's power is what the house is expected to use, and what is sold on top. While it uses more than that, at a price
+                # above the one it is sold for, the batteries give that too: it was bought dear beside batteries selling cheaper (#1382)
+                sell_w = max(sell_w, int(w.grid_w - sum(min(0.0, meter_net_w(d.actual)) for d in exporters)))
+            export_w = split_power(sell_w, [
                 (d.config.device_id, max(1.0, d.config.caps.capacity_wh * _soc(d) / 100) * w.wear.get(d.config.device_id, 1.0),
                  d.config.caps.max_discharge_w) for d in exporters])
             # near enough already: as a goal's charging power (#923), it moved every other minute with a level read in whole per cent (#925)
-            now_w = {d.config.device_id: _set_to(Mode.DISCHARGE, d) for d in exporters}
-            if all(now_w.values()) and w.day_plan.export_now_w / KEEP_LESS <= sum(now_w.values()) <= KEEP_POWER * w.day_plan.export_now_w:
+            if all(now_w.values()) and sell_w / KEEP_LESS <= sum(now_w.values()) <= KEEP_POWER * sell_w:
                 export_w = now_w
         export_ok = bool(export_w)
     else:
@@ -1093,6 +1098,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             others = any(x.mode is Mode.DISCHARGE and not _idle_spent(by_id[did]) for did, x in res.wants.items())
             cands = [x for x in cands if not _spent(by_id[x[0]])] or [x for x in cands if not (others and _idle_spent(by_id[x[0]]))]
             first, later = [x for x in cands if by_id[x[0]] not in busy], [x for x in cands if by_id[x[0]] in busy]
+            if S.discharge_cap_w:
+                by_self = better_alone(drawn - S.import_limit_w * PEAK_MARGIN + sum(x[1] for x in first), S.discharge_cap_w - sum(told_w.values()), first,
+                                   {x[0] for x in first if by_id[x[0]].commanded is Mode.DISCHARGE})
+                cands, first = [x for x in cands if x[0] not in by_self], [x for x in first if x[0] not in by_self]
             shaved = peak_shave(drawn, S.import_limit_w, first)
             cap_left = (S.discharge_cap_w or 10 ** 9) - sum(told_w.values()) - sum(shaved.values())
             for did, p in peak_shave(drawn - to_come + sum(x[1] for x in first) - sum(shaved.values()), S.import_limit_w, later).items():
@@ -1163,17 +1172,29 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                      max(c.capacity_wh * (_full_at(d) - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
+            most = S.charge_cap_w
+            if most is not None:
+                # (what the others are told to charge is part of the same limit)
+                most = max(0, most - sum(int(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w) for did, x in res.wants.items()
+                                         if x.mode is Mode.CHARGE and by_id[did].controllable))
+                by_self = better_alone(-w.grid_w - S.export_limit_w * PEAK_MARGIN - sum(discharging.values()) + sum(c[1] for c in chargers), most, chargers,
+                                   held, {c[0] for c in chargers if by_id[c[0]].commanded is Mode.HOLD})
+                chargers = [c for c in chargers if c[0] not in by_self]
+                for did in by_self:
+                    res.wants[did], res.reasons[did] = Desired(Mode.AUTO), "export limit (own control)"
+                    for figures in (discharging, commanded, turning):
+                        figures.pop(did, None)
             # what a seller was raised by goes first: never another battery cut for it (#1347)
             above = {did: plus for did, plus in raised.items() if commanded.get(did)}
             asked_w = {did: p + above.get(did, 0.0) for did, p in commanded.items()}
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, S.charge_cap_w)
+            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most)
             if above and trims:
                 cut_w = sum(asked_w[did] - p for did, p in trims.items())
                 for did, plus in above.items():
                     less_w = min(plus, cut_w)
                     asked_w[did], cut_w = asked_w[did] - less_w, cut_w - less_w
                     res.wants[did] = replace(res.wants[did], power_w=int(asked_w[did]))
-                trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, S.charge_cap_w)
+                trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most)
             for did in filled - trims.keys():   # (counted for less than it is told: not told more until it gives that, #1377)
                 set_w = _set_to(Mode.DISCHARGE, by_id[did])
                 if res.wants[did].mode is Mode.DISCHARGE and (res.wants[did].power_w or 10 ** 9) > set_w:

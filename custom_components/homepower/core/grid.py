@@ -45,6 +45,28 @@ def split_power(total_w: float, items: Sequence[tuple[str, float, float]]) -> di
     return out
 
 
+def better_alone(
+    need_w: float, most: float, pool: Sequence[tuple[str, float, float, float]], told: set[str], resting: set[str] | None = None,
+) -> set[str]:
+    """Which of these batteries do more by themselves than HomePower may tell them, when `need_w` is wanted and the total limit in
+    Settings (`most`) leaves less: told their part of it, one that took in all the sun took in half, and the rest went out (#1379),
+    or gave the house half of what it gave, and the peak got higher (#1380).
+
+    pool: (id, W now, max W, weight), as the guards take it. told: those doing what HomePower told them: they go on. resting: those
+    held for something that has to give way now, let go only when the others cannot do it: what they do by themselves is not known before (#1381). (Nor is one
+    the limit leaves nothing for told to stand still: it may as well do what it does.)"""
+    left, own = list(pool), set[str]()
+    while left and need_w > most:
+        part = split_power(max(0.0, most), [(i, w, m) for i, _, m, w in left])
+        free = [c for c in left if c[0] not in told]
+        out = [c for c in free if c[1] > part[c[0]] or part[c[0]] <= 0] or [c for c in free if c[0] in (resting or set())]
+        if not out:
+            break
+        own |= {c[0] for c in out}
+        left, need_w = [c for c in left if c not in out], need_w - sum(c[1] for c in out)
+    return own
+
+
 def peak_shave(grid_w: float, limit_w: float, candidates: Sequence[tuple[str, float, float, float]]) -> dict[str, int]:
     """Discharge to keep whole-house import under the limit.
 
@@ -111,13 +133,6 @@ def export_guard(
         pool = [c for c in chargers if c[0] in (held or set())]
         # from its whole charge now, own panels included: that is what the command sets
         extra = left
-    while most is not None and extra > most and pool:
-        # one on its own control that takes in more than it could be told under the total charge limit is left to it (#1379)
-        shares = split_power(most, [(i, w, m) for i, _, m, w in pool])
-        alone = [c for c in pool if c[0] not in (held or set()) and c[1] > shares[c[0]]]
-        if not alone:
-            break
-        pool, extra = [c for c in pool if c not in alone], extra - sum(c[1] for c in alone)
     if not held and left <= limit_w * (1 - PEAK_MARGIN):
         extra = 0.0                                      # still under the limit itself: charging is not started for the margin alone
     if extra <= DRIFT_W:

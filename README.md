@@ -637,7 +637,8 @@ energy back later**, and in the **best-paid half-hours** for what is stored:
   cheapest coming import price (when refilling is cheap again): running the house in the dearest half-hours, or exporting
   at full power in the best-paid ones. Uses are taken best-paid first while the energy lasts, so on Agile Outgoing the
   battery is not sold at 15p in the afternoon when the 18:00 peak pays 30p. Exporting in a half-hour also runs the house
-  there first, as a battery always does. The house's usual use is learned (400 W is assumed until it is). The plan is
+  there first, as a battery always does: while it uses more than expected, and importing costs more than exporting pays, the
+  batteries give that too. The house's usual use is learned (400 W is assumed until it is). The plan is
   worked out again every cycle as prices, charge and use change, and the Plan tab's price chart shows it. It looks 24 hours
   ahead, and up to 48 when tomorrow's prices are known (Agile publishes them at about 16:00), but never past the deadline of
   a goal that charges from the grid, and not past 24 hours while a charge schedule exists: those refill the batteries at

@@ -330,3 +330,53 @@ def test_a_goal_keeps_its_room_under_the_charge_limit_beside_one_taking_in_spare
     r = compute(World(now=T0, devices=sorted(devs, key=lambda d: d.config.device_id != first), settings=Settings(zero_import_device="a", charge_cap_w=2500),
                       goals=[Goal("g", frozenset(["b"]), 90, time(14))], rates=RateTable(PRICES, None, None), price_now=.25, grid_w=-2900.0))
     assert r.reasons["b"].startswith("goal 'g'") and r.wants["b"].mode is Mode.CHARGE and r.wants["b"].power_w >= 2400, r
+
+
+@pytest.mark.parametrize("price,more", [(.38, True), (.15, False)])
+def test_a_selling_battery_gives_the_house_what_it_uses_beyond_the_plan_at_a_dear_price(price, more):
+    """1,500 W is planned: 500 for the house, 1,000 to sell. Then the oven goes on (#1382). Not where importing is cheaper than it sells."""
+    gave, told = 1500.0, 1500
+    for k, use in enumerate([500.0] * 3 + [3800.0] * 6 + [500.0] * 4):
+        d = DevIn(DeviceConfig("a", "a", "x", Capabilities(10000, 5000, 5000, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                  Actual(online=True, soc=80, power_w=-gave, mode=Mode.DISCHARGE, set_power_w=told), controllable=True, release_pending=True, commanded=Mode.DISCHARGE)
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=[d], settings=Settings(export_discharge=True), price_now=price, buyback_price=.1, export_price_now=.28,
+                          grid_w=use - gave, day_plan=DayPlan([], .12, export_now_w=1500)))
+        assert r.wants["a"].mode is Mode.DISCHARGE
+        told = r.wants["a"].power_w
+        gave = float(told)
+        assert gave == (3800 if more and use > 3000 else 1500), (k, gave)
+
+
+def own_control(name, power, soc=50, commanded=None, most=5000):
+    return DevIn(DeviceConfig(name, name, "x", Capabilities(10000, most, most, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                 Actual(online=True, soc=soc, power_w=power, mode=commanded or Mode.AUTO), controllable=True, release_pending=commanded is not None, commanded=commanded)
+
+
+def test_shaving_leaves_a_battery_that_gives_more_by_itself_than_it_may_be_told():
+    """The house uses 10 kW, the battery gives 5 of it by itself, and the max total discharge is 2,500 W: told that, the peak got higher (#1380)."""
+    limits = Settings(peak_shaving=True, import_limit_w=2500, discharge_cap_w=2500)
+    r = compute(World(now=T0, devices=[own_control("a", -5000.0)], settings=limits, grid_w=5000.0))
+    assert "a" not in r.wants
+    r = compute(World(now=T0, devices=[own_control("a", -5000.0), own_control("b", 0.0)], settings=limits, grid_w=5000.0))
+    assert "a" not in r.wants and r.wants["b"].mode is Mode.DISCHARGE and r.wants["b"].power_w == 2500      # the other helps with what it may
+    r = compute(World(now=T0, devices=[own_control("a", -1000.0)], settings=limits, grid_w=9000.0))
+    assert r.wants["a"].power_w == 2500                                                                     # it gives less by itself: told
+
+
+@pytest.mark.parametrize("other", [0, 2500])
+def test_batteries_held_for_selling_store_the_sun_by_themselves_where_the_charge_limit_is_too_low(other):
+    """6,700 W of sun to sell, 3,600 W may go out, and no more than 2,500 W of charge may be told (or none: a schedule takes that, #1381)."""
+    names, sun = ("a", "b", "c") if other else ("a", "b"), 6700.0 + other
+    took, told, seen = dict.fromkeys(names, 0.0), dict.fromkeys(names, Mode.HOLD), []
+    for k in range(12):
+        out = sun - sum(took.values())
+        sch = [ScheduleEntry("s", frozenset(["c"]), time(0), time(23), Desired(Mode.CHARGE, other))] if other else []
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=[own_control(n, took[n], commanded=told[n]) for n in names], grid_w=-out, schedules=sch, price_now=.25,
+                          settings=Settings(export_discharge=True, export_limit_w=3600, charge_cap_w=2500), buyback_price=.1, export_price_now=.3, export_better=True))
+        told = {n: x.mode if (x := r.wants.get(n)) is not None and x.mode is not Mode.AUTO else None for n in names}
+        took = {n: float(r.wants[n].power_w or 0) if told[n] is Mode.CHARGE else 0.0 for n in names}
+        for n in names:
+            if told[n] is None:
+                took[n] = min(5000.0, max(0.0, sun - sum(took.values())))
+        seen.append((round(sun - sum(took.values())), tuple(told.values()), dict(r.reasons)))
+    assert all(x[0] <= 3600 for x in seen[2:]) and len({x[1] for x in seen[2:]}) == 1, seen
