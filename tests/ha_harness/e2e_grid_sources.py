@@ -203,6 +203,26 @@ async def main():
     assert coord._house_load(idle, None, 0.0) is None
     print("house    :", coord.view()["house_w"], "W (the X1's other building at 5 kW is not the house)")
 
+    # a load that goes on and off: the meter read while the battery still gave for it, the battery when it no longer did (#1353)
+    import custom_components.homepower.coord_inputs as inputs
+    coord.__dict__.pop("_house_sums", None)
+    real_time, clock = inputs._time, [1000.0]
+    inputs._time = SimpleNamespace(monotonic=lambda: clock[0])
+
+    def house(grid: float, gives: float, after: float = 10.0) -> float | None:
+        clock[0] += after
+        return coord._house_load({"x1": Actual(online=True, power_w=-gives)}, grid, 0.0)
+
+    from custom_components.homepower.core.models import Actual
+    assert house(-50, 0) == 0.0                                                      # nothing before it to go by
+    assert house(0, 2200, 70) == 2200 and house(30, 270) == 300                      # a sum above zero is shown as it is
+    assert house(-1800, 600) == (2200 + 300 - 1200) / 3, "the last minute's average, not 0"
+    assert all(house(-1800, 600, 1.0) == (2200 + 300 - 1200) / 3 for _ in range(4)), "asked for again: counted once"
+    assert house(-1800, 600, 1.5) == 300 and len(coord._house_sums) == 4, "and no less than the lowest use in it; the next one after 5 s, however often it is asked"
+    assert [house(-1800, 600) for _ in range(7)][-1] == 0.0, "below zero all the time is not two moments"
+    inputs._time = real_time
+    coord.__dict__.pop("_house_sums", None)
+
     # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed
     from homeassistant.helpers import entity_registry as er
     from homeassistant.helpers import device_registry as dr
