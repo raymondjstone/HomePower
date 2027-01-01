@@ -21,7 +21,7 @@ from .core.clock import later
 from .core.cold import HeatWatch, ZeroSeen
 from .core.energy import EnergyMeter, Ledger
 from .core.dayplan import ROUND_TRIP
-from .core.engine import DevIn, Result, World, compute, own_charge_limit
+from .core.engine import OWN_HOLDS, DevIn, Result, World, compute, own_charge_limit
 from .core.goals import Goal
 from .core.models import Actual, Desired, Mode, heating_w
 from .core.meter import MeterReader, possible
@@ -64,7 +64,7 @@ from .coord_powercuts import PowerCutsMixin
 from .coord_updates import UpdatesMixin
 
 FIRST_WAIT_S = 10.0       # the longest the first decisions wait for the prices, the forecast and the like (#815)
-LET_GO_S = 600.0         # a battery let go for the import limit is not held again for so long after it was last needed (#1383)
+LET_GO_S = 600.0          # a battery let go for the import limit is not held again for so long after it was last needed (#1383), nor one held twice within minutes let go (#1387)
 OBEYS_IN_S = 30.0         # within this a battery has carried out an order: until then its power may be from before it (#1384)
 HEAT_SHOWS_W = 100.0      # a cold battery asked to heat itself is doing something with it: charging or heating at this much (#689)
 
@@ -241,6 +241,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # persisted: devices we put into forced control. One deleted before it could be handed back stays in it: added again, it is
         self._forced_ids = set(manager.forced)
         self._held_at_start = len(self._forced_ids & set(manager.devices))       # for the start-up note (#1108)
+        self._own_held: dict[str, str] = {}                        # the batteries held by HomePower's own choice, and why
+        self._own_hold_starts: dict[str, list[float]] = {}         # when such holds began, in the last twenty minutes
         self._let_go_at: dict[str, float] = {}                     # when a battery that takes no order to discharge was last needed for the import limit
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
         self._last_persist = _time.monotonic()
@@ -737,6 +739,18 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             return None
         return st.desired.mode
 
+    def _note_own_holds(self, res: Result, mono: float) -> None:
+        """Remember which batteries are held by HomePower's own choice, and when that began."""
+        own = {did: res.reasons[did] for did, x in res.wants.items() if x.mode is Mode.HOLD and res.reasons[did].startswith((*OWN_HOLDS, "zero-import"))}
+        for did in own.keys() - self._own_held.keys():
+            self._own_hold_starts[did] = [t for t in self._own_hold_starts.get(did, ()) if mono - t < 2 * LET_GO_S] + [mono]
+        self._own_held = own
+
+    def _flaps(self, a: DeviceAdapter, mono: float) -> bool:
+        """Are its commands counted, and did it start to be held twice within twenty minutes, the last time less than ten ago (#1387)?"""
+        starts = self._own_hold_starts.get(a.config.device_id, [])
+        return not a.config.caps.power_control and len(starts) > 1 and mono - starts[-1] < LET_GO_S
+
     def _told_since(self, did: str, read_at: float) -> int | None:
         """Its last order (W, + discharging), where its own reading is from before it (#1352)."""
         st = self._snap.devices.get(did)
@@ -877,6 +891,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                            kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id), told_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0)),
                            due_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0) - OBEYS_IN_S),
                            lately_let_go=mono - self._let_go_at.get(a.config.device_id, -LET_GO_S) < LET_GO_S,
+                           flaps=self._flaps(a, mono), held_why=self._own_held.get(a.config.device_id, ""),
                            out=bool(a.config.extra.get("control_enabled", True)) and (actuals[a.config.device_id].protected or self.link(a.config.device_id) == "offline")) for a in adapters],
             export_better=self._export_better(rates, now),
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
@@ -898,6 +913,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             res = Result(notes=["internal error in the decision engine: no commands were sent this cycle (see the Home Assistant log)"])
         self.last_result = res
         self._let_go_at.update(dict.fromkeys(res.let_go, mono))
+        self._note_own_holds(res, mono)
         self.shadow_wants = self._shadow_compute(world)
 
         to_send: list[Any] = []                 # (adapter, command) to send once every battery has been decided

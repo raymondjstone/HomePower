@@ -642,3 +642,30 @@ def test_one_let_go_for_a_peak_is_not_held_again_at_once(lately):
     b = replace(own_control("a", -2000.0, soc=60), lately_let_go=lately)        # one that is told its watts has no such limit
     r = compute(World(now=T0, devices=[b], grid_w=0.0, settings=Settings(peak_shaving=True, import_limit_w=4000, discharge_cap_w=2500, hold_for_dearer=True), price_now=.2, price_later_max=.45, buyback_price=.19))
     assert r.wants["a"].mode is Mode.HOLD and not r.let_go, r
+
+
+WHY = "held: another battery is selling, and it would charge from that"
+
+
+@pytest.mark.parametrize("more, world, held", [
+    ({}, {}, True), ({"flaps": False}, {}, False), ({"held_why": ""}, {}, False), ({"commanded": Mode.AUTO}, {}, False), ({"sun": 900.0}, {}, True),
+    ({"sun": 1100.0}, {}, False), ({"controllable": False}, {}, False), ({}, {"grid_event": True}, False), ({}, {"backup_active": True}, False),
+    ({}, {"settings": Settings(peak_shaving=True, import_limit_w=2000)}, False), ({}, {"settings": Settings(peak_shaving=True, import_limit_w=4000)}, True)])
+def test_a_hold_that_comes_and_goes_stays_a_while(more, world, held):
+    """A hob at the power another battery sells had it held and let go twice a minute: its commands for the day were gone in two hours (#1387)."""
+    sun = more.pop("sun", 0.0) if "sun" in more else 0.0
+    d = no_discharge_order("a", 0.0, held=True, most=3000)
+    d = replace(d, actual=replace(d.actual, pv_w=sun), **{"flaps": True, "held_why": WHY, "release_pending": True, **more})
+    r = compute(World(**{"now": T0, "devices": [d], "grid_w": 2500.0, "settings": Settings(), **world}))
+    assert ("a" in r.wants and r.wants["a"].mode is Mode.HOLD and r.reasons["a"] == WHY) is held, r
+
+
+@pytest.mark.parametrize("grid", [-1500.0, 0.0])
+@pytest.mark.parametrize("flaps, was, want", [(False, Mode.AUTO, Mode.HOLD), (True, Mode.AUTO, Mode.AUTO), (True, Mode.HOLD, Mode.HOLD)])
+def test_a_zero_import_battery_without_a_power_setting_stays_on_its_own_control_a_while(flaps, was, want, grid):
+    """Held while the sun goes out, let go for the hob: it stays let go once the two take turns (#1387)."""
+    d = replace(no_discharge_order("a", 0.0, held=was is Mode.HOLD), flaps=flaps, commanded=was)
+    r = compute(World(now=T0, devices=[d], grid_w=grid, settings=Settings(zero_import_device="a")))
+    assert r.wants["a"].mode is want, r
+    r = compute(World(now=T0, devices=[replace(d, held_why="zero-import", release_pending=True)], grid_w=1500.0, settings=Settings(zero_import_device="a")))
+    assert r.wants["a"].mode is Mode.AUTO, r                        # (and let go at once when the house needs it)

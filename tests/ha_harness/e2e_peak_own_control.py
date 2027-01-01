@@ -1,5 +1,5 @@
 """Peak shaving with a battery that takes no order to discharge (#1383): held to save its charge, it is let go while the house is over its
-import limit, and a hob going on and off there does not send it a command each time."""
+import limit, and a hob going on and off there does not send it a command each time. Nor does it where the battery is the zero-import one (#1387)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
 import time
@@ -34,9 +34,10 @@ async def main():
     bat = Cloud()
 
     async def cycle(use, seconds=10):
+        """The house uses this much more than its sun gives."""
         nonlocal ahead
         ahead += seconds
-        bat.gives = min(3000, use) if bat.mode is Mode.AUTO else 0
+        bat.gives = max(-3000, min(3000, use)) if bat.mode is Mode.AUTO else 0
         hass.states.async_set("sensor.grid", str(use - bat.gives), {"unit_of_measurement": "W", "device_class": "power"}, force_update=True)
         await coord._async_update_data()
         return bat.mode
@@ -60,6 +61,16 @@ async def main():
         assert bat.sent == [Mode.AUTO], bat.sent
         assert await cycle(2000, 300) is Mode.AUTO and await cycle(2000, 290) is Mode.HOLD, bat.sent          # ten minutes after it was last needed
         assert bat.sent == [Mode.AUTO, Mode.HOLD], bat.sent
+
+        # the zero-import battery: held while the sun goes out, on its own control for the hob, and after the second time it stays on that
+        coord.apply_settings({"grid_import_entity": "sensor.grid", "zero_import_device": "b", "cooldown_s": 30})
+        for _ in range(3):
+            await cycle(1000, 700)
+        bat.sent.clear()
+        for k in range(60):
+            await cycle(1500 if k % 4 < 2 else -1500)
+        assert bat.sent == [Mode.HOLD, Mode.AUTO, Mode.HOLD, Mode.AUTO], bat.sent
+        assert await cycle(-1500, 590) is Mode.HOLD, bat.sent
     finally:
         time.monotonic = mono
         await h.stop()

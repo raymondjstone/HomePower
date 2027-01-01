@@ -53,6 +53,8 @@ class DevIn:
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
     told_w: int | None = None       # its last order (W, + discharging), while its own reading is from before it (#1352)
     lately_let_go: bool = False     # in Result.let_go within the last minutes
+    flaps: bool = False             # its commands are counted, and our own hold came and went within minutes: it stays as it is a while (#1387)
+    held_why: str = ""              # the reason of our own hold, while it is held
     due_w: int | None = None        # its last order (W, + discharging), while that is so new that it may not have carried it out yet (#1384)
 
 
@@ -860,6 +862,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         if want.mode is Mode.CHARGE and reason == "zero-import" and not caps.power_control:
             want = Desired(Mode.HOLD)   # cannot follow the meter without a power setpoint, and must not charge from the grid
+        if want.mode is Mode.HOLD and reason == "zero-import" and d.flaps and d.commanded is not Mode.HOLD:
+            want = Desired(Mode.AUTO)   # (nor does it on its own control, which it stays on for a while once the two take turns, #1387)
         nothing = want.mode is Mode.CHARGE and want.power_w == 0 and not caps.power_control and not (did in entries and entries[did].total_power_w)
         # (0 W: one that picks its own rate would charge at all of it, #1344. With "both": only what the sun has to spare)
         if nothing and not (did in entries and entries[did].source != "grid") and {Mode.CHARGE, Mode.HOLD} <= caps.supported_modes:
@@ -1338,6 +1342,14 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 res.wants[did], res.reasons[did] = Desired(Mode.HOLD), "held: its goal would only buy the charge back at this price or more"
             elif buying and worth_keeping:
                 res.wants[did], res.reasons[did] = Desired(Mode.HOLD), "held: another battery is charging from the grid, and would take it from this one"
+
+    # One whose commands are counted stays held for a while once that comes and goes: a hob going on and off at the power another battery
+    # sells had it held and let go twice a minute, and its commands for the day were gone in two hours (#1387)
+    for d in w.devices:
+        did = d.config.device_id
+        if (d.flaps and d.held_why and did != zero and d.commanded is Mode.HOLD and did not in res.wants and did not in freed and d.controllable and d.actual.online
+                and not w.grid_event and not w.backup_active and 3 * (d.actual.pv_w or 0) < d.config.caps.max_charge_w):
+            res.wants[did], res.reasons[did] = Desired(Mode.HOLD), d.held_why
 
     # ---- 4c. peak shaving: one that takes no order to discharge helps when it is let go, so it is not held back by our own choice while the
     # house would be over its limit with it standing still (#1383). The same where the total discharge limit leaves less to tell than that takes.
