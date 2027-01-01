@@ -221,6 +221,24 @@ def test_a_steady_load_that_went_quiet_is_counted_once_its_next_reading_comes():
     assert g.settle("p", 100.0) == []
 
 
+def test_a_plug_gone_for_a_moment_keeps_the_energy_held_back():
+    """Its broker restarted: back within minutes at about the same power, it was alive all along (#1306)."""
+    from core.sockets import SteadyGaps
+
+    for back_s, w, kwh in ((20, 104.0, 0.1222), (300, 110.0, 0.13), (301, 110.0, 0.0), (20, 0.0, 0.0), (20, 200.0, 0.0), (None, 110.0, 0.0)):
+        g = SteadyGaps()
+        for i in range(361):
+            g.hold("p", 120.0, i * 10.0, "d", 1, 0.2)
+        for s in (5.0, 10.0, 20.0):
+            assert g.settle("p", None, 3600.0 + s) == []
+        got = sum(p[2] for p in g.settle("p", w, None if back_s is None else 3600.0 + back_s))
+        assert got == pytest.approx(kwh, abs=0.0016) and g.settle("p", w, 3620.0) == [], (back_s, w, got)
+    g = SteadyGaps()
+    g.hold("p", 120.0, 0.0, "d", 1, 0.2)
+    g.hold("p", 120.0, 10.0, "d", 1, 0.2)
+    assert g.settle("p", None, 311.0) == [] and g.settle("p", 120.0, 20.0) == [], "gone for longer: dropped at once"
+
+
 def test_the_held_energy_reaches_the_sockets_totals():
     from datetime import datetime
 

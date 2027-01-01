@@ -156,7 +156,8 @@ class SteadyGaps:
     """A plug that sends only changes says nothing for hours while its load is steady, which looks just like one that has gone
     dead: its energy past STALE_S is held back here, and counted once its next reading comes (#872: a 3D printer on standby and
     printing lost a fifth of its day): a sensor's value stands until it sends another. It is dropped when the sensor goes
-    unavailable, or when a different power comes only after more than STEADY_MAX_S (a plug taken out and put back)."""
+    unavailable (unless only for a moment, and back at about the same power: #1306), or when a different power comes only after
+    more than STEADY_MAX_S (a plug taken out and put back)."""
 
     def __init__(self) -> None:
         self._gaps: dict[str, dict[str, Any]] = {}
@@ -180,9 +181,16 @@ class SteadyGaps:
         """Its next reading is in (None: it went unavailable): the held energy, [day, slot, kWh, price] by half hour and price, up
         to now (`now_s`)."""
         g = self._gaps.pop(sid, None)
-        if g is None or w is None:
+        if g is None:
             return []
-        if g["last"] - g["since"] > STEADY_MAX_S and abs(w - g["w"]) > max(STEADY_W, STEADY_SHARE * g["w"]):
+        if w is None:
+            if now_s is not None and now_s - g["last"] <= MAX_GAP_S:
+                self._gaps[sid] = {**g, "gone": True}           # for a moment only, perhaps: its next reading tells
+            return []
+        gone = "gone" in g
+        if gone and (now_s is None or now_s - g["last"] > MAX_GAP_S):
+            return []
+        if (gone or g["last"] - g["since"] > STEADY_MAX_S) and abs(w - g["w"]) > max(STEADY_W, STEADY_SHARE * g["w"]):
             return []
         if g["parts"] and now_s is not None and 0 < now_s - g["last"] <= MAX_GAP_S:
             g["parts"][-1][2] += g["w"] * (now_s - g["last"]) / 3.6e6
