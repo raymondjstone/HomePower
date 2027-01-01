@@ -614,10 +614,11 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     from .core.pushover import MASK
     # a secret sent back as the panel was shown it (MASK) is left as saved; an empty box clears it
     raw = {k: v for k, v in msg["settings"].items() if not (k in SECRET_SETTINGS and v == MASK)}
+    was = str(entry.options.get("dno_part") or "")
+    if was and raw.get("dno", entry.options.get("dno")) != entry.options.get("dno") and raw.get("dno_part", was) == was:
+        raw["dno_part"] = ""        # another operator, the part of the area left as it was: it goes with the old one (#1366)
     try:
         new = clean(raw, entry.options.get("currency") or "")
-        if "dno" in new and "dno_part" not in new and new["dno"] != entry.options.get("dno"):
-            new["dno_part"] = ""        # (another operator alone: the part of the area saved is not its own, #1366)
         for pair in (("offpeak_start", "offpeak_end"), ("quiet_start", "quiet_end"), ("dno", "dno_postcode", "dno_all", "dno_part")):
             if any(k in new for k in pair):   # one end saved alone is read with the other end already saved (a window of one end does nothing)
                 clean({k: new[k] if k in new else entry.options.get(k) or "" for k in pair})
