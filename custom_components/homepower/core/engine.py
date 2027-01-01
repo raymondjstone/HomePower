@@ -314,11 +314,19 @@ def _goal_solar_kwh(w: World, deadline: datetime) -> float | None:
     return w.forecast_by_day.get(day.isoformat())
 
 
-def _free_wh(slot: Slot, d: DevIn, allocs: list[Alloc], now: datetime, deadline: datetime) -> float:
-    """What this battery could still charge in a price slot before the deadline, beyond what is planned there (Wh)."""
+def _free_wh(slot: Slot, d: DevIn, allocs: list[Alloc], now: datetime, deadline: datetime, top: int | None = None) -> float:
+    """What this battery could still charge in a price slot before the deadline, beyond what is planned there (Wh). `top`: the limit
+    all batteries share; what the others are to charge then is not free (#1350)."""
     lo, hi = max(slot.start, now), min(slot.end, deadline)
     planned = max((a.power_w for a in allocs if a.device_id == d.config.device_id and a.start <= lo < a.end), default=0)
-    return max(0.0, d.config.caps.max_charge_w - planned) * (hi - lo).total_seconds() / 3600
+    free = float(d.config.caps.max_charge_w - planned)
+    if top is not None:
+        by: dict[str, int] = {}
+        for a in allocs:
+            if a.start <= lo < a.end:
+                by[a.device_id] = max(by.get(a.device_id, 0), a.power_w)
+        free = min(free, top - sum(by.values()))
+    return max(0.0, free) * (hi - lo).total_seconds() / 3600
 
 
 def _later_wh(slots: list[Slot], d: DevIn, now: datetime) -> float:
@@ -456,9 +464,11 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     now_or_never = slots[0].start <= w.now and (back is None or back / w.round_trip >= slots[0].price)
                     if now_or_never and _soc(d) < tgt(d) + 1:
                         settled.add(did)
-                    # (selling starts only with clearly room for more than that: the sun lifts the charge over that point again and again)
-                    if d.commanded is not Mode.DISCHARGE:
-                        back = _buy_back(free, max(MIN_REMAINING_WH, SELL_START_PTS / 100 * c.capacity_wh))
+                    # (selling starts only with clearly room for more than that: the sun lifts the charge over that point again and again.
+                    # And what the others charge under the shared limit is no room to buy it back in, #1350)
+                    if w.export_price_now is not None:
+                        free = [(_free_wh(x, d, res.allocs, w.now, deadline, house), x.price) for x in slots if x.start > w.now or x is slots[0]]
+                        back = _buy_back(free, max(MIN_REMAINING_WH, (SOC_MARGIN if d.commanded is Mode.DISCHARGE else SELL_START_PTS) / 100 * c.capacity_wh))
                     if now_or_never or w.export_price_now is None or back is None or w.price_scale * back / w.round_trip >= w.export_price_now:
                         kept[did] = max(kept.get(did, 0), tgt(d))
                 for d in devs:                     # (by its name, as the other notes: not the id the user never sees)

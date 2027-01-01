@@ -1425,3 +1425,20 @@ def test_shaving_counts_the_charging_that_stops():
     r = compute(world([dev("a", soc=80, power=1500, md=3000), dev("b", soc=60, mode=Mode.HOLD)], settings=Settings(import_limit_w=3000, peak_shaving=True), grid_w=5000,
                       schedules=[sched(devs={"a"}, mode=Mode.DISCHARGE, power=1000)], goals=[Goal("g", frozenset({"b"}), 95, time(1, 0))], rates=rates))
     assert r.wants["a"].power_w == 1000 and r.reasons["b"] != "peak shaving", (r.wants, r.reasons)      # 5000 - 1500 - 1000 = 2500
+
+
+def test_what_others_charge_under_the_shared_limit_is_no_room_to_buy_back_in():
+    """#1350: it sold at 0.14 what could only be bought back at 0.22, as the cheap half-hours were full with the other battery."""
+    half = timedelta(minutes=30)
+    rates = RateTable([Slot(NOW + half * i, NOW + half * (i + 1), p) for i, p in enumerate((.219, .219, .07, .07, .07, .07))])
+
+    def run(limit, other=5):
+        from core.dayplan import DayPlan, PlanSlot
+        plan = DayPlan([PlanSlot(NOW, NOW + timedelta(hours=4), 0.2, 0.2, 1200.0, export_wh=8000.0)], export_now_w=2000)
+        return compute(world([dev("a", soc=60, cap=10000, md=3000, mc=3000), dev("b", soc=other, cap=10000, md=3000, mc=3000)],
+                             settings=Settings(charge_cap_w=limit, export_discharge=True), grid_w=300, day_plan=plan, export_price_now=.14, price_now=.219, buyback_price=.07,
+                             goals=[Goal("g", frozenset(), 60, (NOW + timedelta(hours=3)).time())], rates=rates))
+    assert "a" not in run(3000).wants, run(3000).reasons                                 # b needs the cheap half-hours whole
+    assert run(3000, other=10).reasons["a"].startswith("paid export")                    # (half a kWh left: enough)
+    assert run(None).reasons["a"].startswith("paid export")                              # no limit to share: room for both
+    assert run(3000, other=60).reasons["a"].startswith("paid export")                    # nothing for b to charge
