@@ -675,3 +675,14 @@ def test_money_limits_follow_the_currency():
     for raw, saved in (({}, ""), ({}, "£"), ({"currency": "£"}, "₫")):
         with pytest.raises(SettingsError, match="within"):
             clean({"compare_tariffs": evn, **raw}, saved)
+
+def test_a_suppliers_cost_is_read_in_every_unit_prices_are():
+    """One list of hundredths for both (#1311)."""
+    from core.billcheck import money_from
+    from core.rates import HUNDREDTHS, unit_kind
+
+    for u in (*HUNDREDTHS, "GBp", " Rp ", "Öre"):
+        assert money_from("250", u) == 2.5 and unit_kind(f"{u}/kWh") == "pence", u
+    for u in ("GBP", "gbp", "£", "CHF", "zł", "kr"):
+        assert money_from("250", u) == 250.0 and unit_kind(f"{u} / kWh") == "main", u
+    assert money_from("250", None) == 250.0 and unit_kind("/kWh") is None and unit_kind("p/MWh") == "main"

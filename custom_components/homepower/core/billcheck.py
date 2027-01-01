@@ -10,6 +10,7 @@ from datetime import date
 from typing import Any
 
 from .energy import finite, is_day
+from .rates import in_hundredths
 
 KEEP_DAYS = 62
 MAX_RISE_KWH = 100.0        # more than this between two readings is a misread (or a unit change), not a house's use
@@ -19,7 +20,6 @@ WINDOW_DAYS = 7             # the drift is judged over this many whole days ...
 MIN_DAYS = 5                # ... once at least this many of them have both figures
 LAST_H = 23                 # a day is whole only when its supplier's sensor was read in its last hour, and the next day's follows it
 RESET_BY_H = 3              # a daily total may start again this late after midnight (its supplier's data arriving late)
-PENCE_UNITS = ("p", "gbx", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre")   # (as price sensors' units are read, core/rates.unit_kind, #446)
 
 
 def kwh_from(value: Any, unit: Any) -> float | None:
@@ -43,7 +43,7 @@ def money_from(value: Any, unit: Any) -> float | None:
         return None
     if v != v or v in (float("inf"), float("-inf")) or v < 0:
         return None
-    return v / 100 if str(unit or "").strip().lower() in PENCE_UNITS else v
+    return v / 100 if in_hundredths(unit) else v
 
 
 class BillLog:

@@ -285,18 +285,26 @@ def per_kwh_scale(unit: Any) -> float:
     return 0.001 if str(unit or "").strip().lower().replace(" ", "").endswith("/mwh") else 1.0
 
 
+HUNDREDTHS = ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx", "rp", "rp.", "rappen", "gr", "gr.", "grosz")
+
+
+def in_hundredths(money: Any) -> bool:
+    """Is this unit of money a hundredth of the currency: pence, cents, öre, Rappen, grosz?"""
+    m = str(money or "").strip()
+    return m == "GBp" or m.lower() in HUNDREDTHS     # (the financial code for pence; GBP is pounds, #856)
+
+
 def unit_kind(unit: Any) -> str | None:
     """"pence" or "main" when a price sensor's unit says which (p/kWh, c/kWh, ct/kWh; GBP/kWh, EUR/kWh, £/kWh, a price per
     MWh, which is read per kWh in main units), else None."""
-    u = str(unit or "").strip().lower().replace(" ", "")
+    full = str(unit or "").replace(" ", "")
+    u = full.lower()
     if "/" not in u or not u.endswith(("/kwh", "/mwh")):
         return None
     cur = u.rsplit("/", 1)[0]
     if u.endswith("/mwh"):
         return "main"
-    if str(unit).strip().startswith("GBp"):          # (the financial code for pence; GBP is pounds, #856)
-        return "pence"
-    if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx", "rp", "rp.", "rappen", "gr", "gr.", "grosz"):
+    if in_hundredths(full.rsplit("/", 1)[0]):
         return "pence"
     return "main" if cur else None
 
