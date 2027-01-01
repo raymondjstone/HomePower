@@ -157,8 +157,8 @@ class ExtrasMixin:
                 volts = _real(st.state) if st is not None else None
             except (TypeError, ValueError):
                 volts = None
-            if self.voltage_log.add(day, volts, step_s, s.voltage_high, self._solar_total(actuals), wall):
-                self._log("grid", f"The solar dropped out while the grid voltage was {volts:g} V (above {s.voltage_high} V).")
+            if self.voltage_log.add(day, volts, step_s, s.voltage_high, self._solar_total(actuals), wall) and self.voltage_log.high:
+                self._log("grid", f"The solar dropped out while the grid voltage was {self.voltage_log.high[0]:g} V (above {s.voltage_high} V).")
         self._watch_more(now, wall, actuals, price, grid_kwh)          # the bill check, charge readings, the year (coord_more.py)
 
     # ------------------------------------------------------------------ messages

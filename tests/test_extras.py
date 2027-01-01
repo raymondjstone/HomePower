@@ -131,6 +131,11 @@ def test_voltage_log():
     row = v.view("2026-12-01")[0]
     assert row == {"day": "2026-12-01", "max_v": 258, "min_v": 245, "mins_high": 2, "trips": 1}
     assert VoltageLog(v.dump() | {"bad": {}}).days == v.days
+    assert v.add("2026-12-01", 254, 10, 253, 3000, 1000) is False
+    assert v.add("2026-12-01", 250, 10, 253, 0, 1010) is True          # the solar stopping brought it down: it was high (#1317)
+    assert v.high == (254, 1000) and v.view("2026-12-01")[0]["trips"] == 2
+    assert v.add("2026-12-01", 250, 10, 253, 3000, 1100) is False
+    assert v.add("2026-12-01", 250, 10, 253, 0, 1110) is False         # not high for a while: a cloud
     for i in range(70):
         v.add(date.fromordinal(date(2026, 1, 1).toordinal() + i).isoformat(), 240, 10, 253, None, i)
     assert len(v.days) == 62

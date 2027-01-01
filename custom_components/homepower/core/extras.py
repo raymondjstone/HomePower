@@ -213,6 +213,7 @@ class VoltageLog:
         self.days: dict[str, dict[str, float]] = {k: {x: finite(v.get(x)) for x in ("max", "min", "mins", "trips")}
                                                   for k, v in _days(data).items()}
         self._pv: tuple[float, float] | None = None       # (solar W, wall time) a minute or so ago
+        self.high: tuple[float, float] | None = None      # (volts, wall time) when it was last above the set level
 
     def dump(self) -> dict[str, Any]:
         return self.days
@@ -225,8 +226,11 @@ class VoltageLog:
         d["max"], d["min"] = max(d["max"], volts), min(d["min"], volts)
         trip = False
         if volts >= high:
+            self.high = (volts, wall)
             if 0 < step_s <= MAX_STEP_S:
                 d["mins"] += step_s / 60
+        # (high now or just before: the solar stopping is itself what brings the voltage down, #1317)
+        if self.high is not None and self.high[0] >= high and 0 <= wall - self.high[1] <= 90:
             if pv_w is not None and self._pv is not None and 0 < wall - self._pv[1] <= 90 and self._pv[0] >= 500 and pv_w < self._pv[0] / 2:
                 d["trips"] += 1
                 trip = True
