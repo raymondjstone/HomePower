@@ -720,6 +720,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         # around nothing. Asked of each battery: a full one that stays held took that margin from the others, #821)
         surplus_w, import_w, own_w = (150, 100, 100) if d.commanded is Mode.HOLD else (50, 250, 50)
         return panels or (d.actual.pv_w or 0) > own_w or before is not None and cast(float, w.grid_w) <= import_w and before < -surplus_w      # clearly importing: not surplus
+    # (what goes straight out of a battery's own panels is out of `before` already: what goes into the batteries from them is not)
+    stored_w = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices if x.actual.online)
+
+    def sun_used(d: DevIn, taken_w: float | None) -> bool:
+        """All of the sun is used as it comes, with `taken_w` used by the house (and by batteries charging from the grid): left alone, a
+        battery with panels of its own gives its stored energy on top of its sun, and Hold keeps no sun from anybody (#1371).
+        (Not near its inverter's power, where Hold may cut its panels back.)"""
+        return (taken_w is not None and taken_w - stored_w >= (-SOLAR_START_W if d.commanded is Mode.HOLD else SOLAR_START_W)
+                and 0 < (d.actual.pv_w or 0) < OWN_SUN_ROOM * d.config.caps.max_discharge_w)
+
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         want, reason = None, ""
@@ -769,7 +779,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 want, reason = Desired(Mode.HOLD), f"zero-import, held: {DISPATCH_REASON if w.dispatching else PAID_REASON}"
             else:
                 want, reason = _zero_import(w, d), "zero-import"
-                if (S.save_for_peak and w.cheap_now and not solar_about and want.mode is Mode.DISCHARGE
+                if (S.save_for_peak and w.cheap_now and (not solar_about or w.day_plan is not None and sun_used(d, before)) and want.mode is Mode.DISCHARGE
                         and Mode.HOLD in caps.supported_modes):
                     # its charge is kept for the dear hours, as every other battery's is (#725): left to peak shaving and the hold below
                     if d.controllable:
@@ -1187,17 +1197,6 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     worth_keeping = (w.price_now is None or w.price_later_max is None or w.buyback_price is None
                      or w.price_later_max * 0.9 > w.price_now or w.price_now * 0.9 <= w.buyback_price)
 
-    # What the house and the batteries charging from the grid take beyond all the sun there is (what goes straight out of a battery's own
-    # panels is out of `before` already: what goes into the batteries from them is not)
-    stored_w = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices if x.actual.online)
-    beyond_w = None if before is None else (before if bought is None else bought) - stored_w
-
-    def sun_used(d: DevIn) -> bool:
-        """All of the sun is used as it comes: left alone, a battery with panels of its own gives its stored energy on top of it, and
-        Hold keeps no sun from it (#1371). (Not near its inverter's power, where Hold may cut its panels back.)"""
-        return (beyond_w is not None and beyond_w >= (-SOLAR_START_W if d.commanded is Mode.HOLD else SOLAR_START_W)
-                and 0 < (d.actual.pv_w or 0) < OWN_SUN_ROOM * d.config.caps.max_discharge_w)
-
     for d in w.devices:
         did, caps = d.config.device_id, d.config.caps
         # (a little sun is no reason to let it empty itself into the car, #927)
@@ -1208,7 +1207,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # later, over and over, with the batteries under one limit taking turns (#1177)
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), f"{PAID_REASON}: full, and held so that the house uses the grid"
             continue
-        used = solar_about and sun_used(d)
+        used = solar_about and sun_used(d, before if bought is None else bought)
         dull = not solar_about or used and w.day_plan is not None       # (the plan knows of sun still to come, that a full battery could not take)
         if (did in res.wants or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes
                 or solar_about and not used and (bought is None or bought < (-50 if d.release_pending else 50)) or w.grid_event):     # during a grid event stored energy is meant to be used, not held

@@ -74,6 +74,15 @@ def test_its_charge_is_kept_for_dear_hours_on_a_dull_day(settings, cheap):
     assert b_is(w(bat("b", -150.0, 850.0), 0.0, plan()))[0] is Mode.HOLD
 
 
+def test_the_zero_import_battery_saves_its_charge_on_a_dull_day_too():
+    def w(b, grid, day):
+        return World(now=T0, devices=[b], settings=Settings(save_for_peak=True, zero_import_device="b"), cheap_now=True, grid_w=grid, day_plan=day, **DEARER)
+    assert b_is(w(bat("b", -700.0, 300.0), 0.0, plan())) == (Mode.HOLD, "saving charge for peak-rate hours")
+    assert b_is(w(bat("b", 0.0, 300.0, True), 700.0, plan()))[0] is Mode.HOLD
+    assert b_is(w(bat("b", -700.0, 300.0), 0.0, None))[0] is Mode.DISCHARGE                       # without a plan it follows the meter
+    assert b_is(w(bat("b", 0.0, 1500.0, True), -500.0, plan()))[0] is Mode.CHARGE                 # more sun than the house takes
+
+
 def test_a_battery_kept_in_reserve_is_kept_with_some_sun_too():
     a, b = bat("a", -500.0), bat("b", -200.0, 300.0, role="reserve")
     w = World(now=T0, devices=[a, b], settings=Settings(), grid_w=0.0)
