@@ -428,3 +428,22 @@ def test_two_alike_do_not_take_turns_when_a_cheaper_hour_comes_later(spread):
         for d, w in on.items():
             soc[d] = min(100.0, soc[d] + w / 12 * 0.92 / 160)
     assert changes <= 4, (changes, soc)
+
+
+def test_one_that_picks_its_own_rate_and_one_told_its_power_do_not_take_turns():
+    """What charges comes last in the cheaper half-hours to come, so going on with it looked dearer than the other, whichever it was:
+    they swapped every minute to the end of the half-hour (#1349)."""
+    at = datetime(2026, 12, 2, 3, 53, tzinfo=timezone.utc)
+    slots = [Slot(at.replace(hour=3, minute=30) + timedelta(minutes=30 * i), at.replace(hour=4, minute=0) + timedelta(minutes=30 * i), p)
+             for i, p in enumerate((0.059, 0.079, 0.084, 0.219, 0.18))]
+    on, level, seen = "a", {"a": 60.84, "b": 40.32}, []
+    for m in range(7):
+        now = at + timedelta(minutes=m)
+        needs = [Need(k, float(int(v)), 5000, 3000, 90, fixed_rate=k == "a", charging=k == on, set_w=3000 if k == on else 0) for k, v in level.items()]
+        allocs, _ = plan_charge(now, at.replace(hour=6, minute=0), needs, slots, 3000)
+        now_on = [k for k in level if power_now(allocs, k, now)]
+        assert len(now_on) == 1                                     # room for one of them
+        on = now_on[0]
+        seen.append(on)
+        level[on] += 3000 * 0.95 / 60 / 5000 * 100
+    assert len(set(seen[1:])) == 1, seen                            # (it may choose once)

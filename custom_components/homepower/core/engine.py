@@ -564,7 +564,9 @@ def _crumb(allocs: list[Alloc], d: DevIn, now: datetime) -> bool:
     ends = max((a.end for a in mine if a.start <= now < a.end), default=now)
     if goes_on := [a.price for a in mine if a.start == ends]:
         # (then only at a dearer price, and only the point that a level on the edge comes and goes by, #1166)
-        return here < LAST_PTS / 100 * d.config.caps.capacity_wh and min(goes_on) < max((a.price for a in mine if a.start <= now < a.end), default=0.0)
+        # (and the little the plan leaves out: a step over that edge brings both at once, #1349)
+        point = LAST_PTS / 100 * d.config.caps.capacity_wh + MIN_REMAINING_WH
+        return here < point and min(goes_on) < max((a.price for a in mine if a.start <= now < a.end), default=0.0)
     return here < SOC_MARGIN / 100 * d.config.caps.capacity_wh and any(a.start > ends for a in mine)
 
 

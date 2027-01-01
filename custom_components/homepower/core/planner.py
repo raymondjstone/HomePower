@@ -95,10 +95,13 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
         ways = [plan]
         # a shared house limit: also shared by need, and with the battery that has the least time to spare first. One that gets
         # further is better; else one that costs clearly less (a slow battery pushed out of the cheap hours pays the dear rate, #724)
+        def worse(other: tuple[list[Alloc], dict[str, float]]) -> bool:
+            # it would leave a battery shorter that the user put before another
+            return any(short > plan[1].get(k, 0.0) + MIN_REMAINING_WH and any(r > rank[k] for r in rank.values()) for k, short in other[1].items())
         for other in (_plan(now, deadline, needs, slots, ceiling_w, efficiency, share=True, key=key, left=left),
                       _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, tight=True, left=left)):
-            if any(short > plan[1].get(k, 0.0) + MIN_REMAINING_WH and any(r > rank[k] for r in rank.values()) for k, short in other[1].items()):
-                continue            # it would leave a battery shorter that the user put before another
+            if worse(other):
+                continue
             ways.append(other)
             gain = sum(plan[1].values()) - sum(other[1].values())
             if gain > MIN_REMAINING_WH or (gain >= -MIN_REMAINING_WH and (now_costs := _cost(plan[0], key, need_wh)) - _cost(other[0], key, need_wh) > CHEAPER * abs(now_costs)):
@@ -107,6 +110,12 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
         # had them take turns (#1156)
         def stopped(way: tuple[list[Alloc], dict[str, float]]) -> set[str]:
             return {k for k in now_on if not power_now(way[0], k, now)}
+        # Also weighed as if nothing were charging: what charges comes last in the cheaper half-hours to come (_plan), so going on with
+        # it looked dearer than it is, whichever of two it was, and they took turns every minute (#1349)
+        if stopped(plan):
+            idle = [replace(n, charging=False) for n in needs]
+            ways += [x for share, tight in ((False, False), (True, False), (False, True))
+                     if not worse(x := _plan(now, deadline, idle, slots, ceiling_w, efficiency, share=share, key=key, tight=tight, left=left))]
         # (a level read in whole per cent may be this far out: one point of the largest, #1163)
         margin = max(CARRY_ON_WH, *(n.capacity_wh / 100 / (n.efficiency or efficiency) for n in needs))
         short, costs = sum(plan[1].values()) + margin, _cost(plan[0], key, need_wh)
