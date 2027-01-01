@@ -25,6 +25,23 @@ def test_load_profile_learns_and_refuses_until_known():
     assert p.expected_wh(datetime(2026, 11, 14, 7, 30, tzinfo=UTC), 2) is None   # weekend not learned yet
 
 
+def test_time_away_is_no_usual_use():
+    """#1336: after a fortnight away, goals charged for an empty house for days."""
+    p, t0, noon = LoadProfile(), datetime(2026, 11, 2, tzinfo=UTC), datetime(2026, 11, 30, 12, tzinfo=UTC)       # (from a Monday to a Monday)
+    for day in range(28):
+        p.away = 14 <= day < 27
+        if day in (14, 15, 16):                   # not learned yet: it goes by the usual use until two days are
+            assert p.expected_wh(t0 + timedelta(days=day, hours=12), 4) == (2000 if day < 16 else 400)
+        for m in range(0, 1440, 5):
+            p.record(t0 + timedelta(days=day, minutes=m), 100 if p.away else 500)
+        if day == 20:
+            p = LoadProfile(p.dump())             # (kept over a restart, the half-hour under way too)
+            assert p._cur is not None and p._cur[0][0] == "aw"
+    assert not p.away and p.expected_wh(noon, 24) == 12000 and p.expected_wh(noon - timedelta(days=2), 24) == 12000
+    p.away = True
+    assert p.expected_wh(noon, 24) == 2400
+
+
 def test_a_restart_inside_a_half_hour_counts_it_once():
     """#334: the half-hour under way is saved as it is and carried on after a restart: one visit, not two."""
     t = datetime(2026, 11, 3, 10, 0, tzinfo=UTC)

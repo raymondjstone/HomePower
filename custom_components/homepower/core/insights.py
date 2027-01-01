@@ -28,7 +28,9 @@ class LoadProfile:
 
     Readings arrive every few seconds, so each visit to a half-hour is first averaged on its own, and that visit average is
     then blended into the long-term figure (so a slot reflects the whole half-hour, not just its last minutes). Weekdays and
-    weekends are kept apart. A slot is only trusted after MIN_VISITS days, so a fresh profile never invents a number."""
+    weekends are kept apart, and so is the use while the house is empty (`away`), which goes by only then: learned as the usual
+    use, a fortnight of it left the goals short for days after coming home (#1336). A slot is only trusted after MIN_VISITS days,
+    so a fresh profile never invents a number."""
 
     ALPHA = 0.25            # weight of the newest day against the history
     MIN_VISITS = 2
@@ -38,9 +40,10 @@ class LoadProfile:
         from .energy import finite
 
         d = data if isinstance(data, dict) else {}
-        self.avg: dict[str, list[float]] = {"wd": [0.0] * 48, "we": [0.0] * 48}
-        self.n: dict[str, list[int]] = {"wd": [0] * 48, "we": [0] * 48}
-        for k in ("wd", "we"):
+        self.avg: dict[str, list[float]] = {k: [0.0] * 48 for k in ("wd", "we", "aw")}
+        self.n: dict[str, list[int]] = {k: [0] * 48 for k in ("wd", "we", "aw")}
+        self.away = False                     # away long enough that the house is empty (set by the coordinator each cycle)
+        for k in ("wd", "we", "aw"):
             # A damaged save (nulls, text, NaN, wrong length) starts that half of the week afresh: a bad number here would stop
             # every goal with an automatic target, and junk would stop HomePower starting at all.
             avg, n = (d.get("avg") or {}), (d.get("n") or {})
@@ -55,7 +58,7 @@ class LoadProfile:
         # than blending a second one for the same half-hour (#334)
         cur = d.get("cur")
         try:
-            if isinstance(cur, list) and len(cur) == 5 and cur[0] in ("wd", "we") and 0 <= int(cur[1]) < 48:
+            if isinstance(cur, list) and len(cur) == 5 and cur[0] in ("wd", "we", "aw") and 0 <= int(cur[1]) < 48:
                 total, count = finite(cur[3]), int(finite(cur[4]))
                 if total >= 0 and count > 0:
                     self._cur = [(cur[0], int(cur[1]), date.fromisoformat(str(cur[2]))), total, count]
@@ -85,6 +88,7 @@ class LoadProfile:
         if load_w is None or not 0 <= load_w <= 50000:          # also refuses NaN, which would stick in the average for good
             return
         kind, i = self._slot(t)
+        kind = "aw" if self.away else kind
         key = (kind, i, t.date())
         if self._cur is None or self._cur[0] != key:
             self._fold()
@@ -125,7 +129,9 @@ class LoadProfile:
         while t < end:
             local = t.astimezone(tz) if tz else t
             kind, i = self._slot(local)
-            if self.n[kind][i] < self.MIN_VISITS:
+            if self.away and self.n["aw"][i] >= self.MIN_VISITS:
+                kind = "aw"
+            elif self.n[kind][i] < self.MIN_VISITS:
                 other = "wd" if kind == "we" else "we"
                 if not guess or not (self.n[kind][i] or self.n[other][i]):
                     return None

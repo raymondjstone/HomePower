@@ -817,6 +817,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 steer = self._grid_lag.now_w(last, (age or 0.0) + clock - seen, clock, span)
         self.solar_ext_w = self._ext_solar(actuals)
         rates = self._rates()
+        self.profile.away = self._away_long(now)           # the use of an empty house is no usual use (#1336)
         self._exp_table = self._export_table()
         event = self._grid_event_on()
         if event != self.grid_event:

@@ -507,7 +507,7 @@ before the deadline, re-planning every cycle as prices and the charge level chan
   Settings: a goal set the dearer way says so, and a new goal starts with it ticked where it saves and there is a forecast.
   *Solar first* alone does not look at the forecast.
 - **Work the target out from my usual use:** HomePower learns your house's load, and that of the sockets on your batteries'
-  backup ports, for each half-hour (weekdays and weekends separately) and charges only what the coming day is expected to need (with what the batteries lose giving it back, once their round trip has been measured), never above the target you set. Learning takes a
+  backup ports, for each half-hour (weekdays and weekends separately, and the use while you are away apart from both) and charges only what the coming day is expected to need (with what the batteries lose giving it back, once their round trip has been measured), never above the target you set. Learning takes a
   few days; until then the target you set is used.
 - **Export price:** when you are paid more to export than it costs to buy the energy back at your cheapest rate, solar
   goals leave the surplus to export.
