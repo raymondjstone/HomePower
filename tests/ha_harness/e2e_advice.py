@@ -490,6 +490,22 @@ async def main():
     coord.set_config([], [], [])
     assert all("a" not in d for d in coord.losses.days.values())
     srv.close()
+    coord.sockets = [{"socket_id": "s1", "name": "Fridge"}, {"socket_id": "s2", "name": "Old"}]
+    coord.socket_readings = {"s1": {"w": 60.0}, "s2": {"w": 30.0, "stale": True}}
+    # a plug that says nothing while its load is steady: its last reading stands at night too, while its energy would be counted (#1316)
+    at2, house = (now - timedelta(days=9)).replace(hour=2), coord._house_now
+    coord._house_now = lambda acts: 300.0
+    socks = lambda: coord.nights.days[at2.strftime("%Y-%m-%d")]["sockets"]
+    coord._watch_advice(at2, 1400.0, {"a": on}, flat)
+    assert "s1" in socks() and "s2" not in socks(), socks()
+    coord._socket_gaps.hold("s2", 30.0, 1400.0, day, 4, 0.2)
+    coord._watch_advice(at2, 1410.0, {"a": on}, flat)
+    assert socks()["s2"] == [30.0, 1], socks()
+    coord._watch_advice(at2, 1400.0 + 12.1 * 3600, {"a": on}, flat)                 # silent for over 12 hours: no longer
+    assert socks()["s2"] == [30.0, 1], socks()
+    coord._socket_gaps.forget("s2")
+    coord._house_now = house
+    del coord.nights.days[at2.strftime("%Y-%m-%d")]
     print("E2E advice OK")
 
 

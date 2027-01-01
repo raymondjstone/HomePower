@@ -61,6 +61,7 @@ class AdviceMixin:
         _event_state: dict[str, Any]
         _cheap_now: bool | None
         _told: Any
+        _socket_gaps: Any
         _price_now: Any
         _unit: Any
         _rates: Any
@@ -159,7 +160,9 @@ class AdviceMixin:
         self._advice_was = {did: act.power_w for did, act in actuals.items() if act.online}
         grid_kwh = self._step("grid_in")
         self.peak_import.add(now, grid_kwh, price, self._cheap_now, usable, causes)
-        socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale") else r.get("w"))
+        # (a plug that only sends changes says nothing all night while its load is steady: its reading stands, as its energy does, #1316)
+        socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale")
+                                  and not self._socket_gaps.stands(s["socket_id"], wall) else r.get("w"))
                  for s in self._house_sockets()}
         # the day's highest and lowest level only while every battery reads: with one not reading the level is of the others
         # and jumps, a false top or bottom for the overnight charge sizing (#553)

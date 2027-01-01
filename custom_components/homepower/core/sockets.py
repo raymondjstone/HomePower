@@ -181,6 +181,11 @@ class SteadyGaps:
     def forget(self, sid: str) -> None:
         self._gaps.pop(sid, None)
 
+    def stands(self, sid: str, now_s: float) -> bool:
+        """It has said nothing for a while, but not for so long that its energy would not be counted: its last reading stands."""
+        g = self._gaps.get(sid)
+        return g is not None and "gone" not in g and now_s - g["since"] <= STEADY_MAX_S
+
     def hold(self, sid: str, w: float, now_s: float, day: str, slot: int, price: float | None, read_s: float | None = None) -> None:
         """One more cycle with only the old reading `w`. `read_s`: the last cycle it was counted at: held back from there on."""
         g = self._gaps.setdefault(sid, {"w": w, "since": now_s, "last": now_s if read_s is None else read_s, "parts": []})
