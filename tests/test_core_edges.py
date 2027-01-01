@@ -231,3 +231,17 @@ def test_charging_alone_costs_exactly_nothing():
         for _ in range(3):
             led.add("2026-01-01", "a", 0.0667 + i / 1013, 1.0, 0, 0, 0.30, 0, 6.0 + i / 97, None, 10.0)
         assert led.days["2026-01-01"]["cost"] == 0.0 and led.saved("2026-01-01") == 0.0
+
+
+def test_a_restart_while_power_is_nearly_free_keeps_what_the_stored_energy_cost():
+    """Impossible is judged by what this home pays and saves, not by the price of one half-hour (#1299)."""
+    from core.energy import Ledger
+
+    for money in ({"bought": 1.2, "grid": 10.0}, {"value": 3.0, "discharged": 10.0}):
+        for saved, kept in ((0.15, 0.15), (40.0, 0.004)):
+            led = Ledger({"2026-12-01": money}, {"a": [5.0, saved]})
+            led.add("2026-12-20", "a", 0, 0, 0, 0, 0.004, 0, 5.0, 0.004, 10.0)
+            assert led.stored_cost("a") == kept, (money, saved)
+    led = Ledger({"2026-12-01": {"bought": 9.0, "grid": 0.05}}, {"a": [5.0, 40.0]})       # (too little to say)
+    led.add("2026-12-20", "a", 0, 0, 0, 0, 0.3, 0, 5.0, 0.1, 10.0)
+    assert led.stored_cost("a") == 0.1

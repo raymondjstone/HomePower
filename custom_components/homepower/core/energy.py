@@ -104,6 +104,14 @@ class Ledger:
         self.stores: dict[str, list[float]] = {k: [finite(v[0]), finite(v[1])] for k, v in (stores or {}).items() if isinstance(v, (list, tuple)) and len(v) == 2}
         self._level: dict[str, list[float]] = {}      # battery -> [level last read (kWh), charged and discharged since it last changed]
 
+    def _usual(self) -> float:
+        """What a kWh bought, or used from a battery, has been worth over the days kept (the dearer): the price now may be next
+        to nothing for half an hour."""
+        def each(money: str, energy: str) -> float:
+            kwh = sum(d.get(energy, 0.0) for d in self.days.values())
+            return sum(d.get(money, 0.0) for d in self.days.values()) / kwh if kwh > 0.1 else 0.0
+        return max(each("bought", "grid"), each("value", "discharged"))
+
     def _follow(self, device_id: str, kwh: float, charged_kwh: float, discharged_kwh: float, stored_kwh: float | None,
                 capacity_kwh: float) -> tuple[float, float]:
         """What the battery holds now, and how much of it came or went while it was not being read (0: none)."""
@@ -138,8 +146,7 @@ class Ledger:
         if st is None:
             # (its level now already has this step's energy in it)
             st = self.stores[device_id] = [max(0.0, (stored_kwh or 0.0) - charged_kwh + discharged_kwh), price if first_cost is None else first_cost]
-        dearest = max(price, first_cost or 0.0)
-        if device_id not in self._level and 0 < dearest * ABSURD < st[1]:
+        if device_id not in self._level and 0 < max(price, first_cost or 0.0, self._usual()) * ABSURD < st[1]:
             st[1] = price if first_cost is None else first_cost      # saved by a version that let it grow without limit (#1299)
         kwh, avg = st
         share, exp = max(0.0, min(1.0, grid_share)), max(0.0, min(1.0, export_share))
