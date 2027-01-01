@@ -127,3 +127,9 @@ def test_a_level_three_minutes_late_is_not_credited_to_the_power_that_came_after
         assert all(abs(x - 100 * y) <= 3 for x, y in zip(v[got], true)), (got, v[got], true)
     e.forget("a")
     assert not e._recent and not e._before
+    # what it did before readings were missed does not count as the minutes before
+    for gap in (60.0, 150.0):
+        e = PowerEff()
+        for at, level in [(60.0 * i, 5.0) for i in range(4)] + [(180 + gap, 5.0), (240 + gap, 5.1), (300 + gap, 5.2)]:
+            e.add("2026-12-01", "a", at, level, 800, 0.1, 0.0)
+        assert bool(e.days) is (gap < 100), gap
