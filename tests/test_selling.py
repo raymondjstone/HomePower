@@ -420,14 +420,16 @@ def test_shaving_uses_one_that_waits_for_the_sun():
         assert (r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w >= 3500) is helps, r
 
 
-def test_nothing_is_sold_while_the_house_uses_more_than_may_be_given():
-    """At most 2,500 W may be told: with 4 kW of use nothing would go out, and the battery gives the house more by itself (#1383)."""
-    def sells(grid, power, commanded=None):
-        r = compute(World(now=T0, devices=[own_control("a", power, soc=80, commanded=commanded)], grid_w=grid, price_now=.25, buyback_price=.1, export_price_now=.3, export_better=True,
-                          settings=Settings(export_discharge=True, discharge_cap_w=2500)))
-        return "a" in r.wants and r.wants["a"].mode is Mode.DISCHARGE
-    assert not sells(0.0, -4000.0) and not sells(1500.0, -2500.0, Mode.DISCHARGE) and sells(0.0, -500.0)
-    assert sells(-100.0, -2500.0, Mode.DISCHARGE) and not sells(0.0, -2400.0)       # (2,400 W of use: goes on, is not started)
+def test_nothing_is_sold_while_the_house_is_over_its_limit_by_the_discharge_cap():
+    """At most 2,500 W may be told: with 6 kW of use and a limit of 3 kW the house would stay over it, and the battery gives more by
+    itself (#1383). A load only over the cap does not stop the selling, nor does any without peak shaving."""
+    def sells(use, power, commanded=None, **more):
+        r = compute(World(now=T0, devices=[own_control("a", -power, soc=80, commanded=commanded)], grid_w=use - power, price_now=.25, buyback_price=.1, export_price_now=.3, export_better=True,
+                          settings=Settings(export_discharge=True, discharge_cap_w=2500, **{"import_limit_w": 3000, "peak_shaving": True, **more})))
+        return "a" in r.wants and r.reasons["a"].startswith("paid export")
+    assert sells(3000.0, 3000.0) and sells(5000.0, 5000.0) and not sells(6000.0, 5000.0)
+    assert sells(5450.0, 2500.0, Mode.DISCHARGE) and not sells(5450.0, 5000.0) and not sells(5600.0, 2500.0, Mode.DISCHARGE)      # (goes on, is not started)
+    assert sells(6000.0, 5000.0, peak_shaving=False) and sells(6000.0, 5000.0, import_limit_w=0)
 
 
 @pytest.mark.parametrize("kind", ["peak", "export"])

@@ -64,6 +64,7 @@ from .coord_powercuts import PowerCutsMixin
 from .coord_updates import UpdatesMixin
 
 FIRST_WAIT_S = 10.0       # the longest the first decisions wait for the prices, the forecast and the like (#815)
+OBEYS_IN_S = 30.0         # within this a battery has carried out an order: until then its power may be from before it (#1384)
 HEAT_SHOWS_W = 100.0      # a cold battery asked to heat itself is doing something with it: charging or heating at this much (#689)
 
 if TYPE_CHECKING:
@@ -872,6 +873,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                            bool(a.config.extra.get("control_enabled", True)), self._has_solar(a.config),
                            heats=bool(a.config.extra.get("self_heats")) and self.heat_watch.allowed(a.config.device_id, mono),
                            kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id), told_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0)),
+                           due_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0) - OBEYS_IN_S),
                            out=bool(a.config.extra.get("control_enabled", True)) and (actuals[a.config.device_id].protected or self.link(a.config.device_id) == "offline")) for a in adapters],
             export_better=self._export_better(rates, now),
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),

@@ -87,7 +87,7 @@ def peak_shave(grid_w: float, limit_w: float, candidates: Sequence[tuple[str, fl
 def export_guard(
     grid_w: float, limit_w: float, discharging: dict[str, float], chargers: Sequence[tuple[str, float, float, float]],
     commanded: dict[str, float] | None = None, held: set[str] | None = None, told: float | None = None,
-    turning: dict[str, float] | None = None, most: int | None = None,
+    turning: dict[str, float] | None = None, most: int | None = None, due: dict[str, float] | None = None,
 ) -> tuple[dict[str, int], dict[str, int]]:
     """Keep export under the limit: first trim scheduled discharge, then absorb the rest by charging.
 
@@ -95,7 +95,7 @@ def export_guard(
     chargers: (id, current_charge_w, max_charge_w, weight) for batteries free to be commanded. held: those already
     charging because we told them to. told: the discharge W asked for last time (None = the discharge now). turning: id -> W that a battery
     in `discharging` takes from the house now: told to discharge it stops taking that in too, so that much more goes out (#1155).
-    most: the total charge limit in Settings.
+    most: the total charge limit in Settings. due: what a battery told something new only just now is to give (who is cut first goes by that).
     Returns (new discharge W for trimmed batteries, charge W for chargers).
 
     The grid reading includes what the guard did last time, so both are worked out from it with that added back:
@@ -117,7 +117,8 @@ def export_guard(
     trims: dict[str, int] = {}
     # the one that gives least of what it is asked for is cut first: an all but empty one took the whole sale from a full one each
     # time the sun had put a point or two back, and was empty again minutes later (#1167)
-    for did, w in sorted(want.items(), key=lambda kv: (round(min(1.0, discharging.get(kv[0], 0.0) / max(kv[1], 1.0)), 1), -kv[1])):
+    gives = {**discharging, **(due or {})}
+    for did, w in sorted(want.items(), key=lambda kv: (round(min(1.0, gives.get(kv[0], 0.0) / max(kv[1], 1.0)), 1), -kv[1])):
         if cut < 1:
             break
         off = min(w, cut)

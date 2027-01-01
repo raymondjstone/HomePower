@@ -52,6 +52,7 @@ class DevIn:
     out: bool = False           # takes no orders now: offline for a while, or protecting itself (#1051)
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
     told_w: int | None = None       # its last order (W, + discharging), while its own reading is from before it (#1352)
+    due_w: int | None = None        # its last order (W, + discharging), while that is so new that it may not have carried it out yet (#1384)
 
 
 @dataclass
@@ -145,6 +146,7 @@ ASKED_REASONS = ("schedule '", "goal '", "backup reserve")
 SUN_AGAIN = timedelta(hours=20)      # a goal due no sooner than this has a day's sun before it
 OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its power may be cut back when it is held: left to charge it
 EVENT_REASON = "grid event"
+COVERED_W = 100             # the meter this near 0 beside a battery on its own control: that one covers the rest
 OWN_HOLDS = ("held: ", "kept in reserve", "saving charge", "zero-import, held", "paid to import")      # held by HomePower's own choice, not as asked
 EMPTY_REASON = "emptied before its full charge"
 FILL_REASON = "to 100%: a full charge is due"
@@ -249,10 +251,13 @@ def _zero_import(w: World, dev: DevIn) -> Desired:
         max_discharge_w=caps.max_discharge_w, max_charge_w=caps.max_charge_w, current_set_w=signed_cur,
         other_discharge_w=sum(max(0.0, -(o.actual.power_w or 0.0)) for o in w.devices if o is not dev and o.actual.online),
     )
-    if sp is not None and dev.told_w is not None:
+    told = dev.told_w
+    if told is None and abs(w.grid_w) < COVERED_W and any(o is not dev and o.actual.online and o.commanded in (None, Mode.AUTO) for o in w.devices):
+        told = dev.due_w            # (one that is slow to obey shows what it was told before that, #1384)
+    if sp is not None and told is not None:
         # worked out from before its last order: half way there, or two such answers take turns for good beside a battery that
         # follows the meter by itself (#1352)
-        sp = round((sp + dev.told_w) / 2)
+        sp = round((sp + told) / 2)
     return desired_for(sp, caps, act.soc)
 
 
@@ -748,10 +753,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # While importing pays, the batteries fill up and stay full: exporting from a full one would be charged straight back (a
     # flip between full-power export and charge every cycle, wearing the battery for nothing)
     export_ok = export_ok and not paid
-    # Nothing goes out while the house uses more than the batteries may be told to give in all (max total discharge): told that, they
-    # gave the house less than they do by themselves (#1383)
-    if export_ok and S.discharge_cap_w and before is not None:
-        export_ok = before - stored_w < S.discharge_cap_w * (1 if any(d.commanded is Mode.DISCHARGE for d in w.devices) else 0.9)
+    # Not while the house needs more from the batteries to stay under its import limit than they may be told to give in all (max total
+    # discharge): told that, they gave the house less than they do by themselves (#1383). (A lesser load over the cap does not stop it:
+    # every kettle would.)
+    if export_ok and S.peak_shaving and S.import_limit_w and S.discharge_cap_w and before is not None:
+        export_ok = before - stored_w - S.discharge_cap_w <= S.import_limit_w * (1 if any(d.commanded is Mode.DISCHARGE for d in w.devices) else PEAK_MARGIN)
     panels = before is None and any((o.actual.pv_w or 0) > 50 for o in w.devices if o.actual.online)
 
     def sun_about(d: DevIn) -> bool:
@@ -1206,14 +1212,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # what a seller was raised by goes first: never another battery cut for it (#1347)
             above = {did: plus for did, plus in raised.items() if commanded.get(did)}
             asked_w = {did: p + above.get(did, 0.0) for did, p in commanded.items()}
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most)
+            # (one slow to obey still gives what it was told before its last order: by that the two took turns every cycle, #1384)
+            due = {did: float(max(0, w_due)) for did in discharging if (w_due := by_id[did].due_w) is not None}
+            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most, due)
             if above and trims:
                 cut_w = sum(asked_w[did] - p for did, p in trims.items())
                 for did, plus in above.items():
                     less_w = min(plus, cut_w)
                     asked_w[did], cut_w = asked_w[did] - less_w, cut_w - less_w
                     res.wants[did] = replace(res.wants[did], power_w=int(asked_w[did]))
-                trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most)
+                trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most, due)
             for did in filled - trims.keys():   # (counted for less than it is told: not told more until it gives that, #1377)
                 set_w = _set_to(Mode.DISCHARGE, by_id[did])
                 if res.wants[did].mode is Mode.DISCHARGE and (res.wants[did].power_w or 10 ** 9) > set_w:

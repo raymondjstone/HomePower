@@ -2243,6 +2243,7 @@ def test_an_order_its_own_reading_does_not_show_yet():
     c = types.SimpleNamespace(_snap=types.SimpleNamespace(devices={"a": st}))
     told = lambda at: Coord._told_since(c, "a", at)  # noqa: E731
     assert told(90.0) == told(40.0) == 800 and told(100.5) is None       # read after it: shown already
+    assert told(129.0 - coordinator.OBEYS_IN_S) == 800 and told(131.0 - coordinator.OBEYS_IN_S) is None      # as it is asked for what is still on its way (#1384)
     assert told(39.0) is None                                            # a battery that says nothing for so long is not waited for
     st.last_applied = Desired(Mode.CHARGE, 700)
     assert told(90.0) == -700
