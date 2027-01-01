@@ -1457,3 +1457,9 @@ def test_one_held_until_there_is_room_stays_held_to_the_end_of_the_half_hour():
         told = {k: r.wants[k].mode if k in r.wants else None for k in told}
         seen.append(told["a"])
     assert set(seen) == {Mode.HOLD}, seen
+    # held for another reason, with room to charge: 50 Wh due at the dear price is not worth starting for
+    rates = RateTable([Slot(start, start + half, .2), Slot(start + half, start + 2 * half, .07)])
+    d = replace(dev("a", soc=57, cap=5000, mc=2943, mode=Mode.HOLD), commanded=Mode.HOLD)
+    r = compute(replace(world([d], grid_w=300, goals=[Goal("g", frozenset(), 85, time(5, 0), source="grid")], rates=rates), now=start + timedelta(minutes=10)))
+    assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, r.wants
+    assert [(a.start.hour, a.start.minute, a.power_w) for a in r.allocs][0] == (4, 10, 150), r.allocs        # (planned it is)
