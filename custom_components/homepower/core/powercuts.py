@@ -139,10 +139,10 @@ def _text(v: Any) -> str:
 
 
 def _count(*vals: Any) -> int | None:
-    """The first of the numbers that is above 0."""
+    """The first of the numbers that is above 0 (and a count of people: one too big cannot be saved, #1365)."""
     for v in vals:
         try:
-            if (n := int(float(v))) > 0:
+            if 0 < (n := int(float(v))) < 10**9:
                 return n
         except (TypeError, ValueError, OverflowError):
             continue
@@ -160,8 +160,12 @@ def _decoded(raw: bytes) -> str:
     return raw.decode("utf-8-sig", errors="replace")       # one odd letter in a message must not cost the whole list
 
 
-def _json(raw: bytes) -> Any:
-    return json.loads(_decoded(raw))
+def read_json(raw: bytes) -> Any:
+    """JSON from a public list. Half of a two-part character (a text cut in the middle of an emoji) becomes "?": Home Assistant can
+    neither send one to the panel nor save it (#1365)."""
+    text = _decoded(raw)
+    doc = json.loads(text)
+    return json.loads(json.dumps(doc, ensure_ascii=False).encode(errors="replace")) if re.search(r"\\u[dD][89a-fA-F]", text) else doc
 
 
 def _no_list(dno: str) -> ValueError:
@@ -175,7 +179,7 @@ def _rows(v: Any) -> list[dict[str, Any]]:
 
 
 def _ssen(pages: list[bytes]) -> list[Cut]:
-    doc = _json(pages[0])
+    doc = read_json(pages[0])
     out = []
     for r in _rows(doc.get("Faults") if isinstance(doc, dict) else None):
         if r.get("resolved") is True:
@@ -190,7 +194,7 @@ def _ssen(pages: list[bytes]) -> list[Cut]:
 def sp_count(page: bytes) -> int:
     """How many cuts one of Scottish Power's pages holds: 0 ends the list."""
     try:
-        doc = _json(page)
+        doc = read_json(page)
         return len(_rows(doc.get("returnValue") if isinstance(doc, dict) else None))
     except ValueError as err:
         raise _no_list("SP") from err
@@ -199,7 +203,7 @@ def sp_count(page: bytes) -> int:
 def _sp(pages: list[bytes]) -> list[Cut]:
     out: dict[str, Cut] = {}
     for page in pages:
-        for r in _rows(_json(page).get("returnValue")):
+        for r in _rows(read_json(page).get("returnValue")):
             ref, status, planned = str(r.get("incidentReference") or ""), str(r.get("status") or "").strip().lower(), r.get("isPlanned") is True
             if not ref or ref in out or status in ("restored", "power restored") or _OVER in str(r.get("mainMessage")):
                 continue               # (a new cut moves the others along while the pages are read: each once)
@@ -211,7 +215,7 @@ def _sp(pages: list[bytes]) -> list[Cut]:
 
 def _ukpn(pages: list[bytes]) -> list[Cut]:
     out = []
-    for r in _rows(_json(pages[0])):
+    for r in _rows(read_json(pages[0])):
         kind = r.get("powercuttype")
         if kind in ("Multiple", "Restored") or r.get("restoreddatetime"):
             continue                   # ("Multiple" only groups others that are in the list themselves)
@@ -246,7 +250,7 @@ def _ng(pages: list[bytes]) -> list[Cut]:
 
 def _npg(pages: list[bytes]) -> list[Cut]:
     by_ref: dict[str, tuple[dict[str, Any], list[Any]]] = {}      # a row for each postcode of a cut
-    for r in _rows(_json(pages[0])):
+    for r in _rows(read_json(pages[0])):
         by_ref.setdefault(str(r.get("Reference") or r.get("ID") or ""), (r, []))[1].append(r.get("Postcode"))    # (no reference: each on its own)
     out = []
     for ref, (r, places) in by_ref.items():
@@ -262,7 +266,7 @@ def _npg(pages: list[bytes]) -> list[Cut]:
 
 
 def _enw(pages: list[bytes]) -> list[Cut]:
-    doc = _json(pages[0])
+    doc = read_json(pages[0])
     out = []
     for r in _rows(doc.get("Items") if isinstance(doc, dict) else None):
         if _OVER in str(r.get("AdditionalFaultInfo")):

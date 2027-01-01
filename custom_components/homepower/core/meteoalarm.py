@@ -38,6 +38,8 @@ from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 
+from .powercuts import read_json
+
 type Row = dict[str, Any]
 type Point = tuple[float, float]           # latitude, longitude
 
@@ -314,7 +316,7 @@ def _rows(alert: dict[str, Any], language: str) -> list[Row]:
         params = [(str(p.get("valueName")), str(p.get("value") or "")) for p in _dicts(i.get("parameter"))]
         named = dict(params)
         said = re.match(r"\s*(\d+)", named.get("awareness_level", ""))
-        kind = re.match(r"\s*(\d+)", named.get("awareness_type", ""))
+        kind = re.match(r"\s*(\d{1,3})(?!\d)", named.get("awareness_type", ""))      # (a longer one is no type, and may be too big to save, #1365)
         areas = _dicts(i.get("area"))
         web = str(i.get("web") or "").strip()
         out.append({
@@ -402,7 +404,7 @@ def parse(country: str, raw: bytes, language: str, now: float) -> tuple[list[Row
                 except (KeyError, ValueError):
                     lost += 1
         else:
-            doc = json.loads(raw.decode("utf-8-sig", errors="replace"))
+            doc = read_json(raw)
             listed = doc.get("warnings") if isinstance(doc, dict) else None
             if not isinstance(listed, list):
                 raise ValueError("no list of warnings")

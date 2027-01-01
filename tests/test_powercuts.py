@@ -48,7 +48,7 @@ def test_words_and_counts():
     assert len(pc._text("x" * 5000)) == pc.MESSAGE_LEN and pc._text("x" * 5000).endswith("…")
     cut = pc._text("we're aiming, " * 500)                  # cut between two words, not inside one (#967)
     assert cut.endswith(("we're…", "aiming…")) and pc.MESSAGE_LEN - 10 < len(cut) <= pc.MESSAGE_LEN
-    assert pc._count("0", "15") == 15 and pc._count(None, "x", 0) is None
+    assert pc._count("0", "15") == 15 and pc._count(None, "x", 0) is None and pc._count("1e30", 7) == 7
 
 
 def test_ssen():
@@ -136,6 +136,8 @@ def test_what_is_no_list_is_refused_and_an_odd_letter_is_not():
             pc.parse(dno, [raw])
     assert pc.parse("NPG", [b"[]"]) == [] and set(pc._READ) == set(pc.DNOS)
     assert pc.parse("SSEN", [b'{"Faults": [{"reference": "U", "message": "We\x92re"}]}'])[0]["message"] == "We\ufffdre"
+    half = pc.parse("SSEN", [rb'{"Faults": [{"reference": "U\uD83D", "message": "Off \ud83d\ude00 and \ud83d"}]}'])[0]      # cut short in an emoji (#1365)
+    assert (half["ref"], half["message"]) == ("U?", "Off \U0001f600 and ?")
 
 
 def cut(ref, places, planned=False, reported="2026-12-26T10:00+00:00"):

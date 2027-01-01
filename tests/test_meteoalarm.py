@@ -414,3 +414,14 @@ def test_which_of_two_goes_on_is_the_nearest():
     told = {}
     tell(told, row())
     assert len(tell(told, row("B", refs=["A"], expires=20.5)).say) == 1                                 # half an hour more is said
+
+
+def test_half_a_character_is_not_passed_on():
+    """Home Assistant can neither send one to the panel nor save it (#1365)."""
+    (r,), bad = read(alert("A\ud83d"))
+    (key, _, _), = tell({}, r).say
+    assert bad == 0 and r["id"] == "A?" and key.startswith(m.KEY)
+    whole = json.dumps(m.stored({"lists": {"UK": {"asked": NOW, "received": NOW, "rows": [r], "unread": 0}}})[0], ensure_ascii=False)
+    assert whole.encode()
+    (r,), bad = read(alert("B", "", info(kind="12345678901234567890; Wind")))                            # nor a number this long
+    assert bad == 0 and r["type"] == 0
