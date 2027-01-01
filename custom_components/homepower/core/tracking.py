@@ -165,11 +165,8 @@ class Availability:
             del self.days[did][old]
         step = 0.0 if last is None else min(max(0.0, now_s - last), self.STEP_MAX_S)
         was, self._day[did] = self._day.get(did, day), day
-        if was != day and last is not None and (began := self._gap.get(did)) is not None:
-            # a dropout running over midnight is part of both days: yesterday's ends there, today's (if it goes on) begins (#734)
-            if (y := self.days[did].get(was)) is not None:
-                y["longest_s"] = max(y["longest_s"], last - began)
-            del self._gap[did]
+        if was != day:
+            self._gap.pop(did, None)        # a dropout running over midnight is part of both days: today's begins now (#734)
         if online:
             rec["ok_s"] += step
             began = self._gap.pop(did, None)
@@ -180,6 +177,7 @@ class Availability:
             if did not in self._gap:
                 self._gap[did] = now_s
                 rec["drops"] += 1
+            rec["longest_s"] = max(rec["longest_s"], now_s - self._gap[did])      # as it grows: a restart forgets when it began (#1308)
 
     def forget(self, did: str) -> None:
         self.days.pop(did, None)

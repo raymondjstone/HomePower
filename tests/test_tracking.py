@@ -172,3 +172,17 @@ def test_a_misread_lifetime_counter_does_not_change_the_warranty_rate():
         log.add(f"2026-05-{d:02d}", "x", 5.0 * d)
         log.add(f"2026-05-{d:02d}", "x", 0.0)             # a misread, the last of the day
     assert log.days["2026-05-01"] == {"x": 0.0} and log.days["2026-05-21"] == {"x": 105.0}
+
+
+def test_the_longest_dropout_outlives_a_restart_in_the_middle_of_it():
+    """Noted down as it grows, not only once the battery is back (#1308)."""
+    from core.tracking import Availability
+
+    a = Availability()
+    for t in range(0, 7200, 60):
+        a.update("2027-01-01", "b", t < 600, float(t))
+    a = Availability(a.dump())                               # Home Assistant restarts, the battery still away
+    for t in range(0, 1800, 60):
+        a.update("2027-01-01", "b", t >= 1200, float(t))
+    v = a.view("b", 1740.0)[0]
+    assert v["longest_min"] == 109.0 and v["dropouts"] == 2
