@@ -207,6 +207,16 @@ async def figures(h):
         await coord._refresh_weather()
         statuses.append(coord.weather["status"].split(":")[0])
     assert statuses[0] == "no forecast temperature" and statuses[1].startswith("still learning"), statuses
+    # each setting that the weather reads are for is used at the next cycle (#1328); another one leaves them be
+    for key, value, advice, cold in (
+            ("outage_calendar", "calendar.cuts", 1, 0), ("storm_number_entity", "sensor.wind", 1, 0), ("storm_above", 55, 1, 0),
+            ("frost_below_c", 2, 1, 0), ("frost_entity", "sensor.low", 1, 0), ("setup_hints", True, 1, 0), ("weather_entity", "weather.home", 1, 1),
+            ("weather_boost", 20, 0, 1), ("temp_load", True, 0, 1), ("temp_sensor_entity", "sensor.t", 0, 1),
+            ("forecast_temp_entity", "sensor.f", 0, 1), ("weather_online", True, 0, 1), ("import_limit_w", 4000, 0, 0)):
+        coord.apply_settings({})
+        coord._advice_weather_at = coord._weather_at = 5.0
+        coord.apply_settings({key: value})
+        assert (coord._advice_weather_at < 0, coord._weather_at < 0) == (bool(advice), bool(cold)), key
     coord.apply_settings({"temp_sensor_entity": "sensor.tomorrow_temp"})      # (read at once, not in an hour, #1328)
     await coord._refresh_weather()
     assert coord.weather["status"] == "off"

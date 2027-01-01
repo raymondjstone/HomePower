@@ -4,7 +4,7 @@ from datetime import datetime
 import pytest
 
 from core.advice import LossLog
-from core.baddata import NONE, BadData, parse, who_is
+from core.baddata import NONE, BadData, parse, same_name, who_is
 from core.capacity import CapacityLog
 from core.insights import Health
 from core.settings import SettingsError, build, clean
@@ -75,6 +75,7 @@ def test_part_of_a_name_matches_one_battery():
     twins = {"x1": "Anker X1", "x1_2": " anker x1", "b": "Shed", "shed": "Barn"}
     assert who_is("Anker X1", twins) is None and who_is("x1_2", twins) == "x1_2" and who_is("x1", twins) == "x1" and who_is("shed", twins) == "b"
     assert who_is("garage", {"garage": "Garage", "garage_2": "Garage"}) == "garage"
+    assert same_name(" shed", "Shed ") and not same_name("", " ") and not same_name(None, None)
     bad = BadData(parse("X1: 01-11-2026 to 03-12-2026 13:00\nAnker: 01-12-2026 to 02-12-2026"), names)
     assert bad.day("x1_a", "2026-11-20") and bad.unmatched == ["Anker"]
 

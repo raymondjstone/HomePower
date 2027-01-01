@@ -573,6 +573,8 @@ def test_setup_copy():
     assert setup_copy.match(named("a1", "a2"), named("a2", "x1")) == {"a2": "a2", "a1": "x1"}
     assert setup_copy.match(named("a1", "a2"), named("a1")) == {"a1": "a1"} and setup_copy.match(named("a1", "a2"), named("x1")) == {}
     assert setup_copy.match(named("a1"), named("x1", "x2")) == {} and setup_copy.match(named("a1"), named("x2")) == {"a1": "x2"}
+    bare = [{"device_id": "a", "kind": "k"}], [{"device_id": "b", "name": "", "kind": "other"}]         # no name is no match
+    assert setup_copy.match(*bare) == {}
 
 
 # ---------------------------------------------------------------- the settings
