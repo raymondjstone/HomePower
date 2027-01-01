@@ -20,6 +20,7 @@ export default (U) => {
       ["vendor-integration", "mdi:puzzle-outline", _t("help.q_vendor_integration"), _t("help.a_vendor_integration"), null],
       ["default-dashboard", "mdi:view-dashboard-outline", _t("help.q_default_dashboard"), _t("help.a_default_dashboard"), ["settings", "system", _t("help.go_default_dashboard")]],
       ["power-cuts", "mdi:transmission-tower-off", _t("help.q_power_cuts"), _t("help.a_power_cuts"), ["settings", "backup", _t("help.go_power_cuts")]],
+      ["weather-warnings", "mdi:weather-lightning-rainy", _t("help.q_weather_warnings"), _t("help.a_weather_warnings"), ["settings", "backup", _t("help.go_power_cuts")]],
       ["full-charge", "mdi:battery-sync", _t("help.q_full_charge"), _t("help.a_full_charge"), ["settings", "extras", _t("help.go_full_charge")]],
       ["pause", "mdi:pause-circle-outline", _t("help.q_pause"), _t("help.a_pause"), null],
       ["plug-in-solar", "mdi:solar-panel", _t("help.q_plug_in_solar"), _t("help.a_plug_in_solar"), ["inverters", null, _t("help.go_inverters")]],

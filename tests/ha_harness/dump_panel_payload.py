@@ -54,6 +54,18 @@ async def main():
     entry_cuts = [pc._cut("INC1", False, "EH14 2BN", "on_site", "Edinburgh", "2026-12-01T08:05+00:00", None, "2026-12-01T14:00+00:00", 40, "A cable fault."),
                   pc._cut("INC2", True, "EH14 2BP", "", "Edinburgh", None, "2026-12-03", "2026-12-03T15:30+00:00", 7, "Planned work.")]
     coord._pc = {"SP": {"asked": time.time(), "received": time.time(), "error": "", "cuts": entry_cuts}}
+    # the Weather tab, in the same way (#1358)
+    from datetime import timedelta
+    from custom_components.homepower.core import meteoalarm as ma
+    coord.settings.warn_country, coord.settings.warn_all = "UK", True
+    at = lambda h: (dt_util.utcnow() + timedelta(hours=h)).isoformat()      # noqa: E731
+    made_up = [{"id": i, "refs": [], "updated": up, "level": level, "type": kind, "event": event, "headline": "Windy weather is likely to bring some disruption",
+                "description": "Gusts of 50 to 60 mph.\nStronger on coasts.", "instruction": "Check before you travel.", "impacts": ["Some delays to road and rail"],
+                "sender": "UK Met Office", "web": "https://www.metoffice.gov.uk/weather/warnings-and-advice/uk-warnings", "sent": at(-3), "onset": at(begin), "expires": at(begin + 9),
+                "where": ["Strathclyde", "Central, Tayside & Fife"], "areas": [], "height": False, "link": ""}
+               for i, up, level, kind, event, begin in (("W1", True, 3, 1, "Amber wind warning", -1), ("W2", False, 2, 2, "Yellow snow warning", 12), ("W3", False, 2, 10, "Yellow rain warning", 20))]
+    coord._wx = {"UK": {"asked": time.time(), "received": time.time(), "error": "", "unread": 0, "rows": made_up}}
+    coord._wx_home, coord._wx_mine = ("UK", ma.Home((55.95, -3.19))), (("UK",), made_up[:2])
     payload = {
         "get": H._payload(hass),
         "diag": {"devices": coord.diagnostics(), "events": [list(e) for e in list(coord._snap.events)[-100:]],
@@ -63,7 +75,7 @@ async def main():
     }
     # The panel tests load the panel files from disk under made-up tags (?v=1): a page with its server's files. The tag that
     # makes an open page reload itself after an update is tested on its own (tests/panel_dom/reload_on_update.mjs).
-    payload["get"]["settings"].update(dno="SP", dno_postcode="EH14 2BN", dno_all=True)
+    payload["get"]["settings"].update(dno="SP", dno_postcode="EH14 2BN", dno_all=True, warn_country="UK", warn_all=True)
     payload["get"]["versions"].pop("asset_tag", None)
     try:
         payload["whatif"] = coord.whatif(30, {"reserve_pct": 20, "cheap_pct": 80}, {"reserve_pct": 10, "cheap_pct": 60})

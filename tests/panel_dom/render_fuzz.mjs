@@ -55,7 +55,7 @@ function nullValues(o, depth = 0) {          // only single values: never a whol
   }
 }
 const found = new Map();
-const tabs = ["overview", "flow", "plan", "schedules", "inverters", "meters", "ihd", "sockets", "powercuts", "insights", "diagnostics", "settings"];
+const tabs = ["overview", "flow", "plan", "schedules", "inverters", "meters", "ihd", "sockets", "powercuts", "weather", "insights", "diagnostics", "settings"];
 for (let i = 0; i < 3000; i++) {
   const values = i % 2 === 1, change = values ? nullValues : mutate;
   const live = clone(payload.get.live); change(live);

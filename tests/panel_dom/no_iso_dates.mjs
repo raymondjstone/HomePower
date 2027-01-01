@@ -59,7 +59,7 @@ const shown = (root) => {
 // ...nor a value that went missing on the way (undefined, NaN, an object) or a figure with its float tail (0.30000000000000004)
 const JUNK = /\bundefined\b|\bNaN\b|\[object |\d\.\d{5,}/;
 const clean = (what, text) => { const j = text.match(JUNK); must(`${what}: no missing value or long decimal`, !j, j ? text.slice(Math.max(0, j.index - 80), j.index + 40) : ""); };
-const TABS = ["overview", "flow", "plan", "schedules", "inverters", "meters", "sockets", "powercuts", "insights", "diagnostics", "settings"];
+const TABS = ["overview", "flow", "plan", "schedules", "inverters", "meters", "sockets", "powercuts", "weather", "insights", "diagnostics", "settings"];
 for (const tab of TABS) {
   el.tab = tab; el._lastHtml = null;
   await el._tabLoad(); el._lastHtml = null; el._render(); await wait(30);

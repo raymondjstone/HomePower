@@ -88,6 +88,7 @@ class ExtrasMixin:
         _more_messages: Any
         more_view: Any
         _phone_send: Any
+        _wx_red: set[str]
 
     def _init_extras(self, d: dict[str, Any]) -> None:
         self.cross = CrossLog(d.get("cross"))
@@ -236,6 +237,8 @@ class ExtrasMixin:
     def _held_now(self, key: str, now: datetime | None = None) -> bool:
         """Is this message to wait: quiet hours, or one judged over whole days found in the night (#899)? Quiet hours that
         cover midnight say when the night ends; without them it ends at MORNING_H."""
+        if key in self._wx_red:                # a red weather warning: danger to life, now (#1358)
+            return False
         now = now or dt_util.now()
         s = self.settings
         return self._quiet_now(now) or (for_the_morning(key) and now.hour < MORNING_H and not in_quiet(time(0), s.quiet_start, s.quiet_end))

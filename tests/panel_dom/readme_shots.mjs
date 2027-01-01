@@ -2,7 +2,7 @@
 // icons, fed a made-up home. Every name, number and address in them is invented.
 //   python tests/ha_harness/dump_demo_payload.py tests/panel_dom/demo.json
 //   npm install --no-save playwright @mdi/js && npx playwright install chromium      (in this folder)
-//   node tests/panel_dom/readme_shots.mjs
+//   node tests/panel_dom/readme_shots.mjs [weather.png ...]      (only these files; all of them with none named)
 import fs from "fs";
 import http from "http";
 import path from "path";
@@ -121,6 +121,16 @@ const { areas: _areas, ...mine } = CUTS[0];
 lv.powercuts = { dno: "SP", name: "SP Energy Networks", site: "https://powercuts.spenergynetworks.co.uk/", postcode: "EH14 2BN", received: at(12), asked: at(12), next: at(-48), manual_from: at(11),
   error: "", busy: false, status: "cut", old: false, total: CUTS.length, cuts: [mine], near: [], near_count: 0, all: CUTS };
 
+// the Weather tab: made-up warnings of a made-up service (#1358)
+const wx = (id, level, type, event, begin, end, x) => ({ id, level, type, event, headline: "", sender: "Example Weather Service", updated: false, height: false, sent: at(200), onset: at(begin), expires: at(end), begun: begin > 0,
+  where: ["Edinburgh", "East Lothian", "Fife"], where_more: 0, description: "", instruction: "", impacts: [], web: "https://www.meteoalarm.org/", ...x });
+Object.assign(g.settings, { warn_country: "UK", warn_place: "", warn_all: false, warn_notify: true, warn_level: 2 });
+lv.warnings = { country: "UK", name: "United Kingdom", site: "https://www.meteoalarm.org/", typed: false, regions: [], outside: false, received: at(9), asked: at(9), next: at(-21), manual_from: at(8), error: "", busy: false,
+  status: "now", level: 3, old: false, total: 5, unread: 0, all: null, all_more: 0, warnings: [
+    wx("a", 3, 1, "Amber wind warning", 90, -420, { updated: true, headline: "Very strong winds are likely to disrupt travel and power supplies", description: "Gusts of 60 to 70 mph are expected widely, and 80 mph on exposed coasts.",
+      impacts: ["Road, rail, air and ferry services may be affected", "Power cuts may occur"], instruction: "Tie down anything loose outside, and check before you travel." }),
+    wx("b", 2, 2, "Yellow snow and ice warning", -900, -1620, { headline: "Snow showers and icy surfaces may lead to some disruption", description: "2 to 5 cm of snow is possible, most of it above 150 metres.", instruction: "Allow more time for journeys." })] };
+
 // each battery's own backup reserve, on its card (#788)
 const rsv = (level, x = {}) => ({ level, lo: 5, hi: 99, step: 1, on: true, can_switch: true, raised: null, locked: "", note: "", login: "", ...x });
 const RESERVES = { reserves: { garage: rsv(20), utility: rsv(30, { lo: 3, hi: 95, on: null, can_switch: false }) } };
@@ -166,6 +176,8 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const browser = await chromium.launch();
 const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-GB", timezoneId: "Europe/London" });
+const only = process.argv.slice(2), takeShot = page.screenshot.bind(page);      // (named on the command line: only these are written)
+page.screenshot = async (o) => { if (!only.length || only.includes(path.basename(o.path))) await takeShot(o); };
 const errors = [];
 page.on("pageerror", (e) => errors.push(e.message));
 await page.goto(`http://127.0.0.1:${server.address().port}/`);
@@ -194,6 +206,7 @@ await shot("meters", "meters.png", 800);
 await shot("sockets", "sockets.png", 900);
 await shot("ihd", "ihd.png", 1000);
 await shot("powercuts", "powercuts.png", 1600);
+await shot("weather", "weather.png", 1000);
 await shot("settings", "settings.png", 1100);
 await shot("diagnostics", "diagnostics.png", 1180);
 
@@ -213,6 +226,15 @@ await page.evaluate(() => { document.activeElement?.blur(); window.__panel.shado
 await page.waitForTimeout(2500);      // (the box it opened at is marked for a moment)
 await page.screenshot({ path: path.join(OUT, "powercuts-settings.png"), clip: await page.evaluate(() => {
   const r = window.__panel.shadowRoot.getElementById("dno-box").closest(".card").getBoundingClientRect();
+  return { x: Math.floor(r.left - 8), y: Math.floor(r.top - 8), width: Math.ceil(r.width + 16), height: Math.ceil(r.height + 16) };
+}) });
+// ... and the Weather warnings one
+await page.evaluate(async () => { const p = window.__panel; await p._openSetting("warn_country"); });
+await page.waitForTimeout(400);
+await page.evaluate(() => { document.activeElement?.blur(); window.__panel.shadowRoot.activeElement?.blur(); window.scrollTo(0, 0); });
+await page.waitForTimeout(2500);
+await page.screenshot({ path: path.join(OUT, "weather-settings.png"), clip: await page.evaluate(() => {
+  const r = window.__panel.shadowRoot.getElementById("warn-box").closest(".card").getBoundingClientRect();
   return { x: Math.floor(r.left - 8), y: Math.floor(r.top - 8), width: Math.ceil(r.width + 16), height: Math.ceil(r.height + 16) };
 }) });
 // Help: one question open

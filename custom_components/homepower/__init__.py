@@ -22,7 +22,7 @@ from homeassistant.helpers.event import async_track_time_interval
 from datetime import timedelta
 
 from . import autodiscover, services
-from .const import DOMAIN, POWERCUTS_KEY, SIGNAL_UPDATE, STORAGE_KEY, STORAGE_VERSION
+from .const import DOMAIN, POWERCUTS_KEY, SIGNAL_UPDATE, STORAGE_KEY, STORAGE_VERSION, WARNINGS_KEY
 from .coordinator import HomePowerCoordinator
 from .core.found import new_device_id
 from .entity import battery_ids, prepare_devices
@@ -456,6 +456,7 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
     await Store(hass, STORAGE_VERSION, STORAGE_KEY).async_remove()
     await Store(hass, STORAGE_VERSION, POWERCUTS_KEY).async_remove()
+    await Store(hass, STORAGE_VERSION, WARNINGS_KEY).async_remove()
     try:
         await hass.async_add_executor_job(_erase_backups, hass.config.path("homepower_backups"))
     except Exception:  # noqa: BLE001 - removal must always finish

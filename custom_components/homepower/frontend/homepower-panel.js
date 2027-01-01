@@ -9,7 +9,7 @@ const MY_TAG = new URLSearchParams(V).get("v") || "";
 // A tag is the version and a hash of the files. The same files under another version label (a beta made a release) are not older.
 const filesOf = (tag) => String(tag).split("-").pop();
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
-const FILES = ["overview", "charts", "schedules", "inverters", "reserve", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "powercuts", "help"];
+const FILES = ["overview", "charts", "schedules", "inverters", "reserve", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "powercuts", "weather", "help"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en;
@@ -392,8 +392,8 @@ class HomePowerPanel extends HTMLElement {
     if (!force && now - this._lastRender < 1900) return;
     // tabs that show live readings and have nothing typed into outside a form (a form open stops this, above): redrawn as readings come
     this._reservesDue();
-    if (["overview", "flow", "schedules", "inverters", "meters", "sockets", "powercuts"].includes(this.tab)) this._render();
-    else if (this.tab === "settings") this._pcPatch();
+    if (["overview", "flow", "schedules", "inverters", "meters", "sockets", "powercuts", "weather"].includes(this.tab)) this._render();
+    else if (this.tab === "settings") { this._pcPatch(); this._wxPatch(); }
     else if (["plan", "insights", "diagnostics", "ihd"].includes(this.tab) && now - (this._lastTabLoad || 0) > 30000 && !(this._watch && this._watch.timer) && !busy) this._tabLoad();
   }
 
@@ -470,7 +470,7 @@ class HomePowerPanel extends HTMLElement {
     if (!app || this._rsvDrag) return;                 // (a reserve's handle is being dragged, #788)
     if (this._press && !this._keepForm && this._drawnTab === this.tab) { this._late = true; return; }      // (drawn when the press ends: below)
     this._lastRender = Date.now();
-    const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["inverters", "mdi:home-battery", _t("panel.inverters")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ...(this._pcOn() ? [["powercuts", "mdi:transmission-tower-off", _t("panel.power_cuts")]] : []), ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")], ["help", "mdi:help-circle-outline", _t("panel.help")]];
+    const tabs = [["overview", "mdi:view-dashboard", _t("panel.overview")], ["flow", "mdi:home-lightning-bolt-outline", _t("panel.flow")], ["plan", "mdi:target", _t("panel.plan")], ["schedules", "mdi:calendar-clock", _t("panel.schedules")], ["inverters", "mdi:home-battery", _t("panel.inverters")], ["meters", "mdi:meter-electric", _t("panel.meters")], ["ihd", "mdi:home-analytics", _t("panel.ihd")], ["sockets", "mdi:power-socket-uk", _t("panel.sockets")], ...(this._pcOn() ? [["powercuts", "mdi:transmission-tower-off", _t("panel.power_cuts")]] : []), ...(this._wxOn() ? [["weather", "mdi:weather-lightning-rainy", _t("panel.weather")]] : []), ["insights", "mdi:chart-line", _t("panel.insights")], ["settings", "mdi:cog", _t("panel.settings")], ["diagnostics", "mdi:stethoscope", _t("panel.diagnostics")], ["help", "mdi:help-circle-outline", _t("panel.help")]];
     if (this._loaded) this._rememberTab(tabs.map((x) => x[0]));
     let body = "";
     try {
@@ -484,6 +484,7 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "sockets") body = this._sockets();
       else if (this.tab === "ihd") body = this._ihdView();
       else if (this.tab === "powercuts") body = this._powercutsView();
+      else if (this.tab === "weather") body = this._weatherView();
       else if (this.tab === "plan") body = this._planView();
       else if (this.tab === "insights") body = this._insightsView();
       else if (this.tab === "diagnostics") body = this._diagView();
@@ -1055,6 +1056,7 @@ ${esc(where)}</pre></div>`;
       case "settings-sub": return this._settingsSub(id);
       case "settings-found": return this._settingFound(t.dataset.k, t.dataset.i);
       case "powercuts-refresh": return this._pcRefresh(t);
+      case "warnings-refresh": return this._wxRefresh(t);
       case "faq": return this._helpToggle(id);
       case "help": return this._helpShow(id);
       case "help-go": return this._helpGo(id, t.dataset.sub);

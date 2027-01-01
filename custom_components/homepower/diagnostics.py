@@ -9,7 +9,7 @@ from homeassistant.core import HomeAssistant
 from .runtime import HomePowerData
 
 REDACT = {"secret_key", "access_key", "host", "sn", "serial", "notify_service", "username", "password", "pushover_user", "pushover_token", "token", "hw_tokens", "battery_host", "mac",
-          "pushover_device", "notify_routes", "site_name", "device_name", "prefix", "dno_postcode"}      # (notify_routes: notify services, as notify_service, named after their phones' owners; prefix: the Glow topic prefix, #701)
+          "pushover_device", "notify_routes", "site_name", "device_name", "prefix", "dno_postcode", "warn_place"}      # (notify_routes: notify services, as notify_service, named after their phones' owners; prefix: the Glow topic prefix, #701)
 
 
 def _ihd(view: dict[str, Any]) -> dict[str, Any]:
@@ -24,10 +24,12 @@ def _ihd(view: dict[str, Any]) -> dict[str, Any]:
 
 
 def _view(view: dict[str, Any]) -> dict[str, Any]:
-    """The live view without the postcode, and without the cuts listed for it, which tell where the home is (#886)."""
-    cuts = view.get("powercuts")
-    return {k: v for k, v in view.items() if k not in ("events", "powercuts")} | {
-        "powercuts": {k: v for k, v in cuts.items() if k not in ("postcode", "cuts", "near", "all")} if isinstance(cuts, dict) else None}
+    """The live view without the postcode, and without the power cuts and weather warnings listed for the home, which tell where
+    it is (#886, #1358)."""
+    cuts, warn = view.get("powercuts"), view.get("warnings")
+    return {k: v for k, v in view.items() if k not in ("events", "powercuts", "warnings")} | {
+        "powercuts": {k: v for k, v in cuts.items() if k not in ("postcode", "cuts", "near", "all")} if isinstance(cuts, dict) else None,
+        "warnings": {k: v for k, v in warn.items() if k not in ("regions", "warnings", "all")} if isinstance(warn, dict) else None}
 
 
 async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigEntry) -> dict[str, Any]:

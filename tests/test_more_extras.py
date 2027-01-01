@@ -470,6 +470,7 @@ def test_routes():
     assert routes.group_of("offline:a") == "urgent" and routes.group_of("alarm:a:x") == "urgent"
     assert routes.group_of("event_low") == "headsups" and routes.group_of("event_preview") == "reports"
     assert routes.group_of("tariff_Go") == "tariff" and routes.group_of("billcheck") == "tariff" and routes.group_of("event_clocks") == "tariff" and routes.group_of("soiling") == "other"
+    assert routes.group_of("event_weather_0123456789") == "weather" and routes.parse("weather: pushover") == {"weather": ["pushover"]}
     assert routes.targets(r, "offline:a", "notify.main", True) == (["notify.mobile_app_a", "notify.mobile_app_b"], False)
     assert routes.targets(r, "event_summary", "notify.main", False) == ([], True)
     assert routes.targets(r, "soiling", "notify.main", True) == (["notify.main"], True)

@@ -7,12 +7,13 @@ on). Groups:
   headsups  battery full or low, the cheap rate soon
   reports   the daily summary, weekly digest, monthly and yearly reports, the evening preview
   tariff    another tariff would be cheaper, the cheap hours changed, the clocks about to change, the bill check
+  weather   official weather warnings for the home (#1358)
   other     everything else (advice: losses, always-on load, full-charge reminder, panels, firmware...)"""
 from __future__ import annotations
 
 import re
 
-GROUPS = ("urgent", "headsups", "reports", "tariff", "other")
+GROUPS = ("urgent", "headsups", "reports", "tariff", "weather", "other")
 URGENT_KINDS = ("offline", "unusable", "error", "stuck", "nothold", "grid", "alarm", "protect", "trial", "unconfirmed")
 # judged over whole days or weeks, so found the moment one ends: the phone is told in the morning, not at midnight (#899)
 DAILY_KINDS = ("fullcharge", "idledrain", "base_load", "health", "trend", "capacity", "countgap")
@@ -32,6 +33,8 @@ def group_of(key: str) -> str:
         return "reports"
     if key.startswith("tariff") or key in ("billcheck", "event_clocks"):
         return "tariff"
+    if key.startswith("event_weather"):
+        return "weather"
     return "other"
 
 

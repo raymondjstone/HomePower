@@ -209,7 +209,7 @@ async def main():
     for name, doc in (("debug file", coord.debug_bundle()), ("diagnostics", await diagnostics.async_get_config_entry_diagnostics(hass, entry))):
         text = json.dumps(doc, default=str)
         assert HOME not in text and "EH142BN" not in text, name
-    assert diagnostics._view({"powercuts": None, "events": []}) == {"powercuts": None}
+    assert diagnostics._view({"powercuts": None, "warnings": None, "events": []}) == {"powercuts": None, "warnings": None}
     print("sharing   : no postcode")
 
     # ---- the setting: an operator without a postcode refused, also when the postcode was emptied before it

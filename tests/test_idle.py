@@ -129,6 +129,13 @@ def test_settings_half_filled_in():
                 "dno": "UKPN", "dno_postcode": "AB1 2CD", "carbon_weight": 40, "carbon_online": True}) == {}
 
 
+def test_weather_warnings_without_a_country():
+    """Set up, but not which country's to read (#1358)."""
+    for half in ({"warn_notify": True}, {"warn_place": "51.5, -0.12"}, {"warn_all": True}):
+        assert {k: x.setting for k, x in run(half).items()} == {"idle_warnings": "warn_country"}
+        assert run({**half, "warn_country": "UK"}) == {}
+
+
 def test_the_sensors_of_load_rules_and_schedules_are_looked_for():
     """A rule for the car charger, or a schedule's condition, whose sensor is gone does nothing (#1039)."""
     cfg = {"load_rules": [{"entity": "sensor.car", "above_w": 1000, "block": "discharge"}, {"entity": "switch.oven", "block": "both"}]}
