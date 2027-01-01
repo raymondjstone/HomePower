@@ -414,7 +414,8 @@ class InputsMixin:
             return None
         return imp - (exp or 0.0)
 
-    def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float) -> float | None:
+    def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float, counted: bool = False) -> float | None:
+        # (counted: for adding up energy: the sum as it is, below zero too, #1354)
         # (pv_w: all solar now, the batteries' own and other inverters', as _solar_total gives it)
         """Whole-house consumption, the best figure there is:
         1. with a grid reading, what flows into the house: the grid, every battery (+ discharging) and solar, less what a
@@ -435,7 +436,8 @@ class InputsMixin:
             other_solar = max(0.0, (pv_w or 0.0) - sum(a.pv_w or 0.0 for a in on))
             # a battery's output includes what its backup port supplies: the sockets on it are not the house's use
             port = self._backup_port_w(actuals) if hasattr(self, "_backup_port_w") else 0.0
-            return self._plausible_house(grid + out + other_solar - port)
+            total: float = grid + out + other_solar - port
+            return total if counted else self._plausible_house(total)
         readings = getattr(self, "meter_readings", {})
         house: list[float] = [r.house_w for m, _src in getattr(self, "meters", []) if (r := readings.get(m["meter_id"])) is not None
                  and r.online and r.house_w is not None]

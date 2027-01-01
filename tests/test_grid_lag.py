@@ -224,3 +224,28 @@ def test_which_earlier_reading_is_used():
     new.note(20, {"a": on(-700.0)}, {"a": 20.0})
     new.delay_s = 10.0
     assert new.now_w(100.0, 0.0, 20, told={"a": 5.0}) == 800.0           # the one that says 10 s is from 0 s
+
+
+def test_a_sum_below_zero_is_taken_off_what_follows():
+    """The house's use, worked out from readings of two moments: as much too high when a load goes on as too low when it goes off (#1354)."""
+    m, t, house = EnergyMeter(), 0.0, 0.0
+    for k in range(360):                                                 # 500 W, and a load of 1.7 kW on for 20 s of every 40
+        w = (500.0, 500.0, 2200.0, 2200.0)[k % 4] + (0.0, -1800.0, 0.0, 1800.0)[k % 4]
+        was = m.get("load_in")
+        house += m.add("load", t, w, net=True)[0]
+        assert m.get("load_in") >= was and m.get("load_out") == 0.0      # a counter that never goes down
+        t += 10
+    assert house == pytest.approx(1.35, abs=0.02) and house == pytest.approx(m.get("load_in"))      # an hour at 1350 W on average
+    for _ in range(360):                                                 # a meter set up wrongly: no debt without end
+        t += 10
+        m.add("load", t, -3000.0, net=True)
+    before = m.get("load_in")
+    for _ in range(30):
+        t += 10
+        m.add("load", t, 3000.0, net=True)
+    assert m.get("load_in") - before == pytest.approx(3.0 * 290 / 3600 - 0.05, abs=0.001)
+    m.add("load", t + 10, -9000.0, net=True)
+    m.add("load", t + 20, -9000.0, net=True)
+    m.forget("load")
+    m.add("load", t + 30, 3600.0, net=True)
+    assert m.add("load", t + 40, 3600.0, net=True)[0] == pytest.approx(0.01)          # begun afresh: nothing owed

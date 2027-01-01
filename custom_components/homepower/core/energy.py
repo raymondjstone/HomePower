@@ -28,16 +28,22 @@ def is_day(d: Any) -> bool:
         return False
 
 
+OWED_KWH = 0.05      # the most of a sum below zero that is taken off what follows: a minute of a big load, not a meter set up wrongly
+
+
 class EnergyMeter:
     """Integrates power into lifetime kWh totals. Positive watts -> `<key>_in`, negative -> `<key>_out`."""
 
     def __init__(self, totals: dict[str, Any] | None = None) -> None:
         self.totals: dict[str, float] = {k: finite(v) for k, v in (totals or {}).items() if isinstance(k, str)}
         self._last: dict[str, tuple[float, float]] = {}
+        self._owed: dict[str, float] = {}         # (add's `net`) what has come out below zero and is not made up for yet
 
-    def add(self, key: str, now_s: float, watts: float | None, bridge: bool = False) -> tuple[float, float]:
+    def add(self, key: str, now_s: float, watts: float | None, bridge: bool = False, net: bool = False) -> tuple[float, float]:
         """Record a reading; returns the (in, out) kWh added by this step. `bridge`: over a short time without a reading (up to
-        MAX_GAP_S) the energy is counted from the reading before it to the one after it (#1022); else it is left out."""
+        MAX_GAP_S) the energy is counted from the reading before it to the one after it (#1022); else it is left out. `net`: for a figure that
+        cannot really be below zero: what comes out below it was counted too much a moment before or after, and is taken off what
+        follows, not counted as 0 (#1354)."""
         if watts is None or watts != watts or abs(watts) > MAX_HOME_W:      # no reading, NaN, infinity or a glitch: skipped, never integrated
             if not bridge:
                 self._last.pop(key, None)
@@ -50,7 +56,13 @@ class EnergyMeter:
         if dt <= 0 or dt > MAX_GAP_S:
             return 0.0, 0.0
         avg = (last[1] + watts) / 2
-        kwh = abs(avg) * dt / 3.6e6
+        if net:
+            left = avg * dt / 3.6e6 + self._owed.pop(key, 0.0)
+            if left < 0:
+                self._owed[key] = max(-OWED_KWH, left)
+            avg, kwh = 1.0, max(0.0, left)
+        else:
+            kwh = abs(avg) * dt / 3.6e6
         d_in, d_out = (kwh, 0.0) if avg > 0 else (0.0, kwh)
         self.totals[f"{key}_in"] = self.totals.get(f"{key}_in", 0.0) + d_in
         self.totals[f"{key}_out"] = self.totals.get(f"{key}_out", 0.0) + d_out
@@ -70,6 +82,7 @@ class EnergyMeter:
     def forget(self, key: str) -> None:
         """What had this key is gone: another given the same one starts from zero, with no reading before its own first."""
         self._last.pop(key, None)
+        self._owed.pop(key, None)
         for end in ("_in", "_out"):
             self.totals.pop(key + end, None)
 

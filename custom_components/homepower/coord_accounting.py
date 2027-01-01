@@ -294,7 +294,7 @@ class AccountingMixin:
         self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price),
                        pv_used_kwh=pv_used_in, battery_export_kwh=self._exported_share(actuals, grid) * sum(d_out for _in, d_out in steps.values()))
         load_w = self._house_load(seen, grid, pv or 0.0)
-        l_in, _ = self.meter.add("load", wall, load_w, bridge=gone)
+        l_in, _ = self.meter.add("load", wall, self._house_load(seen, grid, pv or 0.0, counted=True), bridge=gone, net=True)
         draw_w = self._whole_draw(seen, grid, load_w)
         port_in, _ = self.meter.add("ports", wall, None if draw_w is None or load_w is None else draw_w - load_w, bridge=gone)
         self.usage.add(now, g_in, g_out, l_in, pv_in, port_in)

@@ -220,7 +220,15 @@ async def main():
     assert all(house(-1800, 600, 1.0) == (2200 + 300 - 1200) / 3 for _ in range(4)), "asked for again: counted once"
     assert house(-1800, 600, 1.5) == 300 and len(coord._house_sums) == 4, "and no less than the lowest use in it; the next one after 5 s, however often it is asked"
     assert [house(-1800, 600) for _ in range(7)][-1] == 0.0, "below zero all the time is not two moments"
+    assert coord._house_load({"x1": Actual(online=True, power_w=-600)}, -1800, 0.0, counted=True) == -1200, "for the energy: as it is (#1354)"
+    asked, real_load = [], coord._house_load
+    coord._house_load = lambda *a, **k: asked.append(k.get("counted")) or (-500.0 if k.get("counted") else real_load(*a, **k))
     inputs._time = real_time
+    await coord.async_refresh()
+    was = coord.meter.get("load_in")
+    await coord.async_refresh()
+    assert True in asked and coord.meter.get("load_in") == was and coord.meter._owed["load"] < 0
+    coord._house_load = real_load
     coord.__dict__.pop("_house_sums", None)
 
     # a battery's order that its own reading is from before reaches the grid correction and the engine (#1352)
