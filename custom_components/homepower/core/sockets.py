@@ -165,6 +165,8 @@ class SteadyGaps:
             parts = g.get("parts") if isinstance(g, dict) else None
             if not isinstance(parts, list) or not all(isinstance(p, list) and len(p) == 4 and is_day(p[0]) and p[1] in range(48) for p in parts):
                 continue
+            if not all(abs(finite(x)) < 1e12 for x in (g.get("w"), *(p[i] for p in parts for i in (2, 3)))):
+                continue                # no plug's figures: counted once, they would stay in its total for good
             self._gaps[str(sid)] = {**{k: finite(g.get(k)) for k in ("w", "since", "last")}, "gone": True,
                                     "parts": [[p[0], int(p[1]), max(0.0, finite(p[2])), None if p[3] is None else finite(p[3])] for p in parts]}
 

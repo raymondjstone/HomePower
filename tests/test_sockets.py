@@ -261,7 +261,8 @@ def test_the_energy_held_back_outlives_a_restart():
     assert sum(p[2] for p in g.settle("p", 0.0)) == pytest.approx(0.122)  # then switched off: it was on all along
     part = ["2027-01-01", 1, 0.5, None]
     for bad in (None, 5, {"p": 5}, {"p": {"parts": 5}}, {"p": {"parts": [part, 5]}}, {"p": {"parts": [part[:3]]}},
-                {"p": {"parts": [["x", *part[1:]]]}}, {"p": {"parts": [[part[0], 48, 0.5, None]]}}):
+                {"p": {"parts": [["x", *part[1:]]]}}, {"p": {"parts": [[part[0], 48, 0.5, None]]}},
+                {"p": {"w": 1e308, "parts": [part]}}, {"p": {"parts": [[part[0], 1, 1e308, None]]}}, {"p": {"parts": [[part[0], 1, 0.5, -1e308]]}}):
         assert SteadyGaps(bad).dump() == {}, bad
     odd = SteadyGaps({"p": {"w": "x", "last": None, "parts": [[part[0], 1, -5, "x"]]}}).dump()
     assert odd == {"p": {"w": 0.0, "since": 0.0, "last": 0.0, "parts": [[part[0], 1, 0.0, 0.0]]}}
