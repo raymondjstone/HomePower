@@ -816,12 +816,13 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._grid_lag.note(clock, actuals, ages)
         told = {did: st.last_apply for did, st in self._snap.devices.items() if st.last_apply is not None}
         # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
-        self._grid_lag.learn(self.grid_source or "", grid, *self._grid_taken(clock))
-        steer = self._grid_lag.now_w(grid, *self._grid_taken(clock))
+        taken: tuple[float | None, float, float] = self._grid_taken(clock)
+        self._grid_lag.learn(self.grid_source or "", grid, *taken)
+        steer = self._grid_lag.now_w(grid, *taken)
         self.grid_shift = 0.0 if grid is None or steer is None else steer - grid
-        steer = self._grid_lag.now_w(grid, *self._grid_taken(clock), told=told)        # (from the moment of the batteries' own readings, #1352)
+        steer = self._grid_lag.now_w(grid, *taken, told=told)        # (from the moment of the batteries' own readings, #1352)
         if grid is not None:
-            self._grid_last = (grid, self._grid_taken(clock))
+            self._grid_last = (grid, taken)
         elif self._grid_last is not None:                    # missing for a reading or two: the last one stands in, that much older (#1185)
             last, (age, seen, span) = self._grid_last
             if clock - seen <= POWER_GAP_S and (age or 0.0) + clock - seen <= GRID_STALE_AFTER_S:
