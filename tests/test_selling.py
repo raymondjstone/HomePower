@@ -285,3 +285,25 @@ def test_a_goal_due_after_another_days_sun_leaves_the_dear_evening_to_be_sold(so
     assert told(17, 60.0, 16, selling=False, planned=False) is Mode.CHARGE
     assert told(17, 60.0, 16, on=False) is Mode.CHARGE                  # selling is off
     assert told(14, 60.0, 18) is Mode.CHARGE                            # due today: kept for it
+
+
+def test_one_held_for_spare_solar_is_not_let_go_while_another_stores_its_own_sun():
+    """With a held, c (too much sun to be held itself) puts its own surplus away, and none goes out: let go, a took that in, showed it as
+    spare and was held again, every cycle (#1374)."""
+    def b(name, power, pv, held=False, told=None):
+        now = Mode.HOLD if held else told or Mode.AUTO
+        return DevIn(DeviceConfig(name, name, "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                     Actual(online=True, soc=40, power_w=power, mode=now, pv_w=pv), controllable=True, release_pending=now is not Mode.AUTO, commanded=now)
+
+    def a_is(a, c, grid, **kw):
+        r = compute(World(now=T0, devices=[a, c], settings=Settings(export_discharge=True), price_now=.25, buyback_price=.08, export_price_now=.2, export_better=True,
+                          grid_w=grid, day_plan=DayPlan([], .1, room_wh=0.0), **kw))
+        return r.reasons.get("a") == "held: spare solar earns more going out now than stored"
+    assert a_is(b("a", 2000.0, 300.0), b("c", 0.0, 2900.0), 0.0)                   # a takes in what c sends out: held
+    assert a_is(b("a", 0.0, 300.0, True), b("c", 2000.0, 2900.0), 0.0)             # now c stores it: a stays held
+    assert not a_is(b("a", 0.0, 300.0, True), b("c", 0.0, 2900.0), 300.0)          # the house takes all of it, and more
+    assert not a_is(b("a", 0.0, 300.0), b("c", 2000.0, 2900.0), 0.0)               # not held yet, and nothing goes out: no reason to
+    assert not a_is(b("a", 300.0, 300.0, True), b("c", 0.0, 2900.0), 200.0)        # (what it stores itself while held is not spare)
+    # c is charged by a schedule: that sun is not spare
+    charge = ScheduleEntry("s", frozenset(["c"]), time(0), time(23), Desired(Mode.CHARGE, 2900), source="grid")
+    assert not a_is(b("a", 0.0, 300.0, True), b("c", 2900.0, 2900.0, told=Mode.CHARGE), 600.0, schedules=[charge])

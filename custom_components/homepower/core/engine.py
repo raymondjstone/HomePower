@@ -852,7 +852,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         holding = d.commanded is Mode.HOLD
         # (else the house takes it all and more: the others may help)
         goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if holding else 0))
-        sun_out = sun_pays and alone is not None and alone < (SOLAR_START_W / 2 if holding else -SOLAR_START_W)
+        # (once held, what one on its own control stores of its own sun counts as spare: this one, let go, would take it in instead, #1374)
+        put_away = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices
+                       if holding and x is not d and x.actual.online and x.config.device_id not in res.wants)
+        sun_out = sun_pays and alone is not None and alone - put_away < (SOLAR_START_W / 2 if holding else -SOLAR_START_W)
         keep = _floor(caps, w) if w.grid_event else sell_to(d)
         if ((did in res.wants and not (res.wants[did].mode is Mode.AUTO and res.reasons[did].startswith(EVENT_REASON))) or not d.controllable
                 or not d.actual.online or soc is None or Mode.HOLD not in caps.supported_modes):
