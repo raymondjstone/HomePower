@@ -749,8 +749,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             want, reason, entries[did] = e.desired, f"schedule '{e.id}'", e
             if want.mode is Mode.CHARGE and (want.target_soc or 100) < 100 and _fills(w, d):
                 want, reason = replace(want, target_soc=100), f"{reason} ({FILL_REASON})"
-        # (one that is held full, or that cannot be held and gave a little since it was, is not topped up for a trifle, #1177)
-        elif paid and _can_charge(d) and not (_topped(d) and (d.commanded is Mode.HOLD or d.commanded is None and Mode.HOLD not in caps.supported_modes)):
+        # (one that is as good as full and is held, gives for peak shaving, or cannot be held and was let go, is not topped up for a trifle: #1177, #1356)
+        elif paid and _can_charge(d) and not (_topped(d) and (
+                d.commanded in (Mode.HOLD, Mode.DISCHARGE) or d.commanded is not Mode.CHARGE and Mode.HOLD not in caps.supported_modes)):
             want, reason = (Desired(Mode.CHARGE, caps.max_charge_w, target_soc=100),
                             f"{PAID_REASON}: the price is {cast(float, w.price_now):.3f} a kWh")
         elif w.refill and goal_plan.get(did, (None, "", "solar"))[2] == "solar" and _fills(w, d) and _can_charge(d) and "charge" not in w.load_blocks and _soc(d) < (

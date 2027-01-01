@@ -1702,9 +1702,9 @@ battery. It has not been tested against a live EcoFlow account.
 
 | Field | Meaning |
 |---|---|
-| House import limit (W) | HomePower keeps charging within it |
+| House import limit (W) | HomePower keeps charging within it (0 = no limit) |
 | Peak shaving | Discharge to stay under the import limit |
-| Export limit (W) | Charge, or trim discharging, to stay under it |
+| Export limit (W) | Charge, or trim discharging, to stay under it (0 = no limit; where no export is allowed at all, enter 1) |
 | Grid import / export sensor | Your meter, if the batteries' own reading is not to be used |
 | Rates entity | A sensor or event with your prices (every entity box takes an entity's id, such as sensor.grid_power, picked from the list: other text is refused when saving, naming the box) |
 | Find cheap hours automatically | Work them out from the price history |

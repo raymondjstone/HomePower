@@ -1293,6 +1293,14 @@ def test_a_full_battery_is_held_while_importing_pays():
     assert told(dev(soc=100.0, modes=modes, release=True)).wants["a"].mode is Mode.AUTO
     assert "a" not in told(dev(soc=96.0, modes=modes)).wants and told(dev(soc=94.0, modes=modes)).wants["a"].mode is Mode.CHARGE
     assert told(replace(dev(soc=96.0, modes=modes), commanded=Mode.CHARGE)).wants["a"].mode is Mode.CHARGE, "one that charges goes on to full"
+    assert "a" not in told(replace(dev(soc=99.0, modes=modes), commanded=Mode.AUTO)).wants, "just handed back: not for a trifle either (#1356)"
+    # over the import limit it goes on giving: to charge there is no room, and it stood still every other minute (#1356)
+    def over(soc, commanded, gives):
+        a = replace(dev(soc=soc, power=-gives, mode=commanded, set_w=gives or None, release=True), commanded=commanded)
+        return compute(world([a], settings=Settings(paid_import=True, peak_shaving=True, import_limit_w=4000), price_now=-0.05,
+                             rates=RateTable(peak=-0.05, offpeak=-0.05), grid_w=4200.0 - gives)).wants["a"]
+    for soc in (98.5, 99.0, 100.0):
+        assert over(soc, Mode.HOLD, 0).mode is over(soc, Mode.DISCHARGE, 400).mode is Mode.DISCHARGE, soc
 
 
 def test_a_battery_that_cannot_be_held_is_charged_a_little_above_the_backup_reserve():
