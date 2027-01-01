@@ -1364,3 +1364,34 @@ def test_peak_shaving_is_helped_by_a_battery_whose_charging_has_no_room():
     r = compute(world([*idle, *sells["extra"]], grid_w=9000, goals=[Goal("g", frozenset({"a", "c"}), 95, time(1, 0))], rates=slots, schedules=sells["schedules"],
                       settings=Settings(import_limit_w=3000, peak_shaving=True, discharge_cap_w=2000)))
     assert r.wants["b"].power_w == 1500 and sum(r.wants[k].power_w or 0 for k in ("a", "c")) == 500      # (two of them share what is left)
+
+
+def test_peak_shaving_raises_a_battery_that_is_selling():
+    """#1347: it went on at the power it was selling at while the house imported over the limit."""
+    from core.dayplan import DayPlan, PlanSlot
+
+    def run(grid, *devs, sell=2000, cap=None, **kw):
+        plan = DayPlan([PlanSlot(NOW, NOW + timedelta(hours=4), 0.3, 0.3, 1200.0, export_wh=8000.0)], export_now_w=sell)
+        return compute(world(list(devs), settings=Settings(import_limit_w=3000, peak_shaving=kw.pop("shave", True), export_discharge=True, discharge_cap_w=cap),
+                             grid_w=grid, day_plan=plan, export_price_now=.3, price_now=.3, buyback_price=.07, **kw))
+
+    def sells(did="a", w=-2000, soc=60, md=3000, **kw):
+        return replace(dev(did, soc=soc, mode=Mode.DISCHARGE, power=w, set_w=-w or None, md=md), commanded=Mode.DISCHARGE, **kw)
+    r = run(3500, sells())
+    assert r.wants["a"].power_w == pytest.approx(2000 + 3500 - 2850, abs=2) and r.reasons["a"].startswith("paid export")
+    assert run(3500, sells(), shave=False).wants["a"].power_w == 2000
+    assert run(2000, sells()).wants["a"].power_w == 2000                                             # under the limit: what it sells
+    assert run(-1000, sells()).wants["a"].power_w == 2000
+    assert run(9000, sells()).wants["a"].power_w == 3000                                             # (no more than it can)
+    assert run(9000, sells(), cap=2400).wants["a"].power_w == 2400                                   # ... or than the discharge limit
+    # what it is still to give counts as given: the meter does not show it yet
+    assert run(4500, sells(w=0)).wants["a"].power_w == 2000
+    # so does what another is to give for its schedule
+    r = run(4000, sells(), dev("b", soc=80), schedules=[sched(devs={"b"}, mode=Mode.DISCHARGE, power=800)])
+    assert r.wants["b"].power_w == 800 and r.wants["a"].power_w == pytest.approx(2000 + 4000 - 2850 - 800, abs=2)
+    r = run(9000, sells(), dev("b", soc=80), schedules=[sched(devs={"b"}, mode=Mode.DISCHARGE, power=800)], cap=2800)       # (and keeps its part of the limit)
+    assert r.wants["b"].power_w == 800 and r.wants["a"].power_w == 2000
+    # and what one that is to charge for a goal gives while there is no room for that (#1339)
+    r = run(6000, sells(md=2500), dev("b", soc=60, mode=Mode.HOLD), goals=[Goal("g", frozenset({"b"}), 95, time(1, 0))],
+            rates=RateTable([Slot(NOW + timedelta(minutes=30 * i), NOW + timedelta(minutes=30 * i + 30), .07) for i in range(8)]))
+    assert r.reasons["b"] == "peak shaving" and r.wants["a"].power_w + r.wants["b"].power_w == pytest.approx(2000 + 6000 - 2850, abs=3), r.wants

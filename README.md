@@ -1128,7 +1128,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
 - **Peak shaving:** with it on, batteries also discharge to keep whole-house import under the limit. What a
   battery is told to charge from the grid does not count: that is cut to the room under the limit instead. While the house by
   itself is over the limit, a battery that was to charge for a goal or schedule helps too, after the others, and charges again
-  once there is room; one charging by hand or for a power cut does not.
+  once there is room; one charging by hand or for a power cut does not. One that is selling (paid export) gives more than it
+  sells while the house needs it.
 - **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
 - **Overall caps** on total charge and total discharge power across all batteries. A battery that picks its own charge rate only
   charges when the cap has room for its full rate. They limit what HomePower tells the batteries: one on its own control follows the house.

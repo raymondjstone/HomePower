@@ -1041,6 +1041,14 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             for did, p in peak_shave(drawn - to_come + sum(x[1] for x in first) - sum(shaved.values()), S.import_limit_w, later).items():
                 if (p := int(min(p, cap_left))) >= MIN_POWER_W:
                     shaved[did], cap_left = p, cap_left - p
+            # one that is selling gives more than it sells while the house needs it (#1347)
+            gives = {did: max(0.0, -(by_id[did].actual.power_w or 0.0)) for did in told_w}
+            selling = [did for did in told_w if res.reasons[did].startswith(EXPORT_REASON)]
+            others_add = sum(max(0.0, p - gives[did]) for did, p in told_w.items() if did not in selling) + sum(shaved.values()) - sum(x[1] for x in cands if x[0] in shaved)
+            for did, p in peak_shave(drawn - others_add, S.import_limit_w, [(did, gives[did], (c := by_id[did].config.caps).max_discharge_w, max(c.capacity_wh * _soc(by_id[did]) / 100, 1.0)
+                                                                             * w.wear.get(did, 1.0)) for did in selling]).items():
+                if (more := min(p - told_w[did], cap_left)) > 0:
+                    res.wants[did], cap_left = replace(res.wants[did], power_w=int(told_w[did] + more)), cap_left - more
             for did, p in shaved.items():
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=own_floor.get(did, _floor(by_id[did].config.caps, w)))
                 res.reasons[did] = "peak shaving"
