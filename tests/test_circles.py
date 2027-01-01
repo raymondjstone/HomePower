@@ -54,8 +54,9 @@ def test_a_full_battery_does_not_feed_the_ones_charging_from_the_grid():
     late = [Goal("g", frozenset({"a"}), 90, time(7))]
     r = compute(world([dev("a", 40), dev("b", 95)], T0 + timedelta(hours=7.5), goals=late))
     assert r.wants["a"].mode is Mode.CHARGE and "b" not in r.wants
-    # its own panels, or an empty battery: left alone
-    assert "b" not in compute(world([dev("a", 40), dev("b", 95, pv=500.0)], two, goals=goal)).wants
+    # with some sun of its own as well, all of it used (#1371); not where the inverter has no room for it, nor an empty one
+    assert compute(world([dev("a", 40), dev("b", 95, pv=500.0)], two, goals=goal)).wants["b"] == Desired(Mode.HOLD)
+    assert "b" not in compute(world([dev("a", 40), dev("b", 95, pv=2900.0)], two, goals=goal)).wants
     assert "b" not in compute(world([dev("a", 40), dev("b", 10)], two, goals=goal)).wants
 
 
