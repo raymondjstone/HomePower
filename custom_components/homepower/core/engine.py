@@ -1014,11 +1014,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             busy = [by_id[did] for did, x in res.wants.items() if x.mode is Mode.CHARGE and res.reasons[did].startswith(("goal '", "schedule '"))
                     and by_id[did].actual.online and by_id[did].controllable and by_id[did].actual.soc is not None
                     and not w.backup_active and (by_id[did].commanded is Mode.DISCHARGE or drawn > S.import_limit_w and by_id[did].commanded is not Mode.CHARGE)]
+            own_floor = {d.config.device_id: max(_floor(d.config.caps, w), res.wants[d.config.device_id].reserve_soc or 0) for d in busy}    # (a schedule's own reserve)
+            # (those told to discharge come before it: what they are still to give, and their part of the discharge limit)
+            told_w = {did: float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w) for did, x in res.wants.items()
+                      if x.mode is Mode.DISCHARGE and by_id[did].actual.online and not _idle_spent(by_id[did])}
+            to_come = sum(max(0.0, p + min(0.0, by_id[did].actual.power_w or 0.0)) for did, p in told_w.items())
             for d in free + busy:
                 c = d.config.caps
                 # under the limit, only what was already told to shave goes on: a battery that covers the house by itself would
                 # be cut down to what the limit needs, and the house would import the rest (#822)
-                if (Mode.DISCHARGE in c.supported_modes and c.max_discharge_w > 0 and _soc(d) > _floor(c, w) + SOC_MARGIN
+                if (Mode.DISCHARGE in c.supported_modes and c.max_discharge_w > 0 and _soc(d) > own_floor.get(d.config.device_id, _floor(c, w)) + SOC_MARGIN
                         and (drawn > S.import_limit_w * PEAK_MARGIN or d.commanded is Mode.DISCHARGE)):
                     cands.append((d.config.device_id, max(0.0, -(d.actual.power_w or 0.0)), c.max_discharge_w,
                                   max(c.capacity_wh * _soc(d) / 100, 1.0) * w.wear.get(d.config.device_id, 1.0)))
@@ -1028,9 +1033,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             cands = [x for x in cands if not _spent(by_id[x[0]])] or [x for x in cands if not (others and _idle_spent(by_id[x[0]]))]
             first, later = [x for x in cands if by_id[x[0]] not in busy], [x for x in cands if by_id[x[0]] in busy]
             shaved = peak_shave(drawn, S.import_limit_w, first)
-            shaved.update(peak_shave(drawn + sum(x[1] for x in first) - sum(shaved.values()), S.import_limit_w, later))
+            cap_left = (S.discharge_cap_w or 10 ** 9) - sum(told_w.values()) - sum(shaved.values())
+            for did, p in peak_shave(drawn - to_come + sum(x[1] for x in first) - sum(shaved.values()), S.import_limit_w, later).items():
+                if (p := int(min(p, cap_left))) >= MIN_POWER_W:
+                    shaved[did], cap_left = p, cap_left - p
             for did, p in shaved.items():
-                res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
+                res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=own_floor.get(did, _floor(by_id[did].config.caps, w)))
                 res.reasons[did] = "peak shaving"
                 if not _spent(by_id[did]):          # (one told to discharge that gives nothing would keep its share of the discharge limit, #1174)
                     for other, x in res.wants.items():

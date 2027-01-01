@@ -1349,3 +1349,18 @@ def test_peak_shaving_is_helped_by_a_battery_whose_charging_has_no_room():
     # (what that one gives already is in the meter's figure)
     r = run(grid=4000, extra=[replace(dev("b", soc=80, md=1000, mode=Mode.DISCHARGE, power=-1000), commanded=Mode.DISCHARGE)])
     assert r.wants["b"].power_w == 1000 and r.wants["a"].power_w == pytest.approx(5000 - 2850 - 1000, abs=2)
+    # a schedule's own reserve is kept
+    assert run(goals=[], schedules=[replace(sched(), desired=Desired(Mode.CHARGE, 2000, reserve_soc=30))]).wants["a"].reserve_soc == 30
+    assert run(goals=[], schedules=[replace(sched(), desired=Desired(Mode.CHARGE, 2000, reserve_soc=60))]).wants["a"].mode is Mode.HOLD
+    # one that a schedule discharges comes first: what it is still to give, and its part of the discharge limit
+    sells = {"extra": [dev("b", soc=80, md=2500, power=-500)], "schedules": [sched(mode=Mode.DISCHARGE, power=1500, devs=["b"])]}
+    assert run(grid=5000, **sells).wants["a"].power_w == pytest.approx(5000 - 1000 - 2850, abs=2)
+    assert run(grid=3800, **sells).wants["a"].mode is Mode.HOLD
+    for cap, mode in ((1500, Mode.HOLD), (2000, Mode.DISCHARGE)):
+        r = compute(world([replace(dev(soc=60, mode=Mode.HOLD), commanded=Mode.HOLD), *sells["extra"]], grid_w=6000, goals=goal, rates=slots, schedules=sells["schedules"],
+                          settings=Settings(import_limit_w=3000, peak_shaving=True, discharge_cap_w=cap)))
+        assert r.wants["b"].power_w == 1500 and r.wants["a"].mode is mode and r.wants["a"].power_w in (None, cap - 1500), cap
+    idle = [replace(dev(k, soc=60, mode=Mode.HOLD), commanded=Mode.HOLD) for k in ("a", "c")]
+    r = compute(world([*idle, *sells["extra"]], grid_w=9000, goals=[Goal("g", frozenset({"a", "c"}), 95, time(1, 0))], rates=slots, schedules=sells["schedules"],
+                      settings=Settings(import_limit_w=3000, peak_shaving=True, discharge_cap_w=2000)))
+    assert r.wants["b"].power_w == 1500 and sum(r.wants[k].power_w or 0 for k in ("a", "c")) == 500      # (two of them share what is left)
