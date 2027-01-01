@@ -2150,3 +2150,32 @@ def test_what_a_battery_takes_from_its_own_panels_is_never_booked_as_bought():
     assert share(Decision.OK, 1500, 2000, 0) == [0.0]
     assert share(Decision.OK, 0, None, 500) == [1.0] == share(Decision.OK, None, None, 500) and share(None, 0, None, 500) == [0.0]
     assert share(Decision.OK, 3000, 2000, 2000, other=1000) == [round(1 / 3, 3), 1.0]     # and the rest of the import is the other's
+
+
+def test_the_grids_counter_back_from_a_moment_away_counts_nothing_twice():
+    """#1307: what it counted while away comes in when it is back, unless another source counted the grid meanwhile."""
+    from hp.core.energy import EnergyMeter
+    from hp.core.meter import MeterReader
+
+    def run(own_meter, fallback):
+        c = bare()
+        c.meter, c._meter, c._counts, reader = EnergyMeter(), MeterReader(), {}, MeterReader()
+        cfg = {"meter_id": "m", "channels": [{"key": "g", "role": "grid"}, {"key": "s", "role": "solar"}]}
+        c.meters = [(cfg, types.SimpleNamespace(reader=reader)), ({"meter_id": "n", "channels": []}, types.SimpleNamespace())] if own_meter else []
+        total = 0.0
+        for t, count, power in ((0, 5.0, 0.0), (10, 5.1, 0.0), (20, None, 0.3), (30, 5.5, 0.0)):
+            state = "unavailable" if count is None else str(count)
+            away = count is None
+            c.grid_source_key = ("glow" if fallback else "") if away else "meter.m" if own_meter else "sensor"
+            c._grid_counter = 0 if away or own_meter else 1
+            if own_meter:
+                reader.read("m:g", state, "kWh", float(t)), reader.read("m:s", state, "kWh", float(t))
+                up = reader.take_kwh("m:g")
+                c._counts = {} if up is None else {"m": ({"grid": (up, 0.0)}, {})}
+            else:
+                c._meter.read("imp", state, "kWh", float(t))
+            total += c._grid_counted(power if fallback else 0.0, 0.0)[0]
+        reader.read("m:s", "5.5", "kWh", 40.0)
+        return round(total, 3), round(reader.take_kwh("m:s") or 0.0, 3)
+    assert run(False, False)[0] == 0.5 and run(False, True)[0] == 0.4         # 0.1, then 0.4 on its return, or the other's 0.3
+    assert run(True, False) == (0.5, 0.5) and run(True, True) == (0.4, 0.5)   # (the solar beside it is counted nowhere else)

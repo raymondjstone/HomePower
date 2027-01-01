@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 
 from .core.engine import own_charge_limit
+from .core.meter import MeterReader
 from .core.models import Actual, Desired, Mode
 from .core.insights import RECENT_WEEKS, Diverter
 from .core.rates import RateTable, to_main_units
@@ -201,6 +202,11 @@ class AccountingMixin:
             got = self._counts.get(key[6:], ({}, {}))[0].get("grid", got)
         elif way:
             got = (imp, exp) if way > 0 else (exp, imp)
+        if not way:
+            self._meter.elsewhere("imp", "exp")
+        for m, src in getattr(self, "meters", []):
+            if key != f"meter.{m['meter_id']}" and isinstance(reader := getattr(src, "reader", None), MeterReader):
+                reader.elsewhere(*(f"{m['meter_id']}:{c['key']}" for c in m["channels"] if c.get("role") == "grid"))
         new = (g_in if got[0] is None else got[0], g_out if got[1] is None else got[1])
         totals = self.meter.totals
         for end, was, now_kwh in (("grid_in", g_in, new[0]), ("grid_out", g_out, new[1])):
