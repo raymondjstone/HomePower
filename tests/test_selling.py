@@ -506,3 +506,23 @@ def test_shaving_lets_none_go_for_what_another_charges_from_the_grid(held, grid)
     r = compute(World(now=T0, devices=[a, b], grid_w=grid, schedules=[ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(Mode.CHARGE, 2000))],
                       price_now=.1, price_later_max=.45, buyback_price=.1, settings=Settings(peak_shaving=True, import_limit_w=2500, hold_for_dearer=True)))
     assert r.wants["b"].mode is Mode.HOLD and r.wants["a"].mode is Mode.CHARGE, r
+
+
+@pytest.mark.parametrize("sun, is_held", [(50.0, True), (300.0, True), (1500.0, False)])
+def test_one_without_a_power_setting_does_not_charge_from_what_another_sells(sun, is_held):
+    """300 W of its own sun was enough to leave it alone, and it took 2,700 W of what the other one sold (#1385). Not with sun that is a good
+    part of what it would take: Hold may waste that."""
+    d = no_discharge_order("a", 3000.0)
+    a = replace(d, actual=replace(d.actual, pv_w=sun))
+    b = own_control("b", -3000.0, soc=80, commanded=Mode.DISCHARGE)
+    r = compute(World(now=T0, devices=[a, b], grid_w=-300.0, settings=Settings(export_limit_w=3600), grid_event=True))
+    assert ("a" in r.wants and r.wants["a"].mode is Mode.HOLD) is is_held, r
+
+
+@pytest.mark.parametrize("on, price, is_held", [(True, .3, True), (True, .05, False), (False, .3, False)])
+def test_what_a_discharge_schedule_sells_does_not_go_into_another_battery(on, price, is_held):
+    """Where exporting pays; else it is better stored than given away (#1385)."""
+    a, b = own_control("a", 2500.0, soc=11), own_control("b", -2800.0, soc=80, commanded=Mode.DISCHARGE)
+    r = compute(World(now=T0, devices=[a, b], grid_w=0.0, schedules=[ScheduleEntry("s", frozenset(["b"]), time(0), time(23), Desired(Mode.DISCHARGE, 2800))],
+                      price_now=.3, buyback_price=.1, export_price_now=price, export_better=price > .1, settings=Settings(export_discharge=on, export_limit_w=3600)))
+    assert ("a" in r.wants and r.reasons["a"] == "held: another battery is selling, and it would charge from that") is is_held, r

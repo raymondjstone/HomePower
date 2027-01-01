@@ -887,11 +887,13 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # One with its own panels too, where Hold sends their sun straight out as selling does: told its watts, and with room in its
     # inverter for them (#911). Else they are left to charge it.
     # (one down at its own reserve sells nothing: held for it, the others left the house to the grid, #1152)
-    selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON))
+    # (a Discharge schedule sells as well where that pays; where it does not, what it sends out is better stored than given away, #1385)
+    well_paid = not paid and S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost, w.round_trip)
+    selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON, *(["schedule '"] if well_paid else [])))
                and not _idle_spent(by_id[did])]
     sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
     alone = before
-    sun_pays = not paid and (w.grid_event or S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost, w.round_trip))
+    sun_pays = well_paid or bool(w.grid_event) and not paid
     room = w.day_plan.room_wh if w.day_plan is not None and not w.grid_event else 0.0
     full = room is not None and room <= SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in w.devices if d.controllable and d.actual.online)
     waiting: set[str] = set()
@@ -911,7 +913,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 or not d.actual.online or soc is None or Mode.HOLD not in caps.supported_modes):
             continue
         own_sun = d.actual.pv_w or 0
-        if own_sun >= 100 and not (caps.power_control and own_sun < OWN_SUN_ROOM * caps.max_discharge_w):
+        # (without a power setting Hold may waste its sun: held only where it would take in far more of what is sold, #1385)
+        takes_w = min(caps.max_charge_w - own_sun, sold_w - max(0.0, alone or 0.0)) if goes_out else 0.0
+        if own_sun >= 100 and not (own_sun < OWN_SUN_ROOM * caps.max_discharge_w if caps.power_control else 3 * own_sun < takes_w):
             continue
         if goes_out:
             res.reasons[did] = "held: another battery is selling, and it would charge from that"

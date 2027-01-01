@@ -663,8 +663,8 @@ energy back later**, and in the **best-paid half-hours** for what is stored:
 - Paid export does not take a battery below its goal's level when the energy would have to be bought back, before the goal
   is due, for more than it was sold for, nor below the level of a goal that charges from solar: the sun would only put it back.
   (A goal due only after another day's sun, 20 hours or more from now, does not keep a dear evening from being sold.)
-- While one battery sells, another that has nothing left to sell, or cannot be told to discharge, is held, so it does not
-  charge from what is being sold. Spare solar goes straight out once more stored energy would not earn more later; only what would go over the export limit is stored.
+- While one battery sells (by a Discharge schedule too, where exporting pays), another that has nothing left to sell, or cannot be
+  told to discharge, is held, so it does not charge from what is being sold. Spare solar goes straight out once more stored energy would not earn more later; only what would go over the export limit is stored.
 - Only batteries that can be told a discharge power take part (not EcoFlow over the cloud). Overrides, backup mode, grid
   events, schedules, goals and the zero-import battery all come first; load rules and the export limit still apply.
 - Insights shows what exporting pays now against what buying back costs.
