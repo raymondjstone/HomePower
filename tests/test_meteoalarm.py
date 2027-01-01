@@ -54,6 +54,9 @@ def test_what_is_left_out():
     rows, bad = read(alert("green", "", green), alert("over", "", over), alert("test", status="Test"), alert("stop", "old", msgType="Cancel"), alert("old"),
                      alert("new", "was"), alert("was"), alert("self", "self"), alert("back", msgType="Ack"))
     assert [r["id"] for r in rows] == ["new", "self"] and bad == 0        # (Austria's refer to themselves; Ukraine keeps those replaced in its list)
+    # an update that cannot be read replaces nothing: the last one that can be stays (#1360)
+    kept, bad = read(alert("was"), alert("broken", "was", info(area=[area(polygon=["x"])])))
+    assert [r["id"] for r in kept] == ["was"] and bad == 1
     # an update to green is the end of the warning it takes the place of
     assert read(alert("was"), alert("fine", "was", green)) == ([], 0)
     assert rows[0]["updated"] and rows[0]["refs"] == ["was"] and rows[1]["refs"] == []
@@ -158,7 +161,7 @@ def test_every_country_has_its_address():
 
 # ---------------------------------------------------------------- where the home is
 def test_a_place():
-    for text in ("51.5, -0.12", "51.5 -0.12", "(51.5,-0.12)", "51.5;-0.12", "51.5° N, 0.12° W", "51.5N 0.12W"):
+    for text in ("51.5, -0.12", "51.5 -0.12", "(51.5,-0.12)", "51.5;-0.12", "51,5; -0,12", "51,5 -0,12", "51,5° N; 0,12° W", "51.5° N, 0.12° W", "51.5N 0.12W"):
         assert m.place(text) == LONDON, text
     assert m.place("-33.9, 151.2") == (-33.9, 151.2) and m.place("33.9S, 151.2E") == (-33.9, 151.2) and m.place_text(" 51.50 , -0.120") == "51.5, -0.12"
     for bad in ("", None, "London", "EH14 2BN", "51.5", "51,5, 0,1", "51.5, -0.1, 3"):
@@ -181,6 +184,11 @@ def test_shapes():
     assert len(m.simplify([(0.0, 0.0), (0.0, 0.0), (0.0, 1.0), (0.0, 1.0), (0.0, 0.0), (1.0, 1.0)], 0.1)) < 6       # (points on top of each other)
     ring = m._circle("51.5,-0.12 20")
     assert m.away_km([ring], LONDON) == 0 and m.away_km([ring], (51.5, 0.3)) == pytest.approx(9, abs=1)
+    # one too small to have three corners left still has its place (#1359)
+    dot = " ".join(f"{53.8 + 0.001 * math.sin(a * math.pi / 6):.4f},{-1.55 + 0.002 * math.cos(a * math.pi / 6):.4f}" for a in range(13))
+    for tiny in (dot, "53.8,-1.55", "53.8,-1.55 53.81,-1.55 53.8,-1.55"):
+        (r,), _ = read(alert("A", "", info(area=[area(polygon=[tiny])])))
+        assert m.covers(r, m.Home(LEEDS)) and not m.covers(r, m.Home(LONDON)), tiny
     # both ways a warning can be drawn, one shape or several
     for kw in ({"polygon": BOX}, {"polygon": None, "circle": ["51.5,-0.12 20"]}, {"polygon": ["1,1 1,2 2,2", BOX]}):
         (r,), _ = read(alert("A", "", info(area=[area(**kw)])))
@@ -246,7 +254,8 @@ def test_a_new_warning_is_told_once():
     (key, text, raised), = (news := tell(told, row())).say
     assert raised and text == "Yellow weather warning for wind, from 15:00 Fri 01-01-2027 to 20:00 Fri 01-01-2027: Windy. (UK Met Office, issued 11:00 01-01-2027)"
     assert group_of(key) == "weather" and ":" not in key and news.log == ["Yellow weather warning for wind, from 15:00 Fri 01-01-2027 to 20:00 Fri 01-01-2027"]
-    assert tell(told, row()).say == [] and list(told) == [key]
+    again = tell(told, row())
+    assert again.say == [] and list(told) == [key] and again.standing == [(key, text)] and news.standing == []
     (_, text, _), = tell({}, row(kind=0, level=3, expires=None, sender="", sent=None, headline="")).say
     assert text == "Amber weather warning, from 15:00 Fri 01-01-2027: Wind."
     told = {}
@@ -299,6 +308,10 @@ def test_withdrawn_run_out_and_merged():
     (key, _, _), = tell(told, row()).say
     assert (said := tell(told).say) == [(key, "the yellow weather warning for wind, from 15:00 Fri 01-01-2027 to 20:00 Fri 01-01-2027, no longer applies to your home: it was withdrawn or changed (UK Met Office).", False)] and told == {}
     assert said and tell(told).say == []
+    tell(told, row())                                                    # part of the list could not be read: it may be there (#1360)
+    assert tell(told, unsure=True).say == [] and list(told) == [key] and tell(told, now=NOW + 8 * 3600, unsure=True).say == [(key, "", False)]
+    tell(told, row())
+    assert tell(told, ids="A", unsure=True).say[0][2] is False and not told      # in the list, for other places now: that is sure
     tell(told, row(sender=""))
     assert tell(told).say[0][1].endswith("changed.")
     tell(told, row())

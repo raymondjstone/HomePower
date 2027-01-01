@@ -38,6 +38,7 @@ class WeatherWarningsMixin:
         settings: AppSettings
         _closing: bool
         _restored_sent: set[str]
+        _quiet_held: dict[str, tuple[str, bool]]
         _log: Callable[[str, str], None]
         _notify: Callable[[str, str, bool], Awaitable[None]]
 
@@ -51,6 +52,7 @@ class WeatherWarningsMixin:
         self._wx_mine: tuple[tuple[Any, ...], list[ma.Row]] | None = None      # the warnings for it, and of which list
         self._wx_told_at: ma.Point | None = None             # where the home was when the user was last told
         self._wx_red: set[str] = set()                       # the messages that quiet hours do not hold (coord_extras._held_now)
+        self._wx_shown = False                               # those told before a restart are back on screen
 
     def _wx_last(self) -> float | None:
         """When any country's list was last asked for."""
@@ -185,7 +187,7 @@ class WeatherWarningsMixin:
         moved = self._wx_told_at not in (None, home.at)
         self._wx_told_for, self._wx_told_at = country, home.at
         news = ma.follow(self._wx_told, [r for r in self._wx_mine[1] if not ma.over(r, now)], {r["id"] for r in row["rows"]}, country, s.warn_level, now,
-                         dt_util.DEFAULT_TIME_ZONE, moved)
+                         dt_util.DEFAULT_TIME_ZONE, moved, bool(row["unread"]))
         if before != {k: asdict(t) for k, t in self._wx_told.items()}:
             await self._wx_save()                            # before sending: a restart half way does not send again
         for line in news.log:
@@ -198,6 +200,12 @@ class WeatherWarningsMixin:
             if raised:
                 self._restored_sent.discard(key)             # (an update after a restart is news, not the message from before it)
             await self._notify(key, text, raised)
+        if not self._wx_shown:
+            self._wx_shown = True
+            for key, text in news.standing:                  # Home Assistant forgets what is on screen at a restart (#1361)
+                if key not in self._quiet_held:
+                    self._restored_sent.add(key)             # (the phone has had it)
+                await self._notify(key, text, True)
 
     async def warnings_refresh(self) -> dict[str, Any] | None:
         """The Refresh button: the list read now, and the view of it."""

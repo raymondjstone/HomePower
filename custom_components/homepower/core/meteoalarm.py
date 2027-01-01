@@ -129,8 +129,10 @@ def url(country: str) -> str:
 
 # ---------------------------------------------------------------- where the home is
 def place(v: Any) -> Point:
-    """'55.9, -3.3' -> (55.9, -3.3). ValueError for anything but a latitude and a longitude."""
+    """'55.9, -3.3' -> (55.9, -3.3), and so is '55,9; -3,3'. ValueError for anything but a latitude and a longitude."""
     text = str(v or "").strip()
+    if re.fullmatch(r"[^.,]*\d,\d+[^.,\d]*[; ][^.,]*\d,\d+[^.,\d]*", text):      # decimal commas, with something else between the two
+        text = text.replace(",", ".")
     m = re.fullmatch(r"\(?\s*([+-]?\d{1,2}(?:\.\d+)?)°?\s*([NS])?\s*[,; ]\s*([+-]?\d{1,3}(?:\.\d+)?)°?\s*([EW])?\s*\)?", text, re.IGNORECASE | re.ASCII)
     if m is None:
         raise ValueError(f"'{text[:40]}' is not a latitude and longitude (they look like 55.92, -3.30: on a map's page, right-click the home)")
@@ -271,7 +273,8 @@ def _area(a: dict[str, Any]) -> dict[str, Any]:
         v = a.get(k)
         return [str(x) for x in (v if isinstance(v, list) else [v]) if x]
     return {"codes": sorted({f"{g.get('valueName')}:{g.get('value')}" for g in _dicts(a.get("geocode"))}),
-            "shapes": [r for r in (*map(_ring, texts("polygon")), *map(_circle, texts("circle"))) if len(r) > 2]}
+            # (one too small or thin to have three corners left is a line or a point: kept, as with no place at all it would hold everywhere, #1359)
+            "shapes": [r for r in (*map(_ring, texts("polygon")), *map(_circle, texts("circle"))) if r]}
 
 
 def _part_height(a: dict[str, Any]) -> bool:
@@ -337,11 +340,9 @@ def _gathered(alerts: list[dict[str, Any]], language: str, now: float) -> tuple[
         try:
             if alert.get("status") != "Actual":
                 continue
-            if alert.get("msgType") in ("Update", "Cancel"):
+            got = _rows(alert, language) if alert.get("msgType") in ("Alert", "Update") else []
+            if alert.get("msgType") in ("Update", "Cancel"):      # (after it was read: one that cannot be replaces nothing, #1360)
                 gone.update(_replaces(alert))
-            if alert.get("msgType") not in ("Alert", "Update"):
-                continue
-            got = _rows(alert, language)
         except (KeyError, TypeError, ValueError, AttributeError, OverflowError):
             bad += 1
             continue
@@ -530,6 +531,7 @@ class Told:
 class News:
     """What to say now: (key, message, raised). A message "" only takes the notification down."""
     say: list[tuple[str, str, bool]] = field(default_factory=list)
+    standing: list[tuple[str, str]] = field(default_factory=list)      # (key, message) of those told before, with nothing new to say
     log: list[str] = field(default_factory=list)        # for the event log: without the service's words, which can name the place
 
 
@@ -580,11 +582,13 @@ def _claims(told: dict[str, Told], mine: list[Row], new: list[Told], ids: set[st
     return out
 
 
-def follow(told: dict[str, Told], mine: list[Row], ids: set[str], country: str, least: int, now: float, tz: tzinfo, moved: bool = False) -> News:
+def follow(told: dict[str, Told], mine: list[Row], ids: set[str], country: str, least: int, now: float, tz: tzinfo, moved: bool = False,
+           unsure: bool = False) -> News:
     """What to tell the user of the warnings for the home (`mine`; `ids`: of every one in the list), given what they were told:
     `told` is brought up to date. A new one from the level `least` up; one already told of only when its level, type or hours
     have really changed (whatever its level now), in place of the last message; and one that is withdrawn before its time.
-    `moved`: the home's place was changed, so those no longer for it are not withdrawn, only not ours any more."""
+    `moved`: the home's place was changed, so those no longer for it are not withdrawn, only not ours any more.
+    `unsure`: some of the list could not be read, so one missing from it may be there all the same: it stands until its end (#1360)."""
     news = News()
     new = [Told(r["id"], r["level"], r["type"], stamp(r["onset"], now), stamp(r["expires"], _NEVER), r["sender"]) for r in mine]
     claimed = _claims(told, mine, new, ids)
@@ -601,6 +605,7 @@ def follow(told: dict[str, Told], mine: list[Row], ids: set[str], country: str, 
                 told[claimed[n]] = t
             else:
                 was.id = t.id                # (the figures stay those told: small changes add up to one worth telling)
+                news.standing.append((claimed[n], text))
         elif t.level >= least:
             tag, k = hashlib.sha1(t.id.encode(), usedforsecurity=False).hexdigest()[:10], 1
             while (key := f"{KEY}{tag}{f'_{k}' if k > 1 else ''}") in told:      # (one id, two warnings: each its own message)
@@ -611,7 +616,10 @@ def follow(told: dict[str, Told], mine: list[Row], ids: set[str], country: str, 
             claimed[n] = key
     merged = {ref for r in mine for ref in r["refs"]}
     for key in [k for k in told if k not in claimed.values()]:
-        was = told.pop(key)
+        was = told[key]
+        if unsure and not moved and was.id not in ids and was.id not in merged and was.expires > now:
+            continue
+        del told[key]
         if moved or was.expires - now <= ENDING_S or was.id in merged:     # (merged: into one that has been told of above)
             news.say.append((key, "", False))
             continue

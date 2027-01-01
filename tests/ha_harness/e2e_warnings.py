@@ -163,10 +163,16 @@ async def main():
     assert len(sent) == len(pushed) == len(shown) == 1 and sent[0][1]["message"].startswith("Yellow weather warning for wind, from") and pushed[0][1] is None, (sent, pushed, shown)
     assert "Little Snoring" in sent[0][1]["message"] and not any("Snoring" in str(e) for e in coord._snap.events) and any("Yellow weather warning" in str(e) for e in coord._snap.events)
     await cycle(10)
-    coord._init_warnings()                                             # a restart: not told again
+    said = dict(shown)
+    shown.clear()                                                      # a restart: back on screen (#1361), not on the phone again
+    coord._init_warnings()
     coord._restored_sent = set(coord._quiet_sent)
     await cycle(10)
-    assert len(sent) == 1
+    assert len(sent) == len(pushed) == 1 and shown == said
+    shown.clear()
+    await cycle(10)
+    assert not shown                                                   # (once: one put away by hand stays away)
+    shown.update(said)
     # updated: the same message again only for what matters, in place of the first (and not taken for the one sent before the restart)
     answers[:] = [feed(warning("B", refs="A", start=1.5, end=8.5))]
     await cycle(1800)
@@ -195,6 +201,11 @@ async def main():
     assert len(pushed) == 1 and pushed[0][0].startswith("Red weather warning") and not sent and len(shown) == 2, pushed
     (orange,), (red,) = [[k for k, t in coord._wx_told.items() if t.level == n] for n in (3, 4)]
     assert set(coord._wx_red) == {red} and orange in coord._quiet_held
+    held = dict(coord._quiet_held)
+    shown.clear()
+    coord._init_warnings()                                             # a restart in the quiet hours: what they hold is still held
+    await cycle(10)
+    assert coord._quiet_held == held and orange in held and len(pushed) == 1 and not sent and set(shown) == {f"homepower_alert_{k}" for k in (orange, red)}, (held, coord._quiet_held, shown)
     # the home somewhere else: the ones for the old place go without a word
     coord.apply_settings({**on, "warn_place": "53.8, -1.55"})
     await cycle(10)
