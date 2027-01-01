@@ -94,6 +94,21 @@ async def heating(h):
         await c._heat_storage(dev.now, i * 60.0, Rates(T0.replace(hour=0)))
         await hass.async_block_till_done()
     assert dev.target == 23.0 and c.heat_held[dev.ent].base == 20.0 and not dev.sent, (dev.target, c.heat_held)
+    # stopped before the raised target had shown at all: it shows first, late, and is still not the user's own (#1321)
+    dev.target, dev.mode, c._cheap_now = 20.0, "heat", False
+    dev.sent = [(T0 + timedelta(minutes=3), 23.0), (T0 + timedelta(minutes=10), 20.0)]
+    c._init_more({**saved, "heat_sent": {dev.ent: {"before": 20.0, "held": {"base": 20.0, "set_to": 23.0, "phase": "boost"}}}})
+    for i in range(40):
+        dev.now, c._cheap_now = T0 + timedelta(minutes=i), 5 <= i < 30
+        dev.show()
+        await c._heat_storage(dev.now, 1e6 + i * 60.0, Rates(T0.replace(hour=0)))
+        await hass.async_block_till_done()
+        assert dev.ent not in c.heat_held or c.heat_held[dev.ent].base == 20.0, (i, c.heat_held)
+    dev.now = T0 + timedelta(minutes=60)
+    dev.show()
+    assert dev.target == 20.0 and not c.heat_held, (dev.target, c.heat_held)
+    dev.target, dev.sent, c._cheap_now = 23.0, [], True
+    dev.show()
     c._init_more({**saved, "heat_sent": {dev.ent: {"before": "x"}, 5: {}, "climate.gone": {"before": 19}}})
     assert set(c._heat_sent) == {"climate.gone"}              # damaged ones dropped
     # one that timed out is known over a restart; damaged ones, and those of a heater that is gone, are dropped

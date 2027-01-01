@@ -317,10 +317,10 @@ class MoreMixin:
                 cur = _real(st.attributes.get("temperature"))
             except (TypeError, ValueError):
                 cur = None
-            if self._heat_settling(ent, cur, wall):
+            inc = _num(st.attributes.get("target_temp_step"))
+            if self._heat_settling(ent, cur, inc, wall):
                 continue
             lo, hi = _num(st.attributes.get("min_temp")), _num(st.attributes.get("max_temp"))
-            inc = _num(st.attributes.get("target_temp_step"))
             # a thermostat only while it heats: raised in a cool (or auto) mode it would cool less while cheap, and lowered
             # more in the dearest hours (#433); a target HomePower changed is put back
             heating = not ent.startswith("climate.") or st.state == "heat"
@@ -365,7 +365,7 @@ class MoreMixin:
         if arrived or wall - at >= HEAT_SETTLE_S:
             del self._heat_maybe[ent]
 
-    def _heat_settling(self, ent: str, cur: float | None, wall: float) -> bool:
+    def _heat_settling(self, ent: str, cur: float | None, inc: float | None, wall: float) -> bool:
         """The heater still shows the target it had before the last one sent: its integration reads it only every few minutes.
         Not taken for the user's own change meanwhile (#832). One put back that never shows it is put back again."""
         sent = self._heat_sent.get(ent)
@@ -375,7 +375,9 @@ class MoreMixin:
         if at is None:
             at = wall
             self._heat_sent[ent] = (before, at, put_back)
-        if abs(cur - before) <= heatstore.EPS:
+        # (put back before the target HomePower had set showed at all: that one shows first, late, and is not the user's, #1321)
+        late = put_back is not None and abs(cur - put_back.base) > heatstore.EPS and heatstore.is_ours(cur, put_back, inc)
+        if late or abs(cur - before) <= heatstore.EPS:
             if wall - at < HEAT_SETTLE_S:
                 return True
             if put_back is not None:
