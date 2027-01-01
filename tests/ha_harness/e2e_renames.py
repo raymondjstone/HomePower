@@ -78,6 +78,11 @@ async def main():
     mgr._move_circuits(m, {**m, "channels": [{**m["channels"][0], "key": "sensor.x", "entity": "sensor.x"}]})
     del mgr.sockets[new]
     assert coord.meter.totals[f"sock:{new}_in"] >= 12.0
+    there = {**m, "channels": [{**m["channels"][0], "key": "sensor.x", "entity": "sensor.x"}]}
+    coord._socket_gaps.hold(new, 60.0, 1e9, "2026-12-01", 3, 0.2)                 # what is held back for it goes along too (#1309)
+    mgr._move_circuits(m, there)
+    assert new not in coord._socket_gaps.dump() and circuit_id("sub", "sensor.x") in coord._socket_gaps.dump()
+    mgr._move_circuits(there, m)
     # what HomePower switched or changed itself, to be put back
     mgr.divert_on = coord._divert_entity = "switch.div"
     coord.heat_held["switch.div"] = Held(20.0, 25.0, "boost")

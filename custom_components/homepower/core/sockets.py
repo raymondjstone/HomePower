@@ -173,6 +173,11 @@ class SteadyGaps:
     def dump(self) -> dict[str, Any]:
         return {sid: {**{k: g[k] for k in ("w", "since", "last")}, "parts": [list(p) for p in g["parts"]]} for sid, g in self._gaps.items()}
 
+    def move(self, sid: str, to: str) -> None:
+        """A circuit now known by another id (#778): what is held back for it goes with it."""
+        if (g := self._gaps.pop(sid, None)) is not None:
+            self._gaps[to] = g
+
     def forget(self, sid: str) -> None:
         self._gaps.pop(sid, None)
 
