@@ -30,14 +30,14 @@ intents:
   HomePowerBatteryLevel:
     data:
       - sentences:
-          - "what is the [home] battery level"
+          - "(what is|what's|whats) the [home] battery level"
           - "how (full|charged) (is|are) the [home] batter(y|ies)"
           - "how much (charge|energy) is (in|left in) the [home] batter(y|ies)"
   HomePowerRuntime:
     data:
       - sentences:
           - "how long (would|will|could|can) the [home] batter(y|ies) last"
-          - "how long would the [home] batter(y|ies) last (if the (grid|power) went down|in a power cut)"
+          - "how long (would|will|could|can) the [home] batter(y|ies) last (if the (grid|power) (went|goes|is|was) (down|off|out)|in a power cut)"
   HomePowerBackup:
     data:
       - sentences:

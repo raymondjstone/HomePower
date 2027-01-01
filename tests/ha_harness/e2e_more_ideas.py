@@ -412,6 +412,16 @@ async def main():
         await asyncio.sleep(0.02)
     assert os.path.exists(path), coord.voice_note
     assert open(path, encoding="utf-8").read().startswith(V.MARK) and coord.voice_note is None
+    # the way people say them (#1325): Home Assistant's templates as regular expressions, its matcher not being installed here
+    import re
+    import yaml
+    said = {kind: [re.compile(re.sub(r"\[([^\]]+)\] ?", r"(?:\1 )?", s), re.I) for d in x["data"] for s in d["sentences"]]
+            for kind, x in yaml.safe_load(V.SENTENCES)["intents"].items()}
+    for text, kind in (("what is the battery level", V.LEVEL), ("what's the battery level", V.LEVEL), ("whats the home battery level", V.LEVEL),
+                       ("how full are the batteries", V.LEVEL), ("how long would the batteries last", V.RUNTIME),
+                       ("how long will the battery last if the power goes down", V.RUNTIME), ("how long would the home battery last if the grid went down", V.RUNTIME),
+                       ("how long can the batteries last in a power cut", V.RUNTIME), ("turn on backup mode", V.BACKUP), ("pause homepower", V.PAUSE)):
+        assert [k for k, rs in said.items() if any(r.fullmatch(text) for r in rs)] == [kind], text
     assert {V.LEVEL, V.RUNTIME, V.BACKUP, V.PAUSE} <= {h.intent_type for h in I.async_get(hass)}
     said = lambda r: r.speech["plain"]["speech"]
     r = await I.async_handle(hass, "test", V.LEVEL, {})
