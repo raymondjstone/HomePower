@@ -3,6 +3,8 @@ import random
 from dataclasses import replace
 from datetime import datetime, time, timedelta, timezone
 
+import pytest
+
 from core.dayplan import DayPlan
 from core.engine import DevIn, Settings, World, compute
 from core.goals import Goal
@@ -67,10 +69,34 @@ def rand_world(rng: random.Random) -> World:
     )
 
 
-def test_engine_invariants_hold_for_random_worlds():
+def sunny_world(rng):
+    """The same with panels on the batteries, some of them filling the inverter, and what each was told before."""
+    w, devs = rand_world(rng), []
+    for d in w.devices:
+        pv, told = rng.choice([None, 0.0, 0.0, 40.0, 120.0, 700.0, 2000.0, 4500.0]), rng.choice([None, None, Mode.HOLD, Mode.CHARGE, Mode.DISCHARGE]) if d.controllable else None
+        caps, p = replace(d.config.caps, power_control=rng.random() < 0.8), d.actual.power_w
+        if pv and rng.random() < 0.5:
+            p = -max(0.0, min(-min(p, 0.0), caps.max_discharge_w - pv))
+        devs.append(replace(d, config=replace(d.config, caps=caps), commanded=told, release_pending=told is not None or d.release_pending, kept_pct=rng.choice([0, 0, 0, 20]),
+                            actual=replace(d.actual, pv_w=pv, power_w=rng.choice([p, p, p, None, 0.0]), mode=told or d.actual.mode)))
+    return replace(w, devices=devs)
+
+
+def sun_all_used(w, d, r):
+    """Do the house and the batteries told to charge use the sun as it comes (so that Hold keeps none from anybody, #1371, #1378)?"""
+    if w.grid_w is None or not w.grid_fresh:
+        return False
+    on = [x.actual for x in w.devices if x.actual.online]
+    stored = sum(min(max(0.0, a.pv_w or 0.0), max(0.0, a.power_w or 0.0)) for a in on)
+    charged = sum(x.power_w if x.power_w is not None else 9000 for x in r.wants.values() if x.mode is Mode.CHARGE)
+    return w.grid_w - sum(meter_net_w(a) for a in on) + charged - (0 if charged else stored) >= -100.5 and d.actual.pv_w < 0.9 * d.config.caps.max_discharge_w
+
+
+@pytest.mark.parametrize("make", [rand_world, sunny_world])
+def test_engine_invariants_hold_for_random_worlds(make):
     rng = random.Random(1234)
     for n in range(4000):
-        w = rand_world(rng)
+        w = make(rng)
         r = compute(w)
         by = {d.config.device_id: d for d in w.devices}
         ctx = f"world #{n}"
@@ -109,11 +135,11 @@ def test_engine_invariants_hold_for_random_worlds():
                 assert d.controllable and d.actual.online, f"{ctx}: guard used an unusable battery"
             if r.reasons[did].startswith(("kept in reserve", "saving charge")):
                 assert want.mode is Mode.HOLD and d.controllable and d.actual.online, f"{ctx}: hold-back on an unusable battery"
-                assert (d.actual.pv_w or 0) <= 50
+                assert (d.actual.pv_w or 0) <= 100 or sun_all_used(w, d, r), f"{ctx}: {did} held with sun to spare ({r.reasons[did]})"
             assert r.reasons.get(did), f"{ctx}: no reason for {did}"
             stopped = "a protected load is running" in r.reasons[did]             # held for a load rule: it says so (#1234)
             assert not stopped or want.mode is Mode.HOLD and w.load_blocks, f"{ctx}: {want.mode} said to be held for a load"
-            if want.mode is Mode.HOLD and r.reasons[did] == "grid event":
+            if want.mode is Mode.HOLD and r.reasons[did] == "grid event" and not r.guard_held[did]:      # (at its own floor: told by guard_held)
                 raise AssertionError(f"{ctx}: held in a grid event without saying why")
         kept = w.reserve_floor_pct if "discharge" not in w.load_blocks else 101
         for d in w.devices:         # nothing else decided: a battery that runs the house is not left to feed the car (#843) or go below a reserve (#844)

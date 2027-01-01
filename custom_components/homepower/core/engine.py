@@ -1208,15 +1208,20 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     whole = any(x.mode is Mode.CHARGE and not by_id[did].config.caps.power_control for did, x in res.wants.items())
     if ceiling_w is not None and S.import_limit_w and told > 0 and ceiling_w > told + 20 and not whole:
         ceiling_w = int(told + (ceiling_w - told) / 2)
+    def within_limits() -> dict[str, Desired]:
+        # (what the user asked of a battery by hand comes before what is worked out for the others, #926; with the same priority number a
+        # schedule, a goal or the backup reserve does too: not whichever battery was added first, #1376)
+        return apply_totals({k: (v, by_id[k].config.caps, (res.reasons[k] != "manual override", by_id[k].config.priority, not res.reasons[k].startswith(ASKED_REASONS)))
+                             for k, v in res.wants.items()}, ceiling_w, S.discharge_cap_w)
     buying = (not S.peak_shaving or ceiling_w is None or ceiling_w >= SOLAR_START_W) and any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0)
                  and (did in goal_src and goal_src[did] != "solar" or did in entries and entries[did].source != "solar"
                       or res.reasons[did].startswith((PAID_REASON, "backup reserve"))) for did, x in res.wants.items())
-    # (what they take is more than the spare solar: none of it is left to go out while the others are held)
-    bought = (alone + sum(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w for did, x in res.wants.items()
-                          if x.mode is Mode.CHARGE) if buying and alone is not None else None)
-    # (what the house and every battery told to charge take, less the sun: with this much to buy, own sun is no reason to give any)
+    # what the house and every battery told to charge take, less the sun: with this much to buy, own sun is no reason to give any (and
+    # what they take is what the limits leave them, #1378)
     to_buy = None if alone is None else alone + sum(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w
-                                                    for did, x in res.wants.items() if x.mode is Mode.CHARGE)
+                                                    for did, x in within_limits().items() if x.mode is Mode.CHARGE)
+    # (what they take is more than the spare solar: none of it is left to go out while the others are held)
+    bought = to_buy if buying else None
     # (not at a dear price, with neither a dearer one coming nor anything lost by refilling: there it had better run the house)
     worth_keeping = (w.price_now is None or w.price_later_max is None or w.buyback_price is None
                      or w.price_later_max * 0.9 > w.price_now or w.price_now * 0.9 <= w.buyback_price)
@@ -1275,14 +1280,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     # ---- 6. overall caps across everything combined
     asked = dict(res.wants)
-    res.wants.update(apply_totals(
-        # (what the user asked of a battery by hand comes before what is worked out for the others, #926; with the same priority number a
-        # schedule, a goal or the backup reserve does too: not whichever battery was added first, #1376)
-        {k: (v, by_id[k].config.caps, (res.reasons[k] != "manual override", by_id[k].config.priority, not res.reasons[k].startswith(ASKED_REASONS)))
-         for k, v in res.wants.items()},
-        ceiling_w,
-        S.discharge_cap_w,
-    ))
+    res.wants.update(within_limits())
 
     # cut to next to nothing by those limits: not worth starting, and it would start and stop as the house's use moves a little
     for did, x in res.wants.items():

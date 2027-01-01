@@ -144,3 +144,25 @@ def test_with_a_total_discharge_limit_the_orders_do_not_go_back_and_forth():
         told = {n: (x.mode, x.power_w) for n, x in r.wants.items()}
         seen.append(tuple(sorted((n, m.value) for n, (m, _w) in told.items())))
     assert len(set(seen[3:])) == 1 and sum(w or 0 for _m, w in told.values()) <= 2500, seen
+
+
+@pytest.mark.parametrize("limit", [{"charge_cap_w": 1000}, {"import_limit_w": 1}])
+@pytest.mark.parametrize("role", [{}, {"role": "reserve"}])
+def test_spare_sun_goes_into_the_other_battery_when_a_limit_cuts_the_charge(limit, role):
+    """2,450 W of spare sun from the roof; the schedule asks for 2,500 W, a limit leaves less (#1378)."""
+    a_w, b_w, told = 0.0, 0.0, {"a": None, "b": None}
+    for k in range(30):
+        devs = [bat("a", a_w, soc=30, commanded=told["a"]), bat("b", b_w, soc=50, commanded=told["b"], **role)]
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=devs, settings=Settings(**limit), schedules=[CHARGE], grid_w=a_w + b_w - 2450.0, **DEARER))
+        told = {n: x.mode if (x := r.wants.get(n)) is not None and x.mode is not Mode.AUTO else None for n in "ab"}
+        a_w = float(r.wants["a"].power_w or 0)
+        b_w = 0.0 if told["b"] is Mode.HOLD else max(0.0, 2450.0 - a_w)
+        assert k < 2 or a_w + b_w >= 2350, (k, a_w, told, r.reasons)
+
+
+def test_spare_sun_is_not_kept_for_a_battery_the_limit_has_no_room_for():
+    """One that cannot be given a power charges at its full 3,000 W or not at all: under a limit of 2,000 W it takes nothing (#1378)."""
+    a = bat("a", soc=30)
+    a = replace(a, config=replace(a.config, caps=replace(CAPS, power_control=False)))
+    r = compute(World(now=T0, devices=[a, bat("b", held=True, soc=50)], settings=Settings(charge_cap_w=2000), schedules=[CHARGE], grid_w=-1500.0, **DEARER))
+    assert r.wants["a"].mode is Mode.HOLD and "leave no room" in r.reasons["a"] and r.wants["b"].mode is Mode.AUTO, r
