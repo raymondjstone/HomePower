@@ -60,6 +60,22 @@ def test_an_empty_battery_in_the_evening_is_not_the_cheap_rate():
     assert guess(flat)["name"] == "Octopus Go"                                   # no charging from the grid: the import, as before
 
 
+def test_where_the_charging_starts_and_the_cheap_hours_end():
+    """#1330: cheap 23:30-05:30 and charging from 23:30 alone, slower at first; part of the use bought after it, and a day away."""
+    cheap, evening = slots_of([("23:30", "05:30")]), slots_of([("19:00", "23:30")])
+    imp = [0.8 if i in cheap | evening else 0.0 for i in range(48)]
+    for i in range(11, 18):
+        imp[i] = 0.39                                          # the batteries run most of the house again
+    late, slow = list(imp), list(imp)
+    late[47] += 4.0                                            # full again by midnight
+    slow[47], slow[0], slow[1] = 0.8 + 1.0, 0.8 + 4.0, 0.8 + 4.0
+    for got in (late, slow):
+        d = {f"2026-11-{i + 1:02d}": {"imp": list(got), "load": [0.8] * 48} for i in range(6)}
+        d["2026-11-07"] = {"imp": [0.0] * 48, "load": [9.0] * 48}
+        g = guess(d, uk=False)
+        assert g["windows"] == [["23:30", "05:30"]] and g["share"] == round(100 * sum(got[i] for i in cheap) / sum(got)), g
+
+
 def test_outside_the_uk_no_british_tariff_is_named_or_priced():
     """#1312: with another currency their pound prices would be read as it, and always come out cheapest."""
     d = days(7, slots_of([("00:30", "05:30")]))
