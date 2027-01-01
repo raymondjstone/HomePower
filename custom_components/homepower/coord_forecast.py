@@ -22,6 +22,9 @@ from .core.weather import BASE_C, cold_extra_wh, day_delta_wh, parse_open_meteo,
 from .core.solar_room import SolarDay, charge_ceiling_pct, split_by_capacity
 from .coord_base import ASK_AGAIN_S, _LOGGER, FORECAST_PLATFORMS, _real, answer
 
+FORECAST_LATE_H = 3         # until this hour a forecast sensor not refreshed since midnight still speaks of the day before (#1345)
+SENSOR_TEMP = "forecast sensor"
+
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
@@ -232,16 +235,27 @@ class ForecastMixin:
         """The forecast to plan with: {day: kWh} for today and tomorrow, after the user's percentage."""
         return {day: self._used_kwh(v) for day, v in self._forecast_as_given(now).items()}
 
+    def _since_midnight(self, entity: str, now: datetime) -> bool:
+        """Has this sensor been refreshed today? Until then "today" and "tomorrow" are still those of the day before (#1345)."""
+        st = self.hass.states.get(entity)
+        at = getattr(st, "last_reported", None) or getattr(st, "last_updated", None)
+        return at is None or at.astimezone(now.tzinfo).date() >= now.date()
+
     def _forecast_as_given(self, now: datetime) -> dict[str, float]:
         """Solar forecast kWh for today and tomorrow. The sensor picked in Settings is "tomorrow"; what it said yesterday
         is remembered as today's. Otherwise Forecast.Solar / Solcast are found by themselves."""
         today, tomorrow = now.date().isoformat(), (now.date() + timedelta(days=1)).isoformat()
         out: dict[str, float] = {}
+
+        def rolled(e: str) -> bool:         # (Forecast.Solar's are refreshed once an hour: at 00:30 its "today" was yesterday, #1345)
+            return now.hour >= FORECAST_LATE_H or self._since_midnight(e, now)
         if (v := self._forecast_kwh()) is not None:
-            out[tomorrow] = v
+            out[tomorrow if rolled(self.settings.forecast_entity) else today] = v
         found = self._forecast_entities()
         for day, key in ((today, "today"), (tomorrow, "tomorrow")):
             vals = [self._kwh(e) for e in found[key]]
+            if not all(rolled(e) for e in found[key]):
+                continue            # what was last said of today yesterday stands (below)
             # every plane / site or nothing: some of them added up would pass for the whole day's solar
             if vals and day not in out and None not in vals:
                 out[day] = sum(cast("list[float]", vals))     # none of them is None (checked just above)
@@ -440,7 +454,7 @@ class ForecastMixin:
             return await resp.json(content_type=None) if resp.status == 200 else None
 
     async def _tomorrow_temp(self, tomorrow: date) -> tuple[float | None, str]:
-        """Tomorrow's mean temperature (°C) and where it came from: the weather entity, then a sensor, then (only if switched on) Open-Meteo."""
+        """The coming day's mean temperature (°C) and where it came from: the weather entity, then a sensor, then (only if switched on) Open-Meteo."""
         s, tz = self.settings, dt_util.now().tzinfo
         if s.weather_entity:
             # the forecast comes in the weather entity's own unit, which may be set apart from Home Assistant's
@@ -457,9 +471,11 @@ class ForecastMixin:
                 except Exception:  # noqa: BLE001 - this entity may not support that forecast type: try the next source
                     _LOGGER.debug("weather forecast (%s) unavailable", kind, exc_info=True)
         if s.forecast_temp_entity:
+            if (last := self._temp_last) is not None and last[0][0] == tomorrow == dt_util.now().date() and last[2] == SENSOR_TEMP:
+                return last[1], last[2]        # (the sensor is on the next day by now: what it said of this one before midnight stands)
             t = self._state_temp(s.forecast_temp_entity)
             if t is not None:
-                return round(t, 1), "forecast sensor"
+                return round(t, 1), SENSOR_TEMP
         if s.weather_online:
             try:   # the home's location is rounded to about 10 km before it leaves Home Assistant
                 lat, lon = round(self.hass.config.latitude, 1), round(self.hass.config.longitude, 1)
@@ -475,7 +491,7 @@ class ForecastMixin:
     _temp_last: tuple[Any, float, str] | None = None        # (day and sources, °C, where from): tomorrow's temperature last read
 
     async def _refresh_weather(self) -> None:
-        """Hourly: tomorrow's temperature, how the house responds to cold, and the extra energy that implies."""
+        """Hourly: the coming day's temperature (today's until midday: the night charge is for the day it ends in, #1346), how the house responds to cold, and the extra energy that implies."""
         s = self.settings
         if self._weather_busy or _time.monotonic() - self._weather_at < 3600 or not (
                 s.weather_boost or s.temp_load or s.weather_entity or s.temp_sensor_entity):
@@ -485,9 +501,9 @@ class ForecastMixin:
             now = dt_util.now()
             today = now.strftime("%Y-%m-%d")
             self.cold_model.fit(self.temp_log, self.usage.days, today)
-            tomorrow_c, source = None, ""
+            tomorrow_c, source, today_ = None, "", self._coming_solar_day(now) == today
             if s.weather_boost or s.temp_load:
-                day = (now + timedelta(days=1)).date()
+                day = now.date() if today_ else (now + timedelta(days=1)).date()
                 tomorrow_c, source = await self._tomorrow_temp(day)
                 key = (day, s.weather_entity, s.forecast_temp_entity, s.weather_online)
                 if tomorrow_c is not None:
@@ -508,11 +524,11 @@ class ForecastMixin:
                 status = (f"still learning how cold affects your use ({self.cold_model.days} usable day{'' if self.cold_model.days == 1 else 's'}; needs 7 with a spread of "
                           "temperatures and an outdoor temperature sensor or weather entity)")
             elif extra <= 0:
-                status = "tomorrow is not colder than lately: no change"
+                status = f"{'today' if today_ else 'tomorrow'} is not colder than lately: no change"
             else:
                 status = "raising the overnight target"
             lately = None if recent is None else round(BASE_C - recent, 1)
-            self.weather = {"tomorrow_c": tomorrow_c, "source": source, "k_wh_per_degree": self.cold_model.k,
+            self.weather = {"tomorrow_c": tomorrow_c, "today": today_, "source": source, "k_wh_per_degree": self.cold_model.k,
                             "days_learned": self.cold_model.days, "link": self.cold_model.r, "lately_c": lately,
                             "extra_wh": extra, "status": status, "day_delta_wh": day_delta_wh(self.cold_model.k, tomorrow_c, recent),
                             "note": f"{tomorrow_c:g} °C forecast vs about {lately:g} °C lately" if tomorrow_c is not None and lately is not None else ""}

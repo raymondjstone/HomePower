@@ -2211,3 +2211,27 @@ def test_the_grids_counter_back_from_a_moment_away_counts_nothing_twice():
         return round(total, 3), round(reader.take_kwh("m:s") or 0.0, 3)
     assert run(False, False)[0] == 0.5 and run(False, True)[0] == 0.4         # 0.1, then 0.4 on its return, or the other's 0.3
     assert run(True, False) == (0.5, 0.5) and run(True, True) == (0.4, 0.5)   # (the solar beside it is counted nowhere else)
+
+
+def test_a_forecast_sensor_not_refreshed_since_midnight_speaks_of_the_day_before():
+    """#1345: Forecast.Solar's sensors are refreshed once an hour: at 00:30 "today" was yesterday's forecast, and was kept as today's."""
+    C, day = coordinator.HomePowerCoordinator, lambda d: f"2026-11-{d:02d}"
+    at = lambda d, h, m=30: datetime(2026, 11, d, h, m, tzinfo=timezone.utc)
+    states = {}
+
+    def given(now, kwh, refreshed, attr="last_reported"):
+        states.update({k: types.SimpleNamespace(**{"state": str(v), "attributes": {"unit_of_measurement": "kWh"}, attr: refreshed}) for k, v in kwh.items()})
+        return C._forecast_as_given(me, now)
+    me = types.SimpleNamespace(manager=types.SimpleNamespace(forecast_days={}), hass=types.SimpleNamespace(states=types.SimpleNamespace(get=states.get)),
+                               settings=types.SimpleNamespace(forecast_entity=""), _forecast_entities=lambda: {"today": ["t"], "tomorrow": ["m"]})
+    for name in ("_kwh", "_forecast_kwh", "_since_midnight"):
+        setattr(me, name, types.MethodType(getattr(C, name), me))
+    assert given(at(10, 23), {"t": 3, "m": 9}, at(10, 22)) == {day(10): 3.0, day(11): 9.0}
+    assert given(at(11, 0), {"t": 3, "m": 9}, at(10, 23)) == {day(11): 9.0}                  # (not 3: and nothing is known of the 12th yet)
+    assert given(at(11, 1), {"t": 8, "m": 5}, at(11, 1, 5), "last_updated") == {day(11): 8.0, day(12): 5.0}
+    assert given(at(12, 2), {"t": 8, "m": 5}, at(11, 23), "last_updated") == {day(12): 5.0}
+    assert given(at(12, 3), {"t": 4, "m": 6}, at(11, 23)) == {day(12): 4.0, day(13): 6.0}      # one that is never refreshed at night: as it stands
+    me._forecast_entities, me.settings.forecast_entity = (lambda: {"today": [], "tomorrow": []}), "m"
+    me.manager.forecast_days.clear()
+    assert given(at(20, 0), {"m": 7}, at(19, 23)) == {day(20): 7.0}                            # the sensor chosen in Settings, which is "tomorrow"
+    assert given(at(20, 1), {"m": 2}, at(20, 1, 0)) == {day(20): 7.0, day(21): 2.0}

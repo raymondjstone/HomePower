@@ -320,7 +320,7 @@ export default (U) => {
   _weatherText() {
     const w = this.live.weather || {};
     if (!w.status) return _t("insights.switch_the_first_option_on_pick");
-    const bits = [w.tomorrow_c != null ? _t("insights.tomorrow_c_from", { tomorrow_c: w.tomorrow_c, source: w.source }) : "", w.lately_c != null ? _t("insights.lately_about_c", { lately_c: w.lately_c }) : "",
+    const bits = [w.tomorrow_c == null ? "" : w.today ? _t("insights.today_c_from", { today_c: w.tomorrow_c, source: w.source }) : _t("insights.tomorrow_c_from", { tomorrow_c: w.tomorrow_c, source: w.source }), w.lately_c != null ? _t("insights.lately_about_c", { lately_c: w.lately_c }) : "",
       w.k_wh_per_degree != null ? _t("insights.your_house_uses_about_kwh_more", { p0: (w.k_wh_per_degree / 1000).toFixed(2), days_learned: w.days_learned }) : "", w.extra_wh ? _t("insights.expected_extra_use_kwh", { p0: (w.extra_wh / 1000).toFixed(1) }) : ""].filter(Boolean);
     return _t("insights.status", { p0: bits.join(" · "), p1: bits.length ? ". " : "", status: w.status });
   },

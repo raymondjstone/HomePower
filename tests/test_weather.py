@@ -315,3 +315,48 @@ def test_day_delta_and_temp_adjusted():
     assert day_delta_wh(500, 15, 10) == -3500        # 3 against 10: 7 fewer
     assert temp_adjusted(None, 100, 12) is None and temp_adjusted(8000, None, 12) == 8000
     assert temp_adjusted(8000, 2400, 12) == 9200 and temp_adjusted(8000, -48000, 12) == 4000
+
+
+def test_until_midday_the_coming_day_is_today(monkeypatch):
+    """#1346: with cheap hours from 00:30 the whole night charge went by the temperature of the day after."""
+    from hp import coord_forecast
+    clock = [datetime(2026, 3, 1, 23, 30, tzinfo=UTC)]
+    monkeypatch.setattr(coord_forecast.dt_util, "now", lambda *a: clock[0])
+
+    async def at(c, now):
+        clock[0], c._weather_at = now, -1e9
+        await c._refresh_weather()
+        return c.weather["tomorrow_c"], c.weather["today"]
+
+    async def go():
+        c, states = _weather_coord(weather_entity="weather.home")
+
+        async def svc(*a, **k):
+            return {"weather.home": {"forecast": [{"datetime": f"2026-03-0{d}T00:00:00+00:00", "temperature": t, "templow": t} for d, t in ((1, 9), (2, -4), (3, 8))]}}
+        c.hass.services.async_call = svc
+        got = [await at(c, datetime(2026, 3, d, h, 40, tzinfo=UTC)) for d, h in ((1, 23), (2, 0), (2, 5), (2, 11), (2, 12))]
+        assert got == [(-4.0, False), (-4.0, True), (-4.0, True), (-4.0, True), (8.0, False)]
+        c.cold_model.fit = lambda *a: None
+        c.cold_model.k, c.cold_model.days = 500.0, 20
+        for d in range(20, 28):
+            c.temp_log.days[f"2026-02-{d}"] = [-80.0, 10.0]
+        await at(c, datetime(2026, 3, 2, 4, 0, tzinfo=UTC))
+        assert c.weather["status"].startswith("today is not colder")
+        await at(c, datetime(2026, 3, 2, 14, 0, tzinfo=UTC))
+        assert c.weather["status"].startswith("tomorrow is not colder")
+        # a sensor of tomorrow's temperature is on the next day after midnight: what it said before stands
+        c2, states = _weather_coord(forecast_temp_entity="sensor.tmrw")
+        says = lambda t: states.update({"sensor.tmrw": types.SimpleNamespace(state=str(t), attributes={"unit_of_measurement": "°C"})})
+        says(-9)
+        assert await at(c2, datetime(2026, 3, 1, 22, 40, tzinfo=UTC)) == (-9.0, False)
+        says(-4)
+        assert await at(c2, datetime(2026, 3, 1, 23, 40, tzinfo=UTC)) == (-4.0, False)
+        says(8)
+        assert await at(c2, datetime(2026, 3, 2, 0, 40, tzinfo=UTC)) == (-4.0, True)
+        assert await at(c2, datetime(2026, 3, 2, 12, 40, tzinfo=UTC)) == (8.0, False)
+        says(6)
+        assert await at(c2, datetime(2026, 3, 5, 9, 0, tzinfo=UTC)) == (6.0, True)         # (what it said of another day does not)
+        c3, states3 = _weather_coord(forecast_temp_entity="sensor.tmrw")       # (started in the night: the nearest there is)
+        states3.update(states)
+        assert await at(c3, datetime(2026, 3, 2, 0, 40, tzinfo=UTC)) == (6.0, True)
+    asyncio.run(go())

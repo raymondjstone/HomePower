@@ -37,12 +37,13 @@ export default (U) => {
     return d.now ? ` ${_t("settings.dear_now_until", { until: hm(d.until) })}` : ` ${_t("settings.dear_next_at", { next: hm(d.next) })}`;
   },
 
-  // The usual use following the temperature (#288): what it does to tomorrow.
+  // The usual use following the temperature (#288): what it does to the coming day (today until midday).
   _tempLoadText() {
     const w = this.live.weather || {}, d = w.day_delta_wh;
     if (!(this.data.settings || {}).temp_load) return _t("settings.off_2");
     if (d == null) return w.k_wh_per_degree == null ? _t("settings.still_learning_how_the_temperature_changes") : _t("settings.no_forecast_temperature_for_tomorrow_yet");
     const kwh = Math.abs(d / 1000).toFixed(1);
+    if (w.today) return d >= 0 ? _t("settings.today_about_kwh_more_than_lately", { kwh }) : _t("settings.today_about_kwh_less_than_lately", { kwh });
     return d >= 0 ? _t("settings.tomorrow_about_kwh_more_than_lately", { kwh }) : _t("settings.tomorrow_about_kwh_less_than_lately", { kwh });
   },
 
