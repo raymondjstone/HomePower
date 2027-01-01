@@ -244,6 +244,7 @@ class ExtrasMixin:
         within the quiet hours is never sent; one resolved after it was sent gets its "Resolved"."""
         if raised and key in self._restored_sent:
             self._restored_sent.discard(key)   # still standing from before a restart: already on the phone (#400)
+            self._quiet_held.pop(key, None)    # ... and a "Resolved" held since before it is not true any more (#1320)
             return
         if raised:
             told = self._often.raised(key, message, dt_util.utcnow().timestamp())

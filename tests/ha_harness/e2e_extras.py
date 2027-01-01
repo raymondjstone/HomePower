@@ -291,7 +291,9 @@ async def main():
     coord._quiet_sent |= {"health:x", "trend:x", "pv:x:1", "capacity:x"}
     coord._restored_sent = {"health:x", "trend:x", "pv:x:1", "capacity:x"}
     n = len(sent)
+    coord._quiet_held["health:x"] = ("efficiency is back to usual", False)   # its "Resolved" was still held: no longer true (#1320)
     await coord._notify("health:x", "efficiency fell", True)          # raised again after the restart: already on the phone
+    assert "health:x" not in coord._quiet_held, coord._quiet_held
     assert len(sent) == n and "health:x" in coord._quiet_sent and "health:x" not in coord._restored_sent, sent[n:]
     await coord._notify("health:x", "efficiency is back to usual", False)     # ... and its Resolved still goes
     assert sent[-1]["message"] == "Resolved: efficiency is back to usual" and "health:x" not in coord._quiet_sent, sent[-1]
