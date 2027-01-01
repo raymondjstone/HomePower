@@ -73,6 +73,8 @@ async def replay(debug: dict[str, Any]) -> list[dict[str, Any]]:
             coord.apply_settings({"grid_import_entity": "sensor.replay_grid", "grid_order": "sensor,meter,battery,glow,cloud"})
         if coord.settings.grid_entity != "sensor.replay_grid":      # the recorded grid reading must be the one HomePower reads
             raise SystemExit("the replay could not set its grid sensor (a setting this version names differently?)")
+        for a in coord.adapters:            # an X1's solar: 10002 below, as while its own total (read every 15 real seconds) cannot be read (#1375)
+            vars(a.driver).update(_pv_at=float("inf"), _pv_total_ok=None)
         out = []
         for row in rows:
             at = dtm.datetime.fromisoformat(row["t"])

@@ -55,6 +55,20 @@ async def main():
     finally:
         C.HomePowerCoordinator._grid_w = real_grid
     assert seen and all(src == "sensor.replay_grid" for src, _w in seen[-12:]) and seen[-1][1] == 510.0, seen[-3:]
+    # an X1 has its recorded solar at every step: HomePower reads it from another register, and seldom (#1375)
+    sunny = json.loads(json.dumps(debug)); sunny["battery_setup"]["a"]["kind"] = "anker_x1"; suns = []
+    for i, r in enumerate(sunny["readings_log"]["rows"]):
+        r["b"]["a"][3] = 100.0 * i
+    def spy_sun(self, actuals):
+        if "a" in actuals:
+            suns.append(actuals["a"].pv_w)
+        return real_grid(self, actuals)
+    C.HomePowerCoordinator._grid_w = spy_sun
+    try:
+        await R2.replay(sunny)
+    finally:
+        C.HomePowerCoordinator._grid_w = real_grid
+    assert list(dict.fromkeys(suns))[-12:] == [100.0 * i for i in range(12)], suns
     held = [r["t"][11:16] for r in first if r["decisions"]["a"].startswith("hold")]
     assert held and len(held) == 3, [(r["t"][11:16], r["decisions"]["a"][:40]) for r in first]
     again = await R.replay(debug)
