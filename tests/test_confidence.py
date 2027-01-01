@@ -33,4 +33,5 @@ def test_what_is_missing_is_made_up_for_in_the_time_left():
     assert goal_range(40, 10000, [(5000, 9000)], 90, slow) == {"low": 90, "mid": 90, "high": 90, "target": 90, "slots": 6, "short": False}
     assert goal_range(40, 10000, [(5000, 5200)], 93, slow)["mid"] == 87                     # not all of it
     assert goal_range(40, 10000, [(5000, 9000)], 90, [1.3] * 6)["high"] == 90               # faster than told: it still stops there
+    assert goal_range(40, 10000, [(5000, 1000)], 90, [1.0] * 5)["mid"] == 90                # (what is planned can be done, whatever the limits are guessed to leave)
     assert goal_range(40, 10000, [(3000, 3000), (2000, 9000)], 90, slow)["mid"] == 87       # one's time is no use to the other
