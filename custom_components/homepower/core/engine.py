@@ -1258,8 +1258,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                       or res.reasons[did].startswith((PAID_REASON, "backup reserve"))) for did, x in res.wants.items())
     # what the house and every battery told to charge take, less the sun: with this much to buy, own sun is no reason to give any (and
     # what they take is what the limits leave them, #1378)
-    to_buy = None if alone is None else alone + sum(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w
-                                                    for did, x in within_limits().items() if x.mode is Mode.CHARGE)
+    charging = any(x.mode is Mode.CHARGE for x in res.wants.values())
+    to_buy = alone if alone is None or not charging else alone + sum(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w
+                                                                     for did, x in within_limits().items() if x.mode is Mode.CHARGE)
     # (what they take is more than the spare solar: none of it is left to go out while the others are held)
     bought = to_buy if buying else None
     # (not at a dear price, with neither a dearer one coming nor anything lost by refilling: there it had better run the house)
