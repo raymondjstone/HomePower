@@ -565,6 +565,14 @@ def test_setup_copy():
         assert kept["load_rules"] == given and notes == []
     two = [{"device_id": "p", "name": "P", "kind": "k"}, {"device_id": "q", "name": "Q", "kind": "k"}]
     assert setup_copy.match(two, [{"device_id": "z", "name": "Z", "kind": "k"}]) == {}            # two of a kind: no guess
+    # several of the same name (#1327): in order where both sides have as many, the same id first, else no guess
+    def named(*ids):
+        return [{"device_id": i, "name": " Anker" if i[-1] == "2" else "anker", "kind": "k"} for i in ids]
+    assert setup_copy.match(named("a1", "a2"), named("x1", "x2")) == {"a1": "x1", "a2": "x2"}
+    assert setup_copy.match(named("a1", "a2"), named("a2", "a1")) == {"a1": "a1", "a2": "a2"}
+    assert setup_copy.match(named("a1", "a2"), named("a2", "x1")) == {"a2": "a2", "a1": "x1"}
+    assert setup_copy.match(named("a1", "a2"), named("a1")) == {"a1": "a1"} and setup_copy.match(named("a1", "a2"), named("x1")) == {}
+    assert setup_copy.match(named("a1"), named("x1", "x2")) == {} and setup_copy.match(named("a1"), named("x2")) == {"a1": "x2"}
 
 
 # ---------------------------------------------------------------- the settings
