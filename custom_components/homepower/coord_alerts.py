@@ -252,7 +252,7 @@ class AlertsMixin:
         """Tell the user: a notification in Home Assistant and, if chosen, one on the phone. Each is tried on its own, so a
         failure of one never stops the other (and alerts never break the control loop)."""
         nid = f"homepower_alert_{key}"
-        if raised:
+        if raised and not key.startswith("event_"):      # (a heads-up is never shown again, and each weather warning has a key of its own, #1367)
             self._alert_msgs[key] = message
         silenced = key in getattr(self.manager, "suppressed", {})
         if raised and silenced:

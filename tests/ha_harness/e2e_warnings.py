@@ -316,6 +316,7 @@ async def main():
     object.__setattr__(entry, "options", {"auto_discover": False})
     assert "not a latitude and longitude" in (await call("homepower/settings/save", settings={"warn_country": "UK", "warn_place": "EH14 2BN"}))[1]
     print("settings  : refused with the reason")
+    assert not [k for k in coord._alert_msgs if k.startswith("event_")]           # no text of theirs is kept for ever (#1367)
     await h.stop()
 
 asyncio.run(main())
