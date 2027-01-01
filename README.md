@@ -1111,8 +1111,9 @@ For the power second by second, a Glow display or Glow Stick paired with the met
 - **Solar string health (Anker X1, EcoFlow STREAM):** each PV input's volts, amps and watts are shown in the battery's details sheet and
   under Insights > Solar strings. Every string is compared with the others on the same inverter, so the weather cancels
   out. An alert is raised when a string that normally produces gives almost nothing for half an hour while the others
-  produce well (a blown fuse, a pulled connector, a failed optimiser), or when its share of the day's solar is under 60% of
-  its usual share two days running (new shading, dirt, a failing panel). The usual share needs three days with at least
+  produce well (a blown fuse, a pulled connector, a failed optimiser), or when two days running its share of the day's solar is under 60% of
+  its usual share, or it gives under half of what it usually does against the other strings (new shading, dirt, a failing
+  panel; not when another string has just recovered, which lowers this one's share too). The usual share needs three days with at least
   1 kWh of solar; a string never seen above 30 V counts as unused.
 - **Solar-surplus load:** switch on a chosen switch (an immersion heater, for example) while the home battery is full (or at the charge limit set in the batteries' own app) and
   you are exporting more than a set power, and off again when it would need grid power. It is released while HomePower is
@@ -1525,7 +1526,7 @@ small), so a card has something to show the day it is switched on.
 - **Grid voltage watch** (Settings > Advice and extras): pick a voltage sensor (a smart meter, Glow, Shelly). Insights
   shows each day's highest and lowest voltage, the minutes at or above the level you set (253 V, the UK's upper limit, by
   default) and how many times the solar dropped out (fell by more than half within a minute, from 500 W or more) while
-  it was that high, each also in the log: the evidence a network operator asks for.
+  it was that high or just after (the solar stopping brings the voltage down), each also in the log: the evidence a network operator asks for.
 - **Diverter power** (Settings > Solar surplus): besides switching the load on, a number entity (a diverter's or a
   dimmer's power) can follow the spare solar while it is on: raised by what is being exported, lowered when importing,
   within the entity's own range and step, at most every 10 seconds; back to its lowest when the load goes off. While the
