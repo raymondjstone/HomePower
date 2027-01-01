@@ -1388,9 +1388,11 @@ def test_a_battery_failing_on_and_off_warns_once_an_hour(caplog, monkeypatch):
     with caplog.at_level(logging.DEBUG):
         for at in (1000.0, 1100.0, 4599.0, 4600.0):
             drop(ValueError("x1"), at)
-        drop(KeyError("x2"), 4610.0)                     # another reason: at once
+        drop(KeyError("x2"), 4610.0)                     # another kind of error: at once
+        drop(ValueError("x3"), 4620.0)                   # and the two by turns: not each time
+        drop(KeyError("x2"), 4630.0)
     levels = [r.levelname for r in caplog.records if "could not read it" in r.getMessage()]
-    assert levels == ["WARNING", "DEBUG", "DEBUG", "WARNING", "WARNING"], levels
+    assert levels == ["WARNING", "DEBUG", "DEBUG", "WARNING", "WARNING", "DEBUG", "DEBUG"], levels
 
 
 def test_a_read_says_whether_zero_degrees_is_a_real_reading():
