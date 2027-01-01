@@ -181,6 +181,7 @@ def _weather_coord(**settings):
     c.temp_log, c.cold_model, c.weather = TempLog(), ColdModel(), {}
     c.usage = types.SimpleNamespace(days={})
     c._weather_at, c._weather_busy = -1e9, False
+    c._away_long, c._event_state = (lambda now: False), {}
     states = {}
     c.hass = types.SimpleNamespace(
         states=types.SimpleNamespace(get=lambda e: states.get(e)),
@@ -275,6 +276,24 @@ def test_outdoor_temperature_is_logged_in_celsius_from_a_sensor_or_the_weather_e
     st2["weather.home"] = types.SimpleNamespace(state="sunny", attributes={"temperature": 7, "temperature_unit": "°C"})
     c2._observe_temp(datetime(2026, 3, 1, 12, 0, tzinfo=UTC))
     assert c2.temp_log.days["2026-03-01"] == [7.0, 1.0]
+
+
+def test_days_away_say_nothing_of_how_the_cold_affects_the_use():
+    """#1341: a fortnight of an empty house in the cold, and the link between the cold and the use was gone for weeks."""
+    c, states = _weather_coord(temp_sensor_entity="sensor.out")
+    states["sensor.out"] = types.SimpleNamespace(state="2", attributes={"unit_of_measurement": "°C"})
+    at = lambda day: datetime(2026, 3, day, 12, 0, tzinfo=UTC)
+    for day in (1, 2, 3):
+        c._observe_temp(at(day))
+    c._away_long, c._event_state = (lambda now: True), {"away_since": "2026-03-02T09:00:00+00:00"}      # (known to be long only a day later)
+    c._observe_temp(at(3))
+    assert list(c.temp_log.days) == ["2026-03-01"]
+    c._event_state = {}
+    c._observe_temp(at(4))
+    assert list(c.temp_log.days) == ["2026-03-01"]
+    c._away_long = lambda now: False
+    c._observe_temp(at(5))
+    assert list(c.temp_log.days) == ["2026-03-01", "2026-03-05"]
 
 
 def test_parsers_survive_junk_replies():

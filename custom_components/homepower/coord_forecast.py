@@ -45,6 +45,8 @@ class ForecastMixin:
         _solar_pruned: Any
         _weather_busy: Any
         _weather_at: Any
+        _away_long: Any
+        _event_state: dict[str, Any]
         _has_solar: Any
         _dispatching: Any
         _takes_other_solar: Any
@@ -418,8 +420,12 @@ class ForecastMixin:
             return None
 
     def _observe_temp(self, now: datetime) -> None:
-        """Remember today's outdoor temperature (from the sensor, else the weather entity) to learn how cold affects use."""
+        """Remember today's outdoor temperature (from the sensor, else the weather entity) to learn how cold affects use. Not of
+        days away: two weeks of an empty house in the cold, and there was no link left between the cold and the use (#1341)."""
         s = self.settings
+        if self._away_long(now):
+            self.temp_log.leave_out(str(self._event_state.get("away_since") or now.isoformat())[:10])
+            return
         t = self._state_temp(s.temp_sensor_entity) if s.temp_sensor_entity else self._state_temp(s.weather_entity)
         if t is not None and -60 < t < 60:
             self.temp_log.add(now.strftime("%Y-%m-%d"), t)
