@@ -1691,7 +1691,8 @@ notify service, and by **Pushover** if *Also send alerts to Pushover* is on. To 
 
 - A warning that is **updated** is followed as the same one: its new message takes the place of the old one on screen, and is sent again
   only when its level, its type or its hours (by half an hour or more) have changed, with what they were before.
-- One **withdrawn** before its time is said too. One that runs its course is taken down without a word.
+- One **withdrawn** before its time is said too. One that runs its course is taken down without a word, and so is one withdrawn while
+  another of its kind, no lower in level, covers the same hours: for your home nothing has changed.
 - Quiet hours hold them like other messages, except a **red** warning, which is sent at once.
 
 They inform only: no battery is charged or held because of one. For that, see
