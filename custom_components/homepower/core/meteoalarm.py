@@ -584,6 +584,12 @@ def _claims(told: dict[str, Told], mine: list[Row], new: list[Told], ids: set[st
     return out
 
 
+def _covered(was: Told, others: list[Told], now: float) -> bool:
+    """Does another warning for the home say as much, for all that is left of this one's hours? Then its going changes nothing (#1369)."""
+    return any(t.type == was.type and t.level >= was.level and t.onset < max(was.onset, now) + MOVED_S and t.expires > was.expires - MOVED_S
+               for t in others)
+
+
 def follow(told: dict[str, Told], mine: list[Row], ids: set[str], country: str, least: int, now: float, tz: tzinfo, moved: bool = False,
            unsure: bool = False) -> News:
     """What to tell the user of the warnings for the home (`mine`; `ids`: of every one in the list), given what they were told:
@@ -622,7 +628,8 @@ def follow(told: dict[str, Told], mine: list[Row], ids: set[str], country: str, 
         if unsure and not moved and was.id not in ids and was.id not in merged and was.expires > now:
             continue
         del told[key]
-        if moved or was.expires - now <= ENDING_S or was.id in merged:     # (merged: into one that has been told of above)
+        # (merged: into one that has been told of above)
+        if moved or was.expires - now <= ENDING_S or was.id in merged or _covered(was, [told[k] for k in claimed.values()], now):
             news.say.append((key, "", False))
             continue
         what = _what(was, country, tz)

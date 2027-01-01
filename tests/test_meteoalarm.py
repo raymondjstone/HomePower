@@ -327,6 +327,24 @@ def test_withdrawn_run_out_and_merged():
     assert len(said) == 1 and "from 16:00 Sat 02-01-2027" in said[0][1] and len(told) == 2
 
 
+def test_one_that_goes_while_another_covers_the_same_hours_is_no_all_clear():
+    """Germany has had ice from 15:38 to 21:00 and ice from 16:00 to 08:00 in force at once (#1369)."""
+    def left(*stays, now=NOW, **gone):                                   # both told of, then the first is gone: what is said of it
+        told = {}
+        tell(told, row("A", **gone), *stays)
+        ((_, text, raised),) = tell(told, *stays, now=now).say
+        assert not raised and len(told) == len(stays)
+        return text
+    assert left(row("B", onset=15.4, expires=32)) == "" and left(row("B", level=3, onset=14, expires=19.6)) == ""
+    assert left(row("B", onset=17, expires=32), now=NOW + 4.8 * 3600) == ""                     # only what was left of it counts
+    for part in (row("B", onset=17, expires=32), row("B", onset=14, expires=19), row("B", kind=2), row("C", level=3, kind=2, expires=32)):
+        assert "no longer applies" in left(part)
+    assert "no longer applies" in left(row("B"), level=3)                                       # a lower one stands: that the higher went is news
+    told = {}
+    tell(told, row("A"), row("B", expires=22))
+    assert sorted(bool(t) for _, t, _ in tell(told).say) == [True, True]                        # both gone: each is said
+
+
 def test_what_is_kept_over_a_restart():
     (r,), _ = read(alert())
     told = {}
