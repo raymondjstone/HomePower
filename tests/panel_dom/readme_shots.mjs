@@ -16,6 +16,7 @@ const OUT = path.join(HERE, "..", "..", "docs", "images");
 fs.mkdirSync(OUT, { recursive: true });
 const demo = JSON.parse(fs.readFileSync(path.join(HERE, "demo.json"), "utf8"));
 
+const WIDE = 1600;      // the whole tab bar is in the picture, with every optional tab there
 const NOW = Date.now(), H = 3600e3;
 const ids = ["garage", "utility"];
 const g = demo.get, lv = g.live;
@@ -148,7 +149,7 @@ const THEME = `--primary-color:#03a9f4;--primary-background-color:#fafafa;--seco
 
 const page_html = `<!doctype html><html style="${THEME}"><body style="margin:0;background:#fafafa;font-family:Roboto,Segoe UI,Arial,sans-serif"><script type="module">
   const ICONS = ${JSON.stringify(paths)};
-  const svg = (p) => '<svg viewBox="0 0 24 24" style="width:var(--mdc-icon-size,20px);height:var(--mdc-icon-size,20px);fill:currentColor;vertical-align:middle"><path d="' + p + '"/></svg>';
+  const svg = (p) => '<svg viewBox="0 0 24 24" style="width:var(--mdc-icon-size,24px);height:var(--mdc-icon-size,24px);fill:currentColor;vertical-align:middle"><path d="' + p + '"/></svg>';
   customElements.define("ha-icon", class extends HTMLElement { connectedCallback() { this.style.display = "inline-flex"; this.innerHTML = svg(ICONS[this.getAttribute("icon")] || ""); } });
   customElements.define("ha-menu-button", class extends HTMLElement { connectedCallback() { this.style.display = "inline-flex"; this.innerHTML = svg(ICONS["mdi:menu"]); } });
   const demo = ${JSON.stringify(demo)};
@@ -175,7 +176,7 @@ const server = http.createServer((req, res) => {
 });
 await new Promise((r) => server.listen(0, "127.0.0.1", r));
 const browser = await chromium.launch();
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, locale: "en-GB", timezoneId: "Europe/London" });
+const page = await browser.newPage({ viewport: { width: WIDE, height: 900 }, locale: "en-GB", timezoneId: "Europe/London" });
 const only = process.argv.slice(2), takeShot = page.screenshot.bind(page);      // (named on the command line: only these are written)
 page.screenshot = async (o) => { if (!only.length || only.includes(path.basename(o.path))) await takeShot(o); };
 const errors = [];
@@ -193,9 +194,11 @@ const shot = async (tab, file, height) => {
   await page.evaluate(async (t) => { const p = window.__panel; p.tab = t; await p._tabLoad(); p._render(); }, tab);
   await page.waitForTimeout(250);
   const full = await page.evaluate(() => Math.ceil(window.__panel.shadowRoot.getElementById("app").getBoundingClientRect().height));
-  await page.setViewportSize({ width: 1440, height: Math.min(height, full) });
+  await page.setViewportSize({ width: WIDE, height: Math.min(height, full) });
   await page.screenshot({ path: path.join(OUT, file) });
 };
+const bar = await page.evaluate(() => { const n = window.__panel.shadowRoot.querySelector("nav"); return [n.scrollWidth, n.clientWidth]; });
+if (bar[0] > bar[1]) errors.push(`the tab bar does not fit the pictures: ${bar[0]} px in ${bar[1]}`);
 await shot("overview", "overview.png", 945);
 await shot("plan", "plan.png", 1000);
 await shot("schedules", "schedules.png", 800);
@@ -212,16 +215,16 @@ await shot("diagnostics", "diagnostics.png", 1180);
 
 // the schedules read from the makers' apps: the part of the Schedules tab below HomePower's own
 await page.evaluate(async () => { const p = window.__panel; p.tab = "schedules"; await p._tabLoad(); p._render(); });
-await page.setViewportSize({ width: 1440, height: 2400 }); await page.waitForTimeout(250);
+await page.setViewportSize({ width: WIDE, height: 2400 }); await page.waitForTimeout(250);
 const clip = await page.evaluate(() => {
   const R = window.__panel.shadowRoot, hs = [...R.querySelectorAll(".bar-actions h3")].filter((h) => /set in the (Anker|EcoFlow) app/.test(h.textContent));
   const top = hs[0].parentElement.getBoundingClientRect().top, main = R.querySelector("main").getBoundingClientRect();
-  return { x: 0, y: Math.floor(top - 8), width: 1440, height: Math.ceil(main.bottom - top + 8) };
+  return { x: 0, y: Math.floor(top - 8), width: innerWidth, height: Math.ceil(main.bottom - top + 8) };
 });
 await page.screenshot({ path: path.join(OUT, "app-schedules.png"), clip });
 // Settings: the Power cuts section
 await page.evaluate(async () => { const p = window.__panel; await p._openSetting("dno_postcode"); });
-await page.setViewportSize({ width: 1440, height: 2400 }); await page.waitForTimeout(400);
+await page.setViewportSize({ width: WIDE, height: 2400 }); await page.waitForTimeout(400);
 await page.evaluate(() => { document.activeElement?.blur(); window.__panel.shadowRoot.activeElement?.blur(); window.scrollTo(0, 0); });
 await page.waitForTimeout(2500);      // (the box it opened at is marked for a moment)
 await page.screenshot({ path: path.join(OUT, "powercuts-settings.png"), clip: await page.evaluate(() => {
