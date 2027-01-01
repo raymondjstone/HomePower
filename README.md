@@ -318,7 +318,8 @@ It is moved only to an address where the same serial number answers. One still n
 often (1, 2, 4... hours later, at most once a day), because the search connects to the other devices on its port, and a
 device that takes one Modbus connection at a time may be another program's; once it answers again, a later silence
 starts afresh. HomePower learns each battery's serial number while
-it answers (over its own connection), so batteries added before serials were kept are followed too. A battery whose
+it answers (over its own connection), so batteries added before serials were kept are followed too. Twice a day it also checks that each
+battery is still the one at its address: two that the router gave each other's are put right. A battery whose
 driver reads no serial number (a generic Modbus or local-API battery, a Powerwall, a HomeWizard battery) cannot be told
 apart from another device, so it is never moved: its new address is typed in Inverters > Edit.
 

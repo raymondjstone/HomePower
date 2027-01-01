@@ -56,6 +56,36 @@ def is_zendure_meter(model: str | None) -> bool:
     return "meter" in str(model or "").lower()
 
 
+def same_serial(a: str | None, b: str | None) -> bool:
+    """Are two readings of a serial number the same device's? An Anker's over Modbus can lack the last characters, and one read as
+    another model's (an X1 keeps it low byte first) comes with each pair of characters turned round."""
+    if not a or not b or min(len(a), len(b)) < 6:
+        return bool(a) and a == b
+    turned = "".join(a[i:i + 2][::-1] for i in range(0, len(a), 2))
+    return any(x.startswith(b) or b.startswith(x) for x in (a, turned))
+
+
+def misplaced(devices: dict[str, dict[str, Any]], read: dict[str, str]) -> tuple[dict[str, dict[str, Any]], list[str]]:
+    """The batteries that are not at their own address any more, from the serial read at each one's (`read`; one not answering is
+    not in it): (those that answer at another known battery's address, with their settings put right; those to be looked for)
+    (#1322)."""
+    moved: dict[str, dict[str, Any]] = {}
+    lost: list[str] = []
+    for did, d in devices.items():
+        own, conn = _serial(d), d.get("connection") or {}
+        if own is None or not conn.get("host") or did in read and same_serial(read[did], own):
+            continue
+        at = next((o for k, o in devices.items() if k != did and k in read and same_serial(read[k], own)
+                   and not same_serial(_serial(o), own)), None)
+        if at is not None:
+            there = at.get("connection") or {}         # (its port too, unless another make's)
+            port = {"port": there["port"]} if there.get("port") and _driver(at) == _driver(d) else {}
+            moved[did] = {**d, "connection": {**conn, "host": there.get("host"), **port}}
+        elif did in read:
+            lost.append(did)
+    return moved, lost
+
+
 def match_known(devices: dict[str, dict[str, Any]], vendor: str, host: str, port: int, serial: str | None) -> tuple[str | None, dict[str, Any] | None]:
     """The battery HomePower already has for one found at host:port (with this serial, if it said), and the battery's settings
     to save when they need putting right, else None.
