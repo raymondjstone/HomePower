@@ -289,6 +289,7 @@ def test_days_away_say_nothing_of_how_the_cold_affects_the_use():
     c._observe_temp(at(3))
     assert list(c.temp_log.days) == ["2026-03-01"]
     c._event_state = {}
+    c.temp_log.add("2026-03-04", 2.0)
     c._observe_temp(at(4))
     assert list(c.temp_log.days) == ["2026-03-01"]
     c._away_long = lambda now: False
