@@ -265,6 +265,15 @@ def test_runs_energy():
     assert log.runs == {} and log._live == {}
 
 
+def test_small_rises_of_an_energy_sensor_add_up():
+    """One that counts in tenths of a watt-hour rises by less than is counted at each reading: a fifth of a wash was lost (#1315)."""
+    log, t = RunLog(), datetime(2026, 12, 3, 10, 0)
+    for i in range(1001):                                     # 0.3 Wh every 10 s: about 108 W, 0.3 kWh in all
+        log.energy("sensor.w", t + timedelta(seconds=10 * i), 10.0 * i, 0.0003 * i, 0.2)
+    now = log.view("sensor.w")["now"]
+    assert abs(now["kwh"] - 0.3) < 0.001 and abs(now["cost"] - 0.06) < 0.001, now
+
+
 def test_runs_power_and_keep():
     log = RunLog()
     t0 = at(1, 10)

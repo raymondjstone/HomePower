@@ -691,8 +691,9 @@ class RunLog:
             self._live[ent] = live = _Live(start="", last_t=wall, last_v=0.0)
             last = 0.0
         rise = kwh - last
-        live.last_v = kwh
+        live.last_v = last          # (a smaller rise waits until enough has come: a finely counting sensor lost a fifth, #1315)
         if rise > 0.0005:
+            live.last_v = kwh
             if not live.start:
                 live.start = now.isoformat(timespec="minutes")
             live.kwh += rise
