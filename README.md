@@ -579,7 +579,8 @@ Prices are needed for goals, savings and the cheap-rate features. Any of these w
   the cheap-rate hours set). It is never applied by itself.
 - **Compare tariffs:** Settings > Compare tariffs has *Add common UK tariffs*, which fills in your own tariff (from the
   prices in use) and the common time-of-use ones at typical prices, keeping lines already there. Put in the prices each
-  supplier quotes you before relying on the result.
+  supplier quotes you before relying on the result. With a currency other than pounds the button is *Add my tariff* and adds
+  only your own: the common ones are British.
 - **Live Octopus prices** (optional, Settings > Compare tariffs, #411): choose your region (the letter on your bill or
   in your MPAN's distributor) and *Add common UK tariffs* fills in Octopus Go, Cosy Octopus, Octopus Flux and Flexible
   Octopus at today's unit rates and standing charge for that region, read from Octopus's public price list a few

@@ -41,3 +41,13 @@ def test_today_is_left_out():
     d = days(3, slots_of([("00:30", "05:30")]))
     assert guess(d)["days"] == 3
     assert guess(d, today="2026-11-03") is None                                  # two whole days: too little
+
+
+def test_outside_the_uk_no_british_tariff_is_named_or_priced():
+    """#1312: with another currency their pound prices would be read as it, and always come out cheapest."""
+    d = days(7, slots_of([("00:30", "05:30")]))
+    assert guess(d)["name"] == "Octopus Go"
+    got = guess(d, uk=False)
+    assert got["name"] == "" and got["windows"] == [["00:30", "05:30"]]
+    assert comparison_lines(7.5, 2.5, [("23:30", "07:30")], live={}, uk=False) == "My tariff; peak=7.5; cheap=2.5; window=23:30-07:30"
+    assert comparison_lines(uk=False) == ""

@@ -355,6 +355,11 @@ def small_unit(currency: Any) -> bool:
     return str(currency or "").strip().lower() in SMALL_UNITS
 
 
+def in_pounds(currency: Any) -> bool:
+    """The home pays in pounds (also when no currency is given: the default): British tariffs can be compared with its own (#1312)."""
+    return str(currency or "").strip().lower() in ("", "£", "gbp")
+
+
 def to_main_units(price: float, unit: str = "auto") -> float:
     """Convert a rate to pounds/euros per kWh. "auto" treats values of 5 or more as pence/cents
     (UK rates are 5-70p; the same in pounds is 0.05-0.70, so the two never overlap)."""

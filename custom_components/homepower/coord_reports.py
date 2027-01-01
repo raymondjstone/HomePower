@@ -23,7 +23,7 @@ from .core.models import Actual, Mode, battery_pv_used
 # said with the cover figure while a battery counted is not marked as powering the house in a power cut (#609)
 ASSUMES_HOUSE = "assuming the batteries can power the house in a power cut (a plug-in battery powers only its backup sockets)"
 from .core.preview import carries_out, find_conflicts, preview as build_preview
-from .core.rates import to_main_units
+from .core.rates import in_pounds, to_main_units
 from .core.reserve import limits_shown
 from .core.report import charge_efficiency, ecoflow_report, hw_report_due
 from .core.sanity import explain_idle
@@ -815,7 +815,7 @@ class ReportsMixin:
             "tariff_inferred": ({"start": self._tariff.start.strftime("%H:%M"), "end": self._tariff.end.strftime("%H:%M"),
                                  "offpeak": self._tariff.offpeak, "peak": self._tariff.peak, "days": round(self._tariff.days, 1)}
                                 if self._tariff else None), "currency": self.settings.currency,
-            "tariff_guess": self._tariff_guess(), "tariff_lines": self._tariff_lines(rates), "tariff_bands": self.tariff_bands,
+            "tariff_guess": self._tariff_guess(), "uk_tariffs": in_pounds(self.settings.currency), "tariff_lines": self._tariff_lines(rates), "tariff_bands": self.tariff_bands,
             "band_prices": self.band_prices(rates),     # blank prices filled from the meter's price history (#612)
             "octopus_regions": OCTOPUS_REGIONS,       # Settings > Compare tariffs: the regions for today's Octopus prices (#411)
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
@@ -852,10 +852,10 @@ class ReportsMixin:
         """The tariff the recorded import points to (core/tariff_guess.py), worked out at most once an hour."""
         from .core.tariff_guess import guess
 
-        now = _time.monotonic()
+        now, uk = _time.monotonic(), in_pounds(self.settings.currency)
         cache = getattr(self, "_guess_cache", None)
-        if cache is None or now - cache[0] > 3600:
-            cache = self._guess_cache = (now, guess(self.usage.days, dt_util.now().strftime("%Y-%m-%d")))
+        if cache is None or now - cache[0] > 3600 or cache[2] != uk:
+            cache = self._guess_cache = (now, guess(self.usage.days, dt_util.now().strftime("%Y-%m-%d"), uk), uk)
         return cast("dict[str, Any] | None", cache[1])
 
     def _tariff_lines(self, rates: Any) -> str:
@@ -879,7 +879,7 @@ class ReportsMixin:
             peak = rates.price_at(dt_util.now())                         # one level seen (or not yet known): a flat tariff
 
         return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None),
-                                current_dear=main(dear_p), current_dear_windows=dear_w)    # (today's Octopus prices, #411)
+                                current_dear=main(dear_p), current_dear_windows=dear_w, uk=in_pounds(s.currency))    # (today's Octopus prices, #411)
 
     def _pv_since_used(self) -> float:
         """What the panels gave since solar energy used started being counted, the figure that is compared with it."""

@@ -81,6 +81,12 @@ async def tariff_guess(h):
     assert v["tariff_lines"].splitlines()[0].startswith("Octopus Go;")              # no prices of your own: no "My tariff"
     coord.usage.days.clear()
     assert coord.view()["tariff_guess"]["name"] == "Octopus Go"                    # worked out at most once an hour
+    was = dict(coord.config_entry.options)
+    coord.apply_settings({**was, "currency": "Kč", "price_peak": 7.5})             # not in pounds: no British tariffs (#1312)
+    v = coord.view()
+    assert v["tariff_lines"] == "My tariff; peak=7.5" and not v["uk_tariffs"] and not (v["tariff_guess"] or {}).get("name"), v["tariff_lines"]
+    coord.apply_settings(was)
+    assert coord.view()["uk_tariffs"] is True
     coord.apply_settings({**coord.config_entry.options, "price_peak": 28.0, "price_offpeak": 7.0, "offpeak_start": "00:30", "offpeak_end": "05:30"})
     first = coord.view()["tariff_lines"].splitlines()[0]
     assert first == "My tariff; peak=0.28; cheap=0.07; window=00:30-05:30", first      # pence typed: main units in the lines

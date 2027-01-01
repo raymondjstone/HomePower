@@ -81,9 +81,10 @@ def _fit(mean: list[float], inside: frozenset[int]) -> tuple[float, float, float
     return share - len(inside) / SLOTS, share, ratio
 
 
-def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str, Any] | None:
+def guess(days: dict[str, dict[str, list[float]]], today: str = "", uk: bool = True) -> dict[str, Any] | None:
     """The likeliest tariff from the recorded import, or None when the import shows no clear cheap window.
-    {"name": known tariff or "", "windows": [["HH:MM", "HH:MM"], ...], "share": % of import in them, "days": n}."""
+    {"name": known tariff or "", "windows": [["HH:MM", "HH:MM"], ...], "share": % of import in them, "days": n}.
+    Not `uk`: the hours only, never a British tariff's name (#1312)."""
     mean, n = _profile(days, today=today)
     if n < MIN_DAYS:
         return None
@@ -96,7 +97,7 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str,
                 best_c, best_w = c, w
     named = max(KNOWN, key=lambda k: _fit(mean, slots_of(k.windows))[0])     # (several windows can beat any single one: Cosy)
     nc, nshare, nratio = _fit(mean, slots_of(named.windows))
-    if nc >= NAMED_WITHIN * best_c and nshare >= MIN_SHARE and nratio >= MIN_RATIO:
+    if uk and nc >= NAMED_WITHIN * best_c and nshare >= MIN_SHARE and nratio >= MIN_RATIO:
         return {"name": named.name, "windows": [list(w) for w in named.windows], "share": round(nshare * 100), "days": n}
     _, share, ratio = _fit(mean, best_w)
     if share < MIN_SHARE or ratio < MIN_RATIO:
@@ -108,10 +109,11 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str,
 def comparison_lines(current_peak: float | None = None, current_cheap: float | None = None,
                      current_windows: list[tuple[str, str]] | None = None, live: dict[str, dict[str, Any]] | None = None,
                      current_standing: float | None = None, current_dear: float | None = None,
-                     current_dear_windows: list[tuple[str, str]] | None = None) -> str:
+                     current_dear_windows: list[tuple[str, str]] | None = None, uk: bool = True) -> str:
     """Ready-made lines for the tariff comparison: what you are on now (from your own prices) first, then the common ones
     at typical prices, or at today's prices for your region where `live` has them (core/octopus_live.py, #411). The format
-    is core/tariffs.py's. Standing charges only with your own known (`current_standing`): one side alone would be unfair."""
+    is core/tariffs.py's. Standing charges only with your own known (`current_standing`): one side alone would be unfair.
+    Not `uk`: your own only, as the common ones are British and priced in pounds (#1312)."""
     from .octopus_live import lines as live_lines
 
     lines = []
@@ -122,6 +124,8 @@ def comparison_lines(current_peak: float | None = None, current_cheap: float | N
         dear = f"; dear={current_dear:g}; dear_window={dw}" if current_dear is not None and dw else ""
         own = f"; standing={current_standing:g}" if current_standing is not None else ""
         lines.append(f"My tariff; peak={current_peak:g}{cheap}{dear}{own}")
+    if not uk:
+        return "\n".join(lines)
     live = live or {}
     fair = current_standing is not None
     for k in KNOWN:

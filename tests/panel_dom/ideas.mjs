@@ -72,6 +72,11 @@ $("#st-compare_tariffs").value = Array.from({ length: 8 }, (_, i) => `T${i}; pea
 click($("[data-act=tariff-lines]")); await tick();
 check($("#st-compare_tariffs").value.split("\n").length === 8, "never more than 8 tariffs");
 
+const linesButton = () => $("[data-act=tariff-lines]").textContent.trim(), ukText = linesButton();
+el.live = { ...el.live, uk_tariffs: false }; el._render();
+check(ukText === "Add common UK tariffs" && linesButton() === "Add my tariff", "not in pounds: the button offers your own tariff only (#1312)");
+el.live = { ...el.live, uk_tariffs: true }; el._render();
+
 // ---- Insights: what control of a monitor-only battery would have done
 el.tab = "insights"; await el._tabLoad();
 el.live = { ...el.live, shadow: {} }; el._render();
