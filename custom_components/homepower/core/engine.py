@@ -466,9 +466,10 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     if now_or_never and _soc(d) < tgt(d) + 1:
                         settled.add(did)
                     # (selling starts only with clearly room for more than that: the sun lifts the charge over that point again and again.
-                    # And what the others charge under the shared limit is no room to buy it back in, #1350)
+                    # And what the others charge under the shared limit (the house's, or the goal's own) is no room to buy it back in, #1350)
                     if w.export_price_now is not None:
-                        free = [(_free_wh(x, d, res.allocs, w.now, deadline, house), x.price) for x in slots if x.start > w.now or x is slots[0]]
+                        free = [(min(_free_wh(x, d, res.allocs, w.now, deadline, house), _free_wh(x, d, allocs, w.now, deadline, g.max_power_w)), x.price)
+                                for x in slots if x.start > w.now or x is slots[0]]
                         back = _buy_back(free, max(MIN_REMAINING_WH, (SOC_MARGIN if d.commanded is Mode.DISCHARGE else SELL_START_PTS) / 100 * c.capacity_wh))
                     if now_or_never or w.export_price_now is None or back is None or w.price_scale * back / w.round_trip >= w.export_price_now:
                         kept[did] = max(kept.get(did, 0), tgt(d))

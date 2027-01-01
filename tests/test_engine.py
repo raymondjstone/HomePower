@@ -1432,12 +1432,13 @@ def test_what_others_charge_under_the_shared_limit_is_no_room_to_buy_back_in():
     half = timedelta(minutes=30)
     rates = RateTable([Slot(NOW + half * i, NOW + half * (i + 1), p) for i, p in enumerate((.219, .219, .07, .07, .07, .07))])
 
-    def run(limit, other=5):
+    def run(limit, other=5, goal_w=None):
         from core.dayplan import DayPlan, PlanSlot
         plan = DayPlan([PlanSlot(NOW, NOW + timedelta(hours=4), 0.2, 0.2, 1200.0, export_wh=8000.0)], export_now_w=2000)
         return compute(world([dev("a", soc=60, cap=10000, md=3000, mc=3000), dev("b", soc=other, cap=10000, md=3000, mc=3000)],
                              settings=Settings(charge_cap_w=limit, export_discharge=True), grid_w=300, day_plan=plan, export_price_now=.14, price_now=.219, buyback_price=.07,
-                             goals=[Goal("g", frozenset(), 60, (NOW + timedelta(hours=3)).time())], rates=rates))
+                             goals=[Goal("g", frozenset(), 60, (NOW + timedelta(hours=3)).time(), max_power_w=goal_w)], rates=rates))
+    assert "a" not in run(None, goal_w=3000).wants, run(None, goal_w=3000).reasons       # (the goal's own limit, shared alike)
     assert "a" not in run(3000).wants, run(3000).reasons                                 # b needs the cheap half-hours whole
     assert run(3000, other=10).reasons["a"].startswith("paid export")                    # (half a kWh left: enough)
     assert run(None).reasons["a"].startswith("paid export")                              # no limit to share: room for both
