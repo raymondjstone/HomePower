@@ -75,7 +75,7 @@ def misplaced(devices: dict[str, dict[str, Any]], read: dict[str, str]) -> tuple
         own, conn = _serial(d), d.get("connection") or {}
         if own is None or not conn.get("host") or did in read and same_serial(read[did], own):
             continue
-        at = next((o for k, o in devices.items() if k != did and k in read and same_serial(read[k], own)
+        at = next((o for k, o in devices.items() if k in read and same_serial(read[k], own)
                    and not same_serial(_serial(o), own)), None)
         if at is not None:
             there = at.get("connection") or {}         # (its port too, unless another make's)

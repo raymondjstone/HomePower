@@ -67,11 +67,14 @@ def test_the_own_round_trip_counts_what_the_battery_holds():
     oc = OwnCounters()
     oc.update("2026-11-28", "a", (100.0, 80.0), (0.0, 0.0), 4.0)
     oc.update("2026-11-28", "a", (110.0, 82.0), (10.0, 2.0), 11.0)
-    assert oc.round_trip("a") == 90.0
+    assert oc.round_trip("a") == 90.0 == OwnCounters(oc.dump()).round_trip("a")       # kept over a restart
     oc.update("2026-11-28", "a", (110.0, 89.0), (10.0, 9.0), None)          # its level not read: as last known
     assert oc.days["a"]["2026-11-28"]["held"] == [4.0, 11.0]
     oc.update("2026-11-28", "a", (110.0, 89.0), (10.0, 9.0), 4.0)
-    assert oc.round_trip("a") == 90.0 == OwnCounters(oc.dump()).round_trip("a")       # kept over a restart
+    assert oc.round_trip("a") == 90.0
+    oc.update("2026-11-28", "b", (100.0, 80.0), (0.0, 0.0), 19.0)
+    oc.update("2026-11-28", "b", (106.0, 81.0), (6.0, 1.0), 1.0)            # (a level that fell without a word: never below 0)
+    assert oc.round_trip("b") == 0.0
     oc.update("2026-11-28", "a", (1.0, 1.0), (10.0, 9.0), 4.0)              # a reset: both start again
     assert oc.days["a"]["2026-11-28"]["held"] == [4.0, 4.0]
 

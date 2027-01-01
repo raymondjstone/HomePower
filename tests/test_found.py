@@ -193,6 +193,9 @@ def test_batteries_given_each_others_address():
     # not answering, no serial known, or reached through a cloud: nothing is known of its place
     cloud = {"driver": "ecoflow_stream", "connection": {"sn": "BK11XXXX"}}
     assert misplaced({"a": a, "n": dev("anker_modbus", "10.0.0.3", None), "c": cloud}, {"n": "AZV1NNNN"}) == ({}, [])
+    # (nor is one moved for a battery with no address, or for another battery of the same inverter, which answers with its serial)
+    assert misplaced({"b": b, "c": cloud}, {"b": "BK11XXXX"}) == ({}, ["b"])
+    assert misplaced({"a": a, "a2": dev("anker_modbus", "10.0.0.9", "AZV1AAAA")}, {"a2": "AZV1AAAA"}) == ({}, [])
     # another make at the other's address keeps its own port
     z = dev("zendure", "10.0.0.4", "ZEN12345", port=80)
     assert misplaced({"a": a, "z": z}, {"z": "AZV1AAAA"})[0]["a"]["connection"]["host"] == "10.0.0.4"
