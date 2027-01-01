@@ -108,6 +108,13 @@ def test_one_that_cannot_be_filled_in_its_hours_does_not_keep_the_others_waiting
     assert c.step(9e5, DAY, ["a", "b"], AB, set(), 50, None) == ("b", "charging", None)
 
 
+def test_one_that_ran_out_of_time_is_not_emptied_first_the_next_time():
+    """#1331: emptied again each week, its charging hours never filled it."""
+    for why, first in (("short", "charging"), ("stopped", "emptying")):      # (stopped: at a limit, which emptying does not change)
+        c = Calibration({"stopped": {"a": ["2026-12-20", 92, why][:3 if why == "short" else 2]}})
+        assert c.step(0, DAY, ["a"], A, A, None, None) == ("a", first, None), why
+
+
 def test_a_clock_put_right():
     c = Calibration({"did": "a", "phase": EMPTY, "age": 3600})
     assert c.step(9e9, DAY, ["a"], A, A, 60, None) is None and c.step(1000.0, DAY, ["a"], A, A, 60, None) is None and c.age == 3600

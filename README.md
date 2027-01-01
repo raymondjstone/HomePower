@@ -1506,7 +1506,8 @@ small), so a card has something to show the day it is switched on.
   right. Emptying goes below the minimum you set, adds wear and leaves nothing for a power cut. It runs the house from that
   battery outside cheap hours (with half-hourly prices: whenever the price is not clearly below the day's average), giving no
   more than the house uses, for up to two days, with no charging meanwhile, so it can cost a cheap night's charge. It waits in backup mode, during a grid event, and while a reserve is kept for a dull or frosty day. Once empty, the
-  battery is taken straight back up to its minimum (5 % if none is set), then to 100 % at its next charge. It needs a grid meter
+  battery is taken straight back up to its minimum (5 % if none is set), then to 100 % at its next charge. If that did not fill
+  it within three days, the next try a week later charges it without emptying it first. It needs a grid meter
   and a battery whose discharge power can be set.
 - **Idle drain** (with Battery losses on): the drain while idle as a cost per year at what charging that battery costs, and
   optionally a message when a battery's drain per hour idle over the last 3 days is half as much again as the days before

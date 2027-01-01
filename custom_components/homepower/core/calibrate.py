@@ -86,7 +86,9 @@ class Calibration:
                 return None                              # (one that is offline for now keeps its turn)
             self._end()
             self.did = nxt
-            self.phase = EMPTY if nxt in can_empty else CHARGE
+            # (emptied first, it did not get full in time: charged from where it is this time, or it never would be, #1331)
+            short = self.stopped.get(nxt, ("", 0.0, ""))[2] == "short"
+            self.phase = EMPTY if nxt in can_empty and not short else CHARGE
             return nxt, "emptying" if self.phase == EMPTY else "charging", None
         if self.phase == EMPTY:
             if did not in can_empty:                     # the choice was taken back, or it cannot be told to discharge any more
