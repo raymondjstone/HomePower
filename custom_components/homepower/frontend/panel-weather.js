@@ -24,6 +24,7 @@ export default (U) => {
     const name = esc(v.name);
     return hint(v.received ? _t("weather.received", { name, when: `<b style="white-space:nowrap">${at(v.received)}</b>` }) : _t("weather.never", { name }))
       + (v.error ? hint(_t("weather.failed", { when: at(v.asked), error: esc(v.error) }), true) : "")
+      + (v.day_before ? hint(_t("weather.day_before", { name })) : "")
       + (v.unread ? hint(_t("weather.unread", { n: v.unread }), true) : "");
   },
 

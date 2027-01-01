@@ -44,7 +44,7 @@ check([...sec.parentElement.querySelectorAll(".card h2, .card h3")].map((h) => h
 const at = (s) => new Date(Date.now() + s * 1000).toISOString();
 const warn = { id: "W<1>", level: 3, type: 1, event: "Amber wind warning", headline: "Very <b>windy</b>", sender: "UK Met Office", updated: false, height: false, sent: "2026-12-31T09:15:42+00:00", onset: "2027-01-01T15:00:00+00:00",
   expires: "2027-01-01T23:00:00+00:00", begun: true, where: ["Fife", "<img src=x>"], where_more: 0, description: "Gusts <script>\nof 60 mph", instruction: "Stay in", impacts: ["Some <i>delays</i>"], web: "https://www.metoffice.gov.uk/" };
-const base = { country: "UK", name: "United Kingdom", site: "https://www.meteoalarm.org/", typed: false, regions: [], outside: false, received: "2027-01-01T11:22:33+00:00", asked: "2027-01-01T11:22:33+00:00", error: "", busy: false,
+const base = { country: "UK", name: "United Kingdom", site: "https://www.meteoalarm.org/", typed: false, day_before: false, regions: [], outside: false, received: "2027-01-01T11:22:33+00:00", asked: "2027-01-01T11:22:33+00:00", error: "", busy: false,
   next: "2027-01-01T12:22:33+00:00", manual_from: at(-5), status: "now", level: 3, old: false, total: 7, unread: 0, warnings: [warn], all: null, all_more: 0 };
 check(real && JSON.stringify(Object.keys(real).sort()) === JSON.stringify(Object.keys(base).sort()) && Object.keys(warn).every((k) => k in real.warnings[0]), "the made-up answers below have what the backend really sends");
 el.data.settings = { ...el.data.settings, warn_country: "UK", dno: "SP", dno_postcode: "EH14 2BN" };
@@ -72,6 +72,9 @@ view({ status: "clear", level: 0, warnings: [], total: 0 }); show("weather");
 check(/No weather warnings for your home/.test(text()) && !R.querySelector("[data-warning]"), "none for the home");
 view({ status: "clear", level: 0, warnings: [], old: true, error: "it <b>answered</b> 503", unread: 3 }); show("weather");
 check(/not known whether/.test(text()) && !/No weather warnings for/.test(text()) && /failed: it <b>answered<\/b> 503/.test(text()) && /out of date/.test(text()) && /could not be read: 3/.test(text()), "an old list never says all is well; the failure and what could not be read are said");
+check(!/day before it starts/.test(text()), "a full list: nothing about the day before");
+view({ day_before: true, name: "Netherlands" }); show("weather");
+check(/For Netherlands a warning is listed from the day before it starts/.test(text()), "a short list says that later ones are not in it yet");
 view({ status: null, level: 0, received: null, next: null, warnings: [], total: 0 }); show("weather");
 check(/No list received yet/.test(text()) && /Nothing received from MeteoAlarm for United Kingdom yet/.test(text()) && !/whole list/.test(text()), "nothing received yet");
 view({ status: null, level: 0, outside: true, warnings: [] }); show("weather");

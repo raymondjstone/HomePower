@@ -6,8 +6,8 @@ MeteoAlarm (EUMETNET) has one feed for each of 39 countries, the UK's being the 
     Atom   https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-germany       one short entry for each place; each
            warning's full text (CAP, XML) is at the entry's link
 
-The JSON is read, except where it is many times the short one (Country.short: 40 MB for the Netherlands): there the short one
-is, with the full text of the warnings for the home only.
+The JSON is read, except where it is too long to read every hour (Country.short: 6 to 40 MB): there the short one is, with the
+full text of the warnings for the home only. The short ones leave out what starts later than tomorrow, which the tab says (#1362).
 
 Where a warning holds is given in one of two ways, by country: drawn as a shape (the UK, Norway, Switzerland...) or as regions
 named by code (Germany, France, Spain...), whose shapes MeteoAlarm publishes apart (data/meteoalarm_regions.json.gz, made by
@@ -62,7 +62,7 @@ class Country:
     name: str
     slug: str
     box: tuple[float, float, float, float] | None = None      # south, west, north, east: where no region shapes say what is in it
-    short: bool = False                                       # its full list is far longer than its short one
+    short: bool = False                                       # its full list is too long: the short one is read
 
 
 COUNTRIES: dict[str, Country] = {
@@ -84,7 +84,7 @@ COUNTRIES: dict[str, Country] = {
     "IS": Country("Iceland", "iceland"),
     "IE": Country("Ireland", "ireland"),
     "IL": Country("Israel", "israel", (29.4, 34.2, 33.5, 35.95), short=True),
-    "IT": Country("Italy", "italy", short=True),
+    "IT": Country("Italy", "italy"),
     "LV": Country("Latvia", "latvia"),
     "LT": Country("Lithuania", "lithuania"),
     "LU": Country("Luxembourg", "luxembourg", (49.4, 5.7, 50.2, 6.6)),
@@ -97,10 +97,10 @@ COUNTRIES: dict[str, Country] = {
     "PL": Country("Poland", "poland"),
     "PT": Country("Portugal", "portugal"),
     "RO": Country("Romania", "romania"),
-    "RS": Country("Serbia", "serbia", short=True),
+    "RS": Country("Serbia", "serbia"),
     "SK": Country("Slovakia", "slovakia"),
     "SI": Country("Slovenia", "slovenia"),
-    "ES": Country("Spain", "spain", short=True),
+    "ES": Country("Spain", "spain"),
     "SE": Country("Sweden", "sweden", (55.2, 10.8, 69.2, 24.3)),
     "CH": Country("Switzerland", "switzerland", (45.7, 5.8, 47.9, 10.6), short=True),
     "UA": Country("Ukraine", "ukraine", (44.2, 22.1, 52.5, 40.3)),

@@ -101,7 +101,7 @@ async def main():
     await cycle()
     v = coord.view()["warnings"]
     assert asked == ["https://feeds.meteoalarm.org/api/v1/warnings/feeds-united-kingdom"]
-    assert v["status"] == "ahead" and v["level"] == 2 and [w["id"] for w in v["warnings"]] == ["A"] and v["total"] == 2 and v["warnings"][0]["sender"] == "UK Met Office" and not v["warnings"][0]["begun"], v
+    assert not v["day_before"] and v["status"] == "ahead" and v["level"] == 2 and [w["id"] for w in v["warnings"]] == ["A"] and v["total"] == 2 and v["warnings"][0]["sender"] == "UK Met Office" and not v["warnings"][0]["begun"], v
     json.dumps(v)
     assert not sent and not shown                                      # messages are off
     await cycle(3599)
@@ -243,7 +243,7 @@ async def main():
     answers[:] = [atom(entry_("G1", code, link + "1"), entry_("G2", code, link + "2"), entry_("G3", "DE999", link + "3"), entry_("G4", code, "")), full, Resp(404, b"")]
     await cycle(3600)
     v = coord.warnings_view()
-    assert asked == [ma.url("DE"), link + "1", link + "2"] and not v["error"] and v["regions"] == ["Stadt Berlin"], (asked, v)
+    assert v["day_before"] and asked == [ma.url("DE"), link + "1", link + "2"] and not v["error"] and v["regions"] == ["Stadt Berlin"], (asked, v)
     assert sorted((w["event"], w["sender"]) for w in v["warnings"]) == [("Böen", "DWD"), ("gusts", "")] and v["total"] == 4, v["warnings"]
     answers[:] = [atom(entry_("G1", code, link + "1"))]
     await cycle(3600)

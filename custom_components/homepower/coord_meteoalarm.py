@@ -231,7 +231,7 @@ class WeatherWarningsMixin:
         row = self._wx.get(country) or {"asked": None, "received": None, "error": "", "unread": 0, "rows": []}
         got, last = row["received"], self._wx_last()
         home = self._wx_home[1] if self._wx_home is not None and self._wx_home[0] == country else None
-        out = {"country": country, "name": ma.COUNTRIES[country].name, "site": ma.SITE, "typed": bool(self.settings.warn_place),
+        out = {"country": country, "name": ma.COUNTRIES[country].name, "site": ma.SITE, "typed": bool(self.settings.warn_place), "day_before": ma.COUNTRIES[country].short,
                "regions": list(home.regions) if home is not None else [], "outside": home is not None and home.outside,
                "received": local(got), "asked": local(row["asked"]), "error": row["error"], "busy": self._wx_busy,
                "next": local(row["asked"] + self._wx_gap()) if row["asked"] is not None else None,

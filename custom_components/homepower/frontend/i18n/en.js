@@ -2492,6 +2492,7 @@ export default {
  "weather.amber": "Amber",
  "weather.by": "Issued by",
  "weather.countries": "For 39 countries in and around Europe, the UK included.",
+ "weather.day_before": "For {name} a warning is listed from the day before it starts: the full list, with those for later days, is too long to read every hour.",
  "weather.delays": "Time delays between this website and the www.meteoalarm.org website are possible. For the most up-to-date awareness information as published by the participating National Meteorological and Hydrological Services, please refer to www.meteoalarm.org.",
  "weather.failed": "The last look, at {when}, failed: {error}",
  "weather.for_home": "For the home location set in Home Assistant.",

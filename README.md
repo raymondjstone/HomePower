@@ -1674,6 +1674,8 @@ North Macedonia, Norway, Poland, Portugal, Romania, Serbia, Slovakia, Slovenia, 
   diagnostics download and a setup copy.
 - The list is read at most **once an hour**, or **every 30 minutes** with messages on. **Refresh now**, on the tab and in Settings, reads it
   at once, at most **once a minute**. A list more than two hours old is marked as such and never shown as "no warnings".
+- For **Germany, Israel, the Netherlands and Switzerland** a warning is listed from the day before it starts: their full lists, 6 to
+  40 MB, are too long to read every hour, and MeteoAlarm's short ones leave out the days after tomorrow.
 - **Show every warning in the country** (off by default) lists the others too, below your own.
 
 **Messages (off by default).** *Send me a message about warnings for my home* sends them where your other alerts go: on screen, to your

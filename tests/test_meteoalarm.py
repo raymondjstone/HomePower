@@ -155,6 +155,7 @@ def test_a_short_feed_and_the_full_text_of_one_of_its_warnings():
 
 
 def test_every_country_has_its_address():
+    assert {k for k, c in m.COUNTRIES.items() if c.short} == {"DE", "IL", "NL", "CH"}       # (the others' warnings for later days are there at once, #1362)
     assert len(m.COUNTRIES) == 39 and m.url("UK") == "https://feeds.meteoalarm.org/api/v1/warnings/feeds-united-kingdom"
     assert m.url("NL") == "https://feeds.meteoalarm.org/feeds/meteoalarm-legacy-atom-netherlands"
 
