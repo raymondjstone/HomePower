@@ -99,3 +99,13 @@ def test_a_difference_ends_when_its_own_control_fills_or_empties_the_battery():
     feed(log, 360, -1000.0, start=70000)
     feed(log, 10, 0.0, soc=100.0, start=80000)                      # full while HomePower would have held it: it would not have filled
     assert log.view("a", NOW)["held_kwh"] == -1.0
+
+
+def test_each_part_is_priced_by_what_it_changes():
+    """Aiming for a grid of 0 and ending a few watts into export priced the whole 500 W at the export price (#1313)."""
+    for grid, want, cost in ((500.0, -520.0, -(0.5 * 0.30 + 0.02 * 0.15)),             # the house's 500 W no longer bought, 20 W sold
+                             (-2000.0, 2100.0, 2.0 * 0.15 + 0.1 * 0.30),               # 2 kW of spare solar kept, 100 W bought
+                             (500.0, -400.0, -0.4 * 0.30), (-2000.0, 1500.0, 1.5 * 0.15), (0.0, 1000.0, 0.30), (0.0, -1000.0, -0.15)):
+        log = ShadowLog()
+        feed(log, 360, want, grid=grid)
+        assert abs(log.days[DAY]["a"]["c"] - cost) < 1e-9, (grid, want, log.days[DAY]["a"]["c"], cost)

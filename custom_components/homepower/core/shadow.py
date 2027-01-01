@@ -71,9 +71,14 @@ class ShadowLog:
             new = stored        # its own control filled (or emptied) the real one, and would have the would-be one too (#1297)
         moved = new - virtual
         self.offset[did] = new - stored
-        # more charging = more bought (or less sold); more discharging = less bought (or more sold): at the price that applies
-        after = None if grid_w is None else grid_w + delta_w
-        rate = export_price if after is not None and after < 0 and export_price is not None else price
+        # more charging = more bought (or less sold); more discharging = less bought (or more sold): the part that changes what is
+        # bought at the import price, the part that changes what is sold at the export price. HomePower aims for a grid near zero,
+        # so a few watts either side must not decide the price of all of it (#1313)
+        rate = price
+        if grid_w is not None and export_price is not None:
+            w = 0.0 if want_w is None else moved * 3.6e6 / dt
+            bought = (max(0.0, grid_w + w) - max(0.0, grid_w)) / w if w else float(grid_w >= 0)
+            rate = bought * price + (1.0 - bought) * export_price
         r = self.days.setdefault(day, {}).setdefault(did, {"c": 0.0, "e": 0.0, "s": 0.0})
         r["c"] += moved * rate
         r["e"] += abs(moved)
