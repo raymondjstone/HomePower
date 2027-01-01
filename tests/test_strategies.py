@@ -78,6 +78,16 @@ def test_a_discharge_set_point_of_its_own():
     assert interpret(c.extra, c.caps, {**st, "mode": "C"}).set_power_w == 800
 
 
+def test_a_discharge_set_point_of_its_own_where_auto_is_the_same_option():
+    """#1332: the charge power was read back, and the same discharge sent for ever."""
+    from core.reconcile import diff
+    for hold in ("H", "S"):
+        c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": SOLIS,
+                              "mode_map": {"auto": "S", "charge": "C", "discharge": "S", "hold": hold}})
+        a = interpret(c.extra, c.caps, {"soc": "50", "power": "0", "mode": "S", "set_power": "2500", "set_power_discharge": "900"})
+        assert a.set_power_w == 900 and not diff(Desired(Mode.DISCHARGE, 900), a), hold
+
+
 def test_a_battery_with_no_hold():
     c = device_from_dict({**BASE, "device_id": "g", "kind": "custom", "entities": SOLIS,
                           "mode_map": {"auto": "None", "charge": "C", "discharge": "D", "hold": ""}})

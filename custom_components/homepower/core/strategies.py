@@ -69,7 +69,7 @@ def _interpret_generic(extra: dict[str, Any], caps: Capabilities, st: dict[str, 
         return Actual(online=True, soc=num(st.get("soc")), power_w=_power(extra, st), mode=mode, maybe=() if mode else still,
                       set_power_w=abs(into - out), target_soc=_int(st.get("target_soc")), reserve_soc=_int(st.get("reserve_soc")),
                       protected=_is_on(st.get("protected")))
-    apart = (mode is Mode.DISCHARGE or set(modes) == {Mode.DISCHARGE, Mode.HOLD}) and bool(extra["entities"].get("set_power_discharge"))
+    apart = Mode.DISCHARGE in modes and Mode.CHARGE not in modes and bool(extra["entities"].get("set_power_discharge"))
     return _held_at_zero(Actual(
         online=True, soc=num(st.get("soc")), power_w=_power(extra, st), mode=mode, maybe=modes if len(modes) > 1 else (),
         set_power_w=_int(st.get("set_power_discharge" if apart else "set_power")), target_soc=_int(st.get("target_soc")),
