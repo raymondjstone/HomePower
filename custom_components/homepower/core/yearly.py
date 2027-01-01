@@ -38,8 +38,9 @@ class MonthArchive:
     def update(self, months: list[str], ledger_days: dict[str, Any], daily_days: dict[str, Any], capacity_wh: float,
                co2: Any = None) -> None:
         """Keep each month's report as it stands now (the current and the last month, called once a day). A month whose
-        days have aged out of the daily figures keeps what was kept before."""
-        for m in months:
+        days have aged out of the daily figures keeps what was kept before. The newest month kept is brought up to date too:
+        with Home Assistant off for a month or more since, its last day came in after it was kept."""
+        for m in sorted({*months, *sorted(self.months)[-1:]}):
             r = month_report(m, ledger_days, daily_days, capacity_wh)
             if r is None:
                 continue
