@@ -80,14 +80,14 @@ export default (U) => {
     if (!v) return `${head}<div class="card empty"><ha-icon icon="mdi:transmission-tower-off"></ha-icon><h3>${_t("powercuts.save_first")}</h3>${_t("powercuts.uk_only")}</div>${this._pcApp()}`;
     const every = v.all && !v.postcode;      // no postcode: there is nothing to say about one home
     const postcode = esc(v.postcode), quiet = v.status === "clear" || v.status === "near";
-    const [icon, color, text] = every ? ["mdi:format-list-bulleted", "var(--hp-muted)", _t("powercuts.status_all", { n: v.total, name: esc(v.name) })]
+    const [icon, color, text] = every ? ["mdi:format-list-bulleted", "var(--hp-muted)", _t("powercuts.status_all", { n: v.all.length, name: esc(v.name) })]
       : v.status === "cut" ? ["mdi:transmission-tower-off", "var(--hp-err)", _t("powercuts.status_cut", { postcode })]
       : v.status === "planned" ? ["mdi:calendar-alert", "var(--hp-warn)", _t("powercuts.status_planned", { postcode })]
       : quiet && !v.old ? ["mdi:check-circle-outline", "var(--hp-ok)", _t("powercuts.status_clear", { postcode })]
       : ["mdi:help-circle-outline", "var(--hp-warn)", quiet ? _t("powercuts.status_old", { postcode }) : _t("powercuts.status_none")];
     const grid = (l) => `<div class="grid g-cards" style="margin-top:12px">${l.map((c) => this._pcCut(c)).join("")}</div>`;
     return `${head}<div class="card" id="pc-status" style="overflow-wrap:anywhere"><h3 style="margin:0;display:flex;gap:8px;align-items:center"><ha-icon icon="${icon}" style="color:${color}"></ha-icon><span style="min-width:0">${text}</span></h3>
-        ${v.cuts.length ? hint(_t("powercuts.mine_note")) : ""}${v.old ? hint(_t("powercuts.old"), true) : ""}${this._pcReceived(v)}${v.received && !every ? hint(_t("powercuts.total", { n: v.total })) : ""}</div>
+        ${v.cuts.length ? hint(_t("powercuts.mine_note")) : ""}${v.old ? hint(_t("powercuts.old"), true) : ""}${this._pcReceived(v)}${v.part ? hint(_t("powercuts.part", { part: esc(v.part), n: v.all.length, total: v.total })) : v.received && !every ? hint(_t("powercuts.total", { n: v.total })) : ""}</div>
       ${v.cuts.length ? grid(v.cuts) : ""}
       ${v.near.length && !v.all ? `<h3 style="margin:16px 0 0">${_t("powercuts.near", { area: esc(v.postcode.split(" ")[0]) })}</h3>${grid(v.near)}${v.near_count > v.near.length ? hint(_t("powercuts.near_more", { n: v.near_count - v.near.length })) : ""}` : ""}
       ${v.all ? [false, true].map((planned) => {

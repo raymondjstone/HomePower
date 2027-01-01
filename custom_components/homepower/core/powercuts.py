@@ -70,6 +70,26 @@ DNOS: dict[str, Dno] = {
 
 DNO_NAMES = {k: f"{d.name}: {d.area}" for k, d in DNOS.items()}        # as Settings lists them
 
+# two of them run two networks far apart: the list of every cut can be kept to one (#1366). Which of the two a cut is in is told by its
+# postcodes, one network being in Scotland and the other not (checked with what the operators' own lists say: SSEN's networkId, the
+# last letter of Scottish Power's references)
+@dataclass(frozen=True)
+class Part:
+    dno: str
+    name: str
+    scotland: bool
+
+
+PARTS: dict[str, Part] = {
+    "SHEPD": Part("SSEN", "north Scotland", True),
+    "SEPD": Part("SSEN", "central southern England", False),
+    "SPD": Part("SP", "central and southern Scotland", True),
+    "SPM": Part("SP", "Merseyside, Cheshire, north and mid Wales", False),
+}
+PART_NAMES = {k: f"{'SSEN' if p.dno == 'SSEN' else DNOS[p.dno].name}: {p.name}" for k, p in PARTS.items()}      # as Settings lists them
+# (CA and NE: the few English homes by the border that are on Scottish Power's Scottish network)
+_SCOTLAND = frozenset("AB DD DG EH FK G HS IV KA KW KY ML PA PH TD ZE CA NE".split())
+
 # postcodes these operators do not serve: said when one is typed, rather than shown "no power cuts" for ever
 ELSEWHERE = {"IM": "the Isle of Man", "BT": "Northern Ireland", "JE": "Jersey", "GY": "Guernsey"}
 
@@ -297,6 +317,14 @@ def in_order(cuts: list[Cut]) -> list[Cut]:
     def at(c: Cut) -> str:
         return str(c["start"] or c["reported"] or "")
     return sorted((c for c in cuts if not c["planned"]), key=at, reverse=True) + sorted((c for c in cuts if c["planned"]), key=lambda c: at(c) or "~")
+
+
+def in_part(cuts: list[Cut], part: str) -> list[Cut]:
+    """The cuts in one part of the operator's area ("": all of them). One that says no postcode could be in either: it stays."""
+    if part not in PARTS:
+        return cuts
+    sides = [{re.split(r"\d", a)[0] in _SCOTLAND for a in c["areas"]} for c in cuts]
+    return [c for c, s in zip(cuts, sides, strict=True) if not s or PARTS[part].scotland in s]
 
 
 def match(cuts: list[Cut], home: str) -> tuple[list[Cut], list[Cut]]:

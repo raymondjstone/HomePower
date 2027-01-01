@@ -49,6 +49,7 @@ DEFAULTS: dict[str, Any] = {
     "anker_rate_prices": False, "anker_battery_check": False, "eco_overlap_warn": False,
     "dno": "", "dno_postcode": "",   # power cuts the network operator lists for the postcode (#886): off without both ...
     "dno_all": False,                # ... or, with this, every cut it lists: no postcode needed (#887)
+    "dno_part": "",                  # ... in one part of its area only (core/powercuts.PARTS, #1366); empty: all of it
     # official weather warnings (#1358): off without a country; the place empty: Home Assistant's home location
     "warn_country": "", "warn_place": "", "warn_all": False, "warn_notify": False, "warn_level": 2,
     "power_step_w": 0,               # a power sensor is written again once it has moved by this much, or after a minute (#768; 0: any change)
@@ -93,7 +94,7 @@ STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_impo
             "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
             "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar",
             "quiet_start", "quiet_end", "voltage_entity", "divert_power_entity",
-            "bill_kwh_entity", "bill_cost_entity", "octopus_region", "preview_time", "heat_entities", "notify_routes", "dear_windows", "dno", "dno_postcode", "warn_country", "warn_place")
+            "bill_kwh_entity", "bill_cost_entity", "octopus_region", "preview_time", "heat_entities", "notify_routes", "dear_windows", "dno", "dno_postcode", "dno_part", "warn_country", "warn_place")
 
 
 class SettingsError(ValueError):
@@ -254,6 +255,10 @@ def clean(raw: dict[str, Any], currency: str = "") -> dict[str, Any]:
                     from .powercuts import DNOS
                     if out[k] and out[k] not in DNOS:
                         raise SettingsError(f"the network operator must be one of {', '.join(DNOS)} (or empty)")
+                if k == "dno_part":
+                    from .powercuts import PARTS
+                    if out[k] and out[k] not in PARTS:
+                        raise SettingsError(f"the part of the network operator's area must be one of {', '.join(PARTS)} (or empty)")
                 if k == "dno_postcode" and out[k]:
                     from .powercuts import postcode
                     try:
@@ -300,6 +305,8 @@ def clean(raw: dict[str, Any], currency: str = "") -> dict[str, Any]:
         raise SettingsError("quiet hours must start and end at different times")
     if out.get("dno") and out.get("dno_postcode") == "" and not out.get("dno_all"):
         raise SettingsError("looking up power cuts needs your postcode as well as your network operator, or the option to show every cut it lists")
+    if out.get("dno") and out.get("dno_part") and not _dno_part(out["dno_part"], out["dno"]):
+        raise SettingsError("the part of its area to list belongs to another network operator: pick one of yours, or all of its area")
     if "full_charge_days" in out and out["full_charge_days"] > 365:
         raise SettingsError("full_charge_days must be 0-365 days")
     if "warn_level" in out and not 2 <= out["warn_level"] <= 4:
@@ -593,6 +600,7 @@ class AppSettings:
     dno: str = ""                     # the network operator whose power cuts are looked up (core/powercuts.DNOS, #886) ...
     dno_postcode: str = ""            # ... for this postcode
     dno_all: bool = False             # ... or all of them, with a postcode or without (#887)
+    dno_part: str = ""                # ... in this part of its area only (core/powercuts.PARTS, #1366)
     warn_country: str = ""            # the country whose weather warnings are read (core/meteoalarm.COUNTRIES, #1358)
     warn_place: str = ""              # where the home is, "55.92, -3.3"; empty: Home Assistant's home location
     warn_all: bool = False            # every warning in the country too
@@ -693,7 +701,7 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         solar_curtail=bool(c["solar_curtail"]), anker_rate_prices=bool(c["anker_rate_prices"]),
         anker_battery_check=bool(c["anker_battery_check"]), eco_overlap_warn=bool(c["eco_overlap_warn"]),
         price_dear=c["price_dear"], dear_windows=parse_windows(c["dear_windows"]), export_price_dear=c["export_price_dear"],
-        export_price_cheap=c["export_price_cheap"], dno=_dno(c["dno"]), dno_postcode=_postcode(c["dno_postcode"]), dno_all=bool(c["dno_all"]),
+        export_price_cheap=c["export_price_cheap"], dno=_dno(c["dno"]), dno_postcode=_postcode(c["dno_postcode"]), dno_all=bool(c["dno_all"]), dno_part=_dno_part(c["dno_part"], c["dno"]),
         warn_country=_warn_country(c["warn_country"]), warn_place=_warn_place(c["warn_place"]), warn_all=bool(c["warn_all"]),
         warn_notify=bool(c["warn_notify"]), warn_level=min(4, max(2, _int_or(c["warn_level"], 2))),
     )
@@ -707,6 +715,12 @@ def _dno(v: str) -> str:
     """The network operator (#886); one that is not in the list (edited by hand) is off."""
     from .powercuts import DNOS
     return v if v in DNOS else ""
+
+
+def _dno_part(v: str, dno: str) -> str:
+    """A part of the operator's area (#1366); another operator's is none."""
+    from .powercuts import PARTS
+    return v if v in PARTS and PARTS[v].dno == dno else ""
 
 
 def _postcode(v: str) -> str:

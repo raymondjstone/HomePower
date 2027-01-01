@@ -199,6 +199,7 @@ export default (U) => {
         { k: "dno_postcode", t: "text", label: _t("settings.dno_postcode"), hint: _t("settings.dno_postcode_hint") },
         { k: "dno", t: "select", label: _t("settings.dno"), hint: _t("settings.dno_hint"), options: [["", _t("settings.dno_off")], ...Object.entries(this.live.dnos || {}).map(([k, n]) => [esc(k), esc(n)])], blank: true },
         { k: "dno_all", t: "bool", label: _t("settings.dno_all") },
+        { k: "dno_part", t: "select", label: _t("settings.dno_part"), hint: _t("settings.dno_part_hint"), options: [["", _t("settings.dno_part_all")], ...Object.entries(this.live.dno_parts || {}).map(([k, n]) => [esc(k), esc(n)])], blank: true },
         { k: "dno_limits", t: "note", label: _t("powercuts.uk_only") },
         { k: "dno_status", t: "powercuts" }]],
       [_t("settings.warnings"), "mdi:weather-lightning-rainy", "backup", [

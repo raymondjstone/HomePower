@@ -151,6 +151,24 @@ def test_what_it_means_for_a_home():
     assert pc.status(mine, near) == "cut" and pc.status(mine[2:], near) == "planned" and pc.status([], near) == "near" and pc.status([], []) == "clear"
 
 
+def test_one_part_of_an_operators_area():
+    """SSEN and Scottish Power each run a network in Scotland and one that is not (#1366)."""
+    cuts = [cut("skye", "IV51 9EU"), cut("wight", "PO30 1AA, PO30"), cut("glasgow", "G1 1AA"), cut("mersey", "L22 5PW"), cut("berwick", "TD15 1AA"), cut("border", "CA6 5AA"), cut("nowhere", "****"),
+            cut("cheshire", "CW12 4SN, WA7"), cut("powys", "SY23 3BU")]
+    def refs(part):
+        return [c["ref"] for c in pc.in_part(cuts, part)]
+    assert refs("") == refs("gone") == [c["ref"] for c in cuts]
+    assert refs("SHEPD") == refs("SPD") == ["skye", "glasgow", "berwick", "border", "nowhere"]        # (each operator has only its own; one with no postcode stays)
+    assert refs("SEPD") == refs("SPM") == ["wight", "mersey", "nowhere", "cheshire", "powys"]
+    assert pc.PART_NAMES["SHEPD"] == "SSEN: north Scotland" and pc.PART_NAMES["SPM"].startswith("SP Energy Networks: Merseyside")
+    s = build(clean({"dno": "SSEN", "dno_all": True, "dno_part": "SEPD"}))
+    assert (s.dno_part, build({}).dno_part, build({"dno": "SP", "dno_part": "SEPD"}).dno_part, build({"dno": "SP", "dno_part": "junk"}).dno_part) == ("SEPD", "", "", "")
+    for bad, why in (({"dno_part": "WALES"}, "part of the network operator's area must be"), ({"dno": "SP", "dno_all": True, "dno_part": "SEPD"}, "another network operator")):
+        with pytest.raises(SettingsError, match=why):
+            clean(bad)
+    assert "dno_part" not in export_setup([], [], [], [], {"dno": "SSEN", "dno_all": True, "dno_part": "SEPD"})["settings"]
+
+
 def test_planned_work_is_listed_soonest_first():
     work = [{**cut(d or "none", "G1 1AA", True, None), "start": d} for d in ("2026-12-29", None, "2026-12-27T09:00+00:00", "2026-12-28")]
     assert [c["ref"] for c in pc.in_order([*work, cut("fault", "G1 1AA")])] == ["fault", "2026-12-27T09:00+00:00", "2026-12-28", "2026-12-29", "none"]

@@ -36,6 +36,7 @@ show("settings");
 check(/Save your network operator/.test(R.getElementById("dno-box").textContent) && !R.querySelector('[data-act="powercuts-refresh"]'), "Settings, off: no Refresh button");
 check([...R.querySelectorAll("#st-dno option")].map((o) => o.value).join() === ",SSEN,SP,UKPN,NG,NPG,ENW" && R.getElementById("st-dno_postcode"), "the operators to pick from, and the postcode");
 const sec = R.getElementById("dno-box").closest(".card").textContent;
+check([...R.querySelectorAll("#st-dno_part option")].map((o) => o.value).join() === ",SHEPD,SEPD,SPD,SPM" && R.getElementById("st-dno_part").value === "", "the parts of SSEN's and Scottish Power's area, all of it to begin with (#1366)");
 check(/UK only/.test(sec) && /micro/.test(sec) && /Isle of Man/.test(sec), "Settings says it is UK only, without micro-DNOs or the Isle of Man");
 
 check(/Pick the right one/.test(sec) && /www\.powercut105\.com/.test(sec), "and that the wrong operator would never show a cut");
@@ -80,6 +81,11 @@ check(/DistrictsKY1, KY<2>/.test(text()) && R.querySelectorAll('[data-cut="PLAN"
 el.data.settings.dno_postcode = ""; el.data.settings.dno_all = true;
 view({ postcode: "", status: null, cuts: [], all: [far], total: 1 }); show("powercuts");
 check(R.querySelector('[data-tab="powercuts"]') && /Power cuts listed by SP Energy Networks: 1/.test(text()) && /None in the list/.test(text()) && !/listed for/.test(text()) && !/No list received/.test(text()), "no postcode: the whole list, nothing said about a home");
+check(!/Listed below/.test(text()), "all of its area: nothing said of a part");
+view({ postcode: "", status: null, cuts: [], all: [far], total: 9, part: "north <Scotland>" }); show("powercuts");      // one part of its area (#1366)
+check(/Power cuts listed by SP Energy Networks: 1/.test(text()) && /Listed below: north <Scotland> only, 1 of the 9 in the operator's whole list/.test(text()), "one part of its area: how many there, of how many in all");
+view({ all: [far], total: 9, part: "north Scotland" }); show("powercuts");
+check(/A power cut is listed for EH14 2BN/.test(text()) && /only, 1 of the 9/.test(text()) && !/whole list: 9/.test(text()), "with a postcode too, the total said once");
 view({ postcode: "", status: null, cuts: [], all: null, total: 0, received: null }); show("powercuts");
 check(/No list received yet/.test(text()), "no postcode and nothing received yet");
 el.data.settings.dno_postcode = "EH14 2BN"; view({});

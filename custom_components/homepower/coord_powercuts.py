@@ -37,7 +37,7 @@ class PowerCutsMixin:
         self._pc: dict[str, dict[str, Any]] = {}             # {operator: {asked, received, error, cuts}}
         self._pc_store: Store[dict[str, Any]] | None = None
         self._pc_busy = False
-        self._pc_all: tuple[tuple[str, float], list[dict[str, Any]]] | None = None      # the whole list as shown, and which one it is
+        self._pc_all: tuple[tuple[str, str, float], list[dict[str, Any]]] | None = None      # the whole list as shown, and which one it is
 
     def _pc_dno(self) -> str:
         """The operator to ask; "" while the feature is off (no operator, or neither a postcode nor every cut wanted)."""
@@ -136,14 +136,15 @@ class PowerCutsMixin:
                "next": local(row["asked"] + pc.AUTO_S) if row["asked"] is not None else None,
                "manual_from": local(last + pc.MANUAL_S) if last is not None else None,
                "status": None, "old": False, "total": 0, "cuts": [], "near": [], "near_count": 0,
-               "all": None}                                      # every cut in the list, with the option on
+               "all": None, "part": ""}                          # every cut in the list, with the option on, or those of one part of the area
         if got is not None:
             out.update(old=_time.time() - got > pc.OLD_S, total=len(row["cuts"]))
             if self.settings.dno_postcode:
                 mine, near = pc.match(row["cuts"], self.settings.dno_postcode)
                 out.update(status=pc.status(mine, near), cuts=[shown(c) for c in mine], near=[shown(c) for c in near[:pc.NEAR_SHOWN]], near_count=len(near))
             if self.settings.dno_all:
-                if self._pc_all is None or self._pc_all[0] != (dno, got):      # (made once for each list: a storm's is long, and this runs every cycle)
-                    self._pc_all = ((dno, got), [{**shown(c), "areas": c["areas"]} for c in pc.in_order(row["cuts"])])
-                out["all"] = self._pc_all[1]
+                part = self.settings.dno_part
+                if self._pc_all is None or self._pc_all[0] != (dno, part, got):      # (made once for each list: a storm's is long, and this runs every cycle)
+                    self._pc_all = ((dno, part, got), [{**shown(c), "areas": c["areas"]} for c in pc.in_order(pc.in_part(row["cuts"], part))])
+                out.update(all=self._pc_all[1], part=pc.PARTS[part].name if part else "")
         return out

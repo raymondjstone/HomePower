@@ -262,7 +262,7 @@ class BackupMixin:
                     new.update(clean({key: value}, str(data["settings"].get("currency") or entry.options.get("currency") or "")))
                 except SettingsError as err:
                     skipped.append(f"settings: {err}")
-            for pair in (("offpeak_start", "offpeak_end"), ("quiet_start", "quiet_end"), ("dno", "dno_postcode", "dno_all")):
+            for pair in (("offpeak_start", "offpeak_end"), ("quiet_start", "quiet_end"), ("dno", "dno_postcode", "dno_all", "dno_part")):
                 try:                   # (the checks between settings: a window's start and end, read together)
                     if any(k in new for k in pair):      # (one end alone is read with the other end already saved)
                         clean({k: new[k] if k in new else entry.options.get(k) or "" for k in pair})

@@ -16,7 +16,7 @@ from .core.alarm_help import explain
 from .core.clock import later
 from .core.octopus_live import REGION_NAMES as OCTOPUS_REGIONS
 from .core.meteoalarm import COUNTRY_NAMES
-from .core.powercuts import DNO_NAMES
+from .core.powercuts import DNO_NAMES, PART_NAMES
 from .core.device_details import pack_fields
 from .core.insights import RECENT_WEEKS
 from .core.models import Actual, Mode, battery_pv_used
@@ -803,7 +803,7 @@ class ReportsMixin:
             "shadow": {a.config.device_id: v for a in self.adapters       # (monitor-only ones: a controlled battery's is history)
                        if not a.config.extra.get("control_enabled", True) and (v := self.shadow.view(a.config.device_id, now))},
             "trials": self.trials_view(now), "big_loads": self._big_loads(), "goal_ranges": self._goal_ranges(now, actuals),
-            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates), "update": self._safe_update_view(), "powercuts": self._safe_powercuts_view(), "dnos": DNO_NAMES, "warnings": self._safe_warnings_view(), "warn_countries": COUNTRY_NAMES, "pushover_service": self.pushover_service(), "voice_note": getattr(self, "voice_note", None), "pushover_sounds": _pushover_sounds(),
+            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates), "update": self._safe_update_view(), "powercuts": self._safe_powercuts_view(), "dnos": DNO_NAMES, "dno_parts": PART_NAMES, "warnings": self._safe_warnings_view(), "warn_countries": COUNTRY_NAMES, "pushover_service": self.pushover_service(), "voice_note": getattr(self, "voice_note", None), "pushover_sounds": _pushover_sounds(),
             "bad_data": self.bad_data.view({a.config.device_id: a.config.name for a in self.adapters}) if self.settings.bad_periods else None,
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "left_out_weeks": self.health.left_out(a.config.device_id),

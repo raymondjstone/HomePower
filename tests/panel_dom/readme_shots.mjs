@@ -117,10 +117,10 @@ const CUTS = [
   cut("INCD-100198", "Glasgow", ["G12", "G13"], { state: "on_way", customers: 112, reported: at(150), fix: at(-60), message: "We are aware of a power cut in this area. Our engineers are on their way." }),
   cut("INCD-100187", "Kilmarnock", ["KA1"], { customers: 8, reported: at(210), message: "We are looking into a power cut in this area." }),
   cut("PLAN-20455", "Dumfries", ["DG1"], { planned: true, state: "planned", customers: 23, start: at(-18 * 60), fix: at(-23 * 60), message: "Planned work on overhead lines. The power will be off while our engineers carry it out safely." })];
-Object.assign(g.settings, { dno: "SP", dno_postcode: "EH14 2BN", dno_all: true });
+Object.assign(g.settings, { dno: "SP", dno_postcode: "EH14 2BN", dno_all: true, dno_part: "SPD" });
 const { areas: _areas, ...mine } = CUTS[0];
 lv.powercuts = { dno: "SP", name: "SP Energy Networks", site: "https://powercuts.spenergynetworks.co.uk/", postcode: "EH14 2BN", received: at(12), asked: at(12), next: at(-48), manual_from: at(11),
-  error: "", busy: false, status: "cut", old: false, total: CUTS.length, cuts: [mine], near: [], near_count: 0, all: CUTS };
+  error: "", busy: false, status: "cut", old: false, total: CUTS.length + 5, cuts: [mine], near: [], near_count: 0, all: CUTS, part: "central and southern Scotland" };
 
 // the Weather tab: made-up warnings of a made-up service (#1358)
 const wx = (id, level, type, event, begin, end, x) => ({ id, level, type, event, headline: "", sender: "Example Weather Service", updated: false, height: false, sent: at(200), onset: at(begin), expires: at(end), begun: begin > 0,

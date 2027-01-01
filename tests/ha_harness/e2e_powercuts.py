@@ -196,8 +196,18 @@ async def main():
     coord.apply_settings({"dno": "SP", "dno_all": True})
     v = coord.view()["powercuts"]
     assert v["status"] is None and v["cuts"] == v["near"] == [] and len(v["all"]) == v["total"] == 3 and len(asked) == n + 2, v
-    coord.apply_settings({"dno": "SP", "dno_postcode": HOME})
-    assert coord.powercuts_view()["all"] is None
+    # ---- one part of the operator's area (#1366): the list kept to it, a cut for the home's own postcode shown all the same
+    assert v["part"] == "" and set(coord.view()["dno_parts"]) == set(pc.PARTS)
+    coord.apply_settings({"dno": "SP", "dno_all": True, "dno_part": "SPM"})
+    assert coord.powercuts_view()["all"] == [] and coord.powercuts_view()["total"] == 3 and coord.powercuts_view()["part"] == pc.PARTS["SPM"].name
+    coord.apply_settings({"dno": "SP", "dno_postcode": HOME, "dno_all": True, "dno_part": "SPM"})
+    v = coord.powercuts_view()
+    assert [c["ref"] for c in v["cuts"]] == ["A"] and v["all"] == [] and v["status"] == "cut", v
+    coord.apply_settings({"dno": "SP", "dno_postcode": HOME, "dno_all": True, "dno_part": "SPD"})
+    assert len(coord.powercuts_view()["all"]) == 3 and len(asked) == n + 2             # the list is not asked for again
+    print("part      : one network of the operator's two")
+    coord.apply_settings({"dno": "SP", "dno_postcode": HOME, "dno_part": "SPD"})
+    assert coord.powercuts_view()["all"] is None and coord.powercuts_view()["part"] == ""
     coord.apply_settings({"dno": "NPG", "dno_postcode": HOME, "dno_all": True})
 
     # ---- where the home is stays out of what is made for sharing
@@ -217,6 +227,8 @@ async def main():
     assert "needs your postcode" in (await call("homepower/settings/save", settings={"dno": "SP"}))[1]
     object.__setattr__(entry, "options", {"auto_discover": False, "dno": "SP", "dno_all": True})
     assert "needs your postcode" in (await call("homepower/settings/save", settings={"dno_all": False}))[1]
+    object.__setattr__(entry, "options", {"auto_discover": False, "dno": "SSEN", "dno_all": True, "dno_part": "SHEPD"})
+    assert "another network operator" in (await call("homepower/settings/save", settings={"dno": "SP"}))[1]
     assert "Isle of Man" in (await call("homepower/settings/save", settings={"dno": "SP", "dno_postcode": "IM1 1AA"}))[1]
     print("settings  : refused with the reason")
     await h.stop()

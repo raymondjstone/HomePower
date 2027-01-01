@@ -189,8 +189,8 @@ What people set HomePower up to do, and where each is described:
   the reserve set in each battery itself can be changed on its card.
   See [Modes, scenes and overrides](#modes-scenes-and-overrides).
 - **Know about a power cut or bad weather:** a tab with the cuts your network operator lists for your postcode (UK only), and one
-  with the official weather warnings for your home (39 countries), sent to your phone or Pushover if you want. Each is off until you
-  set it up. See [Power cuts in your area](#power-cuts-in-your-area-uk-only) and [Weather warnings](#weather-warnings).
+  with the official weather warnings for your home (39 countries), which can also be sent to your phone or Pushover. Each is off
+  until you set it up. See [Power cuts in your area](#power-cuts-in-your-area-uk-only) and [Weather warnings](#weather-warnings).
 - **Never import, or never export past a limit:** one battery follows the grid meter to hold import at 0 W, and the
   import / export limits cap the house. See [Limits and protection](#limits-and-protection).
 - **Manage batteries from two makers as one:** an Anker and an EcoFlow side by side, sharing one plan and one set of
@@ -1631,7 +1631,7 @@ Optional and off by default (#886). In **Settings > Backup & loads > Power cuts*
 planned or not, that the operator lists for your postcode, with the expected time back, and others in the same district.
 Pick the right operator ([find yours](https://www.powercut105.com/) with your postcode): another one's list never has your postcode in it.
 
-![Settings, Power cuts: postcode, network operator, the option to show every cut, when a list was last received, and Refresh now](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/powercuts-settings.png)
+![Settings, Power cuts: postcode, network operator, the option to show every cut and in which part of its area, when a list was last received, and Refresh now](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/powercuts-settings.png)
 
 **UK only**, and only the six regional operators: Scottish and Southern (SSEN), SP Energy Networks, UK Power Networks,
 National Grid Electricity Distribution, Northern Powergrid and Electricity North West. **Not covered:** independent (micro)
@@ -1641,6 +1641,10 @@ Islands.
 - The postcode can be typed with or without its space, in capitals or not.
 - **Show every live fault and planned cut** (#887, off by default) lists all of the operator's cuts on the tab, live faults and
   planned ones apart, each with its districts; your own postcode's stay at the top. No postcode is needed with it on.
+- **Which part of its area to list** (#1366), for the two operators that each run two networks far apart: SSEN's north Scotland or
+  central southern England, and SP Energy Networks' central and southern Scotland or Merseyside, Cheshire, north and mid Wales. The
+  list of every cut then holds that part only, and says how many there are in all. A cut for your own postcode always shows, and so
+  does one the operator gives no postcode for.
 - The list comes straight from the operator, with no service in between. Its whole list is read and searched here, so your
   postcode is not sent; it is also left out of the debug file, the diagnostics download and a setup copy.
 - It is read at most **once an hour**. **Refresh now**, on the tab and in Settings, reads it at once, at most **once a minute**.
@@ -1726,7 +1730,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Alerts & heads-ups | Extra notify service, battery full, battery low level, cheap-rate-soon warning and its level, daily summary time, weekly digest, monthly report, clocks about to change, quiet hours for phone messages |
 | Pushover | Send alerts by Pushover, its user key and API token (not needed with Home Assistant's own Pushover integration), device, sound and priority |
 | Solar surplus | The switch to run, export needed (50 W at least; a cleared box means the usual 500 W), minimum home battery charge, a number that follows the spare solar (a diverter's power) |
-| Power cuts (UK only) | Your postcode, your network operator, show every live fault and planned cut. See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
+| Power cuts (UK only) | Your postcode, your network operator, show every live fault and planned cut, which part of its area to list (SSEN and SP Energy Networks). See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
 | Weather warnings | Your country, where the home is (empty: Home Assistant's home location), show every warning in the country, messages and the level they start at. See [Weather warnings](#weather-warnings) |
 | EcoFlow | Live feed (see below) |
 | Anker app | Fill blank prices from the rate plan in the app, wait for the battery's own answer when a schedule is saved |
