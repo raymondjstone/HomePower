@@ -1596,8 +1596,8 @@ sessions).
 **Backup & restore** (panel > Settings) saves batteries, schedules, goals, scenes and settings to a file and restores them.
 EcoFlow keys are only included if you tick the box.
 
-**Setup copy** (panel > Settings, #420): a file with your schedules, goals, scenes and settings but no addresses, keys
-or Pushover details, to set up another house or start again. Restored on another Home Assistant, its batteries are
+**Setup copy** (panel > Settings, #420): a file with your schedules, goals, scenes and settings but no addresses, keys,
+Pushover details, postcode or Octopus region, to set up another house or start again. Restored on another Home Assistant, its batteries are
 matched to that one's by name (else by model, where it has only one of that model); schedules and goals for batteries
 not found there are left out and listed, and so are settings naming an entity or notify service that Home Assistant does
 not have (its own choice is kept). Batteries, meters and sockets are not copied.

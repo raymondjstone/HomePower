@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 SECRET_SETTINGS = ("pushover_user", "pushover_token")
-HOME_SETTINGS = ("dno", "dno_postcode", "dno_all")         # where this house is (#886): neither another house's nor to be shared
+HOME_SETTINGS = ("dno", "dno_postcode", "dno_all", "octopus_region")     # where this house is (#886, #1314): neither another house's nor to be shared
 KIND = "homepower_setup"
 
 
@@ -54,7 +54,7 @@ def remap(data: dict[str, Any], ours: list[dict[str, Any]]) -> tuple[dict[str, A
     whose batteries are all missing left out (said in the second part). No batteries, meters or sockets are added."""
     ids = match(data.get("batteries") or [], ours)
     notes: list[str] = []
-    out: dict[str, Any] = {"homepower_export": 1, "settings": data.get("settings") if isinstance(data.get("settings"), dict) else {},
+    out: dict[str, Any] = {"homepower_export": 1, "settings": {k: v for k, v in s.items() if k not in HOME_SETTINGS} if isinstance(s := data.get("settings"), dict) else {},
                            "scenes": data.get("scenes") or [], "devices": [], "meters": [], "sockets": []}
     names = {str(b.get("device_id")): str(b.get("name") or b.get("device_id")) for b in data.get("batteries") or [] if isinstance(b, dict)}
     zid = out["settings"].get("zero_import_device")
