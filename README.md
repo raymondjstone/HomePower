@@ -1686,7 +1686,7 @@ North Macedonia, Norway, Poland, Portugal, Romania, Serbia, Slovakia, Slovenia, 
 - **Show every warning in the country** (off by default) lists the others too, below your own.
 
 **Messages (off by default).** *Send me a message about warnings for my home* sends them where your other alerts go: on screen, to your
-notify service, and by **Pushover** if *Send alerts by Pushover* is on. To have them by Pushover only, add the line `weather: pushover` to
+notify service, and by **Pushover** if *Also send alerts to Pushover* is on. To have them by Pushover only, add the line `weather: pushover` to
 [*Who gets which messages*](#messages-and-alerts). Choose the level they start at: yellow, orange (amber in the UK) or red.
 
 - A warning that is **updated** is followed as the same one: its new message takes the place of the old one on screen, and is sent again
@@ -1752,7 +1752,7 @@ battery. It has not been tested against a live EcoFlow account.
 
 | Option | Meaning |
 |---|---|
-| **Add a battery** | Name and model, then how to reach it: an address and port (Anker, EcoFlow local; *reverse sign* for a battery whose charge and discharge are the wrong way round), EcoFlow region and developer keys then the battery, a unit ID and register map (generic Modbus), the battery's own connection fields (address, port, unit ID, model, login, MQTT device id: AlphaESS, APsystems, FoxESS, HomeWizard, Hoymiles, Huawei, Indevolt, Marstek, Sessy, Sigenergy, SolarEdge, Solis, SolaX, Sungrow, Sunsynk / Deye, Victron, Zendure), or the Home Assistant entities to use (Tesla Powerwall, GoodWe, Anker Solarbank 2 / 3, Zendure through Zendure-HA, EcoFlow through EcoFlow-Cloud, or any other). Then capacity, highest charge and discharge power, lowest charge, and whether HomePower may control it |
+| **Add a battery** | Name and model, then how to reach it: an address and port (Anker, EcoFlow local; *Reverse the charge/discharge sign* for a battery whose charge and discharge are the wrong way round), EcoFlow region and developer keys then the battery, a unit ID and register map (generic Modbus), the battery's own connection fields (address, port, unit ID, model, login, MQTT device id: AlphaESS, APsystems, FoxESS, HomeWizard, Hoymiles, Huawei, Indevolt, Marstek, Sessy, Sigenergy, SolarEdge, Solis, SolaX, Sungrow, Sunsynk / Deye, Victron, Zendure), or the Home Assistant entities to use (Tesla Powerwall, GoodWe, Anker Solarbank 2 / 3, Zendure through Zendure-HA, EcoFlow through EcoFlow-Cloud, or any other). Then capacity, highest charge and discharge power, lowest charge, and whether HomePower may control it |
 | **Allow / stop control** | Whether HomePower sends commands to a battery |
 | **Add / change / remove a schedule** | Name, batteries, mode, start and end time, power, stop level, days, a condition entity (with the times, or instead of them), where charging comes from (grid, solar, both), and enabled |
 | **Add / remove a goal** | Name, batteries, the charge level and time to reach it, days, and whether to use less grid energy when solar is forecast |
