@@ -576,9 +576,58 @@ def test_the_sun_is_not_let_go_by_the_charge_cap_while_that_is_enough():
 
 
 def test_in_a_grid_event_with_importing_paid_none_is_held_to_sell_its_sun():
-    a = own_control("a", 0.0, soc=100)
-    r = compute(World(now=T0, devices=[a], grid_w=-2000.0, settings=Settings(paid_import=True), grid_event=True, price_now=-.05))
-    assert "spare solar" not in r.reasons.get("a", ""), r
+    for price, held in ((-.05, False), (.1, True)):
+        r = compute(World(now=T0, devices=[no_discharge_order("a", soc=90)], grid_w=-2000.0, settings=Settings(paid_import=True), grid_event=True, price_now=price))
+        assert ("spare solar" in r.reasons.get("a", "")) is held, r
+
+
+@pytest.mark.parametrize("asked, want", [(5000, 1500), (None, 1500), (1200, 1200)])
+def test_one_whose_sun_fills_its_inverter_is_not_told_more_while_it_gives_less(asked, want):
+    """It was trimmed to 1,500 W, and gives 1,000 W beside 3,900 W of sun: told 5,000 again, it would give all of that once the sun goes (#1377)."""
+    a = own_control("a", -1000.0, soc=80, commanded=Mode.DISCHARGE)
+    a = replace(a, actual=replace(a.actual, set_power_w=1500, pv_w=3900.0))
+    sch = [ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(Mode.DISCHARGE, asked))]
+    r = compute(World(now=T0, devices=[a], grid_w=-3000.0, schedules=sch, settings=Settings(export_limit_w=5000)))
+    assert r.wants["a"].mode is Mode.DISCHARGE and r.wants["a"].power_w == want, r
+
+
+@pytest.mark.parametrize("sold, house, most, is_held", [(3000, 300.0, 3000, True), (3000, 2500.0, 3000, False), (3000, 300.0, 800, False), (800, -1000.0, 3000, False)])
+def test_what_it_would_take_of_a_sale_is_what_is_left_of_it(sold, house, most, is_held):
+    """300 W of its own sun: held only where it would take over 900 W of what is sold (#1385)."""
+    d = no_discharge_order("a", 300.0, most=most)
+    a = replace(d, actual=replace(d.actual, pv_w=300.0))
+    b = own_control("b", -float(sold), soc=80, commanded=Mode.DISCHARGE, most=sold)
+    r = compute(World(now=T0, devices=[a, b], grid_w=house - sold, settings=Settings(), grid_event=True))
+    assert ("a" in r.wants and r.wants["a"].mode is Mode.HOLD) is is_held, r
+
+
+@pytest.mark.parametrize("grid, shaves", [(4600.0, True), (4200.0, False)])
+def test_what_a_charging_battery_takes_from_its_own_panels_is_not_taken_from_the_house(grid, shaves):
+    """2,000 W into it, 1,500 of that from its own panels: 500 W of the import is its charging, the rest is the house (#821)."""
+    a = own_control("a", 2000.0, soc=40, commanded=Mode.CHARGE)
+    a = replace(a, actual=replace(a.actual, pv_w=1500.0))
+    sch = [ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(Mode.CHARGE, 2000))]
+    r = compute(World(now=T0, devices=[a, own_control("b", 0.0, soc=80)], grid_w=grid, schedules=sch, settings=Settings(peak_shaving=True, import_limit_w=4000)))
+    assert ("b" in r.wants and r.wants["b"].mode is Mode.DISCHARGE) is shaves, r
+
+
+def test_what_others_are_told_to_give_is_part_of_the_cap():
+    """b gives the 2,000 W of its schedule, so 500 W of 2,500 are left to tell a, which gives 3,000 by itself (#1380)."""
+    sch = [ScheduleEntry("s", frozenset(["b"]), time(0), time(23), Desired(Mode.DISCHARGE, 2000))]
+    r = compute(World(now=T0, devices=[own_control("a", -3000.0, soc=60, most=3000), own_control("b", -2000.0, soc=60, commanded=Mode.DISCHARGE)], grid_w=4000.0, schedules=sch,
+                      settings=Settings(peak_shaving=True, import_limit_w=4000, discharge_cap_w=2500)))
+    assert "a" not in r.wants and r.wants["b"].power_w == 2000, r
+
+
+@pytest.mark.parametrize("power, pv, held", [(1000.0, 1000.0, True), (1500.0, 100.0, False)])
+def test_sun_that_another_battery_stores_counts_as_going_out_for_one_held_to_sell_it(power, pv, held):
+    """Only what comes from its own panels, not what it takes from the house (#1374)."""
+    x = own_control("x", power, soc=30)
+    x = replace(x, actual=replace(x.actual, pv_w=pv), controllable=False)
+    d = own_control("d", 0.0, soc=80, commanded=Mode.HOLD)
+    r = compute(World(now=T0, devices=[x, d], grid_w=300.0 + power - pv, price_now=.3, buyback_price=.1, export_price_now=.3, export_better=True,
+                      day_plan=DayPlan([], .12, room_wh=0.0), settings=Settings(export_discharge=True)))
+    assert ("a" not in r.wants) and (r.reasons.get("d", "") == "held: spare solar earns more going out now than stored") is held, r
 
 
 @pytest.mark.parametrize("lately", [False, True])

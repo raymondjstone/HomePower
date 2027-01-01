@@ -1142,7 +1142,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                    {x[0] for x in first if by_id[x[0]].commanded is Mode.DISCHARGE}, {x[0] for x in first if by_id[x[0]].commanded is Mode.HOLD})
                 for did in by_self:
                     let_go(did, "peak shaving (own control)")
-                cands, first = [x for x in cands if x[0] not in by_self], [x for x in first if x[0] not in by_self]
+                first = [x for x in first if x[0] not in by_self]
             shaved = peak_shave(drawn, S.import_limit_w, first)
             cap_left = (S.discharge_cap_w or 10 ** 9) - sum(told_w.values()) - sum(shaved.values())
             for did, p in peak_shave(drawn - to_come + sum(x[1] for x in first) - sum(shaved.values()), S.import_limit_w, later).items():
