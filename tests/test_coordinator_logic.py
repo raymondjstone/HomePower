@@ -2235,3 +2235,22 @@ def test_a_forecast_sensor_not_refreshed_since_midnight_speaks_of_the_day_before
     me.manager.forecast_days.clear()
     assert given(at(20, 0), {"m": 7}, at(19, 23)) == {day(20): 7.0}                            # the sensor chosen in Settings, which is "tomorrow"
     assert given(at(20, 1), {"m": 2}, at(20, 1, 0)) == {day(20): 7.0, day(21): 2.0}
+
+
+def test_an_order_its_own_reading_does_not_show_yet():
+    """(#1352)"""
+    st = types.SimpleNamespace(last_apply=100.0, last_applied=Desired(Mode.DISCHARGE, 800))
+    c = types.SimpleNamespace(_snap=types.SimpleNamespace(devices={"a": st}))
+    told = lambda at: Coord._told_since(c, "a", at)  # noqa: E731
+    assert told(90.0) == told(40.0) == 800 and told(100.5) is None       # read after it: shown already
+    assert told(39.0) is None                                            # a battery that says nothing for so long is not waited for
+    st.last_applied = Desired(Mode.CHARGE, 700)
+    assert told(90.0) == -700
+    st.last_applied = Desired(Mode.HOLD)
+    assert told(90.0) == 0
+    st.last_applied = Desired(Mode.AUTO, 800)
+    assert told(90.0) is None
+    st.last_applied = Desired(Mode.CHARGE)
+    assert told(90.0) is None
+    st.last_applied = None
+    assert told(90.0) is None and Coord._told_since(c, "gone", 90.0) is None

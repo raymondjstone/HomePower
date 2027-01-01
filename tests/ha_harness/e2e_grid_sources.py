@@ -223,6 +223,20 @@ async def main():
     inputs._time = real_time
     coord.__dict__.pop("_house_sums", None)
 
+    # a battery's order that its own reading is from before reaches the grid correction and the engine (#1352)
+    from custom_components.homepower import coordinator as co
+    from custom_components.homepower.core.models import Desired, Mode
+    st, seen = coord._snap.devices["sb"], {}
+    was = (st.last_apply, st.last_applied, coord._power_ages, coord._grid_lag.now_w, co.compute)
+    st.last_apply, st.last_applied = time.monotonic() - 5, Desired(Mode.DISCHARGE, 750)
+    coord._power_ages = lambda *_a: {"sb": 20.0}
+    co.compute = lambda w: seen.setdefault("world", w) and was[4](w)
+    coord._grid_lag.now_w = lambda *a, told=None, **k: (seen.update(told=told) if told else None, was[3](*a, **k))[1]
+    order = st.last_apply
+    await coord.async_refresh()
+    assert seen["told"]["sb"] == order and {d.config.device_id: d.told_w for d in seen["world"].devices}["sb"] == 750, seen
+    st.last_apply, st.last_applied, coord._power_ages, coord._grid_lag.now_w, co.compute = was
+
     # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed
     from homeassistant.helpers import entity_registry as er
     from homeassistant.helpers import device_registry as dr

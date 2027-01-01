@@ -1464,3 +1464,14 @@ def test_one_held_until_there_is_room_stays_held_to_the_end_of_the_half_hour():
     r = compute(replace(world([d], grid_w=300, goals=[Goal("g", frozenset(), 85, time(5, 0), source="grid")], rates=rates), now=start + timedelta(minutes=10)))
     assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, r.wants
     assert [(a.start.hour, a.start.minute, a.power_w) for a in r.allocs][0] == (4, 10, 150), r.allocs        # (planned it is)
+
+
+def test_zero_import_goes_half_way_while_its_own_reading_is_older_than_its_order():
+    """Else two answers take turns for good beside a battery that follows the meter by itself (#1352)."""
+    zi = Settings(import_limit_w=None, zero_import_device="a")
+    a = dev("a", power=-1000)
+
+    def asked(told):
+        return compute(world([replace(a, told_w=told)], settings=zi, grid_w=1000)).wants["a"]
+    assert asked(None).power_w == 2000 and asked(0).power_w == 1000 and asked(-2000).mode is Mode.HOLD
+    assert compute(world([replace(a, told_w=500)], settings=zi)).wants["a"].mode is Mode.HOLD            # no meter reading: held

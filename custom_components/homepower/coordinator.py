@@ -34,7 +34,7 @@ from .core.steady import POWER_GAP_S, Steady
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
 from .core.sanity import ChargeWatch, CommandBudget, HoldWatch, RateLearner, next_unconfirmed
-from .core.grid_lag import GridLag
+from .core.grid_lag import BEHIND_S, GridLag
 from .core.reconcile import Decision, decide, in_words, materially_different
 from .core.schedule import ScheduleEntry
 from .core.settings import AppSettings, build as build_settings, damaged as damaged_settings
@@ -732,6 +732,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             return None
         return st.desired.mode
 
+    def _told_since(self, did: str, read_at: float) -> int | None:
+        """Its last order (W, + discharging), where its own reading is from before it (#1352)."""
+        st = self._snap.devices.get(did)
+        if st is None or st.last_apply is None or st.last_applied is None or not read_at <= st.last_apply <= read_at + BEHIND_S:
+            return None
+        mode, w = st.last_applied.mode, st.last_applied.power_w
+        return 0 if mode is Mode.HOLD else None if w is None or mode is Mode.AUTO else w if mode is Mode.DISCHARGE else -w
+
     def _sends(self) -> bool:
         """Does it send any battery anything now: not paused, no test run, and one of them under control (#1244)?"""
         return not self.paused and not self.settings.dry_run and any(a.config.extra.get("control_enabled", True) for a in self.adapters)
@@ -804,17 +812,20 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._observe_temp(now)
         grid = self._grid_w(actuals)
         clock = _time.monotonic()
-        self._grid_lag.note(clock, actuals, self._power_ages(adapters, clock))
+        ages = self._power_ages(adapters, clock)
+        self._grid_lag.note(clock, actuals, ages)
+        told = {did: st.last_apply for did, st in self._snap.devices.items() if st.last_apply is not None}
         # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
         self._grid_lag.learn(self.grid_source or "", grid, *self._grid_taken(clock))
         steer = self._grid_lag.now_w(grid, *self._grid_taken(clock))
         self.grid_shift = 0.0 if grid is None or steer is None else steer - grid
+        steer = self._grid_lag.now_w(grid, *self._grid_taken(clock), told=told)        # (from the moment of the batteries' own readings, #1352)
         if grid is not None:
             self._grid_last = (grid, self._grid_taken(clock))
         elif self._grid_last is not None:                    # missing for a reading or two: the last one stands in, that much older (#1185)
             last, (age, seen, span) = self._grid_last
             if clock - seen <= POWER_GAP_S and (age or 0.0) + clock - seen <= GRID_STALE_AFTER_S:
-                steer = self._grid_lag.now_w(last, (age or 0.0) + clock - seen, clock, span)
+                steer = self._grid_lag.now_w(last, (age or 0.0) + clock - seen, clock, span, told=told)
         self.solar_ext_w = self._ext_solar(actuals)
         rates = self._rates()
         self.profile.away = self._away_long(now)           # the use of an empty house is no usual use (#1336)
@@ -856,7 +867,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                            self._snap.devices[a.config.device_id].guard_held,
                            bool(a.config.extra.get("control_enabled", True)), self._has_solar(a.config),
                            heats=bool(a.config.extra.get("self_heats")) and self.heat_watch.allowed(a.config.device_id, mono),
-                           kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id),
+                           kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id), told_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0)),
                            out=bool(a.config.extra.get("control_enabled", True)) and (actuals[a.config.device_id].protected or self.link(a.config.device_id) == "offline")) for a in adapters],
             export_better=self._export_better(rates, now),
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),

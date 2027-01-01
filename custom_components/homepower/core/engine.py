@@ -51,6 +51,7 @@ class DevIn:
     kept_pct: int = 0           # what its own backup reserve keeps back from everyday use (#790)
     out: bool = False           # takes no orders now: offline for a while, or protecting itself (#1051)
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
+    told_w: int | None = None       # its last order (W, + discharging), while its own reading is from before it (#1352)
 
 
 @dataclass
@@ -246,6 +247,10 @@ def _zero_import(w: World, dev: DevIn) -> Desired:
         max_discharge_w=caps.max_discharge_w, max_charge_w=caps.max_charge_w, current_set_w=signed_cur,
         other_discharge_w=sum(max(0.0, -(o.actual.power_w or 0.0)) for o in w.devices if o is not dev and o.actual.online),
     )
+    if sp is not None and dev.told_w is not None:
+        # worked out from before its last order: half way there, or two such answers take turns for good beside a battery that
+        # follows the meter by itself (#1352)
+        sp = round((sp + dev.told_w) / 2)
     return desired_for(sp, caps, act.soc)
 
 
