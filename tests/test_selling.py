@@ -9,7 +9,7 @@ from core.engine import DevIn, Settings, World, compute
 from core.goals import Goal
 from core.grid import export_guard
 from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
-from core.rates import Slot
+from core.rates import RateTable, Slot
 from core.schedule import ScheduleEntry
 from datetime import time
 
@@ -307,3 +307,26 @@ def test_one_held_for_spare_solar_is_not_let_go_while_another_stores_its_own_sun
     # c is charged by a schedule: that sun is not spare
     charge = ScheduleEntry("s", frozenset(["c"]), time(0), time(23), Desired(Mode.CHARGE, 2900), source="grid")
     assert not a_is(b("a", 0.0, 300.0, True), b("c", 2900.0, 2900.0, told=Mode.CHARGE), 600.0, schedules=[charge])
+
+
+@pytest.mark.parametrize("first", ["a", "b"])
+def test_a_schedule_keeps_its_room_under_a_total_limit_whichever_battery_was_added_first(first):
+    """2,500 W for both: the schedule's 500 W, and what is left is sold (#1376). A lower priority number still goes before."""
+    def orders(**prio):
+        devs = [DevIn(DeviceConfig(k, k, "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), extra={"control_enabled": True}, priority=prio.get(k, 0)),
+                      Actual(online=True, soc=80, power_w=0.0), controllable=True) for k in ("a", "b")]
+        s = ScheduleEntry("s", frozenset(["b"]), time(0), time(23), Desired(Mode.DISCHARGE, 500))
+        r = compute(World(now=T0, devices=sorted(devs, key=lambda d: d.config.device_id != first), settings=Settings(export_discharge=True, discharge_cap_w=2500),
+                          schedules=[s], price_now=.25, buyback_price=.08, export_price_now=.2, grid_w=300.0))
+        return {k: (x.mode, x.power_w) for k, x in r.wants.items()}
+    assert orders() == {"a": (Mode.DISCHARGE, 2000), "b": (Mode.DISCHARGE, 500)}
+    assert orders(b=1) == {"a": (Mode.DISCHARGE, 2500), "b": (Mode.HOLD, None)}
+
+
+@pytest.mark.parametrize("first", ["a", "b"])
+def test_a_goal_keeps_its_room_under_the_charge_limit_beside_one_taking_in_spare_solar(first):
+    devs = [DevIn(DeviceConfig(k, k, "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                  Actual(online=True, soc=30, power_w=0.0), controllable=True) for k in ("a", "b")]
+    r = compute(World(now=T0, devices=sorted(devs, key=lambda d: d.config.device_id != first), settings=Settings(zero_import_device="a", charge_cap_w=2500),
+                      goals=[Goal("g", frozenset(["b"]), 90, time(14))], rates=RateTable(PRICES, None, None), price_now=.25, grid_w=-2900.0))
+    assert r.reasons["b"].startswith("goal 'g'") and r.wants["b"].mode is Mode.CHARGE and r.wants["b"].power_w >= 2400, r

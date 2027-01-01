@@ -141,6 +141,7 @@ WAIT_ROOM = 4
 LAST_PTS = 1.25            # a point of charge, with what is lost charging it
 TOP_UP_PTS = 5              # while importing pays, a battery without Hold is filled again once it is this far below full
 EXPORT_REASON = "paid export"
+ASKED_REASONS = ("schedule '", "goal '", "backup reserve")
 SUN_AGAIN = timedelta(hours=20)      # a goal due no sooner than this has a day's sun before it
 OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its power may be cut back when it is held: left to charge it
 EVENT_REASON = "grid event"
@@ -1255,8 +1256,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # ---- 6. overall caps across everything combined
     asked = dict(res.wants)
     res.wants.update(apply_totals(
-        # (what the user asked of a battery by hand comes before what is worked out for the others, #926)
-        {k: (v, by_id[k].config.caps, (res.reasons[k] != "manual override", by_id[k].config.priority)) for k, v in res.wants.items()},
+        # (what the user asked of a battery by hand comes before what is worked out for the others, #926; with the same priority number a
+        # schedule, a goal or the backup reserve does too: not whichever battery was added first, #1376)
+        {k: (v, by_id[k].config.caps, (res.reasons[k] != "manual override", by_id[k].config.priority, not res.reasons[k].startswith(ASKED_REASONS)))
+         for k, v in res.wants.items()},
         ceiling_w,
         S.discharge_cap_w,
     ))

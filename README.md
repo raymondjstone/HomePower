@@ -1343,7 +1343,7 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
   above its own backup reserve where that is higher (read from Anker, EcoFlow STREAM, Tesla, FoxESS, Huawei, Sigenergy, Sungrow, SolarEdge and Victron batteries).
   Paid export, holding for dearer hours, goals that follow your usual use and the overnight charge size leave that reserve out too.
 - **Priority:** when a total power limit does not leave enough for every battery, the one with the lower priority number gets
-  its power first. To keep a battery until the others have run down, use the Reserve role:
+  its power first. With the same number, a schedule or goal comes before what HomePower does by itself (paid export, say, or taking in spare solar). To keep a battery until the others have run down, use the Reserve role:
 - **Reserve battery:** give a battery the *Reserve* role and it is held back until the everyday batteries have run down.
   Needs control allowed and a battery that supports Hold; solar still charges it.
 - **Zero-import battery:** one battery can be chosen to keep grid import at 0 W whenever nothing else applies to it. (Not a
