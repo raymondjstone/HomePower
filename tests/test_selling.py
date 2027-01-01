@@ -526,3 +526,56 @@ def test_what_a_discharge_schedule_sells_does_not_go_into_another_battery(on, pr
     r = compute(World(now=T0, devices=[a, b], grid_w=0.0, schedules=[ScheduleEntry("s", frozenset(["b"]), time(0), time(23), Desired(Mode.DISCHARGE, 2800))],
                       price_now=.3, buyback_price=.1, export_price_now=price, export_better=price > .1, settings=Settings(export_discharge=on, export_limit_w=3600)))
     assert ("a" in r.wants and r.reasons["a"] == "held: another battery is selling, and it would charge from that") is is_held, r
+
+
+def test_one_let_go_for_the_cap_is_held_and_told_again_once_the_cap_is_enough():
+    """From 10 kW of use (4,300 W over, at most 2,500 may be told) down to 8 (2,300 over) (#1383)."""
+    use, gives, mode, told, seen = [3000.0] + [10000.0] * 3 + [8000.0] * 4, 0.0, Mode.HOLD, None, []
+    for k, w in enumerate(use):
+        a = own_control("a", -gives, soc=60, commanded=mode)
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=[replace(a, actual=replace(a.actual, set_power_w=told))], grid_w=w - gives, price_now=.2, price_later_max=.45, buyback_price=.19,
+                          settings=Settings(peak_shaving=True, import_limit_w=6000, discharge_cap_w=2500, hold_for_dearer=True)))
+        x = r.wants.get("a")
+        mode, told = (None, None) if x is None or x.mode is Mode.AUTO else (x.mode, x.power_w)
+        gives = min(5000.0, w) if mode is None else float(told or 0)
+        seen.append("own" if mode is None else told or "hold")
+    assert seen == ["hold"] + ["own"] * 3 + ["hold"] + [2300] * 3, seen
+
+
+@pytest.mark.parametrize("change", [{"soc": 11}, {"online": False}, {"soc": None}])
+def test_shaving_lets_none_go_that_is_all_but_empty_or_cannot_be_read(change):
+    """Held in a car's cheap hours: with nothing to give, or nothing known of it, it stays as it is (#1383)."""
+    for cap in (None, 2500):
+        d = no_discharge_order("a", held=True) if cap is None else own_control("a", 0.0, commanded=Mode.HOLD)
+        r = compute(World(now=T0, devices=[replace(d, actual=replace(d.actual, **change))], grid_w=9000.0, settings=Settings(peak_shaving=True, import_limit_w=4000, discharge_cap_w=cap),
+                          dispatching=True, schedules=[]))
+        assert "a" not in r.reasons or "own control" not in r.reasons["a"], (cap, r)
+
+
+def test_a_sale_is_raised_by_what_the_others_do_not_bring():
+    """8 kW of use, a limit of 4 kW: b gives the 2,000 W of its schedule already, c shaves, and a is to sell 1,000 W (#1347)."""
+    sch = [ScheduleEntry("s", frozenset(["b"]), time(0), time(23), Desired(Mode.DISCHARGE, 2000))]
+    def told(c_most, **limits):
+        a, b = own_control("a", -1000.0, soc=80, commanded=Mode.DISCHARGE), own_control("b", -2000.0, soc=60, commanded=Mode.DISCHARGE)
+        c = own_control("c", -500.0, soc=11 if c_most == 0 else 60, commanded=Mode.DISCHARGE, most=max(1, c_most))
+        devs = [replace(d, actual=replace(d.actual, set_power_w=int(-d.actual.power_w))) for d in (a, b, c)]
+        r = compute(World(now=T0, devices=devs, grid_w=4500.0, schedules=sch, price_now=.2, buyback_price=.1, export_price_now=.28, day_plan=DayPlan([], .12, export_now_w=1000),
+                          settings=Settings(export_discharge=True, peak_shaving=True, import_limit_w=4000, **limits)))
+        return {n: x.power_w for n, x in r.wants.items() if x.mode is Mode.DISCHARGE}
+    w = told(5000)
+    assert sum(w.values()) == pytest.approx(8000 - 3800, abs=5) and w["b"] == 2000, w
+    w = told(5000, discharge_cap_w=3600)
+    assert sum(w.values()) <= 3600 and w["b"] == 2000, w
+
+
+def test_the_sun_is_not_let_go_by_the_charge_cap_while_that_is_enough():
+    """4 kW goes out, 3 may: the 1,150 W over it is within a max total charge of 2,500 W, so the battery is told, not left to itself (#1379)."""
+    a = own_control("a", 0.0, soc=30, commanded=Mode.HOLD)
+    r = compute(World(now=T0, devices=[a], grid_w=-4000.0, settings=Settings(export_limit_w=3000, charge_cap_w=2500)))
+    assert r.wants["a"].mode is Mode.CHARGE and r.reasons["a"] == "export limit", r
+
+
+def test_in_a_grid_event_with_importing_paid_none_is_held_to_sell_its_sun():
+    a = own_control("a", 0.0, soc=100)
+    r = compute(World(now=T0, devices=[a], grid_w=-2000.0, settings=Settings(paid_import=True), grid_event=True, price_now=-.05))
+    assert "spare solar" not in r.reasons.get("a", ""), r

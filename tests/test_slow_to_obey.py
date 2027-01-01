@@ -1,6 +1,7 @@
 """Batteries that carry out an order only a cycle later: with the same house use the orders settle, and do not take turns (#1384)."""
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime
 
 import pytest
@@ -57,6 +58,16 @@ def test_zero_import_follows_the_house_at_once_where_nothing_else_covers_it():
     run(500.0, [a], 3, settings=Settings(zero_import_device="a"))
     run(2500.0, [a], 1, settings=Settings(zero_import_device="a"))
     assert a.order == 2500.0, a.log
+
+
+@pytest.mark.parametrize("beside, half_way", [("own", True), ("held", False), ("offline", False), (None, False)])
+def test_the_last_order_counts_only_beside_one_that_covers_the_rest(beside, half_way):
+    a, b = Slow("a", power=500, told=1000.0), Slow("b", told=None if beside == "own" else 0.0)
+    devs = [a.dev(True)] + ([b.dev(False)] if beside else [])
+    if beside == "offline":
+        devs[1] = replace(devs[1], commanded=None, actual=Actual(online=False))
+    told = compute(World(now=T0, devices=devs, grid_w=20.0, settings=Settings(zero_import_device="a"))).wants["a"]
+    assert told.power_w == (760 if half_way else 520), told
 
 
 def test_two_that_sell_at_the_export_limit_do_not_take_turns():
