@@ -507,7 +507,7 @@ class AccountingMixin:
             if act.online:
                 rec = self.traces.observe(did, wall, act.soc, act.power_w, act.mode.value if act.mode else None)
                 if rec:
-                    self._log(did, f"command result: {rec['mode']} {'worked' if rec['ok'] else 'had no effect (nearly full: not counted)' if rec.get('inconclusive') else 'had no effect'} "
+                    self._log(did, f"command result: {rec['mode']} {'worked' if rec['ok'] else 'had no effect (' + rec['inconclusive'] + ': not counted)' if rec.get('inconclusive') else 'had no effect'} "
                                    f"(peak {rec['peak_w']} W, {'reacted after ' + str(rec['reaction_s']) + ' s' if rec['ok'] else 'no reaction in 10 min'})")
 
     def _watch_pv(self, now: datetime, mono: float, actuals: dict[str, Actual]) -> None:

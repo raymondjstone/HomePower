@@ -144,7 +144,7 @@ def test_a_charge_with_no_effect_when_nearly_full_is_not_counted_against_the_bat
         t.cancel("e")                                        # (handed back since: another night)
         t.start("e", "charge", i * 1000.0, "x", 90, 0)
         rec = t.observe("e", i * 1000.0 + 700, 90, 0, "hold")
-        assert rec["ok"] is False and rec["inconclusive"] is True
+        assert rec["ok"] is False and rec["inconclusive"] == "nearly full"
     assert t.verdict("e") == "unknown" and t.results.get("e", []) == []
     for i in range(3):                                       # real failures, with room to charge, still count
         t.cancel("e")

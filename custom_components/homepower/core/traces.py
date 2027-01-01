@@ -5,6 +5,7 @@ took and the most power seen. After a few of them there is real evidence of whet
 model. Pure Python (no Home Assistant), so it is unit-tested directly.
 """
 from __future__ import annotations
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 WINDOW_S = 600          # how long a command is watched
@@ -12,6 +13,8 @@ CHARGING_W = 500        # this much power counts as "it is charging" (or half of
 LEAST_W = 50            # ... but never as little as standby noise
 KEEP = 30               # finished traces kept per battery
 UNRELIABLE_AFTER = 3    # this many Charge commands in a row with no effect = it does not work on this battery
+TRY_AGAIN = timedelta(days=7)   # ... and it is tried once more this long after the last (three nights of a cloud's trouble ended it for good, #1337)
+SLOW_W = 100            # less than CHARGING_W but more than this is charging all the same, slowly (its app's own setting): not counted either (#1337)
 NEAR_FULL = 85          # a Charge that had no effect from this charge level up proves nothing (tapering, or the battery's own
                         # charge limit set in its app): it is not counted against the battery
 
@@ -57,7 +60,9 @@ class CommandTrace:
         rec = {"at": t["at"], "mode": t["mode"], "ok": bool(reacted), "reaction_s": round(elapsed) if reacted else None,
                "peak_w": round(t["peak_w"]), "soc_before": t["soc0"], "soc_after": t["soc"]}
         if not reacted and t["mode"] == "charge" and t["soc0"] is not None and t["soc0"] >= NEAR_FULL:
-            return {**rec, "inconclusive": True}          # reported, not kept: it must not count towards "Charge not working"
+            return {**rec, "inconclusive": "nearly full"}          # reported, not kept: it must not count towards "Charge not working"
+        if not reacted and t["mode"] == "charge" and t["peak_w"] >= SLOW_W:
+            return {**rec, "inconclusive": "it charged slowly"}
         self.results.setdefault(did, []).append(rec)
         del self.results[did][:-KEEP]
         return rec
@@ -72,11 +77,16 @@ class CommandTrace:
         self.cancel(did)
 
     def verdict(self, did: str, mode: str = "charge") -> str:
-        """'works' (it reacted lately), 'unreliable' (several tries, no reaction) or 'unknown' (too little evidence)."""
+        """'works' (it reacted lately), 'unreliable' (several tries, no reaction) or 'unknown' (too little evidence, or time to try again)."""
         rows = [r for r in self.results.get(did, []) if r["mode"] == mode][-5:]
         if any(r["ok"] for r in rows):
             return "works"
-        return "unreliable" if len(rows) >= UNRELIABLE_AFTER else "unknown"
+        if len(rows) < UNRELIABLE_AFTER:
+            return "unknown"
+        try:
+            return "unknown" if datetime.now(timezone.utc) - datetime.fromisoformat(str(rows[-1].get("at"))) >= TRY_AGAIN else "unreliable"
+        except (TypeError, ValueError):          # (no time that can be read, or one without its zone)
+            return "unreliable"
 
     def grace(self, did: str, retry_s: float) -> int:
         """How many retries to wait before a cloud battery counts as not following commands: enough to cover how long it has

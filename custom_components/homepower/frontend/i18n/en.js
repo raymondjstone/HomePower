@@ -1442,7 +1442,7 @@ export default {
  "overview.scenes": "Scenes",
  "overview.set_my_tariff": "Set my tariff",
  "overview.settings_changed": "Settings changed ({length})",
- "overview.several_charge_commands_had_no_effect": "Several Charge commands had no effect on this battery, so HomePower no longer sends it Charge: schedules that ask for it leave the battery on its own control. Pass Test control to switch it back on.",
+ "overview.several_charge_commands_had_no_effect": "Several Charge commands had no effect on this battery, so HomePower no longer sends it Charge: schedules that ask for it leave the battery on its own control. It is tried again a week after the last time; passing Test control switches it back on at once.",
  "overview.share_report": "Share report",
  "overview.so_far": "{p0} so far",
  "overview.soc_limit_reached": "SOC limit reached",

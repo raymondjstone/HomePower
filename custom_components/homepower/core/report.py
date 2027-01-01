@@ -46,7 +46,7 @@ def ecoflow_report(results: list[dict[str, Any]], match_pct: int | None, rate_w:
         advice = "Not enough commands yet: leave control on for a few days, then check back."
     elif verdict == "unreliable":
         advice = ("Charge is not working on this battery, so HomePower no longer sends it Charge (schedules that ask for it leave the battery on its own control). Check its app (operating mode, backup reserve), "
-                  "or leave it on its own control.")
+                  "or leave it on its own control. HomePower tries it again a week after the last time.")
     elif worked / sent >= 0.8 and (match_pct is None or match_pct >= 70):
         advice = "Control looks reliable: it reacts to commands and follows the plan."
     elif worked / sent >= 0.8:

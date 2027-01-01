@@ -142,7 +142,7 @@ def test_a_small_battery_is_judged_against_its_own_charge_rate():
             t.start("e", "charge", 0, "t", 40, 0, most)
             t.observe("e", 700, 40.4, power, "charge")
             t.cancel("e")
-        assert t.verdict("e") == ("works" if works else "unreliable"), (most, power)
+        assert t.verdict("e") == ("works" if works else "unknown" if power >= 100 else "unreliable"), (most, power)      # (charging slowly proves nothing, #1337)
 
 
 def test_charge_is_called_unreliable_only_after_repeated_failures_and_can_be_reset():
@@ -160,6 +160,32 @@ def test_charge_is_called_unreliable_only_after_repeated_failures_and_can_be_res
     assert t.verdict("e") == "unknown"
     assert CommandTrace(t.dump()).results == t.results                      # survives a restart
     assert CommandTrace({"e": [{"bad": 1}, "junk"]}).results["e"] == []     # damaged rows are dropped
+
+
+def test_a_week_later_charge_is_tried_once_more():
+    """#1337: three nights with the cloud not passing commands on, and the battery never charged again."""
+    from datetime import datetime, timedelta, timezone
+
+    from hp.core.traces import CommandTrace
+    now = datetime.now(timezone.utc)
+
+    def tried(t, days_ago, power):
+        t.start("e", "charge", 0, (now - timedelta(days=days_ago)).isoformat(), 40, 0)
+        rec = t.observe("e", 700, 40, power, None)
+        t.cancel("e")
+        return rec
+    t = CommandTrace()
+    for d in (9, 8, 6.9):
+        tried(t, d, 0)
+    assert t.verdict("e") == "unreliable"
+    t.results["e"][-1]["at"] = (now - timedelta(days=7.1)).isoformat()
+    assert t.verdict("e") == "unknown"                                      # a week on: one more try
+    tried(t, 0, 0)
+    assert t.verdict("e") == "unreliable"                                   # one is enough, not three again
+    t.results["e"][-1]["at"] = (now - timedelta(days=7.1)).isoformat()
+    tried(t, 0, 2000)
+    assert t.verdict("e") == "works"
+    assert tried(CommandTrace(), 0, 200)["inconclusive"] == "it charged slowly"
 
 
 def test_a_command_sent_again_is_the_same_try():
