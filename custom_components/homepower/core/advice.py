@@ -400,6 +400,11 @@ class HouseNights:
             if old in r["sockets"]:
                 r["sockets"][new] = r["sockets"].pop(old)
 
+    def forget(self, sid: str) -> None:
+        """A socket was removed: another one with the same name starts afresh (#1324)."""
+        for r in self.days.values():
+            r["sockets"].pop(sid, None)
+
     def _day(self, day: str) -> dict[str, Any]:
         r = self.days.setdefault(day, {"soc": None, "house": None, "sockets": {}})
         _trim(self.days, self.KEEP_DAYS)

@@ -272,11 +272,12 @@ def test_the_held_energy_reaches_the_sockets_totals():
     from datetime import datetime
 
     from hp.coord_sockets import CoordSocketsMixin
+    from hp.core.advice import HouseNights
     from hp.core.energy import EnergyMeter
 
     class C(CoordSocketsMixin):
         def __init__(self):
-            self.meter = EnergyMeter()
+            self.meter, self.nights = EnergyMeter(), HouseNights()
             self._init_sockets(None)
     c, t = C(), datetime(2026, 12, 25, 14, 10)
     c.set_sockets([sock("printer"), sock("lamp")])

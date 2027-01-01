@@ -19,6 +19,7 @@ from .coord_base import _LOGGER
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from .core.advice import HouseNights
     from .core.energy import EnergyMeter
     from .core.insights import UsageHistory
     from .manager import HomePowerManager
@@ -36,6 +37,7 @@ class CoordSocketsMixin:
         meter: EnergyMeter
         usage: UsageHistory
         shown_actuals: Any
+        nights: HouseNights
 
     sockets: list[dict[str, Any]]                  # the sockets added by hand, then the meters' circuits (see _use_sockets)
     _hand_sockets: list[dict[str, Any]]
@@ -74,6 +76,7 @@ class CoordSocketsMixin:
         keep = {s["socket_id"] for s in self.sockets}
         for sid in {s["socket_id"] for s in was} - keep:
             self._socket_gaps.forget(sid)
+            self.nights.forget(sid)
         for s in was:
             if s.get("meter") and s["socket_id"] not in keep:
                 self.meter.forget(socket_energy_key(s["socket_id"]))
