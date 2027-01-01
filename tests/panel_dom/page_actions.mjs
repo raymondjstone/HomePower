@@ -232,6 +232,9 @@ setTo({ temp_load: false }); const said3 = [el._tempLoadText()]; setTo({ temp_lo
 for (const wx of [{}, { k_wh_per_degree: 50 }, { day_delta_wh: 1500 }, { day_delta_wh: -1500 }]) { live({ weather: wx }); said3.push(el._tempLoadText()); }
 { const was = el._reverseFix("inuse"); setTo({ grid_invert: !el.data.settings.grid_invert }); must("which way to turn the grid sensor in Settings", was !== el._reverseFix("inuse") && el._reverseFix("glow").length > 5); }
 must("the temperature's effect: each case in its own words", new Set(said3).size === 5 && said3[3].includes("1.5") && said3[4].includes("1.5"), said3.join(" | "));
+for (const [today, day, other] of [[true, "Today", "Tomorrow"], [false, "Tomorrow", "Today"]]) {        // (until midday the coming day is today, #1346)
+  const told = [1500, -1500].map((day_delta_wh) => { live({ weather: { today, day_delta_wh, tomorrow_c: -3, source: "x", status: "s" } }); return el._tempLoadText(); }).concat(el._weatherText());
+  must(`the temperature is ${day.toLowerCase()}'s`, new Set(told).size === 3 && told.every((x) => x.includes(day) && !x.includes(other)) && told[2].includes("-3"), told.join(" | ")); }
 live({ advice: { ...(el.live.advice || {}), outage: { start: "2026-12-30T10:00:00Z", summary: "Works" } } }); must("a planned power cut by its day", /30/.test(el._outageText()), el._outageText());
 live({ advice: { ...(el.live.advice || {}), power_eff: { [id]: { bands: ["0-500", "500+"], charge: [90, null], discharge: [80, 95] } }, power_eff_first: true } });
 el.tab = "insights"; el._render(); must("efficiency by power level", /90% \/ 80%/.test(text()) && /– \/ 95%/.test(text()) && text().includes("0-500"), text().slice(-300));
