@@ -1642,7 +1642,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Limits | House import limit, peak shaving, export limit, max total charge, max total discharge, re-apply cooldown, show a battery offline after (minutes, 5 by default) |
 | Zero-import battery | Which battery keeps import at 0 W |
 | Anker X1 limits | Mirror the import and export limit into the X1's own registers (experimental) |
-| Tariff & prices | Quick-fill presets, rates sensor, rates unit, standard rate, cheap rate, export price, export prices in the peak and cheap hours, estimate the cheap period from history, cheap-rate start and end, more cheap periods, peak rate and peak hours, save the battery for peak hours, keep stored energy for dearer hours, but not what the sun brings back first, battery wear per kWh, currency symbol (at first that of Home Assistant's own currency) |
+| Tariff & prices | Quick-fill presets, rates sensor, rates unit, standard rate, cheap rate, export price, export prices in the peak and cheap hours, count stored solar at the export price, estimate the cheap period from history, cheap-rate start and end, more cheap periods, peak rate and peak hours, save the battery for peak hours, keep stored energy for dearer hours, but not what the sun brings back first, battery wear per kWh, currency symbol (at first that of Home Assistant's own currency) |
 | Paid export | Export price sensor, discharge to the grid while exporting pays, the lowest charge to export down to |
 | Grid events | Entities that say when a saving session runs (binary sensor, calendar, the Octopus event entity, input_boolean), charge up before the next one |
 | Compare tariffs | Other tariffs, one per line, priced on your recorded use; your region for today's Octopus prices |
@@ -2019,7 +2019,8 @@ Savings are counted when the stored energy is **used**, not when it is stored:
   would have earned** (Settings > Tariff & prices, off by default) and it costs the export price of that moment instead of nothing.
 
 So a night of cheap charging does not show as a loss the next morning; it shows as savings during the day as the charge is
-used. Today's figure only goes negative if the batteries are discharged at a cheaper rate than they were charged at.
+used. Today's figure goes negative only when what was used (or lost) had cost more than what it replaced: batteries
+discharged at a cheaper rate than they were charged at, or left to run flat.
 
 What a battery takes from its own panels is never counted as bought. Of the rest, which charging came from the grid: all of
 it for a battery told to charge from the grid (schedule, goal, override, backup) and really sent that (not while monitor-only,
