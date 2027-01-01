@@ -731,5 +731,6 @@ def test_a_charge_of_0_w_holds_a_battery_that_picks_its_own_rate(source, why):
     row = {"mode": "charge", "source": source, "power_w": 0, "device_ids": ["a"], "start": "13:00", "end": "16:00"}
     dev = {"device_id": "a", "name": "A", "supported_modes": ["auto", "charge", "hold"], "power_control": False}
     assert any("holds" in x for x in schedule_warnings(row, [dev]))
+    assert any("cannot charge on command" in x for x in schedule_warnings(row, [{**dev, "power_control": True, "supported_modes": ["auto", "hold"]}]))
     assert source == "grid" or not any("spare solar" in x for x in schedule_warnings({**row, "total_power_w": 800}, [dev]) + schedule_warnings({**row, "power_w": 800}, [dev])
                                        + schedule_warnings(row, [{**dev, "power_control": True}]))
