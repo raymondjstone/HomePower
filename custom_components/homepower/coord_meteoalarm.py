@@ -82,11 +82,13 @@ class WeatherWarningsMixin:
             now = _time.time()
             if manual and (wait := ma.wait_s(self._wx_last(), now, ma.MANUAL_S)) > 0:
                 raise ValidationError(f"the list was asked for less than a minute ago: try again in {int(wait) + 1} s")
+            asked_for = (country, self.settings.warn_place)
             home = await self._wx_find_home(country)
             if manual or ma.wait_s(self._wx[country]["asked"] if country in self._wx else None, now, self._wx_gap()) <= 0:
                 await self._wx_read(country, home)
             await self._wx_match(country, home)
-            await self._wx_tell(country, home)
+            if (self.settings.warn_country, self.settings.warn_place) == asked_for:      # (changed meanwhile: the next cycle tells, #1364)
+                await self._wx_tell(country, home)
         finally:
             self._wx_busy = False
 

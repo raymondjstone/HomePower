@@ -250,6 +250,22 @@ async def main():
     assert len(asked) == 4 and coord.warnings_view()["warnings"][0]["event"] == "Böen"                                   # not read twice
     print("short feed: each text once")
 
+    # ---- the country changed while its list is on its way: nothing is said for the old one (#1364)
+    hold.clear()
+    n = len(asked)
+    coord.apply_settings({**on, "warn_country": "UK"})
+    answers[:] = [Slow(200, json.dumps({"warnings": [warning("LATE", 4)]}).encode())]
+    sent.clear()
+    clock["t"] += 3600
+    job = asyncio.create_task(coord._refresh_warnings())
+    while len(asked) == n:
+        await asyncio.sleep(0.01)
+    coord.apply_settings({"warn_country": "DE", "warn_place": "52.52, 13.4"})
+    hold.set()
+    await job
+    assert not sent and not shown and not coord._wx_told
+    print("changed   : nothing said for the old country")
+
     # ---- removed while MeteoAlarm answers: the erased file does not come back
     kept = hass.config.path(".storage", CM.WARNINGS_KEY)
     hold.clear()
