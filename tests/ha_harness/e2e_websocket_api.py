@@ -346,6 +346,16 @@ async def main():
     mgr._backup_dir = folder
     res = await must("homepower/backups/restore", name=name); assert res["skipped"] == [], res
     r = await call("homepower/backups/restore", name="../../etc/passwd"); assert r[0] == "err", r
+    # a price over 1000 a kWh: a slip in pounds, a price in dong (#1310): saved, looked at and restored
+    dong, was = {"compare_tariffs": "EVN; peak=3151"}, entry.options
+    r = await call("homepower/settings/save", settings=dong); assert r[0] == "err" and "within" in str(r), r
+    object.__setattr__(entry, "options", {**was, "currency": "₫"})          # (as Home Assistant keeps it once saved)
+    await must("homepower/settings/save", settings=dong)
+    assert coord.tariff_comparison(7)["tariffs"][0]["name"] == "EVN"
+    for more, skips in (({}, 0), ({"currency": "£"}, 1), ({"currency": "VND"}, 0)):
+        res = await must("homepower/import", data={**dump, "settings": {**dong, **more}})
+        assert len([x for x in res["skipped"] if "within" in x]) == skips, (more, res["skipped"])
+    object.__setattr__(entry, "options", was)
     coord.apply_settings({"compare_tariffs": "Go; peak=0.30; cheap=0.10; window=00:30-05:30; export=0.05"})
     for i in range(1, 6):
         coord.usage.days[f"2026-11-0{i}"] = {"imp": [0.1] * 48, "exp": [0.0] * 48, "load": [0.4] * 48, "pv": [0.0] * 48}

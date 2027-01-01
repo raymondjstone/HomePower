@@ -25,7 +25,7 @@ from .core.evening import plan_cost, preview_text, refill_cost
 from .core.gauge import GaugeWatch, message as gauge_message
 from .core.goodtime import green_now, next_cheap, surplus
 from .core.models import Actual
-from .core.rates import RateTable, to_main_units
+from .core.rates import RateTable, small_unit, to_main_units
 from .core.routes import MORNING_H
 from .core.soiling import check as soiling_check, message as soiling_message
 from .core.yearly import MonthArchive
@@ -150,7 +150,8 @@ class MoreMixin:
             st = self.hass.states.get(ent) if ent else None
             if st is not None:
                 unit = st.attributes.get("unit_of_measurement")
-                self.bill.add_supplier(day, key, kwh_from(st.state, unit) if key == "kwh" else money_from(st.state, unit), now.hour)
+                self.bill.add_supplier(day, key, kwh_from(st.state, unit) if key == "kwh" else money_from(st.state, unit), now.hour,
+                                       small_unit(s.currency))
         caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
         at = now.strftime("%H:%M")
         for did, a in actuals.items():

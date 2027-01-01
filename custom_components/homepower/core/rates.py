@@ -338,6 +338,15 @@ def scaled(slots: list[Slot], k: float) -> list[Slot]:
     return slots if k == 1.0 else [Slot(s.start, s.end, s.price * k) for s in slots]
 
 
+# a kWh costs 5 or more of these, and nobody counts in their hundredths (#1303)
+SMALL_UNITS = ("kč", "czk", "¥", "jpy", "ft", "huf", "₹", "inr", "₩", "krw", "₴", "uah", "₺", "try", "isk", "₽", "rub", "฿", "thb", "₱", "php",
+               "nt$", "twd", "rsd", "₫", "vnd", "idr", "₸", "kzt", "clp", "cop", "ars", "pkr", "lkr", "bdt", "₦", "ngn", "kes", "egp", "mkd", "amd")
+
+
+def small_unit(currency: Any) -> bool:
+    return str(currency or "").strip().lower() in SMALL_UNITS
+
+
 def to_main_units(price: float, unit: str = "auto") -> float:
     """Convert a rate to pounds/euros per kWh. "auto" treats values of 5 or more as pence/cents
     (UK rates are 5-70p; the same in pounds is 0.05-0.70, so the two never overlap)."""

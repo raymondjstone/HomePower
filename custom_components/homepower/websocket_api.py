@@ -615,7 +615,7 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     # a secret sent back as the panel was shown it (MASK) is left as saved; an empty box clears it
     raw = {k: v for k, v in msg["settings"].items() if not (k in SECRET_SETTINGS and v == MASK)}
     try:
-        new = clean(raw)
+        new = clean(raw, entry.options.get("currency") or "")
         for pair in (("offpeak_start", "offpeak_end"), ("quiet_start", "quiet_end"), ("dno", "dno_postcode", "dno_all")):
             if any(k in new for k in pair):   # one end saved alone is read with the other end already saved (a window of one end does nothing)
                 clean({k: new[k] if k in new else entry.options.get(k) or "" for k in pair})

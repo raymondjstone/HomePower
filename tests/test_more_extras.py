@@ -647,3 +647,31 @@ def test_the_preview_counts_what_the_house_takes_before_the_charge():
     assert "about £0.10 for what is missing now; what the house uses before then comes on top." in text(0.1, None)
     assert "about £0.10." in text(0.1, 0.0) and "Planned grid" not in text(None, 0.6)
     assert "about £0.70 paid to you, with what" in text(-0.1, -0.6)
+
+
+def test_money_limits_follow_the_currency():
+    """An ordinary day costs hundreds of yen, and a kWh thousands of dong: no misread and no typing mistake (#1310)."""
+    from core.billcheck import BillLog
+    from core.rates import small_unit
+    from core.settings import SettingsError, clean
+    from core.tariffs import parse_tariffs
+
+    assert small_unit(" JPY ") and small_unit("Ft") and not small_unit("£") and not small_unit(None)
+    for small, rise, counted in ((False, 90.0, 90.0), (False, 480.0, 0.0), (True, 480.0, 480.0), (True, 300_000.0, 300_000.0), (True, 2e6, 0.0)):
+        b = BillLog()
+        b.add_supplier("2026-12-01", "cost", 1000.0, 23, small)
+        b.add_supplier("2026-12-02", "cost", 1000.0 + rise, 0, small)
+        assert b.days["2026-12-02"]["sup_cost"] == counted, (small, rise)
+    b = BillLog()
+    b.add_supplier("2026-12-01", "kwh", 10.0, 23, True)
+    b.add_supplier("2026-12-02", "kwh", 490.0, 0, True)
+    assert b.days["2026-12-02"]["sup_kwh"] == 0.0                # (energy is energy everywhere)
+    evn = "EVN; peak=3151"
+    assert parse_tariffs(evn, True)[0]["peak"] == 3151
+    for text, small_units in ((evn, False), ("Slip; peak=1e9", True)):
+        with pytest.raises(ValueError, match="within"):
+            parse_tariffs(text, small_units)
+    assert clean({"compare_tariffs": evn}, "₫")["compare_tariffs"] == evn == clean({"compare_tariffs": evn, "currency": "vnd"})["compare_tariffs"]
+    for raw, saved in (({}, ""), ({}, "£"), ({"currency": "£"}, "₫")):
+        with pytest.raises(SettingsError, match="within"):
+            clean({"compare_tariffs": evn, **raw}, saved)

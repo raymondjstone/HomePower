@@ -13,9 +13,11 @@ from math import isfinite
 
 MAX_TARIFFS = 8
 MAX_PRICE = 1000.0      # a price per kWh (or standing charge a day) beyond this is a typo: it would make every cost infinite
+MAX_SMALL = 100_000.0   # ... in a currency of small units, where 3,000 a kWh is a price (dong, rupiah: #1310)
 
 
-def parse_tariffs(text: str) -> list[dict[str, Any]]:
+def parse_tariffs(text: str, small_units: bool = False) -> list[dict[str, Any]]:
+    most = MAX_SMALL if small_units else MAX_PRICE
     out: list[dict[str, Any]] = []
     for line in str(text or "").splitlines():
         line = line.strip()
@@ -51,8 +53,8 @@ def parse_tariffs(text: str) -> list[dict[str, Any]]:
         rates = (peak, export) + tuple(x for x in (cheap, dear) if x is not None)
         if not all(isfinite(x) for x in rates + (standing,)):
             raise ValueError(f"'{name}': a price must be a number")       # 'nan' or 'inf' parse as floats
-        if any(abs(x) > MAX_PRICE for x in rates) or not 0 <= standing <= MAX_PRICE:
-            raise ValueError(f"'{name}': a price must be within ±{MAX_PRICE:.0f} a kWh, and the standing charge 0-{MAX_PRICE:.0f} a day")   # (a typo, not a tariff)
+        if any(abs(x) > most for x in rates) or not 0 <= standing <= most:
+            raise ValueError(f"'{name}': a price must be within ±{most:.0f} a kWh, and the standing charge 0-{most:.0f} a day")   # (a typo, not a tariff)
         if (cheap is None) != (not windows):
             raise ValueError(f"'{name}': give both cheap=... and window=..., or neither")
         if (dear is None) != (not dear_windows):

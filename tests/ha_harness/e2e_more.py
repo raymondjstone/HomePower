@@ -77,6 +77,12 @@ async def main():
     coord._watch_advice(now, 1060.0, acts, flat)
     d = coord.bill.days[today]
     assert round(d["own_kwh"], 2) == 1.0 and round(d["own_cost"], 2) == 0.3 and round(d["sup_kwh"], 2) == 1.2 and round(d["sup_cost"], 2) == 0.36, d
+    save(currency="¥")
+    for cost in (20_000, 20_480):                        # a day's cost in yen is no misread (#1310)
+        hass.states.async_set("sensor.cost_today", str(cost), {"unit_of_measurement": "¥"})
+        coord._watch_advice(now, 1060.0, acts, flat)
+    assert round(d["sup_cost"], 2) >= 480, d
+    save(currency="£")
     for i in range(1, 8):                                # a week of whole days, HomePower 25 % over the meter
         k = (now.date() - timedelta(days=i)).isoformat()
         coord.bill.days[k] = {"own_kwh": 12.5, "own_cost": 2.0, "sup_kwh": 10.0, "sup_cost": 2.5, "own_whole": 1.0, "sup_whole": 1.0}

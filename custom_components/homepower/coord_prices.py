@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 from .core.clock import later
 from .core.engine import own_charge_limit
 from .core.rates import (SLOT, RateTable, Slot, cut_at, dump_inferred, dump_slots, infer_offpeak, load_inferred, load_slots, parse_rates,
-                         per_kwh_scale, scaled, to_main_units, unit_kind)
+                         per_kwh_scale, scaled, small_unit, to_main_units, unit_kind)
 from .core.report import window_drift
 from .core.insights import RECENT_WEEKS
 from .core.sanity import cycling_margin
@@ -28,9 +28,6 @@ PRICES_RETRY_S = 300           # and after this long when there was none
 EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
 WHOLE_DAY_S = 20 * 3600        # prices covering this long tell their unit by themselves
 LARGE_UNITS = ("£", "gbp", "€", "eur", "$", "usd", "chf", "fr", "fr.", "a$", "aud", "nz$", "nzd", "c$", "cad")   # a kWh never costs 5 of these
-# a kWh costs 5 or more of these, and nobody counts in their hundredths (#1303)
-SMALL_UNITS = ("kč", "czk", "¥", "jpy", "ft", "huf", "₹", "inr", "₩", "krw", "₴", "uah", "₺", "try", "isk", "₽", "rub", "฿", "thb", "₱", "php",
-               "nt$", "twd", "rsd", "₫", "vnd", "idr", "₸", "kzt", "clp", "cop", "ars", "pkr", "lkr", "bdt", "₦", "ngn", "kes", "egp", "mkd", "amd")
 PARSED_FOR_S = 60              # a price sensor's list is read again after this long though it says it has not changed
 
 if TYPE_CHECKING:
@@ -49,7 +46,7 @@ if TYPE_CHECKING:
 
 def _small_unit(coord: Any) -> bool:
     """Is the currency one in which 5 or more a kWh is an ordinary price?"""
-    return str(getattr(coord.settings, "currency", "") or "").strip().lower() in SMALL_UNITS
+    return small_unit(getattr(coord.settings, "currency", ""))
 
 
 def _lost(st: Any) -> bool:
@@ -894,7 +891,7 @@ class PricesMixin:
     def tariff_comparison(self, days: int = 30) -> dict[str, Any]:
         """The recorded half-hourly usage priced under each tariff typed in Settings (see core/tariffs.py)."""
         from .core.tariffs import compare, parse_tariffs
-        return compare(self.usage.days, parse_tariffs(self.settings.compare_tariffs), days)
+        return compare(self.usage.days, parse_tariffs(self.settings.compare_tariffs, True), days)
 
     def _price_later_max(self, rates: RateTable | None, now: datetime, hours: int = 6) -> float | None:
         """The dearest import price in the next few hours (main units), for 'keep it for later'."""

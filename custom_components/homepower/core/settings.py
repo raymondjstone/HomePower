@@ -199,8 +199,9 @@ BLANK_IS_USUAL = frozenset({"forecast_use_pct", "update_check_min", "voltage_hig
                             "outage_lead_h", "offline_after_min"})
 
 
-def clean(raw: dict[str, Any]) -> dict[str, Any]:
-    """Validate/normalise user-supplied settings; unknown keys are dropped. Partial updates allowed."""
+def clean(raw: dict[str, Any], currency: str = "") -> dict[str, Any]:
+    """Validate/normalise user-supplied settings; unknown keys are dropped. Partial updates allowed (`currency`: the one saved
+    already, for those without it)."""
     out: dict[str, Any] = {}
     for k, v in raw.items():
         if k not in DEFAULTS:
@@ -263,9 +264,10 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                     if out[k] and (len(out[k]) != 1 or out[k] not in REGIONS):
                         raise SettingsError(f"octopus_region must be one letter of {REGIONS} (or empty)")
                 if k == "compare_tariffs":
+                    from .rates import small_unit
                     from .tariffs import parse_tariffs
                     try:
-                        parse_tariffs(out[k])
+                        parse_tariffs(out[k], small_unit(raw.get("currency") or currency))
                     except ValueError as err:
                         raise SettingsError(str(err)) from err
             elif k == "load_rules":

@@ -219,7 +219,7 @@ class ReportsMixin:
         """Replay the recorded house load and solar with two different sets of battery settings (core/whatif.py)."""
         from .core.tariffs import parse_tariffs
         from .core.whatif import ONE_WAY, simulate
-        ts = parse_tariffs(self.settings.compare_tariffs)
+        ts = parse_tariffs(self.settings.compare_tariffs, True)   # (checked for the currency when saved)
         if not ts:
             raise ValueError("List the tariff you are on, first, in Settings > Compare tariffs so there are prices to work with")
         usable = {k: v for k, v in self.usage.days.items() if "load" in v}
