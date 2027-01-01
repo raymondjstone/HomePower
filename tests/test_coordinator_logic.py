@@ -80,7 +80,7 @@ def bare(manager=None):
     c.plan_log, c.zero_seen = PlanLog(), coordinator.ZeroSeen()
     c.pv_health = PvHealth()
     c._snap = coordinator.Snapshot()
-    c._read_fails, c._start_slow, c._slow_fail, c._reading = {}, set(), set(), {}
+    c._read_fails, c._start_slow, c._slow_fail, c._reading, c._read_said = {}, set(), set(), {}, {}
     c.last_grid = 120.0
     c.last_result = types.SimpleNamespace(heating=set())
     c._log = lambda *a, **k: None
@@ -1361,6 +1361,36 @@ def test_a_read_ending_in_a_cancellation_of_the_drivers_own_is_a_failed_read_not
     a = _CancelledReader(eco_cfg(), None)
     got = asyncio.run(c._read(a))
     assert got.online is False and "CancelledError" in c._read_fails["e"]
+
+
+def test_a_battery_failing_on_and_off_warns_once_an_hour(caplog, monkeypatch):
+    # #1329: the same warning and traceback was logged at each drop, hundreds of times a day
+    import logging
+    c = bare()
+    c.testing, c._started = set(), True
+    clock = [1000.0]
+    monkeypatch.setattr(coordinator, "_time", types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
+
+    class Flaky(FakeAdapter):
+        err: Exception | None = None
+
+        async def read(self):
+            if self.err is not None:
+                raise self.err
+            return Actual(online=True, soc=50.0)
+    a = Flaky(eco_cfg(), None)
+
+    def drop(err, at):
+        clock[0], a.err = at, err
+        assert not asyncio.run(c._read(a)).online and "x" in c._read_fails["e"]
+        a.err = None
+        assert asyncio.run(c._read(a)).online and not c._read_fails
+    with caplog.at_level(logging.DEBUG):
+        for at in (1000.0, 1100.0, 4599.0, 4600.0):
+            drop(ValueError("x1"), at)
+        drop(KeyError("x2"), 4610.0)                     # another reason: at once
+    levels = [r.levelname for r in caplog.records if "could not read it" in r.getMessage()]
+    assert levels == ["WARNING", "DEBUG", "DEBUG", "WARNING", "WARNING"], levels
 
 
 def test_a_read_says_whether_zero_degrees_is_a_real_reading():

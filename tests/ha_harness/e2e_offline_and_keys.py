@@ -143,6 +143,7 @@ async def read_errors():
     # the first read after a start running out of time (Home Assistant still starting everything): info, then a warning if
     # the next read runs out too, and only once (#646)
     del lines[:]
+    coord._read_said.clear()                      # (the same reason is a warning once an hour, #1329)
     coord._started = False
     a.read = stuck
     C.READ_TIMEOUT_S = 0.05

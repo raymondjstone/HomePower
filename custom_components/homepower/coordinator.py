@@ -165,6 +165,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._read_fails: dict[str, str] = {}   # why a battery's read last ended in an error or ran out of time (_read)
         self._slow_fail: set[str] = set()         # batteries whose last read failed and took longer than BRIEF_S (#1020)
         self._reading: dict[str, tuple[DeviceAdapter, asyncio.Task[Actual], float]] = {}     # their reads still under way
+        self._read_said: dict[str, tuple[str, float]] = {}       # the last such warning logged, and when (monotonic)
         self._start_slow: set[str] = set()        # batteries whose first read after the start ran out of time: said at info (#646)
         self.rate_learner = RateLearner(manager.charge_rates)   # real charge rate of batteries that pick their own
         self.budget = CommandBudget()                       # daily cap on commands to cloud batteries
@@ -647,7 +648,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                     _LOGGER.info("%s: %s (the first read after a start)", did, why)
                 else:
                     self._start_slow.discard(did)
-                    _LOGGER.warning("%s: %s", did, why, exc_info=not isinstance(err, asyncio.TimeoutError))
+                    # (one that fails on and off says the same once an hour, not with its traceback each time, #1329)
+                    said, now = self._read_said.get(did), _time.monotonic()
+                    fresh = said is None or said[0] != why or now - said[1] >= 3600
+                    if fresh:
+                        self._read_said[did] = (why, now)
+                    (_LOGGER.warning if fresh else _LOGGER.debug)("%s: %s", did, why, exc_info=not isinstance(err, asyncio.TimeoutError))
             self._read_fails[did] = why
             return Actual(online=False)
         if self.zero_seen.real(did, got.temp_c):
