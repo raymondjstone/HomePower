@@ -57,7 +57,7 @@ class GridLag:
             return                               # the same reading again
         self._grids.append((end, grid_w))
         self._new.append((end, grid_w))
-        while self._grids[0][0] < now_s - 2 * BEHIND_S:
+        while len(self._grids) > 1 and self._grids[0][0] < now_s - 2 * BEHIND_S:      # (the newest stays, however old)
             self._grids.popleft()
         # compared once the batteries' own readings reach that moment too: one from a cloud comes later, and with its old
         # power a late meter would seem to be in time (#1352)

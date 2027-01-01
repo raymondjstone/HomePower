@@ -249,3 +249,14 @@ def test_a_sum_below_zero_is_taken_off_what_follows():
     m.forget("load")
     m.add("load", t + 30, 3600.0, net=True)
     assert m.add("load", t + 40, 3600.0, net=True)[0] == pytest.approx(0.01)          # begun afresh: nothing owed
+
+
+@pytest.mark.parametrize("age", [0.0, 130.0, 600.0, 5000.0])
+def test_a_reading_minutes_old_is_taken_as_it_comes(age):
+    """A cloud's meter figure can be many minutes late (#1352)."""
+    lag = GridLag()
+    for k in range(30):
+        t = 10000.0 + k * 10
+        lag.note(t, {"a": on(-100.0 * k)})
+        lag.learn("m", 500.0 + k, age, t)
+        assert lag.now_w(500.0, age, t, told={"a": t - 5}) is not None and len(lag._grids) <= 2 * BEHIND_S / 10 + 2 and len(lag._new) <= 1
