@@ -394,6 +394,12 @@ class HouseNights:
     def dump(self) -> dict[str, Any]:
         return self.days
 
+    def move(self, old: str, new: str) -> None:
+        """A socket (a meter's circuit) is known by another id now: its nights go with it (#1323)."""
+        for r in self.days.values():
+            if old in r["sockets"]:
+                r["sockets"][new] = r["sockets"].pop(old)
+
     def _day(self, day: str) -> dict[str, Any]:
         r = self.days.setdefault(day, {"soc": None, "house": None, "sockets": {}})
         _trim(self.days, self.KEEP_DAYS)

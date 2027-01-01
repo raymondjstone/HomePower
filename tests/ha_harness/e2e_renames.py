@@ -80,7 +80,9 @@ async def main():
     assert coord.meter.totals[f"sock:{new}_in"] >= 12.0
     there = {**m, "channels": [{**m["channels"][0], "key": "sensor.x", "entity": "sensor.x"}]}
     coord._socket_gaps.hold(new, 60.0, 1e9, "2026-12-01", 3, 0.2)                 # what is held back for it goes along too (#1309)
+    coord.nights.days = {"2026-12-01": {"soc": None, "house": [300.0, 1], "sockets": {new: [90.0, 1]}}, "2026-12-02": {"soc": None, "house": None, "sockets": {}}}
     mgr._move_circuits(m, there)
+    assert coord.nights.days["2026-12-01"]["sockets"] == {circuit_id("sub", "sensor.x"): [90.0, 1]}, "its nights too (#1323)"
     assert new not in coord._socket_gaps.dump() and circuit_id("sub", "sensor.x") in coord._socket_gaps.dump()
     mgr._move_circuits(there, m)
     # what HomePower switched or changed itself, to be put back
