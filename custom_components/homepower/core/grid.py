@@ -111,6 +111,13 @@ def export_guard(
         pool = [c for c in chargers if c[0] in (held or set())]
         # from its whole charge now, own panels included: that is what the command sets
         extra = left
+    while most is not None and extra > most and pool:
+        # one on its own control that takes in more than it could be told under the total charge limit is left to it (#1379)
+        shares = split_power(most, [(i, w, m) for i, _, m, w in pool])
+        alone = [c for c in pool if c[0] not in (held or set()) and c[1] > shares[c[0]]]
+        if not alone:
+            break
+        pool, extra = [c for c in pool if c not in alone], extra - sum(c[1] for c in alone)
     if not held and left <= limit_w * (1 - PEAK_MARGIN):
         extra = 0.0                                      # still under the limit itself: charging is not started for the margin alone
     if extra <= DRIFT_W:

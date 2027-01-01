@@ -1495,3 +1495,15 @@ def test_a_battery_that_follows_the_meter_is_not_taken_over_for_a_few_watts():
     assert told(-9.0) is None and told(-45.0) is None and told(-100.0) == (Mode.CHARGE, 99) and told(-300.0) == (Mode.CHARGE, 299)
     assert told(-1.0, charging=300.0) == (Mode.CHARGE, 300) and told(270.0, charging=300.0)[0] is Mode.AUTO
     assert told(-3600.0, limit=3680) is None and told(-3900.0, limit=3680) == (Mode.CHARGE, 404)
+
+
+def test_the_export_guard_does_not_make_a_battery_store_less_than_it_does_by_itself():
+    """#1379: under a total charge limit of 2,500 W one that takes in 5,000 W of sun by itself was told 2,500, and the rest went out too."""
+    a, b = ("a", 5000.0, 5000.0, 1.0), ("b", 0.0, 3000.0, 1.0)
+    assert export_guard(-1100.0, 100, {}, [a], most=2500) == ({}, {})
+    first = export_guard(-1100.0, 100, {}, [a, b], most=2500)[1]
+    assert first == {"b": 1005}                                                                     # what a leaves, less the margin
+    assert export_guard(-95.0, 100, {}, [a, ("b", 1005.0, 3000.0, 1.0)], held={"b"}, most=2500)[1] == first      # and that stands
+    assert export_guard(-4000.0, 100, {}, [a, b], most=2500)[1] == {"b": 2500}
+    assert export_guard(-4000.0, 100, {}, [("a", 500.0, 5000.0, 1.0), b], most=2500)[1] == {"a": 1250, "b": 1250}   # takes in less than its part: told
+    assert export_guard(-4000.0, 100, {}, [("a", 2500.0, 5000.0, 1.0)], held={"a"}, most=2500)[1] == {"a": 2500}     # told already: goes on
