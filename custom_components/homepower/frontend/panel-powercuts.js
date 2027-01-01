@@ -61,7 +61,7 @@ export default (U) => {
     const rows = [[_t("powercuts.start"), c.start && at(c.start)], [_t("powercuts.reported"), c.reported && at(c.reported)], [_t("powercuts.fix"), c.fix && at(c.fix)],
       [_t("powercuts.customers"), c.customers], [_t("powercuts.areas"), c.areas && esc(c.areas.join(", "))], [_t("powercuts.ref"), esc(c.ref)]].filter(([, x]) => x);
     return `<div class="card" data-cut="${esc(c.ref)}" style="overflow-wrap:anywhere">${c.where ? `<b>${esc(c.where)}</b>` : ""}<div class="chips">${chips.join("")}</div>
-      <table class="tbl" style="margin-top:8px">${rows.map(([k, x]) => `<tr><th scope="row">${k}</th><td>${x}</td></tr>`).join("")}</table>
+      <table class="tbl" style="margin-top:8px">${rows.map(([k, x]) => `<tr><th scope="row" style="overflow-wrap:normal">${k}</th><td>${x}</td></tr>`).join("")}</table>
       ${c.message ? `<p style="margin:8px 0 0">${esc(c.message)}</p>` : ""}</div>`;
   },
 

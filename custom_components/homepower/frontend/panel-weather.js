@@ -79,7 +79,7 @@ export default (U) => {
     const para = (head, text) => text ? `<p style="margin:8px 0 0;white-space:pre-line">${head ? `<b>${head}</b>\n` : ""}${esc(text)}</p>` : "";
     return `<div class="card" data-warning="${esc(w.id)}" style="overflow-wrap:anywhere;border-left:4px solid ${COLOR[w.level] || COLOR[2]}"><div style="display:flex;gap:8px;align-items:center"><ha-icon icon="${ICON[w.type] || "mdi:alert"}"></ha-icon><b style="min-width:0">${esc(w.event || w.headline)}</b></div>
       <div class="chips">${chips.join("")}</div>${w.headline && w.headline !== w.event ? para("", w.headline) : ""}
-      <table class="tbl" style="margin-top:8px">${rows.map(([k, x]) => `<tr><th scope="row">${k}</th><td>${x}</td></tr>`).join("")}</table>
+      <table class="tbl" style="margin-top:8px">${rows.map(([k, x]) => `<tr><th scope="row" style="overflow-wrap:normal">${k}</th><td>${x}</td></tr>`).join("")}</table>
       ${w.height ? hint(_t("weather.height")) : ""}${para("", w.description)}
       ${w.impacts && w.impacts.length ? `<p style="margin:8px 0 0"><b>${_t("weather.impacts")}</b></p><ul style="margin:4px 0 0;padding-left:20px">${w.impacts.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
       ${para(_t("weather.instruction"), w.instruction)}

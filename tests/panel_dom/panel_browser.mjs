@@ -231,6 +231,11 @@ for (const tab of tabs) {
     const put = [...window.__panel.shadowRoot.querySelectorAll(".chk .it > div, .card h2, .legend button.lg")].map((e) => { const n = document.createTextNode("Solarbatterie_Dachgeschosswohnung"); e.prepend(n); return n; });
     const fits = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2;
     put.forEach((n) => n.remove()); return fits; }));
+  if (["powercuts", "weather"].includes(tab)) must(`narrow phone, tab ${tab}: the rows' labels are not broken up beside a long text (#1363)`, await page.evaluate(() => {
+    const rows = [...window.__panel.shadowRoot.querySelectorAll(".card > .tbl tr")], put = rows.map((r) => { const n = document.createTextNode("a long list of places, ".repeat(12)); r.cells[1].append(n); return n; });
+    const words = (th) => { const t = th.firstChild, r = document.createRange(); return [...t.data.matchAll(/\S+/g)].every((m) => { r.setStart(t, m.index); r.setEnd(t, m.index + m[0].length); return r.getClientRects().length === 1; }); };
+    const ok = rows.length > 0 && rows.every((r) => words(r.cells[0])) && document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2;
+    put.forEach((n) => n.remove()); return ok; }));
   must(`narrow phone, tab ${tab}: dates in tables stay on one line (#1119)`, await page.evaluate(() => [...window.__panel.shadowRoot.querySelectorAll(".tbl td")]
     .filter((e) => /^\d\d-\d\d-\d{4}$/.test(e.textContent.trim())).every((e) => { const r = document.createRange(); r.selectNodeContents(e); return r.getClientRects().length === 1; })));
   await page.setViewportSize({ width: 390, height: 844 });
