@@ -59,7 +59,7 @@ check(!R.querySelector("main img, main script, main [data-warning] b b, main li 
 check(/Time delays between this website and the www\.meteoalarm\.org website are possible\./.test(text()) && [...R.querySelectorAll("main a")].some((a) => a.href === "https://www.meteoalarm.org/"), "what MeteoAlarm asks to be shown: the note about delays and the link");
 check([...R.querySelectorAll("main .tbl tr")].every((r) => r.querySelector("th[scope=row]")), "each figure's label is its row's heading");
 view({ country: "FR", name: "France", status: "ahead", warnings: [{ ...warn, begun: false, updated: true, height: true, where_more: 4, onset: null, expires: null }], regions: ["Paris"] }); show("weather");
-check(/A weather warning is coming for your home: Orange/.test(text()) && /To come/.test(text()) && /Updated31-12-2026/.test(text()) && /and 4 more/.test(text()) && /some heights only/.test(text()) && /Region: Paris/.test(text()) && !/From\d/.test(text()) && !/Until\d/.test(text()),
+check(/A weather warning is coming for your home: Orange/.test(text()) && /To come/.test(text()) && /Updated31-12-2026/.test(text()) && [...R.querySelectorAll("[data-warning] .chip")].map((x) => x.textContent.trim()).join() === "Orange,Wind,To come,Updated" && /and 4 more/.test(text()) && /some heights only/.test(text()) && /Region: Paris/.test(text()) && !/From\d/.test(text()) && !/Until\d/.test(text()),
   "one to come elsewhere: orange, updated, at some heights, no time given");
 for (const [level, word] of [[2, "Yellow"], [4, "Red"]]) { view({ level, warnings: [{ ...warn, level }] }); show("weather"); check(new RegExp(`your home: ${word}`).test(text()), word); }
 view({ warnings: [{ ...warn, type: 99, web: "javascript:alert(1)", headline: warn.event, description: "", instruction: "", impacts: [] }] }); show("weather");
@@ -80,6 +80,7 @@ const hex = (c) => "#" + c.match(/\d+/g).slice(0, 3).map((n) => (+n).toString(16
 check([2, 3, 4, 9].map((l) => { const c = R.querySelector(`[data-warning="L${l}"]`); return hex(c.style.borderLeftColor) + hex(c.querySelector(".chip ha-icon").style.color); }).join() === ["#e0b000", "#f57c00", "#d32f2f", "#e0b000"].map((c) => c + c).join()
   && [2, 3, 4, 9].every((l) => R.querySelector(`[data-warning="L${l}"] b`).textContent === `Only a headline ${l}`), "the colour of each level, and the headline where there is no event");
 check(R.querySelector('[data-act="warnings-refresh"]').textContent === "Refresh now", "the button says what it does");
+check(R.querySelector("main h2").textContent === "Weather warnings" && R.querySelector('main [data-act="open-setting"]').textContent === "Settings", "the title, and the way to the settings");
 const evil = "<i class=evil>x</i>";
 view({ name: evil, site: `https://x/"><i class=evil>`, regions: [evil], error: evil, asked: evil, received: evil, all: [{ ...warn, id: `"><i class=evil>`, event: evil }],
   warnings: [{ ...warn, id: `"><i class=evil>`, event: evil, headline: evil, sender: evil, sent: evil, onset: evil, expires: evil, where: [evil], description: evil, instruction: evil, impacts: [evil], web: `https://x/"><i class=evil>` }] }); show("weather");

@@ -48,6 +48,10 @@ const base = { dno: "SP", name: "SP Energy Networks", site: "https://powercuts.s
 el.data.settings = { ...el.data.settings, dno: "SP", dno_postcode: "EH14 2BN" };
 const view = (o) => { el.live.powercuts = { ...base, ...o }; };
 
+for (const [half, on] of [[{ dno_postcode: "", dno_all: false }, false], [{ dno_postcode: "", dno_all: true }, true], [{ dno: "", dno_postcode: "EH14 2BN", dno_all: true }, false]]) {
+  const had = el.data.settings; el.data.settings = { ...had, ...half }; el._lastHtml = null; el._render();
+  check(!!R.querySelector('[data-tab="powercuts"]') === on, `${JSON.stringify(half)}: ${on ? "the tab" : "no tab"}`); el.data.settings = had;
+}
 view({});
 show("powercuts");
 check(R.querySelector('[data-tab="powercuts"]').textContent.includes("Power cuts"), "on: the tab");
@@ -56,6 +60,7 @@ check(!R.querySelector("main img, main script") && text().includes("R<1>") && te
 check(/UK only/.test(text()), "UK only on the tab too");
 const card = () => { const c = R.querySelector("[data-cut]"); return [...c.querySelectorAll(".chip")].map((x) => x.textContent).join("|") + " " + [...c.querySelectorAll(".tbl tr")].map((r) => [...r.children].map((x) => x.textContent).join("=")).join("|"); };
 check(card() === "Unplanned|Engineers on site Reported=26-12-2026 10:05|Expected back=26-12-2026 14:00|Customers affected=12|Reference=R<1>", "all that is known of a cut, each by its name: " + card());
+check(R.querySelector("[data-cut] b").textContent === "<img src=x>" && R.querySelector("[data-cut] p").textContent === "Sorry <script>", "where it is, and the operator's message");
 check(R.querySelector("main h2").textContent === "Power cuts" && /No power and nothing listed\? Call 105/.test(text()) && R.querySelector('[data-act="powercuts-refresh"]').textContent === "Refresh now" && R.querySelector('main [data-act="open-setting"]').textContent === "Settings"
   && [...R.querySelectorAll("main a")].some((a) => a.textContent === "The operator's power cut page" && a.href === base.site) && R.querySelector("#pc-naepower h3").textContent === "Power cuts on your phone: NaePower", "the title, the buttons, the operator's own page, and 105 for a cut that is not listed");
 view({ status: "planned", cuts: [{ ...cut, planned: true, state: "on_way", start: "2026-12-28", reported: null, fix: null, where: "", message: "", customers: null }] }); show("powercuts");
