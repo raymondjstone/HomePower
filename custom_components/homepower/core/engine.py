@@ -417,6 +417,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             if tgt(d) < target and not _fills(w, d):
                 res.notes.append(f"goal '{g.id}': {d.config.name} charges to {tgt(d)}% from the grid, leaving room for the solar forecast")
         allocs: list[Alloc] = []
+        waiting = False
         if g.source != "solar" and w.rates is not None:
             def soc_for_plan(d: DevIn) -> float:
                 # A battery that is idle and within GOAL_TOLERANCE_PTS of its target counts as there: otherwise, while the house draws a
@@ -498,7 +499,8 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
         for d in devs:
             did = d.config.device_id
             p = steady.get(did) or power_now(allocs, did, w.now)
-            if p > 0 and not charging_now(d) and _crumb(allocs, d, w.now):
+            # (one held until there is room counts as charging, as in the plan: let go for a crumb, it was held again the next cycle, #1351)
+            if p > 0 and not (charging_now(d) or waiting and d.commanded is Mode.HOLD) and _crumb(allocs, d, w.now):
                 p = 0
             # What it charges at already does, while it is enough and not much more: worked out again from a level read in whole per
             # cent, the power went up and down some fifteen times a night (#923). Faster within a half-hour costs the same.

@@ -1442,3 +1442,18 @@ def test_what_others_charge_under_the_shared_limit_is_no_room_to_buy_back_in():
     assert run(3000, other=10).reasons["a"].startswith("paid export")                    # (half a kWh left: enough)
     assert run(None).reasons["a"].startswith("paid export")                              # no limit to share: room for both
     assert run(3000, other=60).reasons["a"].startswith("paid export")                    # nothing for b to charge
+
+
+def test_one_held_until_there_is_room_stays_held_to_the_end_of_the_half_hour():
+    """#1351: in its last minutes it was let go one cycle and held the next, and the house went from the batteries to the grid and back."""
+    half, start = timedelta(minutes=30), NOW.replace(hour=4, minute=0)
+    rates = RateTable([Slot(start + half * i, start + half * (i + 1), p) for i, p in enumerate((.077, .056, .2, .209))])
+    told, seen = {"a": None, "b": None}, []
+    for m in range(20, 30):
+        devs = [replace(dev(k, soc=s, cap=c, release=told[k] not in (None, Mode.AUTO), mode=told[k] or Mode.AUTO), commanded=told[k])
+                for k, s, c in (("a", 12, 10000), ("b", 10, 5000))]
+        r = compute(replace(world(devs, settings=Settings(import_limit_w=3000), grid_w=6500, goals=[Goal("g", frozenset(), 90, time(6, 0))], rates=rates,
+                                  usage_wh=lambda _t, h: 1000.0 * h), now=start + timedelta(minutes=m)))
+        told = {k: r.wants[k].mode if k in r.wants else None for k in told}
+        seen.append(told["a"])
+    assert set(seen) == {Mode.HOLD}, seen
