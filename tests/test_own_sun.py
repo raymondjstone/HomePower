@@ -100,3 +100,47 @@ def test_without_a_grid_meter_it_is_left_alone():
     """Nobody knows then whether all of its sun is used."""
     for b in (bat("b", -700.0, 300.0), bat("b", 0.0, 300.0, True)):
         assert b_is(World(now=T0, devices=[b], settings=Settings(hold_for_dearer=True), day_plan=plan(), **DEARER))[0] is Mode.AUTO
+
+
+@pytest.mark.parametrize("first", ["a", "b"])
+@pytest.mark.parametrize("beside", [False, True])
+def test_a_sunny_battery_leaves_the_room_under_the_export_limit_it_cannot_use_to_another(beside, first):
+    """Both are to sell all they can in a grid event, at most 3,000 W out of the house (#1377). One makes 2,000 W of sun, so its charge can
+    only give 1,000 W (or, `beside`, its inverter does not mind: then that counts). The other gets what is left, never more."""
+    gave, told, grid = {"a": 0.0, "b": 0.0}, {}, -1600.0
+    for k in range(40):
+        devs = [bat(n, -gave[n], pv=2000.0 if n == "a" else 0.0, commanded=told.get(n, (None,))[0], soc=90 if n == first else 60) for n in ("a", "b")]
+        devs = [replace(d, actual=replace(d.actual, set_power_w=told.get(d.config.device_id, (None, None))[1])) for d in devs]
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=devs, settings=Settings(export_limit_w=3000), grid_w=grid, grid_event=True))
+        told = {n: (x.mode, x.power_w) for n, x in r.wants.items()}
+        gave = {n: float(min(told[n][1] or 0, 1000 if n == "a" and not beside else 3000)) if told[n][0] is Mode.DISCHARGE else 0.0 for n in told}
+        grid = 400.0 - 2000.0 - sum(gave.values())
+        if k > 3:
+            assert grid >= -3000, (k, grid, told)
+    assert -3000 <= grid < -2700, (grid, told, r.reasons)
+
+
+def test_shaving_does_not_wait_for_power_a_sunny_battery_cannot_give():
+    """One is told to discharge at 3,000 W but makes 2,000 W of sun, so 1,000 W is all there is to come, and it gives that already. The
+    house is still over its import limit: the one charging for a schedule gives way (#1377)."""
+    a = bat("a", -1000.0, pv=2000.0, commanded=Mode.DISCHARGE)
+    a = replace(a, actual=replace(a.actual, set_power_w=3000))
+    give = ScheduleEntry("g", frozenset(["a"]), time(12), time(15), Desired(Mode.DISCHARGE, 3000))
+    take = ScheduleEntry("s", frozenset(["b"]), time(12), time(15), Desired(Mode.CHARGE, 1000))
+    b = bat("b", -500.0, commanded=Mode.DISCHARGE)
+    r = compute(World(now=T0, devices=[a, b], settings=Settings(peak_shaving=True, import_limit_w=2500), schedules=[give, take], grid_w=3500.0))
+    assert r.wants["a"].power_w == 3000 and r.wants["b"].mode is Mode.DISCHARGE and r.wants["b"].power_w >= 1400, r
+
+
+def test_with_a_total_discharge_limit_the_orders_do_not_go_back_and_forth():
+    """That limit is given out by what each is told: the room a sunny one cannot use stays with it, steadily (#1377)."""
+    told, seen = {"a": (Mode.DISCHARGE, 1700), "b": (Mode.DISCHARGE, 800)}, []
+    for k in range(12):
+        gave = {n: min(told[n][1] or 0, 1000 if n == "a" else 3000) if told[n][0] is Mode.DISCHARGE else 0 for n in told}
+        devs = [bat(n, -float(gave[n]), pv=2000.0 if n == "a" else 0.0, commanded=told[n][0]) for n in ("a", "b")]
+        devs = [replace(d, actual=replace(d.actual, set_power_w=told[d.config.device_id][1])) for d in devs]
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=devs, settings=Settings(export_limit_w=3000, discharge_cap_w=2500),
+                          grid_w=400.0 - 2000.0 - sum(gave.values()), grid_event=True))
+        told = {n: (x.mode, x.power_w) for n, x in r.wants.items()}
+        seen.append(tuple(sorted((n, m.value) for n, (m, _w) in told.items())))
+    assert len(set(seen[3:])) == 1 and sum(w or 0 for _m, w in told.values()) <= 2500, seen
