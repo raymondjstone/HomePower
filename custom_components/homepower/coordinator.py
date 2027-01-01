@@ -316,11 +316,18 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def apply_settings(self, cfg: dict[str, Any]) -> None:
         """Apply changed global settings in place (no integration reload)."""
-        was, cal, region = self.settings.voice, self.settings.outage_calendar, self.settings.octopus_region
+        old = self.settings
+        was, region = old.voice, old.octopus_region
         self.settings = build_settings(cfg)
         self._say_damaged(cfg)
-        if self.settings.outage_calendar != cal:
-            self._advice_weather_at = -1e18          # another calendar of power cuts: read at the next cycle, not in an hour
+
+        def changed(*names: str) -> bool:
+            return any(getattr(self.settings, n) != getattr(old, n) for n in names)
+        # read at the next cycle, not in up to an hour: another calendar of power cuts, a storm, frost or cold weather setting (#1328)
+        if changed("outage_calendar", "storm_number_entity", "storm_above", "frost_below_c", "frost_entity", "weather_entity", "setup_hints"):
+            self._advice_weather_at = -1e18
+        if changed("weather_boost", "temp_load", "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "weather_online"):
+            self._weather_at = -1e18
         if self.settings.octopus_region != region:
             self._octo_checked = -1e18               # another region's Octopus prices: read at the next cycle (#411)
         self.manager.set_live(self.settings.ecoflow_live)

@@ -207,8 +207,7 @@ async def figures(h):
         await coord._refresh_weather()
         statuses.append(coord.weather["status"].split(":")[0])
     assert statuses[0] == "no forecast temperature" and statuses[1].startswith("still learning"), statuses
-    coord.apply_settings({"temp_sensor_entity": "sensor.tomorrow_temp"})
-    coord._weather_at = -1e9
+    coord.apply_settings({"temp_sensor_entity": "sensor.tomorrow_temp"})      # (read at once, not in an hour, #1328)
     await coord._refresh_weather()
     assert coord.weather["status"] == "off"
 

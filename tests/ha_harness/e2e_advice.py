@@ -287,9 +287,14 @@ async def main():
         return SimpleNamespace(data=prefs)
     energy_data.async_get_manager = fake_manager
     save(setup_hints=True, frost_below_c=0.0, frost_entity="switch.heater", weather_entity="weather.home")
-    coord._advice_weather_at = -1e18
     await coord._refresh_advice()
     assert "energy_price" not in coord._advice_weather              # no Energy dashboard loaded: not read (#268)
+    hass.states.async_set("weather.other", "rainy", {"temperature_unit": "°F"})
+    save(weather_entity="weather.other")                            # another one picked: read at the next cycle, not in an hour (#1328)
+    await coord._refresh_advice()
+    assert coord._advice_weather["low_for"] == "weather.other", coord._advice_weather
+    del calls[3:]
+    save(weather_entity="weather.home")
     hass.config.components.add("energy")
     coord._advice_weather_at = -1e18
     await coord._refresh_advice()
