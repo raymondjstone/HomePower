@@ -228,7 +228,10 @@ async def main():
     object.__setattr__(entry, "options", {"auto_discover": False, "dno": "SP", "dno_all": True})
     assert "needs your postcode" in (await call("homepower/settings/save", settings={"dno_all": False}))[1]
     object.__setattr__(entry, "options", {"auto_discover": False, "dno": "SSEN", "dno_all": True, "dno_part": "SHEPD"})
-    assert "another network operator" in (await call("homepower/settings/save", settings={"dno": "SP"}))[1]
+    assert "another network operator" in (await call("homepower/settings/save", settings={"dno": "SP", "dno_part": "SHEPD"}))[1]
+    assert "another network operator" in (await call("homepower/settings/save", settings={"dno_part": "SPD"}))[1]
+    got = await call("homepower/settings/save", settings={"dno": "SP"})                     # another operator alone: the part was not its own
+    assert got[0] and got[1]["dno_part"] == "", got
     assert "Isle of Man" in (await call("homepower/settings/save", settings={"dno": "SP", "dno_postcode": "IM1 1AA"}))[1]
     print("settings  : refused with the reason")
     await h.stop()

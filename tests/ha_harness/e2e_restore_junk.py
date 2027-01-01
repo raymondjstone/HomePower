@@ -91,6 +91,10 @@ async def main():
                                                                      "quiet_start": "22:00", "quiet_end": "22:00"}}, entry)
     assert entry.options["offpeak_start"] == "00:30" and "quiet_start" not in entry.options, entry.options   # the bad pair only
     assert any("quiet hours" in s for s in res["skipped"]), res
+    # another network operator, in a backup from before there were parts of its area (#1366): the part saved here is not its own
+    hass.config_entries.async_update_entry(entry, options={**entry.options, "dno": "SSEN", "dno_all": True, "dno_part": "SHEPD"})
+    res = await mgr.import_all({"homepower_export": 1, "settings": {"dno": "SP", "dno_all": True}}, entry)
+    assert (entry.options["dno"], entry.options["dno_part"]) == ("SP", "") and not res["skipped"], (entry.options, res)
     res = await mgr.import_all({"homepower_export": 1, "settings": {"quiet_start": "22:00"}}, entry)
     assert "quiet_start" not in entry.options and any("both a start and an end" in s for s in res["skipped"]), res
     res = await mgr.import_all({"homepower_export": 1, "settings": {"divert_entity": "scene.boost"}}, entry)
