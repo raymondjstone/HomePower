@@ -444,3 +444,44 @@ def test_left_to_its_own_control_is_no_order_to_one_that_was_never_taken_over(ki
         w = World(now=T0, devices=[replace(own_control("a", 5000.0), release_pending=taken_over)], grid_w=-1100.0, settings=Settings(export_limit_w=100, charge_cap_w=2500, save_for_peak=True), cheap_now=True)
     r = compute(w)
     assert (r.wants["a"].mode is Mode.AUTO and r.reasons["a"].endswith("(own control)")) if taken_over else ("a" not in r.wants and "a" not in r.reasons), r
+
+
+def test_shaving_lets_a_held_battery_go_where_the_cap_leaves_too_little_to_tell():
+    """10 kW of use, a limit of 6 kW and at most 2,500 W to tell: held to save its charge, it was told 2,500 W, and would give 5,000 by
+    itself (#1383). It goes back to being held once the house needs no more than may be told."""
+    use, gives, held, told = [3000.0] * 2 + [10000.0] * 6 + [3000.0] * 4, 0.0, True, None
+    seen = []
+    for k, w in enumerate(use):
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=[own_control("a", -gives, soc=60, commanded=Mode.HOLD if held else Mode.DISCHARGE if told else None)], grid_w=w - gives,
+                          settings=Settings(peak_shaving=True, import_limit_w=6000, discharge_cap_w=2500, hold_for_dearer=True), price_now=.2, price_later_max=.45, buyback_price=.19))
+        x = r.wants.get("a")
+        held, told = x is not None and x.mode is Mode.HOLD, x.power_w if x is not None and x.mode is Mode.DISCHARGE else None
+        gives = 0.0 if held else float(told) if told else min(5000.0, w)
+        seen.append("hold" if held else told or "own")
+    assert seen == ["hold"] * 2 + ["own"] * 6 + ["hold"] * 4, seen
+
+
+@pytest.mark.parametrize("use, limit, pv, most, import_w, b_w", [
+    (10000.0, 4000, 1500.0, 3000, 4000, 2300),         # a filled one gives what its sun leaves room for, and the other the rest
+    (6000.0, 2500, 1500.0, 800, 2500, 800),            # no room at all beside its sun: its order stays as it is, and is not given and taken in turn
+])
+def test_shaving_with_one_whose_own_sun_fills_its_inverter(use, limit, pv, most, import_w, b_w):
+    """Both were asked for the same, and the house stayed over its limit by what the sunny one could not give (#1383)."""
+    told, seen = {"a": None, "b": None}, []
+    for k in range(8):
+        gives = {"a": float(min(3000, told["a"])) if told["a"] else 0.0, "b": max(0.0, min(most - pv, told["b"])) if told["b"] else 0.0}
+        devs = [DevIn(DeviceConfig(n, n, "x", Capabilities(10000, m, m, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                      Actual(online=True, soc=70, power_w=-gives[n], pv_w=pv if n == "b" else 0.0, mode=Mode.DISCHARGE if told[n] else Mode.HOLD, set_power_w=told[n]),
+                      release_pending=True, commanded=Mode.DISCHARGE if told[n] else Mode.HOLD) for n, m in (("a", 3000), ("b", most))]
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=devs, grid_w=use - min(pv, most) - sum(gives.values()), settings=Settings(peak_shaving=True, import_limit_w=limit)))
+        told = {n: r.wants[n].power_w if n in r.wants and r.wants[n].mode is Mode.DISCHARGE else None for n in "ab"}
+        seen.append((told["a"], told["b"]))
+        grid = use - min(pv, most) - min(3000, told["a"]) - max(0.0, min(most - pv, told["b"]))
+    assert len(set(seen[3:])) == 1 and grid <= import_w and abs(told["b"] - b_w) <= 100, (seen, grid)
+
+
+def test_one_let_go_for_the_cap_stays_so_while_another_is_told_less_for_it():
+    """What the other one gives less from now on counts: else the first was held again at once, and let go again after that (#1383)."""
+    r = compute(World(now=T0, devices=[own_control("a", -2500.0, soc=60, commanded=Mode.DISCHARGE), own_control("b", -3000.0, soc=60)], grid_w=500.0, price_now=.2, price_later_max=.45, buyback_price=.19,
+                      settings=Settings(peak_shaving=True, import_limit_w=2500, discharge_cap_w=2500, hold_for_dearer=True)))
+    assert r.wants["a"].mode is Mode.DISCHARGE and 600 <= r.wants["a"].power_w <= 650 and "b" not in r.wants, r

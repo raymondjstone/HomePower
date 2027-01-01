@@ -1116,7 +1116,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 # be cut down to what the limit needs, and the house would import the rest (#822)
                 if (Mode.DISCHARGE in c.supported_modes and c.max_discharge_w > 0 and _soc(d) > own_floor.get(d.config.device_id, _floor(c, w)) + SOC_MARGIN
                         and (drawn > S.import_limit_w * PEAK_MARGIN or d.commanded is Mode.DISCHARGE)):
-                    cands.append((d.config.device_id, max(0.0, -(d.actual.power_w or 0.0)), c.max_discharge_w,
+                    # (one whose own sun fills its inverter gives no more: the others take the rest, #1383. Not with a total discharge
+                    # limit: that is given out by what each is told)
+                    cands.append((d.config.device_id, max(0.0, -(d.actual.power_w or 0.0)), c.max_discharge_w if S.discharge_cap_w else max(_can_give(d, None), MIN_POWER_W),
                                   max(c.capacity_wh * _soc(d) / 100, 1.0) * w.wear.get(d.config.device_id, 1.0)))
             # (one that gives nothing last, #1050, and not at all beside another told to discharge: it would take a share of the
             # discharge limit from that one, #1152)
@@ -1125,7 +1127,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             first, later = [x for x in cands if by_id[x[0]] not in busy], [x for x in cands if by_id[x[0]] in busy]
             if S.discharge_cap_w:
                 by_self = better_alone(drawn - S.import_limit_w * PEAK_MARGIN + sum(x[1] for x in first), S.discharge_cap_w - sum(told_w.values()), first,
-                                   {x[0] for x in first if by_id[x[0]].commanded is Mode.DISCHARGE})
+                                   {x[0] for x in first if by_id[x[0]].commanded is Mode.DISCHARGE}, {x[0] for x in first if by_id[x[0]].commanded is Mode.HOLD})
+                for did in by_self:
+                    let_go(did, "peak shaving (own control)")
                 cands, first = [x for x in cands if x[0] not in by_self], [x for x in first if x[0] not in by_self]
             shaved = peak_shave(drawn, S.import_limit_w, first)
             cap_left = (S.discharge_cap_w or 10 ** 9) - sum(told_w.values()) - sum(shaved.values())
@@ -1142,6 +1146,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                     res.wants[did], cap_left = replace(res.wants[did], power_w=int(told_w[did] + more)), cap_left - more
                     raised[did] = int(told_w[did] + more) - told_w[did]
             for did, p in shaved.items():
+                if not S.discharge_cap_w and _filled(by_id[did]) and p >= int(_can_give(by_id[did], None)):
+                    p = max(p, int(_set_to(Mode.DISCHARGE, by_id[did])))      # (counted for less than it is told, which stays as it is)
                 res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=own_floor.get(did, _floor(by_id[did].config.caps, w)))
                 res.reasons[did] = "peak shaving"
                 if not _spent(by_id[did]):          # (one told to discharge that gives nothing would keep its share of the discharge limit, #1174)
@@ -1322,17 +1328,19 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 res.wants[did], res.reasons[did] = Desired(Mode.HOLD), "held: another battery is charging from the grid, and would take it from this one"
 
     # ---- 4c. peak shaving: one that takes no order to discharge helps when it is let go, so it is not held back by our own choice while the
-    # house would be over its limit with it standing still (#1383)
+    # house would be over its limit with it standing still (#1383). The same where the total discharge limit leaves less to tell than that takes.
     if S.peak_shaving and S.import_limit_w and w.grid_w is not None and w.grid_fresh and "discharge" not in w.load_blocks:
-        drawn_w = w.grid_w - sum(max(0.0, _can_give(by_id[did], x.power_w) + min(0.0, by_id[did].actual.power_w or 0.0))
+        drawn_w = w.grid_w - sum(_can_give(by_id[did], x.power_w) + min(0.0, by_id[did].actual.power_w or 0.0)
                                 for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and by_id[did].actual.online)
+        may_tell_w = max(0.0, S.discharge_cap_w - sum(float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w)
+                                                      for did, x in res.wants.items() if x.mode is Mode.DISCHARGE)) if S.discharge_cap_w else None
         for did, x in list(res.wants.items()):
             d, c = by_id[did], by_id[did].config.caps
-            if (x.mode is not Mode.HOLD or Mode.DISCHARGE in c.supported_modes or not res.reasons[did].startswith(OWN_HOLDS) or res.reasons[did] == LOAD_REASON
+            if (x.mode is not Mode.HOLD or Mode.DISCHARGE in c.supported_modes and may_tell_w is None or not res.reasons[did].startswith(OWN_HOLDS) or res.reasons[did] == LOAD_REASON
                     or not d.actual.online or not d.controllable or d.actual.soc is None or _spent(d) or d.actual.soc <= _floor(c, w) + SOC_MARGIN):
                 continue
             by_self_w, is_held = max(0.0, -(d.actual.power_w or 0.0)), d.commanded is Mode.HOLD
-            if drawn_w + by_self_w > S.import_limit_w * (1 if is_held else PEAK_MARGIN):
+            if drawn_w + by_self_w > S.import_limit_w * (1 if is_held else PEAK_MARGIN) + (may_tell_w or 0.0) * (Mode.DISCHARGE in c.supported_modes):
                 let_go(did, "peak shaving (own control)")
                 drawn_w -= max(0.0, c.max_discharge_w - by_self_w) if is_held else 0.0         # (the next one only when that cannot be enough)
             else:
