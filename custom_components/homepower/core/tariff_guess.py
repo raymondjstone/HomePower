@@ -15,6 +15,7 @@ from typing import Any
 SLOTS = 48
 MIN_DAYS = 3                 # fewer days than this with any import: too little to go on
 MIN_SHARE = 0.5              # at least half the import must fall in the window
+MIN_CHARGED = 0.1            # with this part of the import going into the batteries, the charging shows when the cheap hours begin
 MIN_RATIO = 3.0              # and a window half-hour must import at least 3x an outside one, on average
 NAMED_WITHIN = 0.9           # a named tariff is offered if it explains at least 90% of what the best window does
 
@@ -68,6 +69,25 @@ def _profile(days: dict[str, dict[str, list[float]]], last: int = 28, today: str
     return [sum(days[k]["imp"][i] for k in keys) / len(keys) for i in range(SLOTS)], len(keys)
 
 
+def _from_charging(days: dict[str, dict[str, list[float]]], mean: list[float], today: str) -> list[float]:
+    """`mean` less the import that no charging from the grid came before: a battery empty by the evening leaves the house on the
+    grid until the cheap hours, and the two looked like one long window (#1330). Import beyond what the house uses is charging;
+    what follows it counts until the batteries run the house again. As it is where the records show too little charging."""
+    known = {k: d for k, d in days.items() if len(d.get("load") or []) == SLOTS}
+    imp, n = _profile(known, today=today)
+    if n < MIN_DAYS:
+        return mean
+    load = _profile({k: {"imp": d["load"]} for k, d in known.items() if sum(d.get("imp") or []) > 0}, today=today)[0]
+    charged = [max(0.0, i - u) for i, u in zip(imp, load)]
+    if sum(charged) < MIN_CHARGED * sum(imp):
+        return mean
+    out, on = [0.0] * SLOTS, False
+    for i in [*range(SLOTS), *range(SLOTS)]:          # twice round: charging before midnight goes on after it
+        on = charged[i] > max(charged) / 10 or (on and imp[i] > load[i] / 2)
+        out[i] = mean[i] if on else 0.0
+    return out
+
+
 def _fit(mean: list[float], inside: frozenset[int]) -> tuple[float, float, float]:
     """(concentration, share, ratio): share = part of the import in the window, concentration = share less the part of the
     day the window takes (how much better than spread evenly), ratio = per-half-hour import inside vs outside."""
@@ -88,6 +108,7 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "", uk: bool = T
     mean, n = _profile(days, today=today)
     if n < MIN_DAYS:
         return None
+    whole, mean = mean, _from_charging(days, mean, today)
     best_c, best_w = 0.0, frozenset[int]()
     for start in range(SLOTS):
         for length in range(4, 21):             # 2 to 10 hours
@@ -96,10 +117,11 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "", uk: bool = T
             if c > best_c + 1e-9:
                 best_c, best_w = c, w
     named = max(KNOWN, key=lambda k: _fit(mean, slots_of(k.windows))[0])     # (several windows can beat any single one: Cosy)
-    nc, nshare, nratio = _fit(mean, slots_of(named.windows))
+    nc, _, nratio = _fit(mean, slots_of(named.windows))
+    nshare = _fit(whole, slots_of(named.windows))[1]                 # (said to the user: of all the import)
     if uk and nc >= NAMED_WITHIN * best_c and nshare >= MIN_SHARE and nratio >= MIN_RATIO:
         return {"name": named.name, "windows": [list(w) for w in named.windows], "share": round(nshare * 100), "days": n}
-    _, share, ratio = _fit(mean, best_w)
+    share, ratio = _fit(whole, best_w)[1], _fit(mean, best_w)[2]
     if share < MIN_SHARE or ratio < MIN_RATIO:
         return None
     start = next(i for i in best_w if (i - 1) % SLOTS not in best_w)
