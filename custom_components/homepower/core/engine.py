@@ -474,6 +474,8 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             for d in devs:
                 kept[d.config.device_id] = max(kept.get(d.config.device_id, 0), _sun_top(d, 100 if _fills(w, d) else target))
         steady = _same_split(allocs, devs, w.now)
+        # (also by the limit they share: one that kept more left the others too little of it, and a slow one ended short, #1338)
+        tops = [x for x in (g.max_power_w, _house_ceiling(w, devs, deadline) if len(devs) > 1 else None) if x is not None]
         # The goal due first keeps what it takes of the house limit now, also on batteries this goal charges too: another one put on
         # top went over it, and the limit then stopped the battery that the first goal could spare least (#1173)
         room: int | None = None
@@ -491,8 +493,8 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             # What it charges at already does, while it is enough and not much more: worked out again from a level read in whole per
             # cent, the power went up and down some fifteen times a night (#923). Faster within a half-hour costs the same.
             cur = _set_to(Mode.CHARGE, d)
-            if p < cur <= KEEP_POWER * p and (g.max_power_w is None or cur + sum(
-                    max(_set_to(Mode.CHARGE, o), power_now(allocs, o.config.device_id, w.now)) for o in devs if o is not d) <= g.max_power_w):
+            if p < cur <= KEEP_POWER * p and (not tops or cur + sum(
+                    max(_set_to(Mode.CHARGE, o), power_now(allocs, o.config.device_id, w.now)) for o in devs if o is not d) <= min(tops)):
                 p = cur
             # Nor faster for the last point of charge, which is read only once it is there, where the next half-hour costs no more (#1165).
             elif 0 < cur < p and tgt(d) - _soc(d) <= 1 and _can_wait(d, p - cur, slots, allocs, w.now):

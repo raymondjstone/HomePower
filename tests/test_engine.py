@@ -1304,3 +1304,18 @@ def test_a_battery_that_cannot_be_held_is_charged_a_little_above_the_backup_rese
     assert (told(61.0, Mode.CHARGE).mode, told(61.0, Mode.CHARGE).target_soc) == (Mode.CHARGE, 63)
     assert told(63.0, Mode.CHARGE).mode is Mode.AUTO and told(99.0, Mode.CHARGE, pct=100).target_soc == 100
     assert told(61.0, Mode.CHARGE, tuple(Mode)).mode is Mode.HOLD, "one that can be held is"
+
+
+def test_a_fast_battery_keeps_no_power_that_a_slow_one_needs_under_the_limit():
+    """#1338: the fast one kept 3000 W where its plan had come down to 2100 W, and the limit cut the slow one to 70 W: it ended short."""
+    now = datetime(2026, 12, 1, 19, 50, tzinfo=UTC)
+    slots = [Slot(now.replace(hour=19, minute=30) + timedelta(minutes=30 * i), now.replace(hour=20, minute=0) + timedelta(minutes=30 * i), .07) for i in range(6)]
+
+    def sent(limit, fast_cap=15000):
+        devs = [dev("fast", soc=81, power=3000, cap=fast_cap, mc=3000, mode=Mode.CHARGE, set_w=3000), dev("slow", soc=78, power=70, cap=5000, mc=1000, mode=Mode.CHARGE, set_w=70)]
+        r = compute(world([replace(d, commanded=Mode.CHARGE) for d in devs], now=now, settings=Settings(import_limit_w=limit), rates=RateTable(slots),
+                          goals=[Goal("g", frozenset(), 90, time(20, 30))], grid_w=3600.0, usage_wh=lambda t, h: 530.0 * h))
+        return r.wants["fast"].power_w, r.wants["slow"].power_w
+    fast, slow = sent(3600)
+    assert slow >= 800 and fast + slow <= 3100, (fast, slow)
+    assert sent(9000)[0] == 3000                                # room for both: kept as it is (#923)
