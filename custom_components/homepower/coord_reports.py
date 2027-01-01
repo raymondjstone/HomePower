@@ -23,7 +23,7 @@ from .core.models import Actual, Mode, battery_pv_used
 # said with the cover figure while a battery counted is not marked as powering the house in a power cut (#609)
 ASSUMES_HOUSE = "assuming the batteries can power the house in a power cut (a plug-in battery powers only its backup sockets)"
 from .core.preview import carries_out, find_conflicts, preview as build_preview
-from .core.rates import to_main_units
+from .core.rates import in_pounds, to_main_units
 from .core.reserve import limits_shown
 from .core.report import charge_efficiency, ecoflow_report, hw_report_due
 from .core.sanity import explain_idle
@@ -96,6 +96,7 @@ class ReportsMixin:
         _forecast_by_day: Any
         _has_solar: Any
         _effective_config: Any
+        _usage_wh: Any
         _house_load: Any
         _whole_draw: Any
         _solar_total: Any
@@ -107,6 +108,8 @@ class ReportsMixin:
         _price_now: Any
         _price_slots: Any
         _cheap_spans: Any
+        cheap_ahead: Any
+        emptying_until: Any
         _rates: Any
         octopus_lines: Any
         _unit: Any
@@ -217,7 +220,7 @@ class ReportsMixin:
         """Replay the recorded house load and solar with two different sets of battery settings (core/whatif.py)."""
         from .core.tariffs import parse_tariffs
         from .core.whatif import ONE_WAY, simulate
-        ts = parse_tariffs(self.settings.compare_tariffs)
+        ts = parse_tariffs(self.settings.compare_tariffs, True)   # (checked for the currency when saved)
         if not ts:
             raise ValueError("List the tariff you are on, first, in Settings > Compare tariffs so there are prices to work with")
         usable = {k: v for k, v in self.usage.days.items() if "load" in v}
@@ -406,6 +409,10 @@ class ReportsMixin:
                 r.update({"volts": round(v, 1), "amps": round(a, 2), "watts": round(v * a)})
         return {"strings": rows, "total_w": None if not (act and act.online and act.pv_total_w is not None) else round(act.pv_total_w)}
 
+    def _watched_only(self) -> frozenset[str]:
+        """The monitor-only batteries: planned for, to show, but sent nothing."""
+        return frozenset(a.config.device_id for a in self.adapters if not a.config.extra.get("control_enabled", True))
+
     def plan_calendar(self) -> list[Any]:
         """The plan calendar's events (#290): the next 48 hours of the Plan tab's look-ahead, worked out at most once a minute."""
         from .core.plan_calendar import carried, plan_events
@@ -415,7 +422,7 @@ class ReportsMixin:
         if cached is not None and mono - cached[0] < 60:
             return cast("list[Any]", cached[1])
         try:
-            events = carried(plan_events(self.preview_view(48), {a.config.device_id: a.config.name for a in self.adapters}),
+            events = carried(plan_events(self.preview_view(48), {a.config.device_id: a.config.name for a in self.adapters}, self._watched_only()),
                              cached[1] if cached is not None else [], dt_util.now())
         except Exception:  # noqa: BLE001 - only a view of the plan: never in the way of anything
             _LOGGER.debug("plan calendar failed", exc_info=True)
@@ -436,7 +443,8 @@ class ReportsMixin:
                              event_w={did: c.caps.max_discharge_w for did, c in cfgs.items() if Mode.DISCHARGE in c.caps.supported_modes
                                       and c.caps.power_control and c.caps.max_discharge_w > 0},
                              paid=paid, paid_w={did: c.caps.max_charge_w for did, c in cfgs.items()
-                                                if Mode.CHARGE in c.caps.supported_modes and c.caps.max_charge_w > 0}, **kw)
+                                                if Mode.CHARGE in c.caps.supported_modes and c.caps.max_charge_w > 0},
+                             empty=(empty := self.emptying_until()), cheap=self.cheap_ahead(now, hours) if empty else None, **kw)
         unit = self._unit(self._rates())
         return {
             "segments": {d: [{"start": s.start.isoformat(), "end": s.end.isoformat(), "mode": s.mode,
@@ -654,11 +662,13 @@ class ReportsMixin:
             }
         return out
 
-    def devices_view(self, now: datetime | None = None) -> dict[str, Any]:
-        """Per-battery part of the live view (also what the sensors' attributes are built from)."""
+    def devices_view(self, now: datetime | None = None, only: str | None = None) -> dict[str, Any]:
+        """Per-battery part of the live view (also what the sensors' attributes are built from; `only`: of this battery)."""
         now = now or dt_util.now()
         out = {}
         for a in self.adapters:
+            if only is not None and a.config.device_id != only:
+                continue
             try:
                 did = a.config.device_id
                 st = self._snap.devices.get(did) or DeviceStatus()
@@ -806,7 +816,7 @@ class ReportsMixin:
             "tariff_inferred": ({"start": self._tariff.start.strftime("%H:%M"), "end": self._tariff.end.strftime("%H:%M"),
                                  "offpeak": self._tariff.offpeak, "peak": self._tariff.peak, "days": round(self._tariff.days, 1)}
                                 if self._tariff else None), "currency": self.settings.currency,
-            "tariff_guess": self._tariff_guess(), "tariff_lines": self._tariff_lines(rates), "tariff_bands": self.tariff_bands,
+            "tariff_guess": self._tariff_guess(), "uk_tariffs": in_pounds(self.settings.currency), "tariff_lines": self._tariff_lines(rates), "tariff_bands": self.tariff_bands,
             "band_prices": self.band_prices(rates),     # blank prices filled from the meter's price history (#612)
             "octopus_regions": OCTOPUS_REGIONS,       # Settings > Compare tariffs: the regions for today's Octopus prices (#411)
             "savings": {"today": round(self.ledger.saved(day), 2) + 0.0, "month": round(self.ledger.saved(month), 2) + 0.0},
@@ -817,8 +827,9 @@ class ReportsMixin:
 
     def _goal_ranges(self, now: datetime, actuals: dict[str, Actual]) -> dict[str, Any]:
         """Each enabled goal with a deadline ahead: where its batteries are likely to finish (core/confidence.py), or None
-        while too little charging has been recorded to say."""
+        while too little charging has been recorded to say. Only those it is sent to: nothing of a goal for monitor-only ones (#1243)."""
         from .core.confidence import charge_ratios, goal_range
+        from .core.dayplan import DEFAULT_LOAD_W
         from .core.goals import next_deadline
 
         out: dict[str, Any] = {}
@@ -826,25 +837,38 @@ class ReportsMixin:
             deadline = next_deadline(g, now) if g.enabled else None
             if deadline is None:
                 continue
-            ids = {a.config.device_id for a in self.adapters if g.covers(a.config.device_id)}
+            ids = {a.config.device_id for a in self.adapters if g.covers(a.config.device_id)} - self._watched_only()
+            if not ids:
+                continue
             caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters if a.config.device_id in ids}
             online = {d: act for d in ids if (act := actuals.get(d)) is not None and act.online and act.soc is not None}
             cap = sum(caps[d] for d in online)
             soc = sum(caps[d] * cast(float, online[d].soc) for d in online) / cap if cap else 0.0
             kept = {d: charge_efficiency(self.health.overall(d, RECENT_WEEKS)) for d in online}      # (as the planner counts it, #877)
-            planned = sum(x.power_w * kept[x.device_id] * (min(x.end, deadline) - max(x.start, now)).total_seconds() / 3600 for x in self.last_result.allocs
-                          if x.device_id in online and x.goal == g.id and x.start < deadline and x.end > now)   # (its own, still to come: #313)
-            out[g.id] = goal_range(soc, cap, planned, g.target_soc, charge_ratios(self.plan_log.days, set(online)))
+            # (what is missing is made up for in the time left, by the limits in Settings less the house's usual use, #1333)
+            hours = (deadline.timestamp() - now.timestamp()) / 3600          # (real hours, over a clock change too)
+            most = {d: self._effective_config(a.config).caps.max_charge_w for a in self.adapters if (d := a.config.device_id) in online}
+            tops = [x for x in (g.max_power_w, self.settings.engine.charge_cap_w) if x]
+            if limit := self.settings.engine.import_limit_w:
+                use = self._usage_wh(now, hours)
+                tops.append(max(0, int(limit - (DEFAULT_LOAD_W if use is None else use / hours))))
+            share = min(1.0, min(tops) / sum(most.values())) if tops and sum(most.values()) else 1.0
+            planned = dict.fromkeys(online, 0.0)
+            for x in self.last_result.allocs:
+                if x.device_id in online and x.goal == g.id and x.start < deadline and x.end > now:      # (its own, still to come: #313)
+                    planned[x.device_id] += x.power_w * kept[x.device_id] * (min(x.end, deadline) - max(x.start, now)).total_seconds() / 3600
+            parts = [(planned[d], most[d] * share * hours * kept[d]) for d in online]
+            out[g.id] = goal_range(soc, cap, parts, g.target_soc, charge_ratios(self.plan_log.days, set(online)))
         return out
 
     def _tariff_guess(self) -> dict[str, Any] | None:
         """The tariff the recorded import points to (core/tariff_guess.py), worked out at most once an hour."""
         from .core.tariff_guess import guess
 
-        now = _time.monotonic()
+        now, uk = _time.monotonic(), in_pounds(self.settings.currency)
         cache = getattr(self, "_guess_cache", None)
-        if cache is None or now - cache[0] > 3600:
-            cache = self._guess_cache = (now, guess(self.usage.days, dt_util.now().strftime("%Y-%m-%d")))
+        if cache is None or now - cache[0] > 3600 or cache[2] != uk:
+            cache = self._guess_cache = (now, guess(self.usage.days, dt_util.now().strftime("%Y-%m-%d"), uk), uk)
         return cast("dict[str, Any] | None", cache[1])
 
     def _tariff_lines(self, rates: Any) -> str:
@@ -852,16 +876,15 @@ class ReportsMixin:
         from .core.tariff_guess import comparison_lines
 
         s, unit = self.settings, self._unit(rates)
-        peak = s.price_peak if s.price_peak is not None else (rates.peak if rates is not None else None)
-        cheap = s.price_offpeak if s.price_offpeak is not None else (rates.offpeak if rates is not None else None)
+        # (the table has the prices typed in Settings, in its own unit)
+        peak = rates.peak if rates is not None else s.price_peak
+        cheap = rates.offpeak if rates is not None else s.price_offpeak
         wins = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.windows if rates is not None else [])]
 
         def main(p: float | None) -> float | None:
             return None if p is None else round(to_main_units(p, unit), 4)
 
-        dear_p = getattr(s, "price_dear", None)                     # the peak rate in its hours (#421)
-        if dear_p is None and rates is not None:
-            dear_p = rates.dear                                     # (from the meter's price history, #612)
+        dear_p = rates.dear if rates is not None else getattr(s, "price_dear", None)      # the peak rate in its hours (#421)
         dear_w = [(a.strftime("%H:%M"), b.strftime("%H:%M")) for a, b in (rates.dear_windows if rates is not None else [])]
         if peak is None and rates is not None and len(rates.slots) <= 1:   # a plain "price now" sensor (a Glow's rate)
             # (with a table of half-hourly prices, Agile say, one half-hour's price is no flat tariff: no line of your own)
@@ -869,7 +892,7 @@ class ReportsMixin:
             peak = rates.price_at(dt_util.now())                         # one level seen (or not yet known): a flat tariff
 
         return comparison_lines(main(peak), main(cheap), wins, live=self.octopus_lines(), current_standing=getattr(self.settings, "bill_standing", None),
-                                current_dear=main(dear_p), current_dear_windows=dear_w)    # (today's Octopus prices, #411)
+                                current_dear=main(dear_p), current_dear_windows=dear_w, uk=in_pounds(s.currency))    # (today's Octopus prices, #411)
 
     def _pv_since_used(self) -> float:
         """What the panels gave since solar energy used started being counted, the figure that is compared with it."""

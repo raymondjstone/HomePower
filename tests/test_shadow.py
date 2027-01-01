@@ -80,3 +80,32 @@ def test_the_would_be_battery_stops_at_the_battery_s_own_charge_limit():
     for i in range(361):
         log.add(DAY, "a", i * 10.0, 2000.0, 0.0, 78.0, 10000, 10, 0.30, 0.15, 500.0, 80.0)
     assert log.view("a", NOW)["held_kwh"] == 0.2
+
+
+def test_a_difference_ends_when_its_own_control_fills_or_empties_the_battery():
+    """The would-be battery stayed 2 kWh behind for weeks, although the real one was filled up every night (#1297)."""
+    log = ShadowLog()
+    feed(log, 720, -1000.0, grid=2000.0)                                    # two hours at 1 kW out that the real one did not give: 60p saved
+    assert log.view("a", NOW)["held_kwh"] == -2.0 and log.view("a", NOW)["cost"] == -0.6
+    feed(log, 10, None, soc=90.0, start=20000)                      # left alone and filling: still behind
+    assert log.view("a", NOW)["held_kwh"] == -2.0
+    feed(log, 10, None, soc=100.0, start=30000, price=0.10)         # full: the would-be one filled up too, at the night's price
+    v = log.view("a", NOW)
+    assert v["held_kwh"] == 0.0 and v["cost"] == -0.4 and v["kwh"] == 4.0
+    feed(log, 360, 1000.0, start=50000)                             # 1 kWh more than the real one, which its own control then empties
+    feed(log, 10, None, soc=10.0, start=60000)
+    v = log.view("a", NOW)
+    assert v["held_kwh"] == 0.0 and v["cost"] == -0.4 and v["kwh"] == 6.0
+    feed(log, 360, -1000.0, start=70000)
+    feed(log, 10, 0.0, soc=100.0, start=80000)                      # full while HomePower would have held it: it would not have filled
+    assert log.view("a", NOW)["held_kwh"] == -1.0
+
+
+def test_each_part_is_priced_by_what_it_changes():
+    """Aiming for a grid of 0 and ending a few watts into export priced the whole 500 W at the export price (#1313)."""
+    for grid, want, cost in ((500.0, -520.0, -(0.5 * 0.30 + 0.02 * 0.15)),             # the house's 500 W no longer bought, 20 W sold
+                             (-2000.0, 2100.0, 2.0 * 0.15 + 0.1 * 0.30),               # 2 kW of spare solar kept, 100 W bought
+                             (500.0, -400.0, -0.4 * 0.30), (-2000.0, 1500.0, 1.5 * 0.15), (0.0, 1000.0, 0.30), (0.0, -1000.0, -0.15)):
+        log = ShadowLog()
+        feed(log, 360, want, grid=grid)
+        assert abs(log.days[DAY]["a"]["c"] - cost) < 1e-9, (grid, want, log.days[DAY]["a"]["c"], cost)

@@ -8,6 +8,7 @@ sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
 import asyncio, json, tempfile
 from datetime import datetime, time, timedelta
+from dataclasses import replace
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -20,7 +21,8 @@ from custom_components.homepower.coordinator import HomePowerCoordinator
 from custom_components.homepower import websocket_api as H
 from custom_components.homepower import coord_advice as CA
 from custom_components.homepower.core.advice import HouseNights
-from custom_components.homepower.core.models import Actual
+from custom_components.homepower.core.models import Actual, Desired, Mode
+from custom_components.homepower.core.reconcile import Decision
 from custom_components.homepower.core.rates import RateTable, Slot
 from custom_components.homepower.sensor import UnmeteredLoad
 
@@ -110,6 +112,18 @@ async def main():
     day = now.strftime("%Y-%m-%d")
     assert abs(coord.losses.days[day]["a"]["in"] - 2.0) < 0.01 and coord.peak_import.days[day]["kwh"] == 1.0, (coord.losses.days, coord.peak_import.days)
     assert coord.peak_import.days[day]["causes"]["a"] == {"fixed_output": 1}
+    # one HomePower holds itself is not said to be on its own schedule (#1233)
+    st, still = coord._snap.devices["a"], Actual(online=True, soc=60, power_w=0)
+    was = st.desired, st.decision
+    dry = coord.settings
+    for i, (mode, decision, test_run) in enumerate(((Mode.HOLD, Decision.OK, False), (Mode.CHARGE, Decision.OK, False),
+                                                    (Mode.HOLD, Decision.SKIP_PROTECTED, False), (Mode.HOLD, Decision.APPLY, True))):
+        # (protected, or in a test run: it is sent nothing, #1237)
+        st.desired, st.decision, coord.settings = Desired(mode), decision, replace(dry, dry_run=test_run)
+        t["grid_in"] += 1.0
+        coord._watch_advice(now, 1250.0 + i, {"a": replace(still, protected=decision is Decision.SKIP_PROTECTED)}, flat)
+    (st.desired, st.decision), coord.settings = was, dry
+    assert coord.peak_import.days[day]["causes"]["a"] == {"fixed_output": 1, "told": 2, "not_discharging": 2}, coord.peak_import.days
     # a battery not reading: the day's top and bottom level are not taken from the others' (#553)
     real_comb = coord._combined
     before = list(coord.nights.days[day]["soc"] or [])
@@ -168,6 +182,11 @@ async def main():
     coord.frost.nights["2000-01-01"] = {"kwh": 3.0, "low": -5.0}
     pct2 = coord._frost_floor(night)
     assert not coord.frost_view["guess"] and coord.frost_view["reserve_kwh"] == 3.0 and pct2 < pct
+    used, rec["kwh"] = rec["kwh"], 1.6                       # the heater has used over half of it: half is still kept (#1335)
+    assert caps.min_soc < coord._frost_floor(night) <= (pct2 + caps.min_soc) / 2 + 1, coord.frost_view
+    rec["kwh"] = 3.2
+    assert coord._frost_floor(night) == 0 and not coord.frost_view["active"]
+    rec["kwh"] = used
     real_kept, mgr.kept_back = mgr.kept_back, lambda did: caps.min_soc + 20      # above its own backup reserve, where it stops (#1153)
     assert coord._frost_floor(night) == pct2 + 20
     mgr.kept_back = real_kept
@@ -273,9 +292,14 @@ async def main():
         return SimpleNamespace(data=prefs)
     energy_data.async_get_manager = fake_manager
     save(setup_hints=True, frost_below_c=0.0, frost_entity="switch.heater", weather_entity="weather.home")
-    coord._advice_weather_at = -1e18
     await coord._refresh_advice()
     assert "energy_price" not in coord._advice_weather              # no Energy dashboard loaded: not read (#268)
+    hass.states.async_set("weather.other", "rainy", {"temperature_unit": "°F"})
+    save(weather_entity="weather.other")                            # another one picked: read at the next cycle, not in an hour (#1328)
+    await coord._refresh_advice()
+    assert coord._advice_weather["low_for"] == "weather.other", coord._advice_weather
+    del calls[3:]
+    save(weather_entity="weather.home")
     hass.config.components.add("energy")
     coord._advice_weather_at = -1e18
     await coord._refresh_advice()
@@ -472,10 +496,26 @@ async def main():
     # ---- kept over a restart, and forgotten with the battery
     await mgr.save_runtime()
     mgr2 = HomePowerManager(hass); await mgr2.async_load()
-    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "recent", "cross", "full", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "heat_maybe", "heat_sent", "octopus", "curtail", "curtail_sent", "curtail_maybe", "prices"} and mgr2.advice_data["losses"]
+    assert set(mgr2.advice_data) == {"losses", "peak_import", "nights", "frost", "runs", "power_eff", "out_log", "recent", "cross", "full", "calibrate", "carbon", "voltage", "quiet", "bill", "gauge", "months", "heat", "heat_maybe", "heat_sent", "octopus", "curtail", "curtail_sent", "curtail_maybe", "prices"} and mgr2.advice_data["losses"]
     coord.set_config([], [], [])
     assert all("a" not in d for d in coord.losses.days.values())
     srv.close()
+    coord.sockets = [{"socket_id": "s1", "name": "Fridge"}, {"socket_id": "s2", "name": "Old"}]
+    coord.socket_readings = {"s1": {"w": 60.0}, "s2": {"w": 30.0, "stale": True}}
+    # a plug that says nothing while its load is steady: its last reading stands at night too, while its energy would be counted (#1316)
+    at2, house = (now - timedelta(days=9)).replace(hour=2), coord._house_now
+    coord._house_now = lambda acts: 300.0
+    socks = lambda: coord.nights.days[at2.strftime("%Y-%m-%d")]["sockets"]
+    coord._watch_advice(at2, 1400.0, {"a": on}, flat)
+    assert "s1" in socks() and "s2" not in socks(), socks()
+    coord._socket_gaps.hold("s2", 30.0, 1400.0, day, 4, 0.2)
+    coord._watch_advice(at2, 1410.0, {"a": on}, flat)
+    assert socks()["s2"] == [30.0, 1], socks()
+    coord._watch_advice(at2, 1400.0 + 12.1 * 3600, {"a": on}, flat)                 # silent for over 12 hours: no longer
+    assert socks()["s2"] == [30.0, 1], socks()
+    coord._socket_gaps.forget("s2")
+    coord._house_now = house
+    del coord.nights.days[at2.strftime("%Y-%m-%d")]
     print("E2E advice OK")
 
 

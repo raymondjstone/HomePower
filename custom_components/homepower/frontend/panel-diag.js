@@ -1,6 +1,7 @@
 /* HomePower panel: part of homepower-panel.js (loaded by it; methods are added to the panel class). */
 export default (U) => {
   const { MODES, SERIES, DAYS, esc, fmtW, fmtDay, fmtDM, fmtKwh, slug, CSS, _t, en } = U;
+  const WATCH_MISSES = 10;          // the register watch reads every 3 s: this many missed in a row end it
   return {
   // ---- diagnostics tab -----------------------------------------------------------
   _portScanCard() {
@@ -106,15 +107,18 @@ export default (U) => {
       <tr><th>${_t("diag.problems")}</th><td>${x.last_error ? `<span class="bad">${esc(x.last_error)}</span>` : _t("diag.none")}${x.unconfirmed ? ` · ${_t("diag.unconfirmed", { unconfirmed: x.unconfirmed })}` : ""}${x.release_pending ? _t("diag.holding_control") : ""}</td></tr></table>
       <div style="margin-top:10px">${((this.data.devices.find((d) => d.device_id === id) || {}).supported_modes || []).length === 1 ? "" : `<button class="btn sm" data-act="test-control" data-id="${esc(id)}"><ha-icon icon="mdi:flask-outline" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.test_control")}</button>`}
         ${x.driver === "anker_modbus" ? `<button class="btn sm" data-act="scan-save" data-id="${esc(id)}" title="${_t("diag.read_every_register_read_only_and")}">${_t("diag.registers_save_baseline")}</button> <button class="btn sm" data-act="scan-compare" data-id="${esc(id)}" title="${_t("diag.read_the_registers_again_and_list")}">${_t("diag.registers_compare")}</button> <button class="btn sm" data-act="scan-show" data-id="${esc(id)}" title="${_t("diag.read_every_register_read_only_and_2")}">${_t("diag.registers_show_all")}</button> <button class="btn sm" data-act="scan-watch" data-id="${esc(id)}" title="${_t("diag.watch_chosen_registers_live_read_only")}">${_t("diag.registers_watch")}</button> <a class="sub" style="font-size:12px" href="${x.kind === "anker_x1" ? "https://salesforce-knowledge-download.s3.us-west-2.amazonaws.com/000029136/en_US/000029136.pdf" : "https://salesforce-knowledge-download.s3.us-west-2.amazonaws.com/000039871/en_US/000039871.pdf"}" target="_blank" rel="noopener">${x.kind === "anker_x1" ? _t("diag.anker_s_x1_register_list_pdf") : _t("diag.anker_solix_register_list_pdf")}</a>` : ""}</div>
-      <div class="steps" id="scan-${esc(id)}" style="margin-top:8px">${this._scans && this._scans[id] ? this._scans[id].html || "" : ""}</div>
+      <div class="steps" id="scan-${esc(id)}" style="margin-top:8px">${this._scanHtml(id)}</div>
       <div class="steps" id="test-${esc(id)}" style="margin-top:8px">${this._tests && this._tests[id] ? this._tests[id] : ""}</div></div>`).join("");
     const ev = (dg.events || []).slice().reverse().slice(0, 40).map(([t, id, m]) => `<div><span class="t">${esc(this._logTime(t))}</span> <b>${esc(this._logWho(id))}</b> ${esc(m)}</div>`).join("");
+    const unsent = { monitor_only: _t("diag.planned_not_sent_monitor_only"), paused: _t("diag.planned_not_sent_paused"), test_run: _t("diag.planned_not_sent_test_run"),
+      waiting: _t("diag.planned_not_sent_waiting"), protected: _t("diag.planned_not_sent_protected"),
+      offline: _t("diag.planned_not_sent_offline"), limit: _t("diag.planned_not_sent_limit") };
     const dec = (dg.decisions || []).map((e) => {
       const i = e.inputs || {};
       const bits = [i.charge_pct != null ? _t("diag.charge", { p0: Math.round(i.charge_pct) }) : "", i.grid_w != null ? _t("diag.grid_power", { p0: fmtW(i.grid_w) }) : "", i.price_now != null ? _t("diag.price_now", { p0: i.price_now }) : "",
         i.cheap_rate ? _t("diag.cheap_rate") : "", i.backup_mode ? _t("diag.backup_mode") : "", i.away ? _t("diag.away") : "", i.paused ? _t("diag.paused") : "", i.forecast_kwh != null ? _t("diag.solar_forecast_kwh", { forecast_kwh: i.forecast_kwh }) : "",
         i.reserve_floor_pct ? _t("diag.reserve_floor", { reserve_floor_pct: i.reserve_floor_pct }) : "", i.solar_ceiling_pct != null ? _t("diag.room_for_solar_limit", { solar_ceiling_pct: i.solar_ceiling_pct }) : ""].filter(Boolean);
-      return `<details><summary><span class="t">${esc(this._logTime(e.t))}</span> <b>${esc(e.name)}</b> → ${esc(e.mode)}${e.power_w ? " " + fmtW(e.power_w) : ""}: ${esc(e.reason)}</summary><div class="sub" style="margin:4px 0 8px 12px">${esc(bits.join(" · ") || _t("diag.no_readings"))}${(i.notes || []).length ? "<br>" + esc(i.notes.join("; ")) : ""}</div></details>`;
+      return `<details><summary><span class="t">${esc(this._logTime(e.t))}</span> <b>${esc(e.name)}</b> → ${esc(e.mode)}${e.power_w ? " " + fmtW(e.power_w) : ""}: ${esc(e.reason)}${e.unsent ? ` <i>${unsent[e.unsent] || unsent.paused}</i>` : ""}</summary><div class="sub" style="margin:4px 0 8px 12px">${esc(bits.join(" · ") || _t("diag.no_readings"))}${(i.notes || []).length ? "<br>" + esc(i.notes.join("; ")) : ""}</div></details>`;
     }).join("");
     return `<div class="bar-actions"><h2>${_t("diag.diagnostics")}</h2><span><a class="btn" href="${esc(this._issueUrl())}" target="_blank" rel="noopener noreferrer" title="${_t("diag.opens_github_with_your_homepower_and")}"><ha-icon icon="mdi:bug-outline" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.report_an_issue")}</a> <button class="btn" data-act="download-debug" title="${_t("diag.one_file_with_the_readings_command")}"><ha-icon icon="mdi:download" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.download_debug_file")}</button> <button class="btn" data-act="copy-debug"><ha-icon icon="mdi:content-copy" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.copy_debug_info")}</button> <button class="btn" data-act="download-hw-report" title="${_t("diag.how_each_battery_really_responded_to")}"><ha-icon icon="mdi:clipboard-check-outline" style="--mdc-icon-size:16px"></ha-icon>${_t("diag.hardware_report")}</button></span></div>
       ${this.live.startup ? `<p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin:0 0 8px">${esc(this.live.startup)}</p>` : ""}
@@ -152,7 +156,7 @@ export default (U) => {
     }
     const tbl = (r) => `<div class="tblw"><table class="tbl"><tr><th>${_t("diag.register")}</th><th>${_t("diag.what_it_is")}</th><th>${_t("diag.change")}</th></tr>${r.join("")}</table></div>`;
     set((rows.length ? `<div>${_t("diag.changed_settings_status_and_unknown_registers")}</div>${tbl(rows)}` : `<div class="sub">${_t("diag.no_setting_or_unknown_register_changed")}</div>`)
-      + (live.length ? `<details style="margin-top:8px"><summary class="sub">${_t("diag.live_reading_also_moved_power_energy", { length: live.length, p0: live.length === 1 ? "" : "s" })}</summary>${tbl(live)}</details>` : ""));
+      + (live.length ? `<details style="margin-top:8px"><summary class="sub">${live.length === 1 ? _t("diag.live_readings_also_moved_one") : _t("diag.live_readings_also_moved", { length: live.length })}</summary>${tbl(live)}</details>` : ""));
   },
 
   // Every register the battery answers, with its name (where Anker's register list has one) and value; filterable, and
@@ -203,11 +207,23 @@ export default (U) => {
     if (t && body) t.querySelector("tbody").innerHTML = body(r.getElementById("reg-named-" + id).checked, r.getElementById("reg-q-" + id).value.trim().toLowerCase());
   },
 
+  // What a battery's register tools show, for the tab drawn again: text kept as it was, or the watch as it stands now (#1266).
+  _scanHtml(id) {
+    const h = ((this._scans || {})[id] || {}).html;
+    return typeof h === "function" ? h() : h || "";
+  },
+
   // Watch a few registers live (read-only): change one setting in the vendor app and see which register moves.
   _watchStop() {
-    if (this._watch) { clearInterval(this._watch.timer); this._watch.timer = null; this._watch.on = false; }
-    const s = this.shadowRoot && this.shadowRoot.getElementById("watch-state");
-    if (s && this._watch) s.textContent = _t("diag.stopped");
+    if (!this._watch) return;
+    clearInterval(this._watch.timer); this._watch.timer = null; this._watch.on = false;
+    this._watchSay(this._watch.id, _t("diag.stopped"));
+  },
+
+  _watchSay(id, text) {
+    ((this._watchText ||= {})[id] ||= {}).state = text;
+    const s = this.shadowRoot && this.shadowRoot.getElementById("watch-state-" + id);
+    if (s) s.textContent = text;
   },
 
   async _loadNotes(id) {
@@ -217,32 +233,39 @@ export default (U) => {
 
   _watchRegisters(id) {
     this._watchStop();
-    const html = `<div class="sub" style="margin-bottom:6px">${_t("diag.pick_registers_to_watch_read_only")}</div>
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="text" id="watch-regs-${esc(id)}" value="10000-10015, 10062-10080" style="min-width:260px" autocomplete="off" aria-label="${_t("diag.registers_to_watch_for_example_10000")}">
-      <button class="btn sm pri" data-act="watch-start" data-id="${esc(id)}">${_t("diag.start")}</button> <button class="btn sm" data-act="watch-stop" data-id="${esc(id)}">${_t("diag.stop")}</button> <button class="btn sm" data-act="reg-share" data-id="${esc(id)}" title="${_t("diag.download_the_register_names_you_have")}">${_t("diag.share_findings")}</button> <span class="sub" id="watch-state"></span></div>
-      <div id="watch-res-${esc(id)}" style="margin-top:8px"></div>`;
-    (this._scans ||= {})[id] = { ...(this._scans[id] || {}), html };
+    if (this._watch && this._watch.id === id) this._watch = null;         // opened afresh: nothing seen yet
+    (this._watchText ||= {})[id] = {};
+    (this._scans ||= {})[id] = { ...(this._scans[id] || {}), html: () => this._watchForm(id) };
     const el = this.shadowRoot.getElementById("scan-" + id);
-    if (el) el.innerHTML = html;
+    if (el) el.innerHTML = this._watchForm(id);
+  },
+
+  // The watch's form with what was typed and what has been seen so far: the tab is drawn again every half-minute.
+  _watchForm(id) {
+    const text = (this._watchText || {})[id] || {}, w = this._watch && this._watch.id === id && this._watch.first ? this._watch : null;
+    return `<div class="sub" style="margin-bottom:6px">${_t("diag.pick_registers_to_watch_read_only")}</div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap"><input type="text" id="watch-regs-${esc(id)}" value="${esc(text.regs ?? "10000-10015, 10062-10080")}" style="min-width:260px" autocomplete="off" aria-label="${_t("diag.registers_to_watch_for_example_10000")}">
+      <button class="btn sm pri" data-act="watch-start" data-id="${esc(id)}">${_t("diag.start")}</button> <button class="btn sm" data-act="watch-stop" data-id="${esc(id)}">${_t("diag.stop")}</button> <button class="btn sm" data-act="reg-share" data-id="${esc(id)}" title="${_t("diag.download_the_register_names_you_have")}">${_t("diag.share_findings")}</button> <span class="sub" id="watch-state-${esc(id)}">${esc(text.state || "")}</span></div>
+      <div id="watch-res-${esc(id)}" style="margin-top:8px">${w ? this._watchTable(w, new Set()) : ""}</div>`;
   },
 
   async _watchStart(id) {
     this._watchStop();
-    const root = this.shadowRoot, state = root.getElementById("watch-state"), addrs = [];
-    for (const part of root.getElementById("watch-regs-" + id).value.split(/[,;\s]+/).filter(Boolean)) {
+    const root = this.shadowRoot, say = (text) => this._watchSay(id, text), addrs = [], typed = root.getElementById("watch-regs-" + id).value;
+    ((this._watchText ||= {})[id] ||= {}).regs = typed;
+    for (const part of typed.split(/[,;\s]+/).filter(Boolean)) {
       const m = part.match(/^(\d+)(?:-(\d+))?$/);
-      if (!m) { state.textContent = _t("diag.is_not_a_register_or_a", { part }); return; }
+      if (!m) return say(_t("diag.is_not_a_register_or_a", { part }));
       for (let a = +m[1]; a <= +(m[2] || m[1]) && addrs.length <= 64; a++) addrs.push(a);
     }
-    if (!addrs.length || addrs.length > 64) { state.textContent = _t("diag.choose_between_1_and_64_registers"); return; }
-    const w = (this._watch = { id, addrs, first: null, last: null, log: [], names: null, notes: {}, timer: null, busy: false, on: true });
-    state.textContent = _t("diag.starting");
+    if (!addrs.length || addrs.length > 64) return say(_t("diag.choose_between_1_and_64_registers"));
+    const w = (this._watch = { id, addrs, first: null, last: null, log: [], names: null, notes: {}, timer: null, busy: false, on: true, missed: 0 });
+    say(_t("diag.starting"));
     w.notes = await this._loadNotes(id);
     if (!w.on) return;                  // stopped, or started again, meanwhile (#1042)
     const tick = async () => {
       if (w.busy || !w.on) return;
-      const s = () => root.getElementById("watch-state");
-      if (this.tab !== "diagnostics" || !root.getElementById("watch-res-" + id)) { clearInterval(w.timer); w.timer = null; return; }
+      if (this.tab !== "diagnostics" || !root.getElementById("watch-res-" + id)) return this._watchStop();
       w.busy = true;
       try {
         const r = await this._hass.callWS({ type: "homepower/device/registers", device_id: id, addresses: addrs, names: !w.names });
@@ -254,12 +277,14 @@ export default (U) => {
           const x = w.last ? w.last[a] : undefined, y = now[a];
           if (w.last && x !== y && y !== undefined && x !== undefined) { moved.add(a); w.log.unshift({ t, a, nm: ((w.names || {})[a] || [""])[0], k: ((w.names || {})[a] || [])[2], x, y }); }
         }
+        w.missed = 0;
         w.last = now; w.log.length = Math.min(w.log.length, 200);
         this._watchPaint(w, moved);
-        if (s()) s().textContent = _t("diag.watching_registers_updated", { length: addrs.length, t });
+        say(_t("diag.watching_registers_updated", { length: addrs.length, t }));
       } catch (e) {
-        clearInterval(w.timer); w.timer = null;
-        if (s()) s().textContent = U.errText(e);
+        // one missed answer is no reason to stop (the battery takes one connection at a time, say); half a minute of them is (#1266)
+        if (w.on && ++w.missed >= WATCH_MISSES) { w.on = false; clearInterval(w.timer); w.timer = null; }
+        if (w === this._watch) say(U.errText(e));
       }
       w.busy = false;
     };
@@ -269,7 +294,10 @@ export default (U) => {
 
   _watchPaint(w, moved) {
     const el = this.shadowRoot.getElementById("watch-res-" + w.id);
-    if (!el) return;
+    if (el) el.innerHTML = this._watchTable(w, moved);
+  },
+
+  _watchTable(w, moved) {
     const name = (a) => ((w.notes || {})[a] ? `<b>✎ ${esc(w.notes[a])}</b> ` : "") + esc(((w.names || {})[a] || [""])[0]);
     const lab = (a) => `<button class="btn sm" data-act="reg-label" data-id="${esc(w.id)}" data-a="${a}" title="${_t("diag.give_this_register_your_own_name")}">${_t("diag.label")}</button>`;
     const rows = w.addrs.map((a) => {
@@ -277,7 +305,7 @@ export default (U) => {
       return `<tr style="${moved.has(a) ? "background:rgba(234,179,8,.45)" : changed ? "background:rgba(234,179,8,.18)" : ""}"><td>${a}</td><td>${name(a)}</td><td>${f ?? "–"}</td><td><b>${l ?? "–"}</b></td><td>${lab(a)}</td></tr>`;
     }).join("");
     const log = w.log.map((e) => `<div style="${e.k === "live" ? "opacity:.55" : ""}"><span class="t">${esc(e.t)}</span> <b>${e.a}</b> ${(w.notes || {})[e.a] ? `<b>✎ ${esc(w.notes[e.a])}</b> ` : ""}${esc(e.nm)} ${e.x} → ${e.y}${e.k === "live" ? _t("diag.live_reading") : ""} ${lab(e.a)}</div>`).join("");
-    el.innerHTML = `<div style="max-height:300px;overflow:auto"><table class="tbl"><thead><tr><th>${_t("diag.register")}</th><th>${_t("diag.name")}</th><th>${_t("diag.at_start")}</th><th>${_t("diag.now")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
+    return `<div style="max-height:300px;overflow:auto"><table class="tbl"><thead><tr><th>${_t("diag.register")}</th><th>${_t("diag.name")}</th><th>${_t("diag.at_start")}</th><th>${_t("diag.now")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>
       <div style="margin-top:8px"><b>${_t("diag.changes_seen")}</b></div><div class="log" style="max-height:200px;overflow:auto">${log || `<span class="sub">${_t("diag.nothing_has_changed_yet")}</span>`}</div>`;
   },
 

@@ -172,6 +172,11 @@ class CommandBudget:
         self.limit = limit
         self._n: dict[str, tuple[str, int]] = {}
 
+    def spent(self, did: str, day: str) -> bool:
+        """Has this battery had all of today's commands?"""
+        d, n = self._n.get(did, (day, 0))
+        return d == day and n >= self.limit
+
     def allow(self, did: str, day: str, is_auto: bool) -> bool:
         d, n = self._n.get(did, (day, 0))
         if d != day:

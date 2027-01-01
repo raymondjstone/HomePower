@@ -82,6 +82,7 @@ export default (U) => {
       <h3>${_t("overview.limits_this_scene_sets_leave_empty")}</h3>
       <div class="two">${num("import_limit_w", _t("overview.house_import_limit_w"))}${num("export_limit_w", _t("overview.export_limit_w"))}</div>
       <div class="two">${num("total_charge_limit_w", _t("overview.max_total_charge_w"))}${num("total_discharge_limit_w", _t("overview.max_total_discharge_w"))}</div>
+      <div class="f"><label>${_t("overview.scene_peak_shaving")}</label><select id="sc-peak_shaving">${[["", _t("overview.scene_unchanged")], ["1", _t("overview.scene_on")], ["0", _t("overview.scene_off")]].map(([v, l]) => `<option value="${v}" ${(st.peak_shaving == null ? "" : st.peak_shaving ? "1" : "0") === v ? "selected" : ""}>${l}</option>`).join("")}</select></div>
       <div class="err" id="m-err" role="alert"></div>
       <div class="foot">${isNew ? "<span></span>" : `<button class="btn danger" data-act="del-scene" data-id="${esc(x.name)}">${_t("overview.delete")}</button>`}
         <div class="r"><button class="btn" data-act="close">${_t("overview.cancel")}</button><button class="btn pri" data-act="save-scene" data-orig="${isNew ? "" : esc(x.name)}">${_t("overview.save")}</button></div></div>
@@ -91,6 +92,7 @@ export default (U) => {
   _collectScene() {
     const r = this.shadowRoot, v = (id) => r.getElementById(id).value, settings = {};
     for (const k of ["import_limit_w", "export_limit_w", "total_charge_limit_w", "total_discharge_limit_w"]) if (v("sc-" + k) !== "") settings[k] = +v("sc-" + k);
+    if (v("sc-peak_shaving") !== "") settings.peak_shaving = v("sc-peak_shaving") === "1";
     return { name: v("sc-name").trim(), backup: r.getElementById("sc-backup").checked, away: r.getElementById("sc-away").checked, paused: r.getElementById("sc-paused").checked, settings };
   },
 
@@ -215,18 +217,18 @@ export default (U) => {
     if (r.stale || r.waiting) chips.push(this._linkChip(r));
     if (mode) chips.push(`<span class="chip"><span class="dot" style="background:${mode.color}"></span>${_t("overview.mode", { label: mode.label })}</span>`);
     const room = ((this.live.solar_room || {}).batteries || {})[d.device_id];
-    if (room && room.ceiling < 100) chips.push(`<span class="chip" title="${_t("overview.overnight_charging_stops_here_so_the", { solar_kwh: room.solar_kwh })}">${_t("overview.room_for_solar_up_to", { ceiling: room.ceiling })}</span>`);
+    if (room && room.ceiling < 100 && sent) chips.push(`<span class="chip" title="${_t("overview.overnight_charging_stops_here_so_the", { solar_kwh: room.solar_kwh })}">${_t("overview.room_for_solar_up_to", { ceiling: room.ceiling })}</span>`);
     if (lv.has_solar || (lv.pv_w || 0) > 0) chips.push(`<span class="chip" title="${_t("overview.solar_panels_attached_to_this_battery")}"><ha-icon icon="mdi:solar-power" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.solar", { p0: lv.pv_w != null ? " " + fmtW(lv.pv_w) : "" })}</span>`);
-    if ((this.live.forecast_reserve || {}).active) chips.push(`<span class="chip" title="${_t("overview.a_dull_day_is_forecast_so")}">${_t("overview.reserve_dull_forecast", { pct: this.live.forecast_reserve.pct })}</span>`);
+    if ((this.live.forecast_reserve || {}).active && sent) chips.push(`<span class="chip" title="${_t("overview.a_dull_day_is_forecast_so")}">${_t("overview.reserve_dull_forecast", { pct: this.live.forecast_reserve.pct })}</span>`);
     if (lv.off_grid) chips.push(`<span class="chip warn" title="${_t("overview.the_battery_reports_the_grid_is")}"><ha-icon icon="mdi:transmission-tower-off" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.grid_down")}</span>`);
     else if (lv.protected) chips.push(`<span class="chip warn"><ha-icon icon="mdi:shield-alert" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.protection_active")}</span>`);
     if (lv.limits) chips.push(`<span class="chip" title="${_t("overview.the_battery_s_own_limits_set", { p0: lv.limits[0], p1: lv.limits[1], p2: lv.limits[3] ? _t("overview.backup_reserve", { p0: lv.limits[2] }) : "" })}">${_t("overview.battery_limits", { p0: lv.limits[1], p1: lv.limits[0] })}</span>`);
     if (lv.temp_c != null) chips.push(`<span class="chip" title="${_t("overview.battery_temperature")}">${lv.temp_c.toFixed(0)}°C</span>`);
     for (const al of lv.alarms || []) chips.push(`<span class="chip warn" title="${esc((lv.alarm_help || {})[al] || _t("overview.the_device_itself_reports_this"))}">${esc(al)}</span>`);   // (the help in plain words, #417)
-    if (lv.reason) chips.push(`<span class="chip" title="${_t("overview.why_homepower_is_doing_this")}">${esc(lv.reason)}</span>`);
+    if (lv.reason && sent) chips.push(`<span class="chip" title="${_t("overview.why_homepower_is_doing_this")}">${esc(lv.reason)}</span>`);
     if (lv.override) chips.push(`<span class="chip m" style="background:#7c3aed;color:${U.onFill("#7c3aed")}">${_t("overview.manual_until", { label: (MODES[lv.override.mode] || {}).label, p0: new Date(lv.override.until).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" })) })}</span>`);
     if (d.control_enabled === false) chips.push(`<span class="chip warn" title="${_t("overview.homepower_reads_this_battery_but_never")}">${_t("overview.monitor_only")}</span>`);
-    if (lv.guard_held) chips.push(`<span class="chip" title="${_t("overview.held_by_the_soc_limit")}">${_t("overview.soc_limit_reached")}</span>`);
+    if (lv.guard_held && sent) chips.push(`<span class="chip" title="${_t("overview.held_by_the_soc_limit")}">${_t("overview.soc_limit_reached")}</span>`);
     if (lv.last_error) chips.push(`<span class="chip bad" title="${esc(lv.last_error)}">${_t("overview.last_write_failed")}</span>`);
     if (lv.awaiting_confirm) chips.push(`<button class="btn sm pri" data-act="confirm-first" data-id="${esc(d.device_id)}" title="${_t("overview.this_battery_s_control_has_not")}">${_t("overview.allow_first_command")}</button>`);
     if (lv.charge_verdict === "unreliable") chips.push(`<span class="chip bad" title="${_t("overview.several_charge_commands_had_no_effect")}">${_t("overview.charge_not_working")}</span>`);
@@ -234,8 +236,8 @@ export default (U) => {
     if (lv.why && !lv.last_error && d.control_enabled !== false && lv.online) chips.push(`<span class="chip warn" title="${esc(lv.why)}">${_t("overview.why_idle", { p0: esc(lv.why.length > 48 ? lv.why.slice(0, 46) + "…" : lv.why) })}</span>${U.helpLink("not-charging")}`);
     if (lv.measured_charge_w) chips.push(`<span class="chip" title="${_t("overview.the_charge_power_this_battery_has")}">${_t("overview.charges_at_measured", { p0: fmtW(lv.measured_charge_w) })}</span>`);
     if ((lv.setting_changes || []).length) chips.push(`<span class="chip" title="${esc(lv.setting_changes.map((c) => `${fmtDay(c.at)}  ${c.key}: ${c.from} → ${c.to}`).join("\n"))}">${_t("overview.settings_changed", { length: lv.setting_changes.length })}</span>`);
-    if (this.data.settings.zero_import_device === d.device_id) chips.push(`<span class="chip"><ha-icon icon="mdi:scale-balance" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.zero_import")}</span>`);
-    for (const sid of lv.active_schedules || []) chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-clock" style="--mdc-icon-size:14px"></ha-icon>${esc(sid)}</span>`);
+    if (this.data.settings.zero_import_device === d.device_id && sent) chips.push(`<span class="chip"><ha-icon icon="mdi:scale-balance" style="--mdc-icon-size:14px"></ha-icon>${_t("overview.zero_import")}</span>`);
+    for (const sid of (sent && lv.active_schedules) || []) chips.push(`<span class="chip"><ha-icon icon="mdi:calendar-clock" style="--mdc-icon-size:14px"></ha-icon>${esc(sid)}</span>`);
     return `<div class="card"><div class="bat">${this._ring(r.soc)}
       <div class="info"><div class="nm" style="flex-wrap:nowrap"><span class="who"><span class="dot" style="background:${this._color(i)}"></span><span>${esc(d.name)}</span></span>${this._socketIcon(lv)}<button class="btn sm" style="margin-left:auto;padding:2px 6px" title="${_t("overview.all_settings_and_readings")}" aria-label="${_t("overview.battery_details")}" data-act="battery-details" data-id="${esc(d.device_id)}"><ha-icon icon="mdi:cog" style="--mdc-icon-size:16px"></ha-icon></button></div>
       <div class="pw" style="color:${col}">${state}${r.online && p != null && Math.abs(p) >= 20 ? " · " + fmtW(Math.abs(p)) : ""}</div>

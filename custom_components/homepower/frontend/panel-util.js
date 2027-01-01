@@ -44,6 +44,10 @@ const fmtMoney = (cur, v) => { const r = Math.round((+v || 0) * 100) / 100; retu
 // A price per kWh the same way, to `d` places: prices go below zero (Agile, export), −£0.050 rather than £-0.050.
 const fmtPrice = (cur, v, d = 3) => { const n = +v || 0, f = Math.abs(n).toFixed(d); return `${n < 0 && +f !== 0 ? "−" : ""}${cur}${f}`; };
 const slug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "");
+// A new thing's id is made from its name, and keeps only a-z and 0-9: two names may give the same one ("Küche", "Köche"), so one
+// that is taken is numbered, as Configure does (#1286). Only a name that really is the same is refused.
+const freeId = (id, taken) => { const has = new Set(taken); let x = id; for (let n = 2; has.has(x); n++) x = `${id}_${n}`; return x; };
+const sameName = (list, name) => (list || []).some((x) => String(x.name || "").trim().toLowerCase() === name.trim().toLowerCase());
 
 const CSS = `
 :host{color-scheme:light;--hp-ok:#166534;--hp-warn:#b45309;--hp-err:#b91c1c;--hp-auto:#1d4ed8;--hp-charge:#15803d;--hp-discharge:#b45309;--hp-hold:#4b5563;--hp-solar:#ca8a04;--hp-gas:#c2410c}
@@ -134,7 +138,8 @@ main{padding:16px 24px;margin:0 auto}
 #fn-house .fcirc{--bc:var(--primary-color);border-width:4px}
 #fn-grid .fcirc{--bc:var(--hp-auto)}#fn-solar .fcirc{--bc:var(--hp-solar)}
 
-.fnode.off{opacity:.45}
+.fnode.off .fcirc{border-color:color-mix(in srgb,var(--bc,var(--divider-color)) 45%,transparent);box-shadow:none}.fnode.off ha-icon,.fnode.off .fsoc{opacity:.45}
+.fcirc .fp.fw{display:block;white-space:nowrap;text-overflow:ellipsis;max-width:78%}
 .fcirc .ficons{display:flex;align-items:flex-end;justify-content:center;gap:2cqi}
 .fcirc .fsock{display:flex}.fcirc .fsock[hidden]{display:none}
 .fcirc .fsock ha-icon{--mdc-icon-size:15cqi;color:var(--hp-ok)}
@@ -146,7 +151,7 @@ main{padding:16px 24px;margin:0 auto}
 @media (prefers-reduced-motion:reduce){.fglow.on{animation-duration:4s}}
 /* Windows' high contrast replaces every colour: what only its colour tells keeps it, and the open tab alone is underlined */
 @media print{:host{-webkit-print-color-adjust:exact;print-color-adjust:exact}.card{break-inside:avoid}h2,h3{break-after:avoid}}
-@media (forced-colors:active){.dot,.sw,.seg,.seg2,.fsoc i,.fbar i,.switch i,.switch i:before{forced-color-adjust:none}nav button{border-bottom-color:Canvas}nav button.on{border-bottom-color:Highlight}}
+@media (forced-colors:active){.dot,.sw,.seg,.seg2,.fsoc i,.fbar i,.switch i,.switch i:before,.rsvb>i{forced-color-adjust:none}nav button{border-bottom-color:Canvas}nav button.on{border-bottom-color:Highlight}}
 .banner{display:flex;gap:12px;align-items:center;flex-wrap:wrap;background:var(--card-background-color);border:1px solid var(--warning-color,#b45309);border-left-width:5px;border-radius:12px;padding:12px 16px;margin-bottom:16px}
 .banner .t{flex:1;min-width:200px}
 .scenes{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
@@ -154,7 +159,7 @@ main{padding:16px 24px;margin:0 auto}
 .ordlist{display:grid;gap:6px;margin:4px 0}.ord{display:grid;grid-template-columns:24px minmax(0,1fr) auto auto;gap:8px;align-items:center;padding:6px 8px;border:1px solid var(--divider-color);border-radius:8px}
 .chk{display:grid;gap:6px}.chk .it{display:grid;grid-template-columns:24px minmax(0,1fr) auto;overflow-wrap:anywhere;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--divider-color)}
 .chk .it:last-child{border-bottom:0}.chk .it .r{display:flex;gap:6px;align-items:center;flex-wrap:wrap;justify-content:flex-end}.chk .ok{color:var(--hp-ok)}.chk .no{color:var(--hp-warn)}.chk small{display:block;color:var(--secondary-text-color)}
-@media(max-width:700px){header{flex-wrap:wrap;padding:10px 12px;gap:8px}header h1{flex-basis:100%;order:-1;font-size:18px}header .btn{padding:6px 10px;font-size:12px}
+@media(max-width:700px){header{flex-wrap:wrap;padding:10px 12px;gap:8px}header h1{flex:1 1 calc(100% - 68px);font-size:18px}header .btn{padding:6px 10px;font-size:12px}
  main{padding:10px}.hb{grid-template-columns:1fr;justify-items:center;text-align:center}.hb .nums{align-self:stretch;justify-self:stretch}.plot-y{width:46px}.card{padding:14px}nav button{padding:12px 10px}.durs{margin-left:0;margin-top:6px;display:flex}}
 .tl{margin:8px 0 14px}
 .tl .row{display:grid;grid-template-columns:130px 1fr;gap:10px;align-items:center;margin:8px 0}
@@ -231,17 +236,17 @@ input:focus,select:focus,textarea:focus{outline:2px solid var(--primary-color);o
 .three{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
 .seg-pick{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 .seg-pick label{border:2px solid var(--divider-color);border-radius:10px;padding:10px 6px;text-align:center;cursor:pointer;font-size:13px;display:flex;flex-direction:column;align-items:center;gap:4px;color:var(--primary-text-color)}
-.seg-pick input{display:none}
+/* not display:none: the Tab key and a screen reader would pass them by (#1295) */
+.seg-pick label,.daypick label,.presets label{position:relative}.seg-pick input,.daypick input,.presets label input{position:absolute;opacity:0;width:1px;height:1px;min-height:0;margin:0;padding:0;border:0;pointer-events:none}
+.seg-pick label:has(input:focus-visible),.daypick label:has(input:focus-visible) span,.presets label:has(input:focus-visible){outline:3px solid var(--primary-text-color);outline-offset:2px}
 .seg-pick input:checked+span{font-weight:700}
 .seg-pick label:has(input:checked){border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
 .daypick{display:flex;gap:6px;flex-wrap:wrap}
 .daypick label{cursor:pointer}
-.daypick input{display:none}
 .daypick span{display:block;padding:8px 11px;border-radius:8px;border:1px solid var(--divider-color);font-size:13px}
 .daypick input:checked+span{background:var(--primary-color);color:var(--text-primary-color,#fff);border-color:transparent}
 .presets{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px}
 .presets label{border:2px solid var(--divider-color);border-radius:10px;padding:10px;cursor:pointer;font-size:13px}
-.presets input{display:none}
 .presets label:has(input:checked){border-color:var(--primary-color);background:color-mix(in srgb,var(--primary-color) 14%,transparent)}
 .checks{display:flex;gap:8px;flex-wrap:wrap}
 .checks label{display:flex;gap:6px;align-items:center;border:1px solid var(--divider-color);border-radius:8px;padding:6px 10px;font-size:14px;color:var(--primary-text-color)}
@@ -276,6 +281,8 @@ a{color:var(--hp-auto)}
 .rule{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:8px;align-items:end;margin:6px 0}
 .steps div{padding:3px 0}.ok{color:var(--hp-ok)}.bad{color:var(--hp-err)}
 @media(max-width:430px){.chk .it{grid-template-columns:24px minmax(0,1fr)}.chk .it>:nth-child(3){grid-column:2}}
+/* (last: it must win over the rules above, #1293) */
+@media (forced-colors:active){svg text{fill:CanvasText!important}.now{background:CanvasText}.dayrow span.on,.daypick input:checked+span,.subtabs button.on{forced-color-adjust:none;background:Highlight;color:HighlightText;border-color:Highlight}.seg-pick label:has(input:checked),.presets label:has(input:checked){border-color:Highlight;outline:2px solid Highlight}.seg-pick label:has(input:focus-visible),.presets label:has(input:focus-visible){outline:3px dashed CanvasText}}
 @media(max-width:600px){.plot-x span:nth-child(2),.plot-x span:nth-child(4){display:none}.tl .row,.axis{grid-template-columns:80px 1fr}.tl .nm{font-size:12px}.two,.three{grid-template-columns:1fr}.three>.f{grid-column:auto!important}.seg-pick{grid-template-columns:repeat(2,1fr)}}
 `;
 
@@ -337,10 +344,13 @@ const errText = (e) => {
   return (x && x.message) || String(x);
 };
 
+// The days something applies to: seven marks, and in words for whoever cannot see their colour (#1294)
+const dayRow = (days) => `<div class="dayrow" role="img" aria-label="${esc(days.length === 7 ? t("plan.anker_every_day") : DAYS.filter((_, i) => days.includes(i)).join(", "))}">${DAYS.map((d, i) => `<span class="${days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div>`;
+
 // one CSV cell, quoted; text that starts like a formula (a name typed as "=...", a register's text), not a number, is
 // prefixed with ' so a spreadsheet shows it rather than runs it
 // (with the mark that says it is UTF-8: without it Excel shows "Küche" and a £ sign as other letters, #845)
 const csvBlob = (csv) => new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" });
 const csvCell = (c) => { let s = String(c ?? ""); if (/^[=+\-@\t\r]/.test(s) && !isFinite(Number(s))) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
 
-export { MODES, SERIES, UNITS, DAYS, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };
+export { MODES, SERIES, UNITS, DAYS, dayRow, esc, csvBlob, csvCell, fixedIpHint, helpLink, fmtW, fmtKwh, fmtMoney, fmtPrice, fmtDay, fmtDM, fmtDMT, fmtWeek, slug, freeId, sameName, CSS, INK, onFill, t as _t, en, setTexts, langFor, LANGS, setLocale, loc, errText };

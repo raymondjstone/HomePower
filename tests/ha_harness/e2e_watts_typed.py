@@ -36,9 +36,8 @@ async def main():
 
         flow = HomePowerOptionsFlow()
         flow.hass, flow.handler = h.hass, "e1"
-        flow.async_abort = lambda **kw: kw
         got = await flow.async_step_settings({"import_limit_w": 15})
-        assert got["reason"] == "invalid" and "15 kW enter 15000" in got["description_placeholders"]["error"], got
+        assert got["errors"] == {"base": "invalid"} and got["step_id"] == "settings" and "15 kW enter 15000" in got["description_placeholders"]["error"], got
         print("Configure: refused")
     finally:
         await h.stop()

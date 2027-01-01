@@ -8,7 +8,7 @@ from datetime import date, time
 from collections.abc import Container
 from typing import Any
 
-from .address import PORT_APART, impossible, tidy, with_port
+from .address import bad_dots, PORT_APART, impossible, tidy, with_port
 from .models import Capabilities, Desired, DeviceConfig, Mode
 from .modbus_map import MapError, has_control, parse_map
 from .profiles import DRIVERS, PROFILE_BY_ID
@@ -146,11 +146,11 @@ def check_new_device(raw: dict[str, Any], existing: Container[str]) -> None:
     """A new battery's id becomes part of entity ids and saved keys ("x1lim:<id>:..."): the panel and Configure always make
     it from the name (a-z, 0-9, _), so anything else comes from a hand-made request or file and is refused. A battery saved
     before keeps its id. A very long name would make entity ids Home Assistant cannot register."""
+    if len(str(raw.get("name") or "")) > 80:              # first: a long name makes a long id, which nobody typed (#1290)
+        raise ValidationError("the battery name is too long (80 characters at most)")
     did = str(raw.get("device_id") or "").strip()
     if did not in existing and not re.fullmatch(r"[A-Za-z0-9_-]{1,96}", did):
         raise ValidationError("the battery id may only use letters, digits, _ and - (96 at most)")
-    if len(str(raw.get("name") or "")) > 80:
-        raise ValidationError("the battery name is too long (80 characters at most)")
 
 
 def fill_from_probe(raw: dict[str, Any], info: dict[str, Any]) -> dict[str, Any]:
@@ -199,7 +199,7 @@ def _fields(fields: list[dict[str, Any]], raw: dict[str, Any], profile: dict[str
                 raise ValidationError(f"{label} is too long")
             if k.endswith("host") and with_port(text := tidy(text)):
                 raise ValidationError(f"{label} {PORT_APART}")
-            if k.endswith("host") and not _HOST.fullmatch(text):
+            if k.endswith("host") and (not _HOST.fullmatch(text) or bad_dots(text)):
                 raise ValidationError(f"{label} must be an IP address or a host name (letters, digits, dots and dashes)")
             if kind == "text" and not k.endswith("host") and not _TEXT.fullmatch(text):
                 raise ValidationError(f"{label} may hold only letters, digits and . _ @ -")
@@ -313,7 +313,7 @@ def device_to_dict(c: DeviceConfig) -> dict[str, Any]:
 def schedule_from_dict(d: dict[str, Any]) -> ScheduleEntry:
     sid = str(d.get("id") or "").strip()
     if not sid:
-        raise ValidationError("id is required")
+        raise ValidationError("give the schedule a name")
     if len(sid) > 120:
         raise ValidationError("the name is too long (120 characters at most)")
     try:
@@ -403,7 +403,7 @@ def _goal_source(v: object) -> str:
 def goal_from_dict(d: dict[str, Any]) -> Goal:
     gid = str(d.get("id") or "").strip()
     if not gid:
-        raise ValidationError("id is required")
+        raise ValidationError("give the goal a name")
     if len(gid) > 120:
         raise ValidationError("the name is too long (120 characters at most)")
     try:
@@ -421,6 +421,19 @@ def goal_from_dict(d: dict[str, Any]) -> Goal:
         max_power_w=_opt_int(d.get("max_power_w"), "max power", 0, 200000) or None,
         enabled=_flag(d.get("enabled"), "enabled", True), auto_target=_flag(d.get("auto_target"), "auto target", False), source=_goal_source(d.get("source")),
     )
+
+
+def sound_lists(row: dict[str, Any]) -> dict[str, Any]:
+    """A saved goal or schedule with its lists as lists: the live view and the panel go through them without looking (#1229).
+    A missing list has its default; one that is there but is not a list is damage, never "all batteries" or "every day"."""
+    for name in ("device_ids", "days"):
+        if name in row and not isinstance(row[name], list):
+            raise ValidationError(f"{name} must be a list")
+    try:
+        days = sorted({int(x) for x in row.get("days", ALL_DAYS)})
+    except (TypeError, ValueError, OverflowError) as e:
+        raise ValidationError("invalid weekdays") from e
+    return {**row, "device_ids": sorted(_ids(row.get("device_ids"))), "days": days}
 
 
 def goal_to_dict(g: Goal) -> dict[str, Any]:

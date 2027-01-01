@@ -81,6 +81,12 @@ async def tariff_guess(h):
     assert v["tariff_lines"].splitlines()[0].startswith("Octopus Go;")              # no prices of your own: no "My tariff"
     coord.usage.days.clear()
     assert coord.view()["tariff_guess"]["name"] == "Octopus Go"                    # worked out at most once an hour
+    was = dict(coord.config_entry.options)
+    coord.apply_settings({**was, "currency": "Kč", "price_peak": 7.5})             # not in pounds: no British tariffs (#1312)
+    v = coord.view()
+    assert v["tariff_lines"] == "My tariff; peak=7.5" and not v["uk_tariffs"] and not (v["tariff_guess"] or {}).get("name"), v["tariff_lines"]
+    coord.apply_settings(was)
+    assert coord.view()["uk_tariffs"] is True
     coord.apply_settings({**coord.config_entry.options, "price_peak": 28.0, "price_offpeak": 7.0, "offpeak_start": "00:30", "offpeak_end": "05:30"})
     first = coord.view()["tariff_lines"].splitlines()[0]
     assert first == "My tariff; peak=0.28; cheap=0.07; window=00:30-05:30", first      # pence typed: main units in the lines
@@ -382,6 +388,32 @@ async def trial(h):
     mgr.save_device = keep_save
     await coord._watch_trials(start + dtm.timedelta(minutes=63), on(0.0))
     assert not coord.trials["b"].hand_back and not mgr.devices["b"]["control_enabled"]
+    # an order given by hand, a control test or a power cut in a guided step: not judged, and it starts again afterwards (#1231)
+    from custom_components.homepower.core.models import Desired
+    await coord.start_trial("b", 1)
+    t, mine = coord.trials["b"], Desired(Mode.DISCHARGE, 900)
+    start = dtm.datetime.fromisoformat(t.stage_started)
+    down = {"b": Actual(online=True, soc=50.0, power_w=-900.0, off_grid=True, protected=True)}
+    for m in range(1, 200):
+        if m == 10:
+            coord.set_override(["b"], mine, 120)
+        if m == 70:
+            mgr.paused = True                                    # (paused: the order given by hand is left alone too)
+        if m == 75:
+            mgr.paused = False
+            assert coord.overrides["b"][0] == mine
+        if m == 80:
+            coord.clear_override(["b"])
+            coord.testing.add("b")
+        if m == 100:
+            coord.testing.discard("b")
+        await coord._watch_trials(start + dtm.timedelta(minutes=m), down if m >= 120 else on(-900.0 if 10 <= m < 100 else 0.0))
+        assert t.stage == "hold" and (m != 101 or coord.overrides["b"][0] == Desired(Mode.HOLD) and t.n == 0), (m, t)
+    assert t.ok == t.n == 0 and mgr.devices["b"]["control_enabled"]
+    coord.set_override(["b"], mine, 30)
+    await coord.stop_trial("b", keep=True)                       # control kept: so is the order given by hand
+    assert t.stage == "stopped" and coord.overrides.pop("b")[0] == mine
+    await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
     # control switched off by hand during a trial: it simply ends
     await coord.start_trial("b", 1)
     await mgr.save_device({**mgr.devices["b"], "control_enabled": False})
@@ -545,6 +577,7 @@ async def planning_extras(h):
     from homeassistant.util import dt as dt_util
     from custom_components.homepower.core.models import Actual
     from custom_components.homepower.core.planner import Alloc
+    from dataclasses import replace as dtm_replace
 
     hass, mgr, coord = h.hass, h.mgr, h.coord
     notes = []
@@ -565,8 +598,24 @@ async def planning_extras(h):
                                 Alloc("a", now, now + dtm.timedelta(hours=1), 3000, 0.1, "Other"),     # another goal's: not G's (#313)
                                 Alloc("a", now + dtm.timedelta(hours=9), now + dtm.timedelta(hours=10), 2000, 0.1, "G")]
     r = coord._goal_ranges(now, acts)["G"]
-    assert r["mid"] == 67 and r["slots"] == 48 and r["short"], r                    # 10 kWh battery, 2 kWh planned at 90%, 92% of it kept (#877)
+    assert r["mid"] == 68 and r["slots"] == 48 and r["short"], r                    # 10 kWh battery, 2 kWh planned, 92% of it kept (#877); hours left to make up for the 90% (#1333)
+    # ... unless the limits leave no room for it: by the goal's own, the total charge limit, the import limit less the house's use
+    for key, cfg in (("max_power_w", None), ("total_charge_limit_w", {"total_charge_limit_w": 667, "import_limit_w": 0}), ("import_limit_w", {"import_limit_w": 1067})):
+        goal = coord.goals[0]
+        if cfg is None:
+            coord.goals[0] = dtm_replace(goal, max_power_w=667)
+        else:
+            coord.apply_settings(cfg)
+        real_use, coord._usage_wh = coord._usage_wh, (lambda start, hours: 400.0 * hours) if key == "import_limit_w" else coord._usage_wh
+        r = coord._goal_ranges(now, acts)["G"]
+        assert 66 <= r["mid"] <= 67, (key, r)
+        coord.goals[0], coord._usage_wh = goal, real_use
+        coord.apply_settings({})
     assert coord._goal_ranges(now, {"a": Actual(online=False)})["G"] is None        # nothing online: nothing to say
+    extra = next(x for x in coord.adapters if x.config.device_id == "a").config.extra
+    was, extra["control_enabled"] = extra.get("control_enabled", True), False
+    assert coord._goal_ranges(now, acts) == {}, "monitor-only: it is sent nothing (#1243)"
+    extra["control_enabled"] = was
     await mgr.delete_goal("G")
     await mgr.delete_goal("Off")
     coord.plan_log.days.pop(day)
@@ -714,6 +763,29 @@ async def appliances(h):
     assert (r14.start, r14.price, r14.note) == (at(8), 0.12, ""), r14
     await coord.cancel_appliance(r14.id)
     coord._rates = real_rates
+    # paused, or in a test run: a run that is due waits and says so, then begins; one already running is still switched off (#1273)
+    run_of = lambda v: coord.appliances[v["id"]]
+    for hold, note in ((lambda on: setattr(mgr, "paused", on), "waits: HomePower is paused"),
+                       (lambda on: coord.apply_settings({**coord.config_entry.options, "dry_run": on}), "waits: a test run is on")):
+        vh = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+        sh, n_calls = dtm.datetime.fromisoformat(vh["start"]), len(calls)
+        hold(True)
+        await coord._run_appliances(sh)
+        await coord._run_appliances(sh)
+        assert (run_of(vh).state, run_of(vh).note, len(calls)) == ("waiting", note, n_calls), run_of(vh)
+        said = [m for _t, who, m in coord._snap.events if who == "appliance" and "waits: " in m]
+        assert said[-1] == "switch.dishwasher: " + note and said.count(said[-1]) == 1, said           # said once, not every cycle
+        hold(False)
+        await coord._run_appliances(sh)
+        assert (run_of(vh).state, run_of(vh).note, len(calls)) == ("running", "", n_calls + 1), run_of(vh)
+        hold(True)
+        await coord._run_appliances(sh + dtm.timedelta(minutes=31))
+        assert run_of(vh).state == "done" and len(calls) == n_calls + 2, run_of(vh)
+        vm = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"))
+        await coord._run_appliances(dtm.datetime.fromisoformat(vm["start"]))
+        await coord._run_appliances(dtm.datetime.fromisoformat(vm["by"]))
+        assert run_of(vm).state == "failed" and run_of(vm).note == f"missed: it could no longer finish in time ({note[7:]})", run_of(vm)
+        hold(False)
     # left on at the end: the run is over without touching the switch
     v6 = await coord.plan_appliance("switch.dishwasher", 30, (now + dtm.timedelta(hours=3)).strftime("%H:%M"), switch_off=False)
     s6 = dtm.datetime.fromisoformat(v6["start"])
@@ -883,6 +955,7 @@ async def appliances(h):
     await coord._run_appliances(t13)
     await coord._run_appliances(t13)
     assert not calls and r13.state == "waiting" and "does not answer" in r13.note, r13
+    assert [m for _t, who, m in coord._snap.events if who == "appliance"][-1].endswith(f"{r13.note}, its run waits for it")
     reads("off")
     await coord._run_appliances(t13 + dtm.timedelta(minutes=2))
     assert calls == [("on", "switch.dishwasher")] and r13.state == "running" and not r13.note, r13

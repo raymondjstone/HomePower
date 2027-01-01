@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from core.advice import (FrostLog, HouseNights, LossLog, PeakImport, RunLog, delay_value, efficient_first_weights, frost_floor_pct,
+from core.advice import (FrostLog, HouseNights, LossLog, PeakImport, RunLog, delay_value, efficient_first_weights, frost_floor_pct, frost_left,
                          import_cause, max_gust, night_low, night_of, peak_text, sized_target, storm_from_number, yearly_cost)
 from core.settings import SettingsError, build, clean
 
@@ -80,6 +80,7 @@ def test_import_cause():
     assert import_cause(11, 10, 0, 1000) == "reserve"
     assert import_cause(50, 10, -950, 1000) == "limit"
     assert import_cause(50, 10, -400, 1000) == "fixed_output"
+    assert import_cause(50, 10, 0, 1000, told=True) == "told" and import_cause(11, 10, 0, 1000, told=True) == "reserve"      # (#1233)
     assert import_cause(50, 10, 0, 0) == "not_discharging" and import_cause(50, 10, None, 1000) == "not_discharging"
 
 
@@ -222,6 +223,7 @@ def test_frost():
         log.add(datetime(2027, 1, 1, 20, tzinfo=UTC) + timedelta(days=i), 1, 0)
     assert len(log.nights) == FrostLog.KEEP_NIGHTS
     assert frost_floor_pct(2, 20, 10) == 20 and frost_floor_pct(0, 20, 10) == 0 and frost_floor_pct(5, 0, 10) == 0
+    assert [frost_left(4, x) for x in (0, .5, 1, 1.5, 2, 3.5, 4, 6)] == [4, 4, 3, 3, 2, 1, 0, 0] and frost_left(0, 1) == 0     # (#1335)
     assert frost_floor_pct(50, 20, 10) == 100 and frost_floor_pct(2, 20, 10, 0.8) == 23     # 10 + 2 / 0.8 of 20 kWh (#877)
 
 
@@ -262,6 +264,15 @@ def test_runs_energy():
     assert log.move("sensor.w", "sensor.new") and "sensor.w" not in log.runs and len(log.runs["sensor.new"]) == 2
     log.keep_only(set())
     assert log.runs == {} and log._live == {}
+
+
+def test_small_rises_of_an_energy_sensor_add_up():
+    """One that counts in tenths of a watt-hour rises by less than is counted at each reading: a fifth of a wash was lost (#1315)."""
+    log, t = RunLog(), datetime(2026, 12, 3, 10, 0)
+    for i in range(1001):                                     # 0.3 Wh every 10 s: about 108 W, 0.3 kWh in all
+        log.energy("sensor.w", t + timedelta(seconds=10 * i), 10.0 * i, 0.0003 * i, 0.2)
+    now = log.view("sensor.w")["now"]
+    assert abs(now["kwh"] - 0.3) < 0.001 and abs(now["cost"] - 0.06) < 0.001, now
 
 
 def test_runs_power_and_keep():
@@ -381,3 +392,13 @@ def test_a_few_watt_hours_at_the_standard_rate_are_not_a_day_to_explain():
     assert p.view() == [] and p.days["2026-12-29"]["kwh"] == 0.004
     p.add(now, 0.046, 0.2886, False, 35.3, {"a": "fixed_output"})
     assert [(r["day"], r["kwh"]) for r in p.view()] == [("2026-12-29", 0.05)]
+
+
+def test_a_run_under_way_is_carried_on_after_a_restart_when_the_clock_was_put_right_meanwhile():
+    from core.advice import RunLog
+    log, now = RunLog(), datetime(2026, 11, 3, 10, 0, tzinfo=timezone.utc)
+    log.power("sensor.p", now, 1000.0, 500.0, 0.0, 0.3)
+    log.power("sensor.p", now, 1060.0, 500.0, 60.0, 0.3)
+    again = RunLog(log.dump(86400.0))                              # the clock was a day behind at the start
+    again.power("sensor.p", now, 86400.0 + 1180.0, 500.0, 60.0, 0.3)
+    assert again.runs == {} and round(again.view("sensor.p")["now"]["kwh"], 4) == round(2 * 500 * 60 / 3.6e6, 3)

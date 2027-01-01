@@ -40,12 +40,12 @@
       "battery_added": "{name} was added to HomePower (monitor-only until you allow control). Open HomePower > Inverters to check its readings.",
       "battery_known": "HomePower already has this battery (its address was updated if it had changed).",
       "discovery_off": "Finding batteries automatically is switched off in HomePower's settings.",
-      "invalid": "The battery could not be added: {error}",
       "solar_known": "HomePower already reads this Zendure SolarFlow as plug-in solar (Inverters > Solar only).",
       "not_a_battery": "This Zendure device is not a battery (a Zendure smart meter): HomePower does not read it.",
       "meter_found": "An Anker smart meter was found on your network. Add it in HomePower > Meters (it is listed under Found)."
     },
     "error": {
+      "invalid": "The battery could not be added: {error}",
       "cannot_connect": "EcoFlow did not accept these keys.",
       "no_match": "These keys work, but their account has none of your batteries.",
       "cannot_connect_battery": "HomePower could not read the battery."
@@ -322,7 +322,8 @@
     },
     "error": {
       "cannot_connect": "Could not read the device. {error}",
-      "remove_failed": "{error}"
+      "remove_failed": "{error}",
+      "invalid": "Not saved: {error}"
     },
     "abort": {
       "not_loaded": "HomePower is not loaded yet; restart Home Assistant or check the log.",
@@ -339,6 +340,14 @@
         "fri": "Friday",
         "sat": "Saturday",
         "sun": "Sunday"
+      }
+    },
+    "mode": {
+      "options": {
+        "auto": "Auto (hand back to the battery)",
+        "charge": "Charge",
+        "discharge": "Discharge",
+        "hold": "Hold (no charge or discharge)"
       }
     }
   },
@@ -357,23 +366,23 @@
       "fields": {
         "mode": {
           "name": "Mode",
-          "description": "Mode"
+          "description": "What the batteries do meanwhile. Auto hands them back to their own control."
         },
         "power_w": {
           "name": "Power (W)",
-          "description": "Power (W)"
+          "description": "How fast to charge or discharge, in watts, for each battery. Left out: as fast as it can."
         },
         "target_soc": {
           "name": "Stop charging at SOC (%)",
-          "description": "Stop charging at SOC (%)"
+          "description": "A charge ends at this level. Left out: the battery is filled."
         },
         "minutes": {
           "name": "Duration (minutes)",
-          "description": "Duration (minutes)"
+          "description": "How long it lasts (up to 24 hours); schedules and goals take over again afterwards."
         },
         "device_ids": {
-          "name": "Battery IDs (empty = all)",
-          "description": "The battery IDs shown as \"Battery ID (for actions)\" in each battery's details in the HomePower panel: one, or several. Leave empty for all batteries (an empty list from a template means all of them too). A mistyped ID is refused, not ignored."
+          "name": "Batteries (empty = all)",
+          "description": "The batteries, picked from the list, or HomePower's own IDs for them (\"Battery ID (for actions)\" in each battery's details in the HomePower panel). Leave empty for all batteries (an empty list from a template means all of them too). One that is not a HomePower battery is refused, not ignored."
         }
       }
     },
@@ -382,8 +391,8 @@
       "description": "Go back to schedules.",
       "fields": {
         "device_ids": {
-          "name": "Battery IDs (empty = all)",
-          "description": "The battery IDs shown as \"Battery ID (for actions)\" in each battery's details in the HomePower panel: one, or several. Leave empty for all batteries (an empty list from a template means all of them too). A mistyped ID is refused, not ignored."
+          "name": "Batteries (empty = all)",
+          "description": "The batteries, picked from the list, or HomePower's own IDs for them (\"Battery ID (for actions)\" in each battery's details in the HomePower panel). Leave empty for all batteries (an empty list from a template means all of them too). One that is not a HomePower battery is refused, not ignored."
         }
       }
     },
@@ -393,17 +402,17 @@
       "fields": {
         "enabled": {
           "name": "Enabled",
-          "description": "Enabled"
+          "description": "On: top up to the backup reserve and never discharge below it. Off: back to normal."
         }
       }
     },
     "away": {
       "name": "Away mode",
-      "description": "Use only schedules for away.",
+      "description": "Schedules for only when away take effect, and those for only when home stop.",
       "fields": {
         "enabled": {
           "name": "Enabled",
-          "description": "Enabled"
+          "description": "On: you are away. Off: you are home."
         }
       }
     },
@@ -412,8 +421,8 @@
       "description": "Send a tiny safe command and check the battery follows it.",
       "fields": {
         "device_id": {
-          "name": "Battery ID",
-          "description": "Battery ID"
+          "name": "Battery",
+          "description": "The battery, picked from the list, or HomePower's own ID for it."
         }
       }
     },
@@ -424,6 +433,66 @@
         "name": {
           "name": "Scene",
           "description": "The scene's name."
+        }
+      }
+    },
+    "set_schedule": {
+      "name": "Switch a schedule on or off",
+      "description": "Switch one of HomePower's schedules on or off, as its switch on the Schedules tab does.",
+      "fields": {
+        "name": {
+          "name": "Schedule",
+          "description": "The schedule's name."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "On or off."
+        }
+      }
+    },
+    "set_goal": {
+      "name": "Switch a goal on or off",
+      "description": "Switch one of HomePower's goals on or off, as its switch on the Plan tab does.",
+      "fields": {
+        "name": {
+          "name": "Goal",
+          "description": "The goal's name."
+        },
+        "enabled": {
+          "name": "Enabled",
+          "description": "On or off."
+        }
+      }
+    },
+    "plan_appliance": {
+      "name": "Run an appliance at the cheapest time",
+      "description": "Plan one run of an appliance at the cheapest time before a deadline. Answers with the planned start and its average price.",
+      "fields": {
+        "entity_id": {
+          "name": "Switch",
+          "description": "The switch that starts the appliance (or, with Settings > appliance extras on, its delay-start number)."
+        },
+        "minutes": {
+          "name": "How long it runs (minutes)",
+          "description": "15 minutes to 12 hours."
+        },
+        "by": {
+          "name": "Finished by",
+          "description": "The run ends by the next time it is this late."
+        },
+        "switch_off": {
+          "name": "Switch it off at the end",
+          "description": "Off: the switch is left on when the run is over."
+        }
+      }
+    },
+    "cancel_appliance": {
+      "name": "Cancel an appliance's run",
+      "description": "Cancel what is planned for an appliance; one that is running is switched off, if that was asked for.",
+      "fields": {
+        "entity_id": {
+          "name": "Switch",
+          "description": "The switch the run was planned for."
         }
       }
     },
@@ -824,6 +893,15 @@
     },
     "glow_refused": {
       "message": "Glow: {error}"
+    },
+    "unknown_name": {
+      "message": "no {what} called {name} (known: {known})"
+    },
+    "not_saved": {
+      "message": "The {what} was not changed: {error}"
+    },
+    "appliance_refused": {
+      "message": "The appliance run: {error}"
     }
   }
 }

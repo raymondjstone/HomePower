@@ -55,6 +55,7 @@ class CoordMetersMixin:
         grid_shift: float
         diverter: Diverter
         _snap: Snapshot
+        _told: Any
 
     def set_meters(self, meters: list[tuple[dict[str, Any], Any]]) -> None:
         """The smart meters to read (manager.build_meters): readings of a removed meter are forgotten."""
@@ -455,11 +456,12 @@ class CoordMetersMixin:
         self.curtail_held = new_held
 
     def _curtail_batteries(self) -> float:
-        """What the batteries on their own control give the house now, hidden from the grid reading (#1055)."""
+        """What the batteries on their own control give the house now, hidden from the grid reading (#1055); one that is planned
+        something but was not told it runs itself too (#1242)."""
         use = 0.0
-        for st in self._snap.devices.values():
-            act = st.actual
-            if act is not None and act.online and not act.protected and (st.desired is None or st.desired.mode is Mode.AUTO):
+        for did, st in self._snap.devices.items():
+            act, told = st.actual, self._told(did)
+            if act is not None and act.online and not act.protected and (told is None or told.mode is Mode.AUTO):
                 use += max(0.0, -(act.power_w or 0.0))
         return use
 

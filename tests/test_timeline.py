@@ -20,3 +20,26 @@ def test_sorted_as_instants_and_bad_times_last():
            {"t": "2026-10-25T01:10:00+00:00", "did": "a", "mode": "hold", "reason": "second"},
            {"t": "junk", "did": "a", "mode": "hold", "reason": "odd"}]
     assert [x["text"] for x in timeline("a", dec, [])] == ["hold: second", "hold: first", "hold: odd"]
+
+
+def test_what_was_only_planned_is_marked():
+    """A monitor-only battery (paused, a test run) was not told it (#1246)."""
+    dec = [{"t": f"2026-12-31T1{i}:00:00+00:00", "did": "a", "mode": "charge", "power_w": 2000, "reason": "goal", **more}
+           for i, more in enumerate(({}, {"unsent": ""}, {"unsent": "monitor_only"}, {"unsent": "test_run"}))]
+    assert [x["text"] for x in timeline("a", dec, [])] == ["charge 2000 W: goal (planned, not sent: test run)", "charge 2000 W: goal (planned, not sent: monitor only)",
+                                                           "charge 2000 W: goal", "charge 2000 W: goal"]
+
+
+def test_every_reason_for_not_sending_an_order_has_words():
+    """What the coordinator can answer (_why_unsent), in Details' timeline and in the panel (#1274)."""
+    import re
+    from pathlib import Path
+
+    from core.timeline import UNSENT
+    root = Path(__file__).parent.parent / "custom_components" / "homepower"
+    src = (root / "coordinator.py").read_text(encoding="utf8")
+    body = src[src.index("def _why_unsent"):src.index("def _note_decision")]
+    given = {w for line in body.splitlines() if "return" in line for w in re.findall(r'"([a-z_]+)"', line)}
+    panel = (root / "frontend" / "panel-diag.js").read_text(encoding="utf8")
+    assert given >= {"offline", "limit", "waiting"} and given <= {*UNSENT, "paused"}, given
+    assert all(re.search(rf"\b{w}: _t\(", panel) for w in given), given

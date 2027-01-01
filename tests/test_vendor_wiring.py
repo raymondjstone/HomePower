@@ -117,6 +117,10 @@ def test_an_address_as_it_is_pasted():
                 way(typed)
         with pytest.raises(ValidationError, match="is required|must be an IP address"):
             way("http://")
+        for typed in ("192.168.1..5", ".192.168.1.5", "battery..local", "b" * 64 + ".local"):        # (#1249)
+            with pytest.raises(ValidationError, match="must be an IP address or a host name|should be an address or a host name"):
+                way(typed)
+        assert way("battery.local.") == "battery.local." and way("b" * 63 + ".local") == "b" * 63 + ".local"
     anker = ways[0]
     assert anker("my_battery") == "my_battery" and anker("küche.fritz.box") == "küche.fritz.box" and anker("fe80::1%eth0") == "fe80::1%eth0"
     for typed in ("my battery", "192,168,1,5", "me@10.0.0.1", "10.0.0.5/status", "x" * 254):

@@ -29,6 +29,7 @@ def in_kwh(value: float, unit: Any) -> float:
 
 MAX_HOME_W = 200_000.0      # more than any home's supply can carry: a glitch, not a reading (#744)
 MAX_WINDOW_S = 900  # a counter that has not moved for this long means "no power", not "stale"
+GONE_MAX_S = 300    # a counter with no reading for no longer than this goes on from its count (energy.MAX_GAP_S, as power does)
 DIP_S = 600         # a counter read lower than before and not moving: a reset once it has stayed there this long
 
 
@@ -51,10 +52,15 @@ class MeterReader:
         for k in keys:
             self._c.pop(k, None)
 
+    def elsewhere(self, *keys: str) -> None:
+        """Their energy is counted from another source now: those with no reading start afresh, or it would count twice."""
+        self.forget(*(k for k in keys if "gone" in self._c.get(k, {})))
+
     def take_kwh(self, key: str) -> float | None:
-        """What the counter has gone up by since this was last asked: its energy as it counted it (#847). None: not a counter."""
+        """What the counter has gone up by since this was last asked: its energy as it counted it (#847). None: not a counter,
+        or no reading now."""
         c = self._c.get(key)
-        return None if c is None else cast(float, c.pop("up", 0.0))
+        return None if c is None or "gone" in c else cast(float, c.pop("up", 0.0))
 
     def read(self, key: str, state: str | None, unit: str | None, now_s: float) -> float | None:
         try:
@@ -62,7 +68,9 @@ class MeterReader:
             if v != v or abs(v) == float("inf"):
                 raise ValueError("not a finite number")          # a sensor saying "nan" / "inf" is no reading at all
         except (TypeError, ValueError):
-            self._c.pop(key, None)
+            # a counter gone for a moment goes on from its count when it is back (#1307); for longer, it starts afresh
+            if (c := self._c.get(key)) is not None and now_s - c.setdefault("gone", now_s) > GONE_MAX_S:
+                del self._c[key]
             return None
         u = unit_key(unit)
         if u in _ENERGY_KWH:
@@ -80,6 +88,8 @@ class MeterReader:
 
     def _counter(self, key: str, kwh: float, now: float) -> float | None:
         c = self._c.get(key)
+        if c is not None and now - c.pop("gone", now) > GONE_MAX_S:
+            c = None
         if c is not None and kwh < c["kwh"]:
             # lower than before: a reset (a daily counter at midnight) or a misread (a meter reading 0 for a moment); no
             # reading until the count tells which. Taken at once as a reset, a misread's return a few seconds later read as the

@@ -17,6 +17,7 @@ from typing import Callable, cast
 
 from .carbon import rank
 from .dayplan import DEFAULT_LOAD_W, ROUND_TRIP, DayPlan
+from .calibrate import GOAL_ID as FULL_GOAL_ID
 from .events import GOAL_ID as EVENT_GOAL_ID
 from .goals import Goal, next_deadline
 from .insights import auto_target_soc
@@ -50,6 +51,7 @@ class DevIn:
     kept_pct: int = 0           # what its own backup reserve keeps back from everyday use (#790)
     out: bool = False           # takes no orders now: offline for a while, or protecting itself (#1051)
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
+    told_w: int | None = None       # its last order (W, + discharging), while its own reading is from before it (#1352)
 
 
 @dataclass
@@ -114,6 +116,9 @@ class World:
     day_plan: DayPlan | None = None                # where stored energy is worth most until refilling is cheapest (core/dayplan.py)
     dispatching: bool = False                      # an Intelligent Octopus dispatch is running: the house is on the cheap rate (the car charges)
     carbon_at: Callable[[datetime], float | None] | None = None   # the grid's carbon intensity forecast (gCO2/kWh), when there is one
+    fill: str | None = None                        # the battery whose turn it is to be charged to 100 %, overdue a full charge (#1250)
+    refill: bool = False                           # ... and it was emptied for it: taken back up to its minimum straight away
+    empty: str | None = None                       # the battery being emptied before its full charge (#1250)
 
 
 @dataclass
@@ -139,6 +144,10 @@ EXPORT_REASON = "paid export"
 SUN_AGAIN = timedelta(hours=20)      # a goal due no sooner than this has a day's sun before it
 OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its power may be cut back when it is held: left to charge it
 EVENT_REASON = "grid event"
+EMPTY_REASON = "emptied before its full charge"
+FILL_REASON = "to 100%: a full charge is due"
+REFILL_REASON = "back up to its minimum after being emptied"
+REFILL_PCT = 5             # a battery with no minimum set is taken back up to this after being emptied (#1250)
 LOAD_REASON = "held: a protected load is running"
 PAID_REASON = "paid to import"
 SOAK_REASON = "export price below zero"
@@ -176,6 +185,52 @@ def _floor(caps: Capabilities, w: World) -> int:
     return max(floor, w.settings.backup_pct) if w.backup_active else floor
 
 
+def _fills(w: World, d: DevIn) -> bool:
+    """Is it this battery's turn to be charged to 100 % (#1250)? Not while away with the batteries kept at rest."""
+    return d.config.device_id == w.fill and not (w.away and w.away_long and w.settings.away_rest_pct)
+
+
+def _fill_level(d: DevIn, slots: list[Slot], w: World, deadline: datetime) -> int:
+    """How far a full charge goes by the deadline: to the top, as far as the half-hours no dearer than the day's average allow. It can
+    wait for another night; bought at the day rate, a point at a time, the battery only gave each one back to the house (#1256)."""
+    top = _full_at(d)
+    if not slots:
+        return top
+    # (the average of the whole day up to the deadline: of what is left of it after the cheap hours, the day rate is the average, #1262)
+    day = w.rates.slots_between(min(w.now, deadline - timedelta(days=1)), deadline) if w.rates is not None else slots
+    mean = sum(s.price * (s.end - s.start).total_seconds() for s in day) / sum((s.end - s.start).total_seconds() for s in day)
+    wh = sum((s.end - max(s.start, w.now)).total_seconds() / 3600 for s in slots if s.price <= mean + 1e-9) * d.config.caps.max_charge_w
+    gain = wh * w.efficiency.get(d.config.device_id, 0.92) / max(1, d.config.caps.capacity_wh) * 100
+    return min(top, int(_soc(d) + gain))
+
+
+def _empties(w: World, d: DevIn) -> bool:
+    """Is it emptied into the house now, before its full charge (#1250)? Whatever its charge is kept for comes first: a power
+    cut, a grid event (and the charge before one), a dull or frosty day, a busy load, being paid to import. Without a meter that
+    can be steered by it goes on as usual (#1260)."""
+    caps, act = d.config.caps, d.actual
+    return (d.config.device_id == w.empty and w.empty not in w.overrides and act.online and act.soc is not None and not act.off_grid and w.grid_w is not None and w.grid_fresh
+            and Mode.DISCHARGE in caps.supported_modes and caps.power_control and caps.max_discharge_w > 0
+            and not (w.backup_active or w.grid_event or "discharge" in w.load_blocks or w.reserve_floor_pct > caps.min_soc)
+            and not (w.settings.paid_import and w.price_now is not None and w.price_now < 0)
+            and not (w.away and w.away_long and w.settings.away_rest_pct)
+            and not any(g.id == EVENT_GOAL_ID and g.covers(d.config.device_id) for g in w.goals))
+
+
+def _emptying(w: World, d: DevIn) -> Desired:
+    """The house's use and no more, down to 0 %: never out to the grid. Held in cheap hours (the house is run from the grid
+    then) and with solar to spare."""
+    if w.cheap_now or w.dispatching:
+        return Desired(Mode.HOLD)
+    # What another battery gives the house of its own accord is this one's to give instead: beside one that follows the meter
+    # there is nothing left at the meter to see, and it would never empty (#1251). One told to discharge is left to it.
+    others = sum(max(0.0, -meter_net_w(o.actual)) for o in w.devices if o is not d and o.actual.online
+                 and (o.commanded is not Mode.DISCHARGE or o.config.device_id == w.settings.zero_import_device))
+    want = _zero_import(replace(w, grid_w=None if w.grid_w is None else w.grid_w + others),
+                        replace(d, config=replace(d.config, caps=replace(d.config.caps, min_soc=0))))
+    return replace(want, reserve_soc=0) if want.mode is Mode.DISCHARGE else Desired(Mode.HOLD)
+
+
 def _zero_import(w: World, dev: DevIn) -> Desired:
     act, caps = dev.actual, dev.config.caps
     if w.grid_w is None or not w.grid_fresh or not act.online:
@@ -192,6 +247,10 @@ def _zero_import(w: World, dev: DevIn) -> Desired:
         max_discharge_w=caps.max_discharge_w, max_charge_w=caps.max_charge_w, current_set_w=signed_cur,
         other_discharge_w=sum(max(0.0, -(o.actual.power_w or 0.0)) for o in w.devices if o is not dev and o.actual.online),
     )
+    if sp is not None and dev.told_w is not None:
+        # worked out from before its last order: half way there, or two such answers take turns for good beside a battery that
+        # follows the meter by itself (#1352)
+        sp = round((sp + dev.told_w) / 2)
     return desired_for(sp, caps, act.soc)
 
 
@@ -260,11 +319,19 @@ def _goal_solar_kwh(w: World, deadline: datetime) -> float | None:
     return w.forecast_by_day.get(day.isoformat())
 
 
-def _free_wh(slot: Slot, d: DevIn, allocs: list[Alloc], now: datetime, deadline: datetime) -> float:
-    """What this battery could still charge in a price slot before the deadline, beyond what is planned there (Wh)."""
+def _free_wh(slot: Slot, d: DevIn, allocs: list[Alloc], now: datetime, deadline: datetime, top: int | None = None) -> float:
+    """What this battery could still charge in a price slot before the deadline, beyond what is planned there (Wh). `top`: the limit
+    all batteries share; what the others are to charge then is not free (#1350)."""
     lo, hi = max(slot.start, now), min(slot.end, deadline)
     planned = max((a.power_w for a in allocs if a.device_id == d.config.device_id and a.start <= lo < a.end), default=0)
-    return max(0.0, d.config.caps.max_charge_w - planned) * (hi - lo).total_seconds() / 3600
+    free = float(d.config.caps.max_charge_w - planned)
+    if top is not None:
+        by: dict[str, int] = {}
+        for a in allocs:
+            if a.start <= lo < a.end:
+                by[a.device_id] = max(by.get(a.device_id, 0), a.power_w)
+        free = min(free, top - sum(by.values()))
+    return max(0.0, free) * (hi - lo).total_seconds() / 3600
 
 
 def _later_wh(slots: list[Slot], d: DevIn, now: datetime) -> float:
@@ -311,8 +378,11 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
     # (the one due first is planned first: what it takes of the house limit is not there for the next, #1018)
     due = [(t, g) for g in w.goals if g.enabled and not (w.rates is None and g.source == "grid") and (t := next_deadline(g, w.now)) is not None]
     for deadline, g in sorted(due, key=lambda x: x[0]):
-        devs = [d for d in w.devices if g.covers(d.config.device_id) and (d.controllable or show_watched) and d.actual.online and d.actual.soc is not None
+        able = [d for d in w.devices if g.covers(d.config.device_id) and (d.controllable or show_watched) and d.actual.online and d.actual.soc is not None
                 and Mode.CHARGE in d.config.caps.supported_modes and d.config.caps.max_charge_w > 0]
+        devs = [d for d in able if not _empties(w, d)]         # (one being emptied is charged after it, #1250)
+        if able and not devs:
+            continue
         if not devs:
             if any(g.covers(d.config.device_id) and (d.controllable or show_watched or d.out) for d in w.devices):
                 res.notes.append(f"goal '{g.id}': none of its batteries can charge right now (offline, or charge control is not "
@@ -335,19 +405,24 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             target = rested
             res.notes.append(f"goal '{g.id}': away, so it charges no higher than the rest level, {rested}%")
 
-        def tgt(d: DevIn, target: int = target) -> int:
+        slots = w.rates.slots_between(w.now, deadline) if g.source != "solar" and w.rates is not None else []
+        fill_to = next((_fill_level(d, slots, w, deadline) for d in devs if _fills(w, d)), 0)
+
+        def tgt(d: DevIn, target: int = target, fill_to: int = fill_to) -> int:
             # grid charging stops short of the battery's room-for-solar ceiling; solar-only charging may fill it, and so may the
             # charge before a grid event (the energy is to be sold during the event, so there is no point leaving room for solar)
+            if _fills(w, d):                         # its turn for a full charge (#1250)
+                return max(fill_to, 0 if g.id == FULL_GOAL_ID else min(target, _full_at(d)))
             c = w.solar_ceiling.get(d.config.device_id)
             t = target if c is None or g.source == "solar" or g.id == EVENT_GOAL_ID else min(target, c)
             own = own_charge_limit(d.actual)        # never above the battery's own charge limit: it would not take the rest,
             return t if own is None else min(t, own)    # and planning for it buys dearer half-hours for nothing
 
         for d in devs:
-            if tgt(d) < target:
+            if tgt(d) < target and not _fills(w, d):
                 res.notes.append(f"goal '{g.id}': {d.config.name} charges to {tgt(d)}% from the grid, leaving room for the solar forecast")
         allocs: list[Alloc] = []
-        slots = w.rates.slots_between(w.now, deadline) if g.source != "solar" and w.rates is not None else []
+        waiting = False
         if g.source != "solar" and w.rates is not None:
             def soc_for_plan(d: DevIn) -> float:
                 # A battery that is idle and within GOAL_TOLERANCE_PTS of its target counts as there: otherwise, while the house draws a
@@ -395,14 +470,17 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                     now_or_never = slots[0].start <= w.now and (back is None or back / w.round_trip >= slots[0].price)
                     if now_or_never and _soc(d) < tgt(d) + 1:
                         settled.add(did)
-                    # (selling starts only with clearly room for more than that: the sun lifts the charge over that point again and again)
-                    if d.commanded is not Mode.DISCHARGE:
-                        back = _buy_back(free, max(MIN_REMAINING_WH, SELL_START_PTS / 100 * c.capacity_wh))
+                    # (selling starts only with clearly room for more than that: the sun lifts the charge over that point again and again.
+                    # And what the others charge under the shared limit (the house's, or the goal's own) is no room to buy it back in, #1350)
+                    if w.export_price_now is not None:
+                        free = [(min(_free_wh(x, d, res.allocs, w.now, deadline, house), _free_wh(x, d, allocs, w.now, deadline, g.max_power_w)), x.price)
+                                for x in slots if x.start > w.now or x is slots[0]]
+                        back = _buy_back(free, max(MIN_REMAINING_WH, (SOC_MARGIN if d.commanded is Mode.DISCHARGE else SELL_START_PTS) / 100 * c.capacity_wh))
                     if now_or_never or w.export_price_now is None or back is None or w.price_scale * back / w.round_trip >= w.export_price_now:
                         kept[did] = max(kept.get(did, 0), tgt(d))
-                names = {d.config.device_id: d.config.name for d in devs}
-                for did in unmet:                  # (by its name, as the other notes: not the id the user never sees)
-                    res.notes.append(f"goal '{g.id}': cannot fully reach {target}% by {deadline:%H:%M} on {names.get(did, did)}")
+                for d in devs:                     # (by its name, as the other notes: not the id the user never sees)
+                    if d.config.device_id in unmet:
+                        res.notes.append(f"goal '{g.id}': cannot fully reach {max(target, tgt(d))}% by {deadline:%H:%M} on {d.config.name}")
         if g.source != "grid" and w.export_better:
             res.notes.append(f"goal '{g.id}': exporting pays more than storing right now, so spare solar is left to export")
         # What is sold below the target the sun would only put back, with the losses: round and round, all afternoon (#1164). Due only
@@ -411,8 +489,10 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
         selling = later and _sells_now(w)
         if g.source != "grid" and not w.export_better and not later:
             for d in devs:
-                kept[d.config.device_id] = max(kept.get(d.config.device_id, 0), _sun_top(d, target))
+                kept[d.config.device_id] = max(kept.get(d.config.device_id, 0), _sun_top(d, 100 if _fills(w, d) else target))
         steady = _same_split(allocs, devs, w.now)
+        # (also by the limit they share: one that kept more left the others too little of it, and a slow one ended short, #1338)
+        tops = [x for x in (g.max_power_w, _house_ceiling(w, devs, deadline) if len(devs) > 1 else None) if x is not None]
         # The goal due first keeps what it takes of the house limit now, also on batteries this goal charges too: another one put on
         # top went over it, and the limit then stopped the battery that the first goal could spare least (#1173)
         room: int | None = None
@@ -425,13 +505,14 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
         for d in devs:
             did = d.config.device_id
             p = steady.get(did) or power_now(allocs, did, w.now)
-            if p > 0 and not charging_now(d) and _crumb(allocs, d, w.now):
+            # (one held until there is room counts as charging, as in the plan: let go for a crumb, it was held again the next cycle, #1351)
+            if p > 0 and not (charging_now(d) or waiting and d.commanded is Mode.HOLD) and _crumb(allocs, d, w.now):
                 p = 0
             # What it charges at already does, while it is enough and not much more: worked out again from a level read in whole per
             # cent, the power went up and down some fifteen times a night (#923). Faster within a half-hour costs the same.
             cur = _set_to(Mode.CHARGE, d)
-            if p < cur <= KEEP_POWER * p and (g.max_power_w is None or cur + sum(
-                    max(_set_to(Mode.CHARGE, o), power_now(allocs, o.config.device_id, w.now)) for o in devs if o is not d) <= g.max_power_w):
+            if p < cur <= KEEP_POWER * p and (not tops or cur + sum(
+                    max(_set_to(Mode.CHARGE, o), power_now(allocs, o.config.device_id, w.now)) for o in devs if o is not d) <= min(tops)):
                 p = cur
             # Nor faster for the last point of charge, which is read only once it is there, where the next half-hour costs no more (#1165).
             elif 0 < cur < p and tgt(d) - _soc(d) <= 1 and _can_wait(d, p - cur, slots, allocs, w.now):
@@ -444,7 +525,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             if p > 0 and (did not in out or out[did][2] == "solar" or p > (out[did][0].power_w or 0)):
                 out[did] = (Desired(Mode.CHARGE, p, target_soc=tgt(d)), f"goal '{g.id}'", "both" if g.source == "both" else "grid")
             elif (p <= 0 and g.source != "grid" and not w.export_better and not selling and did not in out
-                  and _soc(d) < (top := _sun_top(d, target)) - (0 if d.commanded is Mode.CHARGE else GOAL_TOLERANCE_PTS)
+                  and _soc(d) < (top := _sun_top(d, 100 if _fills(w, d) else target)) - (0 if d.commanded is Mode.CHARGE else GOAL_TOLERANCE_PTS)
                   and d.config.caps.power_control):
                 # no grid slot right now: take whatever solar would otherwise be exported (and nothing from the grid), up to the
                 # battery's own charge limit (at it, the battery takes nothing more, and asking would keep it from its own control);
@@ -501,7 +582,9 @@ def _crumb(allocs: list[Alloc], d: DevIn, now: datetime) -> bool:
     ends = max((a.end for a in mine if a.start <= now < a.end), default=now)
     if goes_on := [a.price for a in mine if a.start == ends]:
         # (then only at a dearer price, and only the point that a level on the edge comes and goes by, #1166)
-        return here < LAST_PTS / 100 * d.config.caps.capacity_wh and min(goes_on) < max((a.price for a in mine if a.start <= now < a.end), default=0.0)
+        # (and the little the plan leaves out: a step over that edge brings both at once, #1349)
+        point = LAST_PTS / 100 * d.config.caps.capacity_wh + MIN_REMAINING_WH
+        return here < point and min(goes_on) < max((a.price for a in mine if a.start <= now < a.end), default=0.0)
     return here < SOC_MARGIN / 100 * d.config.caps.capacity_wh and any(a.start > ends for a in mine)
 
 
@@ -574,6 +657,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     def sell_to(d: DevIn) -> int:
         """How low paid export may take this battery."""
         return max(_floor(d.config.caps, w), w.export_keep_pct, kept.get(d.config.device_id, 0))
+    # one being emptied covers the house alone, unless it needs more than that one can give (#1251). In a moment it gives nothing
+    # too: another that steps in then only has the two take turns. Not in cheap hours, when it is held
+    giving = [(d, _emptying(w, d)) for d in w.devices if _empties(w, d) and d.controllable]
+    covered = not (w.cheap_now or w.dispatching) and any((o.power_w or 0) < d.config.caps.max_discharge_w for d, o in giving)
     entries: dict[str, ScheduleEntry] = {}
     goal_src: dict[str, str] = {}      # batteries whose instruction comes from a goal -> its charge source
     soak: set[str] = set()              # batteries soaking up solar while exporting would cost money (charged from surplus only)
@@ -591,7 +678,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         """Told something else first in the loop below (an override, backup, a grid event, a schedule, a goal): it never
         exports, so it must not take a share of the planned export power from the batteries that do."""
         did = d.config.device_id
-        return (did in w.overrides or did in goal_plan or bool(w.grid_event and d.actual.online)
+        return (did in w.overrides or did in goal_plan or _empties(w, d) or bool(w.grid_event and d.actual.online)
                 or (w.backup_active and backup_desired(d.actual.soc if d.actual.online else None, S.backup_pct, d.config.caps, d.commanded is Mode.HOLD,
                                                            d.commanded is Mode.CHARGE) is not None)
                 or resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away) is not None)
@@ -656,12 +743,21 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 want, reason = Desired(Mode.AUTO), EVENT_REASON + " (own control)"
             else:
                 continue
+        elif _empties(w, d):
+            want, reason = _emptying(w, d), EMPTY_REASON
         elif (e := resolve_entry(w.schedules, did, w.now, w.condition_ok, w.away)) is not None:
             want, reason, entries[did] = e.desired, f"schedule '{e.id}'", e
-        # (one that is held full, or that cannot be held and gave a little since it was, is not topped up for a trifle, #1177)
-        elif paid and _can_charge(d) and not (_topped(d) and (d.commanded is Mode.HOLD or d.commanded is None and Mode.HOLD not in caps.supported_modes)):
+            if want.mode is Mode.CHARGE and (want.target_soc or 100) < 100 and _fills(w, d):
+                want, reason = replace(want, target_soc=100), f"{reason} ({FILL_REASON})"
+        # (one that is as good as full and is held, gives for peak shaving, or cannot be held and was let go, is not topped up for a trifle: #1177, #1356)
+        elif paid and _can_charge(d) and not (_topped(d) and (
+                d.commanded in (Mode.HOLD, Mode.DISCHARGE) or d.commanded is not Mode.CHARGE and Mode.HOLD not in caps.supported_modes)):
             want, reason = (Desired(Mode.CHARGE, caps.max_charge_w, target_soc=100),
                             f"{PAID_REASON}: the price is {cast(float, w.price_now):.3f} a kWh")
+        elif w.refill and goal_plan.get(did, (None, "", "solar"))[2] == "solar" and _fills(w, d) and _can_charge(d) and "charge" not in w.load_blocks and _soc(d) < (
+                low := max(caps.min_soc, REFILL_PCT)) - (0 if d.commanded is Mode.CHARGE else SOC_MARGIN):
+            # emptied, with its cheap hours still to come: not left flat until then, its own idle use would drain it further
+            want, reason = Desired(Mode.CHARGE, caps.max_charge_w, target_soc=low), REFILL_REASON
         elif did in goal_plan:
             want, reason, goal_src[did] = goal_plan[did]
             if goal_src[did] == "grid" and caps.power_control and (costly_export or did == S.zero_import_device):
@@ -679,6 +775,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                     if d.controllable:
                         continue
                     want, reason = Desired(Mode.HOLD), "zero-import, held: saving charge for peak-rate hours"      # (only shown: control is off)
+                elif covered and want.mode is Mode.DISCHARGE and Mode.HOLD in caps.supported_modes:
+                    # two that follow one meter would each cover the whole house, half of it going out to the grid
+                    want, reason = Desired(Mode.HOLD), "zero-import, held: another battery is being emptied before its full charge"
                 elif (did in settled and not solar_about and want.mode is Mode.DISCHARGE and Mode.HOLD in caps.supported_modes):
                     want, reason = Desired(Mode.HOLD), "zero-import, held: its goal would only buy the charge back at this price or more"
         elif costly_export and _can_charge(d) and caps.power_control:
@@ -699,7 +798,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         if want.mode is Mode.CHARGE and reason == "zero-import" and not caps.power_control:
             want = Desired(Mode.HOLD)   # cannot follow the meter without a power setpoint, and must not charge from the grid
-        if (did in entries and want.mode is Mode.CHARGE and entries[did].source == "solar"
+        nothing = want.mode is Mode.CHARGE and want.power_w == 0 and not caps.power_control and not (did in entries and entries[did].total_power_w)
+        # (0 W: one that picks its own rate would charge at all of it, #1344. With "both": only what the sun has to spare)
+        if nothing and not (did in entries and entries[did].source != "grid") and {Mode.CHARGE, Mode.HOLD} <= caps.supported_modes:
+            want = Desired(Mode.HOLD, reserve_soc=want.reserve_soc)
+        if (did in entries and want.mode is Mode.CHARGE and (entries[did].source == "solar" or nothing and entries[did].source == "both")
                 and (Mode.CHARGE not in caps.supported_modes or not caps.power_control) and Mode.HOLD in caps.supported_modes):
             if d.has_solar is False:
                 res.notes.append(f"{d.config.name}: solar-only charging does nothing for a battery without panels that cannot be told to charge; left alone")
@@ -876,6 +979,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     for did in list(res.wants):
         d = by_id[did]
         caps = d.config.caps
+        if res.reasons[did] == EMPTY_REASON:
+            caps = replace(caps, min_soc=0)          # below its minimum on purpose (#1250)
         want = clamp(res.wants[did], max_charge_w=caps.max_charge_w, max_discharge_w=caps.max_discharge_w, min_soc=caps.min_soc)
         floor = max(_floor(caps, w), w.export_keep_pct) if res.reasons[did].startswith(EXPORT_REASON) else _floor(caps, w)
         guarded = soc_guard(want, d.actual.soc if d.actual.online else None, replace(caps, min_soc=floor), held=d.guard_held)
@@ -887,7 +992,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             res.reasons[did] += " (held: its charge level cannot be read)"
         res.guard_held[did] = guarded.mode is not want.mode
         if res.reasons[did] not in ("manual override", "backup reserve"):
-            guarded = apply_load_rules(guarded, w.load_blocks)
+            before_rules, guarded = guarded, apply_load_rules(guarded, w.load_blocks)
+            if guarded.mode is not before_rules.mode:          # (else it was a Hold by the name of what asked for the opposite, #1234)
+                res.reasons[did] += f" ({LOAD_REASON})"
         res.wants[did] = guarded
 
     # ---- 3b. a battery on its own control follows the house, and would run the car as well, or go below a reserve kept for a
@@ -919,6 +1026,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     if w.grid_w is not None and w.grid_fresh:
         free = [d for d in w.devices if d.config.device_id not in res.wants and d.actual.online
                 and d.controllable and d.actual.soc is not None]
+        raised: dict[str, float] = {}           # selling battery -> W it was raised by for the import limit
         if S.peak_shaving and S.import_limit_w and "discharge" not in w.load_blocks:
             # What other batteries are told to charge from the grid is not a peak to shave: it is cut to the room under the limit
             # below (6.), and a battery discharging for it would only pass its energy on, with the losses (#821)
@@ -926,11 +1034,27 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             drawn = w.grid_w - sum(max(0.0, (d.actual.power_w or 0.0) - max(0.0, d.actual.pv_w or 0.0)) for d in w.devices if d.actual.online
                                    and (d.commanded is Mode.CHARGE or (x := res.wants.get(d.config.device_id)) is not None and x.mode is Mode.CHARGE))
             cands = []
-            for d in free:
+            # One that is to charge for a goal or schedule only stood still while the house by itself was over the limit: it helps too,
+            # after the others, and charges again once there is room (#1339). Not one asked by hand or charging for a power cut, and not
+            # straight from charging: the meter may not show yet that it stopped.
+            busy = [by_id[did] for did, x in res.wants.items() if x.mode is Mode.CHARGE and res.reasons[did].startswith(("goal '", "schedule '"))
+                    and by_id[did].actual.online and by_id[did].controllable and by_id[did].actual.soc is not None
+                    and not w.backup_active and (by_id[did].commanded is Mode.DISCHARGE or drawn > S.import_limit_w and by_id[did].commanded is not Mode.CHARGE)]
+            own_floor = {d.config.device_id: max(_floor(d.config.caps, w), res.wants[d.config.device_id].reserve_soc or 0) for d in busy}    # (a schedule's own reserve)
+            # (those told to discharge come before it: what they are still to give, and their part of the discharge limit)
+            told_w = {did: float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w) for did, x in res.wants.items()
+                      if x.mode is Mode.DISCHARGE and by_id[did].actual.online and not _idle_spent(by_id[did])}
+            # (what one takes from the house now stops as well; of one told to charge that is out of `drawn` already)
+            stops = sum(max(0.0, meter_net_w(by_id[did].actual)) for did in told_w if by_id[did].commanded is not Mode.CHARGE)
+            to_come = stops + sum(max(0.0, p + min(0.0, by_id[did].actual.power_w or 0.0)) for did, p in told_w.items())
+            # (the zero-import battery where it is only kept from following the meter: held, the next cycle would stop the shaving, #1348)
+            kept_back = [by_id[did] for did, x in res.wants.items() if x.mode is Mode.HOLD and res.reasons[did].startswith("zero-import, held")
+                         and by_id[did].actual.online and by_id[did].controllable and by_id[did].actual.soc is not None]
+            for d in free + kept_back + busy:
                 c = d.config.caps
                 # under the limit, only what was already told to shave goes on: a battery that covers the house by itself would
                 # be cut down to what the limit needs, and the house would import the rest (#822)
-                if (Mode.DISCHARGE in c.supported_modes and c.max_discharge_w > 0 and _soc(d) > _floor(c, w) + SOC_MARGIN
+                if (Mode.DISCHARGE in c.supported_modes and c.max_discharge_w > 0 and _soc(d) > own_floor.get(d.config.device_id, _floor(c, w)) + SOC_MARGIN
                         and (drawn > S.import_limit_w * PEAK_MARGIN or d.commanded is Mode.DISCHARGE)):
                     cands.append((d.config.device_id, max(0.0, -(d.actual.power_w or 0.0)), c.max_discharge_w,
                                   max(c.capacity_wh * _soc(d) / 100, 1.0) * w.wear.get(d.config.device_id, 1.0)))
@@ -938,8 +1062,23 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # discharge limit from that one, #1152)
             others = any(x.mode is Mode.DISCHARGE and not _idle_spent(by_id[did]) for did, x in res.wants.items())
             cands = [x for x in cands if not _spent(by_id[x[0]])] or [x for x in cands if not (others and _idle_spent(by_id[x[0]]))]
-            for did, p in peak_shave(drawn, S.import_limit_w, cands).items():
-                res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=_floor(by_id[did].config.caps, w))
+            first, later = [x for x in cands if by_id[x[0]] not in busy], [x for x in cands if by_id[x[0]] in busy]
+            shaved = peak_shave(drawn, S.import_limit_w, first)
+            cap_left = (S.discharge_cap_w or 10 ** 9) - sum(told_w.values()) - sum(shaved.values())
+            for did, p in peak_shave(drawn - to_come + sum(x[1] for x in first) - sum(shaved.values()), S.import_limit_w, later).items():
+                if (p := int(min(p, cap_left))) >= MIN_POWER_W:
+                    shaved[did], cap_left = p, cap_left - p
+            # one that is selling gives more than it sells while the house needs it (#1347)
+            gives = {did: max(0.0, -(by_id[did].actual.power_w or 0.0)) for did in told_w}
+            selling = [did for did in told_w if res.reasons[did].startswith(EXPORT_REASON)]
+            others_add = stops + sum(max(0.0, p - gives[did]) for did, p in told_w.items() if did not in selling) + sum(shaved.values()) - sum(x[1] for x in cands if x[0] in shaved)
+            for did, p in peak_shave(drawn - others_add, S.import_limit_w, [(did, gives[did], (c := by_id[did].config.caps).max_discharge_w, max(c.capacity_wh * _soc(by_id[did]) / 100, 1.0)
+                                                                             * w.wear.get(did, 1.0)) for did in selling]).items():
+                if (more := min(p - told_w[did], cap_left)) > 0:
+                    res.wants[did], cap_left = replace(res.wants[did], power_w=int(told_w[did] + more)), cap_left - more
+                    raised[did] = int(told_w[did] + more) - told_w[did]
+            for did, p in shaved.items():
+                res.wants[did] = Desired(Mode.DISCHARGE, p, reserve_soc=own_floor.get(did, _floor(by_id[did].config.caps, w)))
                 res.reasons[did] = "peak shaving"
                 if not _spent(by_id[did]):          # (one told to discharge that gives nothing would keep its share of the discharge limit, #1174)
                     for other, x in res.wants.items():
@@ -953,6 +1092,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                            and by_id[did].actual.power_w is not None}      # unknown is not 0: trimming from 0 would flap
             commanded = {did: float(cast(int, res.wants[did].power_w) if res.wants[did].power_w is not None else by_id[did].config.caps.max_discharge_w)
                          for did in discharging}
+            commanded = {did: p - raised.get(did, 0.0) for did, p in commanded.items()}
             # One taking power in stops doing that once told to discharge, and that goes out as well (#1155): what it takes from the
             # house for certain; its own panels' sun only if it is told to (held, they go on charging it), so where that does not fit
             # under the limit too it stays held. (Charging because the guard told it to is counted there.)
@@ -991,7 +1131,17 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                      max(c.capacity_wh * (_full_at(d) - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, commanded, held, given_w, turning, S.charge_cap_w)
+            # what a seller was raised by goes first: never another battery cut for it (#1347)
+            above = {did: plus for did, plus in raised.items() if commanded.get(did)}
+            asked_w = {did: p + above.get(did, 0.0) for did, p in commanded.items()}
+            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, S.charge_cap_w)
+            if above and trims:
+                cut_w = sum(asked_w[did] - p for did, p in trims.items())
+                for did, plus in above.items():
+                    less_w = min(plus, cut_w)
+                    asked_w[did], cut_w = asked_w[did] - less_w, cut_w - less_w
+                    res.wants[did] = replace(res.wants[did], power_w=int(asked_w[did]))
+                trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, S.charge_cap_w)
             for did, p in trims.items():
                 old = res.wants[did]
                 res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)

@@ -94,6 +94,20 @@ async def main():
     st = coord._snap.devices["a"]
     assert st.reason == "grid event" and st.desired.mode.value == "discharge", st.reason
     assert coord.view()["grid_event"] is True
+    said = [e[2] for e in coord._snap.events if "grid event started" in e[2]]
+    assert said == ["grid event started: batteries discharge and nothing charges from the grid"], said
+    # where nothing is sent to the batteries, it says so (#1244)
+    extra = coord.adapters[0].config.extra
+    assert coord._sends()
+    for on, off in ((lambda: setattr(mgr, "paused", True), lambda: setattr(mgr, "paused", False)),
+                    (lambda: extra.update(control_enabled=False), lambda: extra.update(control_enabled=True))):
+        on()
+        coord.grid_event = False
+        await coord.async_refresh()
+        assert "grid event started: nothing is sent to the batteries" in [e[2] for e in coord._snap.events], coord._snap.events
+        coord._snap.events.clear()
+        off()
+    await coord.async_refresh()
     hass.states.async_set("binary_sensor.saving_session", "off")
     await coord.async_refresh()
     assert coord._snap.devices["a"].reason != "grid event" and coord.view()["grid_event"] is False
@@ -218,9 +232,9 @@ async def main():
     assert res["type"] == "create_entry" and res["data"]["event_entity"] == "calendar.saving, binary_sensor.saving_session", res
     assert res["data"]["wear_cost"] == 4.5 and res["data"]["hold_for_dearer"] is False and res["data"]["export_price"] is None
     bad = await f.async_step_money({"event_charge_pct": 150})
-    assert bad["type"] == "abort", bad
+    assert bad["errors"] == {"base": "invalid"}, bad
     bad = await f.async_step_money({"export_price_dear": 0.3})       # an export peak price, no peak hours stored (#421)
-    assert bad["type"] == "abort" and "peak hours" in bad["description_placeholders"]["error"], bad
+    assert bad["type"] == "form" and "peak hours" in bad["description_placeholders"]["error"], bad
     real = hass.config_entries.async_get_known_entry
     hass.config_entries.async_get_known_entry = lambda i: SimpleNamespace(options={**entry.options, "dear_windows": "16:00-19:00"})
     res = await f.async_step_money({"export_price_dear": 0.3})

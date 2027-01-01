@@ -7,6 +7,7 @@ from hp.core.planner import Need, plan_charge
 from hp.core.rates import Slot
 from hp.core.report import (charge_efficiency, ecoflow_report, goal_warnings, hold_for_dearer, schedule_warnings,
                             startup_summary, window_drift)
+from hp.core.serde import schedule_from_dict
 from hp.core.traces import CommandTrace
 
 NOW = datetime(2026, 11, 10, 14, 0, tzinfo=timezone.utc)
@@ -143,7 +144,7 @@ def test_a_charge_with_no_effect_when_nearly_full_is_not_counted_against_the_bat
         t.cancel("e")                                        # (handed back since: another night)
         t.start("e", "charge", i * 1000.0, "x", 90, 0)
         rec = t.observe("e", i * 1000.0 + 700, 90, 0, "hold")
-        assert rec["ok"] is False and rec["inconclusive"] is True
+        assert rec["ok"] is False and rec["inconclusive"] == "nearly full"
     assert t.verdict("e") == "unknown" and t.results.get("e", []) == []
     for i in range(3):                                       # real failures, with room to charge, still count
         t.cancel("e")
@@ -203,3 +204,26 @@ def test_a_goal_names_each_battery_that_cannot_charge():
     goal = {"device_ids": [], "target_soc": 80, "source": "grid"}
     assert goal_warnings(goal, [can, cannot, watched]) == ["B cannot charge on command, so this goal does nothing to it."]
     assert len(goal_warnings(goal, [cannot])) == 1 and goal_warnings({**goal, "device_ids": ["a"]}, [can, cannot]) == []
+
+
+def test_the_note_on_a_solar_only_schedule_matches_what_the_battery_is_told():
+    """#1235: one that cannot follow the spare solar is held (or, without panels, left alone), never charged up to the target."""
+    for modes, power, solar, watts in (("ach", False, "auto", 1000), ("ach", False, "auto", None), ("ach", False, "no", None), ("ah", True, "auto", None),
+                                       ("ah", True, "no", 1000), ("achd", True, "auto", 1000)):
+        own = frozenset(m for m in Mode if m.value[0] in modes)
+        said = " ".join(schedule_warnings({"mode": "charge", "source": "solar", "power_w": watts}, [
+            {"device_id": "a", "name": "A", "supported_modes": [m.value for m in own], "power_control": power, "solar": solar}]))
+        dev = DevIn(DeviceConfig("a", "A", "x", Capabilities(5000, 2000, 2000, 10, own, power)), Actual(online=True, soc=50, power_w=0),
+                    has_solar=False if solar == "no" else None)
+        entry = schedule_from_dict({"id": "s", "start": "13:00", "end": "15:00", "mode": "charge", "source": "solar", "power_w": watts})
+        want = compute(World(now=NOW, devices=[dev], settings=Settings(), schedules=[entry], grid_w=-1500.0)).wants.get("a")
+        assert ("holds it" in said) == (want is not None and want.mode is Mode.HOLD), (modes, solar, said, want)
+        assert ("will not do anything" in said) == (want is None), (modes, solar, said, want)
+        assert "stops at the target" not in said
+
+
+def test_the_reserve_a_battery_keeps_itself_is_named_before_a_lower_minimum():
+    """#1235: "stops at 10%" was said of one that keeps 20% back by itself."""
+    row = {"device_ids": ["a"], "mode": "discharge", "power_w": 500, "reserve_soc": 5}
+    assert ["keeps 20% back itself" in x for x in schedule_warnings(row, [{**DEVS[0], "kept_pct": 20}])] == [True]
+    assert ["stops at 10% instead" in x for x in schedule_warnings(row, DEVS[:1])] == [True]

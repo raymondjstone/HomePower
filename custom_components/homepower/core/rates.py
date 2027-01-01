@@ -285,18 +285,26 @@ def per_kwh_scale(unit: Any) -> float:
     return 0.001 if str(unit or "").strip().lower().replace(" ", "").endswith("/mwh") else 1.0
 
 
+HUNDREDTHS = ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx", "rp", "rp.", "rappen", "gr", "gr.", "grosz")
+
+
+def in_hundredths(money: Any) -> bool:
+    """Is this unit of money a hundredth of the currency: pence, cents, öre, Rappen, grosz?"""
+    m = str(money or "").strip()
+    return m == "GBp" or m.lower() in HUNDREDTHS     # (the financial code for pence; GBP is pounds, #856)
+
+
 def unit_kind(unit: Any) -> str | None:
     """"pence" or "main" when a price sensor's unit says which (p/kWh, c/kWh, ct/kWh; GBP/kWh, EUR/kWh, £/kWh, a price per
     MWh, which is read per kWh in main units), else None."""
-    u = str(unit or "").strip().lower().replace(" ", "")
+    full = str(unit or "").replace(" ", "")
+    u = full.lower()
     if "/" not in u or not u.endswith(("/kwh", "/mwh")):
         return None
     cur = u.rsplit("/", 1)[0]
     if u.endswith("/mwh"):
         return "main"
-    if str(unit).strip().startswith("GBp"):          # (the financial code for pence; GBP is pounds, #856)
-        return "pence"
-    if cur in ("p", "pence", "c", "ct", "cent", "cents", "¢", "öre", "ore", "øre", "gbx", "rp", "rp.", "rappen", "gr", "gr.", "grosz"):
+    if in_hundredths(full.rsplit("/", 1)[0]):
         return "pence"
     return "main" if cur else None
 
@@ -338,6 +346,20 @@ def scaled(slots: list[Slot], k: float) -> list[Slot]:
     return slots if k == 1.0 else [Slot(s.start, s.end, s.price * k) for s in slots]
 
 
+# a kWh costs 5 or more of these, and nobody counts in their hundredths (#1303)
+SMALL_UNITS = ("kč", "czk", "¥", "jpy", "ft", "huf", "₹", "inr", "₩", "krw", "₴", "uah", "₺", "try", "isk", "₽", "rub", "฿", "thb", "₱", "php",
+               "nt$", "twd", "rsd", "₫", "vnd", "idr", "₸", "kzt", "clp", "cop", "ars", "pkr", "lkr", "bdt", "₦", "ngn", "kes", "egp", "mkd", "amd")
+
+
+def small_unit(currency: Any) -> bool:
+    return str(currency or "").strip().lower() in SMALL_UNITS
+
+
+def in_pounds(currency: Any) -> bool:
+    """The home pays in pounds (also when no currency is given: the default): British tariffs can be compared with its own (#1312)."""
+    return str(currency or "").strip().lower() in ("", "£", "gbp")
+
+
 def to_main_units(price: float, unit: str = "auto") -> float:
     """Convert a rate to pounds/euros per kWh. "auto" treats values of 5 or more as pence/cents
     (UK rates are 5-70p; the same in pounds is 0.05-0.70, so the two never overlap)."""
@@ -372,13 +394,17 @@ def _bucket(t: datetime) -> int:
     return t.hour * 2 + t.minute // 30
 
 
+MAX_LEVELS = 6       # more prices than this over the day: one that follows the market, not a set of rates
+
+
 def infer_offpeak(samples: list[tuple[datetime, float]], until: datetime, tz: tzinfo | None = None, min_days: float = 1.0,
                   min_spread: float = 0.2) -> InferredTariff | None:
     """Find the recurring cheap (night) window from a price sensor's history.
 
     `samples` are (changed_at, price) pairs; each price holds until the next change (the last until `until`).
-    The history is read half-hour by half-hour in local time, the median price per time of day is taken, and the
-    longest run (it may wrap midnight) of below-midpoint half-hours is the cheap window. Returns None for a
+    The history is read half-hour by half-hour in local time (the price in its middle: a sensor changes seconds after the
+    half-hour, and read at its first moment every window came out half an hour late, #1343), the median price per time of day is taken, and the
+    longest run (it may wrap midnight) of half-hours at the lowest rate (with many prices: below the midpoint) is the cheap window. Returns None for a
     flat tariff, too little history, or prices that do not repeat as one block (e.g. a fully dynamic tariff)."""
     parsed: list[Any] = [(_dt(t, tz), p) for t, p in samples]
     pts: list[Any] = sorted(((t, p) for t, p in parsed if t is not None and p is not None), key=lambda x: x[0])
@@ -395,10 +421,10 @@ def infer_offpeak(samples: list[tuple[datetime, float]], until: datetime, tz: tz
     first = pts[0][0].astimezone(zone)
     t = pts[0][0] - timedelta(minutes=first.minute % 30, seconds=first.second, microseconds=first.microsecond)
     i = 0
-    while t < until:
-        while i + 1 < len(pts) and pts[i + 1][0] <= t:
+    while (mid_t := t + SLOT / 2) < until:
+        while i + 1 < len(pts) and pts[i + 1][0] <= mid_t:
             i += 1
-        if pts[i][0] <= t:
+        if pts[i][0] <= mid_t:
             per[_bucket(t.astimezone(zone))].append(pts[i][1])
         t += SLOT
     if any(not b for b in per):
@@ -408,6 +434,11 @@ def infer_offpeak(samples: list[tuple[datetime, float]], until: datetime, tz: tz
     if hi <= 0 or (hi - lo) / abs(hi) < min_spread:
         return None
     mid = (lo + hi) / 2
+    levels = sorted(set(med))
+    if len(levels) <= MAX_LEVELS:
+        # a few rates, not a market price: the cheap one is the lowest (with any close to it). Flux's standard rate is half-way between its
+        # other two, so by the middle a penny's rounding made 21 hours a day the cheap ones (#1227)
+        mid = next(b for a, b in zip(levels, levels[1:]) if b - a >= (hi - lo) / MAX_LEVELS)
     cheap = [m < mid for m in med]
     for k in range(48):                           # a single odd half-hour inside a block is noise
         if not cheap[k] and cheap[k - 1] and cheap[(k + 1) % 48]:

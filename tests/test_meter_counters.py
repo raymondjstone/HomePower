@@ -25,3 +25,30 @@ def test_a_counter_gives_its_own_energy():
     assert up is not None and abs(up - 0.1) < 1e-9
     r.read("k", "900", "W", now + 630)
     assert r.take_kwh("k") is None and r.take_kwh("other") is None  # (a power sensor)
+
+
+def test_a_counter_gone_for_a_moment_goes_on_from_its_count():
+    """#1307: what it counted meanwhile is known; gone for longer, or counted from elsewhere meanwhile, it starts afresh."""
+    from core.meter import MeterReader
+
+    for gone_s, other, up in ((10, False, 0.2), (300, False, 0.2), (301, False, 0.0), (10, True, 0.0)):
+        for state in ("unavailable", "nan", None):
+            r = MeterReader()
+            r.read("k", "5.0", "kWh", 0.0)
+            r.read("k", "5.1", "kWh", 100.0)
+            assert abs((r.take_kwh("k") or 0.0) - 0.1) < 1e-9
+            r.elsewhere("k", "never seen")                                  # (it has its reading: nothing to start afresh)
+            for t in range(200, 200 + gone_s + 1, 10):
+                assert r.read("k", state, None, float(t)) is None and r.take_kwh("k") is None
+            if other:
+                r.elsewhere("k")
+            w = r.read("k", "5.3", "kWh", 200.0 + gone_s)
+            assert abs((r.take_kwh("k") or 0.0) - up) < 1e-9, (gone_s, other, state)
+            assert (w is None) is (up == 0.0) and (up == 0.0 or abs(w - 0.2 * 3.6e6 / (100 + gone_s)) < 1e-6)
+    r = MeterReader()
+    r.read("k", "5.0", "kWh", 0.0)
+    for t in (100.0, 500.0, 600.0):                                          # each time it goes, the time starts again
+        r.read("k", "unavailable", None, t)
+        r.read("k", "5.0", "kWh", t + 50)
+    r.read("k", "5.2", "kWh", 700.0)
+    assert abs((r.take_kwh("k") or 0.0) - 0.2) < 1e-9

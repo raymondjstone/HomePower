@@ -203,6 +203,48 @@ async def main():
     assert coord._house_load(idle, None, 0.0) is None
     print("house    :", coord.view()["house_w"], "W (the X1's other building at 5 kW is not the house)")
 
+    # a load that goes on and off: the meter read while the battery still gave for it, the battery when it no longer did (#1353)
+    import custom_components.homepower.coord_inputs as inputs
+    coord.__dict__.pop("_house_sums", None)
+    real_time, clock = inputs._time, [1000.0]
+    inputs._time = SimpleNamespace(monotonic=lambda: clock[0])
+
+    def house(grid: float, gives: float, after: float = 10.0) -> float | None:
+        clock[0] += after
+        return coord._house_load({"x1": Actual(online=True, power_w=-gives)}, grid, 0.0)
+
+    from custom_components.homepower.core.models import Actual
+    assert house(-50, 0) == 0.0                                                      # nothing before it to go by
+    assert house(0, 2200, 70) == 2200 and house(30, 270) == 300                      # a sum above zero is shown as it is
+    assert house(-1800, 600) == (2200 + 300 - 1200) / 3, "the last minute's average, not 0"
+    assert all(house(-1800, 600, 1.0) == (2200 + 300 - 1200) / 3 for _ in range(4)), "asked for again: counted once"
+    assert house(-1800, 600, 1.5) == 300 and len(coord._house_sums) == 4, "and no less than the lowest use in it; the next one after 5 s, however often it is asked"
+    assert [house(-1800, 600) for _ in range(7)][-1] == 0.0, "below zero all the time is not two moments"
+    assert coord._house_load({"x1": Actual(online=True, power_w=-600)}, -1800, 0.0, counted=True) == -1200, "for the energy: as it is (#1354)"
+    asked, real_load = [], coord._house_load
+    coord._house_load = lambda *a, **k: asked.append(k.get("counted")) or (-500.0 if k.get("counted") else real_load(*a, **k))
+    inputs._time = real_time
+    await coord.async_refresh()
+    was = coord.meter.get("load_in")
+    await coord.async_refresh()
+    assert True in asked and coord.meter.get("load_in") == was and coord.meter._owed["load"] < 0
+    coord._house_load = real_load
+    coord.__dict__.pop("_house_sums", None)
+
+    # a battery's order that its own reading is from before reaches the grid correction and the engine (#1352)
+    from custom_components.homepower import coordinator as co
+    from custom_components.homepower.core.models import Desired, Mode
+    st, seen = coord._snap.devices["sb"], {}
+    was = (st.last_apply, st.last_applied, coord._power_ages, coord._grid_lag.now_w, co.compute)
+    st.last_apply, st.last_applied = time.monotonic() - 5, Desired(Mode.DISCHARGE, 750)
+    coord._power_ages = lambda *_a: {"sb": 20.0}
+    co.compute = lambda w: seen.setdefault("world", w) and was[4](w)
+    coord._grid_lag.now_w = lambda *a, told=None, **k: (seen.update(told=told) if told else None, was[3](*a, **k))[1]
+    order = st.last_apply
+    await coord.async_refresh()
+    assert seen["told"]["sb"] == order and {d.config.device_id: d.told_w for d in seen["world"].devices}["sb"] == 750, seen
+    st.last_apply, st.last_applied, coord._power_ages, coord._grid_lag.now_w, co.compute = was
+
     # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed
     from homeassistant.helpers import entity_registry as er
     from homeassistant.helpers import device_registry as dr

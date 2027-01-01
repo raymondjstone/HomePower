@@ -248,7 +248,7 @@ export default (U) => {
       const cur = saved || !opts.length || opts.includes(was) ? was : "";
       const all = [...new Set([...opts, ...(cur && !opts.includes(cur) ? [cur] : [])])];
       const guess = cur || (m.rx ? all.find((o) => new RegExp(m.rx, "i").test(o)) : "") || "";
-      sel.innerHTML = `<option value="">${m.optional ? _t("batteries.not_used") : all.length ? _t("batteries.choose") : _t("batteries.pick_the_select_entity_first")}</option>` + all.map((o) => `<option ${o === guess ? "selected" : ""}>${esc(o)}</option>`).join("");
+      sel.innerHTML = `<option value="">${m.optional ? _t("batteries.not_used") : all.length ? _t("batteries.choose") : _t("batteries.pick_the_select_entity_first")}</option>` + all.map((o) => `<option value="${esc(o)}" ${o === guess ? "selected" : ""}>${esc(o)}</option>`).join("");
     }
   },
 

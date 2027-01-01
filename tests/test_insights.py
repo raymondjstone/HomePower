@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta, timezone
 
+import pytest
 from core.engine import Settings, World, compute
 from core.goals import Goal
 from core.insights import (BatteryFigures, DailyStats, Health, LoadProfile, SceneError, auto_target_soc, clean_scene, combine)
@@ -23,6 +24,23 @@ def test_load_profile_learns_and_refuses_until_known():
     assert wh is not None and 1000 < wh < 1300          # ~ 500+600+500+600 over two hours, in Wh/2
     assert LoadProfile(p.dump()).expected_wh(datetime(2026, 11, 10, 7, 30, tzinfo=UTC), 2) == wh
     assert p.expected_wh(datetime(2026, 11, 14, 7, 30, tzinfo=UTC), 2) is None   # weekend not learned yet
+
+
+def test_time_away_is_no_usual_use():
+    """#1336: after a fortnight away, goals charged for an empty house for days."""
+    p, t0, noon = LoadProfile(), datetime(2026, 11, 2, tzinfo=UTC), datetime(2026, 11, 30, 12, tzinfo=UTC)       # (from a Monday to a Monday)
+    for day in range(28):
+        p.away = 14 <= day < 27
+        if day in (14, 15, 16):                   # not learned yet: it goes by the usual use until two days are
+            assert p.expected_wh(t0 + timedelta(days=day, hours=12), 4) == (2000 if day < 16 else 400)
+        for m in range(0, 1440, 5):
+            p.record(t0 + timedelta(days=day, minutes=m), 100 if p.away else 500)
+        if day == 20:
+            p = LoadProfile(p.dump())             # (kept over a restart, the half-hour under way too)
+            assert p._cur is not None and p._cur[0][0] == "aw"
+    assert not p.away and p.expected_wh(noon, 24) == 12000 and p.expected_wh(noon - timedelta(days=2), 24) == 12000
+    p.away = True
+    assert p.expected_wh(noon, 24) == 2400
 
 
 def test_a_restart_inside_a_half_hour_counts_it_once():
@@ -687,3 +705,32 @@ def test_until_full_stops_at_a_batterys_own_charge_limit():
     assert combine([a])["full_in_h"] == 4.0
     assert combine([a, BatteryFigures(10000, 95, True, 0, 10, full_pct=90)])["full_in_h"] == 4.0      # (above its limit: no room, not less)
     assert combine([BatteryFigures(10000, 50, True, 1000, 10)])["full_in_h"] == 5.0
+
+
+@pytest.mark.parametrize("source,why", [("grid", ""), ("both", "(solar only)")])
+def test_a_charge_of_0_w_holds_a_battery_that_picks_its_own_rate(source, why):
+    """#1344: told to charge with a power it cannot take, it charged from the grid at all of its own rate."""
+    from core.engine import DevIn, World, compute
+    from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
+    from core.report import schedule_warnings
+    from core.schedule import ScheduleEntry
+    now = datetime(2026, 12, 2, 14, 0, tzinfo=timezone.utc)
+
+    def run(power, modes=(Mode.AUTO, Mode.CHARGE, Mode.HOLD), rate=False, total=None):
+        caps = Capabilities(5000, 1200, 1200, 10, frozenset(modes), rate)
+        d = DevIn(DeviceConfig("a", "A", "x", caps), Actual(online=True, soc=40.0, power_w=0.0))
+        e = ScheduleEntry("s", frozenset({"a"}), time(13), time(16), Desired(Mode.CHARGE, power, target_soc=80), source=source, total_power_w=total)
+        return compute(World(now, [d], schedules=[e], grid_w=500.0))
+
+    r = run(0)
+    assert r.wants["a"].mode is Mode.HOLD and why in r.reasons["a"]
+    assert run(800).wants["a"].mode is Mode.CHARGE and run(0, total=800).wants["a"].mode is Mode.CHARGE
+    assert run(0, rate=True).wants["a"].power_w == 0                            # (one that is told its power: nothing, as asked)
+    if source == "grid":
+        assert "a" not in run(0, modes=(Mode.AUTO, Mode.HOLD)).wants            # (its message says that it does nothing to it)
+    row = {"mode": "charge", "source": source, "power_w": 0, "device_ids": ["a"], "start": "13:00", "end": "16:00"}
+    dev = {"device_id": "a", "name": "A", "supported_modes": ["auto", "charge", "hold"], "power_control": False}
+    assert any("holds" in x for x in schedule_warnings(row, [dev]))
+    assert any("cannot charge on command" in x for x in schedule_warnings(row, [{**dev, "power_control": True, "supported_modes": ["auto", "hold"]}]))
+    assert source == "grid" or not any("spare solar" in x for x in schedule_warnings({**row, "total_power_w": 800}, [dev]) + schedule_warnings({**row, "power_w": 800}, [dev])
+                                       + schedule_warnings(row, [{**dev, "power_control": True}]))

@@ -25,7 +25,7 @@ from .core.evening import plan_cost, preview_text, refill_cost
 from .core.gauge import GaugeWatch, message as gauge_message
 from .core.goodtime import green_now, next_cheap, surplus
 from .core.models import Actual
-from .core.rates import RateTable, to_main_units
+from .core.rates import RateTable, small_unit, to_main_units
 from .core.routes import MORNING_H
 from .core.soiling import check as soiling_check, message as soiling_message
 from .core.yearly import MonthArchive
@@ -69,10 +69,12 @@ class MoreMixin:
         _carbon_lookup: Any
         _solar_total: Any
         _house_now: Any
+        _whole_draw: Any
         _combined: Any
         shown_actuals: Any
         _forecast_by_day: Any
         _fetch_json: Any
+        _watched_only: Any
         _rates: Any
         _log: Any
         _notify: Any
@@ -148,7 +150,8 @@ class MoreMixin:
             st = self.hass.states.get(ent) if ent else None
             if st is not None:
                 unit = st.attributes.get("unit_of_measurement")
-                self.bill.add_supplier(day, key, kwh_from(st.state, unit) if key == "kwh" else money_from(st.state, unit), now.hour)
+                self.bill.add_supplier(day, key, kwh_from(st.state, unit) if key == "kwh" else money_from(st.state, unit), now.hour,
+                                       small_unit(s.currency))
         caps = {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
         at = now.strftime("%H:%M")
         for did, a in actuals.items():
@@ -247,16 +250,18 @@ class MoreMixin:
         await self._notify("event_clocks", text, True)
 
     def preview_message(self, now: datetime) -> str:
-        """The evening preview's text (#412): the next 24 hours of the plan."""
-        pv = self.preview_view(24)
-        cost = plan_cost(pv.get("plan") or [])
+        """The evening preview's text (#412): the next 24 hours of the plan, of the batteries that are told it (#1241)."""
+        watched = self._watched_only()
+        plan = [p for p in self.preview_view(24).get("plan") or [] if p["device_id"] not in watched]
+        cost = plan_cost(plan)
         tomorrow = (now.date() + timedelta(days=1)).isoformat()
         fc = self._forecast_by_day(now).get(tomorrow)
         comb = self._combined(self.shown_actuals())
-        return preview_text(self.plan_calendar(), now, now + timedelta(hours=24), soc=comb.get("soc"), solar_kwh=fc, cost=cost,
+        return preview_text([e for e in self.plan_calendar() if e.sent], now, now + timedelta(hours=24), soc=comb.get("soc"), solar_kwh=fc, cost=cost,
                             currency=self.settings.currency,
                             not_reading=max(0, int(comb.get("total") or 0) - int(comb.get("online") or 0)),
-                            before=self._refill_cost(now, pv.get("plan") or []))
+                            before=self._refill_cost(now, plan), told=any(a.config.device_id not in watched for a in self.adapters),
+                            idle="HomePower is paused" if self.paused else "This is a test run" if self.settings.dry_run else "")
 
     def _refill_cost(self, now: datetime, plan: list[dict[str, Any]]) -> float | None:
         """What the house takes from the batteries before the planned charging begins, bought back with it (core/evening.py)."""
@@ -269,7 +274,7 @@ class MoreMixin:
             if act is None or not act.online or act.soc is None:
                 continue
             cap += c.capacity_wh
-            to = [g.target_soc for g in goals if g.covers(did)]
+            to = [g.target_soc for g in goals if g.covers(did) and did not in self._watched_only()]
             if to:
                 rows.append((max(0, act.soc - low) / 100 * c.capacity_wh, max(0, act.soc - max(to)) / 100 * c.capacity_wh, float(c.capacity_wh)))
         sun = 1000 * float((self.solar_view(now) or {}).get("remaining_kwh") or 0.0)          # (still to come today: used first)
@@ -312,10 +317,10 @@ class MoreMixin:
                 cur = _real(st.attributes.get("temperature"))
             except (TypeError, ValueError):
                 cur = None
-            if self._heat_settling(ent, cur, wall):
+            inc = _num(st.attributes.get("target_temp_step"))
+            if self._heat_settling(ent, cur, inc, wall):
                 continue
             lo, hi = _num(st.attributes.get("min_temp")), _num(st.attributes.get("max_temp"))
-            inc = _num(st.attributes.get("target_temp_step"))
             # a thermostat only while it heats: raised in a cool (or auto) mode it would cool less while cheap, and lowered
             # more in the dearest hours (#433); a target HomePower changed is put back
             heating = not ent.startswith("climate.") or st.state == "heat"
@@ -360,7 +365,7 @@ class MoreMixin:
         if arrived or wall - at >= HEAT_SETTLE_S:
             del self._heat_maybe[ent]
 
-    def _heat_settling(self, ent: str, cur: float | None, wall: float) -> bool:
+    def _heat_settling(self, ent: str, cur: float | None, inc: float | None, wall: float) -> bool:
         """The heater still shows the target it had before the last one sent: its integration reads it only every few minutes.
         Not taken for the user's own change meanwhile (#832). One put back that never shows it is put back again."""
         sent = self._heat_sent.get(ent)
@@ -370,7 +375,9 @@ class MoreMixin:
         if at is None:
             at = wall
             self._heat_sent[ent] = (before, at, put_back)
-        if abs(cur - before) <= heatstore.EPS:
+        # (put back before the target HomePower had set showed at all: that one shows first, late, and is not the user's, #1321)
+        late = put_back is not None and abs(cur - put_back.base) > heatstore.EPS and heatstore.is_ours(cur, put_back, inc)
+        if late or abs(cur - before) <= heatstore.EPS:
             if wall - at < HEAT_SETTLE_S:
                 return True
             if put_back is not None:
@@ -490,7 +497,8 @@ class MoreMixin:
         acts = self.shown_actuals()
         age = self.grid_age_s
         grid = self.last_grid if age is None or age <= 120 else None
-        out["surplus"] = surplus(grid, self._solar_total(acts), self._house_now(acts),
+        used = self._whole_draw(acts, self.last_grid, self._house_now(acts))      # (the backup sockets' use too, #1302)
+        out["surplus"] = surplus(grid, self._solar_total(acts), used,
                                  sum(max(0.0, -(a.power_w or 0.0)) for a in acts.values() if a.online))   # (their export is not solar's, #610)
         return out
 

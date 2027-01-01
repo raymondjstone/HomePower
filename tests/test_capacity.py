@@ -161,3 +161,13 @@ def test_a_pack_added_starts_the_measuring_again():
     few = CapacityLog({"a": rows[:2]})
     few.resized("a", 5000)
     assert "a" not in few.est                    # too few to tell which size they are of
+
+
+def test_an_estimate_from_before_the_kind_was_recorded_does_not_keep_the_losses_in():
+    """One old estimate among the newest six switched the correction for the losses off: 30.2 kWh for a battery of 25 (#1296)."""
+    charges = [["2026-12-25", 30232, 1], ["2026-12-26", 29318, 1], ["2026-12-27", 29619, 1], ["2026-12-28", 30377, 1], ["2026-12-31", 30399, 1]]
+    log = CapacityLog({"x": [["2026-12-23", 30202]] + charges, "few": [["2026-12-23", 30202]] + charges[:2], "out": [["2026-12-23", 8000]] + [[f"2026-12-2{n}", 6000, -1] for n in (5, 6, 7)]})
+    log.round_trip = lambda did: 64.7 if did != "out" else None
+    assert 25_000 < log.measured("x") < 26_000
+    assert log.measured("few") == 30202                            # too few whose kind is known: all of them, as they are
+    assert log.measured("out") == 6000 and log.warning("out", 9000) is None      # discharging only reads low on a good battery: no warning

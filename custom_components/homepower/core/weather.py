@@ -85,6 +85,11 @@ class TempLog:
         for old in sorted(self.days)[:-self.KEEP]:
             del self.days[old]
 
+    def leave_out(self, since: str) -> None:
+        """The days from `since` on tell nothing of the usual use: nobody was home."""
+        for day in [d for d in self.days if d >= since]:
+            del self.days[day]
+
     def mean(self, day: str, min_samples: int = 360) -> float | None:     # about an hour of readings, so a day seen for minutes is not trusted
         d = self.days.get(day)
         return d[0] / d[1] if d and d[1] >= min_samples else None

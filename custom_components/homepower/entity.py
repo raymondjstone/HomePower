@@ -1,14 +1,15 @@
 """What every HomePower entity has in common: it follows the coordinator and sits on the one HomePower device."""
 from __future__ import annotations
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from typing import Any, cast
 
 import logging
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import device_registry as dr, entity_registry as er
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
@@ -135,6 +136,33 @@ def prepare_devices(hass: HomeAssistant, entry: ConfigEntry, stored: Iterable[st
                 registry.async_remove_device(device.id)
     except Exception:  # noqa: BLE001
         _LOGGER.debug("could not tidy the device registry", exc_info=True)
+
+
+def follow_setting(hass: HomeAssistant, entry: ConfigEntry, coord: HomePowerCoordinator, add: AddEntitiesCallback, setting: str,
+                   make: Callable[[], list[Any]]) -> None:
+    """The entities of an optional feature: there while its setting is on, gone while it is off (#1284: always there, they were
+    for ever unavailable in a home that does not use it). Switched on again they are the same entities (their unique ids stay)."""
+    shown: list[bool | None] = [None]
+
+    def _sync() -> None:
+        on = bool(getattr(coord.settings, setting))
+        if on is shown[0]:
+            return
+        shown[0] = on
+        ents = make()
+        if on:
+            add(ents)
+            return
+        try:
+            registry, ids = er.async_get(hass), {e.unique_id for e in ents}
+            for x in list(er.async_entries_for_config_entry(registry, entry.entry_id)):
+                if x.unique_id in ids:
+                    registry.async_remove(x.entity_id)
+        except Exception:  # noqa: BLE001 - they are only unavailable then: it must never stop the cycle
+            _LOGGER.debug("could not remove the entities of %s", setting, exc_info=True)
+
+    _sync()
+    entry.async_on_unload(coord.async_add_listener(_sync))
 
 
 class HomePowerEntity(CoordinatorEntity[HomePowerCoordinator]):

@@ -41,4 +41,31 @@ let card = ""; try { card = el._batCard(watchedDev, el._reading(watchedDev), 1);
 const ok4 = !card.includes("Target:") && card.includes("Monitor only");
 console.log(ok4 ? "ok   its Overview card shows no Target chip (nothing is sent)" : "FAIL card: " + card.slice(0, 300));
 if (!ok4) process.exitCode = 1;
+// nor the plan's reason as why it does what it does; a controlled battery's card has it (#1246)
+el.live.devices.watch_only.reason = "schedule 'Night'";
+const d0 = get.devices[0]; el.live.devices[d0.device_id] = { online: true, mode: "charge", desired_mode: "charge", reason: "schedule 'Night'" };
+const cardOf = (d) => el._batCard(d, el._reading(d), 0);
+const ok5 = !cardOf(watchedDev).includes("schedule &#39;Night") && !cardOf(watchedDev).includes("schedule 'Night") && /schedule (&#39;|')Night/.test(cardOf({ ...d0, control_enabled: true }));
+console.log(ok5 ? "ok   nor the plan's reason" : "FAIL reason chip");
+el._diag = { ...(payload.diag || {}), devices: {}, events: [], decisions: [{ t: "2026-12-31T10:00:00+00:00", did: "w", name: "Watched", mode: "charge", power_w: 2000, reason: "schedule 'Night'", unsent: "monitor_only", inputs: {} },
+  { t: "2026-12-31T09:00:00+00:00", did: "w", name: "Watched", mode: "hold", reason: "goal", unsent: "", inputs: {} }, { t: "2026-12-31T08:00:00+00:00", did: "w", name: "Watched", mode: "hold", reason: "older entry", inputs: {} }] };
+const sums = (el._diagView().match(/<summary>.*?<\/summary>/gs) || []).filter((s) => s.includes("Watched"));
+const ok6 = sums.length === 3 && sums[0].includes("(planned, not sent: monitor only)") && !sums[1].includes("not sent") && !sums[2].includes("not sent");
+console.log(ok6 ? "ok   the decision log marks what was not sent" : "FAIL decisions: " + JSON.stringify(sums));
+// nor the room for solar and the dull-day reserve, which HomePower does not keep on it (#1247)
+const rooms = { ceiling: 62, solar_kwh: 9.1 }, keepLive = el.live;
+el.live = { ...el.live, paused: false, forecast_reserve: { active: true, pct: 40 }, forecast_saves: false, solar_room: { day: "2027-01-01", batteries: { watch_only: rooms, [d0.device_id]: rooms } } };
+const on0 = { ...d0, control_enabled: true }, says = (h) => [h.includes("Room for solar: up to 62%"), h.includes("40%")];
+const words = (devs) => { const k = el.data; el.data = { ...k, devices: devs }; const h = el._planWords({ segments: {}, prices: [] }), c = el._roomCosts(); el.data = k; return [h.includes("Overnight charging stops at"), c]; };
+const got7 = JSON.stringify([says(cardOf(watchedDev)), says(cardOf(on0)), words([watchedDev]), words([on0])]);
+const ok7 = got7 === "[[false,false],[true,true],[false,false],[true,true]]";
+console.log(ok7 ? "ok   nor the room for solar or the dull-day reserve (#1247)" : "FAIL solar room: " + got7); el.live = keepLive;
+// nor what only a battery under control is: held at a limit, the zero-import one, running a schedule
+const zero = el.data.settings.zero_import_device, marks = (d) => { el.data.settings.zero_import_device = d.device_id;
+  Object.assign(el.live.devices[d.device_id], { guard_held: true, active_schedules: ["Night-rate"], online: true });
+  const h = cardOf(d), t = el._detailsHtml(d, {}, {}); return [h.includes("SOC limit reached"), h.includes("Zero-import"), h.includes("Night-rate"), /SOC limit reached<\/t[hd]>/.test(t), t.includes("Night-rate")]; };
+const got8 = JSON.stringify([marks(watchedDev), marks(on0)]); el.data.settings.zero_import_device = zero;
+const ok8 = got8 === "[[false,false,false,false,false],[true,true,true,true,true]]";
+console.log(ok8 ? "ok   nor a limit, zero import or a running schedule" : "FAIL marks: " + got8);
+if (!ok5 || !ok6 || !ok7 || !ok8) process.exitCode = 1;
 process.exit(process.exitCode || 0);

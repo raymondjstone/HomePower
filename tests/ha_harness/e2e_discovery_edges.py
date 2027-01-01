@@ -36,6 +36,77 @@ def found(port, serial, **kw):
     return {"vendor": "anker", "host": "127.0.0.1", "port": port, "serial": serial, "model": "A17C5", "x1": False, **kw}
 
 
+def put_text(fake, addr, text, regs=8):
+    raw = text.encode().ljust(regs * 2, b"\0")
+    for i in range(regs):
+        fake.inp[addr + i] = (raw[2 * i] << 8) | raw[2 * i + 1]
+
+
+async def swapped():
+    """Two batteries the router gave each other's address (#1322)."""
+    h = await _home.Home().start(batteries=("a", "b", "c"), options={"auto_discover": True})
+    mgr = h.mgr
+    for did, sn in (("a", "AZV1AAAA"), ("b", "AZV1BBBB"), ("c", "AZV1CCCC")):
+        put_text(h.fakes[did], 10100, sn)
+        await mgr.save_device({**mgr.devices[did], "connection": {**mgr.devices[did]["connection"], "serial": sn}})
+    port = {did: mgr.devices[did]["connection"]["port"] for did in "abc"}
+
+    async def nothing(skip=frozenset()):
+        return []
+    mgr.discover_anker = nothing
+    where = lambda: {did: mgr.devices[did]["connection"]["port"] for did in "abc"}
+    await autodiscover.scan_once(h.hass, h.entry, mgr)
+    assert where() == port, "each at its own address: nothing moves"
+    put_text(h.fakes["a"], 10100, "AZV1BBBB"), put_text(h.fakes["b"], 10100, "AZV1AAAA")
+    await autodiscover.scan_once(h.hass, h.entry, mgr)
+    assert where() == {"a": port["b"], "b": port["a"], "c": port["c"]}, where()
+    assert [mgr.devices[d]["connection"]["serial"] for d in "abc"] == ["AZV1AAAA", "AZV1BBBB", "AZV1CCCC"]
+    await autodiscover.scan_once(h.hass, h.entry, mgr)
+    assert where() == {"a": port["b"], "b": port["a"], "c": port["c"]}, "put right once"
+    # b's address (a's first one) has a device nobody knows: b is looked for
+    put_text(h.fakes["a"], 10100, "AZV1ZZZZ")
+    looked, real = [], autodiscover.follow_moved
+
+    async def follow(m, did, skip):
+        looked.append((did, sorted(skip)))
+    autodiscover.follow_moved = follow
+    try:
+        await autodiscover.scan_once(h.hass, h.entry, mgr)
+        assert [d for d, _ in looked] == ["b"], looked
+        # two silent together may have each other's address: each is looked for at the other's too; one that answers is left alone
+        mgr.devices["c"]["connection"]["host"] = "10.9.9.9"
+        for silent, left in ((["b"], True), (["b", "c"], False)):
+            looked.clear()
+            await autodiscover.scan_once(h.hass, h.entry, mgr, silent)
+            assert ("10.9.9.9" in dict(looked)["b"]) is left, (silent, looked)
+        mgr.devices["c"]["connection"]["host"] = "127.0.0.1"
+        # while saving fails, or the battery was changed meanwhile, nothing is moved
+        now = where()
+        save, mgr.save_device = mgr.save_device, refused
+        put_text(h.fakes["b"], 10100, "AZV1BBBB")
+        put_text(h.fakes["a"], 10100, "AZV1AAAA")
+        assert await autodiscover.put_right(mgr) == [] and where() == now
+        mgr.save_device = save
+        gone, mgr.being_let_go = mgr.being_let_go, lambda did: True
+        assert await autodiscover.put_right(mgr) == [] and where() == now
+        mgr.being_let_go = gone
+        # one that does not answer says nothing of who is at its address
+        for a in mgr.coordinator.adapters:
+            a.driver.read_serial = refused_read
+        assert await autodiscover.put_right(mgr) == [] and where() == now
+    finally:
+        autodiscover.follow_moved = real
+    await h.stop()
+
+
+async def refused_read():
+    raise OSError("no answer")
+
+
+async def refused(raw, new=False):
+    raise ValidationError("no")
+
+
 async def main():
     h = await _home.Home().start(batteries=("a",), options={"auto_discover": True})
     hass, entry, mgr = h.hass, h.entry, h.mgr
@@ -118,7 +189,7 @@ async def main():
     assert r["reason"] == "battery_added" and "blank_2" in mgr.devices and mgr.devices["blank"]["connection"]["serial"] == "BLANK001"
     await mgr.delete_device("blank_2")
 
-    # ---- the save is refused (say, a battery of that name was added in the panel meanwhile): a clear abort, nothing half-added
+    # ---- the save is refused (say, a battery of that name was added in the panel meanwhile): the form again, nothing half-added
     real_save = mgr.save_device
 
     async def refuse(raw, new=False):
@@ -130,9 +201,10 @@ async def main():
     mgr.save_device = refuse
     r = await f.async_step_discovery_details({"capacity_wh": 5120, "max_charge_w": 1200, "max_discharge_w": 1200})
     mgr.save_device = real_save
-    assert r["type"] == "abort" and r["reason"] == "invalid" and "already exists" in r["description_placeholders"]["error"], r
+    assert r["type"] == "form" and r["errors"] == {"base": "invalid"} and "already exists" in r["description_placeholders"]["error"], r
+    assert {k.schema: k.description["suggested_value"] for k in r["data_schema"].schema}["max_charge_w"] == 1200, "what was typed stays (#1283)"
     assert "refused" not in mgr.devices
-    print("refused  : a refused save aborts with the reason")
+    print("refused  : a refused save shows the form again with the reason")
 
     # ---- a known battery that moved, whose new address cannot be saved: still "known", not offered as a new one
     mgr.save_device = refuse
@@ -452,6 +524,7 @@ async def main():
     assert await autodiscover._port_open("127.0.0.1", port)
     srv.close(); await srv.wait_closed()
     assert not await autodiscover._port_open("127.0.0.1", port, 0.5)
+    await swapped()
     print("moved    : a battery found again by its serial, learnt first, nothing moved on less")
     print("E2E DISCOVERY EDGES OK")
 

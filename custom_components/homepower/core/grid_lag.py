@@ -8,6 +8,9 @@ meter that reads every 30 s or more the battery swung between full charge and fu
 A reading can also be later than its time says: a sensor that passes on what its meter showed 10 s before. That is found out here
 too (#823): the house's own use is the reading less what the batteries take, and only with the right delay does it stay the same
 while the batteries change what they do.
+
+The other way round, a battery's own reading can be the older one (from a cloud, or through entities). Once it has been told
+something new, that is in the meter's reading and not in its own: then the meter's reading of that earlier moment is used (#1352).
 """
 from __future__ import annotations
 
@@ -19,6 +22,7 @@ KEEP_S = 600.0
 DELAYS_S = (0.0, 5.0, 10.0, 15.0, 20.0, 30.0)
 SWING_W = 300.0         # the batteries must have changed by this much between two readings for them to tell anything
 MIN_SWINGS = 6
+BEHIND_S = 60.0         # a battery's own reading older than this is not waited for: some say nothing while nothing changes
 
 
 def meter_net_w(a: Actual) -> float:
@@ -37,6 +41,8 @@ class GridLag:
         self._source = source
         self._wrong = dict.fromkeys(DELAYS_S, 0.0)      # delay -> how much the house's use would have jumped about with it
         self._swings = 0
+        self._grids: deque[tuple[float, float]] = deque()     # the readings of the last minutes: when (by what they say), W
+        self._new: deque[tuple[float, float]] = deque()       # those not compared with the batteries' power yet
         self._last: tuple[float, float, dict[float, float]] | None = None      # the last reading: when, W, the batteries' power by delay
 
     def learn(self, source: str, grid_w: float | None, age_s: float | None, now_s: float, span_s: float = 0.0) -> None:
@@ -47,9 +53,20 @@ class GridLag:
         if grid_w is None or span_s > 0:
             return
         end = now_s - max(0.0, age_s or 0.0)
-        last = self._last
-        if last is not None and end - last[0] < 1.0:
+        if self._grids and end - self._grids[-1][0] < 1.0:
             return                               # the same reading again
+        self._grids.append((end, grid_w))
+        self._new.append((end, grid_w))
+        while len(self._grids) > 1 and self._grids[0][0] < now_s - 2 * BEHIND_S:      # (the newest stays, however old)
+            self._grids.popleft()
+        # compared once the batteries' own readings reach that moment too: one from a cloud comes later, and with its old
+        # power a late meter would seem to be in time (#1352)
+        known = min((rows[-1][0] for rows in self._seen.values()), default=now_s)
+        while self._new and (self._new[0][0] <= known + 0.5 or self._new[0][0] < now_s - BEHIND_S):
+            self._compare(*self._new.popleft())
+
+    def _compare(self, end: float, grid_w: float) -> None:
+        last = self._last
         net = {d: sum(self._at(rows, end - d) for rows in self._seen.values()) for d in DELAYS_S}
         self._last = (end, grid_w, net)
         if last is None or end - last[0] > 60.0 or max(abs(net[d] - last[2][d]) for d in DELAYS_S) < SWING_W:
@@ -99,11 +116,25 @@ class GridLag:
         pts = [(a, self._at(rows, a)), *(r for r in rows if a < r[0] < b), (b, self._at(rows, b))]
         return sum((x[1] + y[1]) / 2 * (y[0] - x[0]) for x, y in zip(pts, pts[1:])) / (b - a)
 
-    def now_w(self, grid_w: float | None, age_s: float | None, now_s: float, span_s: float = 0.0) -> float | None:
+    def _before(self, end: float, now_s: float, told: dict[str, float]) -> tuple[float, float] | None:
+        """The meter's reading (when, W) from when a battery last gave its own power, where that is older than the meter's and it
+        has been told something since."""
+        behind = [at for did, rows in self._seen.items() if (at := rows[-1][0]) <= told.get(did, -1e18) and now_s - BEHIND_S <= at < end - 0.5]
+        if not behind:
+            return None
+        return next(((t - self.delay_s, w) for t, w in reversed(self._grids) if t - self.delay_s <= min(behind) + 0.5), None)
+
+    def now_w(self, grid_w: float | None, age_s: float | None, now_s: float, span_s: float = 0.0,
+              told: dict[str, float] | None = None) -> float | None:
         """The reading, with each battery's change in power since it was taken added (age None: read just now). span_s: it is
-        an average over that long before then (worked out from an energy counter)."""
+        an average over that long before then (worked out from an energy counter). told: when each battery was last told
+        something (see _before)."""
         late = max(0.0, age_s or 0.0) + (self.delay_s if span_s <= 0 else 0.0)
-        if grid_w is None or (late <= 0 and span_s <= 0):
-            return grid_w
+        if grid_w is None:
+            return None
         end = now_s - late
+        if told and span_s <= 0 and (was := self._before(end, now_s, told)) is not None:
+            end, grid_w = was
+        elif late <= 0 and span_s <= 0:
+            return grid_w
         return grid_w + sum(rows[-1][1] - self._mean(rows, end - span_s, end) for rows in self._seen.values())

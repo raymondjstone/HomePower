@@ -5,7 +5,7 @@ import pytest
 
 from core import powercuts as pc
 from core.settings import SettingsError, build, clean
-from core.setup_copy import export_setup
+from core.setup_copy import export_setup, remap
 
 
 def j(x):
@@ -204,7 +204,8 @@ def test_settings():
         clean({"dno": "SP", "dno_postcode": "", "dno_all": False})
     s = build({"dno": "gone", "dno_postcode": "junk"})
     assert (s.dno, s.dno_postcode) == ("", "")
-    assert export_setup([], [], [], [], {"dno": "SP", "dno_postcode": "EH14 2BN", "dno_all": True, "currency": "£"})["settings"] == {"currency": "£"}
+    assert export_setup([], [], [], [], {"dno": "SP", "dno_postcode": "EH14 2BN", "dno_all": True, "octopus_region": "N", "currency": "£"})["settings"] == {"currency": "£"}
+    assert remap({"settings": {"octopus_region": "N", "currency": "£"}}, [])[0]["settings"] == {"currency": "£"}       # (one made before #1314)
 
 
 def test_a_national_grid_answer_the_table_reader_gives_up_on_is_said_plainly():

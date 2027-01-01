@@ -106,7 +106,7 @@ export default (U) => {
         _t("insights.what_went_in_less_what_came", { p0: A.efficient_first ? _t("insights.the_most_efficient_battery_is_used") : _t("insights.settings_advice_and_extras_can_use") }));
     }
     if (A.peak_import) {
-      const causes = { reserve: _t("insights.at_its_lowest_allowed_charge"), limit: _t("insights.already_giving_all_it_can"), fixed_output: _t("insights.a_fixed_output_below_the_house"), not_discharging: _t("insights.not_discharging_its_own_schedule_or"), following: _t("insights.following_the_house") };
+      const causes = { reserve: _t("insights.at_its_lowest_allowed_charge"), limit: _t("insights.already_giving_all_it_can"), fixed_output: _t("insights.a_fixed_output_below_the_house"), not_discharging: _t("insights.not_discharging_its_own_schedule_or"), following: _t("insights.following_the_house"), told: _t("insights.held_or_charging_as_homepower_told_it") };
       const rows = A.peak_import.map((r) => `<tr><td class="nw">${esc(fmtDay(r.day))}</td><td>${r.kwh} kWh</td><td>${money(r.cost)}</td><td>${esc(r.from)}</td><td>${r.stored_kwh} kWh</td><td>${Object.entries(r.causes).filter(([, c]) => c).map(([did, c]) => `${name(did)}: ${causes[c]}`).join("<br>")}</td></tr>`).join("");
       out += card("mdi:transmission-tower-import", _t("insights.standard_rate_import_with_charge_stored"), rows ? `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.day")}</th><th>${_t("insights.imported")}</th><th>${_t("insights.cost")}</th><th>${_t("insights.from")}</th><th>${_t("insights.stored_then")}</th><th>${_t("insights.why_the_batteries_did_not_cover")}</th></tr>${rows}</table></div>` : `<p class="sub">${_t("insights.none_in_the_last_week")}</p>`,
         _t("insights.grid_energy_bought_outside_the_cheap"));
@@ -138,15 +138,15 @@ export default (U) => {
         _t("insights.cross_foot", { pct: Math.round(A.cross.loss_share * 100) }));
     }
     if (A.full_charge) {   // the full-charge reminder (#360)
-      const rows = Object.entries(A.full_charge).map(([did, x]) => `<tr><td>${name(did)}</td><td class="nw">${x.last ? esc(fmtDay(x.last)) : _t("insights.full_not_yet")}</td><td>${x.days == null ? "–" : x.days}${x.overdue ? ` <span style="color:var(--hp-warn)">${_t("insights.full_overdue")}</span>` : ""}</td></tr>`).join("");
-      out += card("mdi:battery-check-outline", _t("insights.full_title"), `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.full_last")}</th><th>${_t("insights.full_days")}</th></tr>${rows}</table></div>`,
+      const rows = Object.entries(A.full_charge).map(([did, x]) => `<tr><td>${name(did)}</td><td class="nw">${x.last ? esc(fmtDay(x.last)) : _t("insights.full_not_yet")}</td><td>${x.days == null ? "–" : x.days}${x.overdue ? ` <span style="color:var(--hp-warn)">${_t("insights.full_overdue")}</span>` : ""}${x.phase ? `<br><span class="sub">${x.phase === "empty" ? _t("insights.full_emptying") : _t("insights.full_filling")}</span>` : x.stopped != null ? `<br><span class="sub">${x.short ? _t("insights.full_short", { pct: esc(x.stopped) }) : _t("insights.full_stopped", { pct: esc(x.stopped) })}</span>` : ""}</td></tr>`).join("");
+      out += card("mdi:battery-check-outline", _t("insights.full_title"), `${A.full_charge_empty ? `<p class="sub">${_t("insights.full_empty_warn")}</p>` : ""}<div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.full_last")}</th><th>${_t("insights.full_days")}</th></tr>${rows}</table></div>`,
         A.full_charge_days === 1 ? (A.full_charge_lift ? _t("insights.full_foot_lift_one") : _t("insights.full_foot_one"))
           : A.full_charge_lift ? _t("insights.full_foot_lift", { n: A.full_charge_days }) : _t("insights.full_foot", { n: A.full_charge_days }));
     }
     if (A.payback) {       // payback (#362)
-      const P = A.payback;
+      const P = A.payback, when = { date: P.date ? esc(fmtDay(P.date)) : "", left: money(P.left), rate: money(P.rate_day) };
       out += card("mdi:cash-check", _t("insights.payback_title"), `<p>${_t("insights.payback_saved", { saved: money(P.saved), cost: money(P.cost), pct: P.pct })}</p>
-        <p class="sub">${P.paid_back ? _t("insights.payback_done") : P.date ? _t("insights.payback_date", { date: esc(fmtDay(P.date)), left: money(P.left), rate: money(P.rate_day) }) : P.rate_day != null ? _t("insights.payback_too_slow", { left: money(P.left), rate: money(P.rate_day) }) : _t("insights.payback_no_rate", { left: money(P.left) })}</p>`,
+        <p class="sub">${P.paid_back ? _t("insights.payback_done") : P.date ? (P.year ? _t("insights.payback_date_year", when) : _t("insights.payback_date", when)) : P.rate_day != null ? (P.year ? _t("insights.payback_too_slow_year", when) : _t("insights.payback_too_slow", when)) : _t("insights.payback_no_rate", { left: money(P.left) })}</p>`,
         _t("insights.payback_foot"));
     }
     if (A.carbon) {        // CO2 avoided (#364)
@@ -320,7 +320,7 @@ export default (U) => {
   _weatherText() {
     const w = this.live.weather || {};
     if (!w.status) return _t("insights.switch_the_first_option_on_pick");
-    const bits = [w.tomorrow_c != null ? _t("insights.tomorrow_c_from", { tomorrow_c: w.tomorrow_c, source: w.source }) : "", w.lately_c != null ? _t("insights.lately_about_c", { lately_c: w.lately_c }) : "",
+    const bits = [w.tomorrow_c == null ? "" : w.today ? _t("insights.today_c_from", { today_c: w.tomorrow_c, source: w.source }) : _t("insights.tomorrow_c_from", { tomorrow_c: w.tomorrow_c, source: w.source }), w.lately_c != null ? _t("insights.lately_about_c", { lately_c: w.lately_c }) : "",
       w.k_wh_per_degree != null ? _t("insights.your_house_uses_about_kwh_more", { p0: (w.k_wh_per_degree / 1000).toFixed(2), days_learned: w.days_learned }) : "", w.extra_wh ? _t("insights.expected_extra_use_kwh", { p0: (w.extra_wh / 1000).toFixed(1) }) : ""].filter(Boolean);
     return _t("insights.status", { p0: bits.join(" · "), p1: bits.length ? ". " : "", status: w.status });
   },
@@ -470,7 +470,7 @@ export default (U) => {
     if (!t.tariffs.length) return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.tariff_comparison")}</h2><p class="sub" style="color:var(--secondary-text-color)">${_t("insights.list_other_tariffs_in_settings_compare")}</p></div>`;
     const best = t.tariffs[0].total;
     const rows = t.tariffs.map((x, i) => `<tr><td>${esc(x.name)}${i === 0 ? ` <span class="chip">${_t("insights.cheapest")}</span>` : ""}</td><td>${U.fmtMoney(cur, x.import_cost)}</td><td>${x.export_earned ? U.fmtMoney(cur, -x.export_earned) : "–"}</td><td>${x.standing ? cur + x.standing.toFixed(2) : "–"}</td><td><b>${U.fmtMoney(cur, x.total)}</b></td><td>${i === 0 ? "" : "+" + cur + (x.total - best).toFixed(2)}</td></tr>`).join("");
-    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${_t("insights.tariff_comparison_last_day", { days: t.days, p0: t.days === 1 ? "" : "s" })}</h2>
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:scale-balance"></ha-icon>${t.days === 1 ? _t("insights.tariff_comparison_last_days_one") : _t("insights.tariff_comparison_last_days", { days: t.days })}</h2>
       <div class="tblw"><table class="tbl"><tr><th>${_t("insights.tariff")}</th><th>${_t("insights.import")}</th><th>${_t("insights.export")}</th><th>${_t("insights.standing")}</th><th>${_t("insights.total")}</th><th>${_t("insights.vs_cheapest")}</th></tr>${rows}</table></div>
       ${this._monthChart(t.monthly, cur)}${this._tariffCsv(t)}
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.your_recorded_usage_kwh_imported_kwh", { import_kwh: t.import_kwh, export_kwh: t.export_kwh })}</p></div>`;

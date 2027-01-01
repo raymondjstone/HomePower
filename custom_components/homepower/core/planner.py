@@ -33,6 +33,7 @@ class Need:
 
 CARRY_ON_WH, CARRY_ON_COST = 50, 0.02     # another way of sharing the limit that stops nothing may leave this much more short, or cost this share more
 SPREAD_KEEP = 1.005           # charging spread out goes on while it costs no more than this times charging flat out (started only at the same cost)
+SWITCH_MIN, SWITCH_FOR_MIN = 15, 2     # batteries that do not all fit under the limit change places only in the first 2 minutes of a quarter of an hour
 CARRY_ON_H = 0.25              # (tight) a battery that is charging goes before one that needs up to this much longer
 
 
@@ -111,6 +112,12 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
         margin = max(CARRY_ON_WH, *(n.capacity_wh / 100 / (n.efficiency or efficiency) for n in needs))
         short, costs = sum(plan[1].values()) + margin, _cost(plan[0], key, need_wh)
         plan = next((x for x in ways if stopped(x) < stopped(plan) and sum(x[1].values()) <= short and _cost(x[0], key, need_wh) - costs <= CARRY_ON_COST * abs(costs)), plan)
+        # Else it goes on to the end of its quarter of an hour: every step of a level read in whole per cent moved what each needs, and
+        # with it who charges now, and batteries that do not all fit took turns every minute (#1349)
+        if stopped(plan) and now.minute % SWITCH_MIN >= SWITCH_FOR_MIN:
+            kept = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, left=left, keep=True)
+            stay = [x for x in (*ways, kept) if stopped(x) < stopped(plan)]
+            plan = min(stay, key=lambda x: (len(stopped(x)), sum(x[1].values()), _cost(x[0], key, need_wh)), default=plan)
         if plan[1]:
             return _flat_out(now, plan[0], needs, ceiling_w, left or {}), plan[1]
     return plan
@@ -157,7 +164,8 @@ def _unit_price(allocs: list[Alloc]) -> float:
 
 def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot], ceiling_w: int | None,
           efficiency: float, share: bool, key: Callable[[Slot], tuple[Any, ...]] | None = None,
-          spread: bool = False, tight: bool = False, left: dict[datetime, int] | None = None) -> tuple[list[Alloc], dict[str, float]]:
+          spread: bool = False, tight: bool = False, left: dict[datetime, int] | None = None,
+          keep: bool = False) -> tuple[list[Alloc], dict[str, float]]:
     eff = {n.device_id: n.efficiency or efficiency for n in needs}
     remaining = {n.device_id: _need_wh(n, efficiency) for n in needs}
     maxw = {n.device_id: n.max_charge_w for n in needs}
@@ -197,7 +205,9 @@ def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot
         # when the house limit cannot feed everyone at once, the most efficient battery gets the cheapest slots (tight: the one
         # that needs the longest at its own power). Of equal ones the one that is charging carries on: by need alone they swapped
         # places every few minutes, all night (#1156)
-        for did in sorted(remaining, key=lambda k: (first[k], -remaining[k] / max(maxw[k], 1) - (on * CARRY_ON_H * (0.5 + 0.5 * min(1.0, now_on[k] / max(maxw[k], 1))) if k in now_on else 0.0) if tight else 0.0,
+        # (`keep`: what charges keeps what it has in this half-hour, before any other)
+        held = now_on if keep and i == at else {}
+        for did in sorted(remaining, key=lambda k: (k not in held, first[k], -remaining[k] / max(maxw[k], 1) - (on * CARRY_ON_H * (0.5 + 0.5 * min(1.0, now_on[k] / max(maxw[k], 1))) if k in now_on else 0.0) if tight else 0.0,
                                                     -eff[k], on * (k not in now_on), -on * now_on.get(k, 0), -remaining[k])):
             if remaining[did] < least[did] or budget <= 0:
                 continue
@@ -209,6 +219,7 @@ def _plan(now: datetime, deadline: datetime, needs: list[Need], slots: list[Slot
                 p = int(maxw[did])
             else:
                 p = int(min(maxw[did], max(remaining[did] / hours, MIN_POWER_W if least[did] < MIN_REMAINING_WH else 0), budget))
+                p = min(p, held.get(did) or p)
             if p < MIN_POWER_W:
                 continue
             allocs.append(Alloc(did, slot.start, slot.end, p, slot.price))

@@ -53,6 +53,7 @@ REPORTED_KINDS = frozenset({"grid", "protect", "alarm", "gridsign", "capacity"})
 
 class AlertsMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
+        calibration: Any
         own_counters: Any
         _phone: Any
         _phone_taken_down: Any
@@ -79,6 +80,7 @@ class AlertsMixin:
         meter_readings: dict[str, Any]
         alerts: AlertTracker
         last_result: Any
+        _sends: Any
         charge_watch: ChargeWatch
         hold_watch: HoldWatch
         daily: DailyStats
@@ -154,9 +156,24 @@ class AlertsMixin:
         from .core.monthly import month_report
 
         cap = sum(a.config.caps.capacity_wh for a in self.adapters)
-        months = sorted({k[:7] for k in list(self.ledger.days) + list(self.daily.days)}, reverse=True)[:n]
-        out = [r for m in months if (r := month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency,
-                                                       self.month_archive.months.get(m)))]
+        over = now.strftime("%Y-%m")        # (a month after this one: written while the clock was wrong, #1225)
+        months = sorted({m for k in (*self.ledger.days, *self.daily.days) if (m := k[:7]) <= over}, reverse=True)[:n]
+        # every live update asks: a month that is over is worked out once a day
+        about = (now.strftime("%Y-%m-%d"), cap, self.settings.currency, len(self.ledger.days), len(self.daily.days))
+        kept: dict[str, Any] = self.__dict__.setdefault("_months_was", {})
+        if kept.get("about") != about:
+            kept.clear()
+            kept["about"] = about
+        out = []
+        for m in months:
+            was = self.month_archive.months.get(m)
+            if m < over and m in kept and kept[m][0] is was:
+                r = kept[m][1]
+            else:
+                r = month_report(m, self.ledger.days, self.daily.days, cap, self.settings.currency, was)
+                kept[m] = (was, r)
+            if r:
+                out.append(dict(r))
         for r in out:                       # the CO2 the batteries and solar avoided, with that report on (#364)
             if (kg := self.carbon_month_kg(r["month"])) is not None:
                 r["co2_kg"] = kg
@@ -604,7 +621,9 @@ class AlertsMixin:
                     # (nor one asked for so little power, all a cold or nearly full battery offers, that it reads as not charging)
                     # (nor a cold one asked for full power to heat itself: that is watched on its own, #689)
                     wanted = (self._grid_charging(st) and act.avail_charge_w != 0 and did not in self.last_result.heating
-                              and not (st.desired is not None and st.desired.power_w is not None and st.desired.power_w < 2 * CHARGING_W))
+                              and not (st.desired is not None and st.desired.power_w is not None and st.desired.power_w < 2 * CHARGING_W)
+                              # (one charged to 100 % for its full charge has its own message, which says where to look, #1258)
+                              and self.calibration.did != did)
                     stuck = self.charge_watch.stuck(did, wanted, act.soc, act.power_w, tgt, now_s)
                     leaking = self.hold_watch.leaking(did, st.desired is not None and st.desired.mode is Mode.HOLD and not act.off_grid,
                                                       act.soc, act.power_w, backup_port_w(act), now_s)
@@ -867,6 +886,7 @@ class AlertsMixin:
                     self._log("events", f"the notification button's hold did nothing: {err}")
                     return
                 await self.async_request_refresh()
-                self._log("events", "every battery held for 2 hours from a notification button")
+                self._log("events", "every battery HomePower controls held for 2 hours from a notification button"
+                          + ("" if self._sends() else ": paused or a test run, so nothing is sent to it until that ends"))
         except Exception:  # noqa: BLE001 - a button must never break the control loop
             _LOGGER.warning("notification action failed", exc_info=True)

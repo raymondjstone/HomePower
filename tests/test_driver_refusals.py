@@ -1,7 +1,7 @@
 """Batteries that answer only some of what they are asked: the drivers must read what there is, never guess, and never
 stop a command because something optional was refused."""
 import sys
-from datetime import datetime
+from datetime import datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
@@ -221,6 +221,9 @@ def test_only_a_name_on_the_local_network_can_be_scanned():
     for host in ("no-such-host.invalid", "bad host name \x00"):
         with pytest.raises(ValueError):
             run(check_host(host))
+    for host in ("192.168.1..5", ".local", "b" * 70):                # not "'idna' codec can't encode character ..." (#1249)
+        with pytest.raises(ValueError, match="enter the device's IP address"):
+            run(check_host(host))
 
 
 def test_a_device_that_only_takes_function_16_is_written_with_it():
@@ -387,3 +390,45 @@ def test_an_x1_watchdog_refused_on_hand_back_is_put_back_at_the_next_one():
         run(drv.apply(Desired(Mode.HOLD)))
         run(drv.apply(Desired(Mode.AUTO)))
         assert c.regs[WATCHDOG_REG] == WATCHDOG_SECONDS
+
+
+def test_a_save_rounds_only_the_days_that_changed():
+    from core.insights import PlanLog, UsageHistory, drop_impossible
+    u, p = UsageHistory(), PlanLog()
+    d1, d2 = datetime(2026, 11, 1, 10), datetime(2026, 11, 2, 10)
+    for d in (d1, d2):
+        u.add(d, 0.123456, 0.0, pv_kwh=99.0 if d is d1 else 0.5)
+        for did in ("a", "b"):
+            p.add(d, did, 100.0, 90.04)
+
+    def fresh():        # what a save would be with nothing kept
+        return UsageHistory(u.days).dump(), PlanLog(p.days).dump()
+    first, plan = u.dump(), p.dump()
+    assert (first, plan) == fresh() and first["2026-11-01"]["imp"][20] == 0.1235
+    u.add(d2, 1.0, 0.0)
+    p.add(d2, "a", None, 50.0)
+    assert (u.dump(), p.dump()) == fresh()
+    assert u.dump()["2026-11-01"] is first["2026-11-01"] and p.dump()["2026-11-01"] is plan["2026-11-01"]       # not worked out again
+    assert first["2026-11-02"]["imp"][20] == 0.1235                                          # what was handed out stays as it was
+    # a day that is over but changed all the same: a figure no home could have, a battery deleted
+    assert drop_impossible(u, DailyStats()) == 99.0
+    p.forget("a")
+    assert u.dump()["2026-11-01"]["pv"][20] == 0.0 and set(p.dump()["2026-11-01"]) == {"b"}
+    assert (u.dump(), p.dump()) == fresh()
+    for i in range(UsageHistory.KEEP_DAYS):
+        u.add(d2 + timedelta(days=i + 1), 1.0, 0.0)
+    assert "2026-11-01" not in u.dump() and len(u.dump()) == UsageHistory.KEEP_DAYS
+
+
+def test_a_day_written_while_the_clock_was_wrong_does_not_silence_the_pack_warning():
+    from core.insights import HealthTrend
+    t, d0 = HealthTrend(), datetime(2026, 11, 1)
+    for i in range(20):
+        v = 52.0 + (0.3 if i < 14 else 2.0)              # packs 0.6 % apart, then nearly 4 %
+        t.update((d0 + timedelta(days=i)).strftime("%Y-%m-%d"), "a", 25.0, (52.0, v))
+    today = "2026-11-20"
+    said = t.warning("a", today)
+    assert said and "drifted apart" in said
+    t.update("2027-11-20", "a", 25.0, (52.0, 52.3))      # a year ahead for a moment
+    assert t.warning("a", today) == said
+    assert t.warning("a", "2026-10-31") is None          # (nothing recorded by then)

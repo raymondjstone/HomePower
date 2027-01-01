@@ -142,10 +142,16 @@ async def main():
     # a battery on its own control hides the house's use from the grid reading: what it gives counts (#1055)
     from types import SimpleNamespace as NS
     from custom_components.homepower.core.models import Actual, Desired, Mode
-    bat = NS(actual=Actual(online=True, soc=60, power_w=-1200.0), desired=None)
+    bat = NS(actual=Actual(online=True, soc=60, power_w=-1200.0), desired=None, decision=None, awaiting_confirm=False)
     assert coord._curtail_batteries() == 0.0
     coord._snap.devices["b"] = bat
     assert coord._curtail_batteries() == 1200.0
+    from custom_components.homepower.core.reconcile import Decision
+    bat.desired = Desired(Mode.HOLD)
+    assert coord._curtail_batteries() == 1200.0, "monitor-only: planned to hold, but sent nothing (#1242)"
+    bat.decision, bat.awaiting_confirm = Decision.APPLY, True
+    assert coord._curtail_batteries() == 1200.0, "its first command is still to be allowed"
+    bat.awaiting_confirm = False
     bat.desired = Desired(Mode.DISCHARGE, 1200)
     assert coord._curtail_batteries() == 0.0, "told to: that is not the house's use"
     bat.desired, bat.actual = Desired(Mode.AUTO), Actual(online=True, soc=60, power_w=400.0)

@@ -136,5 +136,8 @@ const btn = app().querySelector('[data-act="solar-day"][data-day]');
 btn.click();
 await new Promise((r) => setTimeout(r, 100));
 check(calls.some((m) => m.type === "homepower/solar_forecast" && m.day === btn.dataset.day), "insights: a day button asks the backend for that day");
+// ---- Settings: the cheap period worked out from one day of prices, or more (#1248)
+const est = (days) => draw("settings", { tariff_inferred: { start: "00:30", end: "05:30", offpeak: 7, peak: 28, days } });
+check(est(1).includes("from 1 day of readings") && est(1.4).includes("from 1.4 days of readings"), "settings: 'from 1 day of readings'");
 console.log(failures ? "FAIL" : "ok  ", "solar forecast on the Overview and in Insights");
 process.exit(failures ? 1 : 0);

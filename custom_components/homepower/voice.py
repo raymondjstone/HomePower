@@ -6,6 +6,7 @@ own English sentences there (a file marked as HomePower's: one that is not is ne
 they lead to and reloads the conversation agent; switched off, both go again. The replies' wording is in reply()."""
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from typing import TYPE_CHECKING, Any
@@ -29,14 +30,14 @@ intents:
   HomePowerBatteryLevel:
     data:
       - sentences:
-          - "what is the [home] battery level"
+          - "(what is|what's|whats) the [home] battery level"
           - "how (full|charged) (is|are) the [home] batter(y|ies)"
           - "how much (charge|energy) is (in|left in) the [home] batter(y|ies)"
   HomePowerRuntime:
     data:
       - sentences:
           - "how long (would|will|could|can) the [home] batter(y|ies) last"
-          - "how long would the [home] batter(y|ies) last (if the (grid|power) went down|in a power cut)"
+          - "how long (would|will|could|can) the [home] batter(y|ies) last (if the (grid|power) (went|goes|is|was) (down|off|out)|in a power cut)"
   HomePowerBackup:
     data:
       - sentences:
@@ -66,6 +67,17 @@ def _n(v: float, unit: str) -> str:
     return f"{v:g} {unit}{'' if v == 1 else 's'}"
 
 
+def _held(coord: HomePowerCoordinator) -> str:
+    """Why nothing is sent to the batteries now, in a few words; "" when something is (#1280)."""
+    if coord._sends() or not coord.adapters:
+        return ""
+    if coord.paused:
+        return "HomePower is paused"
+    if coord.settings.dry_run:
+        return "a test run is on"
+    return "HomePower only monitors the battery" if len(coord.adapters) == 1 else "HomePower only monitors the batteries"
+
+
 def reply(kind: str, coord: HomePowerCoordinator, state: str | None = None) -> str:
     """What HomePower says back."""
     if kind == LEVEL:
@@ -88,11 +100,14 @@ def reply(kind: str, coord: HomePowerCoordinator, state: str | None = None) -> s
                 + (", if they can power the house in a power cut." if r.get("assumes_house") else "."))
     if kind == BACKUP:
         if state == "on":
-            return "Backup mode is on."
+            who = "battery is" if len(coord.adapters) == 1 else "batteries are"
+            return f"Backup mode is on, but {held}, so the {who} not topped up." if (held := _held(coord)) else "Backup mode is on."
         # a storm warning or a planned power cut keeps it on whatever the switch says (as the panel says, #293)
         why = {"storm": "a storm warning", "outage": "a planned power cut"}.get(str(coord.backup_by()))
         return f"Backup mode stays on for {why}." if why else "Backup mode is off."
-    return "HomePower is paused." if state == "on" else "HomePower is running again."
+    if state == "on":
+        return "HomePower is paused."
+    return f"HomePower is no longer paused, but {held.replace('HomePower', 'it')}: nothing is sent." if (held := _held(coord)) else "HomePower is running again."
 
 
 # what an AI assistant is told of each: Home Assistant offers the intents to it as tools (#1114)
@@ -114,6 +129,9 @@ class _Handler(intent.IntentHandler):
 
     async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
         state = str(((intent_obj.slots or {}).get("state") or {}).get("value") or "") or None
+        # (Home Assistant leaves the check to the handler: without it a request with no state, or "ON", was taken as off, #1223)
+        if self.intent_type in (BACKUP, PAUSE) and state not in ("on", "off"):
+            raise intent.InvalidSlotInfo(f"Received invalid slot info for {self.intent_type}: state must be on or off")
         if self.intent_type == BACKUP:
             await self.coord.manager.set_backup(state == "on")
         elif self.intent_type == PAUSE:
@@ -156,8 +174,19 @@ def _remove(path: str) -> bool:
     return False
 
 
+def one_at_a_time(hass: HomeAssistant) -> asyncio.Lock:
+    """Changes to the voice commands wait for each other: run together, the older could end last (#1292)."""
+    lock: asyncio.Lock = hass.data.setdefault("homepower_voice", asyncio.Lock())
+    return lock
+
+
 async def remove_sentences(hass: HomeAssistant) -> None:
     """HomePower deleted: its sentences file goes (if it is there and its own), and the agent forgets them."""
+    async with one_at_a_time(hass):
+        await _remove_sentences(hass)
+
+
+async def _remove_sentences(hass: HomeAssistant) -> None:
     try:
         if await hass.async_add_executor_job(_remove, _path(hass)) and hass.services.has_service("conversation", "reload"):
             await hass.services.async_call("conversation", "reload", {}, blocking=True)

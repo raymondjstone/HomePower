@@ -46,10 +46,6 @@ def _select(ent: dict[str, Any], key: str, option: str | None) -> list[Command]:
     return [(_domain(ent[key], "select", "input_select"), "select_option", {"entity_id": ent[key], "option": option})] if ent.get(key) and option else []
 
 
-def _switch(ent: dict[str, Any], key: str, on: bool) -> list[Command]:
-    return [("switch", "turn_on" if on else "turn_off", {"entity_id": ent[key]})] if ent.get(key) else []
-
-
 def _power(extra: dict[str, Any], st: dict[str, Any], key: str = "power") -> float | None:
     p = num(st.get(key))
     return -p if p is not None and extra.get("invert_power") else p  # normalise: + charging
@@ -73,7 +69,7 @@ def _interpret_generic(extra: dict[str, Any], caps: Capabilities, st: dict[str, 
         return Actual(online=True, soc=num(st.get("soc")), power_w=_power(extra, st), mode=mode, maybe=() if mode else still,
                       set_power_w=abs(into - out), target_soc=_int(st.get("target_soc")), reserve_soc=_int(st.get("reserve_soc")),
                       protected=_is_on(st.get("protected")))
-    apart = (mode is Mode.DISCHARGE or set(modes) == {Mode.DISCHARGE, Mode.HOLD}) and bool(extra["entities"].get("set_power_discharge"))
+    apart = Mode.DISCHARGE in modes and Mode.CHARGE not in modes and bool(extra["entities"].get("set_power_discharge"))
     return _held_at_zero(Actual(
         online=True, soc=num(st.get("soc")), power_w=_power(extra, st), mode=mode, maybe=modes if len(modes) > 1 else (),
         set_power_w=_int(st.get("set_power_discharge" if apart else "set_power")), target_soc=_int(st.get("target_soc")),

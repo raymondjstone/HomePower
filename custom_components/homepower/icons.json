@@ -181,6 +181,18 @@
     "apply_scene": {
       "service": "mdi:palette-swatch-variant"
     },
+    "set_schedule": {
+      "service": "mdi:calendar-check"
+    },
+    "set_goal": {
+      "service": "mdi:target"
+    },
+    "plan_appliance": {
+      "service": "mdi:washing-machine"
+    },
+    "cancel_appliance": {
+      "service": "mdi:washing-machine-off"
+    },
     "glow_catchup": {
       "service": "mdi:cloud-download"
     },

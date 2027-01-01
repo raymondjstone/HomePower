@@ -156,17 +156,40 @@ class SteadyGaps:
     """A plug that sends only changes says nothing for hours while its load is steady, which looks just like one that has gone
     dead: its energy past STALE_S is held back here, and counted once its next reading comes (#872: a 3D printer on standby and
     printing lost a fifth of its day): a sensor's value stands until it sends another. It is dropped when the sensor goes
-    unavailable, or when a different power comes only after more than STEADY_MAX_S (a plug taken out and put back)."""
+    unavailable (unless only for a moment, and back at about the same power: #1306), or when a different power comes only after
+    more than STEADY_MAX_S (a plug taken out and put back). Saved over a restart, which is a moment without a reading too (#1309)."""
 
-    def __init__(self) -> None:
+    def __init__(self, data: Any = None) -> None:
         self._gaps: dict[str, dict[str, Any]] = {}
+        for sid, g in (data.items() if isinstance(data, dict) else ()):
+            parts = g.get("parts") if isinstance(g, dict) else None
+            if not isinstance(parts, list) or not all(isinstance(p, list) and len(p) == 4 and is_day(p[0]) and p[1] in range(48) for p in parts):
+                continue
+            if not all(abs(finite(x)) < 1e12 for x in (g.get("w"), *(p[i] for p in parts for i in (2, 3)))):
+                continue                # no plug's figures: counted once, they would stay in its total for good
+            self._gaps[str(sid)] = {**{k: finite(g.get(k)) for k in ("w", "since", "last")}, "gone": True,
+                                    "parts": [[p[0], int(p[1]), max(0.0, finite(p[2])), None if p[3] is None else finite(p[3])] for p in parts]}
+
+    def dump(self) -> dict[str, Any]:
+        return {sid: {**{k: g[k] for k in ("w", "since", "last")}, "parts": [list(p) for p in g["parts"]]} for sid, g in self._gaps.items()}
+
+    def move(self, sid: str, to: str) -> None:
+        """A circuit now known by another id (#778): what is held back for it goes with it."""
+        if (g := self._gaps.pop(sid, None)) is not None:
+            self._gaps[to] = g
 
     def forget(self, sid: str) -> None:
         self._gaps.pop(sid, None)
 
+    def stands(self, sid: str, now_s: float) -> bool:
+        """It has said nothing for a while, but not for so long that its energy would not be counted: its last reading stands."""
+        g = self._gaps.get(sid)
+        return g is not None and "gone" not in g and now_s - g["since"] <= STEADY_MAX_S
+
     def hold(self, sid: str, w: float, now_s: float, day: str, slot: int, price: float | None, read_s: float | None = None) -> None:
         """One more cycle with only the old reading `w`. `read_s`: the last cycle it was counted at: held back from there on."""
         g = self._gaps.setdefault(sid, {"w": w, "since": now_s, "last": now_s if read_s is None else read_s, "parts": []})
+        g.pop("gone", None)           # (after a restart: its old reading still stands)
         dt, g["last"] = now_s - g["last"], now_s
         if not 0 < dt <= MAX_GAP_S or now_s - g["since"] > STEADY_MAX_S:
             return
@@ -180,9 +203,16 @@ class SteadyGaps:
         """Its next reading is in (None: it went unavailable): the held energy, [day, slot, kWh, price] by half hour and price, up
         to now (`now_s`)."""
         g = self._gaps.pop(sid, None)
-        if g is None or w is None:
+        if g is None:
             return []
-        if g["last"] - g["since"] > STEADY_MAX_S and abs(w - g["w"]) > max(STEADY_W, STEADY_SHARE * g["w"]):
+        if w is None:
+            if now_s is not None and now_s - g["last"] <= MAX_GAP_S:
+                self._gaps[sid] = {**g, "gone": True}           # for a moment only, perhaps: its next reading tells
+            return []
+        gone = "gone" in g
+        if gone and (now_s is None or now_s - g["last"] > MAX_GAP_S):
+            return []
+        if (gone or g["last"] - g["since"] > STEADY_MAX_S) and abs(w - g["w"]) > max(STEADY_W, STEADY_SHARE * g["w"]):
             return []
         if g["parts"] and now_s is not None and 0 < now_s - g["last"] <= MAX_GAP_S:
             g["parts"][-1][2] += g["w"] * (now_s - g["last"]) / 3.6e6
@@ -194,6 +224,7 @@ class SocketLog:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, Any]]] = {}
+        self.kept: dict[str, dict[str, dict[str, Any]]] = {}        # the days as last saved, but for those changed since (#1222)
         for day, socks in (data or {}).items():
             if not is_day(day) or not isinstance(socks, dict):
                 continue
@@ -211,6 +242,7 @@ class SocketLog:
     def add(self, day: str, slot: int, sid: str, kwh: float, price: float | None) -> None:
         if kwh <= 0 or kwh != kwh or not 0 <= slot < 48:
             return
+        self.kept.pop(day, None)
         d = self.days.setdefault(day, {}).setdefault(sid, {"kwh": [0.0] * 48, "cost": 0.0, "priced": 0.0})
         d["kwh"][slot] += kwh
         if price is not None and price == price:
@@ -221,11 +253,13 @@ class SocketLog:
 
     def move(self, sid: str, to: str) -> None:
         """A socket now known by another id (#778): its days go with it."""
+        self.kept.clear()
         for socks in self.days.values():
             if sid in socks:
                 socks[to] = socks.pop(sid)
 
     def forget(self, sid: str) -> None:
+        self.kept.clear()
         for socks in self.days.values():
             socks.pop(sid, None)
 
@@ -248,5 +282,6 @@ class SocketLog:
                 "days": [{"day": k, "kwh": round(sum(((self.days.get(k) or {}).get(sid) or {"kwh": [0.0]})["kwh"]), 3)} for k in past]}
 
     def dump(self) -> dict[str, Any]:
-        return {day: {sid: {"kwh": [round(x, 5) for x in v["kwh"]], "cost": round(v["cost"], 4), "priced": round(v["priced"], 5)}
-                      for sid, v in socks.items()} for day, socks in self.days.items()}
+        self.kept = {day: self.kept.get(day) or {sid: {"kwh": [round(x, 5) for x in v["kwh"]], "cost": round(v["cost"], 4), "priced": round(v["priced"], 5)}
+                                                 for sid, v in socks.items()} for day, socks in self.days.items()}
+        return dict(self.kept)

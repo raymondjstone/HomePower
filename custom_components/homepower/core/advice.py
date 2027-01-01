@@ -10,6 +10,7 @@
 Everything here only records and works out figures; the coordinator decides what to show or do with them."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from math import ceil
@@ -175,12 +176,14 @@ class PowerEff:
     moment: it is set against all the energy since the step before (#751). A stretch between two steps counts when it all went
     one way, nearly all of it at one power level, without standing idle for long in between; the others are left out. So is one
     whose first step went the other way: turned round just after it, the level steps back over the same edge after next to no
-    energy (#903)."""
+    energy (#903). And one before which the battery worked at another level: a charge level that comes late is still that one's
+    (#1340)."""
 
     KEEP_DAYS = 30
-    WAY = 3                  # how the days kept were measured: those saved before #751 and #903 counted steps wrongly, and are dropped (#777)
+    WAY = 4                  # how the days kept were measured: those saved before #751, #903 and #1340 counted steps wrongly, and are dropped (#777)
     MOSTLY = 0.8             # this much of a stretch's energy at one power level: the stretch is that level's
     IDLE_MAX_S = 600.0       # idle this long within a stretch: its own drain is in the step too
+    LATE_S = 240.0           # at the same power level for (MOSTLY of) this long before the stretch too: a charge level may be 3 minutes old
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[list[float]]]]] = {}
@@ -197,6 +200,8 @@ class PowerEff:
         # battery -> the energy since its level last changed: (side, band) -> kWh, and the seconds idle ("" , 0). None until a first change
         self._open: dict[str, dict[tuple[str, int], float] | None] = {}
         self._up: dict[str, bool] = {}                     # battery -> did its level's last change go up?
+        self._recent: dict[str, deque[tuple[float, float, tuple[str, int]]]] = {}      # battery -> its last LATE_S: (until when, for how long, at what)
+        self._before: dict[str, dict[tuple[str, int], float]] = {}                     # battery -> the same when the stretch under way began: what -> seconds
         from .baddata import NONE
         self.bad = NONE
 
@@ -209,6 +214,8 @@ class PowerEff:
         self._last.pop(did, None)
         self._open.pop(did, None)
         self._up.pop(did, None)
+        self._recent.pop(did, None)
+        self._before.pop(did, None)
 
     def add(self, day: str, did: str, wall: float, stored_kwh: float | None, power_w: float | None, in_kwh: float, out_kwh: float) -> None:
         last = self._last.pop(did, None)
@@ -217,7 +224,12 @@ class PowerEff:
         self._last[did] = (stored_kwh, wall)
         if last is None or power_w is None or not 0 < wall - last[1] <= MAX_STEP_S:
             self._open.pop(did, None)                    # energy missed: wait for the next change of level
+            self._recent.pop(did, None)
             return
+        recent = self._recent.setdefault(did, deque())
+        recent.append((wall, wall - last[1], ("", 0) if abs(power_w) < IDLE_W else ("c" if power_w > 0 else "d", band_of(power_w))))
+        while recent[0][0] <= wall - self.LATE_S:
+            recent.popleft()
         part = self._open.get(did)
         if part is not None:
             if abs(power_w) < IDLE_W:
@@ -229,12 +241,15 @@ class PowerEff:
         if moved == 0:
             return
         self._open[did] = {}
+        before, self._before[did] = self._before.get(did) or {}, {}
+        for _at, secs, what in recent:
+            self._before[did][what] = self._before[did].get(what, 0.0) + secs
         turned = self._up.get(did) is not (up := moved > 0)
         self._up[did] = up
         if not part or turned or part.pop(("", 0), 0.0) > self.IDLE_MAX_S or len({side for side, _b in part}) != 1:
             return
         energy, (side, b) = sum(part.values()), max(part, key=lambda k: part[k])
-        if energy <= 0 or part[side, b] < self.MOSTLY * energy:
+        if energy <= 0 or part[side, b] < self.MOSTLY * energy or before.get((side, b), 0.0) < self.MOSTLY * self.LATE_S:
             return
         r = self.days.setdefault(day, {}).setdefault(did, {})
         rows = r.setdefault(side, [[0.0, 0.0] for _ in BANDS])
@@ -280,17 +295,19 @@ class PowerEff:
 
 # ---------------------------------------------------------------- import at the standard rate while charge is stored (#257)
 
-CAUSES = ("reserve", "limit", "fixed_output", "not_discharging", "following")
+CAUSES = ("reserve", "limit", "fixed_output", "not_discharging", "following", "told")
 # "following" is counted when the output has just moved. On four real batteries an output that follows the house moves in 5 to 30 %
 # of the readings and a fixed one in 1 % at most, so this share of them tells the two apart (#874).
 FOLLOWS_W, FOLLOWS_SHARE, FOLLOWS_OF, FOLLOWS_MIN = 50.0, 0.15, 0.04, 3
 CAUSE_TEXT = {"reserve": "at its lowest allowed charge", "limit": "already giving all it can",
               "fixed_output": "giving a fixed output below the house's use", "not_discharging": "not discharging (its own schedule or mode)",
-              "following": "following the house's use, a few seconds behind"}
+              "following": "following the house's use, a few seconds behind", "told": "held or charging, as HomePower told it"}
 
 
-def import_cause(soc: float | None, floor_pct: float, power_w: float | None, max_discharge_w: float, was_w: float | None = None) -> str | None:
-    """Why a battery is not covering the house's import: None when it cannot tell (no charge level). `was_w`: its power a cycle ago."""
+def import_cause(soc: float | None, floor_pct: float, power_w: float | None, max_discharge_w: float, was_w: float | None = None,
+                 told: bool = False) -> str | None:
+    """Why a battery is not covering the house's import: None when it cannot tell (no charge level). `was_w`: its power a cycle ago;
+    `told`: HomePower has it on Hold or charging, so its own app is not where to look (#1233)."""
     if soc is None:
         return None
     if soc <= floor_pct + 2:
@@ -301,7 +318,7 @@ def import_cause(soc: float | None, floor_pct: float, power_w: float | None, max
     was = -(was_w or 0.0)
     if min(p, was) > 30 and abs(p - was) > max(FOLLOWS_W, FOLLOWS_SHARE * max(p, was)):
         return "following"
-    return "fixed_output" if p > 30 else "not_discharging"
+    return "fixed_output" if p > 30 else "told" if told else "not_discharging"
 
 
 class PeakImport:
@@ -391,6 +408,17 @@ class HouseNights:
 
     def dump(self) -> dict[str, Any]:
         return self.days
+
+    def move(self, old: str, new: str) -> None:
+        """A socket (a meter's circuit) is known by another id now: its nights go with it (#1323)."""
+        for r in self.days.values():
+            if old in r["sockets"]:
+                r["sockets"][new] = r["sockets"].pop(old)
+
+    def forget(self, sid: str) -> None:
+        """A socket was removed: another one with the same name starts afresh (#1324)."""
+        for r in self.days.values():
+            r["sockets"].pop(sid, None)
 
     def _day(self, day: str) -> dict[str, Any]:
         r = self.days.setdefault(day, {"soc": None, "house": None, "sockets": {}})
@@ -600,6 +628,12 @@ class FrostLog:
         return (round(median(cold), 2) if cold else None), len(cold)
 
 
+def frost_left(kwh: float, used_kwh: float) -> float:
+    """What of the night's `kwh` is still to be kept once the heater has used `used_kwh`: the level came down for nobody, and the
+    heater ran on the grid beside it (#1335). In quarters, so that the battery is let go a few times a night, not at every per cent."""
+    return ceil(max(0.0, 1 - used_kwh / kwh) * 4) / 4 * kwh if kwh > 0 else 0.0
+
+
 def frost_floor_pct(reserve_kwh: float, capacity_kwh: float, base_pct: float, given: float = 1.0) -> int:
     """The charge level that keeps `reserve_kwh` for the heater above the batteries' own floor. `given`: the part of what is
     stored that comes out (#877)."""
@@ -645,8 +679,10 @@ class RunLog:
                 self._live[str(ent)] = _Live(finite(r.get("kwh")), finite(r.get("cost")), bool(r.get("priced", True)), str(r.get("start") or ""),
                                              t, _num(r.get("last_v")))
 
-    def dump(self) -> dict[str, Any]:
-        return {"runs": self.runs, "live": {e: asdict(x) for e, x in self._live.items()}}
+    def dump(self, clock_ahead_s: float = 0.0) -> dict[str, Any]:
+        """`clock_ahead_s`: how far the clock is ahead of the time readings are given by (it was put right since the start,
+        #1226): the times are saved as the clock has them, which is what the next start goes by."""
+        return {"runs": self.runs, "live": {e: {**asdict(x), "last_t": x.last_t + clock_ahead_s} for e, x in self._live.items()}}
 
     def keep_only(self, entities: set[str]) -> None:
         for ent in [e for e in self.runs if e not in entities]:
@@ -687,8 +723,9 @@ class RunLog:
             self._live[ent] = live = _Live(start="", last_t=wall, last_v=0.0)
             last = 0.0
         rise = kwh - last
-        live.last_v = kwh
+        live.last_v = last          # (a smaller rise waits until enough has come: a finely counting sensor lost a fifth, #1315)
         if rise > 0.0005:
+            live.last_v = kwh
             if not live.start:
                 live.start = now.isoformat(timespec="minutes")
             live.kwh += rise

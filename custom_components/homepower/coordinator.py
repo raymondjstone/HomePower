@@ -34,7 +34,7 @@ from .core.steady import POWER_GAP_S, Steady
 from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
 from .core.sanity import ChargeWatch, CommandBudget, HoldWatch, RateLearner, next_unconfirmed
-from .core.grid_lag import GridLag
+from .core.grid_lag import BEHIND_S, GridLag
 from .core.reconcile import Decision, decide, in_words, materially_different
 from .core.schedule import ScheduleEntry
 from .core.settings import AppSettings, build as build_settings, damaged as damaged_settings
@@ -103,7 +103,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         t = self.meter.totals
         t.setdefault("pv_used_from", max(0.0, t.get("pv_in", 0.0) - t.get("pv_used_in", 0.0)))
         self._meter = MeterReader()   # smart-meter sensors -> watts
-        self._init_sockets(getattr(manager, "socket_log_data", None))   # sockets: in-house power sensors (coord_sockets)
+        self._init_sockets(getattr(manager, "socket_log_data", None), getattr(manager, "socket_gaps_data", None))   # sockets: in-house power sensors (coord_sockets)
         self.meters: list[tuple[dict[str, Any], Any]] = []        # the smart meters (stored settings, reader): see set_meters
         self.meter_readings: dict[str, Any] = {}                    # each meter's last reading (core/meters.MeterReading)
         self._meter_good: dict[str, Any] = {}                       # each meter's last good reading and when (see _read_meters)
@@ -161,9 +161,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._solar_at, self._solar_busy, self._solar_pruned = -1e9, False, ""
         self._started = False
         self._began = _time.monotonic()   # a battery not read since start-up counts its failed reads from here
+        self._epoch = _time.time() - self._began       # see _wall
         self._read_fails: dict[str, str] = {}   # why a battery's read last ended in an error or ran out of time (_read)
         self._slow_fail: set[str] = set()         # batteries whose last read failed and took longer than BRIEF_S (#1020)
         self._reading: dict[str, tuple[DeviceAdapter, asyncio.Task[Actual], float]] = {}     # their reads still under way
+        self._read_said: dict[tuple[str, str], float] = {}       # (battery, kind of error) -> when it was last logged as a warning
         self._start_slow: set[str] = set()        # batteries whose first read after the start ran out of time: said at info (#646)
         self.rate_learner = RateLearner(manager.charge_rates)   # real charge rate of batteries that pick their own
         self.budget = CommandBudget()                       # daily cap on commands to cloud batteries
@@ -315,11 +317,18 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def apply_settings(self, cfg: dict[str, Any]) -> None:
         """Apply changed global settings in place (no integration reload)."""
-        was, cal, region = self.settings.voice, self.settings.outage_calendar, self.settings.octopus_region
+        old = self.settings
+        was, region = old.voice, old.octopus_region
         self.settings = build_settings(cfg)
         self._say_damaged(cfg)
-        if self.settings.outage_calendar != cal:
-            self._advice_weather_at = -1e18          # another calendar of power cuts: read at the next cycle, not in an hour
+
+        def changed(*names: str) -> bool:
+            return any(getattr(self.settings, n) != getattr(old, n) for n in names)
+        # read at the next cycle, not in up to an hour: another calendar of power cuts, a storm, frost or cold weather setting (#1328)
+        if changed("outage_calendar", "storm_number_entity", "storm_above", "frost_below_c", "frost_entity", "weather_entity", "setup_hints"):
+            self._advice_weather_at = -1e18
+        if changed("weather_boost", "temp_load", "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "weather_online"):
+            self._weather_at = -1e18
         if self.settings.octopus_region != region:
             self._octo_checked = -1e18               # another region's Octopus prices: read at the next cycle (#411)
         self.manager.set_live(self.settings.ecoflow_live)
@@ -329,8 +338,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     async def _apply_voice(self) -> None:
         """Voice commands (Settings > Voice, #292) set up or removed to match the setting."""
-        from .voice import async_apply
-        self.voice_note = await async_apply(self.hass, self, self.settings.voice)
+        from .voice import async_apply, one_at_a_time
+        async with one_at_a_time(self.hass):              # (as it is set when its turn comes, not when it was asked for)
+            self.voice_note = await async_apply(self.hass, self, self.settings.voice)
 
     def _usage_wh(self, start: datetime, hours: float) -> float | None:
         """The usual use over the hours from `start` (what a goal following usual use charges for); with Settings > load
@@ -470,17 +480,54 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def _condition_ok(self, entity_id: str) -> bool:
         return self._entity_on(entity_id)
 
-    def _note_decision(self, did: str, name: str, st: DeviceStatus, act: Actual, world: World, res: Result, grid: float | None, now: datetime) -> None:
+    def _may_hand_back(self, a: DeviceAdapter, st: DeviceStatus) -> bool:
+        """Giving a battery back to its own control: sent although it is monitor-only, paused or in safe mode?"""
+        return (st.desired is not None and st.desired.mode is Mode.AUTO and st.release_pending
+                and (not a.config.extra.get("control_enabled", True) or a.config.device_id in self._retry_handback or self.manager.safe))
+
+    def _unproven(self, a: DeviceAdapter) -> bool:
+        """A battery whose control is unproven: its first command waits for the user."""
+        did = a.config.device_id
+        return not a.config.caps.power_control and did not in self.manager.confirmed and not (self.manager.tests.get(did) or {}).get("ok")
+
+    def _why_unsent(self, a: DeviceAdapter, st: DeviceStatus, act: Actual) -> str:
+        """Why the order is only planned and not sent to the battery now (#1246); "" when it is sent."""
+        if st.desired is None:
+            return ""
+        back = self._may_hand_back(a, st)
+        if not back and not a.config.extra.get("control_enabled", True):
+            return "monitor_only"
+        if not back and self.paused:
+            return "paused"
+        auto = st.desired.mode is Mode.AUTO
+        if not act.online:                         # nothing goes out to one that cannot be reached (#1274)
+            return "" if auto and not st.release_pending else "offline"
+        if back:
+            return ""
+        if act.protected:
+            return "protected"
+        if auto:
+            return ""
+        if self.settings.dry_run:
+            return "test_run"
+        if self._unproven(a):
+            return "waiting"
+        spent = not a.config.caps.power_control and self.budget.spent(a.config.device_id, dt_util.now().strftime("%Y-%m-%d"))
+        return "limit" if spent and materially_different(st.last_applied, st.desired) else ""
+
+    def _note_decision(self, a: DeviceAdapter, st: DeviceStatus, act: Actual, world: World, res: Result, grid: float | None, now: datetime) -> None:
         """Remember what a battery was told to do, why, and the readings behind it (Diagnostics > Why it did that). Only
         a change is recorded, and power is rounded so a zero-import battery adjusting by a few watts is not a change."""
-        d = st.desired
-        sig = (d.mode.value if d else None, round((d.power_w or 0) / 500) if d else 0, st.reason)
-        if self._why_sig.get(did) == sig:
-            return
+        did, name, d = a.config.device_id, a.config.name, st.desired
+        unsent = self._why_unsent(a, st, act)
+        sig = (d.mode.value if d else None, round((d.power_w or 0) / 500) if d else 0, st.reason, unsent)
+        was = self._why_sig.get(did)
+        if was == sig or (unsent == "offline" and was is not None and was[:3] == sig[:3] and not was[3]):
+            return                                 # (an order it was given before it went offline is still the one it has)
         self._why_sig[did] = sig
         self.why.append({
             "t": now.isoformat(timespec="seconds"), "did": did, "name": name,
-            "mode": d.mode.value if d else "auto", "power_w": d.power_w if d else None, "reason": st.reason or "nothing manages it: the battery runs itself",
+            "mode": d.mode.value if d else "auto", "power_w": d.power_w if d else None, "reason": st.reason or "nothing manages it: the battery runs itself", "unsent": unsent,
             "inputs": {"charge_pct": act.soc, "grid_w": None if grid is None else round(grid), "price_now": self._price_now(world.rates, now),
                        "cheap_rate": world.cheap_now, "backup_mode": world.backup_active, "away": world.away, "paused": self.paused,
                        "forecast_kwh": world.forecast_kwh, "reserve_floor_pct": world.reserve_floor_pct or None,
@@ -601,7 +648,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                     _LOGGER.info("%s: %s (the first read after a start)", did, why)
                 else:
                     self._start_slow.discard(did)
-                    _LOGGER.warning("%s: %s", did, why, exc_info=not isinstance(err, asyncio.TimeoutError))
+                    # (one that fails on and off says each kind once an hour, not with its traceback each time, #1329)
+                    kind, now = (did, type(err).__name__), _time.monotonic()
+                    fresh = kind not in self._read_said or now - self._read_said[kind] >= 3600
+                    if fresh:
+                        self._read_said[kind] = now
+                    (_LOGGER.warning if fresh else _LOGGER.debug)("%s: %s", did, why, exc_info=not isinstance(err, asyncio.TimeoutError))
             self._read_fails[did] = why
             return Actual(online=False)
         if self.zero_seen.real(did, got.temp_c):
@@ -680,6 +732,26 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             return None
         return st.desired.mode
 
+    def _told_since(self, did: str, read_at: float) -> int | None:
+        """Its last order (W, + discharging), where its own reading is from before it (#1352)."""
+        st = self._snap.devices.get(did)
+        if st is None or st.last_apply is None or st.last_applied is None or not read_at <= st.last_apply <= read_at + BEHIND_S:
+            return None
+        mode, w = st.last_applied.mode, st.last_applied.power_w
+        return 0 if mode is Mode.HOLD else None if w is None or mode is Mode.AUTO else w if mode is Mode.DISCHARGE else -w
+
+    def _sends(self) -> bool:
+        """Does it send any battery anything now: not paused, no test run, and one of them under control (#1244)?"""
+        return not self.paused and not self.settings.dry_run and any(a.config.extra.get("control_enabled", True) for a in self.adapters)
+
+    def _told(self, did: str) -> Desired | None:
+        """The order it really has been given, by which it can be judged: none in a test run, before the user allows its first command,
+        or while its own protection is active (all sent nothing: #1232, #1237), nor where _commanded has none."""
+        st = self._snap.devices.get(did)
+        if st is None or st.decision in (None, Decision.SKIP_PROTECTED) or st.awaiting_confirm or self.settings.dry_run:
+            return None
+        return st.desired
+
     @staticmethod
     def _finite(act: Actual) -> Actual:
         """NaN and infinity from a device or its cloud are no reading: they would stop the decision engine and poison the saved
@@ -699,8 +771,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             bad["soc"] = None        # no charge level (a register's 65535, a wrong scale): read as full it would pass the floor
         return _replace(act, **bad) if bad else act
 
+    def _wall(self, mono: float | None = None) -> float:
+        """The time in seconds that waits and energy are counted by: the clock at the start and the time gone by since. Not the
+        clock itself: put right by an hour (no network time at the start), all that waits by it stood still for that hour (#1226)."""
+        return float(self._epoch + (_time.monotonic() if mono is None else mono))
+
     async def _async_update_data(self) -> Snapshot:
-        now, mono, wall = dt_util.now(), _time.monotonic(), _time.time()
+        now, mono = dt_util.now(), _time.monotonic()
+        wall = self._wall(mono)
         adapters = list(self.adapters)   # a snapshot: the panel can add/remove batteries while we await I/O
         await self.glow_local.async_ensure(self.hass)     # a Glow display's MQTT feed, once there is a broker
         reads, _ = await asyncio.gather(asyncio.gather(*(self._read(a, cycle=True) for a in adapters)), self._read_meters())
@@ -734,24 +812,30 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._observe_temp(now)
         grid = self._grid_w(actuals)
         clock = _time.monotonic()
-        self._grid_lag.note(clock, actuals, self._power_ages(adapters, clock))
+        ages = self._power_ages(adapters, clock)
+        self._grid_lag.note(clock, actuals, ages)
+        told = {did: st.last_apply for did, st in self._snap.devices.items() if st.last_apply is not None}
         # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
-        self._grid_lag.learn(self.grid_source or "", grid, *self._grid_taken(clock))
-        steer = self._grid_lag.now_w(grid, *self._grid_taken(clock))
+        taken: tuple[float | None, float, float] = self._grid_taken(clock)
+        self._grid_lag.learn(self.grid_source or "", grid, *taken)
+        steer = self._grid_lag.now_w(grid, *taken)
         self.grid_shift = 0.0 if grid is None or steer is None else steer - grid
+        steer = self._grid_lag.now_w(grid, *taken, told=told)        # (from the moment of the batteries' own readings, #1352)
         if grid is not None:
-            self._grid_last = (grid, self._grid_taken(clock))
+            self._grid_last = (grid, taken)
         elif self._grid_last is not None:                    # missing for a reading or two: the last one stands in, that much older (#1185)
             last, (age, seen, span) = self._grid_last
             if clock - seen <= POWER_GAP_S and (age or 0.0) + clock - seen <= GRID_STALE_AFTER_S:
-                steer = self._grid_lag.now_w(last, (age or 0.0) + clock - seen, clock, span)
+                steer = self._grid_lag.now_w(last, (age or 0.0) + clock - seen, clock, span, told=told)
         self.solar_ext_w = self._ext_solar(actuals)
         rates = self._rates()
+        self.profile.away = self._away_long(now)           # the use of an empty house is no usual use (#1336)
         self._exp_table = self._export_table()
         event = self._grid_event_on()
         if event != self.grid_event:
             self.grid_event = event
-            self._log("events", "grid event started: batteries discharge and nothing charges from the grid" if event else "grid event ended")
+            self._log("events", "grid event ended" if not event else "grid event started: "
+                      + ("batteries discharge and nothing charges from the grid" if self._sends() else "nothing is sent to the batteries"))
         # (what is shown, recorded and warned about stays the reading itself)
         level = {did: self._steady.reading(did, act, mono) for did, act in actuals.items()}
         reserve_floor, backup = max(self._forecast_floor(now), self._frost_floor(now)), self.backup_active
@@ -760,7 +844,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         except Exception:  # noqa: BLE001 - without a plan the simpler rules apply
             self._log_failure("day plan", "day plan failed; using the simpler rules this cycle")
             self.day_plan = None
-        before_event = self._event_goal(now)
+        self._calibrate(now, actuals)
+        before_event, full_goal = self._event_goal(now), self._full_goal(now)
         for a in adapters:
             did, held = a.config.device_id, self._snap.devices.get(a.config.device_id)
             if held is not None and not held.release_pending and did not in self.testing and actuals[did].online and a.clung():
@@ -769,7 +854,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 self._retry_handback.add(did)           # (while paused too)
         world = World(
             now=now, settings=_replace(self.settings.engine, wear_cost=self._wear(rates), zero_import_device=self._zero_device()), schedules=self.schedules,
-            goals=self.goals + ([before_event] if before_event else []), day_plan=self.day_plan,
+            goals=self.goals + [g for g in (before_event, full_goal) if g is not None], day_plan=self.day_plan,
             export_price_now=self._export_price_now(rates, now), buyback_price=self._buyback_price(rates, now),
             # with a day plan the house's own use is in the plan, so only the level the user set is kept back from paid export
             export_keep_pct=(0 if not self.settings.engine.export_discharge else int(self.settings.export_keep_pct or 0) if self.day_plan
@@ -783,7 +868,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                            self._snap.devices[a.config.device_id].guard_held,
                            bool(a.config.extra.get("control_enabled", True)), self._has_solar(a.config),
                            heats=bool(a.config.extra.get("self_heats")) and self.heat_watch.allowed(a.config.device_id, mono),
-                           kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id),
+                           kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id), told_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0)),
                            out=bool(a.config.extra.get("control_enabled", True)) and (actuals[a.config.device_id].protected or self.link(a.config.device_id) == "offline")) for a in adapters],
             export_better=self._export_better(rates, now),
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
@@ -796,6 +881,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             price_scale=to_main_units(1000.0, self._unit(rates)) / 1000,
             cold_extra_wh=self.weather.get("extra_wh", 0.0) if self.settings.weather_boost else 0.0,
             cold_note=self.weather.get("note", ""),
+            **self._full_world(),
         )
         try:
             res = compute(world)
@@ -822,7 +908,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 # still to be handed back (it did not answer when safe mode was switched on): whatever the plan wants of it (#824)
                 st.desired, st.reason, st.guard_held = Desired(Mode.AUTO), "handing back to the battery", False
             try:
-                self._note_decision(did, a.config.name, st, actuals[did], world, res, grid, now)
+                self._note_decision(a, st, actuals[did], world, res, grid, now)
             except Exception:  # noqa: BLE001 - the decision log is for people: a bug there must not stop control of this or the next battery
                 self._log_failure(f"decision log {did}", "could not record the decision for %s", did)
             if st.desired is None:  # nothing manages it: device runs its own logic
@@ -834,9 +920,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if st.desired.mode is Mode.AUTO and st.actual.online and st.actual.could_be(Mode.AUTO) and did not in self.testing:
                 self._set_release(did, st, False)  # handed back and confirmed
             control_on = bool(a.config.extra.get("control_enabled", True))
-            handing_back = st.desired.mode is Mode.AUTO and st.release_pending     # giving a battery back is always safe to send
-            may_hand_back = handing_back and (not control_on or did in self._retry_handback or self.manager.safe)
-            if did in self.testing or ((self.paused or not control_on) and not may_hand_back):
+            if did in self.testing or ((self.paused or not control_on) and not self._may_hand_back(a, st)):
                 st.decision = None  # monitor-only / paused / being tested: read and report, never write
                 if did not in self.testing:     # nothing is being sent, so "not following" / "failed" no longer apply
                     st.unconfirmed, st.last_error = 0, None
@@ -890,7 +974,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         for a in adapters:
             did = a.config.device_id
             if (st := self._snap.devices.get(did)) is not None and a.config.extra.get("self_heats"):
-                self._watch_heating(did, st, did in res.heating and st.decision is not None, mono)
+                self._watch_heating(did, st, did in res.heating and self._told(did) is not None, mono)
 
         if not self._started:
             self._started = True
@@ -1102,8 +1186,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             st.last_command = {"at": dt_util.now().isoformat(), "mode": want.mode.value, "power_w": want.power_w, "result": "dry run: not sent"}
             self._log_unsent(did, st, "dry run", want, f"{st.reason or 'plan'}: DRY RUN: would send {what}")
             return
-        if (not a.config.caps.power_control and want.mode is not Mode.AUTO and did not in self.manager.confirmed
-                and not (self.manager.tests.get(did) or {}).get("ok")):
+        if want.mode is not Mode.AUTO and self._unproven(a):
             st.awaiting_confirm = True        # a battery whose control is unproven: the first command waits for the user
             self._log_unsent(did, st, "confirm", want, f"waiting for you to allow the first {want.mode.value} command (button on the battery's card), or pass Test control")
             return
@@ -1131,7 +1214,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             if not a.config.caps.power_control and want.mode in (Mode.CHARGE, Mode.HOLD):
                 room = want.mode is Mode.HOLD or (st.actual.soc is None or st.actual.soc < (want.target_soc or 95) - 3) and not st.actual.not_charging
                 if room:
-                    self.traces.start(did, want.mode.value, _time.time(), dt_util.now().isoformat(), st.actual.soc, st.actual.power_w,
+                    self.traces.start(did, want.mode.value, self._wall(), dt_util.now().isoformat(), st.actual.soc, st.actual.power_w,
                                       a.config.caps.max_charge_w)
                 else:
                     self.traces.cancel(did)

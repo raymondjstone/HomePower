@@ -96,6 +96,8 @@ class RenamesMixin:
                     c.meter.totals[socket_energy_key(new) + end] = kwh
             c.meter.forget(socket_energy_key(old))
             c.socket_log.move(old, new)
+            c._socket_gaps.move(old, new)
+            c.nights.move(old, new)
             self._remove_socket_entities(old)
 
     if TYPE_CHECKING:

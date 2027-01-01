@@ -19,6 +19,7 @@ from .coord_base import _LOGGER
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
 
+    from .core.advice import HouseNights
     from .core.energy import EnergyMeter
     from .core.insights import UsageHistory
     from .manager import HomePowerManager
@@ -36,6 +37,7 @@ class CoordSocketsMixin:
         meter: EnergyMeter
         usage: UsageHistory
         shown_actuals: Any
+        nights: HouseNights
 
     sockets: list[dict[str, Any]]                  # the sockets added by hand, then the meters' circuits (see _use_sockets)
     _hand_sockets: list[dict[str, Any]]
@@ -47,13 +49,13 @@ class CoordSocketsMixin:
     _socket_gaps: SteadyGaps
     _socket_last: dict[str, tuple[float, float]]   # each socket's last good reading (W) and when (monotonic)
 
-    def _init_sockets(self, data: dict[str, Any] | None) -> None:
+    def _init_sockets(self, data: dict[str, Any] | None, gaps: Any = None) -> None:
         self.sockets = []
         self._hand_sockets, self._circuits = [], []
         self.socket_readings = {}
         self._socket_last = {}
         self.socket_log = SocketLog(data)
-        self._socket_gaps = SteadyGaps()
+        self._socket_gaps = SteadyGaps(gaps)
         self._socket_reader = MeterReader(SOCKET_MAX_W)
 
     def set_sockets(self, sockets: list[dict[str, Any]]) -> None:
@@ -74,6 +76,7 @@ class CoordSocketsMixin:
         keep = {s["socket_id"] for s in self.sockets}
         for sid in {s["socket_id"] for s in was} - keep:
             self._socket_gaps.forget(sid)
+            self.nights.forget(sid)
         for s in was:
             if s.get("meter") and s["socket_id"] not in keep:
                 self.meter.forget(socket_energy_key(s["socket_id"]))

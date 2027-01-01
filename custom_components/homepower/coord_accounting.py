@@ -10,6 +10,7 @@ import time
 from datetime import datetime
 
 from .core.engine import own_charge_limit
+from .core.meter import MeterReader
 from .core.models import Actual, Desired, Mode
 from .core.insights import RECENT_WEEKS, Diverter
 from .core.rates import RateTable, to_main_units
@@ -73,6 +74,7 @@ class AccountingMixin:
         _log: Any
         _price_now: Any
         _snap: Snapshot
+        _told: Any
         _unit: Any
         adapters: list[DeviceAdapter]
         daily: DailyStats
@@ -200,6 +202,11 @@ class AccountingMixin:
             got = self._counts.get(key[6:], ({}, {}))[0].get("grid", got)
         elif way:
             got = (imp, exp) if way > 0 else (exp, imp)
+        if not way:
+            self._meter.elsewhere("imp", "exp")
+        for m, src in getattr(self, "meters", []):
+            if key != f"meter.{m['meter_id']}" and isinstance(reader := getattr(src, "reader", None), MeterReader):
+                reader.elsewhere(*(f"{m['meter_id']}:{c['key']}" for c in m["channels"] if c.get("role") == "grid"))
         new = (g_in if got[0] is None else got[0], g_out if got[1] is None else got[1])
         totals = self.meter.totals
         for end, was, now_kwh in (("grid_in", g_in, new[0]), ("grid_out", g_out, new[1])):
@@ -287,7 +294,7 @@ class AccountingMixin:
         self.daily.add(now.strftime("%Y-%m-%d"), pv_kwh=pv_in, export_kwh=g_out, import_kwh=g_in, cheap=self._is_cheap(rates, now, price),
                        pv_used_kwh=pv_used_in, battery_export_kwh=self._exported_share(actuals, grid) * sum(d_out for _in, d_out in steps.values()))
         load_w = self._house_load(seen, grid, pv or 0.0)
-        l_in, _ = self.meter.add("load", wall, load_w, bridge=gone)
+        l_in, _ = self.meter.add("load", wall, self._house_load(seen, grid, pv or 0.0, counted=True), bridge=gone, net=True)
         draw_w = self._whole_draw(seen, grid, load_w)
         port_in, _ = self.meter.add("ports", wall, None if draw_w is None or load_w is None else draw_w - load_w, bridge=gone)
         self.usage.add(now, g_in, g_out, l_in, pv_in, port_in)
@@ -335,7 +342,8 @@ class AccountingMixin:
         for did, act in actuals.items():
             self.availability.update(today, did, act.online, mono, *steps.get(did, (0.0, 0.0)))
             if act.online:
-                self.own_counters.update(today, did, act.own_kwh, (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out")))
+                self.own_counters.update(today, did, act.own_kwh, (self.meter.get(f"bat:{did}_in"), self.meter.get(f"bat:{did}_out")),
+                                         stored(did, act))
         self._account_savings(now, actuals, grid, rates, steps, g_out)
 
     def _own_for_efficiency(self, did: str, today: str) -> bool:
@@ -355,17 +363,18 @@ class AccountingMixin:
                          steps: dict[str, tuple[float, float]], g_out_kwh: float = 0.0) -> None:
         """Savings ledger (an estimate: see core/energy.py Ledger)."""
         on = {did: a for did, a in actuals.items() if a.online}
-        # Batteries told to charge from the grid: all their charging is bought. Solar-only and grid + solar ones, and
-        # batteries charging by themselves, are judged from the grid reading: whatever is imported beyond the forced
-        # charging is shared among them; with no reading their charging is counted as solar.
-        forced = {did for did, st in self._snap.devices.items() if did in on and self._grid_charging(st)}
-        forced_w = sum(max(0.0, on[d].power_w or 0.0) for d in forced)
-        # Charging a battery does from its own panels never passes the house meter and is free: only what it charges beyond
-        # its panels can have come from the grid, so only that part takes a share of the import.
-        free = {d: (max(0.0, a.power_w or 0.0), max(0.0, (a.power_w or 0.0) - max(0.0, a.pv_w or 0.0))) for d, a in on.items() if d not in forced}
-        free_np = sum(np_ for _, np_ in free.values())
+        # Charging a battery does from its own panels never passes the house meter and is free, whoever told it to charge (#1239):
+        # only what it charges beyond its panels can have come from the grid.
+        power = {d: (max(0.0, a.power_w or 0.0), max(0.0, (a.power_w or 0.0) - max(0.0, a.pv_w or 0.0))) for d, a in on.items()}
+        # Of a battery told to charge from the grid (really told: not one only planned to be) all of that is bought. Solar-only
+        # and grid + solar ones, and batteries charging by themselves, are judged from the grid reading: whatever is imported
+        # beyond the forced charging is shared among them; with no reading their charging is counted as solar.
+        forced = {did for did, st in self._snap.devices.items() if did in on and self._grid_charging(st) and self._told(did) is not None}
+        forced_w = sum(power[d][1] for d in forced)
+        free_np = sum(np_ for d, (_, np_) in power.items() if d not in forced)
         np_share = min(1.0, max(0.0, grid - forced_w) / free_np) if grid is not None and free_np > 0 else 0.0
-        shares = {d: (np_share * np_ / p if p > 0 else 0.0) for d, (p, np_) in free.items()}
+        # (told, and 0 W or no reading just now: what went in since the last cycle was bought)
+        shares = {d: (1.0 if d in forced else np_share) * np_ / p if p > 0 else float(d in forced) for d, (p, np_) in power.items()}
         # Battery energy that went out to the grid replaced no import: it earns the export price (if any) instead.
         exp_share = self._exported_share(on, grid)
         unit, price = self._unit(rates), self._price_now(rates, now)
@@ -378,11 +387,11 @@ class AccountingMixin:
         for did, act in actuals.items():
             d_in, d_out = steps.get(did, (0.0, 0.0))
             stored = act.soc / 100 * caps.get(did, 0) / 1000 if act.online and act.soc is not None and did in caps else None
-            share = 1.0 if did in forced else shares.get(did, 0.0)
+            share = shares.get(did, 0.0)
             if price is not None:
                 self._paid_per_kwh[did] = share * price      # (the battery losses' price, core/advice.py)
             saved += self.ledger.add(day, did, d_in, share, d_out, exp_share, price, exp_price, stored, first,
-                                     caps.get(did, 0) / 1000) or 0.0
+                                     caps.get(did, 0) / 1000, exp_price if self.settings.solar_at_export else 0.0) or 0.0
         self.ledger.forget(set(caps))
         # lifetime money counters (kept with the energy counters) for the 'total' sensors that Home Assistant keeps statistics of
         totals = self.meter.totals
@@ -397,12 +406,8 @@ class AccountingMixin:
         reserve_held = {a.config.device_id for a in self.adapters if not a.config.caps.power_control}
         caps = {a.config.device_id: a.config.caps for a in self.adapters}
         for did, act in actuals.items():
-            st = self._snap.devices.get(did)
-            want = st.desired if st else None
-            planned = None
-            # only what it was actually told: monitor-only, paused or under test it is sent nothing (decision None), so it is
-            # not scored against a plan it never got
-            if st is not None and want is not None and want.mode is not Mode.AUTO and st.decision is not None:
+            want, planned = self._told(did), None        # (not scored against a plan it never got)
+            if want is not None and want.mode is not Mode.AUTO:
                 pw = want.power_w
                 if pw is None and did in caps and want.mode is not Mode.HOLD:      # no power named: as fast as the battery can (#712)
                     pw = (caps[did].max_discharge_w if want.mode is Mode.DISCHARGE
@@ -502,7 +507,7 @@ class AccountingMixin:
             if act.online:
                 rec = self.traces.observe(did, wall, act.soc, act.power_w, act.mode.value if act.mode else None)
                 if rec:
-                    self._log(did, f"command result: {rec['mode']} {'worked' if rec['ok'] else 'had no effect (nearly full: not counted)' if rec.get('inconclusive') else 'had no effect'} "
+                    self._log(did, f"command result: {rec['mode']} {'worked' if rec['ok'] else 'had no effect (' + rec['inconclusive'] + ': not counted)' if rec.get('inconclusive') else 'had no effect'} "
                                    f"(peak {rec['peak_w']} W, {'reacted after ' + str(rec['reaction_s']) + ' s' if rec['ok'] else 'no reaction in 10 min'})")
 
     def _watch_pv(self, now: datetime, mono: float, actuals: dict[str, Actual]) -> None:
@@ -516,8 +521,7 @@ class AccountingMixin:
         self.shadow.forget(did)
         self.trials.pop(did, None)
         self.firmware.forget(did)
-        for devs in self.plan_log.days.values():
-            devs.pop(did, None)
+        self.plan_log.forget(did)
 
     def _learn_rates(self, adapters: list[DeviceAdapter]) -> None:
         changed = False
@@ -525,6 +529,7 @@ class AccountingMixin:
             st = self._snap.devices.get(a.config.device_id)
             if st is None or st.actual is None or a.config.caps.power_control:
                 continue
-            changed |= self.rate_learner.observe(a.config.device_id, self._grid_charging(st), st.actual.power_w, st.actual.soc)
+            changed |= self.rate_learner.observe(a.config.device_id, self._grid_charging(st) and self._told(a.config.device_id) is not None,
+                                                 st.actual.power_w, st.actual.soc)      # (told, not only planned: #1238)
         if changed:
             self.manager.charge_rates = dict(self.rate_learner.rates)

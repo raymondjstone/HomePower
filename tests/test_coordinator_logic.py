@@ -74,12 +74,13 @@ def eco_cfg(power_control=False):
 
 def bare(manager=None):
     c = Coord.__new__(Coord)
+    c._epoch = 0.0
     c.manager = manager or FakeManager()
     c.rate_learner, c.traces, c.budget = RateLearner(), CommandTrace(), CommandBudget()
     c.plan_log, c.zero_seen = PlanLog(), coordinator.ZeroSeen()
     c.pv_health = PvHealth()
     c._snap = coordinator.Snapshot()
-    c._read_fails, c._start_slow, c._slow_fail, c._reading = {}, set(), set(), {}
+    c._read_fails, c._start_slow, c._slow_fail, c._reading, c._read_said = {}, set(), set(), {}, {}
     c.last_grid = 120.0
     c.last_result = types.SimpleNamespace(heating=set())
     c._log = lambda *a, **k: None
@@ -88,6 +89,8 @@ def bare(manager=None):
     c.settings = types.SimpleNamespace(dry_run=False, cooldown_s=120, rates_unit="main")
     from hp.core.sanity import HoldWatch
     c.hold_watch = HoldWatch(after_s=60)
+    from hp.core.calibrate import Calibration
+    c.calibration = Calibration()
     return c
 
 
@@ -107,6 +110,71 @@ def test_effective_config_uses_the_measured_rate_and_drops_charge_that_does_not_
     assert Mode.CHARGE in c._effective_config(cfg).caps.supported_modes
     anker = eco_cfg(power_control=True)
     assert c._effective_config(anker) is anker                       # batteries with a power setpoint are left alone
+
+
+def test_the_decision_log_marks_only_what_is_not_sent():
+    """Why it did that (#1246): an order that waits, or is only planned, is marked; giving a battery back is sent whatever is off."""
+    c = bare()
+    c._retry_handback = set()
+    c.manager.safe = False
+    c.__class__ = type("Logs", (type(c),), {"paused": False})
+    cfg, on = eco_cfg(), Actual(online=True, soc=40, power_w=0, mode=Mode.AUTO)
+    a = FakeAdapter(cfg, on)
+    st = coordinator.DeviceStatus(actual=on, reason="schedule x")
+
+    def said(mode, act=on, **over):
+        st.desired = None if mode is None else Desired(mode, 2000 if mode is Mode.CHARGE else None)
+        kept = {k: getattr(c, k) for k in over}
+        for k, v in over.items():
+            setattr(c, k, v)
+        try:
+            return c._why_unsent(a, st, act)
+        finally:
+            for k, v in kept.items():
+                setattr(c, k, v)
+    dry = types.SimpleNamespace(dry_run=True)
+    assert said(None) == "" and said(Mode.CHARGE) == "waiting"                              # its first command waits to be allowed
+    assert said(Mode.CHARGE, Actual(online=True, soc=40, power_w=0, protected=True)) == "protected"
+    c.manager.confirmed.add("e")
+    assert said(Mode.CHARGE) == "" and said(Mode.CHARGE, paused=True) == "paused" and said(Mode.CHARGE, settings=dry) == "test_run"
+    assert said(Mode.AUTO, settings=dry) == "" and said(Mode.AUTO, paused=True) == "paused"
+    off = Actual(online=False)                                                              # nothing reaches it (#1274)
+    assert said(Mode.CHARGE, off) == "offline" and said(Mode.CHARGE, off, paused=True) == "paused" and said(Mode.AUTO, off) == ""
+    for _ in range(c.budget.limit):
+        assert said(Mode.CHARGE) == "" and c.budget.allow("e", f"{coordinator.dt_util.now():%Y-%m-%d}", False)
+    assert said(Mode.CHARGE) == "limit" and said(Mode.AUTO) == ""                           # today's commands are used up
+    st.last_applied = Desired(Mode.CHARGE, 2000)
+    assert said(Mode.CHARGE) == "" and said(Mode.HOLD) == "limit"                           # (the last of them is what it does)
+    c.budget._n.clear()
+    st.release_pending = True
+    assert said(Mode.AUTO, off) == "offline"
+    assert said(Mode.AUTO, paused=True) == "paused" and said(Mode.AUTO, paused=True, _retry_handback={"e"}) == ""
+    cfg.extra["control_enabled"] = False
+    assert said(Mode.AUTO) == "" and said(Mode.CHARGE) == "monitor_only"
+    st.release_pending = False                                                              # (nothing to give back)
+    assert said(Mode.AUTO) == "monitor_only"
+
+
+def test_an_order_given_before_a_battery_went_offline_is_not_logged_again():
+    """A battery that goes offline keeps the order it was given: only one it was never given is marked as not sent (#1274)."""
+    c = bare()
+    c._retry_handback, c.why, c._why_sig = set(), [], {}
+    c.manager.safe = False
+    c.manager.confirmed.add("e")
+    c.__class__ = type("Logs", (type(c),), {"paused": False})
+    c._price_now = lambda *a: None
+    a, on, off = FakeAdapter(eco_cfg(), Actual(online=True, soc=40, power_w=0)), Actual(online=True, soc=40, power_w=0), Actual(online=False)
+    world = types.SimpleNamespace(rates=None, cheap_now=False, backup_active=False, away=False, forecast_kwh=None, reserve_floor_pct=0, solar_ceiling={})
+    st = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 2000), reason="schedule x")
+    note = lambda act: c._note_decision(a, st, act, world, types.SimpleNamespace(notes=[]), None, coordinator.dt_util.now())
+    note(on), note(off), note(on)
+    assert [w["unsent"] for w in c.why] == [""]
+    note(off)
+    st.desired, st.reason = Desired(Mode.HOLD), "schedule y"                     # a new one, that it never got
+    note(off), note(off)
+    assert [w["unsent"] for w in c.why] == ["", "offline"]
+    note(on)                                                                    # it answers again: told now
+    assert [w["unsent"] for w in c.why] == ["", "offline", ""]
 
 
 def test_the_first_command_to_an_unproven_battery_waits_for_the_user():
@@ -173,6 +241,16 @@ def test_plan_is_recorded_for_the_chart():
     assert rows["12:00"] == [1500, 1400] and rows["12:30"] == [None, -200]
     mrows = {r[0][11:16]: r[1:] for r in c.plan_log.view("m", now.replace(minute=40))["rows"]}
     assert mrows["12:00"] == [None, 0]                            # not scored against a plan it never got
+    st.desired, st.decision = Desired(Mode.CHARGE, 1500), Decision.SKIP_PROTECTED      # its own protection, or a power cut: sent nothing (#1232)
+    c._record_plan(now.replace(hour=11), {"e": Actual(online=True, power_w=-900, protected=True)})
+    assert c.plan_log.view("e", now.replace(hour=11))["rows"][-1][1:] == [None, -900]
+    st.decision, c.settings = Decision.APPLY, types.SimpleNamespace(dry_run=True)       # a test run only says what it would send (#1237)
+    c._record_plan(now.replace(hour=9), {"e": Actual(online=True, power_w=-800)})
+    c.settings, st.awaiting_confirm = types.SimpleNamespace(dry_run=False), True         # nor is it sent before the user allows the first command
+    c._record_plan(now.replace(hour=10), {"e": Actual(online=True, power_w=-700)})
+    st.awaiting_confirm = False
+    assert [c.plan_log.view("e", now.replace(hour=h))["rows"][-1][1:] for h in (9, 10)] == [[None, -800], [None, -700]]
+    st.decision = Decision.OK
     st.desired = Desired(Mode.HOLD)
     c.adapters = [types.SimpleNamespace(config=types.SimpleNamespace(device_id="e", caps=types.SimpleNamespace(power_control=False)))]
     c._record_plan(now.replace(hour=13), {"e": Actual(online=True, power_w=300)})     # Held through its reserve: its panels charge it
@@ -384,6 +462,34 @@ def test_auto_price_unit_is_decided_by_the_whole_table():
     pounds = [Slot(t0, t0 + timedelta(minutes=30), 0.035), Slot(t0 + timedelta(minutes=30), t0 + timedelta(minutes=60), 0.30)]
     assert coordinator.HomePowerCoordinator._unit(types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="auto", export_price=0.04, export_rates_entity=""), _rates_entity=lambda: ""), RateTable(pounds)) == "main"
     assert coordinator.HomePowerCoordinator._unit(types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="pence", export_price=None)), None) == "pence"
+
+
+def test_in_a_currency_of_small_units_five_or_more_a_kwh_is_a_price_not_pence(monkeypatch):
+    """6.50 Kč a kWh was read as 0.065 (#1303)."""
+    from hp.core.rates import RateTable
+    from hp.core.settings import build
+
+    def unit(symbol, **typed):
+        me = types.SimpleNamespace(settings=build({"currency": symbol, **typed}), _rates_entity=lambda: "",
+                                   hass=types.SimpleNamespace(states={}), _exp_table=None)
+        return coordinator.HomePowerCoordinator._unit(me, RateTable(peak=typed["price_peak"], offpeak=typed["price_offpeak"]))
+    for symbol in ("Kč", "¥", "HUF"):
+        assert unit(symbol, price_peak=6.5, price_offpeak=3.0, export_price=1.5) == "main", symbol
+    for symbol in ("£", "€", "kr", "zł"):
+        assert unit(symbol, price_peak=28.0, price_offpeak=7.0, export_price=15.0) == "pence", symbol
+    typed, right = (28, 7, 15, 2), (28.0, False, 28.0, 15.0, 2.0)
+    assert _priced(monkeypatch, None, typed, 100.0, currency="Kč") == right              # a sensor that names no unit
+    assert _priced(monkeypatch, "CZK/kWh", typed, 100.0, currency="Kč") == right          # one that does
+    assert _priced(monkeypatch, "", typed, 100.0, listed=False, currency="¥") == right
+    # blank prices filled from the price history of such a sensor: as they are, not times 100
+    from datetime import datetime, timezone
+    from hp.core.rates import Slot
+    t = {"offpeak": 3.0, "peak": 6.5, "dear": None, "cheap_windows": []}
+    now = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    for symbol, k in (("Kč", 1), ("£", 100)):
+        me = types.SimpleNamespace(settings=build({"currency": symbol}), hass=types.SimpleNamespace(states={}))
+        got = coordinator.HomePowerCoordinator._fill(me, t, "sensor.now", [Slot(now, now, 6.5)], None, None, None, None, None, [], [])
+        assert got[:2] == (6.5 * k, 3.0 * k), (symbol, got)
 
 
 def test_a_device_reading_with_nan_is_cleaned_before_the_engine_sees_it():
@@ -843,6 +949,7 @@ def test_one_battery_that_cannot_be_shown_does_not_blank_the_view_for_the_others
     out = c.devices_view()
     assert out["good"]["online"] and out["good"]["soc"] == 55.0 and "view_error" not in out["good"]
     assert out["bad"] == {**out["bad"], "online": False, "view_error": True}
+    assert set(c.devices_view(only="good")) == {"good"}
 
 
 def test_one_battery_whose_alerts_fail_does_not_silence_the_others(monkeypatch):
@@ -1256,6 +1363,38 @@ def test_a_read_ending_in_a_cancellation_of_the_drivers_own_is_a_failed_read_not
     assert got.online is False and "CancelledError" in c._read_fails["e"]
 
 
+def test_a_battery_failing_on_and_off_warns_once_an_hour(caplog, monkeypatch):
+    # #1329: the same warning and traceback was logged at each drop, hundreds of times a day
+    import logging
+    c = bare()
+    c.testing, c._started = set(), True
+    clock = [1000.0]
+    monkeypatch.setattr(coordinator, "_time", types.SimpleNamespace(monotonic=lambda: clock[0], time=lambda: clock[0]))
+
+    class Flaky(FakeAdapter):
+        err: Exception | None = None
+
+        async def read(self):
+            if self.err is not None:
+                raise self.err
+            return Actual(online=True, soc=50.0)
+    a = Flaky(eco_cfg(), None)
+
+    def drop(err, at):
+        clock[0], a.err = at, err
+        assert not asyncio.run(c._read(a)).online and "x" in c._read_fails["e"]
+        a.err = None
+        assert asyncio.run(c._read(a)).online and not c._read_fails
+    with caplog.at_level(logging.DEBUG):
+        for at in (1000.0, 1100.0, 4599.0, 4600.0):
+            drop(ValueError("x1"), at)
+        drop(KeyError("x2"), 4610.0)                     # another kind of error: at once
+        drop(ValueError("x3"), 4620.0)                   # and the two by turns: not each time
+        drop(KeyError("x2"), 4630.0)
+    levels = [r.levelname for r in caplog.records if "could not read it" in r.getMessage()]
+    assert levels == ["WARNING", "DEBUG", "DEBUG", "WARNING", "WARNING", "DEBUG", "DEBUG"], levels
+
+
 def test_a_read_says_whether_zero_degrees_is_a_real_reading():
     # #994: whole degrees pass through 0 on the way down; a register with no value reads 0 as well
     c = bare()
@@ -1532,6 +1671,7 @@ def test_energy_nothing_buys_back_is_sold_only_for_a_good_price():
                              settings=Settings(export_discharge=True))).reasons["a"]
     assert "sold above 0.146, as it is not simply bought back" in why(plan), why(plan)
     sells[0] = 0.1
+    c.__class__ = type("AtHome", (type(c),), {"away": False})
     goal = Goal("g", frozenset(), 90, time(7))
     for goals, schedules, days in (([goal], [], {}), ([], [ScheduleEntry("s", "a", time(1), time(5), Desired(Mode.CHARGE, 3000))], {}),
                                    ([], [], {"2026-11-15": {"charged": 5.0, "grid": 4.0}})):
@@ -1539,6 +1679,27 @@ def test_energy_nothing_buys_back_is_sold_only_for_a_good_price():
         plan = c._day_plan(table, t0, act)
         assert plan.export_now_w > 0 and plan.sell_above == plan.threshold, (goals, schedules, days)
     assert "buying back costs 0.020" in why(plan)
+    # nor does a schedule that will not run (its date gone, out of season, on other days), or one for batteries it does nothing to (#1240)
+    c.goals, c.ledger = [], Ledger({})
+    every = dict(id="s", device_ids=frozenset(), start=time(1), end=time(5), desired=Desired(Mode.CHARGE, 3000))
+    day = t0.date()
+    for more, want in (({}, True), ({"on_date": day - timedelta(days=7)}, False), ({"on_date": day + timedelta(days=1)}, True),
+                       ({"on_date": day + timedelta(days=9)}, False), ({"season_start": (6, 1), "season_end": (8, 31)}, False),
+                       ({"days": frozenset({(day.weekday() + 4) % 7})}, False), ({"enabled": False}, False), ({"source": "solar"}, False),
+                       ({"presence": "away"}, False), ({"presence": "home"}, True)):
+        c.schedules = [ScheduleEntry(**{**every, **more})]
+        assert c._refills(t0) is want and c._grid_refills(t0)[1] is want, more
+    kept, c.schedules = c.adapters, [ScheduleEntry(**every)]
+    for extra, modes, want in (({"control_enabled": False}, frozenset(Mode), False), ({}, frozenset({Mode.AUTO, Mode.HOLD}), False), ({}, frozenset(Mode), True)):
+        c.adapters = [types.SimpleNamespace(config=DeviceConfig("a", "a", "x", Capabilities(5000, 3000, 3000, 10, modes), extra=extra))]
+        c.goals = []
+        assert c._refills(t0) is want, (extra, modes)
+        c.goals, c.schedules = [goal], []
+        assert c._refills(t0) is want, (extra, modes)
+        c.goals, c.schedules = [], [ScheduleEntry(**every)]
+    c.schedules = [ScheduleEntry(**{**every, "device_ids": frozenset({"gone"})})]
+    assert c._refills(t0) is False
+    c.adapters = kept
     # a goal that charges less for the coming sun does not buy it back either (#919): not without a forecast, nor beside one that does
     sunny = Goal("s", frozenset(), 90, time(7), use_forecast=True)
     c.schedules, c.ledger = [], Ledger({"2026-11-15": {"charged": 5.0, "grid": 4.0}})
@@ -1813,3 +1974,283 @@ def test_keeping_energy_for_dearer_hours_counts_the_solar_forecast_in_when_asked
     for goals, ceilings, want in (([], {}, "none"), ([goal], {}, "grid"), ([goal], room, "rest"), ([sunny], {}, "rest")):
         c.goals, c.solar_room = goals, ceilings
         assert c._sun_refill(t0) == want, (goals, ceilings)
+
+
+def test_a_price_list_is_read_again_only_when_it_may_have_changed(monkeypatch):
+    from datetime import datetime, timezone
+    from hp import coord_prices
+    from hp.core.rates import RateTable, Slot
+    clock, reads, real = [1000.0], [], coord_prices.parse_rates
+    monkeypatch.setattr(coord_prices, "_time", types.SimpleNamespace(monotonic=lambda: clock[0]))
+    monkeypatch.setattr(coord_prices, "parse_rates", lambda *a: reads.append(1) or real(*a))
+    parsed = coordinator.HomePowerCoordinator._parsed
+    rows = [{"start": "2026-11-18T00:00:00+00:00", "end": "2026-11-18T00:30:00+00:00", "value": 0.1}]
+    st, me = types.SimpleNamespace(state="0.1", attributes={"rates": rows}), types.SimpleNamespace()
+    first = parsed(me, "sensor.a", st)
+    first.clear()                                             # what is handed out is the caller's own
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.1] and len(reads) == 1
+    rows[0]["value"] = 0.2                                    # changed in place: seen within a minute
+    clock[0] += coord_prices.PARSED_FOR_S
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.2] and len(reads) == 2
+    st = types.SimpleNamespace(state="0.1", attributes={"rates": [{**rows[0], "value": 0.3}]})      # a new state: at once
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.3] and len(reads) == 3
+    assert parsed(me, "sensor.b", types.SimpleNamespace(state="1", attributes={})) == []
+    assert [x.price for x in parsed(me, "sensor.a", st)] == [0.3] and len(reads) == 4
+
+    # and the unit is worked out once for a table, again when the sensor says another one
+    asked, real_unit = [], coord_prices.unit_of
+    monkeypatch.setattr(coord_prices, "unit_of", lambda *a: asked.append(1) or real_unit(*a))
+    states = {"sensor.a": types.SimpleNamespace(state="0.1", attributes={})}
+    me = types.SimpleNamespace(settings=types.SimpleNamespace(rates_unit="auto", export_price=None, export_rates_entity=""),
+                               _rates_entity=lambda: "sensor.a", hass=types.SimpleNamespace(states=states))
+    t0 = datetime(2026, 11, 18, tzinfo=timezone.utc)
+    table, unit = RateTable([Slot(t0, t0.replace(hour=1), 0.1)]), coordinator.HomePowerCoordinator._unit
+    assert unit(me, table) == unit(me, table) == "main" and len(asked) == 1
+    states["sensor.a"] = types.SimpleNamespace(state="10", attributes={"unit_of_measurement": "p/kWh"})
+    assert unit(me, table) == "pence" and len(asked) == 2
+    assert unit(me, RateTable(table.slots)) == "pence" and unit(me, None) == "pence" and len(asked) == 4
+
+
+def test_a_month_that_is_over_is_reported_once_a_day(monkeypatch):
+    from datetime import datetime
+    from hp import coord_alerts
+    from hp.core import monthly
+    asked, real = [], monthly.month_report
+    monkeypatch.setattr(monthly, "month_report", lambda m, *a: asked.append(m) or real(m, *a))
+    days = {f"2026-{m:02d}-05": {"value": 2.0, "cost": 1.0, "discharged": 3.0} for m in (9, 10, 11)}
+    co2 = {"2026-10": 7.0}
+    me = types.SimpleNamespace(adapters=[], ledger=types.SimpleNamespace(days=days), daily=types.SimpleNamespace(days={}),
+                               settings=types.SimpleNamespace(currency="£"), month_archive=types.SimpleNamespace(months={}), carbon_month_kg=co2.get)
+    def reports(day):
+        return coord_alerts.AlertsMixin.monthly_reports(me, datetime(2026, 11, day, 12))
+    days["2027-11-05"] = dict(days["2026-11-05"])       # written while the clock was a year ahead: no month of its own yet
+    first = reports(6)
+    assert [r["month"] for r in first] == ["2026-11", "2026-10", "2026-09"] == asked and first[1]["co2_kg"] == 7.0
+    asked.clear()
+    co2.clear()                                         # (the CO2 report switched off: not left in what was kept)
+    days["2026-11-05"]["value"] = 5.0
+    again = reports(6)
+    assert asked == ["2026-11"] and again[0]["saved"] == 4.0 and "co2_kg" not in again[1]
+    asked.clear()
+    me.month_archive.months["2026-10"] = {"days": 1}    # its kept report is another one now
+    reports(6)
+    assert asked == ["2026-11", "2026-10"]
+    asked.clear()
+    me.settings.currency = "€"
+    assert "€" in reports(6)[2]["text"] and len(asked) == 3
+    asked.clear()
+    reports(7)
+    assert len(asked) == 3
+
+
+def _priced(monkeypatch, unit, typed, scale=1.0, listed=True, export=None, now=0.28, **more):
+    """A coordinator's prices with a rates sensor (7p from 00:30 to 05:30, else 28p; `unit`, figures x `scale`) and typed ones:
+    (now, cheap now, 26 hours on, export, wear), in pounds."""
+    from datetime import datetime, timedelta, timezone
+    from hp.coord_prices import PricesMixin
+    noon = datetime(2026, 11, 10, 12, tzinfo=timezone.utc)
+    dt = PricesMixin._base_rates.__globals__["dt_util"]
+    attrs = {"unit_of_measurement": unit} if unit else {}
+    if listed:
+        attrs["rates"] = [{"start": (noon + timedelta(minutes=30 * i - 720)).isoformat(), "value_inc_vat": (0.07 if 1 <= i < 11 else 0.28) * scale}
+                          for i in range(48)]
+    states = {"sensor.in": types.SimpleNamespace(state=str(now * scale), attributes=attrs)}
+    if export:
+        states["sensor.out"] = types.SimpleNamespace(state="unknown", attributes={"unit_of_measurement": export})
+    me = PricesMixin.__new__(PricesMixin)
+    me.hass, me.manager = types.SimpleNamespace(states=states), types.SimpleNamespace(anker=None)
+    me.tariff_bands = me._tariff = me._tariff_key = me._exp_table = None
+    me._price_lists, me._prices_seen, me._dispatch_last, me._event_seen = {}, {}, ("", []), {}
+    from hp.core.settings import build
+    me.settings = build({"rates_entity": "sensor.in", "export_rates_entity": "sensor.out" if export else "", "offpeak_start": "00:30",
+                         "offpeak_end": "05:30", **dict(zip(("price_peak", "price_offpeak", "export_price", "wear_cost"), typed)), **more})
+    monkeypatch.setattr(dt, "now", lambda tz=None: noon)
+    monkeypatch.setattr(dt, "utcnow", lambda: noon, raising=False)
+    r = me._base_rates()
+    p = me._price_now(r, noon)
+    return tuple(x if x is None or isinstance(x, bool) else round(x, 5) for x in (
+        p, me._is_cheap(r, noon, p), me._price_now(r, noon + timedelta(hours=26)), me._export_price_now(r, noon), me._wear(r)))
+
+
+def test_prices_typed_in_another_unit_than_the_sensors_are_read_in_their_own(monkeypatch):
+    def priced(*a, **k):
+        return _priced(monkeypatch, *a, **k)
+    pence, pounds, right = (28, 7, 15, 2), (0.28, 0.07, 0.15, 0.02), (0.28, False, 0.28, 0.15, 0.02)
+    for listed in (True, False):
+        for unit, scale in (("GBP/kWh", 1.0), ("p/kWh", 100.0), ("GBP/MWh", 1000.0)):
+            for typed in (pence, pounds):
+                assert priced(unit, typed, scale, listed) == right, (unit, typed, listed)
+    # a sensor that names no unit: its own list tells, whatever is typed beside it
+    for typed in (pence, pounds):
+        assert priced(None, typed, 1.0) == right and priced(None, typed, 100.0) == right, typed
+    assert priced(None, pounds, 100.0, listed=False) == right
+    # ... or the export sensor's unit
+    assert priced(None, pence, 1.0, listed=False, export="GBP/kWh") == right
+    # only an export price typed; nothing typed
+    assert priced("GBP/kWh", (None, None, 15)) == (0.28, False, None, 0.15, 0.0)
+    assert priced("GBP/kWh", ()) == (0.28, False, None, None, 0.0)
+    # only the wear typed: a few pence, never £2 a kWh, nor a fiftieth of a penny
+    for unit, scale in (("GBP/kWh", 1.0), ("p/kWh", 100.0)):
+        for wear in (2, 0.02):
+            assert priced(unit, (None, None, None, wear), scale)[4] == 0.02, (unit, wear)
+    assert priced("p/kWh", (None, None, None, 0.5), 100.0)[4] == 0.005 and priced("HUF/kWh", (None, None, None, 5), 100.0)[4] == 5.0
+    # where a kWh costs 5 or more of the main unit, a typed 36 is that; so is a plain 4.1 anywhere
+    assert priced("HUF/kWh", (36, 20, 15, 2), 100.0) == (28.0, False, 36.0, 15.0, 2.0)
+    assert priced("GBP/kWh", (4.1, 2))[2] == 4.1
+    # Settings > Rates are in: as chosen, for all of them
+    assert priced("GBP/kWh", pounds, rates_unit="main") == right and priced("p/kWh", pence, 100.0, rates_unit="pence") == right
+
+
+def test_the_currency_chosen_tells_when_the_sensor_is_not_there_to():
+    from hp.coord_prices import typed_scale
+    s = types.SimpleNamespace(price_peak=36, export_rates_entity="", currency="Ft")
+    me = types.SimpleNamespace(settings=s, _rates_entity=lambda: "sensor.in", hass=types.SimpleNamespace(states={}),
+                               _prices_seen={"sensor.in": ([], "main")})
+    assert typed_scale(me, []) == 1.0           # (gone, its last prices in main units: forints here)
+    s.currency = "£"
+    assert typed_scale(me, []) == 0.01
+
+
+def test_an_export_sensor_that_names_no_unit_beside_an_import_sensor_that_does():
+    from datetime import datetime, timedelta, timezone
+    from hp.core.rates import RateTable, Slot
+    t0 = datetime(2026, 11, 18, tzinfo=timezone.utc)
+
+    def day(price, n=48):
+        return RateTable([Slot(t0 + timedelta(minutes=30 * i), t0 + timedelta(minutes=30 * i + 30), price) for i in range(n)])
+
+    def sells(unit, imp, out):
+        c = bare()
+        c.settings = types.SimpleNamespace(rates_unit="auto", export_rates_entity="sensor.out", export_price=None, currency="£")
+        c._rates_entity = lambda: "sensor.in"
+        c.hass = types.SimpleNamespace(states={"sensor.in": types.SimpleNamespace(state="1", attributes={"unit_of_measurement": unit})})
+        c._exp_table = out
+        return c._export_price_now(day(imp), t0)
+    assert sells("GBP/kWh", 0.28, day(15.0)) == sells("GBP/kWh", 0.28, day(15.0, 1)) == 0.15
+    assert sells("p/kWh", 28.0, day(0.15)) == sells("p/kWh", 28.0, day(15.0)) == sells("GBP/kWh", 0.28, day(0.15)) == 0.15
+    assert sells("p/kWh", 28.0, day(0.5, 1)) == 0.005           # half a penny for this half-hour, for all one price can tell
+
+
+def test_only_what_a_battery_was_told_teaches_its_charging_rate():
+    """#1238: one that is only read, paused or in a test run charges as it likes (from its panels, say): that is no rate."""
+    from hp.core.reconcile import Decision
+    c = bare()
+    eco = types.SimpleNamespace(config=DeviceConfig("e", "E", "x", Capabilities(5000, 3000, 0, 10, frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), False)))
+    st = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE), reason="goal 'g'", actual=Actual(online=True, soc=40, power_w=900))
+    c._snap.devices["e"] = st
+    for decision, dry in ((None, False), (Decision.APPLY, True), (Decision.SKIP_PROTECTED, False)):
+        st.decision, c.settings = decision, types.SimpleNamespace(dry_run=dry)
+        for _ in range(10):
+            c._learn_rates([eco])
+        assert "e" not in c.rate_learner.rates, (decision, dry, c.rate_learner.rates)
+    st.decision, st.actual, c.settings = Decision.OK, Actual(online=True, soc=40, power_w=2800), types.SimpleNamespace(dry_run=False)
+    for _ in range(10):
+        c._learn_rates([eco])
+    assert c.rate_learner.rates["e"] == 2800
+
+
+def test_what_a_battery_takes_from_its_own_panels_is_never_booked_as_bought():
+    """#1239: neither one that was only going to be told to charge, nor the panels' part of one that was."""
+    from hp.core.energy import Ledger
+    from hp.core.reconcile import Decision
+
+    def share(decision, power, pv, grid, other=None, dry=False, at_export=None):
+        c = bare()
+        c.ledger, c.meter, c._paid_per_kwh = Ledger(), types.SimpleNamespace(totals={}), {}
+        c.settings = types.SimpleNamespace(dry_run=dry, solar_at_export=bool(at_export))
+        c.adapters = [types.SimpleNamespace(config=DeviceConfig(d, d, "x", Capabilities(5000, 3000, 3000))) for d in "ab"]
+        c._unit, c._price_now, c._export_price_now, c._cheapest_price = (lambda r: "main"), (lambda r, n: 1.0), (lambda r, n: 0.0), (lambda r, n: 0.1)
+        acts = {"a": Actual(online=True, soc=50, power_w=power, pv_w=pv)}
+        c._snap.devices["a"] = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, 3000), reason="goal 'g'", actual=acts["a"], decision=decision)
+        if other is not None:
+            acts["b"] = Actual(online=True, soc=50, power_w=other, pv_w=0)
+        if at_export is not None:         # what half a kWh of solar put in is counted at, with export at 0.2
+            c._export_price_now = lambda r, n: 0.2
+            c._account_savings(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), {"a": replace(acts["a"], soc=0)}, grid, None, {})
+            c._account_savings(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), {"a": replace(acts["a"], soc=10)}, grid, None, {"a": (0.5, 0.0)})
+            return round(c.ledger.stores["a"][0] * c.ledger.stores["a"][1], 6)
+        c._account_savings(datetime(2026, 6, 1, 12, tzinfo=timezone.utc), acts, grid, None, {})
+        return [round(c._paid_per_kwh[d], 3) for d in acts]          # (at a price of 1: the part bought)
+    assert share(Decision.OK, 2000, None, 2500) == [1.0]             # told to: bought
+    assert share(Decision.OK, 2000, 0, -500) == [1.0]                # (whatever the house's solar does meanwhile)
+    assert share(None, 900, 900, 0, at_export=False) == 0.0 and share(None, 900, 900, 0, at_export=True) == 0.1      # free, or not sold (#1304)
+    assert share(None, 900, 900, 300) == [0.0]                       # monitor-only, on its own panels: free, whatever the house buys
+    assert share(Decision.APPLY, 900, 900, 300, dry=True) == [0.0]
+    assert share(Decision.SKIP_PROTECTED, 900, 900, 300) == [0.0]
+    assert share(None, 2000, 0, 1000) == [0.5]                       # by itself, from the grid: judged from the grid reading
+    assert share(Decision.OK, 3000, 2000, 1500) == [round(1 / 3, 3)]      # told to, and its panels give two thirds of it
+    assert share(Decision.OK, 1500, 2000, 0) == [0.0]
+    assert share(Decision.OK, 0, None, 500) == [1.0] == share(Decision.OK, None, None, 500) and share(None, 0, None, 500) == [0.0]
+    assert share(Decision.OK, 3000, 2000, 2000, other=1000) == [round(1 / 3, 3), 1.0]     # and the rest of the import is the other's
+
+
+def test_the_grids_counter_back_from_a_moment_away_counts_nothing_twice():
+    """#1307: what it counted while away comes in when it is back, unless another source counted the grid meanwhile."""
+    from hp.core.energy import EnergyMeter
+    from hp.core.meter import MeterReader
+
+    def run(own_meter, fallback):
+        c = bare()
+        c.meter, c._meter, c._counts, reader = EnergyMeter(), MeterReader(), {}, MeterReader()
+        cfg = {"meter_id": "m", "channels": [{"key": "g", "role": "grid"}, {"key": "s", "role": "solar"}]}
+        c.meters = [(cfg, types.SimpleNamespace(reader=reader)), ({"meter_id": "n", "channels": []}, types.SimpleNamespace())] if own_meter else []
+        total = 0.0
+        for t, count, power in ((0, 5.0, 0.0), (10, 5.1, 0.0), (20, None, 0.3), (30, 5.5, 0.0)):
+            state = "unavailable" if count is None else str(count)
+            away = count is None
+            c.grid_source_key = ("glow" if fallback else "") if away else "meter.m" if own_meter else "sensor"
+            c._grid_counter = 0 if away or own_meter else 1
+            if own_meter:
+                reader.read("m:g", state, "kWh", float(t)), reader.read("m:s", state, "kWh", float(t))
+                up = reader.take_kwh("m:g")
+                c._counts = {} if up is None else {"m": ({"grid": (up, 0.0)}, {})}
+            else:
+                c._meter.read("imp", state, "kWh", float(t))
+            total += c._grid_counted(power if fallback else 0.0, 0.0)[0]
+        reader.read("m:s", "5.5", "kWh", 40.0)
+        return round(total, 3), round(reader.take_kwh("m:s") or 0.0, 3)
+    assert run(False, False)[0] == 0.5 and run(False, True)[0] == 0.4         # 0.1, then 0.4 on its return, or the other's 0.3
+    assert run(True, False) == (0.5, 0.5) and run(True, True) == (0.4, 0.5)   # (the solar beside it is counted nowhere else)
+
+
+def test_a_forecast_sensor_not_refreshed_since_midnight_speaks_of_the_day_before():
+    """#1345: Forecast.Solar's sensors are refreshed once an hour: at 00:30 "today" was yesterday's forecast, and was kept as today's."""
+    C, day = coordinator.HomePowerCoordinator, lambda d: f"2026-11-{d:02d}"
+    at = lambda d, h, m=30: datetime(2026, 11, d, h, m, tzinfo=timezone.utc)
+    states = {}
+
+    def given(now, kwh, refreshed, attr="last_reported"):
+        states.update({k: types.SimpleNamespace(**{"state": str(v), "attributes": {"unit_of_measurement": "kWh"}, attr: refreshed}) for k, v in kwh.items()})
+        return C._forecast_as_given(me, now)
+    me = types.SimpleNamespace(manager=types.SimpleNamespace(forecast_days={}), hass=types.SimpleNamespace(states=types.SimpleNamespace(get=states.get)),
+                               settings=types.SimpleNamespace(forecast_entity=""), _forecast_entities=lambda: {"today": ["t"], "tomorrow": ["m"]})
+    for name in ("_kwh", "_forecast_kwh", "_since_midnight"):
+        setattr(me, name, types.MethodType(getattr(C, name), me))
+    assert given(at(10, 23), {"t": 3, "m": 9}, at(10, 22)) == {day(10): 3.0, day(11): 9.0}
+    assert given(at(11, 0), {"t": 3, "m": 9}, at(10, 23)) == {day(11): 9.0}                  # (not 3: and nothing is known of the 12th yet)
+    assert given(at(11, 1), {"t": 8, "m": 5}, at(11, 1, 5), "last_updated") == {day(11): 8.0, day(12): 5.0}
+    assert given(at(12, 2), {"t": 8, "m": 5}, at(11, 23), "last_updated") == {day(12): 5.0}
+    assert given(at(12, 3), {"t": 4, "m": 6}, at(11, 23)) == {day(12): 4.0, day(13): 6.0}      # one that is never refreshed at night: as it stands
+    me._forecast_entities, me.settings.forecast_entity = (lambda: {"today": [], "tomorrow": []}), "m"
+    me.manager.forecast_days.clear()
+    assert given(at(20, 0), {"m": 7}, at(19, 23)) == {day(20): 7.0}                            # the sensor chosen in Settings, which is "tomorrow"
+    assert given(at(20, 1), {"m": 2}, at(20, 1, 0)) == {day(20): 7.0, day(21): 2.0}
+
+
+def test_an_order_its_own_reading_does_not_show_yet():
+    """(#1352)"""
+    st = types.SimpleNamespace(last_apply=100.0, last_applied=Desired(Mode.DISCHARGE, 800))
+    c = types.SimpleNamespace(_snap=types.SimpleNamespace(devices={"a": st}))
+    told = lambda at: Coord._told_since(c, "a", at)  # noqa: E731
+    assert told(90.0) == told(40.0) == 800 and told(100.5) is None       # read after it: shown already
+    assert told(39.0) is None                                            # a battery that says nothing for so long is not waited for
+    st.last_applied = Desired(Mode.CHARGE, 700)
+    assert told(90.0) == -700
+    st.last_applied = Desired(Mode.HOLD)
+    assert told(90.0) == 0
+    st.last_applied = Desired(Mode.AUTO, 800)
+    assert told(90.0) is None
+    st.last_applied = Desired(Mode.CHARGE)
+    assert told(90.0) is None
+    st.last_applied = None
+    assert told(90.0) is None and Coord._told_since(c, "gone", 90.0) is None

@@ -26,7 +26,10 @@ export default (U) => {
     if (this.live.backup) {
       const by = { storm: _t("plan.backup_on_storm"),
                    outage: _t("plan.backup_on_outage") }[this.live.backup_by];
-      out.push(`<div class="banner info">${_t("plan.backup_mode_is_on_batteries_are")}${by ? " " + by : ""}</div>`);
+      // nothing is sent to the batteries: said, not that they are topped up (#1244)
+      const idle = this.live.paused ? _t("plan.backup_idle_paused") : (this.data.settings || {}).dry_run ? _t("plan.backup_idle_test_run")
+        : !this.data.devices.length || this.data.devices.some((d) => d.control_enabled !== false) ? "" : _t("plan.backup_idle_monitor_only");
+      out.push(`<div class="banner ${idle ? "warn" : "info"}">${idle || _t("plan.backup_mode_is_on_batteries_are")}${by ? " " + by : ""}</div>`);
     }
     if (this.live.away) out.push(`<div class="banner info">${_t("plan.away_mode_is_on_only_schedules")}</div>`);
     return out.join("");
@@ -59,7 +62,7 @@ export default (U) => {
           return;
         }
         if (k2 && (this.live.grid_mirror || []).includes(a)) {    // the same power, one turned round: a reversed reading
-          out.push(`<div class="banner warn">${_t("plan.and_are_mirror_images_of_each", { p0: esc(label(k1)), p1: esc(label(k2)), p2: [k1, k2].filter((k) => k.startsWith("meter.") || k === "inuse").map((k) => `${esc(label(k))}: ${this._reverseFix(k)}`).join(" Or ") || _t("plan.check_which_way_round_each_is") })}</div>`);
+          out.push(`<div class="banner warn">${_t("plan.and_are_mirror_images_of_each", { p0: esc(label(k1)), p1: esc(label(k2)), p2: [k1, k2].filter((k) => k.startsWith("meter.") || k === "inuse").map((k) => `${esc(label(k))}: ${this._reverseFix(k)}`).join(_t("plan.or_between")) || _t("plan.check_which_way_round_each_is") })}</div>`);
           return;
         }
         // a smart meter among them may be on the house's own supply or a circuit, not the grid connection
@@ -248,7 +251,7 @@ export default (U) => {
     return `<div class="card sch ${x.on === false ? "off" : ""}"><div class="meta">
       <div class="when">${x.start} – ${x.end} <span class="chip m" style="background:${m.color};color:${U.onFill(m.color)};vertical-align:middle;margin-left:6px"><ha-icon icon="${icon}" style="--mdc-icon-size:14px"></ha-icon>${esc(m.label)}</span></div>
       ${sub ? `<div class="sub">${esc(sub)}</div>` : ""}
-      <div class="dayrow">${(x.days || []).length ? DAYS.map((d, i) => `<span class="${x.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("") : `<span style="width:auto;padding:2px 6px">${x.once ? esc(new Date(`${x.once}T12:00`).toLocaleDateString(U.loc(), { weekday: "short", day: "numeric", month: "short", year: "numeric" })) : _t("plan.eco_other_days")}</span>`}</div></div>${x.edit || ""}</div>`;
+      ${(x.days || []).length ? U.dayRow(x.days) : `<div class="dayrow"><span style="width:auto;padding:2px 6px">${x.once ? esc(new Date(`${x.once}T12:00`).toLocaleDateString(U.loc(), { weekday: "short", day: "numeric", month: "short", year: "numeric" })) : _t("plan.eco_other_days")}</span></div>`}</div>${x.edit || ""}</div>`;
   },
 
   _ankerCards(name, b, known, p) {
@@ -489,7 +492,7 @@ export default (U) => {
       <label class="switch" title="${_t("schedules.enable_disable")}"><input type="checkbox" aria-label="${_t("schedules.enable_disable")}: ${esc(g.id)}" data-gtoggle="${esc(g.id)}" ${g.enabled ? "checked" : ""}><i></i></label>
       <div class="meta"><div class="when">${_t("plan.by", { target_soc: g.target_soc, by: g.by })}</div><div style="font-weight:600">${esc(g.id)}</div>
         <div class="sub">${esc(names(g))}${g.source === "solar" ? _t("plan.solar_only") : g.source === "both" ? _t("plan.solar_first_then_grid") : ""}${g.use_forecast ? _t("plan.less_when_solar_is_forecast") : ""}${g.max_power_w ? _t("plan.max") + fmtW(g.max_power_w) : ""}</div>
-        <div class="dayrow">${DAYS.map((d, i) => `<span class="${g.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div>${g.enabled ? this._goalRange(g) : ""}${g.enabled && g.source !== "solar" && this.live.solar_forecast && this.live.forecast_saves === !g.use_forecast ? `<div class="sub" style="font-size:12px">${g.use_forecast ? _t("plan.goal_forecast_costs") : _t("plan.goal_ignores_the_forecast")}</div>` : ""}${g.enabled && g.source !== "solar" && this._roomCosts() ? `<div class="sub" style="font-size:12px">${_t("plan.goal_stops_for_solar")} ${_t("plan.room_for_solar_costs")}</div>` : ""}</div>
+        ${U.dayRow(g.days)}${g.enabled ? this._goalRange(g) : ""}${g.enabled && g.source !== "solar" && this.live.solar_forecast && this.live.forecast_saves === !g.use_forecast ? `<div class="sub" style="font-size:12px">${g.use_forecast ? _t("plan.goal_forecast_costs") : _t("plan.goal_ignores_the_forecast")}</div>` : ""}${g.enabled && g.source !== "solar" && this._roomCosts() ? `<div class="sub" style="font-size:12px">${_t("plan.goal_stops_for_solar")} ${_t("plan.room_for_solar_costs")}</div>` : ""}</div>
       <div><button class="btn sm" data-act="edit-goal" data-id="${esc(g.id)}">${_t("plan.edit")}</button></div></div>`).join("");
     const pv = this._preview;
     let timeline = `<div class="sub" style="color:var(--secondary-text-color)">${_t("plan.loading")}</div>`;
@@ -511,7 +514,7 @@ export default (U) => {
         return `<div class="row"${watch ? ` title="${plan.app ? (plan.segs.some((s) => s.eco) ? _t("plan.eco_row_runs") : _t("plan.anker_row_runs")) : _t("plan.monitor_only_control_is_off_for")}"` : ""}><div class="nm">${esc(d.name)}${watch ? _t("plan.monitor_only") : ""}</div><div class="bar"${watch && !plan.app ? ' style="opacity:.4"' : ""}>${segs}<div class="now" style="left:0"></div></div></div>`;
       }).join("");
       const hrs = [0, 6, 12, 18, 24].map((h) => `<span>${new Date(t0 + h * 3600e3).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</span>`).join("");
-      const conflicts = pv.conflicts.map((c) => `<div class="banner warn">${_t("plan.schedules_clash_on_from_to_give", { p0: c.schedules.map((x) => `"${esc(x)}"`).join(" and "), p1: esc((this.data.devices.find((d) => d.device_id === c.device_id) || {}).name || c.device_id), p2: new Date(c.start).toLocaleString(U.loc(), this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })), p3: new Date(c.end).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" })) })}</div>`).join("");
+      const conflicts = pv.conflicts.map((c) => `<div class="banner warn">${_t("plan.schedules_clash_on_from_to_give", { p0: c.schedules.map((x) => `"${esc(x)}"`).join(_t("plan.and_between")), p1: esc((this.data.devices.find((d) => d.device_id === c.device_id) || {}).name || c.device_id), p2: new Date(c.start).toLocaleString(U.loc(), this._tzOpt({ weekday: "short", hour: "2-digit", minute: "2-digit" })), p3: new Date(c.end).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" })) })}</div>`).join("");
       const plan = pv.plan.length ? `<details><summary>${pv.plan.length === 1 ? _t("plan.planned_cheap_rate_charging_slots_one") : _t("plan.planned_cheap_rate_charging_slots", { length: pv.plan.length })}</summary><div class="tblw"><table class="tbl"><tr><th>${_t("plan.battery")}</th><th>${_t("plan.from")}</th><th>${_t("plan.to")}</th><th>${_t("plan.power")}</th><th>${_t("plan.price")}</th></tr>${pv.plan.map((x) => `<tr><td>${esc((this.data.devices.find((d) => d.device_id === x.device_id) || {}).name || x.device_id)}</td><td>${new Date(x.start).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${new Date(x.end).toLocaleTimeString(U.loc(), this._tzOpt({ hour: "2-digit", minute: "2-digit" }))}</td><td>${fmtW(x.power_w)}</td><td>${esc(U.fmtPrice(this.live.currency || "£", x.price))}</td></tr>`).join("")}</table></div></details>` : "";
       timeline = `${conflicts}<div class="tl">${rows}<div class="axis"><div></div><div>${hrs}</div></div></div>${this._planWords(pv)}${plan}
         <div class="legend">${Object.entries(MODES).map(([k, m]) => `<span><i class="sw" style="background:${m.color}"></i>${m.label}</span>`).join("")}<span>${_t("plan.gaps_no_instruction_the_battery_runs")}</span></div>`;
@@ -537,7 +540,8 @@ export default (U) => {
   // Room for solar holds a battery's overnight charge back where selling the sun pays more than the cheap rate (#929).
   _roomCosts() {
     const r = this.live.solar_room || {};
-    return this.live.forecast_saves === false && r.enabled !== false && Object.values(r.batteries || {}).some((x) => x.ceiling < 100 && !x.full_due);
+    return this.live.forecast_saves === false && r.enabled !== false && Object.entries(r.batteries || {}).some(([id, x]) => x.ceiling < 100 && !x.full_due
+      && this.data.devices.some((d) => d.device_id === id && d.control_enabled !== false));
   },
 
   _planWords(pv) {
@@ -545,7 +549,7 @@ export default (U) => {
     const room = (this.live.solar_room || {}), rb = room.batteries || {};
     const why = (src) => src === "goal plan" ? _t("plan.to_reach_a_goal_in_the") : src.startsWith("schedule ") ? _t("plan.schedule", { p0: src.slice(9) })
       : src === "manual override" ? _t("plan.manual_override_words") : src === "grid event" ? _t("plan.grid_event_saving_session")
-      : src === "paid to import" ? _t("plan.paid_to_import_words") : src;
+      : src === "paid to import" ? _t("plan.paid_to_import_words") : src === "emptying" ? _t("plan.emptying_words") : src;
     const items = this.data.devices.map((d) => {
       const { segs: all, app } = this._planSegs(d, pv), segs = all.filter((sg) => Date.parse(sg.end) > Date.now());
       const lines = segs.map((sg) => {
@@ -556,7 +560,7 @@ export default (U) => {
         return `<li>${hm(sg.start)}–${hm(sg.end)}: <b>${esc(m.label)}</b>${pw}, ${esc(why(sg.source))}</li>`;
       });
       const r = rb[d.device_id];
-      if (r && r.ceiling < 100) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(this._dayWord(room.day)) })}</li>`);
+      if (r && r.ceiling < 100 && d.control_enabled !== false) lines.push(`<li>${_t("plan.overnight_charging_stops_at_leaving_room", { ceiling: r.ceiling, solar_kwh: r.solar_kwh, p0: esc(this._dayWord(room.day)) })}</li>`);
       if (!app) lines.push(`<li>${segs.length ? _t("plan.the_rest_of_the_time") : _t("plan.all_day")}: ${d.control_enabled === false ? _t("plan.monitor_only_nothing_is_sent_to") : _t("plan.it_runs_itself_within_homepower_s")}.</li>`);
       return `<div style="margin-top:8px"><b>${esc(d.name)}</b><ul style="margin:4px 0 0 18px;padding:0">${lines.join("")}</ul></div>`;
     }).join("");

@@ -62,6 +62,23 @@ def test_the_batterys_own_round_trip():
     assert oc.round_trip("a") == 90.0
 
 
+def test_the_own_round_trip_counts_what_the_battery_holds():
+    # 20 kWh, 90 % there and back: charged 10 kWh over the night and 2 kWh used so far: the other 7 are in it, not lost (#1319)
+    oc = OwnCounters()
+    oc.update("2026-11-28", "a", (100.0, 80.0), (0.0, 0.0), 4.0)
+    oc.update("2026-11-28", "a", (110.0, 82.0), (10.0, 2.0), 11.0)
+    assert oc.round_trip("a") == 90.0 == OwnCounters(oc.dump()).round_trip("a")       # kept over a restart
+    oc.update("2026-11-28", "a", (110.0, 89.0), (10.0, 9.0), None)          # its level not read: as last known
+    assert oc.days["a"]["2026-11-28"]["held"] == [4.0, 11.0]
+    oc.update("2026-11-28", "a", (110.0, 89.0), (10.0, 9.0), 4.0)
+    assert oc.round_trip("a") == 90.0
+    oc.update("2026-11-28", "b", (100.0, 80.0), (0.0, 0.0), 19.0)
+    oc.update("2026-11-28", "b", (106.0, 81.0), (6.0, 1.0), 1.0)            # (a level that fell without a word: never below 0)
+    assert oc.round_trip("b") == 0.0
+    oc.update("2026-11-28", "a", (1.0, 1.0), (10.0, 9.0), 4.0)              # a reset: both start again
+    assert oc.days["a"]["2026-11-28"]["held"] == [4.0, 4.0]
+
+
 def test_dropouts_and_time_readable():
     av = Availability()
     t = 1000.0
@@ -172,3 +189,17 @@ def test_a_misread_lifetime_counter_does_not_change_the_warranty_rate():
         log.add(f"2026-05-{d:02d}", "x", 5.0 * d)
         log.add(f"2026-05-{d:02d}", "x", 0.0)             # a misread, the last of the day
     assert log.days["2026-05-01"] == {"x": 0.0} and log.days["2026-05-21"] == {"x": 105.0}
+
+
+def test_the_longest_dropout_outlives_a_restart_in_the_middle_of_it():
+    """Noted down as it grows, not only once the battery is back (#1308)."""
+    from core.tracking import Availability
+
+    a = Availability()
+    for t in range(0, 7200, 60):
+        a.update("2027-01-01", "b", t < 600, float(t))
+    a = Availability(a.dump())                               # Home Assistant restarts, the battery still away
+    for t in range(0, 1800, 60):
+        a.update("2027-01-01", "b", t >= 1200, float(t))
+    v = a.view("b", 1740.0)[0]
+    assert v["longest_min"] == 109.0 and v["dropouts"] == 2

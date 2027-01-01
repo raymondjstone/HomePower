@@ -14,7 +14,7 @@ from .core.found import (ECOFLOW_LOCAL_KIND, ZENDURE_KIND, anker_kinds, discover
 from .core.meters import ANKER_METER_CODES, anker_product_code
 from .core.serde import ValidationError, fill_from_probe
 from .core.settings import currency_symbol
-from .options_flow import HomePowerOptionsFlow, _dropdown, _num, _readings
+from .options_flow import HomePowerOptionsFlow, _dropdown, _num, _readings, again
 from .runtime import running_manager
 
 if TYPE_CHECKING:
@@ -170,11 +170,14 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
     async def async_step_discovery_details(self, user_input: dict[str, Any] | None = None) -> config_entries.ConfigFlowResult:
         """Only what the battery did not report itself (usually nothing)."""
         missing = [k for k in ("capacity_wh", "max_charge_w", "max_discharge_w") if not self._info.get(k)]
-        if user_input is None and missing:
-            selectors = {"capacity_wh": _num(100, 200000, "Wh", 10), "max_charge_w": _num(0, 50000, "W", 50),
-                         "max_discharge_w": _num(0, 50000, "W", 50)}
+        selectors = {"capacity_wh": _num(100, 200000, "Wh", 10), "max_charge_w": _num(0, 50000, "W", 50), "max_discharge_w": _num(0, 50000, "W", 50)}
+
+        def form() -> config_entries.ConfigFlowResult:
             return self.async_show_form(step_id="discovery_details", data_schema=vol.Schema({vol.Required(k): selectors[k] for k in missing}),
                                         description_placeholders={"readings": _readings(self._info) or "connected"})
+
+        if user_input is None and missing:
+            return form()
         raw = fill_from_probe({**self._raw, **{k: (user_input or {})[k] for k in missing if k in (user_input or {})}}, self._info)
         raw.setdefault("min_soc", 10)
         mgr = running_manager(self.hass)
@@ -183,7 +186,7 @@ class HomePowerConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
         try:
             await mgr.save_device({**raw, "device_id": new_device_id(raw["name"], mgr.devices)}, new=True)
         except ValidationError as err:
-            return self.async_abort(reason="invalid", description_placeholders={"error": str(err)})
+            return again(form(), user_input or {}, err)
         return self.async_abort(reason="battery_added", description_placeholders={"name": raw["name"]})
 
     # ---- EcoFlow refused the account keys: take new ones, for every EcoFlow battery on that account

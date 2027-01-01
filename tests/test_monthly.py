@@ -66,3 +66,17 @@ def test_a_month_whose_daily_figures_have_aged_out():
     assert r["import_kwh"] == 300
     few = {d: full[d] for d in sorted(full)[-20:]}       # a meter added part-way through the month: what it read
     assert month_report("2026-12", led, few, 10000)["import_kwh"] == 200
+
+
+def test_a_month_is_kept_whole_though_home_assistant_was_off_for_the_next_one():
+    """Kept as a day begins: the last day before an outage of a month or more came in after that (#1305)."""
+    from core.yearly import MonthArchive
+
+    day = {"charged": 5.0, "discharged": 4.0, "cost": 0.3, "value": 1.3}
+    led, archive = {f"2026-11-{d:02}": day for d in range(1, 20)}, MonthArchive()
+    archive.update(["2026-10", "2026-11"], led, {}, 10000)
+    assert archive.months["2026-11"]["days"] == 19
+    led["2026-11-20"] = day                               # the last one, then off until January
+    archive = MonthArchive(archive.dump())
+    archive.update(["2026-12", "2027-01"], led, {}, 10000)
+    assert archive.months["2026-11"]["days"] == 20 and archive.year("2026", "£")["saved"] == 20.0 and len(archive.months) == 1

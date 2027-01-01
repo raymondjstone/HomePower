@@ -111,6 +111,10 @@ def test_engine_invariants_hold_for_random_worlds():
                 assert want.mode is Mode.HOLD and d.controllable and d.actual.online, f"{ctx}: hold-back on an unusable battery"
                 assert (d.actual.pv_w or 0) <= 50
             assert r.reasons.get(did), f"{ctx}: no reason for {did}"
+            stopped = "a protected load is running" in r.reasons[did]             # held for a load rule: it says so (#1234)
+            assert not stopped or want.mode is Mode.HOLD and w.load_blocks, f"{ctx}: {want.mode} said to be held for a load"
+            if want.mode is Mode.HOLD and r.reasons[did] == "grid event":
+                raise AssertionError(f"{ctx}: held in a grid event without saying why")
         kept = w.reserve_floor_pct if "discharge" not in w.load_blocks else 101
         for d in w.devices:         # nothing else decided: a battery that runs the house is not left to feed the car (#843) or go below a reserve (#844)
             a, caps = d.actual, d.config.caps

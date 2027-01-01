@@ -36,7 +36,7 @@ def test_bill_log_counts_rises_and_resets():
     b.add_supplier("2026-12-01", "kwh", 12.0)
     b.add_supplier("2026-12-01", "kwh", None)          # no reading: nothing
     b.add_supplier("2026-12-01", "kwh", 500.0)         # a jump no house makes: left out (but taken as the new count)
-    b.add_supplier("2026-12-02", "kwh", 0.5)           # a daily total starting again: all of it counts
+    b.add_supplier("2026-12-02", "kwh", 0.5, 0)        # a daily total starting again: all of it counts
     b.add_supplier("2026-12-02", "cost", 1.0)
     b.add_supplier("2026-12-02", "cost", 1.6)
     b.add_supplier("2026-12-02", "kwh", 0.0)           # a sensor reading 0 for a moment on the same day: ignored ...
@@ -87,6 +87,25 @@ def test_bill_log_leaves_out_days_whose_midnight_the_supplier_sensor_missed(life
     rows = b.rows("2026-12-13")
     assert [r["day"][-2:] for r in rows if r["whole"]] == ["02", "03", "04", "08"]
     assert all(r["own_kwh"] == r["sup_kwh"] for r in rows if r["whole"])
+
+
+@pytest.mark.parametrize("back,whole", [(0, True), (2, True), (3, False), (6, False)])
+def test_bill_log_does_not_take_a_day_first_read_in_the_morning_as_whole(back, whole):
+    """#1342: silent from 23:50 until after the cheap charging, a daily total stood above yesterday's: most of the night was lost."""
+    b = billcheck.BillLog()
+    for h in range(24):
+        b.add_supplier("2026-12-01", "kwh", 4.0 + h / 4, h)
+    b.add_supplier("2026-12-02", "kwh", 12.0, back)
+    b.add_supplier("2026-12-02", "kwh", 15.0, 23)
+    b.add_supplier("2026-12-03", "kwh", 0.1, 0)
+    b.days["2026-12-01"]["sup_whole"] = 1.0
+    assert b.days["2026-12-02"]["sup_whole"] == float(whole) and b.days["2026-12-03"]["sup_whole"] == 1.0
+    again = billcheck.BillLog()
+    again.add_supplier("2026-12-01", "kwh", 1.0, 0)
+    again.add_supplier("2026-12-01", "kwh", 9.0, 23)
+    again.days["2026-12-01"]["sup_whole"] = 1.0
+    again.add_supplier("2026-12-02", "kwh", 12.0, back)
+    assert again.days["2026-12-01"]["sup_whole"] == 1.0          # (the day before was read to its end)
 
 
 def _rows(n, own, sup, own_cost=None, sup_cost=None, whole=True):
@@ -229,6 +248,12 @@ def test_preview_text():
     t = evening.preview_text(ev, now, now + timedelta(hours=24), soc=45.33, solar_kwh=9.24, cost=1.1, currency="£")
     assert "at 45% now" in t and "Cheap rate 23:30-Fri 05:30" in t and "X1: charge Fri 00:00-Fri 04:00" in t
     assert "Grid event Fri 17:00-Fri 18:00" in t and "about £1.10" in t and "about 9.2 kWh" in t and "old" not in t and "far" not in t
+    # nothing sent: said (#1241)
+    kw = dict(soc=None, solar_kwh=None, cost=None, currency="£")
+    t = evening.preview_text(ev, now, now + timedelta(hours=24), idle="HomePower is paused", **kw)
+    assert t.endswith("HomePower is paused: none of this is sent to the batteries.")
+    assert "none of this" not in evening.preview_text(ev[:1], now, now + timedelta(hours=24), idle="HomePower is paused", **kw)
+    assert "Grid event Fri 17:00-Fri 18:00." in evening.preview_text(ev, now, now + timedelta(hours=24), told=False, **kw)
     many = [PlanEvent(now + timedelta(minutes=10 * i), now + timedelta(minutes=10 * i + 5), f"B{i}: hold") for i in range(10)]
     for n, words in ((1, "45% now (1 battery not reading)."), (2, "45% now (2 batteries not reading).")):      # (#552)
         assert words in evening.preview_text(ev, now, now + timedelta(hours=24), soc=45.33, solar_kwh=None, cost=None, currency="£",
@@ -559,6 +584,16 @@ def test_setup_copy():
         assert kept["load_rules"] == given and notes == []
     two = [{"device_id": "p", "name": "P", "kind": "k"}, {"device_id": "q", "name": "Q", "kind": "k"}]
     assert setup_copy.match(two, [{"device_id": "z", "name": "Z", "kind": "k"}]) == {}            # two of a kind: no guess
+    # several of the same name (#1327): in order where both sides have as many, the same id first, else no guess
+    def named(*ids):
+        return [{"device_id": i, "name": " Anker" if i[-1] == "2" else "anker", "kind": "k"} for i in ids]
+    assert setup_copy.match(named("a1", "a2"), named("x1", "x2")) == {"a1": "x1", "a2": "x2"}
+    assert setup_copy.match(named("a1", "a2"), named("a2", "a1")) == {"a1": "a1", "a2": "a2"}
+    assert setup_copy.match(named("a1", "a2"), named("a2", "x1")) == {"a2": "a2", "a1": "x1"}
+    assert setup_copy.match(named("a1", "a2"), named("a1")) == {"a1": "a1"} and setup_copy.match(named("a1", "a2"), named("x1")) == {}
+    assert setup_copy.match(named("a1"), named("x1", "x2")) == {} and setup_copy.match(named("a1"), named("x2")) == {"a1": "x2"}
+    bare = [{"device_id": "a", "kind": "k"}], [{"device_id": "b", "name": "", "kind": "other"}]         # no name is no match
+    assert setup_copy.match(*bare) == {}
 
 
 # ---------------------------------------------------------------- the settings
@@ -598,6 +633,17 @@ def test_a_battery_hovering_at_one_level_is_not_a_stuck_gauge():
     out = [g.observe("a", "2026-05-01", "12:00", 43_200 + i * 10.0, 50, -1000.0, 10_000) for i in range(900)]
     found = [e for e in out if e]
     assert len(found) == 1 and found[0]["kind"] == "stuck" and 1.9 < found[0]["kwh"] < 2.1
+
+
+def test_the_savings_rate_of_a_whole_year():
+    """#1334: twelve whole months before this one, or no rate."""
+    a = yearly.MonthArchive()
+    for i in range(14):
+        a.months[f"{2025 + i // 12}-{1 + i % 12:02d}"] = {"days": 20, "saved": 1000.0 if i in (0, 13) else 20.0 * i}        # 01-2025 to 02-2026
+    assert a.year_rate("2026-02") == pytest.approx(sum(range(1, 13)) / 12)        # (not this month's, nor that of a year ago)
+    assert a.year_rate("2026-04") is None                                             # (nothing for March)
+    a.months["2025-07"]["days"] = 19
+    assert a.year_rate("2026-02") is None
 
 
 def test_evening_preview_gives_local_times_in_summer():
@@ -641,3 +687,42 @@ def test_the_preview_counts_what_the_house_takes_before_the_charge():
     assert "about £0.10 for what is missing now; what the house uses before then comes on top." in text(0.1, None)
     assert "about £0.10." in text(0.1, 0.0) and "Planned grid" not in text(None, 0.6)
     assert "about £0.70 paid to you, with what" in text(-0.1, -0.6)
+
+
+def test_money_limits_follow_the_currency():
+    """An ordinary day costs hundreds of yen, and a kWh thousands of dong: no misread and no typing mistake (#1310)."""
+    from core.billcheck import BillLog
+    from core.rates import small_unit
+    from core.settings import SettingsError, clean
+    from core.tariffs import parse_tariffs
+
+    assert small_unit(" JPY ") and small_unit("Ft") and not small_unit("£") and not small_unit(None)
+    for small, rise, counted in ((False, 90.0, 90.0), (False, 480.0, 0.0), (True, 480.0, 480.0), (True, 300_000.0, 300_000.0), (True, 2e6, 0.0)):
+        b = BillLog()
+        b.add_supplier("2026-12-01", "cost", 1000.0, 23, small)
+        b.add_supplier("2026-12-02", "cost", 1000.0 + rise, 0, small)
+        assert b.days["2026-12-02"]["sup_cost"] == counted, (small, rise)
+    b = BillLog()
+    b.add_supplier("2026-12-01", "kwh", 10.0, 23, True)
+    b.add_supplier("2026-12-02", "kwh", 490.0, 0, True)
+    assert b.days["2026-12-02"]["sup_kwh"] == 0.0                # (energy is energy everywhere)
+    evn = "EVN; peak=3151"
+    assert parse_tariffs(evn, True)[0]["peak"] == 3151
+    for text, small_units in ((evn, False), ("Slip; peak=1e9", True)):
+        with pytest.raises(ValueError, match="within"):
+            parse_tariffs(text, small_units)
+    assert clean({"compare_tariffs": evn}, "₫")["compare_tariffs"] == evn == clean({"compare_tariffs": evn, "currency": "vnd"})["compare_tariffs"]
+    for raw, saved in (({}, ""), ({}, "£"), ({"currency": "£"}, "₫")):
+        with pytest.raises(SettingsError, match="within"):
+            clean({"compare_tariffs": evn, **raw}, saved)
+
+def test_a_suppliers_cost_is_read_in_every_unit_prices_are():
+    """One list of hundredths for both (#1311)."""
+    from core.billcheck import money_from
+    from core.rates import HUNDREDTHS, unit_kind
+
+    for u in (*HUNDREDTHS, "GBp", " Rp ", "Öre"):
+        assert money_from("250", u) == 2.5 and unit_kind(f"{u}/kWh") == "pence", u
+    for u in ("GBP", "gbp", "£", "CHF", "zł", "kr"):
+        assert money_from("250", u) == 250.0 and unit_kind(f"{u} / kWh") == "main", u
+    assert money_from("250", None) == 250.0 and unit_kind("/kWh") is None and unit_kind("p/MWh") == "main"

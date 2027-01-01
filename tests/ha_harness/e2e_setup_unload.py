@@ -52,6 +52,8 @@ async def main():
     assert coord.view()["devices"]["a"]["soc"] == 62
 
     # the registered services work
+    from homeassistant.helpers import device_registry as dr
+    dr.async_get = lambda hass: SimpleNamespace(async_get=lambda i: None)       # (no device registry on this bare Home Assistant)
     await hass.services.async_call(DOMAIN, "override", {"mode": "charge", "power_w": 1200.0, "minutes": 10.0, "device_ids": ["a"]}, blocking=True)
     await asyncio.sleep(0.2)
     from hp.drivers.modbus import to_i32
@@ -92,7 +94,17 @@ async def main():
     print("test svc :", res["ok"] if isinstance(res, dict) and "ok" in res else res)
 
     # options update is applied in place (no reload)
+    told, waits = [], coord.async_request_refresh
+
+    async def later():                                       # (a refresh soon after another waits up to 10 seconds)
+        told.append("refresh")
+
+    coord.async_request_refresh = later
+    stop = coord.async_add_listener(lambda: told.append("entities"))
     await HP._options_updated(hass, entry)
+    assert told == ["entities", "refresh"], told             # an optional feature's entities come at once (#1284)
+    stop()
+    coord.async_request_refresh = waits
 
     # graceful shutdown hands back a forced battery
     coord.set_override(["a"], __import__("hp.core.models", fromlist=["Desired"]).Desired(__import__("hp.core.models", fromlist=["Mode"]).Mode.CHARGE, 900), 30)

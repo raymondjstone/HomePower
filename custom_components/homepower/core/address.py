@@ -37,4 +37,10 @@ def with_port(host: str) -> bool:
 
 def impossible(host: str) -> bool:
     """No address or host name, in any alphabet, has these in it."""
-    return re.search(r"[\s/\\?#@,;]", host) is not None
+    return re.search(r"[\s/\\?#@,;]", host) is not None or bad_dots(host)
+
+
+def bad_dots(host: str) -> bool:
+    """Two dots together, one in front, or a part between them longer than 63 (a slip: 192.168.1..5). Looking such a name up fails
+    in words nobody can read (#1249)."""
+    return any(not 0 < len(part) <= 63 for part in host.removesuffix(".").split("."))

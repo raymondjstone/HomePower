@@ -113,9 +113,10 @@ sa.click(); await new Promise((r) => setTimeout(r, 50));
 const ud = sent.filter((m) => m.type === "homepower/setup/dismiss").pop();
 el.tab = "overview"; el._render();
 check(ud.dismissed === false && /Solar forecast available/.test(el.shadowRoot.textContent), "Show again: sent, and back on Overview");
+const told = []; globalThis.alert = (m) => told.push(m);
 el.hass = { ...el.hass, callWS: async (m) => { if (m.type === "homepower/setup/dismiss") throw new Error("no"); return {}; } };
 el.shadowRoot.querySelector('[data-act="setup-dismiss"]').click(); await new Promise((r) => setTimeout(r, 50));
-check(/Solar forecast available/.test(el.shadowRoot.textContent), "a refused dismissal leaves it shown");
+check(/Solar forecast available/.test(el.shadowRoot.textContent) && told.join() === "no", "a refused dismissal leaves it shown, and says why");
 // the activity log: a line about HomePower itself, the grid, the diverter or an appliance says so in words, not its id
 el.live = { ...el.live, events: [["2026-12-17T06:39:50+00:00", "events", "Started."], ["2026-12-17T06:40:00+00:00", "grid", "ALERT: x"],
   ["2026-12-17T06:41:00+00:00", "divert", "on"], ["2026-12-17T06:42:00+00:00", "appliance", "planned"], ["2026-12-17T06:43:00+00:00", "meter_9", "m"]] };

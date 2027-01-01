@@ -5,7 +5,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 
 import asyncio, json, tempfile
-from datetime import time, timedelta
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -328,6 +328,11 @@ async def main():
     coord.adapters[0].config.extra["control_enabled"] = True
     await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_HOLD"}))
     assert coord.overrides and all(v[0].mode.value == "hold" for v in coord.overrides.values())
+    assert any(e[2] == "every battery HomePower controls held for 2 hours from a notification button" for e in coord._snap.events)
+    mgr.paused = True                    # nothing goes out then: said (#1244)
+    await coord._on_action(Event("mobile_app_notification_action", {"action": "HOMEPOWER_HOLD"}))
+    assert any("held for 2 hours" in e[2] and "nothing is sent to it" in e[2] for e in coord._snap.events), list(coord._snap.events)[-3:]
+    mgr.paused = False
     coord.adapters[0].config.extra["control_enabled"] = ctl
     await coord._on_action(Event("mobile_app_notification_action", {"action": 5}))
     await coord._on_action(Event("mobile_app_notification_action", {"action": "SOMETHING_ELSE"}))
@@ -338,13 +343,13 @@ async def main():
     save(notify_service="")
     print("pushover : ok")
 
-    # ---- the plan as a calendar (#290): unavailable and empty while off
+    # ---- the plan as a calendar (#290): not there while off
     from custom_components.homepower.calendar import PlanCalendar
     from custom_components.homepower import calendar as CAL
     added = []
     object.__setattr__(entry, "runtime_data", SimpleNamespace(coordinator=coord))
     await CAL.async_setup_entry(hass, entry, added.extend)
-    assert len(added) == 1 and isinstance(added[0], PlanCalendar)
+    assert added == []                                       # (made once its setting is on: e2e_devices.py, #1284)
     cal = PlanCalendar(coord, entry)
     assert not cal.available and cal.event is None
     assert await cal.async_get_events(hass, dt_util.now(), dt_util.now() + timedelta(days=2)) == []
@@ -361,6 +366,17 @@ async def main():
     coord._cal_cache = None
     assert coord.plan_calendar() == [] and cal.event is None
     coord.preview_view = real_preview
+    # a half-hour that ends as the clocks go back ends at an earlier clock time: Home Assistant refused it, and all others with it (#1236)
+    zone = dt_util.DEFAULT_TIME_ZONE
+    dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))
+    from custom_components.homepower.core.plan_calendar import PlanEvent
+    at = [datetime(2027, 10, 31, 0, m, tzinfo=timezone.utc) for m in (0, 30)] + [datetime(2027, 10, 31, 1, m, tzinfo=timezone.utc) for m in (0, 30)]
+    kept, coord.plan_calendar = coord.plan_calendar, lambda: [PlanEvent(a, b, f"n{n}") for n, (a, b) in enumerate(zip(at, at[1:]))]
+    evs = await cal.async_get_events(hass, at[0], at[-1])
+    assert [(e.start.timestamp(), e.start.strftime("%H:%M"), e.end.strftime("%H:%M:%S")) for e in evs] == [
+        (at[0].timestamp(), "01:00", "01:30:00"), (at[1].timestamp(), "01:30", "01:59:59"), (at[2].timestamp(), "01:00", "01:30:00")], evs
+    coord.plan_calendar = kept
+    dt_util.set_default_time_zone(zone)
     save(plan_calendar=False, price_peak=None, price_offpeak=None, offpeak_start="", offpeak_end="")
     print("calendar : ok")
 
@@ -396,6 +412,16 @@ async def main():
         await asyncio.sleep(0.02)
     assert os.path.exists(path), coord.voice_note
     assert open(path, encoding="utf-8").read().startswith(V.MARK) and coord.voice_note is None
+    # the way people say them (#1325): Home Assistant's templates as regular expressions, its matcher not being installed here
+    import re
+    import yaml
+    said = {kind: [re.compile(re.sub(r"\[([^\]]+)\] ?", r"(?:\1 )?", s), re.I) for d in x["data"] for s in d["sentences"]]
+            for kind, x in yaml.safe_load(V.SENTENCES)["intents"].items()}
+    for text, kind in (("what is the battery level", V.LEVEL), ("what's the battery level", V.LEVEL), ("whats the home battery level", V.LEVEL),
+                       ("how full are the batteries", V.LEVEL), ("how long would the batteries last", V.RUNTIME),
+                       ("how long will the battery last if the power goes down", V.RUNTIME), ("how long would the home battery last if the grid went down", V.RUNTIME),
+                       ("how long can the batteries last in a power cut", V.RUNTIME), ("turn on backup mode", V.BACKUP), ("pause homepower", V.PAUSE)):
+        assert [k for k, rs in said.items() if any(r.fullmatch(text) for r in rs)] == [kind], text
     assert {V.LEVEL, V.RUNTIME, V.BACKUP, V.PAUSE} <= {h.intent_type for h in I.async_get(hass)}
     said = lambda r: r.speech["plain"]["speech"]
     r = await I.async_handle(hass, "test", V.LEVEL, {})
@@ -403,13 +429,38 @@ async def main():
     r = await I.async_handle(hass, "test", V.RUNTIME, {})
     assert "last" in said(r), said(r)
     r = await I.async_handle(hass, "test", V.BACKUP, {"state": {"value": "on"}})
-    assert said(r) == "Backup mode is on." and mgr.backup
+    assert said(r) == "Backup mode is on, but HomePower only monitors the battery, so the battery is not topped up." and mgr.backup      # (#1280)
     r = await I.async_handle(hass, "test", V.BACKUP, {"state": {"value": "off"}})
     assert said(r) == "Backup mode is off." and not mgr.backup
     r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "on"}})
     assert said(r) == "HomePower is paused." and mgr.paused
+    # no state, or one that is neither on nor off, is refused: it is not "run again" (#1223)
+    for slots in ({}, {"state": {"value": "ON"}}, {"state": {"value": None}}, {"state": {}}):
+        try:
+            await I.async_handle(hass, "test", V.PAUSE, slots)
+            raise AssertionError(f"taken as off: {slots}")
+        except I.InvalidSlotInfo:
+            assert mgr.paused
     r = await I.async_handle(hass, "test", V.PAUSE, {"state": {"value": "off"}})
-    assert said(r) == "HomePower is running again." and not mgr.paused
+    assert said(r) == "HomePower is no longer paused, but it only monitors the battery: nothing is sent." and not mgr.paused
+    # nothing is sent to the batteries: the answer says so (#1280)
+    sends = coord.settings
+    told = lambda: (V.reply(V.BACKUP, coord, "on"), V.reply(V.PAUSE, coord, "off"))
+    mgr.paused = True
+    was_on = {a.config.device_id: a.config.extra.get("control_enabled") for a in coord.adapters}
+    for a in coord.adapters: a.config.extra["control_enabled"] = True
+    assert told()[0].startswith("Backup mode is on, but HomePower is paused, so the batter"), told()
+    mgr.paused = False
+    coord.settings = dc_replace(coord.settings, dry_run=True)
+    assert told()[0].startswith("Backup mode is on, but a test run is on, so") and told()[1] == "HomePower is no longer paused, but a test run is on: nothing is sent.", told()
+    coord.settings = sends
+    assert told() == ("Backup mode is on.", "HomePower is running again."), told()
+    for a in coord.adapters: a.config.extra["control_enabled"] = False
+    assert told()[1].startswith("HomePower is no longer paused, but it only monitors the batter"), told()
+    for a in coord.adapters: a.config.extra["control_enabled"] = was_on[a.config.device_id]
+    real_adapters, coord.adapters = coord.adapters, []
+    assert told() == ("Backup mode is on.", "HomePower is running again."), told()
+    coord.adapters = real_adapters
     # the replies when nothing is known
     real_comb, real_ready = coord._combined, coord.readiness
     coord._combined = lambda a: {"soc": None}
@@ -466,6 +517,22 @@ async def main():
     assert await V.async_apply(hass, coord, True) == "voice commands could not be set up: division by zero"     # what went wrong (#550)
     V._write = real_write
     V.forget_intents(hass)
+    # switched on, off and on again faster than a file is written: carried out in turn, and it ends as it is set (#1292)
+    import time as _slow
+    def slow_write(p):
+        _slow.sleep(0.15)
+        return real_write(p)
+    V._write = slow_write
+    for last in (False, True):
+        for on in (True, False, True)[: 2 if not last else 3]:
+            save(voice=on)
+            await asyncio.sleep(0.01)
+        await asyncio.sleep(0.8)
+        assert os.path.exists(path) is last and (V.LEVEL in {h.intent_type for h in I.async_get(hass)}) is last, (last, coord.voice_note)
+        save(voice=False)
+        await asyncio.sleep(0.3)
+        assert not os.path.exists(path)
+    V._write = real_write
     # HomePower deleted: its own sentences go and the agent reloads; someone else's file stays; a failure is only logged
     await V.async_apply(hass, coord, True)
     n_r = len(reloads)

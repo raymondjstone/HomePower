@@ -150,8 +150,9 @@ def yearly(kwh_day: float | None, price: float | None) -> float | None:
 # ---------------------------------------------------------------- payback (#362)
 
 
-def payback(cost: float | None, before: float | None, saved: float, rate_day: float | None, today: date) -> dict[str, Any] | None:
-    """What the system cost against what it has saved: so far, the share, and when it would be paid back at the recent rate."""
+def payback(cost: float | None, before: float | None, saved: float, rate_day: float | None, today: date, year: bool = False) -> dict[str, Any] | None:
+    """What the system cost against what it has saved: so far, the share, and when it would be paid back at the recent rate (`year`:
+    that of a whole year, which no season pulls about, #1334)."""
     if not cost:
         return None
     total = max(0.0, before or 0.0) + saved
@@ -161,7 +162,7 @@ def payback(cost: float | None, before: float | None, saved: float, rate_day: fl
         days = left / rate_day
         when = (today + timedelta(days=round(days))).isoformat() if days < 365 * 60 else None
     return {"cost": round(cost, 2), "saved": round(total, 2), "pct": round(100 * total / cost, 1), "left": round(max(0.0, left), 2),
-            "rate_day": None if rate_day is None else round(rate_day, 3), "paid_back": left <= 0, "date": when}
+            "rate_day": None if rate_day is None else round(rate_day, 3), "paid_back": left <= 0, "date": when, "year": year}
 
 
 # ---------------------------------------------------------------- CO2 avoided (#364)
@@ -213,6 +214,7 @@ class VoltageLog:
         self.days: dict[str, dict[str, float]] = {k: {x: finite(v.get(x)) for x in ("max", "min", "mins", "trips")}
                                                   for k, v in _days(data).items()}
         self._pv: tuple[float, float] | None = None       # (solar W, wall time) a minute or so ago
+        self.high: tuple[float, float] | None = None      # (volts, wall time) when it was last above the set level
 
     def dump(self) -> dict[str, Any]:
         return self.days
@@ -225,8 +227,11 @@ class VoltageLog:
         d["max"], d["min"] = max(d["max"], volts), min(d["min"], volts)
         trip = False
         if volts >= high:
+            self.high = (volts, wall)
             if 0 < step_s <= MAX_STEP_S:
                 d["mins"] += step_s / 60
+        # (high now or just before: the solar stopping is itself what brings the voltage down, #1317)
+        if self.high is not None and self.high[0] >= high and 0 <= wall - self.high[1] <= 90:
             if pv_w is not None and self._pv is not None and 0 < wall - self._pv[1] <= 90 and self._pv[0] >= 500 and pv_w < self._pv[0] / 2:
                 d["trips"] += 1
                 trip = True

@@ -14,6 +14,7 @@ from .rates import Slot
 
 MAX_RUNS = 10
 KEEP_DONE_H = 24
+KEEP_DONE = 20              # finished runs at most: an automation may plan again every few minutes (#1278)
 STOP_RETRY_H = 12           # a switch that will not go off is tried again (each minute) until this long after the deadline
 ACTIVE = ("waiting", "running", "stopping")
 
@@ -134,6 +135,7 @@ def started(run: Run, now: datetime) -> None:
 
 
 def prune(runs: dict[str, Run], now: datetime) -> None:
-    """Finished runs are kept a day, so the panel can still show them."""
-    for rid in [k for k, r in runs.items() if r.state in ("done", "failed") and now - datetime.fromisoformat(r.by) > timedelta(hours=KEEP_DONE_H)]:
+    """Finished runs are kept a day, the newest of them, so the panel can still show them."""
+    over = [k for k, r in runs.items() if r.state in ("done", "failed")]
+    for rid in [k for n, k in enumerate(over, 1) if n <= len(over) - KEEP_DONE or now - datetime.fromisoformat(runs[k].by) > timedelta(hours=KEEP_DONE_H)]:
         del runs[rid]

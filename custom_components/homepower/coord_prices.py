@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 from .core.clock import later
 from .core.engine import own_charge_limit
 from .core.rates import (SLOT, RateTable, Slot, cut_at, dump_inferred, dump_slots, infer_offpeak, load_inferred, load_slots, parse_rates,
-                         per_kwh_scale, scaled, to_main_units, unit_kind)
+                         per_kwh_scale, scaled, small_unit, to_main_units, unit_kind)
 from .core.report import window_drift
 from .core.insights import RECENT_WEEKS
 from .core.sanity import cycling_margin
@@ -26,6 +26,9 @@ BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280
 PRICES_EVERY_S = 3600          # a price list asked for by an action (#811): again after this long
 PRICES_RETRY_S = 300           # and after this long when there was none
 EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
+WHOLE_DAY_S = 20 * 3600        # prices covering this long tell their unit by themselves
+LARGE_UNITS = ("£", "gbp", "€", "eur", "$", "usd", "chf", "fr", "fr.", "a$", "aud", "nz$", "nzd", "c$", "cad")   # a kWh never costs 5 of these
+PARSED_FOR_S = 60              # a price sensor's list is read again after this long though it says it has not changed
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -41,6 +44,11 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
 
 
+def _small_unit(coord: Any) -> bool:
+    """Is the currency one in which 5 or more a kWh is an ordinary price?"""
+    return small_unit(getattr(coord.settings, "currency", ""))
+
+
 def _lost(st: Any) -> bool:
     return st is None or st.state in ("unavailable", "unknown")
 
@@ -54,12 +62,97 @@ def own_kind(coord: Any, ent: str) -> str | None:
     return unit_kind(st.attributes.get("unit_of_measurement")) if st is not None else None
 
 
+def sensor_kind(coord: Any, slots: list[Slot]) -> str | None:
+    """The unit the price sensors' own figures are in, where they tell; None when they do not."""
+    if kind := own_kind(coord, coord._rates_entity()):          # the sensor's own unit, where it says
+        return kind
+    if _small_unit(coord):
+        return "main"
+    top = max((abs(x.price) for x in slots), default=0.0)
+    if top < 1 and _whole_day(slots):
+        return "main"               # a day of prices all under 1, whatever is typed beside them: no tariff is in pence (#1224)
+    if kind := own_kind(coord, coord.settings.export_rates_entity):
+        # the import sensor says none: the export sensor's, unless a whole table of import prices is under 1, which no
+        # tariff is in pence (#709)
+        return "main" if len(slots) >= 12 and top < 1 else kind
+    return "pence" if top >= 5 else None
+
+
+def _typed(s: Any) -> list[float]:
+    """The prices typed in Settings, all in one unit (the hint there says so); nothing and 0 left out."""
+    keys = ("price_peak", "price_offpeak", "price_dear", "export_price", "export_price_dear", "export_price_cheap")
+    return [abs(v) for k in keys if (v := getattr(s, k, None))]
+
+
+def typed_scale(coord: Any, slots: list[Slot]) -> float:
+    """What turns the prices typed in Settings into the price sensor's unit: 28 typed beside a sensor in GBP/kWh is pence, 0.28
+    beside one in p/kWh is pounds (#1224). Taken as it is, 28 was 28 pounds: every half-hour looked cheap, exporting priceless."""
+    if typed := _typed(coord.settings):
+        return _scale(coord, slots, max(typed))
+    # the wear alone: a few pence in any home, so 2 is no £2 a kWh (nothing would ever be worth selling), and 0.02 no fiftieth of a penny
+    wear = getattr(coord.settings, "wear_cost", None) or 0.0
+    return _scale(coord, slots, 5.0 if wear >= 1 else 0.5 if 0 < wear < 0.1 else 0.0)
+
+
+def _whole_day(slots: list[Slot]) -> bool:
+    return sum((x.end - x.start).total_seconds() for x in slots) >= WHOLE_DAY_S
+
+
+def _export_scale(coord: Any, slots: list[Slot]) -> float:
+    """As typed_scale, for the prices of an export sensor that names no unit."""
+    exp = getattr(coord, "_exp_table", None)
+    if exp is None or own_kind(coord, coord.settings.export_rates_entity):
+        return 1.0
+    top = max(abs(x.price) for x in exp.slots)
+    return _scale(coord, slots, top) if top >= 5 or _whole_day(exp.slots) else 1.0       # (one low price alone can be either)
+
+
+def _scale(coord: Any, slots: list[Slot], top: float) -> float:
+    """What turns prices of which `top` is the dearest into the price sensors' unit, where they plainly are in the other."""
+    kind = sensor_kind(coord, slots) if top else None
+    if kind == "pence" and top < 1:
+        return 100.0
+    if kind == "main" and top >= 5 and not _small_unit(coord):
+        ent = next((e for e in (coord._rates_entity(), coord.settings.export_rates_entity) if own_kind(coord, e)), None)
+        st = coord.hass.states.get(ent) if ent else None
+        unit = str(st.attributes.get("unit_of_measurement") or "") if st is not None else ""
+        cur = unit.rsplit("/", 1)[0] if "/" in unit else str(getattr(coord.settings, "currency", "") or "")
+        return 0.01 if ent is None or cur.strip().lower() in LARGE_UNITS else 1.0          # (28 forints a kWh is a price)
+    return 1.0
+
+
+def _units(coord: Any, rates: RateTable) -> tuple[str, float, float]:
+    """(unit_of, typed_scale, _export_scale) for a table. Asked for some 25 times a cycle about the same one: worked out once for it."""
+    about = (rates, coord.settings, getattr(coord, "_exp_table", None), *(coord.hass.states.get(e) if e else None
+             for e in (coord._rates_entity(), coord.settings.export_rates_entity)))
+    last = coord.__dict__.get("_unit_was")
+    if last is None or any(a is not b for a, b in zip(last[0], about)):
+        last = coord.__dict__["_unit_was"] = (about, (unit_of(coord, rates), typed_scale(coord, rates.slots), _export_scale(coord, rates.slots)))
+    return cast("tuple[str, float, float]", last[1])
+
+
+def unit_of(coord: Any, rates: RateTable | None) -> str:
+    """HomePowerCoordinator._unit with "auto", worked out."""
+    if kind := sensor_kind(coord, rates.slots if rates is not None else []):
+        return kind
+    vals = [x.price for x in rates.slots] if rates is not None else []
+    if rates is not None:
+        vals += [v for v in (rates.peak, rates.offpeak, rates.dear) if v is not None]
+    vals += [v for v in (coord.settings.export_price, getattr(coord.settings, "export_price_dear", None),
+                         getattr(coord.settings, "export_price_cheap", None)) if v]
+    exp = getattr(coord, "_exp_table", None)
+    if exp is not None:
+        vals += [x.price for x in exp.slots]
+    return "pence" if any(abs(v) >= 5 for v in vals) else "main"
+
+
 class PricesMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _floor_pct: Any
         _given: Any
         _one_way: Any
         _round_trip: Any
+        away: Any
         _tariff_checked: Any
         manager: Any
         _tariff_key: tuple[str, Any] | None
@@ -96,6 +189,7 @@ class PricesMixin:
         hass: HomeAssistant
         health: Health
         profile: LoadProfile
+        _full_goal: Any
         settings: AppSettings
         usage: UsageHistory
 
@@ -306,6 +400,15 @@ class PricesMixin:
                 "bands": self.tariff_bands,
                 "learned": {"entity": key[0], "tariff": dump_inferred(self._tariff)} if self._tariff is not None and key else None}
 
+    def _parsed(self, ent: str, st: Any) -> list[Slot]:
+        """The prices in a sensor's attributes. Read again only when it has a new state, or after a minute (a list its
+        integration changes in place is no new state): every cycle and live view asks for the same half-hours."""
+        kept: dict[str, tuple[Any, Any, float, list[Slot]]] = self.__dict__.setdefault("_parsed_was", {})
+        last, tz, mono = kept.get(ent), dt_util.DEFAULT_TIME_ZONE, _time.monotonic()
+        if last is None or last[0] is not st or last[1] is not tz or not 0 <= mono - last[2] < PARSED_FOR_S:
+            last = kept[ent] = (st, tz, mono, parse_rates(dict(st.attributes), tz))
+        return list(last[3])
+
     def _published(self, ent: str, st: Any, slots: list[Slot]) -> list[Slot]:
         """A price sensor's prices; while it gives none because it has dropped out (its supplier's service down, say), those it
         last gave for the time still ahead: a published price holds, and a cheap charge must not end with its sensor (#800)."""
@@ -323,7 +426,7 @@ class PricesMixin:
         ent = self._rates_entity()
         st = self.hass.states.get(ent) if ent else None
         if st is not None:
-            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) or self._listed(ent, st)
+            slots = self._parsed(ent, st) or self._listed(ent, st)
             if not slots:  # a plain price sensor: its state is the price right now
                 try:
                     now = dt_util.now()
@@ -333,14 +436,16 @@ class PricesMixin:
                     pass
             slots = scaled(slots, per_kwh_scale(st.attributes.get("unit_of_measurement")))     # (a price per MWh: per kWh)
         slots = self._published(ent, st, slots)
-        peak, off, a, b = s.price_peak, s.price_offpeak, s.offpeak_start, s.offpeak_end
+        k = typed_scale(self, slots) if s.rates_unit == "auto" else 1.0
+        peak, off, dear = (None if v is None else round(v * k, 6) for v in (s.price_peak, s.price_offpeak, getattr(s, "price_dear", None)))
+        a, b = s.offpeak_start, s.offpeak_end
         inf = self._tariff if s.offpeak_auto and ent else None
         if inf is not None:   # anything the user typed in wins; history only fills the blanks
             if (a is None or b is None) and not s.offpeak_extra:   # typed-in extra periods mean the user knows the hours
                 a, b = cast("tuple[Any, Any]", self.history_window())     # there is one: inf is the history's window
             peak = inf.peak if peak is None else peak
             off = inf.offpeak if off is None else off
-        dear, dear_w = getattr(s, "price_dear", None), getattr(s, "dear_windows", None) or []      # the peak rate (#421)
+        dear_w = getattr(s, "dear_windows", None) or []      # the peak rate's hours (#421)
         if len(slots) <= 1:
             # a "price now" sensor (a Glow's or the DCC's unit rate) with prices or hours left blank: the tariff its recorded
             # history shows (the IHD tab's Tariff card) fills them, so there is something to plan with (#612). Typed wins.
@@ -397,7 +502,7 @@ class PricesMixin:
         if t is None:
             return peak, off, a, b, dear, dear_w, extra
         s = self.settings
-        kind = s.rates_unit if s.rates_unit != "auto" else own_kind(self, ent)
+        kind = s.rates_unit if s.rates_unit != "auto" else own_kind(self, ent) or ("main" if _small_unit(self) else None)
         k = 100.0 if kind == "pence" or (kind is None and slots and abs(slots[0].price) >= 5) else 1.0
 
         def times(ws: list[tuple[str, str]]) -> list[tuple[Any, Any]]:
@@ -532,7 +637,7 @@ class PricesMixin:
         st = self.hass.states.get(ent) if ent else None
         slots: list[Slot] = []
         if st is not None:
-            slots = parse_rates(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE) or self._listed(ent, st)
+            slots = self._parsed(ent, st) or self._listed(ent, st)
             if not slots:
                 try:
                     now = dt_util.now()
@@ -558,9 +663,15 @@ class PricesMixin:
                 p = cheap
             else:
                 p = s.export_price
+            return None if p is None else self._typed_main(p, rates)
         elif self.settings.rates_unit == "auto" and (kind := own_kind(self, self.settings.export_rates_entity)):
             return to_main_units(p, kind)             # the export sensor says its own unit, which may not be the import one's (#709)
-        return None if p is None else to_main_units(p, self._unit(rates))
+        return self._typed_main(p, rates, 2)
+
+    def _typed_main(self, p: float, rates: RateTable | None, which: int = 1) -> float:
+        """A price typed in Settings (or, `which` 2, an export sensor's that names no unit), in main units."""
+        k = cast(float, _units(self, rates)[which]) if rates is not None and self.settings.rates_unit == "auto" else 1.0
+        return to_main_units(round(p * k, 6), self._unit(rates))
 
     def _zero_device(self) -> str | None:
         """The battery HomePower keeps the grid at 0 W with; none when the one chosen does that better by itself (#1199)."""
@@ -570,7 +681,7 @@ class PricesMixin:
     def _wear(self, rates: RateTable | None) -> float:
         """Battery wear per kWh cycled (main units); 0 when not set."""
         w = getattr(self.settings, "wear_cost", None)
-        return to_main_units(w, self._unit(rates)) if w else 0.0
+        return self._typed_main(w, rates) if w else 0.0
 
     def _buyback_price(self, rates: RateTable | None, now: datetime) -> float | None:
         """The cheapest import price in the next 24 h (main units): what a kWh exported now costs to buy back."""
@@ -706,8 +817,16 @@ class PricesMixin:
 
     def _grid_goals(self, now: datetime) -> list[Goal]:
         """The goals that charge from the grid, the charge before a grid event included."""
-        goals = list(getattr(self, "goals", []) or []) + [g for g in [self._event_goal(now)] if g is not None]
-        return [g for g in goals if g.enabled and g.source != "solar"]
+        goals = list(getattr(self, "goals", []) or []) + [g for g in (self._event_goal(now), self._full_goal(now)) if g is not None]
+        return [g for g in goals if g.enabled and g.source != "solar" and self._can_refill(g.device_ids)]
+
+    def _can_refill(self, ids: frozenset[str]) -> bool:
+        """Is one of these batteries (none named: all) one HomePower can tell to charge? A goal or schedule for monitor-only ones
+        buys nothing back (#1240); what their own apps charge is seen in the ledger."""
+        from .core.models import Mode
+
+        return any((not ids or a.config.device_id in ids) and a.config.extra.get("control_enabled", True)
+                   and Mode.CHARGE in a.config.caps.supported_modes for a in self.adapters)
 
     def _grid_refills(self, now: datetime) -> tuple[list[datetime], bool]:
         """When goals next charge the batteries from the grid (within the longest look-ahead), and whether a schedule does."""
@@ -716,7 +835,9 @@ class PricesMixin:
         from .core.models import Mode
 
         refills = [d for g in self._grid_goals(now) if (d := next_deadline(g, now, int(MAX_HORIZON_H))) is not None]
-        charging = any(e.enabled and e.desired.mode is Mode.CHARGE and e.source != "solar" for e in getattr(self, "schedules", []) or [])
+        charging = any(e.desired.mode is Mode.CHARGE and e.source != "solar" and e.present(self.away) and e.runs_soon(now)
+                       and self._can_refill(e.device_ids)
+                       for e in getattr(self, "schedules", []) or [])
         return refills, charging
 
     def _grid_event_on(self) -> bool:
@@ -742,24 +863,9 @@ class PricesMixin:
     def _unit(self, rates: RateTable | None) -> str:
         """pence or main units for the prices in use. With "auto" the whole table decides (any price of 5 or more means pence),
         not each price on its own: otherwise a 3.5p slot or a 4.1p export rate would be read as 3.50 / 4.10 pounds."""
-        u = self.settings.rates_unit
-        if u != "auto":
-            return u
-        if kind := own_kind(self, self._rates_entity()):          # the sensor's own unit, where it says
-            return kind
-        vals = [x.price for x in rates.slots] if rates is not None else []
-        if kind := own_kind(self, self.settings.export_rates_entity):
-            # the import sensor says none: the export sensor's, unless a whole table of import prices is under 1, which no
-            # tariff is in pence (#709)
-            return "main" if len(vals) >= 12 and max(abs(v) for v in vals) < 1 else kind
-        if rates is not None:
-            vals += [v for v in (rates.peak, rates.offpeak, rates.dear) if v is not None]
-        vals += [v for v in (self.settings.export_price, getattr(self.settings, "export_price_dear", None),
-                             getattr(self.settings, "export_price_cheap", None)) if v]
-        exp = getattr(self, "_exp_table", None)
-        if exp is not None:
-            vals += [x.price for x in exp.slots]
-        return "pence" if any(abs(v) >= 5 for v in vals) else "main"
+        if self.settings.rates_unit != "auto":
+            return self.settings.rates_unit
+        return unit_of(self, rates) if rates is None else _units(self, rates)[0]
 
     def _is_cheap(self, rates: RateTable | None, now: datetime, price: float | None) -> bool | None:
         """Is `now` a cheap-rate period? From the prices where they tell; else from the cheap hours typed in (a sensor that
@@ -785,7 +891,7 @@ class PricesMixin:
     def tariff_comparison(self, days: int = 30) -> dict[str, Any]:
         """The recorded half-hourly usage priced under each tariff typed in Settings (see core/tariffs.py)."""
         from .core.tariffs import compare, parse_tariffs
-        return compare(self.usage.days, parse_tariffs(self.settings.compare_tariffs), days)
+        return compare(self.usage.days, parse_tariffs(self.settings.compare_tariffs, True), days)
 
     def _price_later_max(self, rates: RateTable | None, now: datetime, hours: int = 6) -> float | None:
         """The dearest import price in the next few hours (main units), for 'keep it for later'."""
@@ -823,6 +929,27 @@ class PricesMixin:
         only = RateTable([], 1.0, 0.0, extra_windows=rates.windows, dear=None if rates.dear is None else 2.0, dear_windows=rates.dear_windows)
         return [{"start": x.start.isoformat(), "end": x.end.isoformat()}         # (cut where a window begins off the half-hour: #721)
                 for x in only.slots_between(lo, later(lo, timedelta(hours=hours))) if x.price == 0.0]
+
+    def cheap_ahead(self, now: datetime, hours: int) -> list[tuple[datetime, datetime]]:
+        """The times over the next `hours` that will count as cheap (`_is_cheap`), for a plan that depends on it (#1264): with
+        half-hourly prices those are not the cheap hours typed in. Where a price is not known yet, the typed hours tell."""
+        rates = self._rates()
+        if rates is None:
+            return []
+        lo = now.replace(minute=(now.minute // 30) * 30, second=0, microsecond=0).astimezone(timezone.utc)
+        end = now.astimezone(timezone.utc) + timedelta(hours=hours)
+        # (cut wherever a price or the typed hours change, on the half-hour or not)
+        typed = {datetime.fromisoformat(x[k]).astimezone(timezone.utc) for x in self._cheap_spans(now, hours) for k in ("start", "end")}
+        edges = sorted({lo + timedelta(minutes=30 * i) for i in range(2 * hours + 1)} | typed
+                       | {s.start for s in rates.slots_between(lo.astimezone(now.tzinfo), end.astimezone(now.tzinfo))})
+        edges = [x for x in edges if x < end]
+        out: list[tuple[datetime, datetime]] = []
+        for a, b in zip(edges, [*edges[1:], end]):
+            t = a.astimezone(now.tzinfo)
+            price = self._price_now(rates, t)
+            if rates.in_cheap_window(t.time()) if price is None else self._is_cheap(rates, t, price):
+                out.append((a, b))
+        return out
 
     def _price_slots(self, now: datetime, hours: int) -> list[dict[str, Any]]:
         rates = self._rates()

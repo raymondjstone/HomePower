@@ -4,6 +4,7 @@ Part of HomePowerCoordinator (coordinator.py), kept in its own file so each file
 the coordinator itself and use its state."""
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Callable
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
@@ -413,7 +414,8 @@ class InputsMixin:
             return None
         return imp - (exp or 0.0)
 
-    def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float) -> float | None:
+    def _house_load(self, actuals: dict[str, Actual], grid: float | None, pv_w: float, counted: bool = False) -> float | None:
+        # (counted: for adding up energy: the sum as it is, below zero too, #1354)
         # (pv_w: all solar now, the batteries' own and other inverters', as _solar_total gives it)
         """Whole-house consumption, the best figure there is:
         1. with a grid reading, what flows into the house: the grid, every battery (+ discharging) and solar, less what a
@@ -434,7 +436,8 @@ class InputsMixin:
             other_solar = max(0.0, (pv_w or 0.0) - sum(a.pv_w or 0.0 for a in on))
             # a battery's output includes what its backup port supplies: the sockets on it are not the house's use
             port = self._backup_port_w(actuals) if hasattr(self, "_backup_port_w") else 0.0
-            return max(0.0, grid + out + other_solar - port)
+            total: float = grid + out + other_solar - port
+            return total if counted else self._plausible_house(total)
         readings = getattr(self, "meter_readings", {})
         house: list[float] = [r.house_w for m, _src in getattr(self, "meters", []) if (r := readings.get(m["meter_id"])) is not None
                  and r.online and r.house_w is not None]
@@ -446,6 +449,18 @@ class InputsMixin:
                     return a.load_w
         reported = [a.load_w for a in actuals.values() if a.online and a.load_w is not None and a.load_w > 0]
         return max(reported) if reported else None
+
+    def _plausible_house(self, w: float) -> float:
+        """The sum of the grid, the batteries and solar as the house's use. At or below zero its parts are of two moments: a load
+        went off, and the meter was read while the battery still gave for it, the battery when it no longer did. A moment before
+        or after it is as much too high, so the average of the last minute stands in, and no less than
+        the lowest use seen in it (#1353)."""
+        now, seen = _time.monotonic(), self.__dict__.setdefault("_house_sums", deque())
+        # (asked for several times in a cycle: counted once)
+        seen.append((seen.pop()[0] if seen and now - seen[-1][0] < 5.0 else now, w))
+        while now - seen[0][0] > 60.0:
+            seen.popleft()
+        return w if w > 0 else max(min((x for _, x in seen if x > 0), default=0.0), sum(x for _, x in seen) / len(seen))
 
     def _whole_draw(self, actuals: dict[str, Actual], grid: float | None, house_w: float | None) -> float | None:
         """Everything the batteries may have to feed: the house's use (`house_w`, from _house_load) and the sockets on their

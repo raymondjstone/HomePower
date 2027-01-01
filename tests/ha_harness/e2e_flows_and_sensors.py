@@ -69,13 +69,15 @@ async def main():
     print("cleared  :", {k: r2["data"].get(k) for k in ("price_peak", "offpeak_start", "peak_shaving", "import_limit_w")})
     assert r2["data"]["price_peak"] is None and r2["data"]["offpeak_start"] == "" and r2["data"]["peak_shaving"] is False
     r3 = await flow().async_step_settings({"forecast_use_pct": 500})          # past the form's own checks: refused, not saved
-    assert r3["type"] == "abort" and r3["reason"] == "invalid" and "0-200" in r3["description_placeholders"]["error"], r3
+    assert r3["type"] == "form" and r3["errors"] == {"base": "invalid"} and "0-200" in r3["description_placeholders"]["error"], r3
     # the peak rate and its hours (#421): both kept; the hours cleared while an export peak price is stored: refused
     r4 = await flow().async_step_settings({"price_dear": 42.0, "dear_windows": "16:00-19:00"})
     assert r4["type"] == "create_entry" and r4["data"]["price_dear"] == 42.0 and r4["data"]["dear_windows"] == "16:00-19:00", r4
     entry_opts = {**entry_opts, "export_price_dear": 30.0}
     r5 = await flow().async_step_settings({"import_limit_w": 6000})
-    assert r5["type"] == "abort" and "peak hours" in r5["description_placeholders"]["error"], r5
+    assert r5["type"] == "form" and "peak hours" in r5["description_placeholders"]["error"], r5
+    typed = {k.schema: (k.description or {}).get("suggested_value") for k in r5["data_schema"].schema}
+    assert typed["import_limit_w"] == 6000 and typed["price_peak"] is None and "price_dear" in typed, typed      # (one cleared stays empty: #1283)
     hass.config_entries = SimpleNamespace(async_get_known_entry=lambda i: entry)
 
     # generic Modbus map through the flow
@@ -98,7 +100,7 @@ async def main():
     assert r["type"] == "create_entry" and mgr.schedules["Eve"]["days"] == [0, 1]
     f = flow(); r = await f.async_step_add_schedule()
     r = await f.async_step_add_schedule(r["data_schema"]({"name": "Eve", "mode": "charge", "start": "01:00:00", "end": "02:00:00"}))
-    assert r["type"] == "abort", r                                   # a duplicate name never overwrites
+    assert r["errors"] == {"base": "invalid"}, r                                   # a duplicate name never overwrites
     f = flow(); r = await f.async_step_control_battery()
     r = await f.async_step_control_battery(r["data_schema"]({"device": "a", "enabled": False}))
     assert r["type"] == "create_entry" and mgr.devices["a"]["control_enabled"] is False
@@ -166,6 +168,24 @@ async def main():
     ad = next(x for x in coord.adapters if x.config.device_id == "a")    # control off: the target says so, not what the plan would want
     was = ad.config.extra.get("control_enabled", True); ad.config.extra["control_enabled"] = False
     assert S.BatteryTarget(coord, entry, "a", "A").native_value == "monitor_only"
+    # the card's reason is that of an order really given; else what is in the way (#1246)
+    st = coord._snap.devices["a"]
+    kept, dry = (st.desired, st.decision, st.reason, st.awaiting_confirm), coord.settings.dry_run
+    from custom_components.homepower.core.models import Desired, Mode
+    from custom_components.homepower.core.reconcile import Decision
+    def why():
+        return next(b for b in S.HomeBattery(coord, entry).extra_state_attributes["batteries"] if b["id"] == "a")["reason"]
+    st.desired, st.decision, st.reason, st.awaiting_confirm = Desired(Mode.CHARGE, 1000), None, "schedule 'Night'", False
+    assert why() == "", "monitor-only: the card says so itself"
+    ad.config.extra["control_enabled"], st.decision = True, Decision.OK
+    assert why() == "schedule 'Night'"
+    mgr.paused, st.decision = True, None
+    assert why() == "HomePower is paused."
+    mgr.paused, coord.settings.dry_run, st.decision = False, True, Decision.APPLY
+    assert why().startswith("Test run is on")
+    coord.settings.dry_run = dry
+    ad.config.extra["control_enabled"] = False
+    st.desired, st.decision, st.reason, st.awaiting_confirm = kept
     mgr.paused = True                                                    # paused: every battery's target says so, first
     assert S.BatteryTarget(coord, entry, "a", "A").native_value == "paused"
     mgr.paused = False

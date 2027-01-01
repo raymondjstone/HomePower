@@ -142,7 +142,7 @@ export default (U) => {
       const unavailable = !s || ["unavailable", "unknown"].includes(s.state), id = esc(e.entity_id), m = (this._haMsg || {})[e.entity_id];
       let edit = "";
       if (!unavailable && ["number", "input_number"].includes(dom)) edit = `<input type="number" id="ha-${id}" value="${esc(s.state)}" ${a.min != null ? `min="${a.min}"` : ""} ${a.max != null ? `max="${a.max}"` : ""} step="${a.step || "any"}" style="width:96px"> <button class="btn sm pri" data-act="ha-set" data-op="number" data-eid="${id}">${_t("details.set")}</button>`;
-      else if (!unavailable && ["select", "input_select"].includes(dom)) edit = `<select id="ha-${id}">${(a.options || []).map((o) => `<option ${o === s.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select> <button class="btn sm pri" data-act="ha-set" data-op="select" data-eid="${id}">${_t("details.set")}</button>`;
+      else if (!unavailable && ["select", "input_select"].includes(dom)) edit = `<select id="ha-${id}">${(a.options || []).map((o) => `<option value="${esc(o)}" ${o === s.state ? "selected" : ""}>${esc(o)}</option>`).join("")}</select> <button class="btn sm pri" data-act="ha-set" data-op="select" data-eid="${id}">${_t("details.set")}</button>`;
       else if (!unavailable && ["switch", "input_boolean"].includes(dom)) edit = `<button class="btn sm" data-act="ha-set" data-op="${s.state === "on" ? "off" : "on"}" data-eid="${id}">${_t("details.turn", { p0: s.state === "on" ? _t("details.off_2") : _t("details.on_2") })}</button>`;
       else if (!unavailable && dom === "button") edit = `<button class="btn sm" data-act="ha-set" data-op="press" data-eid="${id}">${_t("details.press")}</button>`;
       else if (!unavailable && ["text", "input_text"].includes(dom)) edit = `<input type="text" id="ha-${id}" value="${esc(s.state)}" style="width:160px"> <button class="btn sm pri" data-act="ha-set" data-op="text" data-eid="${id}">${_t("details.set")}</button>`;
@@ -163,6 +163,7 @@ export default (U) => {
     const yn = (v) => (v ? _t("details.yes") : _t("details.no"));
     const auto = (v) => (v === "yes" || v === "no" ? yn(v === "yes") : _t("batteries.detect_automatically"));      // (as its form says it, #960)
     const L = (lv.limits || null);
+    const sent = d.control_enabled !== false && !this.data.paused;       // else nothing is sent to it: it is held at no limit and runs no schedule (#1247)
     const rows = (list) => `<table class="tbl">${list.filter(([, v]) => v != null && v !== "").map(([k, v]) => `<tr><th>${esc(k)}</th><td>${v}</td></tr>`).join("")}</table>`;
     const t = (v) => (v == null ? null : esc(String(v)));
     const w = (v) => (v == null ? null : fmtW(v));
@@ -195,16 +196,16 @@ export default (U) => {
       [_t("details.software_version"), t(lv.firmware)], [_t("details.mode_it_reports"), t((MODES[lv.mode] || {}).label || lv.mode)],
       [_t("details.homepower_wants"), (() => {
         const plan = lv.desired_mode ? esc((MODES[lv.desired_mode] || {}).label || lv.desired_mode) + (lv.desired_power_w ? " " + fmtW(lv.desired_power_w) : "") : null;
-        const idle = d.control_enabled === false ? _t("details.monitor_only") : this.data.paused ? _t("details.homepower_is_paused") : null;   // then nothing is sent to it
+        const idle = sent ? null : d.control_enabled === false ? _t("details.monitor_only") : _t("details.homepower_is_paused");   // then nothing is sent to it
         if (idle) return _t("details.nothing", { idle }) + (plan && lv.desired_mode !== "auto" ? ` ${_t("details.the_plan_would_say", { plan })}` : "");
         return plan || _t("details.nothing_the_battery_runs_itself");
       })()],
       [_t("details.because"), t(lv.reason)], [_t("details.why_idle"), lv.why && !lv.last_error ? esc(lv.why) : null],
       [_t("details.battery_s_own_limits"), L ? _t("details.charges_to_stops_discharging_at", { p0: L[0], p1: L[1], p2: L[3] ? _t("details.backup_reserve", { p0: L[2] }) : "" }) : null],
       [_t("details.charges_at_measured"), lv.measured_charge_w ? fmtW(lv.measured_charge_w) : null],
-      [_t("details.grid_down"), lv.off_grid ? _t("details.yes") : null], [_t("details.protection_active"), lv.protected ? _t("details.yes") : null], [_t("details.soc_limit_reached"), lv.guard_held ? _t("details.yes") : null],
+      [_t("details.grid_down"), lv.off_grid ? _t("details.yes") : null], [_t("details.protection_active"), lv.protected ? _t("details.yes") : null], [_t("details.soc_limit_reached"), lv.guard_held && sent ? _t("details.yes") : null],
       [_t("details.alarms"), (lv.alarms || []).length ? lv.alarms.map((x) => esc(x) + ((lv.alarm_help || {})[x] ? ` <span class="sub">${esc(lv.alarm_help[x])}</span>` : "")).join("<br>") : null],
-      [_t("details.active_schedules"), (lv.active_schedules || []).length ? esc(lv.active_schedules.join(", ")) : null],
+      [_t("details.active_schedules"), (lv.active_schedules || []).length && sent ? esc(lv.active_schedules.join(", ")) : null],
       [_t("details.manual_override"), lv.override ? _t("details.until", { p0: esc((MODES[lv.override.mode] || {}).label || lv.override.mode), p1: when(lv.override.until) }) : null],
       [_t("details.last_write_failed"), t(lv.last_error)],
       [_t("details.charge_command"), lv.charge_verdict === "unreliable" ? _t("details.not_working_no_effect") : null],

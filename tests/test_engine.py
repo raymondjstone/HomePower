@@ -1293,6 +1293,14 @@ def test_a_full_battery_is_held_while_importing_pays():
     assert told(dev(soc=100.0, modes=modes, release=True)).wants["a"].mode is Mode.AUTO
     assert "a" not in told(dev(soc=96.0, modes=modes)).wants and told(dev(soc=94.0, modes=modes)).wants["a"].mode is Mode.CHARGE
     assert told(replace(dev(soc=96.0, modes=modes), commanded=Mode.CHARGE)).wants["a"].mode is Mode.CHARGE, "one that charges goes on to full"
+    assert "a" not in told(replace(dev(soc=99.0, modes=modes), commanded=Mode.AUTO)).wants, "just handed back: not for a trifle either (#1356)"
+    # over the import limit it goes on giving: to charge there is no room, and it stood still every other minute (#1356)
+    def over(soc, commanded, gives):
+        a = replace(dev(soc=soc, power=-gives, mode=commanded, set_w=gives or None, release=True), commanded=commanded)
+        return compute(world([a], settings=Settings(paid_import=True, peak_shaving=True, import_limit_w=4000), price_now=-0.05,
+                             rates=RateTable(peak=-0.05, offpeak=-0.05), grid_w=4200.0 - gives)).wants["a"]
+    for soc in (98.5, 99.0, 100.0):
+        assert over(soc, Mode.HOLD, 0).mode is over(soc, Mode.DISCHARGE, 400).mode is Mode.DISCHARGE, soc
 
 
 def test_a_battery_that_cannot_be_held_is_charged_a_little_above_the_backup_reserve():
@@ -1304,3 +1312,186 @@ def test_a_battery_that_cannot_be_held_is_charged_a_little_above_the_backup_rese
     assert (told(61.0, Mode.CHARGE).mode, told(61.0, Mode.CHARGE).target_soc) == (Mode.CHARGE, 63)
     assert told(63.0, Mode.CHARGE).mode is Mode.AUTO and told(99.0, Mode.CHARGE, pct=100).target_soc == 100
     assert told(61.0, Mode.CHARGE, tuple(Mode)).mode is Mode.HOLD, "one that can be held is"
+
+
+def test_a_fast_battery_keeps_no_power_that_a_slow_one_needs_under_the_limit():
+    """#1338: the fast one kept 3000 W where its plan had come down to 2100 W, and the limit cut the slow one to 70 W: it ended short."""
+    now = datetime(2026, 12, 1, 19, 50, tzinfo=UTC)
+    slots = [Slot(now.replace(hour=19, minute=30) + timedelta(minutes=30 * i), now.replace(hour=20, minute=0) + timedelta(minutes=30 * i), .07) for i in range(6)]
+
+    def sent(limit, fast_cap=15000):
+        devs = [dev("fast", soc=81, power=3000, cap=fast_cap, mc=3000, mode=Mode.CHARGE, set_w=3000), dev("slow", soc=78, power=70, cap=5000, mc=1000, mode=Mode.CHARGE, set_w=70)]
+        r = compute(world([replace(d, commanded=Mode.CHARGE) for d in devs], now=now, settings=Settings(import_limit_w=limit), rates=RateTable(slots),
+                          goals=[Goal("g", frozenset(), 90, time(20, 30))], grid_w=3600.0, usage_wh=lambda t, h: 530.0 * h))
+        return r.wants["fast"].power_w, r.wants["slow"].power_w
+    fast, slow = sent(3600)
+    assert slow >= 800 and fast + slow <= 3100, (fast, slow)
+    assert sent(9000)[0] == 3000                                # room for both: kept as it is (#923)
+
+
+def test_peak_shaving_is_helped_by_a_battery_whose_charging_has_no_room():
+    """#1339: it was to charge for a goal, and only stood still while the house went over the import limit."""
+    slots = RateTable([Slot(NOW + timedelta(minutes=30 * i), NOW + timedelta(minutes=30 * i + 30), .07) for i in range(8)])
+    goal = [Goal("g", frozenset({"a"}), 95, time(1, 0))]
+
+    def run(mode=Mode.HOLD, power=0.0, grid=5000, extra=(), shave=True, **kw):
+        d = replace(dev(soc=60, mode=mode, power=power), commanded=mode, **kw.pop("state", {}))
+        args = {"goals": goal, "rates": slots, **kw}
+        return compute(world([d, *extra], settings=Settings(import_limit_w=3000, peak_shaving=shave), grid_w=grid, **args))
+    r = run()
+    assert r.wants["a"].mode is Mode.DISCHARGE and r.reasons["a"] == "peak shaving" and r.wants["a"].power_w == pytest.approx(5000 - 2850, abs=2)
+    assert run(goals=[], schedules=[sched()]).wants["a"].mode is Mode.DISCHARGE                      # a schedule's too
+    assert run(shave=False).wants["a"].mode is Mode.HOLD                                             # not asked to shave
+    assert run(Mode.CHARGE, 2000, 8000).wants["a"].mode is Mode.HOLD                                 # first it stops, then it gives
+    assert run(grid=2900).wants["a"].mode is not Mode.DISCHARGE                                      # not over the limit
+    assert run(Mode.DISCHARGE, -3000, 2900).wants["a"].mode is Mode.DISCHARGE                        # goes on while it is needed
+    assert run(Mode.DISCHARGE, -500, 200).wants["a"].mode is Mode.CHARGE                             # and charges again after
+    assert run(state={"controllable": False}).wants.get("a", Desired(Mode.HOLD)).mode is not Mode.DISCHARGE
+    assert run(overrides={"a": Desired(Mode.CHARGE, 2000)}).wants["a"].mode is Mode.HOLD              # by hand: left alone
+    assert run(backup_active=True).wants["a"].mode is not Mode.DISCHARGE                             # a power cut is coming
+    # one with nothing else to do gives first, and this one only what that leaves
+    r = run(grid=5000, extra=[dev("b", soc=80, md=5000)])
+    assert r.wants["b"].power_w == pytest.approx(5000 - 2850, abs=2) and r.wants["a"].mode is Mode.HOLD
+    r = run(grid=5000, extra=[dev("b", soc=80, md=1000)])
+    assert r.wants["b"].power_w == 1000 and r.wants["a"].power_w == pytest.approx(5000 - 2850 - 1000, abs=2)
+    # (what that one gives already is in the meter's figure)
+    r = run(grid=4000, extra=[replace(dev("b", soc=80, md=1000, mode=Mode.DISCHARGE, power=-1000), commanded=Mode.DISCHARGE)])
+    assert r.wants["b"].power_w == 1000 and r.wants["a"].power_w == pytest.approx(5000 - 2850 - 1000, abs=2)
+    # a schedule's own reserve is kept
+    assert run(goals=[], schedules=[replace(sched(), desired=Desired(Mode.CHARGE, 2000, reserve_soc=30))]).wants["a"].reserve_soc == 30
+    assert run(goals=[], schedules=[replace(sched(), desired=Desired(Mode.CHARGE, 2000, reserve_soc=60))]).wants["a"].mode is Mode.HOLD
+    # one that a schedule discharges comes first: what it is still to give, and its part of the discharge limit
+    sells = {"extra": [dev("b", soc=80, md=2500, power=-500)], "schedules": [sched(mode=Mode.DISCHARGE, power=1500, devs=["b"])]}
+    assert run(grid=5000, **sells).wants["a"].power_w == pytest.approx(5000 - 1000 - 2850, abs=2)
+    assert run(grid=3800, **sells).wants["a"].mode is Mode.HOLD
+    for cap, mode in ((1500, Mode.HOLD), (2000, Mode.DISCHARGE)):
+        r = compute(world([replace(dev(soc=60, mode=Mode.HOLD), commanded=Mode.HOLD), *sells["extra"]], grid_w=6000, goals=goal, rates=slots, schedules=sells["schedules"],
+                          settings=Settings(import_limit_w=3000, peak_shaving=True, discharge_cap_w=cap)))
+        assert r.wants["b"].power_w == 1500 and r.wants["a"].mode is mode and r.wants["a"].power_w in (None, cap - 1500), cap
+    idle = [replace(dev(k, soc=60, mode=Mode.HOLD), commanded=Mode.HOLD) for k in ("a", "c")]
+    r = compute(world([*idle, *sells["extra"]], grid_w=9000, goals=[Goal("g", frozenset({"a", "c"}), 95, time(1, 0))], rates=slots, schedules=sells["schedules"],
+                      settings=Settings(import_limit_w=3000, peak_shaving=True, discharge_cap_w=2000)))
+    assert r.wants["b"].power_w == 1500 and sum(r.wants[k].power_w or 0 for k in ("a", "c")) == 500      # (two of them share what is left)
+
+
+def test_peak_shaving_raises_a_battery_that_is_selling():
+    """#1347: it went on at the power it was selling at while the house imported over the limit."""
+    from core.dayplan import DayPlan, PlanSlot
+
+    def run(grid, *devs, sell=2000, cap=None, **kw):
+        plan = DayPlan([PlanSlot(NOW, NOW + timedelta(hours=4), 0.3, 0.3, 1200.0, export_wh=8000.0)], export_now_w=sell)
+        return compute(world(list(devs), settings=Settings(import_limit_w=3000, peak_shaving=kw.pop("shave", True), export_discharge=True, discharge_cap_w=cap),
+                             grid_w=grid, day_plan=plan, export_price_now=.3, price_now=.3, buyback_price=.07, **kw))
+
+    def sells(did="a", w=-2000, soc=60, md=3000, **kw):
+        return replace(dev(did, soc=soc, mode=Mode.DISCHARGE, power=w, set_w=-w or None, md=md), commanded=Mode.DISCHARGE, **kw)
+    r = run(3500, sells())
+    assert r.wants["a"].power_w == pytest.approx(2000 + 3500 - 2850, abs=2) and r.reasons["a"].startswith("paid export")
+    assert run(3500, sells(), shave=False).wants["a"].power_w == 2000
+    assert run(2000, sells()).wants["a"].power_w == 2000                                             # under the limit: what it sells
+    assert run(-1000, sells()).wants["a"].power_w == 2000
+    assert run(9000, sells()).wants["a"].power_w == 3000                                             # (no more than it can)
+    assert run(9000, sells(), cap=2400).wants["a"].power_w == 2400                                   # ... or than the discharge limit
+    # what it is still to give counts as given: the meter does not show it yet
+    assert run(4500, sells(w=0)).wants["a"].power_w == 2000
+    # so does what another is to give for its schedule
+    r = run(4000, sells(), dev("b", soc=80), schedules=[sched(devs={"b"}, mode=Mode.DISCHARGE, power=800)])
+    assert r.wants["b"].power_w == 800 and r.wants["a"].power_w == pytest.approx(2000 + 4000 - 2850 - 800, abs=2)
+    r = run(9000, sells(), dev("b", soc=80), schedules=[sched(devs={"b"}, mode=Mode.DISCHARGE, power=800)], cap=2800)       # (and keeps its part of the limit)
+    assert r.wants["b"].power_w == 800 and r.wants["a"].power_w == 2000
+    # and what one that is to charge for a goal gives while there is no room for that (#1339)
+    r = run(6000, sells(md=2500), dev("b", soc=60, mode=Mode.HOLD), goals=[Goal("g", frozenset({"b"}), 95, time(1, 0))],
+            rates=RateTable([Slot(NOW + timedelta(minutes=30 * i), NOW + timedelta(minutes=30 * i + 30), .07) for i in range(8)]))
+    assert r.reasons["b"] == "peak shaving" and r.wants["a"].power_w + r.wants["b"].power_w == pytest.approx(2000 + 6000 - 2850, abs=3), r.wants
+
+
+def test_raising_a_seller_never_cuts_another_battery():
+    """#1347: the raise used up what the export limit lets more be given at a time, and the battery beside it was cut for it."""
+    from core.dayplan import DayPlan, PlanSlot
+
+    def run(grid, *devs, export=2000, **kw):
+        plan = DayPlan([PlanSlot(NOW, NOW + timedelta(hours=4), 0.3, 0.3, 1200.0, export_wh=8000.0)], export_now_w=1000)
+        return compute(world(list(devs), settings=Settings(import_limit_w=2000, export_limit_w=export, peak_shaving=True, export_discharge=True),
+                             grid_w=grid, day_plan=plan, export_price_now=.3, price_now=.3, buyback_price=.07, **kw))
+    seller = replace(dev("a", soc=80, mode=Mode.DISCHARGE, power=-300, set_w=300, md=5000), commanded=Mode.DISCHARGE)
+    beside = {"schedules": [sched(devs={"b"}, mode=Mode.DISCHARGE, power=4000)]}
+    # room = 9000 + 1900 + 300 given - 1000 that b stops taking = 10200; from the 300 told last, half of it at a time = 5250
+    r = run(9000, seller, dev("b", soc=80, power=1000, md=5000), **beside)
+    assert r.wants["b"].power_w == 4000 and "trimmed" not in r.reasons["b"], (r.wants, r.reasons)
+    assert r.wants["a"].power_w == pytest.approx(1250, abs=2)
+    # with no export limit it gives all the house needs: 9000 - 1000 that b stops taking - 4000 that b gives - 1900, above its own 300
+    r = run(9000, seller, dev("b", soc=80, power=1000, md=5000), export=None, **beside)
+    assert r.wants["b"].power_w == 4000 and r.wants["a"].power_w == pytest.approx(2400, abs=2)
+    # where even the sale itself does not fit, the guard trims as it always did
+    r = run(-2500, seller, dev("b", soc=80, md=5000), **beside)
+    assert any("trimmed" in x for x in r.reasons.values())
+
+
+def test_shaving_counts_the_charging_that_stops():
+    """#1347: a battery told to discharge stops taking power in too; one that is to charge for a goal was sent to shave for that as well."""
+    rates = RateTable([Slot(NOW + timedelta(minutes=30 * i), NOW + timedelta(minutes=30 * i + 30), .07) for i in range(8)])
+    r = compute(world([dev("a", soc=80, power=1500, md=3000), dev("b", soc=60, mode=Mode.HOLD)], settings=Settings(import_limit_w=3000, peak_shaving=True), grid_w=5000,
+                      schedules=[sched(devs={"a"}, mode=Mode.DISCHARGE, power=1000)], goals=[Goal("g", frozenset({"b"}), 95, time(1, 0))], rates=rates))
+    assert r.wants["a"].power_w == 1000 and r.reasons["b"] != "peak shaving", (r.wants, r.reasons)      # 5000 - 1500 - 1000 = 2500
+
+
+def test_what_others_charge_under_the_shared_limit_is_no_room_to_buy_back_in():
+    """#1350: it sold at 0.14 what could only be bought back at 0.22, as the cheap half-hours were full with the other battery."""
+    half = timedelta(minutes=30)
+    rates = RateTable([Slot(NOW + half * i, NOW + half * (i + 1), p) for i, p in enumerate((.219, .219, .07, .07, .07, .07))])
+
+    def run(limit, other=5, goal_w=None):
+        from core.dayplan import DayPlan, PlanSlot
+        plan = DayPlan([PlanSlot(NOW, NOW + timedelta(hours=4), 0.2, 0.2, 1200.0, export_wh=8000.0)], export_now_w=2000)
+        return compute(world([dev("a", soc=60, cap=10000, md=3000, mc=3000), dev("b", soc=other, cap=10000, md=3000, mc=3000)],
+                             settings=Settings(charge_cap_w=limit, export_discharge=True), grid_w=300, day_plan=plan, export_price_now=.14, price_now=.219, buyback_price=.07,
+                             goals=[Goal("g", frozenset(), 60, (NOW + timedelta(hours=3)).time(), max_power_w=goal_w)], rates=rates))
+    assert "a" not in run(None, goal_w=3000).wants, run(None, goal_w=3000).reasons       # (the goal's own limit, shared alike)
+    assert "a" not in run(3000).wants, run(3000).reasons                                 # b needs the cheap half-hours whole
+    assert run(3000, other=10).reasons["a"].startswith("paid export")                    # (half a kWh left: enough)
+    assert run(None).reasons["a"].startswith("paid export")                              # no limit to share: room for both
+    assert run(3000, other=60).reasons["a"].startswith("paid export")                    # nothing for b to charge
+
+
+def test_one_held_until_there_is_room_stays_held_to_the_end_of_the_half_hour():
+    """#1351: in its last minutes it was let go one cycle and held the next, and the house went from the batteries to the grid and back."""
+    half, start = timedelta(minutes=30), NOW.replace(hour=4, minute=0)
+    rates = RateTable([Slot(start + half * i, start + half * (i + 1), p) for i, p in enumerate((.077, .056, .2, .209))])
+    told, seen = {"a": None, "b": None}, []
+    for m in range(20, 30):
+        devs = [replace(dev(k, soc=s, cap=c, release=told[k] not in (None, Mode.AUTO), mode=told[k] or Mode.AUTO), commanded=told[k])
+                for k, s, c in (("a", 12, 10000), ("b", 10, 5000))]
+        r = compute(replace(world(devs, settings=Settings(import_limit_w=3000), grid_w=6500, goals=[Goal("g", frozenset(), 90, time(6, 0))], rates=rates,
+                                  usage_wh=lambda _t, h: 1000.0 * h), now=start + timedelta(minutes=m)))
+        told = {k: r.wants[k].mode if k in r.wants else None for k in told}
+        seen.append(told["a"])
+    assert set(seen) == {Mode.HOLD}, seen
+    # held for another reason, with room to charge: 50 Wh due at the dear price is not worth starting for
+    rates = RateTable([Slot(start, start + half, .2), Slot(start + half, start + 2 * half, .07)])
+    d = replace(dev("a", soc=57, cap=5000, mc=2943, mode=Mode.HOLD), commanded=Mode.HOLD)
+    r = compute(replace(world([d], grid_w=300, goals=[Goal("g", frozenset(), 85, time(5, 0), source="grid")], rates=rates), now=start + timedelta(minutes=10)))
+    assert "a" not in r.wants or r.wants["a"].mode is not Mode.CHARGE, r.wants
+    assert [(a.start.hour, a.start.minute, a.power_w) for a in r.allocs][0] == (4, 10, 150), r.allocs        # (planned it is)
+
+
+def test_zero_import_goes_half_way_while_its_own_reading_is_older_than_its_order():
+    """Else two answers take turns for good beside a battery that follows the meter by itself (#1352)."""
+    zi = Settings(import_limit_w=None, zero_import_device="a")
+    a = dev("a", power=-1000)
+
+    def asked(told):
+        return compute(world([replace(a, told_w=told)], settings=zi, grid_w=1000)).wants["a"]
+    assert asked(None).power_w == 2000 and asked(0).power_w == 1000 and asked(-2000).mode is Mode.HOLD
+    assert compute(world([replace(a, told_w=500)], settings=zi)).wants["a"].mode is Mode.HOLD            # no meter reading: held
+
+
+def test_a_battery_that_follows_the_meter_is_not_taken_over_for_a_few_watts():
+    """A limit of 1 W, where no export is allowed: it was told to charge 7 W, and could not run the house meanwhile (#1357)."""
+    def told(grid, limit=1, charging=0.0):
+        a = dev("a", power=charging or -800, mode=Mode.CHARGE if charging else Mode.AUTO, set_w=int(charging) or None, release=bool(charging))
+        a = replace(a, commanded=Mode.CHARGE if charging else None)
+        x = compute(world([a], settings=Settings(import_limit_w=None, export_limit_w=limit), grid_w=grid)).wants.get("a")
+        return x and (x.mode, x.power_w)
+    assert told(-9.0) is None and told(-45.0) is None and told(-100.0) == (Mode.CHARGE, 99) and told(-300.0) == (Mode.CHARGE, 299)
+    assert told(-1.0, charging=300.0) == (Mode.CHARGE, 300) and told(270.0, charging=300.0)[0] is Mode.AUTO
+    assert told(-3600.0, limit=3680) is None and told(-3900.0, limit=3680) == (Mode.CHARGE, 404)

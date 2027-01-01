@@ -502,4 +502,5 @@ async def _options_updated(hass: HomeAssistant, entry: HomePowerConfigEntry) -> 
     coordinator = rd.coordinator if isinstance(rd, HomePowerData) else None
     if coordinator:
         coordinator.apply_settings({**entry.data, **entry.options})
+        coordinator.async_update_listeners()       # an optional feature's entities at once: a refresh soon after another waits (#1284)
         await coordinator.async_request_refresh()

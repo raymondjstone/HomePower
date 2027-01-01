@@ -136,6 +136,12 @@ async def main():
             for k in range(8):
                 coord.profile.record(t + dtm.timedelta(seconds=10 * k), 400.0)
     assert coord.profile.known(now)
+    was, mgr.away = mgr.away, True                 # away: the use of an empty house is learned apart (#1336)
+    await coord._async_update_data()
+    assert coord.profile.away and coord.profile._cur[0][0] == "aw"
+    mgr.away = was
+    await coord._async_update_data()
+    assert not coord.profile.away and coord.profile._cur[0][0] != "aw"
     coord.apply_settings({"price_peak": 30.0, "price_offpeak": 7.5, "offpeak_start": "23:30", "offpeak_end": "07:30", "notify_low_pct": 0})
     await mgr.delete_schedule("N")
     await mgr.save_goal({"id": "Auto", "target_soc": 100, "by": (now + dtm.timedelta(hours=2)).strftime("%H:%M"), "auto_target": True})

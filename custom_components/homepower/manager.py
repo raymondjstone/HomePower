@@ -19,6 +19,7 @@ from .adapters.ha_entities import HaEntityAdapter
 from .const import DOMAIN, STORAGE_KEY, STORAGE_VERSION
 from .coordinator import HomePowerCoordinator
 from .core.alerts import silenceable
+from .core.baddata import same_name
 from .core.found import another_battery, commanded_at, same_battery
 from .core.insights import DEFAULT_SCENES, SceneError, clean_scene
 from .core.meters import meter_from_dict, solar_only
@@ -28,6 +29,7 @@ from .core.profiles import PROFILE_BY_ID, right_charge_w
 from .core.serde import (check_new_device, check_watts,
     ValidationError,
     device_from_dict,
+    sound_lists,
     current_abilities,
     device_to_dict,
     fill_from_probe,
@@ -115,6 +117,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.meters: dict[str, dict[str, Any]] = {}         # smart meters (core/meters.py), not batteries: read, never controlled
         self._meter_srcs: dict[str, tuple[dict[str, Any], Any]] = {}     # their readers, kept while their settings are unchanged
         self.sockets: dict[str, dict[str, Any]] = {}        # sockets (core/sockets.py): in-house power sensors, read, never controlled
+        self.socket_gaps_data: dict[str, Any] = {}         # ... and what is held back until a quiet one reads again (#1309)
         self.socket_log_data: dict[str, Any] = {}          # each socket's energy per half hour of each day
         self.found_meters: dict[str, dict[str, Any]] = {}   # Anker smart meters the network scan found, by address (not saved)
         self.coordinator: HomePowerCoordinator | None = None
@@ -196,6 +199,13 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             return {r[id_key]: r for r in seq(key) if isinstance(r, dict) and isinstance(r.get(id_key), str)}
         self.devices, self.schedules, self.goals = rows("devices", "device_id"), rows("schedules", "id"), rows("goals", "id")
         self.devices = {k: right_charge_w(d) for k, d in self.devices.items()}
+        for what, table in (("schedule", self.schedules), ("goal", self.goals)):
+            for rid, row in list(table.items()):
+                try:                                            # (never guessed as "all batteries": it would move ones it was not for, #1229)
+                    table[rid] = sound_lists(row)
+                except ValidationError as err:
+                    del table[rid]
+                    _LOGGER.warning("a stored %s (%s) is damaged and was left out: %s", what, rid, err)
         self.meters = {}
         for mid, raw in rows("meters", "meter_id").items():   # checked once here: everything after can rely on their shape
             try:
@@ -209,6 +219,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             except ValidationError as err:
                 _LOGGER.warning("a stored socket (%s) is damaged and was left out: %s", sid, err)
         self.socket_log_data = dict(plain("socket_log"))
+        self.socket_gaps_data = dict(plain("socket_gaps"))
         self.ihd_conf = {k: dict(v) if isinstance(v, dict) else [dict(x) for x in v if isinstance(x, dict)]   # the IHD tab's logins
                          for k, v in plain("ihd").items() if isinstance(v, (dict, list))}                    # (and its P1 meters)
         self.paused = bool(data.get("paused", False))
@@ -271,6 +282,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             "lost": self.lost,
             "devices": list(self.devices.values()), "schedules": list(self.schedules.values()), "meters": list(self.meters.values()),
             "sockets": list(self.sockets.values()), "socket_log": c.socket_log.dump() if c else self.socket_log_data,
+            "socket_gaps": c._socket_gaps.dump() if c else self.socket_gaps_data,
             "goals": list(self.goals.values()), "paused": self.paused, "backup": self.backup, "away": self.away, "safe": self.safe,
             "forced": sorted(self.forced),
             "energy": c.meter.totals if c else self.energy, "ledger": c.ledger.dump() if c else self.ledger_days,
@@ -791,6 +803,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
 
     async def _store_device(self, d: dict[str, Any], old: dict[str, Any] | None) -> None:
         self.devices[d["device_id"]] = d
+        if not old or str(old.get("name") or "") != d["name"]:
+            self._keep_lines(d["device_id"], old)
         if old and str(old.get("name") or "") not in ("", d["name"]):   # its warranty line (or sample) follows the new name
             from .core.baddata import who_is
             from .core.warranty import renamed
@@ -801,16 +815,28 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
                                            self._warranty_who(d["name"], did), part), key)
         await self._apply()
 
+    def _keep_lines(self, did: str, old: dict[str, Any] | None) -> None:
+        """A battery was added or got another name. A line that meant another battery until now, and with that name would mean this
+        one or neither, is written so that it still does (two of the same name: by its id, #1326)."""
+        from .core.baddata import who_is
+        from .core.warranty import renamed
+        now = {k: str(x.get("name") or "") for k, x in self.devices.items()}
+        was = {k: v for k, v in now.items() if k != did} | ({did: str(old.get("name") or "")} if old else {})
+        for other in now:
+            lost = lambda who, k=other: who_is(who, was) == k != who_is(who, now)
+            for key in ("warranty", "bad_data") if other != did else ():
+                self._set_warranty(renamed(self._warranty_text(key), "", self._warranty_who(now[other], other), lost), key)
+
     # ------------------------------------------------------------------ warranty samples (Settings > Warranty)
     def _warranty_text(self, key: str = "warranty") -> str:
         c = self.coordinator
         return str(cast("ConfigEntry[Any]", c.config_entry).options.get(key) or "") if c is not None else ""
 
-    @staticmethod
-    def _warranty_who(name: str, device_id: str) -> str:
+    def _warranty_who(self, name: str, device_id: str) -> str:
         """How a warranty line names a battery: by name, or by its id when the name cannot start a line (a colon ends the
-        name there; a leading # makes the line a note)."""
-        return name if ":" not in name and not name.lstrip().startswith("#") else device_id
+        name there; a leading # makes the line a note) or is another battery's too (#1326)."""
+        shared = any(k != device_id and same_name(x.get("name"), name) for k, x in self.devices.items())
+        return name if ":" not in name and not name.lstrip().startswith("#") and not shared else device_id
 
     def _set_warranty(self, text: str, key: str = "warranty") -> None:
         """Write the warranty box (or another box of lines by battery: bad data) as HomePower changed it."""
@@ -853,8 +879,9 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             d = self.devices[did]
             self.warranty_seeded.add(did)
             name = str(d.get("name") or did)
-            if not has_line(text, {name.lower(), did.lower()}):
-                add.append(sample_line(self._warranty_who(name, did), self._added_on(did)))
+            who = self._warranty_who(name, did)
+            if not has_line(text, {who.lower(), did.lower()}):
+                add.append(sample_line(who, self._added_on(did)))
         if add:
             self._set_warranty("\n".join([x for x in [text.rstrip("\n")] if x] + add))
         if new:

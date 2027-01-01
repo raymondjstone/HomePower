@@ -23,7 +23,10 @@ MIN_DAY_WH = 1000       # a day with less solar than this is too dull to judge s
 MIN_SHARE = 0.05        # strings that normally give under 5 % are too small to judge
 DEAD_SHARE = 0.01       # "nothing": under 1 % of the inverter's PV power
 DEAD_AFTER_S = 1800
-WEAK_RATIO = 0.6        # a day's share under 60 % of the usual share is weak
+WEAK_RATIO = 0.6        # a day's share under 60 % of the usual share is weak ...
+WEAK_OTHERS = 0.5       # ... and so is one giving under half its usual against the other strings (#1318)
+GREW = 1.4              # the other strings' best day lately is this many times their best before: one of them has recovered
+GREW_DAYS = 10          # (looked for in this many days: about as long as the usual share still has it as it was)
 BASELINE_DAYS = 3       # days needed (before the two being judged) to know a string's usual share
 MAX_STEP_S = 120        # a gap longer than this (restart, offline) is not filled in
 
@@ -33,6 +36,14 @@ def _num(x: Any) -> float:
     if f != f or abs(f) == float("inf"):
         raise ValueError("not finite")
     return f
+
+
+def _weak(share: float, usual: float, wh: float, best_wh: float) -> bool:
+    """A day's share of the solar well below the usual one. A large string's own loss lowers the total it is a share of (one of two
+    equal strings at 45 % still gives 31 % of it, against 50 %), so it is judged against what the other strings gave too. That looks
+    the same when another string has recovered (repaired, or out of the shade): then this one still gives as much as it did on its
+    better days (`best_wh`), and is not weak."""
+    return share < WEAK_RATIO * usual or (share * (1 - usual) < WEAK_OTHERS * usual * (1 - share) and wh < WEAK_RATIO * best_wh)
 
 
 class PvHealth:
@@ -156,6 +167,10 @@ class PvHealth:
         usual = self.usual_shares(did, today)                 # shown, and what "dead" is judged by
         base = self.usual_shares(did, today, skip=2)          # the weak check compares the last two days with the days before them
         recent = [self._shares(days[d]) for d in finished[-2:]]
+        best = [max((days[d][i] for d in finished[:-2]), default=0.0) for i in range(8)]
+        others = [[sum(days[d]) - days[d][i] for d in finished] for i in range(8)]
+        # one of the others repaired, or out of the shade: this one's share falls with nothing wrong with it (#1318)
+        grew = [max(o[-GREW_DAYS:], default=0.0) > GREW * max(o[:-GREW_DAYS], default=float("inf")) for o in others]
         now_row = days.get(today, [0.0] * 8)
         now_shares = self._shares(now_row)
         out = []
@@ -171,8 +186,8 @@ class PvHealth:
                 item["note"] = f"PV{i + 1} has given almost nothing for {int(quiet[0] // 60)} min while the other strings produce"
             elif usual[i] is None:
                 item["state"] = "learning"
-            elif (base[i] is not None and cast(float, base[i]) >= MIN_SHARE and len(recent) == 2
-                  and all(r is not None and r[i] < WEAK_RATIO * cast(float, base[i]) for r in recent)):
+            elif (base[i] is not None and cast(float, base[i]) >= MIN_SHARE and len(recent) == 2 and not grew[i]
+                  and all(r is not None and _weak(r[i], cast(float, base[i]), days[d][i], best[i]) for d, r in zip(finished[-2:], recent))):
                 item["state"] = "weak"
                 r0, r1 = cast("list[list[float]]", recent)          # both there: checked just above
                 item["note"] = (f"PV{i + 1} gave {r0[i] * 100:.0f}% and {r1[i] * 100:.0f}% of the solar on the last two days with enough sun to judge, "

@@ -428,3 +428,41 @@ def test_two_alike_do_not_take_turns_when_a_cheaper_hour_comes_later(spread):
         for d, w in on.items():
             soc[d] = min(100.0, soc[d] + w / 12 * 0.92 / 160)
     assert changes <= 4, (changes, soc)
+
+
+def _turns(prices, first, level, prio, minutes, limit=3000, target=90, end=6):
+    """Who charges, minute by minute, where there is room for one: "a" picks its own rate, "b" is told its power."""
+    at = datetime(2026, 12, 2, 3, 30, tzinfo=timezone.utc)
+    slots = [Slot(at + HALF * i, at + HALF * (i + 1), p) for i, p in enumerate(prices)]
+    on, level, seen = first, dict(level), []
+    for m in minutes:
+        now = at + timedelta(minutes=m)
+        needs = [Need(k, float(int(v)), 5000, 3000, target, fixed_rate=k == "a", charging=k == on, set_w=3000 if k == on else 0, priority=prio[k]) for k, v in level.items()]
+        allocs, _ = plan_charge(now, at.replace(hour=end, minute=0), needs, slots, limit)
+        now_on = [k for k in level if power_now(allocs, k, now)]
+        assert len(now_on) == 1 and sum(a.power_w for a in allocs if a.start <= now < a.end) <= limit, allocs
+        on = now_on[0]
+        seen.append(on)
+        level[on] += 3000 * 0.95 / 60 / 5000 * 100
+    return "".join(seen)
+
+
+def test_batteries_that_do_not_all_fit_do_not_take_turns():
+    """Every step of a level read in whole per cent moved what each needs, and with it who charges now (#1349)."""
+    prices = (0.059, 0.079, 0.084, 0.219, 0.18)
+    seen = _turns(prices, "a", {"a": 60.84, "b": 40.32}, {"a": 0, "b": 0}, range(23, 30))
+    assert len(set(seen)) == 1, seen
+    # one put before another too: it takes its place at the quarter of an hour, not in the middle of it
+    seen = _turns((0.2, 0.2), "a", {"a": 14.0, "b": 65.0}, {"a": 1, "b": 0}, range(3, 20), target=80, end=4)
+    assert seen[:12] == "a" * 12 and "b" in seen[12:14], seen
+
+
+def test_what_charges_keeps_its_power_when_it_goes_on():
+    """Its part of the limit, not all of it: the rest is for the others (#1349)."""
+    now = datetime(2026, 12, 2, 3, 40, tzinfo=timezone.utc)
+    slots = [Slot(now - timedelta(minutes=10) + HALF * i, now - timedelta(minutes=10) + HALF * (i + 1), 0.1) for i in range(5)]
+    needs = [Need("a", 20, 10000, 3000, 90, charging=True, set_w=1000, priority=1), Need("b", 20, 10000, 3000, 90)]
+    allocs, _ = _plan(now, slots[-1].end, needs, slots, 3000, 0.92, share=False, keep=True)
+    assert (power_now(allocs, "a", now), power_now(allocs, "b", now)) == (1000, 2000)
+    later = now + HALF
+    assert (power_now(allocs, "a", later), power_now(allocs, "b", later)) == (0, 3000)            # from the next half-hour on, by priority

@@ -1591,8 +1591,8 @@
  {
   "t": "2026-12-03T06:55:00+00:00",
   "decisions": {
-   "garage": "charge 1304 W: goal 'Morning'",
-   "loft": "charge 963 W: goal 'Morning'"
+   "garage": "charge 1300 W: goal 'Morning'",
+   "loft": "charge 967 W: goal 'Morning'"
   }
  },
  {

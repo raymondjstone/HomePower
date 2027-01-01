@@ -55,12 +55,12 @@ def test_cold_does_not_break_the_export_limit():
     assert res.reasons["a"] == "export limit" and res.wants["a"].mode is Mode.CHARGE and res.wants["a"].power_w >= 1900, (res.wants, res.reasons)
 
 
-def cheap_night(soc, at, *, price=(0.07, 0.29), **kw):
+def cheap_night(soc, at, *, price=(0.07, 0.29), told=None, **kw):
     """The zero-import battery in the cheap hours with the house drawing 800 W, and a goal of 95% by 05:30."""
     slots = [Slot(T + i * H, T + (i + 1) * H, price[0] if 3 <= i < 15 else price[1]) for i in range(30)]
     st = {k: kw.pop(k) for k in ("save_for_peak", "peak_shaving", "import_limit_w") if k in kw}
     d = dev(soc=soc, power=kw.pop("power", 0.0))
-    d.controllable = kw.pop("controllable", True)
+    d.controllable, d.commanded = kw.pop("controllable", True), told
     w = World(now=at, devices=[d], grid_w=kw.pop("grid_w", 800.0), rates=RateTable(slots, 0.29, 0.07, None, None),
               settings=Settings(**{"import_limit_w": None, "zero_import_device": "a", **st}), **kw)
     return compute(w)
@@ -83,6 +83,20 @@ def test_the_zero_import_battery_keeps_its_charge_for_the_peak_hours_too():
     r = compute(World(now=at, devices=[dev(soc=50, power=0.0)], grid_w=-900.0, cheap_now=True,
                       settings=Settings(import_limit_w=None, zero_import_device="a", save_for_peak=True)))
     assert r.wants["a"].mode is Mode.CHARGE                                                           # and it still takes up spare solar
+
+
+def test_the_zero_import_battery_held_for_its_goal_goes_on_shaving():
+    """It shaved one cycle and was held the next, every minute of the peak: the house was over the limit half the time (#1348)."""
+    def run(grid_w, now_w, told, **kw):
+        return cheap_night(94.6, T + 6 * H, goals=GOAL, cheap_now=True, grid_w=grid_w, power=now_w, told=told, **{"peak_shaving": True, "import_limit_w": 4000, **kw})
+    r = run(500.0, 0.0, Mode.HOLD)
+    assert r.wants["a"].mode is Mode.HOLD and r.reasons["a"].startswith("zero-import, held: its goal")         # no peak: held
+    r = run(6500.0, 0.0, Mode.HOLD)
+    assert r.reasons["a"] == "peak shaving" and r.wants["a"].power_w == 2700                                    # 6500 - 95 % of 4000
+    r = run(3800.0, -2700.0, Mode.DISCHARGE)                          # under the limit only because it shaves: it goes on
+    assert r.reasons["a"] == "peak shaving" and r.wants["a"].power_w == 2700
+    assert run(500.0, -2700.0, Mode.DISCHARGE).wants["a"].mode is Mode.HOLD                                     # the peak is over
+    assert run(6500.0, 0.0, Mode.HOLD, peak_shaving=False).wants["a"].mode is Mode.HOLD
 
 
 def test_the_zero_import_battery_does_not_swing_between_its_goal_and_the_house():

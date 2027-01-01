@@ -63,7 +63,8 @@ async def main():
     t = coord.meter.totals
     acts = {"a": Actual(online=True, soc=60, power_w=-900.0, pv_w=0.0), "b": Actual(online=True, soc=100, power_w=900.0, pv_w=2400.0)}
     for i, wall in enumerate((1000.0, 1060.0, 1120.0)):
-        t["load_in"], t["grid_in"] = 0.5 * i, 0.1 * i
+        t["load_in"], t["grid_in"] = 0.5 * i, 0.4 * i
+        t["ports_in"] = 0.3 * i                          # the backup sockets, fed from the grid: no CO2 of the batteries' doing (#1301)
         acts["b"] = Actual(online=True, soc=100, power_w=900.0, pv_w=2400.0 if i < 2 else 100.0)   # its panels drop out at 258 V
         acts["c"] = Actual(online=True, soc=50, power_w=900.0, pv_w=0.0)   # charging from a's discharge
         coord._watch_advice(now, wall, acts, flat)
@@ -177,6 +178,17 @@ async def main():
         coord.ledger.days[(now.date() - timedelta(days=i + 1)).isoformat()] = {"charged": 5, "discharged": 5, "cost": 0.5, "value": 2.5}
     p = coord.extras_view(now, flat)["payback"]
     assert p["saved"] == 1500 and p["pct"] == 25 and p["rate_day"] == 2.0 and p["date"], p
+    assert p["year"] is False
+    # twelve whole months recorded: their rate, whatever the last weeks saved (#1334)
+    kept, coord.month_archive.months = coord.month_archive.months, {}
+    y, m = now.year, now.month
+    for n in range(1, 13):
+        m -= 1
+        y, m = (y - 1, 12) if m == 0 else (y, m)
+        coord.month_archive.months[f"{y}-{m:02d}"] = {"month": f"{y}-{m:02d}", "days": 25, "saved": 25.0 * (4 if n <= 6 else 6)}
+    p = coord.extras_view(now, flat)["payback"]
+    assert p["year"] is True and p["rate_day"] == 5.0, p
+    coord.month_archive.months = kept
     print("payback  :", p)
 
     # ---- CO2 in the monthly report
@@ -290,7 +302,9 @@ async def main():
     coord._quiet_sent |= {"health:x", "trend:x", "pv:x:1", "capacity:x"}
     coord._restored_sent = {"health:x", "trend:x", "pv:x:1", "capacity:x"}
     n = len(sent)
+    coord._quiet_held["health:x"] = ("efficiency is back to usual", False)   # its "Resolved" was still held: no longer true (#1320)
     await coord._notify("health:x", "efficiency fell", True)          # raised again after the restart: already on the phone
+    assert "health:x" not in coord._quiet_held, coord._quiet_held
     assert len(sent) == n and "health:x" in coord._quiet_sent and "health:x" not in coord._restored_sent, sent[n:]
     await coord._notify("health:x", "efficiency is back to usual", False)     # ... and its Resolved still goes
     assert sent[-1]["message"] == "Resolved: efficiency is back to usual" and "health:x" not in coord._quiet_sent, sent[-1]

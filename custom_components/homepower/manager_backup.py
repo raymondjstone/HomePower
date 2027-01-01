@@ -259,7 +259,7 @@ class BackupMixin:
                 # one by one: a setting this version refuses (a check added since the backup was made) is skipped on its own,
                 # not every other setting with it
                 try:
-                    new.update(clean({key: value}))
+                    new.update(clean({key: value}, str(data["settings"].get("currency") or entry.options.get("currency") or "")))
                 except SettingsError as err:
                     skipped.append(f"settings: {err}")
             for pair in (("offpeak_start", "offpeak_end"), ("quiet_start", "quiet_end"), ("dno", "dno_postcode", "dno_all")):

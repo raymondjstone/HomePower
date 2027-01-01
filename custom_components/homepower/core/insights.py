@@ -28,7 +28,9 @@ class LoadProfile:
 
     Readings arrive every few seconds, so each visit to a half-hour is first averaged on its own, and that visit average is
     then blended into the long-term figure (so a slot reflects the whole half-hour, not just its last minutes). Weekdays and
-    weekends are kept apart. A slot is only trusted after MIN_VISITS days, so a fresh profile never invents a number."""
+    weekends are kept apart, and so is the use while the house is empty (`away`), which goes by only then: learned as the usual
+    use, a fortnight of it left the goals short for days after coming home (#1336). A slot is only trusted after MIN_VISITS days,
+    so a fresh profile never invents a number."""
 
     ALPHA = 0.25            # weight of the newest day against the history
     MIN_VISITS = 2
@@ -38,9 +40,10 @@ class LoadProfile:
         from .energy import finite
 
         d = data if isinstance(data, dict) else {}
-        self.avg: dict[str, list[float]] = {"wd": [0.0] * 48, "we": [0.0] * 48}
-        self.n: dict[str, list[int]] = {"wd": [0] * 48, "we": [0] * 48}
-        for k in ("wd", "we"):
+        self.avg: dict[str, list[float]] = {k: [0.0] * 48 for k in ("wd", "we", "aw")}
+        self.n: dict[str, list[int]] = {k: [0] * 48 for k in ("wd", "we", "aw")}
+        self.away = False                     # away long enough that the house is empty (set by the coordinator each cycle)
+        for k in ("wd", "we", "aw"):
             # A damaged save (nulls, text, NaN, wrong length) starts that half of the week afresh: a bad number here would stop
             # every goal with an automatic target, and junk would stop HomePower starting at all.
             avg, n = (d.get("avg") or {}), (d.get("n") or {})
@@ -55,7 +58,7 @@ class LoadProfile:
         # than blending a second one for the same half-hour (#334)
         cur = d.get("cur")
         try:
-            if isinstance(cur, list) and len(cur) == 5 and cur[0] in ("wd", "we") and 0 <= int(cur[1]) < 48:
+            if isinstance(cur, list) and len(cur) == 5 and cur[0] in ("wd", "we", "aw") and 0 <= int(cur[1]) < 48:
                 total, count = finite(cur[3]), int(finite(cur[4]))
                 if total >= 0 and count > 0:
                     self._cur = [(cur[0], int(cur[1]), date.fromisoformat(str(cur[2]))), total, count]
@@ -85,6 +88,7 @@ class LoadProfile:
         if load_w is None or not 0 <= load_w <= 50000:          # also refuses NaN, which would stick in the average for good
             return
         kind, i = self._slot(t)
+        kind = "aw" if self.away else kind
         key = (kind, i, t.date())
         if self._cur is None or self._cur[0] != key:
             self._fold()
@@ -125,7 +129,9 @@ class LoadProfile:
         while t < end:
             local = t.astimezone(tz) if tz else t
             kind, i = self._slot(local)
-            if self.n[kind][i] < self.MIN_VISITS:
+            if self.away and self.n["aw"][i] >= self.MIN_VISITS:
+                kind = "aw"
+            elif self.n[kind][i] < self.MIN_VISITS:
                 other = "wd" if kind == "we" else "we"
                 if not guess or not (self.n[kind][i] or self.n[other][i]):
                     return None
@@ -230,6 +236,7 @@ def drop_impossible(usage: "UsageHistory", daily: DailyStats) -> float:
             for i, v in enumerate(d.get(key) or []):
                 if v > IMPOSSIBLE_HALF_HOUR_KWH:
                     d[key][i] = 0.0
+                    usage.kept.pop(day, None)
                     if key == "pv":
                         removed += v
                         if day in daily.days:
@@ -244,6 +251,7 @@ class UsageHistory:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, list[float]]] = {}
+        self.kept: dict[str, dict[str, list[float]]] = {}       # the days as last saved, but for those changed since
         def num(x: Any) -> float:
             f = float(x)
             if f != f or f in (float("inf"), float("-inf")):
@@ -272,7 +280,9 @@ class UsageHistory:
         """`port_kwh`: used by the sockets on the batteries' backup ports, which the house's load leaves out (#784)."""
         if import_kwh <= 0 and export_kwh <= 0 and load_kwh <= 0 and pv_kwh <= 0 and port_kwh <= 0:
             return
-        d = self.days.setdefault(t.strftime("%Y-%m-%d"), {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * 48})
+        day = t.strftime("%Y-%m-%d")
+        self.kept.pop(day, None)
+        d = self.days.setdefault(day, {"imp": [0.0] * 48, "exp": [0.0] * 48, "load": [0.0] * 48, "pv": [0.0] * 48})
         i = t.hour * 2 + t.minute // 30
         d["imp"][i] += import_kwh
         d["exp"][i] += export_kwh
@@ -285,7 +295,10 @@ class UsageHistory:
             del self.days[old]
 
     def dump(self) -> dict[str, Any]:
-        return {k: {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv", "port") if n in v} for k, v in self.days.items()}
+        """For the save, which Home Assistant waits for: a day that is over is not rounded again (200 of them: 40,000 figures)."""
+        self.kept = {k: self.kept.get(k) or {n: [round(x, 4) for x in v[n]] for n in ("imp", "exp", "load", "pv", "port") if n in v}
+                     for k, v in self.days.items()}
+        return dict(self.kept)
 
 
 # ---------------------------------------------------------------- weekly battery health
@@ -572,7 +585,8 @@ class HealthTrend:
         """`today`: the heat is only spoken of for today's readings (a battery that went quiet on a hot day is not still
         "at 66 °C today" a week later)."""
         d = self.days.get(did, {})
-        keys = sorted(d)
+        # (a day after today: written while the clock was wrong. Taken as the newest, nothing would be said until it came, #1225)
+        keys = sorted(k for k in d if today is None or k <= today)
         if not keys:
             return None
         last = d[keys[-1]]
@@ -676,9 +690,12 @@ def clean_scene(raw: dict[str, Any]) -> dict[str, Any]:
     for k in SCENE_SETTINGS:
         if k in st and st[k] not in (None, ""):
             try:
-                out["settings"][k] = _bool(st[k]) if k == "peak_shaving" else max(0, int(float(st[k])))
+                out["settings"][k] = _bool(st[k]) if k == "peak_shaving" else int(float(st[k]))
+                low = k != "peak_shaving" and float(st[k]) < 0
             except (TypeError, ValueError, OverflowError) as err:
                 raise SceneError(f"{k} is not a number") from err
+            if low:                                  # (0 is "no limit": never what a negative figure asks for, #1282)
+                raise SceneError(f"{k} cannot be negative")
     return out
 
 
@@ -751,6 +768,7 @@ class PlanLog:
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[float]]]] = {}
+        self.kept: dict[str, dict[str, dict[str, list[float]]]] = {}     # as UsageHistory.kept
         from .energy import is_day
         for day, devs in (data.items() if isinstance(data, dict) else ()):
             for did, r in (devs.items() if isinstance(devs, dict) and is_day(day) else ()):
@@ -768,7 +786,9 @@ class PlanLog:
     def add(self, t: datetime, did: str, planned_w: float | None, actual_w: float | None) -> None:
         if planned_w is None and actual_w is None:
             return
-        r = self.days.setdefault(t.strftime("%Y-%m-%d"), {}).setdefault(did, {k: [0.0] * 48 for k in self.KEYS})
+        day = t.strftime("%Y-%m-%d")
+        self.kept.pop(day, None)
+        r = self.days.setdefault(day, {}).setdefault(did, {k: [0.0] * 48 for k in self.KEYS})
         i = t.hour * 2 + t.minute // 30
         if planned_w is not None:
             r["ps"][i] += planned_w
@@ -781,6 +801,11 @@ class PlanLog:
                 r["nt"][i] += 1
         for old in sorted(self.days)[:-self.KEEP_DAYS]:
             del self.days[old]
+
+    def forget(self, did: str) -> None:
+        self.kept.clear()
+        for devs in self.days.values():
+            devs.pop(did, None)
 
     def view(self, did: str, now: datetime, hours: int = 24) -> dict[str, Any]:
         """The last `hours` hours as half-hour rows [start iso, planned W, actual W] (None = no reading), plus how closely
@@ -806,4 +831,6 @@ class PlanLog:
         return {"rows": rows, "match_pct": round(100 * (1 - num / den)) if both >= 4 and den > 0 else None}
 
     def dump(self) -> dict[str, Any]:
-        return {d: {did: {k: [round(x, 1) for x in v] for k, v in r.items()} for did, r in devs.items()} for d, devs in self.days.items()}
+        self.kept = {d: self.kept.get(d) or {did: {k: [round(x, 1) for x in v] for k, v in r.items()} for did, r in devs.items()}
+                     for d, devs in self.days.items()}
+        return dict(self.kept)

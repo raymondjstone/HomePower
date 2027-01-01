@@ -19,10 +19,10 @@ from datetime import date, datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import recent
-from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, import_cause,
+from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, frost_left, import_cause,
                           max_gust, night_low, night_of, outage_window, peak_text, sized_target, storm_from_number, yearly_cost)
 from .core.meter import POWER_W, in_kwh, unit_key
-from .core.models import Actual
+from .core.models import Actual, Mode
 from .core.rates import RateTable, to_main_units
 from .core.weather import to_celsius
 from .coord_base import ASK_AGAIN_S, _LOGGER, _real, answer
@@ -60,6 +60,8 @@ class AdviceMixin:
         socket_readings: dict[str, dict[str, Any]]
         _event_state: dict[str, Any]
         _cheap_now: bool | None
+        _told: Any
+        _socket_gaps: Any
         _price_now: Any
         _unit: Any
         _rates: Any
@@ -76,6 +78,7 @@ class AdviceMixin:
         _init_extras: Any
         extras_dump: Any
         _forget_extras: Any
+        _wall: Callable[[], float]
         _watch_extras: Any
         _extras_messages: Any
         extras_view: Any
@@ -106,7 +109,7 @@ class AdviceMixin:
 
     def advice_dump(self) -> dict[str, Any]:
         return {"losses": self.losses.dump(), "peak_import": self.peak_import.dump(), "nights": self.nights.dump(),
-                "frost": self.frost.dump(), "runs": self.appliance_runs.dump(), "power_eff": self.power_eff.dump(),
+                "frost": self.frost.dump(), "runs": self.appliance_runs.dump(_time.time() - self._wall()), "power_eff": self.power_eff.dump(),
                 "out_log": self.out_log.dump(), "recent": recent.dump(dt_util.utcnow(), _time.monotonic(), self._load_seen,
                                                                       self._event_seen, self._storm_until, self._advice_weather,
                                                                       self._dispatch_last),
@@ -152,11 +155,14 @@ class AdviceMixin:
             if act.soc is not None:
                 floor = self._floor_pct(a)
                 usable += max(0.0, act.soc - floor) / 100 * c.capacity_wh / 1000
-                causes[did] = import_cause(act.soc, floor, act.power_w, c.max_discharge_w, self._advice_was.get(did))
+                causes[did] = import_cause(act.soc, floor, act.power_w, c.max_discharge_w, self._advice_was.get(did),
+                                           (told := self._told(did)) is not None and told.mode in (Mode.HOLD, Mode.CHARGE))
         self._advice_was = {did: act.power_w for did, act in actuals.items() if act.online}
         grid_kwh = self._step("grid_in")
         self.peak_import.add(now, grid_kwh, price, self._cheap_now, usable, causes)
-        socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale") else r.get("w"))
+        # (a plug that only sends changes says nothing all night while its load is steady: its reading stands, as its energy does, #1316)
+        socks = {s["socket_id"]: (None if (r := self.socket_readings.get(s["socket_id"]) or {}).get("stale")
+                                  and not self._socket_gaps.stands(s["socket_id"], wall) else r.get("w"))
                  for s in self._house_sockets()}
         # the day's highest and lowest level only while every battery reads: with one not reading the level is of the others
         # and jumps, a false top or bottom for the overnight charge sizing (#553)
@@ -397,7 +403,8 @@ class AdviceMixin:
 
     def _frost_floor(self, now: datetime) -> int:
         """On a night forecast below the frost setting, from midday until 09:00 the batteries keep what the heater used on
-        past nights as cold (or its power for FROST_GUESS_H hours until one is recorded) above their own floor."""
+        past nights as cold (or its power for FROST_GUESS_H hours until one is recorded) above their own floor, less what it has
+        used this night."""
         s = self.settings
         self.frost_view = {}
         if s.frost_below_c is None or not s.frost_entity:
@@ -414,7 +421,8 @@ class AdviceMixin:
         cap = sum(a.config.caps.capacity_wh for a in ctl or self.adapters) / 1000
         base = max((self._floor_pct(a) for a in ctl or self.adapters), default=0)       # (its own backup reserve too, #1153)
         cold = night is not None and low is not None and low <= s.frost_below_c
-        pct = frost_floor_pct(kwh or 0.0, cap, base, self._given(ctl)) if cold else 0
+        used = (self.frost.nights.get(night or "") or {}).get("kwh") or 0.0
+        pct = frost_floor_pct(frost_left(kwh or 0.0, used), cap, base, self._given(ctl)) if cold else 0
         self.frost_view = {"night": night, "low_c": low, "below_c": s.frost_below_c, "reserve_kwh": kwh, "nights": n,
                            "guess": guess, "active": bool(pct), "pct": pct}
         return pct

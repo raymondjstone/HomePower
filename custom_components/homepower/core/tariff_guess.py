@@ -15,6 +15,7 @@ from typing import Any
 SLOTS = 48
 MIN_DAYS = 3                 # fewer days than this with any import: too little to go on
 MIN_SHARE = 0.5              # at least half the import must fall in the window
+MIN_CHARGED = 0.1            # with this part of the import going into the batteries, the charging shows when the cheap hours begin
 MIN_RATIO = 3.0              # and a window half-hour must import at least 3x an outside one, on average
 NAMED_WITHIN = 0.9           # a named tariff is offered if it explains at least 90% of what the best window does
 
@@ -68,6 +69,25 @@ def _profile(days: dict[str, dict[str, list[float]]], last: int = 28, today: str
     return [sum(days[k]["imp"][i] for k in keys) / len(keys) for i in range(SLOTS)], len(keys)
 
 
+def _from_charging(days: dict[str, dict[str, list[float]]], mean: list[float], today: str) -> list[float]:
+    """`mean` less the import that no charging from the grid came before: a battery empty by the evening leaves the house on the
+    grid until the cheap hours, and the two looked like one long window (#1330). Import beyond what the house uses is charging;
+    what follows it counts until the batteries run the house again. As it is where the records show too little charging."""
+    known = {k: d for k, d in days.items() if len(d.get("load") or []) == SLOTS}
+    imp, n = _profile(known, today=today)
+    if n < MIN_DAYS:
+        return mean
+    load = _profile({k: {"imp": d["load"]} for k, d in known.items() if sum(d.get("imp") or []) > 0}, today=today)[0]
+    charged = [max(0.0, i - u) for i, u in zip(imp, load)]
+    if sum(charged) < MIN_CHARGED * sum(imp):
+        return mean
+    out, on = [0.0] * SLOTS, False
+    for i in [*range(SLOTS), *range(SLOTS)]:          # twice round: charging before midnight goes on after it
+        on = charged[i] > max(charged) / 10 or (on and imp[i] > load[i] / 2)
+        out[i] = mean[i] if on else 0.0
+    return out
+
+
 def _fit(mean: list[float], inside: frozenset[int]) -> tuple[float, float, float]:
     """(concentration, share, ratio): share = part of the import in the window, concentration = share less the part of the
     day the window takes (how much better than spread evenly), ratio = per-half-hour import inside vs outside."""
@@ -81,12 +101,14 @@ def _fit(mean: list[float], inside: frozenset[int]) -> tuple[float, float, float
     return share - len(inside) / SLOTS, share, ratio
 
 
-def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str, Any] | None:
+def guess(days: dict[str, dict[str, list[float]]], today: str = "", uk: bool = True) -> dict[str, Any] | None:
     """The likeliest tariff from the recorded import, or None when the import shows no clear cheap window.
-    {"name": known tariff or "", "windows": [["HH:MM", "HH:MM"], ...], "share": % of import in them, "days": n}."""
+    {"name": known tariff or "", "windows": [["HH:MM", "HH:MM"], ...], "share": % of import in them, "days": n}.
+    Not `uk`: the hours only, never a British tariff's name (#1312)."""
     mean, n = _profile(days, today=today)
     if n < MIN_DAYS:
         return None
+    whole, mean = mean, _from_charging(days, mean, today)
     best_c, best_w = 0.0, frozenset[int]()
     for start in range(SLOTS):
         for length in range(4, 21):             # 2 to 10 hours
@@ -95,10 +117,11 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str,
             if c > best_c + 1e-9:
                 best_c, best_w = c, w
     named = max(KNOWN, key=lambda k: _fit(mean, slots_of(k.windows))[0])     # (several windows can beat any single one: Cosy)
-    nc, nshare, nratio = _fit(mean, slots_of(named.windows))
-    if nc >= NAMED_WITHIN * best_c and nshare >= MIN_SHARE and nratio >= MIN_RATIO:
+    nc, _, nratio = _fit(mean, slots_of(named.windows))
+    nshare = _fit(whole, slots_of(named.windows))[1]                 # (said to the user: of all the import)
+    if uk and nc >= NAMED_WITHIN * best_c and nshare >= MIN_SHARE and nratio >= MIN_RATIO:
         return {"name": named.name, "windows": [list(w) for w in named.windows], "share": round(nshare * 100), "days": n}
-    _, share, ratio = _fit(mean, best_w)
+    share, ratio = _fit(whole, best_w)[1], _fit(mean, best_w)[2]
     if share < MIN_SHARE or ratio < MIN_RATIO:
         return None
     start = next(i for i in best_w if (i - 1) % SLOTS not in best_w)
@@ -108,10 +131,11 @@ def guess(days: dict[str, dict[str, list[float]]], today: str = "") -> dict[str,
 def comparison_lines(current_peak: float | None = None, current_cheap: float | None = None,
                      current_windows: list[tuple[str, str]] | None = None, live: dict[str, dict[str, Any]] | None = None,
                      current_standing: float | None = None, current_dear: float | None = None,
-                     current_dear_windows: list[tuple[str, str]] | None = None) -> str:
+                     current_dear_windows: list[tuple[str, str]] | None = None, uk: bool = True) -> str:
     """Ready-made lines for the tariff comparison: what you are on now (from your own prices) first, then the common ones
     at typical prices, or at today's prices for your region where `live` has them (core/octopus_live.py, #411). The format
-    is core/tariffs.py's. Standing charges only with your own known (`current_standing`): one side alone would be unfair."""
+    is core/tariffs.py's. Standing charges only with your own known (`current_standing`): one side alone would be unfair.
+    Not `uk`: your own only, as the common ones are British and priced in pounds (#1312)."""
     from .octopus_live import lines as live_lines
 
     lines = []
@@ -122,6 +146,8 @@ def comparison_lines(current_peak: float | None = None, current_cheap: float | N
         dear = f"; dear={current_dear:g}; dear_window={dw}" if current_dear is not None and dw else ""
         own = f"; standing={current_standing:g}" if current_standing is not None else ""
         lines.append(f"My tariff; peak={current_peak:g}{cheap}{dear}{own}")
+    if not uk:
+        return "\n".join(lines)
     live = live or {}
     fair = current_standing is not None
     for k in KNOWN:

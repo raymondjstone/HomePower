@@ -31,7 +31,9 @@ async def main():
         seen.append(dict(call.data))
         if call.data["type"] == "hourly":
             return {"weather.home": {"forecast": []}}
-        return {"weather.home": {"forecast": [{"datetime": dt_util.start_of_local_day(tomorrow).isoformat(), "temperature": 1.0, "templow": -5.0}]}}
+        # (the same today and tomorrow: until midday the coming day is today, #1346)
+        return {"weather.home": {"forecast": [{"datetime": dt_util.start_of_local_day(d).isoformat(), "temperature": 1.0, "templow": -5.0}
+                                              for d in (tomorrow - timedelta(days=1), tomorrow)]}}
     hass.services.async_register("weather", "get_forecasts", forecasts, supports_response=SupportsResponse.ONLY)
     hass.states.async_set("weather.home", "cloudy", {"temperature": 3.0, "temperature_unit": "°C"})
     hass.states.async_set("sensor.out", "37.4", {"unit_of_measurement": "°F"})

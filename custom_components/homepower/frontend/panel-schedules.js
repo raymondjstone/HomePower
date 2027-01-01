@@ -54,7 +54,7 @@ export default (U) => {
         <div class="meta"><div class="when">${s.all_day ? _t("schedules.all_day") : `${s.start} – ${s.end}`} <span class="chip m" style="background:${m.color};color:${U.onFill(m.color)};vertical-align:middle;margin-left:6px"><ha-icon icon="${m.icon}" style="--mdc-icon-size:14px"></ha-icon>${m.label}</span></div>
           <div style="font-weight:600;margin-top:2px">${esc(s.id)}</div>
           <div class="sub">${esc(names(s))}${bits.length ? " · " + esc(bits.join(" · ")) : ""}</div>
-          <div class="dayrow">${DAYS.map((d, i) => `<span class="${s.days.includes(i) ? "on" : ""}">${d.slice(0, 2)}</span>`).join("")}</div></div>
+          ${U.dayRow(s.days)}</div>
         <div><button class="btn sm" data-act="edit-schedule" data-id="${esc(s.id)}"><ha-icon icon="mdi:pencil" style="--mdc-icon-size:16px"></ha-icon>${_t("schedules.edit")}</button></div></div>`;
     }).join("");
     return head + tl + `<div class="grid g-cards">${cards}</div>

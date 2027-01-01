@@ -26,7 +26,7 @@ from homeassistant.helpers import discovery_flow
 from homeassistant.helpers.event import async_track_time_interval
 
 from .const import DOMAIN
-from .core.found import known_hosts, match_known, norm_serial
+from .core.found import known_hosts, match_known, misplaced, norm_serial
 from .drivers import discovery
 from .core.serde import ValidationError
 
@@ -94,6 +94,36 @@ async def learn_serials(manager: HomePowerManager) -> None:
                 _LOGGER.debug("could not save the serial of %s", a.config.device_id, exc_info=True)
 
 
+async def put_right(manager: HomePowerManager) -> list[str]:
+    """Is each battery still the one at its address? The router may have given two of them each other's (#1322): known addresses are
+    not scanned, so the serial is read at each, over HomePower's own connection. Those found at another's address are moved there;
+    returns those whose address another battery has, and that are still to be looked for."""
+    was = dict(manager.devices)
+    adapters = {a.config.device_id: a for a in list(getattr(manager.coordinator, "adapters", []) or [])}
+    read: dict[str, str] = {}
+    for did, dev in was.items():
+        conn = dev.get("connection") or {}
+        if not conn.get("host") or not conn.get("serial"):
+            continue
+        reader = getattr(getattr(adapters.get(did), "driver", None), "read_serial", None)
+        try:
+            raw = await asyncio.wait_for(reader(), 10) if reader else (await asyncio.wait_for(manager.probe(dev), 15)).get("serial")
+        except Exception:  # noqa: BLE001 - not answering: nothing is known of who is there
+            continue
+        if serial := norm_serial(raw):
+            read[did] = serial
+    moved, lost = misplaced(was, read)
+    for did, dev in moved.items():
+        if (now := _now(manager, did, was[did]["connection"])) is None:
+            continue
+        try:
+            await manager.save_device({**now, "connection": {**now["connection"], **dev["connection"]}})
+            _LOGGER.warning("%s answers at the address another battery had; its address was updated", did)
+        except ValidationError:
+            _LOGGER.warning("%s answers at the address another battery had, but its address could not be updated", did, exc_info=True)
+    return lost
+
+
 def anker_integration_hosts(hass: HomeAssistant) -> set[str]:
     """The addresses Anker's official integration is set up to read (each of its entries' ip_address)."""
     try:
@@ -113,6 +143,7 @@ async def scan_once(hass: HomeAssistant, entry: ConfigEntry[Any], manager: HomeP
     await learn_serials(manager)
     await learn_device_serials(manager, silent)
     await manager.learn_meter_serials()
+    silent += [did for did in await put_right(manager) if did not in silent]
     # the smart meters HomePower reads are left out by discover_anker itself; so are the devices Anker's own integration reads
     # (it holds their one Modbus connection: a probe from here could knock it off)
     skip = known_hosts(manager.devices) | anker_integration_hosts(hass)
@@ -133,7 +164,9 @@ async def scan_once(hass: HomeAssistant, entry: ConfigEntry[Any], manager: HomeP
             data={"vendor": "anker", "host": host, "port": port, "serial": serial, "model": f.get("model"), "x1": bool(f.get("x1"))})
     for did in silent:
         try:
-            await follow_moved(manager, did, known_hosts(manager.devices) | anker_integration_hosts(hass))
+            # (not the address of one that is silent too: two makes given each other's address both are, #1322)
+            busy = known_hosts({k: d for k, d in manager.devices.items() if k == did or k not in silent})
+            await follow_moved(manager, did, busy | anker_integration_hosts(hass))
         except Exception:  # noqa: BLE001 - one battery's search never stops the others'
             _LOGGER.debug("could not look for %s at another address", did, exc_info=True)
     return found

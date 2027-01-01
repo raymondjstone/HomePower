@@ -27,6 +27,8 @@ def test_parse():
     ("X1: from 15-01-2026 10 years 6000 cycles", Terms("X1", date(2026, 1, 15), 10.0, 6000.0)),
     ("X1: 6000 cycles or 10 years whichever first, from 15-01-2026, 70% capacity", Terms("X1", date(2026, 1, 15), 10.0, 6000.0)),
     # a decimal comma (#1084); three digits after it are thousands, and a date's year before a term is none of it
+    ("X1: 6.000 cycles, 1.500.000 kWh", Terms("X1", None, None, 6000.0, 1500.0)),                     # a point for the thousands (#1245)
+    ("X1: from 15.1.2026, 7.5 years, 30.000 MWh, 6.5 cycles", Terms("X1", date(2026, 1, 15), 7.5, 6.5, 30.0)),
     ("X1: from 15-01-2026, 7,5 years, 32,5 MWh, 70,5%", Terms("X1", date(2026, 1, 15), 7.5, None, 32.5)),
     ("X1: from 15-01-2026,10 years, 1,500 MWh", Terms("X1", date(2026, 1, 15), 10.0, None, 1500.0)),
     ("X1: from 15.1.2026,10 years", Terms("X1", date(2026, 1, 15), 10.0)),

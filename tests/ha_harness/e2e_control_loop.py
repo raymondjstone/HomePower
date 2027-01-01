@@ -49,7 +49,15 @@ async def main():
     v = coord.view()["devices"]["garage"]
     print("monitor  :", v["desired_mode"], v["reason"], "| decision", v["decision"], "| writes", dev.writes)
     assert dev.writes == [] and v["desired_mode"] == "charge" and v["power_w"] == 1500
+    assert coord.why[-1]["mode"] == "charge" and coord.why[-1]["unsent"] == "monitor_only", coord.why[-1]      # planned, not told (#1246)
+    for on, word in ((lambda: setattr(mgr, "paused", True), "paused"), (lambda: coord.apply_settings({"dry_run": True}), "test_run")):
+        await mgr.save_device({**mgr.devices["garage"], "control_enabled": True})
+        on()
+        await coord._async_update_data()
+        assert coord.why[-1]["unsent"] == word and dev.writes == [], coord.why[-1]
+        mgr.paused = False
 
+    coord.apply_settings({"dry_run": False})
     # allow control: the schedule is applied and verified
     await mgr.save_device({**mgr.devices["garage"], "control_enabled": True})
     await coord._async_update_data()

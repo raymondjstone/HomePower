@@ -14,6 +14,7 @@ override:
       selector:
         select:
           options: [auto, charge, discharge, hold]
+          translation_key: mode
     power_w:
       name: Power (W)
       selector:
@@ -28,19 +29,27 @@ override:
       selector:
         number: {min: 1, max: 1440, unit_of_measurement: min}
     device_ids:
-      name: Battery IDs (empty = all)
+      name: Batteries (empty = all)
       selector:
-        text:
+        device:
           multiple: true
+          entity:
+            - integration: homepower
+              domain: sensor
+              device_class: enum
 clear_override:
   name: Clear manual override
   description: Go back to schedules.
   fields:
     device_ids:
-      name: Battery IDs (empty = all)
+      name: Batteries (empty = all)
       selector:
-        text:
+        device:
           multiple: true
+          entity:
+            - integration: homepower
+              domain: sensor
+              device_class: enum
 backup:
   name: Backup mode
   description: Keep a reserve for power cuts (top up to the backup reserve and never discharge below it).
@@ -52,7 +61,7 @@ backup:
         boolean:
 away:
   name: Away mode
-  description: Use only schedules marked for "away" while you are out.
+  description: Schedules for only when away take effect, and those for only when home stop.
   fields:
     enabled:
       name: Enabled
@@ -64,10 +73,14 @@ test_control:
   description: Send a tiny safe command to a battery, check it follows, then hand it back.
   fields:
     device_id:
-      name: Battery ID
+      name: Battery
       required: true
       selector:
-        text:
+        device:
+          entity:
+            - integration: homepower
+              domain: sensor
+              device_class: enum
 apply_scene:
   name: Apply scene
   description: "Switch to a saved scene (Holiday, Storm coming, ...) - its backup, away and pause settings and any limits it sets."
@@ -77,6 +90,72 @@ apply_scene:
       required: true
       selector:
         text:
+
+set_schedule:
+  name: Switch a schedule on or off
+  description: Switch one of HomePower's schedules on or off, as its switch on the Schedules tab does.
+  fields:
+    name:
+      name: Schedule
+      required: true
+      selector:
+        text:
+    enabled:
+      name: Enabled
+      required: true
+      selector:
+        boolean:
+set_goal:
+  name: Switch a goal on or off
+  description: Switch one of HomePower's goals on or off, as its switch on the Plan tab does.
+  fields:
+    name:
+      name: Goal
+      required: true
+      selector:
+        text:
+    enabled:
+      name: Enabled
+      required: true
+      selector:
+        boolean:
+plan_appliance:
+  name: Run an appliance at the cheapest time
+  description: Plan one run of an appliance at the cheapest time before a deadline. Answers with the planned start and its average price.
+  fields:
+    entity_id:
+      name: Switch
+      required: true
+      selector:
+        entity:
+          domain: [switch, input_boolean, number, input_number]
+    minutes:
+      name: How long it runs (minutes)
+      required: true
+      default: 60
+      selector:
+        number: {min: 15, max: 720, unit_of_measurement: min}
+    by:
+      name: Finished by
+      required: true
+      default: "07:00:00"
+      selector:
+        time:
+    switch_off:
+      name: Switch it off at the end
+      default: true
+      selector:
+        boolean:
+cancel_appliance:
+  name: Cancel an appliance's run
+  description: Cancel what is planned for an appliance; one that is running is switched off, if that was asked for.
+  fields:
+    entity_id:
+      name: Switch
+      required: true
+      selector:
+        entity:
+          domain: [switch, input_boolean, number, input_number]
 
 glow_catchup:
   name: "Glow: catch up"

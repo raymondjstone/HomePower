@@ -28,6 +28,8 @@ jobs:
 
   hassfest:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read      # an action from outside this repository, at its newest version: it must not be able to write here
     steps:
       - uses: actions/checkout@v5
       - uses: home-assistant/actions/hassfest@master

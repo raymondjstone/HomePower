@@ -8,7 +8,8 @@ holds more than it can.
 
 It is an estimate, and the view says so: losses in the battery are left out, and so is anything the battery's own logic
 would have done differently later because of a different charge level (the virtual battery carries the difference
-forward, and what it holds at the end is reported apart rather than given a price)."""
+forward until its own control has filled or emptied it, and what it holds at the end is reported apart rather than given a
+price)."""
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -66,11 +67,18 @@ class ShadowLog:
         lo, hi = min(min_soc / 100 * capacity_wh / 1000, stored), max(full_pct / 100 * capacity_wh / 1000, stored)
         virtual = min(hi, max(lo, stored + self.offset.get(did, 0.0)))     # the real battery moved: keep the would-be one in range
         new = min(hi, max(lo, virtual + delta_w * dt / 3.6e6))
+        if want_w is None and (soc >= full_pct or soc <= min_soc):
+            new = stored        # its own control filled (or emptied) the real one, and would have the would-be one too (#1297)
         moved = new - virtual
         self.offset[did] = new - stored
-        # more charging = more bought (or less sold); more discharging = less bought (or more sold): at the price that applies
-        after = None if grid_w is None else grid_w + delta_w
-        rate = export_price if after is not None and after < 0 and export_price is not None else price
+        # more charging = more bought (or less sold); more discharging = less bought (or more sold): the part that changes what is
+        # bought at the import price, the part that changes what is sold at the export price. HomePower aims for a grid near zero,
+        # so a few watts either side must not decide the price of all of it (#1313)
+        rate = price
+        if grid_w is not None and export_price is not None:
+            w = 0.0 if want_w is None else moved * 3.6e6 / dt
+            bought = (max(0.0, grid_w + w) - max(0.0, grid_w)) / w if w else float(grid_w >= 0)
+            rate = bought * price + (1.0 - bought) * export_price
         r = self.days.setdefault(day, {}).setdefault(did, {"c": 0.0, "e": 0.0, "s": 0.0})
         r["c"] += moved * rate
         r["e"] += abs(moved)

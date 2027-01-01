@@ -34,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
     "bad_data": "", "spread_charge": False, "power_eff_report": False, "power_eff_first": False, "temp_load": False,
     "pushover_user": "", "pushover_token": "", "pushover_device": "", "pushover_sound": "", "pushover_priority": "0", "phone_actions": False, "pushover_on": False, "plan_calendar": False, "remember_tab": False, "warranty": "", "voice": False, "outage_calendar": "", "outage_lead_h": 6,
     # more optional extras (#359-#367): each off until switched on or filled in
-    "cross_charge_watch": False, "full_charge_days": 0, "full_charge_lift": False, "idle_drain_notify": False,
+    "cross_charge_watch": False, "full_charge_days": 0, "full_charge_lift": False, "full_charge_now": False, "full_charge_empty": False, "idle_drain_notify": False, "solar_at_export": False,
     "payback_cost": None, "payback_before": None, "carbon_report": False, "quiet_start": "", "quiet_end": "",
     "voltage_entity": "", "voltage_high": 253, "divert_power_entity": "",
     # more optional extras (#410-#420): each off until switched on or filled in
@@ -61,7 +61,7 @@ BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "x1_export_limit_plan", "divert_
              "losses_report", "efficient_first", "peak_import_watch", "peak_import_notify", "sized_charge", "base_load_watch", "setup_hints",
              "appliance_extras", "update_button", "update_betas", "spread_charge",
              "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice",
-             "cross_charge_watch", "full_charge_lift", "idle_drain_notify", "carbon_report",
+             "cross_charge_watch", "full_charge_lift", "full_charge_now", "full_charge_empty", "idle_drain_notify", "solar_at_export", "carbon_report",
              "good_time_sensors", "soiling_watch", "gauge_watch", "alarm_help", "year_report", "solar_curtail", "clock_change_notify",
              "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all")
 # settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
@@ -199,8 +199,9 @@ BLANK_IS_USUAL = frozenset({"forecast_use_pct", "update_check_min", "voltage_hig
                             "outage_lead_h", "offline_after_min"})
 
 
-def clean(raw: dict[str, Any]) -> dict[str, Any]:
-    """Validate/normalise user-supplied settings; unknown keys are dropped. Partial updates allowed."""
+def clean(raw: dict[str, Any], currency: str = "") -> dict[str, Any]:
+    """Validate/normalise user-supplied settings; unknown keys are dropped. Partial updates allowed (`currency`: the one saved
+    already, for those without it)."""
     out: dict[str, Any] = {}
     for k, v in raw.items():
         if k not in DEFAULTS:
@@ -208,10 +209,9 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
         try:
             if k in BLANK_IS_USUAL and v in (None, ""):
                 out[k] = DEFAULTS[k]
-            elif k == "forecast_use_pct" and float(v) < 0:
-                out[k] = -1                       # refused below (not quietly turned into 0)
             elif k in INT_KEYS:
-                out[k] = max(0, int(float(v or 0)))
+                n = float(v or 0)
+                out[k] = int(n) if n >= 0 else min(-1, int(n))       # (below zero: refused below, not quietly turned into 0, #1282)
             elif k in FLOAT_KEYS:
                 out[k] = None if v in (None, "") else _finite(v)
             elif k in BOOL_KEYS:
@@ -264,9 +264,10 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
                     if out[k] and (len(out[k]) != 1 or out[k] not in REGIONS):
                         raise SettingsError(f"octopus_region must be one letter of {REGIONS} (or empty)")
                 if k == "compare_tariffs":
+                    from .rates import small_unit
                     from .tariffs import parse_tariffs
                     try:
-                        parse_tariffs(out[k])
+                        parse_tariffs(out[k], small_unit(raw.get("currency") or currency))
                     except ValueError as err:
                         raise SettingsError(str(err)) from err
             elif k == "load_rules":
@@ -378,6 +379,9 @@ def clean(raw: dict[str, Any]) -> dict[str, Any]:
             out["pushover_priority"] = "0"
     if out.get("notify_service") and "." not in out["notify_service"]:
         raise SettingsError("notify service must look like notify.mobile_app_phone")
+    for k in INT_KEYS:
+        if k in out and out[k] < 0:                # (for a limit, 0 is "no limit": -3680 typed for 3680 switched it off, #1282)
+            raise SettingsError(f"{k} cannot be negative")
     return out
 
 
@@ -536,6 +540,9 @@ class AppSettings:
     cross_charge_watch: bool = False  # Insights + a message: batteries charging from each other (#359)
     full_charge_days: int = 0         # a battery not at 100 % for this many days: a reminder (0: off, #360)
     full_charge_lift: bool = False    # ... and the room-for-solar cap is let off it until it gets there
+    full_charge_now: bool = False     # ... and it is charged to 100 % at its next charge from the grid, one battery at a time (#1250)
+    full_charge_empty: bool = False   # ... after being emptied into the house first (warned against: wear, and nothing left for a power cut)
+    solar_at_export: bool = False   # solar put in the batteries counts in the savings at what exporting it would have earned (#1304)
     idle_drain_notify: bool = False   # a message when a battery's drain while idle rises (#361)
     payback_cost: float | None = None     # what the system cost, for the payback tracker (#362)
     payback_before: float | None = None   # savings before HomePower counted them
@@ -653,7 +660,8 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         phone_actions=bool(c["phone_actions"]), pushover_on=bool(c["pushover_on"]), plan_calendar=bool(c["plan_calendar"]), voice=bool(c["voice"]), outage_calendar=str(c["outage_calendar"] or ""), outage_lead_h=_int_or(c["outage_lead_h"], 6), warranty=_warranty(c["warranty"]),
         temp_load=bool(c["temp_load"]), power_eff_report=bool(c["power_eff_report"]), power_eff_first=bool(c["power_eff_first"]),
         cross_charge_watch=bool(c["cross_charge_watch"]), full_charge_days=int(c["full_charge_days"] or 0), full_charge_lift=bool(c["full_charge_lift"]),
-        idle_drain_notify=bool(c["idle_drain_notify"]), payback_cost=c["payback_cost"], payback_before=c["payback_before"],
+        full_charge_now=bool(c["full_charge_now"]), full_charge_empty=bool(c["full_charge_empty"]),
+        idle_drain_notify=bool(c["idle_drain_notify"]), solar_at_export=bool(c["solar_at_export"]), payback_cost=c["payback_cost"], payback_before=c["payback_before"],
         carbon_report=bool(c["carbon_report"]), quiet_start=_quiet(c, "quiet_start"), quiet_end=_quiet(c, "quiet_end"),
         voltage_entity=str(c["voltage_entity"] or ""), voltage_high=_int_or(c["voltage_high"], 253), divert_power_entity=str(c["divert_power_entity"] or ""),
         bill_kwh_entity=str(c["bill_kwh_entity"] or ""), bill_cost_entity=str(c["bill_cost_entity"] or ""),

@@ -175,3 +175,31 @@ def test_where_a_batterys_commands_go():
     moved = {**a, "connection": {"host": "10.0.0.6", "serial": "S1"}}
     assert not another_battery(a, moved) and not another_battery(a, {**a, "connection": {"host": "10.0.0.6"}})
     assert another_battery(a, {**a, "connection": {"host": "10.0.0.5", "serial": "S2"}}) and another_battery(a, {**a, "driver": "solis"})
+
+
+def test_batteries_given_each_others_address():
+    from core.found import misplaced, same_serial
+
+    def dev(driver, host, serial, **conn):
+        return {"driver": driver, "connection": {"host": host, "serial": serial, **conn}}
+    a, b = dev("anker_modbus", "10.0.0.1", "AZV1AAAA"), dev("anker_modbus", "10.0.0.2", "AZV1BBBB", port=503)
+    assert misplaced({"a": a, "b": b}, {"a": "AZV1AAAA", "b": "AZV1BBBB"}) == ({}, [])
+    moved, lost = misplaced({"a": a, "b": b}, {"a": "AZV1BBBB", "b": "AZV1AAAA"})
+    assert moved["a"]["connection"] == {"host": "10.0.0.2", "serial": "AZV1AAAA", "port": 503} and not lost
+    assert moved["b"]["connection"] == {"host": "10.0.0.1", "serial": "AZV1BBBB", "port": 503}
+    # one has the other's address, which is at a new one: that one is looked for. The other need not answer where it was
+    moved, lost = misplaced({"a": a, "b": b}, {"a": "AZV1BBBB"})
+    assert list(moved) == ["b"] and lost == ["a"]
+    # not answering, no serial known, or reached through a cloud: nothing is known of its place
+    cloud = {"driver": "ecoflow_stream", "connection": {"sn": "BK11XXXX"}}
+    assert misplaced({"a": a, "n": dev("anker_modbus", "10.0.0.3", None), "c": cloud}, {"n": "AZV1NNNN"}) == ({}, [])
+    # (nor is one moved for a battery with no address, or for another battery of the same inverter, which answers with its serial)
+    assert misplaced({"b": b, "c": cloud}, {"b": "BK11XXXX"}) == ({}, ["b"])
+    assert misplaced({"a": a, "a2": dev("anker_modbus", "10.0.0.9", "AZV1AAAA")}, {"a2": "AZV1AAAA"}) == ({}, [])
+    # another make at the other's address keeps its own port
+    z = dev("zendure", "10.0.0.4", "ZEN12345", port=80)
+    assert misplaced({"a": a, "z": z}, {"z": "AZV1AAAA"})[0]["a"]["connection"]["host"] == "10.0.0.4"
+    assert "port" not in misplaced({"a": a, "z": z}, {"z": "AZV1AAAA"})[0]["a"]["connection"]
+    # an Anker's serial without its last characters, or read as another model's (each pair turned round), is the same one
+    assert same_serial("AZV1AAAB", "AZV1AAABC") and same_serial("ZA1VAABA", "AZV1AAAB") and same_serial("X1", "X1")
+    assert not same_serial("AZV1AAAA", "AZV1AAAB") and not same_serial("AZ", "AZV1AAAB") and not same_serial(None, None) and not same_serial("", "A")

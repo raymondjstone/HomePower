@@ -3,6 +3,7 @@ import os, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests")]
 import asyncio, json, tempfile
+from datetime import timedelta
 from types import SimpleNamespace
 import conftest  # noqa: F401
 import _harness  # noqa: F401 - Python 3.12+ server shutdown (see _harness.py)
@@ -10,6 +11,9 @@ from test_drivers import FakeAnker
 from homeassistant.core import Context, HomeAssistant
 from homeassistant.exceptions import ServiceValidationError, Unauthorized
 from homeassistant.config_entries import ConfigEntry
+from homeassistant.helpers import device_registry as dr
+from homeassistant.util import dt as dt_util
+from custom_components.homepower.entity import battery_identifier
 from custom_components.homepower import config_flow, diagnostics, repairs, services, switch
 from custom_components.homepower.core import device_settings
 from custom_components.homepower.core.serde import ValidationError
@@ -200,6 +204,7 @@ async def main():
 
     # ---- actions, as an automation calls them and as a user who is not an administrator would
     services.async_register(hass)
+    dr.async_get = no_devices = lambda hass: SimpleNamespace(async_get=lambda i: None)
 
     async def call(name, data=None, **kw):
         return await hass.services.async_call("homepower", name, data or {}, blocking=True, **kw)
@@ -228,6 +233,63 @@ async def main():
     await rejects("apply_scene", {"name": "No such scene"})
     await rejects("test_control", {"device_id": "typo"})
     await call("apply_scene", {"name": "Normal"})
+
+    # a battery picked from Home Assistant's devices, as well as by HomePower's ID (#1277)
+    picked = {n: SimpleNamespace(identifiers=i, name=n, name_by_user=u) for n, i, u in (("dev-a", {battery_identifier(entry.entry_id, "a")}, None),
+              ("Lamp", {("hue", "1")}, None), ("Named", {("hue", "2")}, "My lamp"))}
+    dr.async_get = lambda hass: SimpleNamespace(async_get=picked.get)
+    await call("override", {"mode": "hold", "minutes": 5, "device_ids": ["dev-a", "a"]})
+    assert coord.view()["devices"]["a"]["override"]
+    await call("clear_override", {"device_ids": "dev-a"})
+    assert not coord.view()["devices"]["a"]["override"]
+    for lamp in ("Lamp", "Named", "nope"):
+        await rejects("override", {"mode": "hold", "device_ids": ["a", lamp]})
+        await rejects("test_control", {"device_id": lamp})
+    try:
+        await call("clear_override", {"device_ids": ["Named"]})
+    except ServiceValidationError as err:
+        assert "My lamp" in str(err), err
+    dr.async_get = no_devices
+
+    # schedules, goals and appliance runs (#1278)
+    await mgr.save_schedule({"id": "Night", "start": "00:30", "end": "04:30", "mode": "charge", "power_w": 1000})
+    await mgr.save_goal({"id": "Full", "target_soc": 90, "by": "07:00"})
+    for name, item, store in (("set_schedule", "night ", mgr.schedules), ("set_goal", "Full", mgr.goals)):
+        kept = store[item.strip().capitalize()]
+        for on in (False, False, True):
+            await call(name, {"name": item, "enabled": on})
+            now_is = store[item.strip().capitalize()]
+            assert now_is["enabled"] is on and {**now_is, "enabled": True} == {**kept, "enabled": True}, now_is
+        await rejects(name, {"name": "No such one", "enabled": True})
+        real, saver = getattr(mgr, f"save_{name[4:]}"), f"save_{name[4:]}"
+
+        async def no(raw):
+            raise ValidationError("no longer accepted")
+
+        setattr(mgr, saver, no)
+        await rejects(name, {"name": item, "enabled": False})
+        setattr(mgr, saver, real)
+    hass.states.async_set("switch.dish", "off", {"friendly_name": "Dishwasher"})
+    due = dt_util.now() + timedelta(hours=8)
+    run = await call("plan_appliance", {"entity_id": "switch.dish", "minutes": 60, "by": f"{due:%H:%M}"}, return_response=True)
+    assert run["name"] == "Dishwasher" and run["state"] == "waiting" and run["minutes"] == 60 and run["switch_off"] and run["start"], run
+    await rejects("plan_appliance", {"entity_id": "switch.gone", "minutes": 60, "by": "07:00"})
+    await call("plan_appliance", {"entity_id": "switch.dish", "minutes": 30, "by": f"{due:%H:%M}"})
+    real_cancel, tried = coord.cancel_appliance, []
+
+    async def one_fails(run_id):                                     # one that would not go off does not keep the other
+        tried.append(run_id)
+        if len(tried) == 1:
+            raise ValueError("may still be on")
+        await real_cancel(run_id)
+
+    coord.cancel_appliance = one_fails
+    await rejects("cancel_appliance", {"entity_id": "switch.dish"})
+    assert len(tried) == 2, tried
+    coord.cancel_appliance = real_cancel
+    await call("cancel_appliance", {"entity_id": "switch.dish"})
+    assert coord.appliances[run["id"]].note == "cancelled"
+    await rejects("cancel_appliance", {"entity_id": "switch.dish"})
 
     async def get_user(uid):
         return SimpleNamespace(is_admin=uid == "boss")

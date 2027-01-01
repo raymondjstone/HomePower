@@ -3,7 +3,7 @@ import random
 
 import pytest
 
-from hp.core.grid_lag import KEEP_S, GridLag, meter_net_w
+from hp.core.grid_lag import BEHIND_S, KEEP_S, GridLag, meter_net_w
 from hp.core.energy import EnergyMeter
 from hp.core.meter import MeterReader
 from hp.core.meters import combine
@@ -170,3 +170,93 @@ def test_a_battery_with_its_own_panels_does_not_swing_with_a_slow_meter(says_ac)
             sets.append(round(new))
         p = new
     assert sets == [2000, 1300]
+
+
+def late(meter_s, battery_s, minutes=60):
+    """A battery that follows a meter whose reading is later than it says, its own reading known to be late: how far the grid is
+    from 0 on average (W), and what was found out of the meter's delay."""
+    rnd = random.Random(3)
+    lag, load, p, target, told, off = GridLag(), 1000.0, 0.0, 0, {}, []
+    grids, powers = [], []
+    for k in range(minutes * 6):
+        t = k * 10.0
+        if rnd.random() < 1 / 20:
+            load = rnd.choice([400.0, 1000.0, 1800.0, 2500.0])
+        grids.append(load - p)
+        powers.append(p)
+        seen = powers[max(0, k - int(battery_s // 10))]
+        lag.note(t, {"a": on(-seen)}, {"a": battery_s})
+        g = grids[max(0, k - int(meter_s // 10))]
+        lag.learn("m", g, 0.0, t)
+        new = setpoint(lag.now_w(g, 0.0, t, told=told), seen, 0, 3000, 3000, int(target))
+        if new != target:
+            told["a"] = t
+        p = target = new
+        off.append(abs(load - p))
+    return sum(off[60:]) / len(off[60:]), lag.delay_s
+
+
+@pytest.mark.parametrize("meter_s,battery_s", [(0, 0), (0, 10), (0, 20), (10, 0), (10, 10), (10, 20), (20, 10), (20, 20)])
+def test_a_battery_read_later_than_the_meter_does_not_swing(meter_s, battery_s):
+    """Its last order was in the meter's reading and not in its own: taken back, and given again, for good (#1352)."""
+    off, delay = late(meter_s, battery_s)
+    assert off < 130, off
+    assert delay == meter_s                                              # found out with late readings of the battery too
+
+
+def test_which_earlier_reading_is_used():
+    lag = GridLag()
+    for t, g in ((0, 900.0), (10, 800.0), (20, 100.0)):
+        lag.note(t, {"a": on(-700.0), "b": on(-10.0 * t)}, {"a": t - 10.0 if t > 10 else 0.0})
+        lag.learn("m", g, 0.0, t)
+    assert lag.now_w(100.0, 0.0, 20) == lag.now_w(100.0, 0.0, 20, told={}) == 100.0
+    assert lag.now_w(100.0, 0.0, 20, told={"a": 9.0}) == 100.0           # told before its reading: that shows it already
+    assert lag.now_w(100.0, 0.0, 20, told={"a": 15.0}) == 800.0 - 100.0  # that moment's, and what the other has done since
+    assert lag.now_w(100.0, 0.0, 20, 10.0, told={"a": 15.0}) == 100.0 - 50.0          # an average over a while: as before
+    lag.note(20 + BEHIND_S, {"a": on(-700.0), "b": on(-200.0)}, {"a": 10 + BEHIND_S})
+    assert lag.now_w(100.0, 0.0, 20 + BEHIND_S, told={"a": 15.0}) == 100.0            # it says nothing any more: not waited for
+    new = GridLag()
+    new.note(20, {"a": on(-700.0)}, {"a": 10.0})
+    assert new.now_w(100.0, 0.0, 20, told={"a": 15.0}) == 100.0          # no reading of that moment
+    for t, g in ((0, 900.0), (10, 800.0), (20, 100.0)):
+        new.learn("m", g, 0.0, t)
+    new._seen.clear()
+    new.note(20, {"a": on(-700.0)}, {"a": 20.0})
+    new.delay_s = 10.0
+    assert new.now_w(100.0, 0.0, 20, told={"a": 5.0}) == 800.0           # the one that says 10 s is from 0 s
+
+
+def test_a_sum_below_zero_is_taken_off_what_follows():
+    """The house's use, worked out from readings of two moments: as much too high when a load goes on as too low when it goes off (#1354)."""
+    m, t, house = EnergyMeter(), 0.0, 0.0
+    for k in range(360):                                                 # 500 W, and a load of 1.7 kW on for 20 s of every 40
+        w = (500.0, 500.0, 2200.0, 2200.0)[k % 4] + (0.0, -1800.0, 0.0, 1800.0)[k % 4]
+        was = m.get("load_in")
+        house += m.add("load", t, w, net=True)[0]
+        assert m.get("load_in") >= was and m.get("load_out") == 0.0      # a counter that never goes down
+        t += 10
+    assert house == pytest.approx(1.35, abs=0.02) and house == pytest.approx(m.get("load_in"))      # an hour at 1350 W on average
+    for _ in range(360):                                                 # a meter set up wrongly: no debt without end
+        t += 10
+        m.add("load", t, -3000.0, net=True)
+    before = m.get("load_in")
+    for _ in range(30):
+        t += 10
+        m.add("load", t, 3000.0, net=True)
+    assert m.get("load_in") - before == pytest.approx(3.0 * 290 / 3600 - 0.05, abs=0.001)
+    m.add("load", t + 10, -9000.0, net=True)
+    m.add("load", t + 20, -9000.0, net=True)
+    m.forget("load")
+    m.add("load", t + 30, 3600.0, net=True)
+    assert m.add("load", t + 40, 3600.0, net=True)[0] == pytest.approx(0.01)          # begun afresh: nothing owed
+
+
+@pytest.mark.parametrize("age", [0.0, 130.0, 600.0, 5000.0])
+def test_a_reading_minutes_old_is_taken_as_it_comes(age):
+    """A cloud's meter figure can be many minutes late (#1352)."""
+    lag = GridLag()
+    for k in range(30):
+        t = 10000.0 + k * 10
+        lag.note(t, {"a": on(-100.0 * k)})
+        lag.learn("m", 500.0 + k, age, t)
+        assert lag.now_w(500.0, age, t, told={"a": t - 5}) is not None and len(lag._grids) <= 2 * BEHIND_S / 10 + 2 and len(lag._new) <= 1

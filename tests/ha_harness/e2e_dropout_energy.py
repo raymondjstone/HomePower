@@ -17,8 +17,8 @@ async def main() -> None:
     h = await _home.Home().start(batteries=("a", "b"))
     coord, rng = h.coord, random.Random(1)
     coordinator.BRIEF_S = 0.0005
-    real, off, now_w, down = time.time, 0.0, {"a": -500.0, "b": -900.0}, False
-    time.time = lambda: real() + off
+    real, real_wall, off, now_w, down = time.time, coord._wall, 0.0, {"a": -500.0, "b": -900.0}, False
+    coord._wall = lambda mono=None: real_wall(mono) + off
     try:
         for a in coord.adapters:
             async def read(did=a.config.device_id):
@@ -80,7 +80,7 @@ async def main() -> None:
         actuals = {did: s.actual for did, s in coord._snap.devices.items()}
         st.actual = replace(st.actual, power_w=3000.0)
         was, off = coord.meter.get("load_in"), off + 10
-        coord._account(dt_util.now(), time.time(), actuals, 200.0, None)
+        coord._account(dt_util.now(), coord._wall(), actuals, 200.0, None)
         assert abs((coord.meter.get("load_in") - was) / (1800 * 10 / 3.6e6) - 1) < 0.05
         # what the batteries are steered by: a reading missing once or twice does not change it, one missing for longer does (#1185)
         worlds, real_compute, mono, ahead = [], coordinator.compute, time.monotonic, 0.0
@@ -114,7 +114,20 @@ async def main() -> None:
         await h.mgr.delete_device("a")
         assert "bat:a" not in coord.meter._last and not coord.meter.get("bat:a_out")
     finally:
-        time.time = real
+        coord._wall = real_wall
+    # the clock an hour ahead and then put right (no network time at the start): what waits by it does not stand still (#1226)
+    walls, real_curtail = [], coord._curtail_solar
+
+    async def curtail(now, wall, rates):
+        walls.append(wall)
+    coord._curtail_solar = curtail
+    try:
+        for jump in (0, 3600, 0, -86400 * 365, 0):
+            time.time = lambda j=jump: real() + j
+            await coord._async_update_data()
+    finally:
+        time.time, coord._curtail_solar = real, real_curtail
+    assert len(walls) == 5 and all(0 < b - a < 60 for a, b in zip(walls, walls[1:])) and abs(walls[-1] - real()) < 60, walls
     await h.stop()
     print("dropout energy: ok")
 

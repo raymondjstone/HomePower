@@ -9,10 +9,9 @@ from core.modbus_map import MapError, parse_map
 from core.pv_health import PvHealth
 from core.rates import RateTable
 from core.report import ecoflow_report
-from core.serde import ValidationError, device_from_dict
+from core.serde import ValidationError, check_new_device, device_from_dict, goal_from_dict, schedule_from_dict
 from core.solar_forecast import SolarForecastLog
 from core.solar_room import SolarDay
-from core.strategies import _switch
 from core.weather import TempLog
 
 UTC = timezone.utc
@@ -100,14 +99,28 @@ def test_solar_room_no_energy_for_an_empty_span():
     assert d.energy(noon - timedelta(hours=1), noon) > 0
 
 
-def test_switch_command_only_for_a_switch_that_is_set():
-    assert _switch({}, "charge_switch", True) == []
-    assert _switch({"charge_switch": "switch.c"}, "charge_switch", False) == [("switch", "turn_off", {"entity_id": "switch.c"})]
-
-
 def test_temperature_log_keeps_sixty_days():
     log = TempLog()
     start = datetime(2026, 1, 1)
     for i in range(70):
         log.add((start + timedelta(days=i)).strftime("%Y-%m-%d"), 5.0)
     assert len(log.days) == TempLog.KEEP and min(log.days) == (start + timedelta(days=10)).strftime("%Y-%m-%d")
+
+
+@pytest.mark.parametrize("length, words", [(80, None), (81, "name is too long"), (97, "name is too long"), (300, "name is too long")])
+def test_a_long_battery_name_is_refused_as_a_name_not_as_an_id(length, words):
+    """Configure makes the id from the name: the one who typed the name never saw an id (#1290)."""
+    raw = {"device_id": "x" * length, "name": "x" * length}
+    if words is None:
+        check_new_device(raw, {})
+        return
+    with pytest.raises(ValidationError, match=words):
+        check_new_device(raw, {})
+
+
+def test_a_blank_name_is_asked_for_as_a_name():
+    """A name of only spaces, typed in Configure: its form has no "id" (#1291)."""
+    with pytest.raises(ValidationError, match="give the schedule a name"):
+        schedule_from_dict({"id": "  ", "start": "01:00", "end": "05:00", "mode": "charge"})
+    with pytest.raises(ValidationError, match="give the goal a name"):
+        goal_from_dict({"id": "", "target_soc": 90, "by": "07:00"})

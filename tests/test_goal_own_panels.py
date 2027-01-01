@@ -75,7 +75,9 @@ def test_a_level_on_the_edge_of_a_point_does_not_start_and_stop_it(minute, capac
     allocs = [Alloc("b", now, start + half, round(w), 24.0), Alloc("b", start + half, start + 2 * half, 1200, 18.0)]
     assert _crumb(allocs, d, now) is not starts
     assert _crumb(allocs[:1], d, now) is False                                          # its last: it is what there is
-    more = [Alloc("b", now, start + half, round(w * 1.5), 24.0), allocs[1]]
+    if capacity == 5000:            # a point and the 25 Wh the plan leaves out: both come with one step of the level (#1349)
+        assert _crumb([Alloc("b", now, start + half, round(w * 1.5), 24.0), allocs[1]], d, now) is True
+    more = [Alloc("b", now, start + half, round(w * 2), 24.0), allocs[1]]
     assert _crumb(more, d, now) is False                                                # more than a point: it starts
     same = [allocs[0], Alloc("b", start + half, start + 2 * half, 1200, 24.0)]
     assert _crumb(same, d, now) is False                                                # no dearer than the next: it may as well start

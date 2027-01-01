@@ -106,6 +106,23 @@ async def main():
     await mgr.save_device({"device_id": "b", "name": "Barn", **conn_dev})
     assert f"# Barn: from {today:%d-%m-%Y}" in w(), w()
 
+    # another battery with the same name: the lines stay with the first, by its id, and the new one gets its own sample (#1326)
+    kept = dict(entry.options)
+    update(entry, {**entry.options, "warranty": "Workshop: from 01-02-2025, 10 years", "bad_data": "workshop: 20-11-2026 to 03-12-2026\nBarn: 01-12-2026 to 02-12-2026"})
+    await mgr.save_device({"device_id": "twin", "name": "workshop", **conn_dev, "connection": {**conn_dev["connection"], "unit_id": 9}}, new=True)
+    assert w() == f"old: from 01-02-2025, 10 years\n# twin: from {today:%d-%m-%Y}, 10 years, 6000 cycles", w()
+    assert entry.options["bad_data"] == "old: 20-11-2026 to 03-12-2026\nBarn: 01-12-2026 to 02-12-2026", entry.options
+    await mgr.save_device({"device_id": "twin", "name": "Attic", **conn_dev, "connection": {**conn_dev["connection"], "unit_id": 9}})   # told apart again
+    assert w() == f"old: from 01-02-2025, 10 years\n# Attic: from {today:%d-%m-%Y}, 10 years, 6000 cycles", w()
+    # a line by part of a name that the new name has too
+    update(entry, {**entry.options, "warranty": "work: 5 MWh"})
+    await mgr.save_device({"device_id": "old", "name": "Work shed", **conn_dev})
+    await mgr.save_device({"device_id": "twin", "name": "Work bench", **conn_dev, "connection": {**conn_dev["connection"], "unit_id": 9}})
+    assert w() == "Work shed: 5 MWh", w()
+    await mgr.delete_device("twin")
+    await mgr.save_device({"device_id": "old", "name": "Workshop", **conn_dev})
+    update(entry, kept)
+
     # the settings save: a line for a battery there is no such name for is refused, naming the ones there are; by name or id is fine
     hass.data.setdefault("websocket_api", {})
     H.async_register(hass)
@@ -132,6 +149,13 @@ async def main():
         return out.get("r")
     r = await call(settings={"warranty": "Nobody: from 15-01-2026, 10 years"})
     assert r[0] == "err" and "no battery is called 'Nobody'" in r[2] and "Workshop" in r[2], r
+    was = entry.options
+    update(entry, {**was, "warranty": ""})
+    mgr.devices["b"]["name"] = "Workshop"                            # two of that name: the ids to use are named (#1326)
+    r = await call(settings={"warranty": "Workshop: from 15-01-2026, 10 years"})
+    assert r[0] == "err" and "2 batteries are called 'Workshop': start the line with its id (old, b)" in r[2], r
+    mgr.devices["b"]["name"] = "Barn"
+    update(entry, was)
     r = await call(settings={"warranty": "barn: from 15/01/2026, 10 yrs, 6,000 cycles\nloft: 30000 kWh\n# Nobody: 5 MWh"})
     assert r[0] == "ok", r
     r = await call(settings={"warranty": "barn: from 15/01/2026, 10 yrs\nBARN: 6000 cycles"})       # two lines, one battery

@@ -11,6 +11,7 @@ from homeassistant.helpers import config_validation as cv
 from ._schema import vol
 from .const import DOMAIN
 from .runtime import running_manager
+from .core.appliance import ACTIVE
 from .core.models import Desired, Mode
 
 if TYPE_CHECKING:
@@ -34,6 +35,46 @@ def _error(key: str, message: str, **placeholders: str) -> ServiceValidationErro
 def _unknown(ids: Iterable[str], known: Iterable[str]) -> ServiceValidationError:
     names, have = ", ".join(ids), ", ".join(sorted(known)) or "none"
     return _error("unknown_battery", f"no battery called {names} (known: {have})", names=names, known=have)
+
+
+def _batteries(hass: HomeAssistant, coord: HomePowerCoordinator, given: Iterable[str]) -> list[str]:
+    """The batteries named: by HomePower's own ID, or as picked from Home Assistant's list of devices (#1277)."""
+    from homeassistant.helpers import device_registry as dr
+
+    from .entity import battery_identifier
+
+    known = {a.config.device_id for a in coord.adapters}
+    entry = coord.config_entry
+    of = {battery_identifier(entry.entry_id, d): d for d in known} if entry is not None else {}
+    out: list[str] = []
+    unknown: list[str] = []
+    for x in given:
+        device = None if x in known else dr.async_get(hass).async_get(x)
+        did = x if x in known else next((of[i] for i in (device.identifiers if device is not None else ()) if i in of), None)
+        if did is None:           # a mistyped one, or a device that is no battery of HomePower's: never quietly left out
+            unknown.append((device.name_by_user or device.name or x) if device is not None else x)
+        else:
+            out.append(did)
+    if unknown:
+        raise _unknown(sorted(set(unknown)), known)
+    return list(dict.fromkeys(out))
+
+
+def _named(items: Iterable[str], name: str, what: str) -> str:
+    """The saved schedule or goal of that name, also when only its capitals differ."""
+    have, asked = list(items), name.strip()
+    found = asked if asked in have else next((x for x in have if x.lower() == asked.lower()), None)
+    if found is None:
+        listed = ", ".join(sorted(have)) or "none"
+        raise _error("unknown_name", f"no {what} called {asked} (known: {listed})", what=what, name=asked, known=listed)
+    return found
+
+
+async def _save(saving: Coroutine[Any, Any, Any], what: str) -> None:
+    try:
+        await saving
+    except ValueError as err:             # one saved by an earlier version that would not be accepted now, say
+        raise _error("not_saved", f"The {what} was not changed: {err}", what=what, error=str(err)) from err
 
 
 def _coord(hass: HomeAssistant) -> HomePowerCoordinator:
@@ -79,19 +120,16 @@ def async_register(hass: HomeAssistant) -> None:
             power_w=call.data.get("power_w"),
             target_soc=call.data.get("target_soc"),
         )
+        ids = _batteries(hass, c, call.data.get("device_ids") or ())
         try:
-            c.set_override(call.data.get("device_ids"), d, call.data["minutes"])
-        except ValueError as err:          # e.g. a mistyped battery id: say so instead of doing nothing
+            c.set_override(ids or None, d, call.data["minutes"])
+        except ValueError as err:          # e.g. safe mode, or a monitor-only battery: say so instead of doing nothing
             raise _error("override_refused", str(err), error=str(err)) from err
         await c.async_request_refresh()
 
     async def clear_override(call: ServiceCall) -> None:
         c = _coord(hass)
-        ids = call.data.get("device_ids")
-        known = {a.config.device_id for a in c.adapters}
-        if ids and (unknown := sorted(set(ids) - known)):     # as for override: a mistyped id must not silently leave one forced
-            raise _unknown(unknown, known)
-        c.clear_override(ids)
+        c.clear_override(_batteries(hass, c, call.data.get("device_ids") or ()) or None)
         await c.async_request_refresh()
 
     async def backup(call: ServiceCall) -> None:
@@ -111,10 +149,38 @@ def async_register(hass: HomeAssistant) -> None:
 
     async def test_control(call: ServiceCall) -> ServiceResponse:
         c = _coord(hass)
-        known = {a.config.device_id for a in c.adapters}
-        if call.data["device_id"] not in known:     # the response is optional: an automation not reading it must still hear of a typo
-            raise _unknown([call.data["device_id"]], known)
-        return await c.test_control(call.data["device_id"])
+        # (the response is optional: an automation not reading it must still hear of a typo)
+        return await c.test_control(_batteries(hass, c, [call.data["device_id"]])[0])
+
+    async def set_schedule(call: ServiceCall) -> None:
+        m = _mgr(hass)
+        s, on = m.schedules[_named(m.schedules, call.data["name"], "schedule")], bool(call.data["enabled"])
+        if bool(s.get("enabled", True)) is not on:
+            await _save(m.save_schedule({**s, "enabled": on}), "schedule")
+
+    async def set_goal(call: ServiceCall) -> None:
+        m = _mgr(hass)
+        g, on = m.goals[_named(m.goals, call.data["name"], "goal")], bool(call.data["enabled"])
+        if bool(g.get("enabled", True)) is not on:
+            await _save(m.save_goal({**g, "enabled": on}), "goal")
+
+    async def plan_appliance(call: ServiceCall) -> ServiceResponse:
+        try:
+            return await _coord(hass).plan_appliance(call.data["entity_id"], call.data["minutes"], f"{call.data['by']:%H:%M}", call.data["switch_off"])
+        except ValueError as err:          # no such switch, or not enough time before the deadline
+            raise _error("appliance_refused", str(err), error=str(err)) from err
+
+    async def cancel_appliance(call: ServiceCall) -> None:
+        c, ent = _coord(hass), call.data["entity_id"]
+        runs = [r.id for r in c.appliances.values() if r.entity_id == ent and r.state in ACTIVE]
+        problem = "" if runs else f"no run of {ent} is planned"
+        for run in runs:
+            try:
+                await c.cancel_appliance(run)
+            except ValueError as err:         # its switch would not go off: the others are cancelled all the same
+                problem = str(err)
+        if problem:
+            raise _error("appliance_refused", problem, error=problem)
 
     def glow(what: str) -> _Handler:
         async def run(call: ServiceCall) -> None:
@@ -135,6 +201,13 @@ def async_register(hass: HomeAssistant) -> None:
     hass.services.async_register(DOMAIN, "away", admin(away), schema=vol.Schema({vol.Required("enabled"): cv.boolean}))
     hass.services.async_register(DOMAIN, "test_control", admin(test_control), schema=vol.Schema({vol.Required("device_id"): cv.string}),
                                  supports_response=SupportsResponse.OPTIONAL)
+    switched = vol.Schema({vol.Required("name"): cv.string, vol.Required("enabled"): cv.boolean})
+    hass.services.async_register(DOMAIN, "set_schedule", admin(set_schedule), schema=switched)
+    hass.services.async_register(DOMAIN, "set_goal", admin(set_goal), schema=switched)
+    hass.services.async_register(DOMAIN, "plan_appliance", admin(plan_appliance), supports_response=SupportsResponse.OPTIONAL, schema=vol.Schema({
+        vol.Required("entity_id"): cv.entity_id, vol.Required("minutes"): _whole(15, 720), vol.Required("by"): cv.time,
+        vol.Optional("switch_off", default=True): cv.boolean}))
+    hass.services.async_register(DOMAIN, "cancel_appliance", admin(cancel_appliance), schema=vol.Schema({vol.Required("entity_id"): cv.entity_id}))
     hass.services.async_register(DOMAIN, "pause", admin(pause), schema=vol.Schema({}))      # no fields: anything else is refused
     hass.services.async_register(DOMAIN, "resume", admin(resume), schema=vol.Schema({}))
     hass.services.async_register(

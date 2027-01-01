@@ -75,9 +75,11 @@ def _joined(events: list[PlanEvent]) -> list[tuple[str, datetime, datetime]]:
 
 
 def preview_text(events: list[PlanEvent], now: datetime, until: datetime, *, soc: float | None, solar_kwh: float | None,
-                 cost: float | None, currency: str, not_reading: int = 0, before: float | None = 0.0) -> str:
+                 cost: float | None, currency: str, not_reading: int = 0, before: float | None = 0.0,
+                 told: bool = True, idle: str = "") -> str:
     """The message. Events from now to `until`; the cheap periods and grid events first, then each battery's. `not_reading`:
-    how many batteries gave no reading (the level is of the others, #552). `before`: refill_cost."""
+    how many batteries gave no reading (the level is of the others, #552). `before`: refill_cost. `told`: is any battery
+    told what to do (not all monitor-only)? `idle`: why nothing is sent now (paused, a test run), said at the end (#1241)."""
     if cost is not None and before:
         cost += before
     more = (" for what is missing now; what the house uses before then comes on top" if before is None
@@ -93,7 +95,7 @@ def preview_text(events: list[PlanEvent], now: datetime, until: datetime, *, soc
     if cheap:
         parts.append("Cheap rate " + ", ".join(f"{_hm(e.start, now)}-{_hm(e.end, now)}" for e in cheap[:3]) + ".")
     for e in grid[:2]:
-        parts.append(f"Grid event {_hm(e.start, now)}-{_hm(e.end, now)}: the batteries cover the house.")
+        parts.append(f"Grid event {_hm(e.start, now)}-{_hm(e.end, now)}" + (": the batteries cover the house." if told else "."))
     for what, start, end in own[:MAX_ITEMS]:
         parts.append(f"{what} {_hm(start, now)}-{_hm(end, now)}.")
     if len(own) > MAX_ITEMS:
@@ -106,4 +108,6 @@ def preview_text(events: list[PlanEvent], now: datetime, until: datetime, *, soc
         parts.append(f"Planned grid charging: about {currency}{-cost:.2f} paid to you{more}, the prices being below zero.")
     if solar_kwh is not None:
         parts.append(f"Solar forecast for tomorrow: about {solar_kwh:.1f} kWh.")
+    if idle and (own or grid):
+        parts.append(f"{idle}: none of this is sent to the batteries.")
     return " ".join(parts)

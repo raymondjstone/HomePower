@@ -10,6 +10,7 @@ from .energy import finite
 from .monthly import money, month_name, month_report, saved_text
 
 KEEP_MONTHS = 36
+FULL_DAYS = 20           # a month with this many of its days recorded speaks for all of it
 SUMS = ("saved", "value", "bought", "charged_kwh", "discharged_kwh", "pv_kwh", "import_kwh", "export_kwh")
 OPTIONAL = ("cycles", "co2_kg", "pv_used_kwh", "solar_out_kwh", "self_use_pct", "cheap_pct")      # numbers that may be missing (None)
 
@@ -38,8 +39,9 @@ class MonthArchive:
     def update(self, months: list[str], ledger_days: dict[str, Any], daily_days: dict[str, Any], capacity_wh: float,
                co2: Any = None) -> None:
         """Keep each month's report as it stands now (the current and the last month, called once a day). A month whose
-        days have aged out of the daily figures keeps what was kept before."""
-        for m in months:
+        days have aged out of the daily figures keeps what was kept before. The newest month kept is brought up to date too:
+        with Home Assistant off for a month or more since, its last day came in after it was kept."""
+        for m in sorted({*months, *sorted(self.months)[-1:]}):
             r = month_report(m, ledger_days, daily_days, capacity_wh)
             if r is None:
                 continue
@@ -51,6 +53,14 @@ class MonthArchive:
                 self.months[m] = r
         for gone in sorted(self.months)[:-KEEP_MONTHS]:
             del self.months[gone]
+
+    def year_rate(self, month: str) -> float | None:
+        """What a day saved on average over the twelve months before `month`, each counted alike; None unless every one of them is
+        kept with most of its days: what is missing would leave out a season (#1334)."""
+        y, m = int(month[:4]), int(month[5:])
+        rows = [self.months.get(f"{y - (m <= n)}-{(m - n - 1) % 12 + 1:02d}") for n in range(1, 13)]
+        rates = [r["saved"] / r["days"] for r in rows if r is not None and r["days"] >= FULL_DAYS]
+        return sum(rates) / 12 if len(rates) == 12 else None
 
     def year(self, year: str, currency: str) -> dict[str, Any] | None:
         """The year's figures and a few lines of text; None for a year with nothing kept."""
@@ -69,7 +79,7 @@ class MonthArchive:
         used = round(sum(float(m.get("pv_used_kwh", m.get("pv_kwh")) or 0.0) for m in ms), 1)
         out = max(0.0, sum(float(m.get("solar_out_kwh", m.get("export_kwh")) or 0.0) for m in ms))       # (without what the batteries sold, #905)
         r["self_use_pct"] = round(100 * (1 - min(out, used) / used)) if used >= 1 else None
-        full = [m for m in ms if int(m.get("days") or 0) >= 20]
+        full = [m for m in ms if int(m.get("days") or 0) >= FULL_DAYS]
         best = max(full, key=lambda m: m.get("saved") or 0.0) if full else None
         worst = min(full, key=lambda m: m.get("saved") or 0.0) if len(full) > 1 else None
         r["best"] = None if best is None else {"month": best["month"], "saved": best["saved"]}

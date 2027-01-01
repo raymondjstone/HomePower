@@ -156,3 +156,41 @@ def test_a_half_hour_in_the_hour_the_clocks_repeat_lasts_half_an_hour():
     now = datetime(2026, 10, 25, 0, 40, tzinfo=timezone.utc).astimezone(tz)                             # 01:40, the first time round
     rows = PlanLog({}).view("a", now)["rows"]
     assert rows[-1][0] == "2026-10-25T01:30:00+01:00" and len(rows) == 48
+
+
+def test_the_cheap_hours_of_a_tariff_with_three_rates_are_those_of_the_lowest():
+    from datetime import datetime, time, timedelta, timezone
+    from zoneinfo import ZoneInfo
+    from core.rates import infer_offpeak
+    uk, start = ZoneInfo("Europe/London"), datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+    def learnt(rate, days=9):
+        samples = [(start + timedelta(minutes=30 * i), rate(start + timedelta(minutes=30 * i))) for i in range(48 * days)]
+        return infer_offpeak(samples, start + timedelta(days=days), uk)
+
+    def flux(p):
+        return lambda t: round(p * 0.6, 2) if 2 <= t.hour < 5 else round(p * 1.4, 2) if 16 <= t.hour < 19 else p
+    for p in range(2000, 3200, 7):                       # a standard rate half-way between the other two, but for the rounding
+        q = learnt(flux(p / 100))
+        assert (q.start, q.end, q.offpeak, q.peak) == (time(2), time(5), round(p / 100 * 0.6, 2), p / 100), (p, q)
+    q = learnt(lambda t: 11.0 if 2 <= t.hour < 5 else 34.0 if 16 <= t.hour < 19 else 19.0)          # nearer the cheap one
+    assert (q.start, q.end, q.peak) == (time(2), time(5), 19.0)
+    q = learnt(lambda t: (7.0 if t.hour != 3 else 7.4) if t.hour < 5 else 28.0)                      # nearly the same: one cheap rate
+    assert (q.start, q.end) == (time(0), time(5))
+    q = learnt(lambda t: 8.0 + t.hour * 0.1 if t.hour < 6 else 20.0 + t.hour)                        # many prices: the lower half
+    assert (q.start, q.end) == (time(0), time(6))
+
+
+def test_a_cheap_period_from_within_the_hour_that_comes_twice_is_not_read_as_a_whole_day():
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    from core.octopus_live import day_rates, day_span
+    uk = ZoneInfo("Europe/London")
+    start, end = day_span(datetime(2026, 10, 25, 12, tzinfo=uk))
+
+    def row(a, b, p):
+        return {"value_inc_vat": p, "valid_from": f"2026-10-{a}:00Z", "valid_to": f"2026-10-{b}:00Z"}
+    rows = [row("24T06:30", "25T00:30", 30.0), row("25T00:30", "25T01:00", 9.0), row("25T01:00", "25T01:30", 30.0),
+            row("25T01:30", "25T06:30", 9.0), row("25T06:30", "26T01:30", 30.0)]           # cheap from 01:30 to 06:30 by the clock
+    got = day_rates({"results": rows}, start.astimezone(timezone.utc), end.astimezone(timezone.utc), uk)
+    assert got["cheap"] == 0.09 and got["windows"] == [("01:30", "02:00"), ("01:30", "06:30")]

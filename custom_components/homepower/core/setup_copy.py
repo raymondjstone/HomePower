@@ -11,7 +11,7 @@ from collections.abc import Callable
 from typing import Any
 
 SECRET_SETTINGS = ("pushover_user", "pushover_token")
-HOME_SETTINGS = ("dno", "dno_postcode", "dno_all")         # where this house is (#886): neither another house's nor to be shared
+HOME_SETTINGS = ("dno", "dno_postcode", "dno_all", "octopus_region")     # where this house is (#886, #1314): neither another house's nor to be shared
 KIND = "homepower_setup"
 
 
@@ -29,13 +29,23 @@ def is_setup(data: Any) -> bool:
 
 
 def match(theirs: list[dict[str, Any]], ours: list[dict[str, Any]]) -> dict[str, str]:
-    """{their battery id: ours}: by name (case ignored), else by kind where each side has exactly one of that kind."""
+    """{their battery id: ours}: by name (case ignored), else by kind where each side has exactly one of that kind. Several of
+    the same name are matched one to one: the same id, else in order where both sides have as many (#1327)."""
+    def called(rows: list[dict[str, Any]]) -> dict[str, list[str]]:
+        names: dict[str, list[str]] = {}
+        for d in rows:
+            if isinstance(d, dict) and d.get("device_id"):
+                names.setdefault(str(d.get("name") or "").strip().lower(), []).append(str(d["device_id"]))
+        return names
     out: dict[str, str] = {}
-    by_name = {str(d.get("name") or "").strip().lower(): str(d["device_id"]) for d in ours if d.get("device_id")}
-    for b in [x for x in theirs if isinstance(x, dict)]:
-        n = str(b.get("name") or "").strip().lower()
-        if n and n in by_name:
-            out[str(b.get("device_id"))] = by_name[n]
+    here = called(ours)
+    for n, they in called(theirs).items():
+        mine = here.get(n, []) if n else []
+        same = [x for x in they if x in mine] if max(len(mine), len(they)) > 1 else []
+        out.update({x: x for x in same})
+        they, mine = [x for x in they if x not in same], [x for x in mine if x not in same]
+        if len(mine) == len(they):
+            out.update(zip(they, mine))
     used = set(out.values())
     for b in [x for x in theirs if isinstance(x, dict)]:
         bid, kind = str(b.get("device_id") or ""), str(b.get("kind") or "")
@@ -54,7 +64,7 @@ def remap(data: dict[str, Any], ours: list[dict[str, Any]]) -> tuple[dict[str, A
     whose batteries are all missing left out (said in the second part). No batteries, meters or sockets are added."""
     ids = match(data.get("batteries") or [], ours)
     notes: list[str] = []
-    out: dict[str, Any] = {"homepower_export": 1, "settings": data.get("settings") if isinstance(data.get("settings"), dict) else {},
+    out: dict[str, Any] = {"homepower_export": 1, "settings": {k: v for k, v in s.items() if k not in HOME_SETTINGS} if isinstance(s := data.get("settings"), dict) else {},
                            "scenes": data.get("scenes") or [], "devices": [], "meters": [], "sockets": []}
     names = {str(b.get("device_id")): str(b.get("name") or b.get("device_id")) for b in data.get("batteries") or [] if isinstance(b, dict)}
     zid = out["settings"].get("zero_import_device")

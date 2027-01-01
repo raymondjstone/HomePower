@@ -10,7 +10,7 @@ export default (U) => {
   _liveText() {
     const l = this.live.ecoflow_live;
     if (!l || !l.on) return "";
-    if (l.connected) return ` ${_t("settings.right_now_connected_update_received", { messages: l.messages, p0: l.messages === 1 ? "" : "s" })}`;
+    if (l.connected) return ` ${l.messages === 1 ? _t("settings.right_now_connected_updates_one") : _t("settings.right_now_connected_updates", { messages: l.messages })}`;
     return ` ${_t("settings.right_now_not_connected_so_readings", { p0: l.problem ? ` (${l.problem})` : "" })}`;
   },
 
@@ -37,12 +37,13 @@ export default (U) => {
     return d.now ? ` ${_t("settings.dear_now_until", { until: hm(d.until) })}` : ` ${_t("settings.dear_next_at", { next: hm(d.next) })}`;
   },
 
-  // The usual use following the temperature (#288): what it does to tomorrow.
+  // The usual use following the temperature (#288): what it does to the coming day (today until midday).
   _tempLoadText() {
     const w = this.live.weather || {}, d = w.day_delta_wh;
     if (!(this.data.settings || {}).temp_load) return _t("settings.off_2");
     if (d == null) return w.k_wh_per_degree == null ? _t("settings.still_learning_how_the_temperature_changes") : _t("settings.no_forecast_temperature_for_tomorrow_yet");
     const kwh = Math.abs(d / 1000).toFixed(1);
+    if (w.today) return d >= 0 ? _t("settings.today_about_kwh_more_than_lately", { kwh }) : _t("settings.today_about_kwh_less_than_lately", { kwh });
     return d >= 0 ? _t("settings.tomorrow_about_kwh_more_than_lately", { kwh }) : _t("settings.tomorrow_about_kwh_less_than_lately", { kwh });
   },
 
@@ -106,7 +107,7 @@ export default (U) => {
 
   _settingsView() {
     const s = this.data.settings || {};
-    const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step });
+    const num = (k, label, hint, step = 1) => ({ k, t: "num", label, hint, step, min: step === 1 && !/^(storm|frost)_(below|above)/.test(k) ? 0 : null });
     // Pushover's sounds: as loaded from Pushover, else its built-in ones; a saved sound in neither is still offered, once
     const sounds = this._poSounds || Object.fromEntries((this.live.pushover_sounds || []).map((x) => [x, x]));
     // each smart meter with a grid part, to be put in its own place in the grid reading order (#634)
@@ -135,7 +136,8 @@ export default (U) => {
         num("export_price", _t("settings.export_price_what_you_are_paid"), _t("settings.same_unit_as_the_prices_above") + (this.live.export_better ? _t("settings.right_now_exporting_pays_more") : ""), "any"),
         num("export_price_dear", _t("settings.export_price_in_the_peak_hours"), _t("settings.flux_and_the_like_pay_more"), "any"),
         num("export_price_cheap", _t("settings.export_price_in_the_cheap_hours"), _t("settings.left_empty_the_export_price_above"), "any"),
-        { k: "offpeak_auto", t: "bool", label: _t("settings.work_out_the_night_cheap_period") + (this.live.tariff_inferred ? ` ${_t("settings.estimated_from_days_of_readings_which", { start: this.live.tariff_inferred.start, end: this.live.tariff_inferred.end, days: this.live.tariff_inferred.days })}` : "") },
+        { k: "solar_at_export", t: "bool", label: _t("settings.solar_at_export"), hint: _t("settings.solar_at_export_hint") },
+        { k: "offpeak_auto", t: "bool", label: _t("settings.work_out_the_night_cheap_period") + (this.live.tariff_inferred ? ` ${this.live.tariff_inferred.days === 1 ? _t("settings.estimated_from_days_of_readings_which_one", { start: this.live.tariff_inferred.start, end: this.live.tariff_inferred.end }) : _t("settings.estimated_from_days_of_readings_which", { start: this.live.tariff_inferred.start, end: this.live.tariff_inferred.end, days: this.live.tariff_inferred.days })}` : "") },
         { k: "offpeak_start", t: "time", label: _t("settings.cheap_rate_starts"), hint: _t("settings.leave_both_times_empty_to_use") }, { k: "offpeak_end", t: "time", label: _t("settings.cheap_rate_ends") },
         { k: "offpeak_extra", t: "text", label: _t("settings.more_cheap_periods_optional"), hint: _t("settings.for_tariffs_with_several_cheap_periods") },
         num("price_dear", _t("settings.peak_rate_optional"), _t("settings.for_tariffs_with_a_third_dearer"), "any"),
@@ -152,7 +154,7 @@ export default (U) => {
         { k: "carbon_entity", t: "entity", dom: ["sensor"], label: _t("settings.carbon_intensity_forecast_sensor_optional"), hint: _t("settings.a_sensor_listing_from_to_intensity") },
         { k: "carbon_online", t: "bool", label: _t("settings.or_ask_national_grid_eso_s") }]],
       [_t("settings.paid_export"), "mdi:transmission-tower-export", "prices", [
-        { k: "export_rates_entity", t: "entity", dom: ["sensor", "event"], label: _t("settings.export_price_sensor_agile_outgoing_flux"), hint: _t("settings.price_slots_in_its_attributes_or") + (this.live.export && this.live.export.price_now != null ? ` ${_t("settings.now_exporting_pays_buying_back_costs", { p0: this.live.export.price_now.toFixed(3), p1: this.live.export.buyback != null ? this.live.export.buyback.toFixed(3) : "?" })}` : "") },
+        { k: "export_rates_entity", t: "entity", dom: ["sensor", "event"], label: _t("settings.export_price_sensor_agile_outgoing_flux"), hint: _t("settings.price_slots_in_its_attributes_or") + (this.live.export && this.live.export.price_now != null ? ` ${_t("settings.now_exporting_pays_buying_back_costs", { p0: U.fmtPrice(this.live.currency || "£", this.live.export.price_now), p1: this.live.export.buyback != null ? U.fmtPrice(this.live.currency || "£", this.live.export.buyback) : "?" })}` : "") },
         { k: "export_discharge", t: "bool", label: _t("settings.discharge_to_the_grid_while_exporting") },
         num("export_keep_pct", _t("settings.but_never_below"), _t("settings.paid_export_also_keeps_enough_for") + (this.live.export && this.live.export.keep_pct != null ? ` ${_t("settings.right_now_it_would_stop_at", { keep_pct: this.live.export.keep_pct })}` : "")),
         { k: "x1_export_limit_plan", t: "bool", label: _t("settings.x1_export_limit_plan") + (this.live.export && this.live.export.x1_limit_w != null ? ` ${_t("settings.x1_export_limit_now", { p0: Math.round(this.live.export.x1_limit_w) })}` : "") },
@@ -226,6 +228,8 @@ export default (U) => {
         { k: "cross_charge_watch", t: "bool", label: _t("settings.cross_charge_watch") },
         num("full_charge_days", _t("settings.full_charge_days"), _t("settings.full_charge_days_hint")),
         { k: "full_charge_lift", t: "bool", label: _t("settings.full_charge_lift") },
+        { k: "full_charge_now", t: "bool", label: _t("settings.full_charge_now"), hint: _t("settings.full_charge_now_hint") },
+        { k: "full_charge_empty", t: "bool", label: _t("settings.full_charge_empty"), hint: _t("settings.full_charge_empty_hint") },
         { k: "idle_drain_notify", t: "bool", label: _t("settings.idle_drain_notify") },
         { k: "carbon_report", t: "bool", label: _t("settings.carbon_report") },
         num("payback_cost", _t("settings.payback_cost"), _t("settings.payback_cost_hint"), "any"),
@@ -317,7 +321,7 @@ export default (U) => {
     ];
     const field = (f) => {
       const v = s[f.k] ?? "";
-      if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>`;
+      if (f.t === "bool") return `<label style="display:flex;gap:8px;align-items:center;margin:8px 0;overflow-wrap:anywhere"><input type="checkbox" id="st-${f.k}" ${s[f.k] ? "checked" : ""}>${esc(f.label)}</label>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}`;
       if (f.t === "select") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}">${f.options.map(([val, l]) => `<option value="${val}" ${String(f.blank ? v : v || "auto") === String(val) ? "selected" : ""}>${l}</option>`).join("")}</select>${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
       if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="new-password" data-lpignore="true" data-1p-ignore></div>`;
       if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg" role="status"></div>`;
@@ -344,7 +348,7 @@ export default (U) => {
           : `<p class="hint" style="margin:0">${_t("settings.none_an_alert_s_snooze_a")}</p>`}</div>`;
       }
       if (f.t === "note") return `<p class="hint" style="margin:0 0 8px">${esc(f.label)}</p>`;
-      if (f.t === "lines") return `<div class="presets"><button class="btn sm" data-act="tariff-lines"><ha-icon icon="mdi:playlist-plus"></ha-icon>${_t("settings.add_common_uk_tariffs")}</button></div><span class="hint">${_t("settings.adds_your_own_tariff_from_the")}</span>`;
+      if (f.t === "lines") return `<div class="presets"><button class="btn sm" data-act="tariff-lines"><ha-icon icon="mdi:playlist-plus"></ha-icon>${this.live.uk_tariffs === false ? _t("settings.add_my_tariff") : _t("settings.add_common_uk_tariffs")}</button></div><span class="hint">${this.live.uk_tariffs === false ? _t("settings.adds_your_own_tariff_only") : _t("settings.adds_your_own_tariff_from_the")}</span>`;
       if (f.t === "presets") return `${this._guessLine()}<div class="presets">${[[_t("settings.octopus_go"), "00:30", "05:30", ""], [_t("settings.intelligent_octopus_go"), "23:30", "05:30", ""], [_t("settings.economy_7_check_your_bill"), "00:30", "07:30", ""], ["", "23:30", "07:30", ""], [_t("settings.cosy_octopus_3_periods"), "04:00", "07:00", "13:00-16:00, 22:00-00:00", "16:00-19:00"], [_t("settings.octopus_flux_peak_16_00_19"), "02:00", "05:00", "", "16:00-19:00"]]
         .map(([n, a, b, x, d]) => `<button class="btn sm" data-act="tariff-preset" data-a="${a}" data-b="${b}" data-x="${x}" data-d="${d || ""}">${[esc(n), x || d ? "" : `${a}-${b}`].filter(Boolean).join(" ")}</button>`).join("")}</div><span class="hint">${_t("settings.fills_the_two_time_boxes_below")}</span>`;
       // Home Assistant offers only dashboards as the default, never this sidebar page: a dashboard of the page (#691)
@@ -364,7 +368,7 @@ export default (U) => {
       }
       const dl = f.t === "entity" ? `list="dl-st-${f.k}"` : "", opts = f.t === "entity" ? this._entityList(`dl-st-${f.k}`, f.dom) : "";
       const type = f.t === "num" ? "number" : f.t === "time" ? "time" : "text";
-      return `<div class="f"><label>${esc(f.label)}</label><input type="${type}" id="st-${f.k}" ${dl} value="${esc(v ?? "")}" ${f.t === "num" ? `step="${f.step || 1}"` : ""} autocomplete="off">${opts}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
+      return `<div class="f"><label>${esc(f.label)}</label><input type="${type}" id="st-${f.k}" ${dl} value="${esc(v ?? "")}" ${f.t === "num" ? `step="${f.step || 1}"${f.min === 0 ? ` min="0"` : ""}` : ""} autocomplete="off">${opts}${f.hint ? `<span class="hint">${esc(f.hint)}</span>` : ""}</div>`;
     };
     this._settingKeys = SEC.flatMap(([, , , fs]) => fs);
     // The sections in sub-tabs, each saved on its own (all of them are in the page, the others hidden: what is typed in one

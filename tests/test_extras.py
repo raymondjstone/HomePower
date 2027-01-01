@@ -89,6 +89,7 @@ def test_payback():
     assert payback(5000, None, 6000, 2.0, today)["paid_back"] and payback(5000, None, 6000, 2.0, today)["date"] is None
     assert payback(5000, None, 10, None, today)["date"] is None              # no rate yet
     assert payback(5000, None, 10, 0.0001, today)["date"] is None            # centuries away: not a date
+    assert not p["year"] and payback(5000, 1000, 500, 2.0, today, True)["year"]
     assert payback(5000, -50, 10, -1, today)["saved"] == 10                  # (a negative 'before' is no savings)
 
 
@@ -131,6 +132,11 @@ def test_voltage_log():
     row = v.view("2026-12-01")[0]
     assert row == {"day": "2026-12-01", "max_v": 258, "min_v": 245, "mins_high": 2, "trips": 1}
     assert VoltageLog(v.dump() | {"bad": {}}).days == v.days
+    assert v.add("2026-12-01", 254, 10, 253, 3000, 1000) is False
+    assert v.add("2026-12-01", 250, 10, 253, 0, 1010) is True          # the solar stopping brought it down: it was high (#1317)
+    assert v.high == (254, 1000) and v.view("2026-12-01")[0]["trips"] == 2
+    assert v.add("2026-12-01", 250, 10, 253, 3000, 1100) is False
+    assert v.add("2026-12-01", 250, 10, 253, 0, 1110) is False         # not high for a while: a cloud
     for i in range(70):
         v.add(date.fromordinal(date(2026, 1, 1).toordinal() + i).isoformat(), 240, 10, 253, None, i)
     assert len(v.days) == 62
@@ -157,7 +163,8 @@ def test_divert_power_follows_the_spare_solar():
 
 def test_extra_settings_default_off_and_validate():
     s = build({})
-    assert (s.cross_charge_watch, s.full_charge_days, s.full_charge_lift, s.idle_drain_notify, s.carbon_report) == (False, 0, False, False, False)
+    assert (s.cross_charge_watch, s.full_charge_days, s.full_charge_lift, s.idle_drain_notify, s.carbon_report, s.solar_at_export) == (False, 0, False, False, False, False)
+    assert (s.full_charge_now, s.full_charge_empty) == (False, False)
     assert s.payback_cost is None and s.quiet_start is None and s.voltage_entity == "" and s.voltage_high == 253 and s.divert_power_entity == ""
     assert all(k in DEFAULTS for k in ("cross_charge_watch", "quiet_end", "divert_power_entity"))
     ok = clean({"quiet_start": "22:00", "quiet_end": "07:00", "voltage_entity": "sensor.v", "voltage_high": "", "full_charge_days": 14,

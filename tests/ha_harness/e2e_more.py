@@ -77,6 +77,12 @@ async def main():
     coord._watch_advice(now, 1060.0, acts, flat)
     d = coord.bill.days[today]
     assert round(d["own_kwh"], 2) == 1.0 and round(d["own_cost"], 2) == 0.3 and round(d["sup_kwh"], 2) == 1.2 and round(d["sup_cost"], 2) == 0.36, d
+    save(currency="¥")
+    for cost in (20_000, 20_480):                        # a day's cost in yen is no misread (#1310)
+        hass.states.async_set("sensor.cost_today", str(cost), {"unit_of_measurement": "¥"})
+        coord._watch_advice(now, 1060.0, acts, flat)
+    assert round(d["sup_cost"], 2) >= 480, d
+    save(currency="£")
     for i in range(1, 8):                                # a week of whole days, HomePower 25 % over the meter
         k = (now.date() - timedelta(days=i)).isoformat()
         coord.bill.days[k] = {"own_kwh": 12.5, "own_cost": 2.0, "sup_kwh": 10.0, "sup_cost": 2.5, "own_whole": 1.0, "sup_whole": 1.0}
@@ -199,7 +205,28 @@ async def main():
     coord.profile = SimpleNamespace(expected_wh=lambda t, h, guess=False: 300.0)
     coord.solar_view = lambda _n: {"remaining_kwh": 0.2}
     kept = coord._given()
+    first.extra["control_enabled"] = True
     assert abs(coord._refill_cost(now, [row]) - 0.1 / kept ** 2 * 0.1) < 1e-6, coord._refill_cost(now, [row])
+    first.extra["control_enabled"] = False                                   # (monitor-only: never filled, #1241)
+    assert coord._refill_cost(now, [row]) == 0.0
+    # and the message leaves it out; a paused HomePower and a test run are said
+    pv, cal = coord.preview_view, coord.plan_calendar
+    from custom_components.homepower.core.plan_calendar import PlanEvent
+    for on in (False, True):
+        first.extra["control_enabled"] = on
+        coord.preview_view = lambda h: {"plan": [{**row, "device_id": first.device_id}]}
+        coord.plan_calendar = lambda on=on: [PlanEvent(now + timedelta(hours=4), now + timedelta(hours=5), "A: charge", sent=on)]
+        text = coord.preview_message(now)
+        assert ("A: charge" in text, "Planned grid charging" in text, "Nothing planned" in text) == (on, on, not on), text
+        assert "none of this is sent" not in text
+    for paused, dry, words in ((True, False, "HomePower is paused"), (False, True, "This is a test run")):
+        mgr.paused = paused
+        save(dry_run=dry)
+        assert f"{words}: none of this is sent to the batteries." in coord.preview_message(now), words
+    mgr.paused = False
+    save(dry_run=False)
+    coord.preview_view, coord.plan_calendar = pv, cal
+    first.extra["control_enabled"] = True
     coord.goals = []
     assert coord._refill_cost(now, [row]) == 0.0
     coord.goals = [Goal(id="n", device_ids=frozenset(), target_soc=100, by=now.time())]
@@ -394,6 +421,16 @@ async def main():
     assert coord.good_time() is first                    # (the entities updating together share one look)
     coord._good_cache = (coord._good_cache[0] - 10, first)
     assert coord.good_time() is not first
+    # solar the batteries' backup sockets use is not spare (#1302): 800 W of it, 450 W in the house, on the sockets 0 or 500 W
+    own = {n: coord.__dict__.get(n) for n in ("_house_now", "_solar_total", "_ports_total_w")}
+    coord.last_grid, coord._house_now, coord._solar_total = 0.0, lambda _a: 450, lambda _a: 800.0
+    seen = []
+    for port in (0.0, 500.0):
+        coord._ports_total_w = lambda _a, port=port: port
+        seen.append(coord.good_time(now)["surplus"])
+    assert seen == [True, False], seen
+    for n, f in own.items():
+        coord.__dict__.pop(n) if f is None else setattr(coord, n, f)
     coord._rates = lambda: None
     coord._carbon_lookup = lambda: None
     coord.grid_age_s = 1000.0

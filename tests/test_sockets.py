@@ -221,15 +221,63 @@ def test_a_steady_load_that_went_quiet_is_counted_once_its_next_reading_comes():
     assert g.settle("p", 100.0) == []
 
 
+def test_a_plug_gone_for_a_moment_keeps_the_energy_held_back():
+    """Its broker restarted: back within minutes at about the same power, it was alive all along (#1306)."""
+    from core.sockets import SteadyGaps
+
+    for back_s, w, kwh in ((20, 104.0, 0.1222), (300, 110.0, 0.13), (301, 110.0, 0.0), (20, 0.0, 0.0), (20, 200.0, 0.0), (None, 110.0, 0.0)):
+        g = SteadyGaps()
+        for i in range(361):
+            g.hold("p", 120.0, i * 10.0, "d", 1, 0.2)
+        for s in (5.0, 10.0, 20.0):
+            assert g.settle("p", None, 3600.0 + s) == []
+        got = sum(p[2] for p in g.settle("p", w, None if back_s is None else 3600.0 + back_s))
+        assert got == pytest.approx(kwh, abs=0.0016) and g.settle("p", w, 3620.0) == [], (back_s, w, got)
+    g = SteadyGaps()
+    g.hold("p", 120.0, 0.0, "d", 1, 0.2)
+    g.hold("p", 120.0, 10.0, "d", 1, 0.2)
+    assert g.settle("p", None, 311.0) == [] and g.settle("p", 120.0, 20.0) == [], "gone for longer: dropped at once"
+
+
+def test_the_energy_held_back_outlives_a_restart():
+    """#1309: saved, and counted if the plug reads about the same within minutes; its old reading may also still stand."""
+    import json
+
+    from core.sockets import SteadyGaps
+
+    def saved():
+        g = SteadyGaps()
+        for i in range(361):
+            g.hold("p", 120.0, i * 10.0, "2027-01-01", 1, 0.2 if i < 100 else None)
+        return json.loads(json.dumps(g.dump()))
+    for wait, w, kwh in ((120.0, 118.0, 0.124), (301.0, 118.0, 0.0), (120.0, 0.0, 0.0)):
+        g = SteadyGaps(saved())
+        assert w == 0.0 or wait > 300 or g.settle("p", None, 3600.0 + wait / 2) == []              # (not back itself yet)
+        parts = g.settle("p", w, 3600.0 + wait)
+        assert sum(p[2] for p in parts) == pytest.approx(kwh, abs=1e-6), (wait, w)
+        assert [p[3] for p in parts] == ([0.2, None] if kwh else [])
+    g = SteadyGaps(saved())                                              # HomePower alone was reloaded: the same old reading
+    g.hold("p", 120.0, 3660.0, "2027-01-01", 1, None)
+    assert sum(p[2] for p in g.settle("p", 0.0)) == pytest.approx(0.122)  # then switched off: it was on all along
+    part = ["2027-01-01", 1, 0.5, None]
+    for bad in (None, 5, {"p": 5}, {"p": {"parts": 5}}, {"p": {"parts": [part, 5]}}, {"p": {"parts": [part[:3]]}},
+                {"p": {"parts": [["x", *part[1:]]]}}, {"p": {"parts": [[part[0], 48, 0.5, None]]}},
+                {"p": {"w": 1e308, "parts": [part]}}, {"p": {"parts": [[part[0], 1, 1e308, None]]}}, {"p": {"parts": [[part[0], 1, 0.5, -1e308]]}}):
+        assert SteadyGaps(bad).dump() == {}, bad
+    odd = SteadyGaps({"p": {"w": "x", "last": None, "parts": [[part[0], 1, -5, "x"]]}}).dump()
+    assert odd == {"p": {"w": 0.0, "since": 0.0, "last": 0.0, "parts": [[part[0], 1, 0.0, 0.0]]}}
+
+
 def test_the_held_energy_reaches_the_sockets_totals():
     from datetime import datetime
 
     from hp.coord_sockets import CoordSocketsMixin
+    from hp.core.advice import HouseNights
     from hp.core.energy import EnergyMeter
 
     class C(CoordSocketsMixin):
         def __init__(self):
-            self.meter = EnergyMeter()
+            self.meter, self.nights = EnergyMeter(), HouseNights()
             self._init_sockets(None)
     c, t = C(), datetime(2026, 12, 25, 14, 10)
     c.set_sockets([sock("printer"), sock("lamp")])
@@ -254,3 +302,26 @@ def test_the_held_energy_reaches_the_sockets_totals():
     cycle(3650, 108.0, stale=True)
     c.set_sockets([sock("lamp")])
     assert not c._socket_gaps._gaps, "a socket taken away leaves nothing behind"
+
+
+def test_a_save_of_the_sockets_energy_keeps_the_finished_days_and_misses_no_change():
+    import random
+    from core.sockets import SocketLog
+    r, log = random.Random(4), SocketLog()
+
+    def fresh():
+        return {d: {s: {"kwh": [round(x, 5) for x in v["kwh"]], "cost": round(v["cost"], 4), "priced": round(v["priced"], 5)}
+                    for s, v in socks.items()} for d, socks in log.days.items()}
+    for n in range(600):
+        log.add(f"2026-11-{1 + n // 40 + r.randint(0, 1):02d}", r.randrange(48), r.choice("abc"), r.random() / 7, r.choice([None, 0.3]))
+        if n % 97 == 0:
+            log.move("c", "d")
+        if n % 211 == 0:
+            log.forget("b")
+        if n % 5 == 0:
+            assert log.dump() == fresh()
+    last = max(log.days)
+    was = log.dump()
+    log.add(last, 3, "a", 1.0, None)
+    now = log.dump()
+    assert now[last] is not was[last] and all(now[d] is was[d] for d in was if d != last)

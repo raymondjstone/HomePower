@@ -167,3 +167,18 @@ def test_the_look_ahead_is_what_the_engine_then_does():
                 seen.add(said and said[1].split(" s")[0])
                 assert said == told, (d, t, said, told, got.reasons.get(d), sorted(caps[d].supported_modes))
     assert seen >= {None, "manual override", "grid event", "schedule", "paid to import"}
+
+
+def test_a_battery_being_emptied_is_shown_so_over_its_schedules():
+    """#1252: the plan went on showing the charge its schedule asks for, which is not sent while it is emptied."""
+    now = datetime(2026, 12, 7, 20, 0, tzinfo=timezone.utc)
+    cheap = [(now + timedelta(hours=3, minutes=30), now + timedelta(hours=9, minutes=30))]
+    rows = [entry("s", time(23, 0), time(5, 0))]
+    got = preview(rows, ["a", "b"], now, hours=24, empty=("a", now + timedelta(hours=12)), cheap=cheap)
+    assert [(s.mode, s.source, (s.start - now) / timedelta(hours=1), (s.end - now) / timedelta(hours=1)) for s in got["a"]] == [
+        ("discharge", "emptying", 0, 3.5), ("hold", "emptying", 3.5, 9.5), ("discharge", "emptying", 9.5, 12)]
+    assert {s.source for s in got["b"]} == {"schedule s"}
+    # while importing is paid for, it is not emptied
+    paid = [(now + timedelta(hours=1), now + timedelta(hours=2))]
+    got = preview(rows, ["a"], now, hours=24, empty=("a", now + timedelta(hours=12)), cheap=cheap, paid=paid)["a"]
+    assert [((s.start - now) / timedelta(hours=1), (s.end - now) / timedelta(hours=1)) for s in got if s.source == "emptying"][:2] == [(0, 1), (2, 3.5)], got

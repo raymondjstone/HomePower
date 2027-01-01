@@ -219,6 +219,14 @@ for (const tab of tabs) {
   await page.screenshot({ path: path.join(SHOTS, `phone-${tab}.png`), fullPage: true });
   await page.setViewportSize({ width: 320, height: 640 });       // a small phone, or one with larger text (#858)
   must(`narrow phone, tab ${tab}: fits the width`, await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2));
+  if (tab === "overview") must("narrow phone: the sidebar button is before the title, on its row (#1289)", await page.evaluate(() => {
+    const h = window.__panel.shadowRoot.querySelector("header"), mb = h.querySelector("ha-menu-button"), t = h.querySelector("h1"), was = mb.style.cssText;
+    mb.style.cssText = "display:block;width:48px;height:48px"; const a = mb.getBoundingClientRect(), b = t.getBoundingClientRect(), c = h.querySelector(".btn").getBoundingClientRect(); mb.style.cssText = was;
+    const d = t.getBoundingClientRect(), e = h.querySelector(".btn").getBoundingClientRect();      // (and with none, the sidebar being open)
+    return a.right <= b.left && b.top < a.bottom && b.bottom > a.top && c.top >= b.bottom && e.top >= d.bottom; }));
+  if (tab === "settings") must("narrow phone: every group of settings fits the width (#1261)", !(await page.evaluate(() => { const p = window.__panel, was = p._setSub;
+    const wide = [...p.shadowRoot.querySelectorAll(".setpane")].map((e) => e.dataset.sub).filter((s) => { p._setSub = s; p._render(); return document.documentElement.scrollWidth > document.documentElement.clientWidth + 2; });
+    p._setSub = was; p._render(); return wide.join(", "); })));
   must(`narrow phone, tab ${tab}: a long name without spaces fits too (#1103)`, await page.evaluate(() => {      // (put in place of the names in headings and rows)
     const put = [...window.__panel.shadowRoot.querySelectorAll(".chk .it > div, .card h2, .legend button.lg")].map((e) => { const n = document.createTextNode("Solarbatterie_Dachgeschosswohnung"); e.prepend(n); return n; });
     const fits = document.documentElement.scrollWidth <= document.documentElement.clientWidth + 2;
@@ -396,6 +404,45 @@ const hc = await page.evaluate(async () => {
   return { lost, ...sw, tabs: nav.filter((c) => c !== nav[0]).length };
 });
 must("high contrast: colours that say something stay, a switch shows on from off, only the open tab is underlined", !hc.lost.length && hc.on && hc.off && hc.on !== hc.off && hc.on !== hc.knob && hc.tabs === 1, JSON.stringify(hc));
+// ... and so do the chosen days, the line for now, the chosen group in Settings, and what is picked in the form (#1293)
+const hcDays = await page.evaluate(async () => {
+  const p = window.__panel, R = p.shadowRoot, bg = (e) => e && getComputedStyle(e).backgroundColor, go = async (t) => { p.tab = t; p._lastHtml = null; await p._tabLoad(); p._render(); }, o = {}, diff = (a, b) => !!a && !!b && a !== b;
+  const s = p.data.schedules[0], g = p.data.goals[0], were = [s.days, g.days]; s.days = [0, 2]; g.days = [5];
+  await go("plan"); o.goal = diff(bg(R.querySelector(".dayrow span.on")), bg(R.querySelector(".dayrow span:not(.on)")));
+  await go("settings"); o.group = diff(bg(R.querySelector(".subtabs button.on")), bg(R.querySelector(".subtabs button:not(.on)")));
+  await go("schedules"); o.schedule = diff(bg(R.querySelector(".dayrow span.on")), bg(R.querySelector(".dayrow span:not(.on)"))); o.now = diff(bg(R.querySelector(".bar .now")), bg(R.querySelector(".bar")));
+  const said = () => R.querySelector('.dayrow[role="img"]').getAttribute("aria-label"), six = []; o.said = said();
+  for (const days of [[0, 1, 2, 3, 4, 5], [0, 1, 2, 3, 4, 5, 6]]) { s.days = days; p._lastHtml = null; p._render(); six.push(said()); } o.six = six.join(" / "); s.days = [0, 2]; p._lastHtml = null; p._render();
+  R.querySelector('[data-act="edit-schedule"]').click(); await new Promise((r) => setTimeout(r, 50));
+  const mark = R.appendChild(document.createElement("i")); mark.style.cssText = "forced-color-adjust:none;background:Highlight"; o.day = bg(R.querySelector(".daypick input:checked+span")) === bg(mark); mark.remove();
+  const line = (sel) => getComputedStyle(R.querySelector(sel)).outlineStyle; o.mode = line(".seg-pick label:has(input:checked)") !== "none" && line(".seg-pick label:has(input:not(:checked))") === "none";
+  [s.days, g.days] = were;
+  return o;
+});
+must("high contrast: chosen days, now, the group in Settings and the form's picks can be told; the days are said in words (#1294)",
+  ["goal", "group", "schedule", "now", "day", "mode"].every((k) => hcDays[k]) && hcDays.said === "Mon, Wed" && hcDays.six === "Mon, Tue, Wed, Thu, Fri, Sat / Every day", JSON.stringify(hcDays));
+// the number in a ring takes the scheme's text colour, not the theme's, on the page and on the dashboard card (#1298)
+const hcText = await page.evaluate(async () => {
+  const p = window.__panel, R = p.shadowRoot, probe = document.body.appendChild(document.createElement("i")); probe.style.color = "CanvasText"; const want = getComputedStyle(probe).color; probe.remove();
+  document.documentElement.style.setProperty("--primary-text-color", "rgb(1, 2, 3)"); p._modal = null; p.tab = "overview"; p._lastHtml = null; p._render();
+  await import("/homepower-card.js"); const c = document.body.appendChild(document.createElement("homepower-card")); c.setConfig({ type: "custom:homepower-card" });
+  c.hass = { language: "en", states: { "sensor.b": { entity_id: "sensor.b", state: "75", attributes: { homepower: true, soc: 75, batteries: [] } } } }; for (let i = 0; i < 50 && !c.shadowRoot.querySelector("svg text"); i++) await new Promise((r) => setTimeout(r, 20));
+  const o = { want, page: getComputedStyle(R.querySelector(".ring text")).fill, card: getComputedStyle(c.shadowRoot.querySelector("svg text")).fill };
+  c.remove(); document.documentElement.style.removeProperty("--primary-text-color"); p.tab = "schedules"; p._lastHtml = null; p._render(); R.querySelector('[data-act="edit-schedule"]').click();
+  return o;
+});
+must("high contrast: the number in a ring has the scheme's text colour", hcText.page === hcText.want && hcText.card === hcText.want, JSON.stringify(hcText));
+// the form's mode and days with the keyboard alone (#1295)
+const at = () => page.evaluate(() => { const e = window.__panel.shadowRoot.activeElement; return e ? { name: e.name, value: e.value, on: e.checked, ring: getComputedStyle(e.name === "s-day" ? e.nextElementSibling : e.closest("label") || e).outlineStyle } : {}; });
+const tabTo = async (name) => { for (let i = 0; i < 60; i++) { const x = await at(); if (x.name === name) return x; await page.keyboard.press("Tab"); } return {}; };
+await page.emulateMedia({ forcedColors: "none" });
+await page.evaluate(() => window.__panel.shadowRoot.querySelector(".modal").focus());
+const kMode = await tabTo("s-mode"); await page.keyboard.press("ArrowRight"); const kNext = await at();
+const kDay = await tabTo("s-day"); await page.keyboard.press("Space"); const kDay2 = await at();
+must("the keyboard reaches a schedule's mode and days, shows where it is and changes them", kMode.ring === "solid" && kNext.name === "s-mode" && kNext.value !== kMode.value && kNext.on && kDay.ring === "solid" && kDay2.on !== kDay.on,
+  JSON.stringify([kMode, kNext, kDay, kDay2]));
+await page.evaluate(() => { const p = window.__panel; p._modal = null; p._formChanged = false; p.shadowRoot.querySelector('.modal [data-act="close"], .modal [data-act="cancel"]')?.click(); p._lastHtml = null; p._render(); });
+await page.emulateMedia({ forcedColors: "active" });
 await page.screenshot({ path: path.join(SHOTS, "high-contrast.png") });
 await page.emulateMedia({ forcedColors: "none" });
 
