@@ -1469,7 +1469,8 @@ small), so a card has something to show the day it is switched on.
   the next day uses it too. For those goals it takes the place of the cold-weather raise, so the cold is not counted twice.
 - **Efficiency by power level** (Insights): each battery's one-way efficiency while charging and while discharging, in
   power bands (below 1 kW, 1-2, 2-3, above 3 kW), from the energy in or out against the change in its charge level over
-  the last 30 days, with the round trip for each pair. Optionally a shared discharge leans towards the battery that is
+  the last 30 days, with the round trip for each pair. A stretch counts once the battery has worked at that power for a few
+  minutes, as some batteries report their charge level late. Optionally a shared discharge leans towards the battery that is
   most efficient at the power each would give (the house's use shared evenly), once two batteries have a figure there.
 - **Spread grid charging** (Settings > Advice and extras): a goal charging from the grid spreads the charge over all the
   half-hours of one price at the lowest power that still gets there (10 % to spare, so it ends a little early), rather than

@@ -10,6 +10,7 @@
 Everything here only records and works out figures; the coordinator decides what to show or do with them."""
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timedelta, timezone
 from math import ceil
@@ -175,12 +176,14 @@ class PowerEff:
     moment: it is set against all the energy since the step before (#751). A stretch between two steps counts when it all went
     one way, nearly all of it at one power level, without standing idle for long in between; the others are left out. So is one
     whose first step went the other way: turned round just after it, the level steps back over the same edge after next to no
-    energy (#903)."""
+    energy (#903). And one before which the battery worked at another level: a charge level that comes late is still that one's
+    (#1340)."""
 
     KEEP_DAYS = 30
-    WAY = 3                  # how the days kept were measured: those saved before #751 and #903 counted steps wrongly, and are dropped (#777)
+    WAY = 4                  # how the days kept were measured: those saved before #751, #903 and #1340 counted steps wrongly, and are dropped (#777)
     MOSTLY = 0.8             # this much of a stretch's energy at one power level: the stretch is that level's
     IDLE_MAX_S = 600.0       # idle this long within a stretch: its own drain is in the step too
+    LATE_S = 240.0           # at the same power level for (MOSTLY of) this long before the stretch too: a charge level may be 3 minutes old
 
     def __init__(self, data: dict[str, Any] | None = None) -> None:
         self.days: dict[str, dict[str, dict[str, list[list[float]]]]] = {}
@@ -197,6 +200,8 @@ class PowerEff:
         # battery -> the energy since its level last changed: (side, band) -> kWh, and the seconds idle ("" , 0). None until a first change
         self._open: dict[str, dict[tuple[str, int], float] | None] = {}
         self._up: dict[str, bool] = {}                     # battery -> did its level's last change go up?
+        self._recent: dict[str, deque[tuple[float, float, tuple[str, int]]]] = {}      # battery -> its last LATE_S: (until when, for how long, at what)
+        self._before: dict[str, dict[tuple[str, int], float]] = {}                     # battery -> the same when the stretch under way began: what -> seconds
         from .baddata import NONE
         self.bad = NONE
 
@@ -209,6 +214,8 @@ class PowerEff:
         self._last.pop(did, None)
         self._open.pop(did, None)
         self._up.pop(did, None)
+        self._recent.pop(did, None)
+        self._before.pop(did, None)
 
     def add(self, day: str, did: str, wall: float, stored_kwh: float | None, power_w: float | None, in_kwh: float, out_kwh: float) -> None:
         last = self._last.pop(did, None)
@@ -217,7 +224,12 @@ class PowerEff:
         self._last[did] = (stored_kwh, wall)
         if last is None or power_w is None or not 0 < wall - last[1] <= MAX_STEP_S:
             self._open.pop(did, None)                    # energy missed: wait for the next change of level
+            self._recent.pop(did, None)
             return
+        recent = self._recent.setdefault(did, deque())
+        recent.append((wall, wall - last[1], ("", 0) if abs(power_w) < IDLE_W else ("c" if power_w > 0 else "d", band_of(power_w))))
+        while recent[0][0] <= wall - self.LATE_S:
+            recent.popleft()
         part = self._open.get(did)
         if part is not None:
             if abs(power_w) < IDLE_W:
@@ -229,12 +241,15 @@ class PowerEff:
         if moved == 0:
             return
         self._open[did] = {}
+        before, self._before[did] = self._before.get(did) or {}, {}
+        for _at, secs, what in recent:
+            self._before[did][what] = self._before[did].get(what, 0.0) + secs
         turned = self._up.get(did) is not (up := moved > 0)
         self._up[did] = up
         if not part or turned or part.pop(("", 0), 0.0) > self.IDLE_MAX_S or len({side for side, _b in part}) != 1:
             return
         energy, (side, b) = sum(part.values()), max(part, key=lambda k: part[k])
-        if energy <= 0 or part[side, b] < self.MOSTLY * energy:
+        if energy <= 0 or part[side, b] < self.MOSTLY * energy or before.get((side, b), 0.0) < self.MOSTLY * self.LATE_S:
             return
         r = self.days.setdefault(day, {}).setdefault(did, {})
         rows = r.setdefault(side, [[0.0, 0.0] for _ in BANDS])

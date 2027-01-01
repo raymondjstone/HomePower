@@ -17,7 +17,7 @@ def test_records_charge_and_discharge_by_band():
     v = e.view("a")
     assert v["bands"] == [n for _l, _h, n in BANDS]
     assert v["charge"][0] == 90.0 and v["charge"][1:] == [None, None, None]
-    assert v["discharge"][2] == 90.9 and v["kwh"]["discharge"][2] == 1.8   # (counted from the first change of level after the gap)
+    assert v["discharge"][2] == 90.9 and v["kwh"]["discharge"][2] == 1.5   # (counted once it has gone on for a few minutes after the gap)
     assert e.discharge_at("a", -2600) == 90.9 and e.discharge_at("a", 500) is None and e.discharge_at("b", 500) is None
     e.bad = BadData(parse("a: 2026-12-02 to 2026-12-02"), {"a": "A"})
     assert e.view("a")["discharge"][2] is None
@@ -54,7 +54,8 @@ def test_a_level_that_updates_late_is_set_against_all_the_energy_since_the_last_
 def test_a_stretch_of_both_ways_two_powers_or_long_idle_is_left_out():
     def steps(rows):
         e = PowerEff()
-        e.add("2026-12-01", "a", 0.0, 5.0, 800, 0.0, 0.0)
+        for i in range(-5, 1):                                       # (at that power for a while before)
+            e.add("2026-12-01", "a", 60.0 * i, 5.0, 800, 0.0, 0.0)
         e.add("2026-12-01", "a", 60.0, 5.1, 800, 0.1, 0.0)           # the first change: counting starts
         for i, (level, w, a, b) in enumerate(rows, 2):
             e.add("2026-12-01", "a", 60.0 * i, level, w, a, b)
@@ -104,3 +105,25 @@ def test_a_battery_that_keeps_turning_round_reads_its_true_efficiency():
             e.add("2026-12-01", "a", t, round(stored * 10) / 10, w, max(0.0, kwh), max(0.0, -kwh))
     v = e.view("a")
     assert abs(v["charge"][1] - 92) <= 2 and abs(v["discharge"][1] - 92) <= 2, v
+
+
+def test_a_level_three_minutes_late_is_not_credited_to_the_power_that_came_after():
+    """#1340: 2 kWh, the power changing every few minutes: charging slowly read 14 points too good, charging fast 23 too bad."""
+    import random
+
+    rnd = random.Random(8)
+    true_in, true_out = (0.85, 0.9, 0.93, 0.92), (0.8, 0.9, 0.93, 0.92)
+    e, held, t, way, seen = PowerEff(), 1.0, 0.0, 1, []
+    while t < 9 * 86400:
+        w = rnd.choice((0, 400, 700, 1500, 2500, 3400))
+        for _ in range(rnd.choice((10, 30, 80))):
+            way = -1 if held > 1.9 else 1 if held < 0.25 else way
+            kwh, b, t = w * 30 / 3.6e6, band_of(w), t + 30
+            held += kwh * true_in[b] if way > 0 else -kwh / true_out[b]
+            seen.append(held)
+            e.add("2026-12-01", "a", t, int(seen[max(0, len(seen) - 7)] * 50) / 50, way * w, kwh if way > 0 else 0.0, kwh if way < 0 else 0.0)
+    v = e.view("a")
+    for got, true in (("charge", true_in), ("discharge", true_out)):
+        assert all(abs(x - 100 * y) <= 3 for x, y in zip(v[got], true)), (got, v[got], true)
+    e.forget("a")
+    assert not e._recent and not e._before
