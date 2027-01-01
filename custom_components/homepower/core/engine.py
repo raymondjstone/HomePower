@@ -701,6 +701,18 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     stored_w = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices if x.actual.online)
     export_w: dict[str, int] = {}
 
+    freed: set[str] = set()
+
+    def let_go(did: str, why: str) -> None:
+        """Left to its own control. One HomePower never took over gets no order at all: told "auto", it would be switched out of a
+        schedule its owner set in its own app."""
+        freed.add(did)
+        if by_id[did].release_pending:
+            res.wants[did], res.reasons[did] = Desired(Mode.AUTO), why
+        else:
+            for told in (res.wants, res.reasons):
+                told.pop(did, None)
+
     def taken(d: DevIn) -> bool:
         """Told something else first in the loop below (an override, backup, a grid event, a schedule, a goal): it never
         exports, so it must not take a share of the planned export power from the batteries that do."""
@@ -1188,7 +1200,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                    held, {c[0] for c in chargers if by_id[c[0]].commanded is Mode.HOLD})
                 chargers = [c for c in chargers if c[0] not in by_self]
                 for did in by_self:
-                    res.wants[did], res.reasons[did] = Desired(Mode.AUTO), "export limit (own control)"
+                    let_go(did, "export limit (own control)")
                     for figures in (discharging, commanded, turning):
                         figures.pop(did, None)
             # what a seller was raised by goes first: never another battery cut for it (#1347)
@@ -1266,7 +1278,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         used = solar_about and sun_used(d, before if bought is None else bought)
         dull = not solar_about or used and w.day_plan is not None       # (the plan knows of sun still to come, that a full battery could not take)
-        if (did in res.wants or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes
+        if (did in res.wants or did in freed or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes
                 or solar_about and not used and (bought is None or bought < (-50 if d.release_pending else 50)) or w.grid_event):     # during a grid event stored energy is meant to be used, not held
             continue
         ceiling, soc = w.solar_ceiling.get(did), d.actual.soc
@@ -1305,14 +1317,14 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     if S.peak_shaving and S.import_limit_w and w.grid_w is not None and w.grid_fresh and "discharge" not in w.load_blocks:
         drawn_w = w.grid_w - sum(max(0.0, _can_give(by_id[did], x.power_w) + min(0.0, by_id[did].actual.power_w or 0.0))
                                 for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and by_id[did].actual.online)
-        for did, x in res.wants.items():
+        for did, x in list(res.wants.items()):
             d, c = by_id[did], by_id[did].config.caps
             if (x.mode is not Mode.HOLD or Mode.DISCHARGE in c.supported_modes or not res.reasons[did].startswith(OWN_HOLDS) or res.reasons[did] == LOAD_REASON
                     or not d.actual.online or not d.controllable or d.actual.soc is None or _spent(d) or d.actual.soc <= _floor(c, w) + SOC_MARGIN):
                 continue
             by_self_w, is_held = max(0.0, -(d.actual.power_w or 0.0)), d.commanded is Mode.HOLD
             if drawn_w + by_self_w > S.import_limit_w * (1 if is_held else PEAK_MARGIN):
-                res.wants[did], res.reasons[did] = Desired(Mode.AUTO), "peak shaving (own control)"
+                let_go(did, "peak shaving (own control)")
                 drawn_w -= max(0.0, c.max_discharge_w - by_self_w) if is_held else 0.0         # (the next one only when that cannot be enough)
             else:
                 drawn_w += by_self_w

@@ -399,7 +399,7 @@ def test_shaving_lets_go_of_batteries_that_cannot_be_told_to_discharge():
         for n in "ab":
             gave[n] = 0.0 if held[n] else min(3000.0, w - sum(gave.values()))
         seen.append(tuple(held.values()))
-        assert n in r.reasons and all(held[n] or r.reasons[n] == "peak shaving (own control)" for n in "ab"), r
+        assert all(held[n] or r.reasons.get(n, "peak shaving (own control)") == "peak shaving (own control)" for n in "ab"), r
     assert seen[:3] == [(True, True)] * 3 and seen[4:8] == [(False, True)] * 4 and seen[10:13] == [(False, False)] * 3 and seen[-3:] == [(True, True)] * 3, seen
 
 
@@ -428,3 +428,17 @@ def test_nothing_is_sold_while_the_house_uses_more_than_may_be_given():
         return "a" in r.wants and r.wants["a"].mode is Mode.DISCHARGE
     assert not sells(0.0, -4000.0) and not sells(1500.0, -2500.0, Mode.DISCHARGE) and sells(0.0, -500.0)
     assert sells(-100.0, -2500.0, Mode.DISCHARGE) and not sells(0.0, -2400.0)       # (2,400 W of use: goes on, is not started)
+
+
+@pytest.mark.parametrize("kind", ["peak", "export"])
+@pytest.mark.parametrize("taken_over", [False, True])
+def test_left_to_its_own_control_is_no_order_to_one_that_was_never_taken_over(kind, taken_over):
+    """Told "auto", a battery running a schedule its owner set in its own app would be switched out of it."""
+    if kind == "peak":
+        d = no_discharge_order("a", -3000.0, held=False)
+        w = World(now=T0, devices=[replace(d, release_pending=taken_over)], grid_w=3000.0, settings=Settings(peak_shaving=True, import_limit_w=4000, hold_for_dearer=True),
+                  price_now=.2, price_later_max=.45, buyback_price=.19)
+    else:
+        w = World(now=T0, devices=[replace(own_control("a", 5000.0), release_pending=taken_over)], grid_w=-1100.0, settings=Settings(export_limit_w=100, charge_cap_w=2500, save_for_peak=True), cheap_now=True)
+    r = compute(w)
+    assert (r.wants["a"].mode is Mode.AUTO and r.reasons["a"].endswith("(own control)")) if taken_over else ("a" not in r.wants and "a" not in r.reasons), r

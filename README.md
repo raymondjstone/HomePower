@@ -1146,7 +1146,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   save its charge, say): let go, it runs the house by itself. One you hold yourself stays held.
 - **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
 - **Overall caps** on total charge and total discharge power across all batteries. A battery that picks its own charge rate only
-  charges when the cap has room for its full rate. They limit what HomePower tells the batteries: one on its own control follows the house.
+  charges when the cap has room for its full rate. They limit what HomePower tells the batteries: one on its own control follows the house,
+  and where the import or export limit needs more than the cap lets HomePower ask for, a battery that does more by itself is left to it.
 - **Charge-level limits:** each battery's minimum charge is respected with a margin so it does not flap on and off.
 - **Protect loads:** don't charge and/or discharge while a chosen entity is on or above a power (EV charger, heat pump...).
   The setup check points out the power sensor of a common EV charger (evcc, zappi, Ohme, Wallbox, Tesla, KEBA, Easee, Hypervolt,
