@@ -1,5 +1,6 @@
 from datetime import datetime, time, timedelta, timezone
 
+import pytest
 from core.engine import Settings, World, compute
 from core.goals import Goal
 from core.insights import (BatteryFigures, DailyStats, Health, LoadProfile, SceneError, auto_target_soc, clean_scene, combine)
@@ -704,3 +705,31 @@ def test_until_full_stops_at_a_batterys_own_charge_limit():
     assert combine([a])["full_in_h"] == 4.0
     assert combine([a, BatteryFigures(10000, 95, True, 0, 10, full_pct=90)])["full_in_h"] == 4.0      # (above its limit: no room, not less)
     assert combine([BatteryFigures(10000, 50, True, 1000, 10)])["full_in_h"] == 5.0
+
+
+@pytest.mark.parametrize("source,why", [("grid", ""), ("both", "(solar only)")])
+def test_a_charge_of_0_w_holds_a_battery_that_picks_its_own_rate(source, why):
+    """#1344: told to charge with a power it cannot take, it charged from the grid at all of its own rate."""
+    from core.engine import DevIn, World, compute
+    from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
+    from core.report import schedule_warnings
+    from core.schedule import ScheduleEntry
+    now = datetime(2026, 12, 2, 14, 0, tzinfo=timezone.utc)
+
+    def run(power, modes=(Mode.AUTO, Mode.CHARGE, Mode.HOLD), rate=False, total=None):
+        caps = Capabilities(5000, 1200, 1200, 10, frozenset(modes), rate)
+        d = DevIn(DeviceConfig("a", "A", "x", caps), Actual(online=True, soc=40.0, power_w=0.0))
+        e = ScheduleEntry("s", frozenset({"a"}), time(13), time(16), Desired(Mode.CHARGE, power, target_soc=80), source=source, total_power_w=total)
+        return compute(World(now, [d], schedules=[e], grid_w=500.0))
+
+    r = run(0)
+    assert r.wants["a"].mode is Mode.HOLD and why in r.reasons["a"]
+    assert run(800).wants["a"].mode is Mode.CHARGE and run(0, total=800).wants["a"].mode is Mode.CHARGE
+    assert run(0, rate=True).wants["a"].power_w == 0                            # (one that is told its power: nothing, as asked)
+    if source == "grid":
+        assert "a" not in run(0, modes=(Mode.AUTO, Mode.HOLD)).wants            # (its message says that it does nothing to it)
+    row = {"mode": "charge", "source": source, "power_w": 0, "device_ids": ["a"], "start": "13:00", "end": "16:00"}
+    dev = {"device_id": "a", "name": "A", "supported_modes": ["auto", "charge", "hold"], "power_control": False}
+    assert any("holds" in x for x in schedule_warnings(row, [dev]))
+    assert source == "grid" or not any("spare solar" in x for x in schedule_warnings({**row, "total_power_w": 800}, [dev]) + schedule_warnings({**row, "power_w": 800}, [dev])
+                                       + schedule_warnings(row, [{**dev, "power_control": True}]))

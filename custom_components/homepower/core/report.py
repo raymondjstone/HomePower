@@ -106,10 +106,13 @@ def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]], now: dat
         if d.get("control_enabled") is False:
             continue
         modes = set(d.get("supported_modes") or [])
+        # ("both" with 0 W from the grid is spare solar only, for one that picks its own rate, #1344)
+        solar = s.get("source") == "solar" or (s.get("source") == "both" and s.get("power_w") == 0 and not s.get("total_power_w")
+                                               and d.get("power_control") is False)
         # (spare solar only: Hold does for one that cannot be told to charge, its own panels go on charging it, #945)
-        if mode in ("charge", "discharge", "hold") and modes and mode not in modes and not (mode == "charge" and s.get("source") == "solar" and "hold" in modes):
+        if mode in ("charge", "discharge", "hold") and modes and mode not in modes and not (mode == "charge" and solar and "hold" in modes):
             out.append(f"{_name(d)} cannot {mode} on command, so this schedule will not do anything to it.")
-        elif mode == "charge" and s.get("source") == "solar" and (modes and "charge" not in modes or d.get("power_control") is False):
+        elif mode == "charge" and solar and (modes and "charge" not in modes or d.get("power_control") is False):
             # what the engine does with it: Hold never buys, and its own panels go on; without panels it is left alone (#1235)
             out.append(f"{_name(d)} cannot be made to follow your spare solar and has no panels of its own, so this schedule will not do anything to it."
                        if d.get("solar") == "no" else

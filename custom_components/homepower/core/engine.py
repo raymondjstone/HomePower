@@ -777,7 +777,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         if want.mode is Mode.CHARGE and reason == "zero-import" and not caps.power_control:
             want = Desired(Mode.HOLD)   # cannot follow the meter without a power setpoint, and must not charge from the grid
-        if (did in entries and want.mode is Mode.CHARGE and entries[did].source == "solar"
+        nothing = want.mode is Mode.CHARGE and want.power_w == 0 and not caps.power_control and not (did in entries and entries[did].total_power_w)
+        # (0 W: one that picks its own rate would charge at all of it, #1344. With "both": only what the sun has to spare)
+        if nothing and not (did in entries and entries[did].source != "grid") and {Mode.CHARGE, Mode.HOLD} <= caps.supported_modes:
+            want = Desired(Mode.HOLD, reserve_soc=want.reserve_soc)
+        if (did in entries and want.mode is Mode.CHARGE and (entries[did].source == "solar" or nothing and entries[did].source == "both")
                 and (Mode.CHARGE not in caps.supported_modes or not caps.power_control) and Mode.HOLD in caps.supported_modes):
             if d.has_solar is False:
                 res.notes.append(f"{d.config.name}: solar-only charging does nothing for a battery without panels that cannot be told to charge; left alone")
