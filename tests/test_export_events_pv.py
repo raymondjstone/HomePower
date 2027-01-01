@@ -321,3 +321,24 @@ def test_a_string_left_dead_for_weeks_is_never_said_to_be_producing_again():
     assert PvHealth({"x1": {"known": ["nan"] * 8}}).known == {} and PvHealth({"x1": {"known": [1]}}).known == {}
     pv.forget("x1")
     assert pv.dump() == {}
+
+
+def _string_days(rows):
+    """Whole days of two strings, [Wh, Wh] each; the states on the morning after."""
+    h = PvHealth({"x": {"used": [True, True] + [False] * 6, "days": {f"2026-06-{n + 1:02d}": [a, b] + [0.0] * 6 for n, (a, b) in enumerate(rows)}}})
+    return [s["state"] for s in h.status("x", f"2026-06-{len(rows) + 1:02d}", 0.0)][:2]
+
+
+def test_a_large_string_that_lost_half_its_output_is_weak():
+    """One of two equal strings at 45 %: still 31 % of the total, 62 % of its usual share, and nothing was said (#1318)."""
+    usual = [(5000, 5000)] * 8
+    assert _string_days([*usual, (2250, 5000), (2250, 5000)]) == ["weak", "ok"]
+    assert _string_days([*usual, (2250, 5000), (4500, 5000)]) == ["ok", "ok"]            # one day only
+    assert _string_days([*usual, (3000, 5000), (3000, 5000)]) == ["ok", "ok"]            # 60 % of what it gave
+
+
+def test_a_string_is_not_weak_because_another_recovered():
+    """Repaired, or out of the shade: the other's share falls with nothing wrong with it (#1318)."""
+    assert _string_days([(5000, 2000)] * 8 + [(5000, 5000)] * 2) == ["ok", "ok"]         # (few days yet: it still gives what it did)
+    assert _string_days([(5000, 500)] * 12 + [(5000, 5000)] * 2) == ["ok", "ok"]
+    assert _string_days([(5000, 2000)] * 12 + [(2000, 5000)] * 2) == ["ok", "ok"]        # a duller day for it, the other repaired
