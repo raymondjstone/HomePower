@@ -52,6 +52,7 @@ class DevIn:
     out: bool = False           # takes no orders now: offline for a while, or protecting itself (#1051)
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
     told_w: int | None = None       # its last order (W, + discharging), while its own reading is from before it (#1352)
+    lately_let_go: bool = False     # in Result.let_go within the last minutes
     due_w: int | None = None        # its last order (W, + discharging), while that is so new that it may not have carried it out yet (#1384)
 
 
@@ -130,6 +131,7 @@ class Result:
     allocs: list[Alloc] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     heating: set[str] = field(default_factory=set)      # cold batteries asked for full power so that they heat themselves (#689)
+    let_go: set[str] = field(default_factory=set)       # needed for the import limit, and take no order to discharge: left to themselves (#1383)
 
 
 SELL_START_PTS = 5         # paid export starts only when this much can be bought back cheaply before a goal is due (it goes on with SOC_MARGIN)
@@ -1350,9 +1352,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                     or not d.actual.online or not d.controllable or d.actual.soc is None or _spent(d) or d.actual.soc <= _floor(c, w) + SOC_MARGIN):
                 continue
             by_self_w, is_held = max(0.0, -(d.actual.power_w or 0.0)), d.commanded is Mode.HOLD
-            if drawn_w + by_self_w > S.import_limit_w * (1 if is_held else PEAK_MARGIN) + (may_tell_w or 0.0) * (Mode.DISCHARGE in c.supported_modes):
+            takes_it = Mode.DISCHARGE in c.supported_modes
+            if drawn_w + by_self_w > S.import_limit_w * (1 if is_held else PEAK_MARGIN) + (may_tell_w or 0.0) * takes_it:
                 let_go(did, "peak shaving (own control)")
                 drawn_w -= max(0.0, c.max_discharge_w - by_self_w) if is_held else 0.0         # (the next one only when that cannot be enough)
+                if not takes_it:
+                    res.let_go.add(did)
+            elif d.lately_let_go and not takes_it:
+                # it stays so for a while: many of these have a cloud with a daily number of commands, which a hob going on and off at
+                # the limit used up in two hours
+                let_go(did, "peak shaving (own control)")
             else:
                 drawn_w += by_self_w
 

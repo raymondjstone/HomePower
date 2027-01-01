@@ -579,3 +579,17 @@ def test_in_a_grid_event_with_importing_paid_none_is_held_to_sell_its_sun():
     a = own_control("a", 0.0, soc=100)
     r = compute(World(now=T0, devices=[a], grid_w=-2000.0, settings=Settings(paid_import=True), grid_event=True, price_now=-.05))
     assert "spare solar" not in r.reasons.get("a", ""), r
+
+
+@pytest.mark.parametrize("lately", [False, True])
+def test_one_let_go_for_a_peak_is_not_held_again_at_once(lately):
+    """A hob going on and off at the import limit would use up the daily commands of a battery in a cloud (#1383)."""
+    def held(use, gives, **more):
+        d = replace(no_discharge_order("a", -gives), lately_let_go=lately, **more)
+        r = compute(World(now=T0, devices=[d], grid_w=use - gives, settings=Settings(peak_shaving=True, import_limit_w=4000, hold_for_dearer=True), price_now=.2, price_later_max=.45, buyback_price=.19))
+        return "a" in r.wants and r.wants["a"].mode is Mode.HOLD, "a" in r.let_go
+    assert held(5000.0, 3000.0) == (False, True)                    # needed: the time counts from now again
+    assert held(2000.0, 2000.0) == (not lately, False)
+    b = replace(own_control("a", -2000.0, soc=60), lately_let_go=lately)        # one that is told its watts has no such limit
+    r = compute(World(now=T0, devices=[b], grid_w=0.0, settings=Settings(peak_shaving=True, import_limit_w=4000, discharge_cap_w=2500, hold_for_dearer=True), price_now=.2, price_later_max=.45, buyback_price=.19))
+    assert r.wants["a"].mode is Mode.HOLD and not r.let_go, r
