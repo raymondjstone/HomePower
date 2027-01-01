@@ -90,9 +90,17 @@ async def swapped():
         gone, mgr.being_let_go = mgr.being_let_go, lambda did: True
         assert await autodiscover.put_right(mgr) == [] and where() == now
         mgr.being_let_go = gone
+        # one that does not answer says nothing of who is at its address
+        for a in mgr.coordinator.adapters:
+            a.driver.read_serial = refused_read
+        assert await autodiscover.put_right(mgr) == [] and where() == now
     finally:
         autodiscover.follow_moved = real
     await h.stop()
+
+
+async def refused_read():
+    raise OSError("no answer")
 
 
 async def refused(raw, new=False):
