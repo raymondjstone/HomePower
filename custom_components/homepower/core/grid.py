@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from .models import Capabilities, Desired, Mode
 
 PEAK_MARGIN = 0.95  # aim a little under the limit
+DRIFT_W = 50.0      # a battery that keeps the meter at 0 by itself is this far off at times
 SPLIT_KEEP = 0.25   # batteries keep their split of a charge while each share is within this much of what it would be now
 
 
@@ -112,6 +113,8 @@ def export_guard(
         extra = left
     if not held and left <= limit_w * (1 - PEAK_MARGIN):
         extra = 0.0                                      # still under the limit itself: charging is not started for the margin alone
+    if extra <= DRIFT_W:
+        extra = 0.0                                      # taken over for a few watts, one that follows the meter could not run the house (#1357)
     charges: dict[str, int] = {}
     if extra > 0 and pool:
         res = split_power(extra if most is None else min(extra, most), [(i, w, m) for i, _, m, w in pool])

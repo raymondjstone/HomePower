@@ -1483,3 +1483,15 @@ def test_zero_import_goes_half_way_while_its_own_reading_is_older_than_its_order
         return compute(world([replace(a, told_w=told)], settings=zi, grid_w=1000)).wants["a"]
     assert asked(None).power_w == 2000 and asked(0).power_w == 1000 and asked(-2000).mode is Mode.HOLD
     assert compute(world([replace(a, told_w=500)], settings=zi)).wants["a"].mode is Mode.HOLD            # no meter reading: held
+
+
+def test_a_battery_that_follows_the_meter_is_not_taken_over_for_a_few_watts():
+    """A limit of 1 W, where no export is allowed: it was told to charge 7 W, and could not run the house meanwhile (#1357)."""
+    def told(grid, limit=1, charging=0.0):
+        a = dev("a", power=charging or -800, mode=Mode.CHARGE if charging else Mode.AUTO, set_w=int(charging) or None, release=bool(charging))
+        a = replace(a, commanded=Mode.CHARGE if charging else None)
+        x = compute(world([a], settings=Settings(import_limit_w=None, export_limit_w=limit), grid_w=grid)).wants.get("a")
+        return x and (x.mode, x.power_w)
+    assert told(-9.0) is None and told(-45.0) is None and told(-100.0) == (Mode.CHARGE, 99) and told(-300.0) == (Mode.CHARGE, 299)
+    assert told(-1.0, charging=300.0) == (Mode.CHARGE, 300) and told(270.0, charging=300.0)[0] is Mode.AUTO
+    assert told(-3600.0, limit=3680) is None and told(-3900.0, limit=3680) == (Mode.CHARGE, 404)
