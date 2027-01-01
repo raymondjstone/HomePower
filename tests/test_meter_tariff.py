@@ -66,6 +66,16 @@ def test_infer_night_window():
     assert t.offpeak == 7.0 and t.peak == 30.0
 
 
+def test_infer_night_window_from_a_sensor_that_changes_seconds_late():
+    """#1343: read at each half-hour's first moment the old price still stood, and the window came out half an hour late."""
+    s, until = _go()
+    for late in (timedelta(seconds=1), timedelta(seconds=50), timedelta(minutes=14)):
+        t = infer_offpeak([(a + late, p) for a, p in s], until)
+        assert t and (t.start, t.end, t.offpeak, t.peak) == (time(0, 30), time(5, 30), 7.0, 30.0)
+    t = infer_offpeak([(a - timedelta(seconds=5), p) for a, p in s], until)          # (or a clock a little fast)
+    assert t and (t.start, t.end) == (time(0, 30), time(5, 30))
+
+
 def test_infer_window_across_midnight():
     start = datetime(2026, 11, 1, tzinfo=UTC)
     s = [(start, 30.0)]

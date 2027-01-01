@@ -402,7 +402,8 @@ def infer_offpeak(samples: list[tuple[datetime, float]], until: datetime, tz: tz
     """Find the recurring cheap (night) window from a price sensor's history.
 
     `samples` are (changed_at, price) pairs; each price holds until the next change (the last until `until`).
-    The history is read half-hour by half-hour in local time, the median price per time of day is taken, and the
+    The history is read half-hour by half-hour in local time (the price in its middle: a sensor changes seconds after the
+    half-hour, and read at its first moment every window came out half an hour late, #1343), the median price per time of day is taken, and the
     longest run (it may wrap midnight) of half-hours at the lowest rate (with many prices: below the midpoint) is the cheap window. Returns None for a
     flat tariff, too little history, or prices that do not repeat as one block (e.g. a fully dynamic tariff)."""
     parsed: list[Any] = [(_dt(t, tz), p) for t, p in samples]
@@ -420,10 +421,10 @@ def infer_offpeak(samples: list[tuple[datetime, float]], until: datetime, tz: tz
     first = pts[0][0].astimezone(zone)
     t = pts[0][0] - timedelta(minutes=first.minute % 30, seconds=first.second, microseconds=first.microsecond)
     i = 0
-    while t < until:
-        while i + 1 < len(pts) and pts[i + 1][0] <= t:
+    while (mid_t := t + SLOT / 2) < until:
+        while i + 1 < len(pts) and pts[i + 1][0] <= mid_t:
             i += 1
-        if pts[i][0] <= t:
+        if pts[i][0] <= mid_t:
             per[_bucket(t.astimezone(zone))].append(pts[i][1])
         t += SLOT
     if any(not b for b in per):
