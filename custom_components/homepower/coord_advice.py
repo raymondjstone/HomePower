@@ -19,7 +19,7 @@ from datetime import date, datetime, timedelta
 from homeassistant.util import dt as dt_util
 
 from .core import recent
-from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, import_cause,
+from .core.advice import (FrostLog, HouseNights, LossLog, PeakImport, PowerEff, RunLog, calendar_spans, frost_floor_pct, frost_left, import_cause,
                           max_gust, night_low, night_of, outage_window, peak_text, sized_target, storm_from_number, yearly_cost)
 from .core.meter import POWER_W, in_kwh, unit_key
 from .core.models import Actual, Mode
@@ -403,7 +403,8 @@ class AdviceMixin:
 
     def _frost_floor(self, now: datetime) -> int:
         """On a night forecast below the frost setting, from midday until 09:00 the batteries keep what the heater used on
-        past nights as cold (or its power for FROST_GUESS_H hours until one is recorded) above their own floor."""
+        past nights as cold (or its power for FROST_GUESS_H hours until one is recorded) above their own floor, less what it has
+        used this night."""
         s = self.settings
         self.frost_view = {}
         if s.frost_below_c is None or not s.frost_entity:
@@ -420,7 +421,8 @@ class AdviceMixin:
         cap = sum(a.config.caps.capacity_wh for a in ctl or self.adapters) / 1000
         base = max((self._floor_pct(a) for a in ctl or self.adapters), default=0)       # (its own backup reserve too, #1153)
         cold = night is not None and low is not None and low <= s.frost_below_c
-        pct = frost_floor_pct(kwh or 0.0, cap, base, self._given(ctl)) if cold else 0
+        used = (self.frost.nights.get(night or "") or {}).get("kwh") or 0.0
+        pct = frost_floor_pct(frost_left(kwh or 0.0, used), cap, base, self._given(ctl)) if cold else 0
         self.frost_view = {"night": night, "low_c": low, "below_c": s.frost_below_c, "reserve_kwh": kwh, "nights": n,
                            "guess": guess, "active": bool(pct), "pct": pct}
         return pct

@@ -613,6 +613,12 @@ class FrostLog:
         return (round(median(cold), 2) if cold else None), len(cold)
 
 
+def frost_left(kwh: float, used_kwh: float) -> float:
+    """What of the night's `kwh` is still to be kept once the heater has used `used_kwh`: the level came down for nobody, and the
+    heater ran on the grid beside it (#1335). In quarters, so that the battery is let go a few times a night, not at every per cent."""
+    return ceil(max(0.0, 1 - used_kwh / kwh) * 4) / 4 * kwh if kwh > 0 else 0.0
+
+
 def frost_floor_pct(reserve_kwh: float, capacity_kwh: float, base_pct: float, given: float = 1.0) -> int:
     """The charge level that keeps `reserve_kwh` for the heater above the batteries' own floor. `given`: the part of what is
     stored that comes out (#877)."""

@@ -1443,6 +1443,7 @@ small), so a card has something to show the day it is switched on.
 - **Frost protection**: on a night whose forecast low (the weather entity in Settings > Cold weather) is below the level
   you set, from midday until 09:00 the batteries keep back what the frost heater used on past nights as cold (from its
   power sensor, or its switch and the power you typed), or its power for 6 hours until a cold night has been recorded.
+  As the heater runs, the level comes down by what it has used, a quarter at a time.
   Like the other reserves it applies to batteries HomePower controls; one on its own control is held at the reserve.
 - **Planned power cuts** (Settings > Backup & away): pick a calendar whose events are planned power cuts (type in the
   network operator's notice, or use a calendar integration that carries them). From the hours you set (6 by default)

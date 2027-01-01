@@ -182,6 +182,11 @@ async def main():
     coord.frost.nights["2000-01-01"] = {"kwh": 3.0, "low": -5.0}
     pct2 = coord._frost_floor(night)
     assert not coord.frost_view["guess"] and coord.frost_view["reserve_kwh"] == 3.0 and pct2 < pct
+    used, rec["kwh"] = rec["kwh"], 1.6                       # the heater has used over half of it: half is still kept (#1335)
+    assert caps.min_soc < coord._frost_floor(night) <= (pct2 + caps.min_soc) / 2 + 1, coord.frost_view
+    rec["kwh"] = 3.2
+    assert coord._frost_floor(night) == 0 and not coord.frost_view["active"]
+    rec["kwh"] = used
     real_kept, mgr.kept_back = mgr.kept_back, lambda did: caps.min_soc + 20      # above its own backup reserve, where it stops (#1153)
     assert coord._frost_floor(night) == pct2 + 20
     mgr.kept_back = real_kept

@@ -3,7 +3,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import pytest
 
-from core.advice import (FrostLog, HouseNights, LossLog, PeakImport, RunLog, delay_value, efficient_first_weights, frost_floor_pct,
+from core.advice import (FrostLog, HouseNights, LossLog, PeakImport, RunLog, delay_value, efficient_first_weights, frost_floor_pct, frost_left,
                          import_cause, max_gust, night_low, night_of, peak_text, sized_target, storm_from_number, yearly_cost)
 from core.settings import SettingsError, build, clean
 
@@ -223,6 +223,7 @@ def test_frost():
         log.add(datetime(2027, 1, 1, 20, tzinfo=UTC) + timedelta(days=i), 1, 0)
     assert len(log.nights) == FrostLog.KEEP_NIGHTS
     assert frost_floor_pct(2, 20, 10) == 20 and frost_floor_pct(0, 20, 10) == 0 and frost_floor_pct(5, 0, 10) == 0
+    assert [frost_left(4, x) for x in (0, .5, 1, 1.5, 2, 3.5, 4, 6)] == [4, 4, 3, 3, 2, 1, 0, 0] and frost_left(0, 1) == 0     # (#1335)
     assert frost_floor_pct(50, 20, 10) == 100 and frost_floor_pct(2, 20, 10, 0.8) == 23     # 10 + 2 / 0.8 of 20 kWh (#877)
 
 
