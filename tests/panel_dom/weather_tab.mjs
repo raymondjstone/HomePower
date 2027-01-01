@@ -64,6 +64,22 @@ check(/A weather warning is coming for your home: Orange/.test(text()) && /To co
 for (const [level, word] of [[2, "Yellow"], [4, "Red"]]) { view({ level, warnings: [{ ...warn, level }] }); show("weather"); check(new RegExp(`your home: ${word}`).test(text()), word); }
 view({ warnings: [{ ...warn, type: 99, web: "javascript:alert(1)", headline: warn.event, description: "", instruction: "", impacts: [] }] }); show("weather");
 check(!R.querySelector('main a[href^="javascript"]') && !/More from the weather service/.test(text()) && !/What to/.test(text()) && (text().match(/Amber wind warning/g) || []).length === 1, "an address that is no web page is no link, and nothing is said twice or left empty");
+const KINDS = { 1: ["Wind", "weather-windy"], 2: ["Snow and ice", "snowflake-alert"], 3: ["Thunderstorms", "weather-lightning"], 4: ["Fog", "weather-fog"], 5: ["High temperatures", "thermometer-high"], 6: ["Low temperatures", "thermometer-low"],
+  7: ["Coast", "waves"], 8: ["Forest fire", "pine-tree-fire"], 9: ["Avalanches", "image-filter-hdr"], 10: ["Rain", "weather-pouring"], 12: ["Flooding", "home-flood"], 13: ["Rain and flooding", "weather-pouring"], 99: [null, "alert"] };
+view({ warnings: Object.keys(KINDS).map((k) => ({ ...warn, id: `K${k}`, type: +k })) }); show("weather");
+const drawn = Object.keys(KINDS).map((k) => { const c = R.querySelector(`[data-warning="K${k}"]`), chips = [...c.querySelectorAll(".chip")].map((x) => x.textContent.trim()); return [chips.length === 3 ? chips[1] : null, c.querySelector("ha-icon").getAttribute("icon").slice(4)]; });
+check(JSON.stringify(drawn) === JSON.stringify(Object.values(KINDS)), "each kind of weather by its own name and sign " + JSON.stringify(drawn));
+view({}); show("weather");
+check(/Area\s?Fife, <img src=x>(?! and)/.test(text()) && /What to expect ?Some <i>delays/.test(text()) && /What to do\s?Stay in/.test(text()) && [...R.querySelectorAll("[data-warning] a")].map((a) => `${a.textContent} ${a.href}`).join() === `More from the weather service ${warn.web}`,
+  "where it is for, what to expect and to do, and the service's own page");
+check(/Source: EUMETNET/.test(text()) && /MeteoAlarm/.test(text()), "the credit MeteoAlarm's terms ask for");
+check(/Home Assistant/.test(R.getElementById("wx-status").textContent) && !/typed/.test(R.getElementById("wx-status").textContent), "for the home's place as Home Assistant has it");
+view({ typed: true }); show("weather"); check(/typed in Settings/.test(R.getElementById("wx-status").textContent), "or for the place typed");
+view({ warnings: [2, 3, 4, 9].map((l) => ({ ...warn, id: `L${l}`, level: l, event: "", headline: `Only a headline ${l}` })) }); show("weather");
+const hex = (c) => "#" + c.match(/\d+/g).slice(0, 3).map((n) => (+n).toString(16).padStart(2, "0")).join("");
+check([2, 3, 4, 9].map((l) => { const c = R.querySelector(`[data-warning="L${l}"]`); return hex(c.style.borderLeftColor) + hex(c.querySelector(".chip ha-icon").style.color); }).join() === ["#e0b000", "#f57c00", "#d32f2f", "#e0b000"].map((c) => c + c).join()
+  && [2, 3, 4, 9].every((l) => R.querySelector(`[data-warning="L${l}"] b`).textContent === `Only a headline ${l}`), "the colour of each level, and the headline where there is no event");
+check(R.querySelector('[data-act="warnings-refresh"]').textContent === "Refresh now", "the button says what it does");
 const evil = "<i class=evil>x</i>";
 view({ name: evil, site: `https://x/"><i class=evil>`, regions: [evil], error: evil, asked: evil, received: evil, all: [{ ...warn, id: `"><i class=evil>`, event: evil }],
   warnings: [{ ...warn, id: `"><i class=evil>`, event: evil, headline: evil, sender: evil, sent: evil, onset: evil, expires: evil, where: [evil], description: evil, instruction: evil, impacts: [evil], web: `https://x/"><i class=evil>` }] }); show("weather");
