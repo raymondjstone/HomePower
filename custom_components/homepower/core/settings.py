@@ -719,8 +719,8 @@ def _dno(v: str) -> str:
 
 def _dno_part(v: str, dno: str) -> str:
     """A part of the operator's area (#1366); another operator's is none."""
-    from .powercuts import PARTS
-    return v if v in PARTS and PARTS[v].dno == dno else ""
+    from .powercuts import part_of
+    return part_of(v, dno)
 
 
 def _postcode(v: str) -> str:

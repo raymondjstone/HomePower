@@ -236,6 +236,11 @@ async def main():
         object.__setattr__(entry, "options", {"auto_discover": False, "dno": "SSEN", "dno_all": True, "dno_part": "SHEPD"})
     got = await call("homepower/settings/save", settings={"dno": "SSEN", "dno_part": "SHEPD"})
     assert got[0] == "ok" and got[1]["dno_part"] == "SHEPD", got
+    # an older version, which knows nothing of parts, was used to pick another operator: the form can still be saved as it is
+    object.__setattr__(entry, "options", {"auto_discover": False, "dno": "SP", "dno_all": True, "dno_part": "SHEPD"})
+    got = await call("homepower/settings/save", settings={"dno": "SP", "dno_all": True, "dno_part": "SHEPD"})
+    assert got[0] == "ok" and got[1]["dno_part"] == "", got
+    object.__setattr__(entry, "options", {"auto_discover": False, "dno": "SSEN", "dno_all": True, "dno_part": "SHEPD"})
     assert "Isle of Man" in (await call("homepower/settings/save", settings={"dno": "SP", "dno_postcode": "IM1 1AA"}))[1]
     print("settings  : refused with the reason")
     await h.stop()

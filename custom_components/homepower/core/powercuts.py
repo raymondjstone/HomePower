@@ -319,6 +319,11 @@ def in_order(cuts: list[Cut]) -> list[Cut]:
     return sorted((c for c in cuts if not c["planned"]), key=at, reverse=True) + sorted((c for c in cuts if c["planned"]), key=lambda c: at(c) or "~")
 
 
+def part_of(part: str, dno: str) -> str:
+    """The part, when it is one of this operator's area, else ""."""
+    return part if part in PARTS and PARTS[part].dno == dno else ""
+
+
 def in_part(cuts: list[Cut], part: str) -> list[Cut]:
     """The cuts in one part of the operator's area ("": all of them). One that says no postcode could be in either: it stays."""
     if part not in PARTS:

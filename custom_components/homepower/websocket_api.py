@@ -611,11 +611,12 @@ async def ws_save_settings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     entry = _entry(hass)
     if entry is None:              # removed while the panel was open: say so rather than fail with an internal error
         raise ValidationError("HomePower is still starting; try again in a moment")
+    from .core.powercuts import part_of
     from .core.pushover import MASK
     # a secret sent back as the panel was shown it (MASK) is left as saved; an empty box clears it
     raw = {k: v for k, v in msg["settings"].items() if not (k in SECRET_SETTINGS and v == MASK)}
     was = str(entry.options.get("dno_part") or "")
-    if was and raw.get("dno", entry.options.get("dno")) != entry.options.get("dno") and raw.get("dno_part", was) == was:
+    if was and raw.get("dno_part", was) == was and not part_of(was, str(raw.get("dno", entry.options.get("dno")) or "")):
         raw["dno_part"] = ""        # another operator, the part of the area left as it was: it goes with the old one (#1366)
     try:
         new = clean(raw, entry.options.get("currency") or "")
