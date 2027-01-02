@@ -292,6 +292,25 @@ def test_no_plan_beats_the_best_there_could_be(tariff):
             assert least - 0.06 <= cost <= nothing + 1.5, (pct, flags, least, cost, nothing)       # (0.06: the steps of the dynamic programming)
 
 
+def test_the_sums_of_the_replay():
+    """By hand: 1 kWh an hour by day (05:30 to 00:30, 19 h), none at night; 10 kWh, half of what it costs to fill given back."""
+    day = {"load": [0.0 if 1 <= i < 11 else 0.5 for i in range(48)], "pv": [0.0] * 48}
+    days = {f"2027-01-{d:02d}": day for d in range(1, 15)}
+    t = parse_tariffs("Go; peak=0.30; cheap=0.10; window=00:30-05:30; export=0", True)[0]
+    c = sv.Cells(10.0, 4.0, 0, 0.8)
+    assert sv.replay(days, t, c, sv.Plan()) == pytest.approx(14 * 19 * 0.30)
+    # filled each night with 12.5 kWh, which gives 8: 11 are bought by day. The first day's half-hour before the night finds it empty, and at
+    # the end that half-hour's charge is left over, worth the cheap price
+    full = sv.replay(days, t, c, sv.Plan(cheap_pct=100))
+    assert full == pytest.approx(14 * (11 * 0.30 + 12.5 * 0.10), rel=0.01)
+    late = {k: {**day, "load": [0.0] * 48} for k in days}                # nothing used: filled once, and what is in it is worth its price
+    assert sv.replay(late, t, c, sv.Plan(cheap_pct=100)) == pytest.approx(12.5 * 0.10 - 8 * 0.10)
+    got = sv.advise(days, t, c, sv.Plan())
+    assert got["now"] == pytest.approx(19 * 0.30 * sv.MONTH, abs=0.01)
+    top = next(r for r in got["rows"] if r["key"] == "cheap_pct")
+    assert top["month"] == pytest.approx(got["now"] - full * sv.MONTH / 14, abs=0.01)
+
+
 def test_which_settings_save_and_which_do_already():
     got = sv.advise(days(sun=0.3), GO, CELLS, sv.Plan())
     top = got["rows"][0]
