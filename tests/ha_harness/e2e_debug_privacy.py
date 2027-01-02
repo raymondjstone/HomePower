@@ -92,6 +92,14 @@ async def main():
     assert not leaks3, leaks3
     # a version number or a short dotted value is not an address
     assert "1.2.3.4x" in coord.scrub("v1.2.3.4x", strict=True)
+    # the Octopus integration's entities are named after the supply number, the meter's serial, the account or the device (#1451)
+    for ent, kept in (("event.octopus_energy_electricity_21l1234567_1200012345678_current_day_rates", "event.octopus_energy_electricity_<hidden>_current_day_rates"),
+                      ("sensor.octopus_energy_gas_e6s12345612345_7712345678_previous_cost", "sensor.octopus_energy_gas_<hidden>_previous_cost"),
+                      ("calendar.octopus_energy_a_1a2b3c4d_octoplus_saving_sessions", "calendar.octopus_energy_<hidden>_octoplus_saving_sessions"),
+                      ("binary_sensor.octopus_energy_00000000_0009_4000_8020_000000012345_intelligent_dispatching", "binary_sensor.octopus_energy_<hidden>_intelligent_dispatching")):
+        assert coord.scrub(f"'{ent}' is not there", strict=True) == f"'{kept}' is not there" and coord.scrub(ent) == ent
+    coord.apply_settings({"rates_entity": "event.octopus_energy_electricity_21l1234567_1200012345678_current_day_rates"})
+    assert "1200012345678" not in json.dumps(await diagnostics.async_get_config_entry_diagnostics(hass, entry), default=str)
     print("E2E10 OK")
 
 

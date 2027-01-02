@@ -508,6 +508,8 @@ class ReportsMixin:
         }
 
     _IPV4 = re.compile(r"(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?![\w])")
+    # the Octopus integration names its entities after the meter's serial and supply number, the account or the device (#1451)
+    _OCTOPUS = re.compile(r"(octopus_energy_)((?:electricity|gas)_)?(?:[0-9a-z]+_\d{6,13}(?!\d)|a_[0-9a-f]{8}(?![0-9a-f])|[0-9a-f]{8}(?:_[0-9a-f]{4}){3}_[0-9a-f]{12})", re.IGNORECASE)
 
     def _known_versions(self) -> set[str]:
         """The firmware versions the batteries and meters report, now and before: one of four numbers (an X1's 1.0.19.16) looks
@@ -549,6 +551,8 @@ class ReportsMixin:
         def clean(text: str) -> str:
             if hide is not None:
                 text = hide.sub("<hidden>", text)
+            if strict:
+                text = self._OCTOPUS.sub(lambda m: f"{m[1]}{m[2] or ''}<hidden>", text)
             return self._IPV4.sub(lambda m: m[0] if m[0] in versions else "<ip>", text) if strict else text
 
         def walk(x: Any) -> Any:
