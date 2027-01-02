@@ -1175,7 +1175,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   for an hour. Not yet proven on every model: watch it on the first cold night, and leave it off for a battery without heating.
 - **Manufacturer protection:** if a battery reports its own protection is active, HomePower does not override it and
   raises an alert.
-- **Commands are verified** by reading back, and not re-sent more often than the re-apply cooldown.
+- **Commands are verified** by reading back, and not re-sent more often than the re-apply cooldown. A power changed by less than
+  15 % waits for the cooldown too, except one that brings a limit you set back: that is sent at once.
 - **Hand-back:** a battery HomePower forced is handed back to its own control when it is no longer needed. What is
   changed and what is put back is described in [Taking and handing back control](#taking-and-handing-back-control).
 - **Watchdog:** on batteries with a communications watchdog (X1) it is fed while the battery is forced, so the battery

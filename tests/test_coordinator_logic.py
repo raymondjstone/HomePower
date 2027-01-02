@@ -36,6 +36,7 @@ coordinator = pytest.importorskip("hp.coordinator")
 
 from hp.core.anker_x1_map import X1_ALARMS  # noqa: E402
 from hp.core.models import Actual, Capabilities, Desired, DeviceConfig, Mode  # noqa: E402
+from hp.core.engine import DevIn, Settings, World  # noqa: E402
 from hp.core.firmware import FirmwareLog  # noqa: E402
 from hp.core.insights import PlanLog  # noqa: E402
 from hp.core.pv_health import PvHealth  # noqa: E402
@@ -2255,6 +2256,21 @@ def test_an_order_its_own_reading_does_not_show_yet():
     assert told(90.0) is None
     st.last_applied = None
     assert told(90.0) is None and Coord._told_since(c, "gone", 90.0) is None
+
+
+def test_which_limits_are_exceeded_now():
+    """(#1402)"""
+    def over(grid, *powers, fresh=True, online=True, **limits):
+        world = World(now=datetime(2026, 12, 20, 12), grid_w=grid, grid_fresh=fresh, settings=Settings(**limits),
+                      devices=[DevIn(eco_cfg(True), Actual(online=online, power_w=p)) for p in powers])
+        return [n for n, x in zip(("import", "export", "charge", "discharge"), Coord._over_limits(world)) if x]
+    every = {"import_limit_w": 5000, "export_limit_w": 3000, "charge_cap_w": 2000, "discharge_cap_w": 1000}
+    assert over(9999, 9999, -9999) == over(-9999, 9999, -9999) == []                 # none set
+    assert over(5001, **every) == ["import"] and over(5000, **every) == [] and over(-3001, **every) == ["export"] and over(-3000, **every) == []
+    assert over(5001, fresh=False, **every) == over(None, **every) == []
+    assert over(0, 1500, 501, -400, **every) == ["charge"] and over(0, 1500, 500, None, **every) == []
+    assert over(0, -600, -401, 300, **every) == ["discharge"] and over(0, -600, -400, **every) == []
+    assert over(0, 3000, -3000, online=False, **every) == []
 
 
 def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():

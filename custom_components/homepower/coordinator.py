@@ -35,7 +35,7 @@ from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
 from .core.sanity import ChargeWatch, CommandBudget, HoldWatch, RateLearner, next_unconfirmed
 from .core.grid_lag import BEHIND_S, GridLag
-from .core.reconcile import Decision, decide, in_words, materially_different, power_change
+from .core.reconcile import Decision, decide, in_words, materially_different, power_change, relieves
 from .core.schedule import ScheduleEntry
 from .core.settings import AppSettings, build as build_settings, damaged as damaged_settings
 from .core.solar_forecast import SolarForecastLog
@@ -780,6 +780,15 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             return want
         return _replace(want, power_w=cast(Desired, st.last_applied).power_w)
 
+    @staticmethod
+    def _over_limits(world: World) -> tuple[bool, bool, bool, bool]:
+        """Is the house over its import or export limit now, or are all batteries together over theirs for charging or discharging?"""
+        s, grid = world.settings, world.grid_w if world.grid_w is not None and world.grid_fresh else 0.0
+        powers = [d.actual.power_w or 0.0 for d in world.devices if d.actual.online]
+        none = float("inf")
+        return (grid > (s.import_limit_w or none), -grid > (s.export_limit_w or none),
+                sum(p for p in powers if p > 0) > (s.charge_cap_w or none), -sum(p for p in powers if p < 0) > (s.discharge_cap_w or none))
+
     def _told_since(self, did: str, read_at: float) -> int | None:
         """Its last order (W, + discharging), where its own reading is from before it (#1352)."""
         st = self._snap.devices.get(did)
@@ -946,6 +955,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.shadow_wants = self._shadow_compute(world)
 
         to_send: list[Any] = []                 # (adapter, command) to send once every battery has been decided
+        over = self._over_limits(world)
         for a in adapters:
             did = a.config.device_id
             st = self._snap.devices.get(did)
@@ -981,7 +991,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                 if did not in self.testing:     # nothing is being sent, so "not following" / "failed" no longer apply
                     st.unconfirmed, st.last_error = 0, None
                 continue
-            fresh = materially_different(st.last_applied, st.desired)   # new instruction: no cooldown
+            fresh = materially_different(st.last_applied, st.desired) or relieves(st.last_applied, st.desired, *over)   # new instruction: no cooldown
             st.decision, diffs = decide(st.desired, st.actual, now=mono, last_apply=None if fresh else st.last_apply,
                                         cooldown_s=self.settings.cooldown_s)
             again = None

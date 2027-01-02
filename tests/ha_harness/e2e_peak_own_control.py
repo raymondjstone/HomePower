@@ -1,6 +1,7 @@
 """Peak shaving with a battery that takes no order to discharge (#1383): held to save its charge, it is let go while the house is over its
 import limit, and a hob going on and off there does not send it a command each time. Nor does it where the battery is the zero-import one (#1387), or one
-that is to charge and has room under the limit only between the hob's turns (#1388). One that is told its watts, and keeps each in a settings
+that is to charge and has room under the limit only between the hob's turns (#1388). A charging power lowered only a little for the limit is
+sent at once (#1402). One that is told its watts, and keeps each in a settings
 memory that wears, is charged with less at once, and once that has come often, with more again only after ten minutes (#1390)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
@@ -141,6 +142,19 @@ async def main():
                 await cycle(500)
             assert bat.watts == 2500, (kind, bat.watts)                 # by hand: within the minute, without the wait of ten
             coord.clear_override()
+            if kind == "sunsynk_hybrid":
+                continue
+            # the house uses a little more: 200 W less is sent in the same cycle, not after the cooldown; and back up without hurry (#1402)
+            coord.apply_settings({"grid_import_entity": "sensor.grid", "import_limit_w": 4000, "cooldown_s": 300})
+            for _ in range(70):
+                await cycle(1000)
+            had = bat.watts
+            assert had > 2800, (kind, had)
+            await cycle(4000 - had + 200)
+            assert bat.watts == had - 200, (kind, had, bat.watts)
+            for _ in range(5):
+                await cycle(1000)
+            assert bat.watts == had - 200, (kind, had, bat.watts)
         assert sum(a > b for a, b in zip(told["sunsynk_hybrid"], told["sunsynk_hybrid"][1:])) == 6 and len(told["victron_gx_ess"]) > 2 * len(told["sunsynk_hybrid"]), told
     finally:
         time.monotonic = mono

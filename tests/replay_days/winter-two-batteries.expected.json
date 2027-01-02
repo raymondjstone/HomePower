@@ -1031,105 +1031,105 @@
  {
   "t": "2026-12-03T00:15:00+00:00",
   "decisions": {
-   "garage": "charge 2370 W: goal 'Morning'",
+   "garage": "charge 2343 W: goal 'Morning'",
    "loft": "discharge 280 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:20:00+00:00",
   "decisions": {
-   "garage": "charge 2425 W: goal 'Morning'",
+   "garage": "charge 2371 W: goal 'Morning'",
    "loft": "discharge 225 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:25:00+00:00",
   "decisions": {
-   "garage": "charge 2450 W: goal 'Morning'",
+   "garage": "charge 2399 W: goal 'Morning'",
    "loft": "discharge 168 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:30:00+00:00",
   "decisions": {
-   "garage": "charge 2477 W: goal 'Morning'",
+   "garage": "charge 2426 W: goal 'Morning'",
    "loft": "discharge 114 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:35:00+00:00",
   "decisions": {
-   "garage": "charge 2501 W: goal 'Morning'",
+   "garage": "charge 2450 W: goal 'Morning'",
    "loft": "discharge 66 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:40:00+00:00",
   "decisions": {
-   "garage": "charge 2519 W: goal 'Morning'",
+   "garage": "charge 2468 W: goal 'Morning'",
    "loft": "discharge 30 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:45:00+00:00",
   "decisions": {
-   "garage": "charge 2530 W: goal 'Morning'",
+   "garage": "charge 2480 W: goal 'Morning'",
    "loft": "discharge 7 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T00:50:00+00:00",
   "decisions": {
-   "garage": "charge 2534 W: goal 'Morning'",
+   "garage": "charge 2483 W: goal 'Morning'",
    "loft": "hold: held: its goal would only buy the charge back at this price or more"
   }
  },
  {
   "t": "2026-12-03T00:55:00+00:00",
   "decisions": {
-   "garage": "charge 2529 W: goal 'Morning'",
+   "garage": "charge 2479 W: goal 'Morning'",
    "loft": "discharge 9 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:00:00+00:00",
   "decisions": {
-   "garage": "charge 2517 W: goal 'Morning'",
+   "garage": "charge 2466 W: goal 'Morning'",
    "loft": "discharge 34 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:05:00+00:00",
   "decisions": {
-   "garage": "charge 2498 W: goal 'Morning'",
+   "garage": "charge 2447 W: goal 'Morning'",
    "loft": "discharge 72 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:10:00+00:00",
   "decisions": {
-   "garage": "charge 2474 W: goal 'Morning'",
+   "garage": "charge 2423 W: goal 'Morning'",
    "loft": "discharge 120 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:15:00+00:00",
   "decisions": {
-   "garage": "charge 2446 W: goal 'Morning'",
+   "garage": "charge 2396 W: goal 'Morning'",
    "loft": "discharge 175 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:20:00+00:00",
   "decisions": {
-   "garage": "charge 2418 W: goal 'Morning'",
+   "garage": "charge 2367 W: goal 'Morning'",
    "loft": "discharge 232 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T01:25:00+00:00",
   "decisions": {
-   "garage": "charge 2364 W: goal 'Morning'",
+   "garage": "charge 2340 W: goal 'Morning'",
    "loft": "discharge 286 W: peak shaving"
   }
  },
@@ -1185,35 +1185,35 @@
  {
   "t": "2026-12-03T02:05:00+00:00",
   "decisions": {
-   "garage": "charge 2370 W: goal 'Morning'",
+   "garage": "charge 2343 W: goal 'Morning'",
    "loft": "discharge 280 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:10:00+00:00",
   "decisions": {
-   "garage": "charge 2425 W: goal 'Morning'",
+   "garage": "charge 2371 W: goal 'Morning'",
    "loft": "discharge 225 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:15:00+00:00",
   "decisions": {
-   "garage": "charge 2450 W: goal 'Morning'",
+   "garage": "charge 2399 W: goal 'Morning'",
    "loft": "discharge 168 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:20:00+00:00",
   "decisions": {
-   "garage": "charge 2477 W: goal 'Morning'",
+   "garage": "charge 2427 W: goal 'Morning'",
    "loft": "discharge 113 W: peak shaving"
   }
  },
  {
   "t": "2026-12-03T02:25:00+00:00",
   "decisions": {
-   "garage": "charge 2501 W: goal 'Morning'",
+   "garage": "charge 2450 W: goal 'Morning'",
    "loft": "discharge 66 W: peak shaving"
   }
  },

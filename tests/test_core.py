@@ -86,6 +86,21 @@ def test_materially_different_bypasses_cooldown_only_for_real_changes():
     assert md(Desired(Mode.CHARGE, None), Desired(Mode.CHARGE, 500))
 
 
+def test_a_change_that_brings_a_limit_back_does_not_wait_however_small():
+    """(over the import limit, the export limit, all batteries' charging, all batteries' discharging: #1402)"""
+    from core.reconcile import relieves
+    names = ("import", "export", "charge", "discharge")
+
+    def helps(prev, new):
+        return {n for i, n in enumerate(names) if relieves(prev, new, *(i == k for k in range(4)))}
+    more, less = Desired(Mode.CHARGE, 2000), Desired(Mode.CHARGE, 1900)
+    assert helps(more, less) == {"import", "charge"} and helps(less, more) == {"export"}
+    more, less = Desired(Mode.DISCHARGE, 2000), Desired(Mode.DISCHARGE, 1900)
+    assert helps(more, less) == {"export", "discharge"} and helps(less, more) == {"import"}
+    assert not helps(more, more) and not relieves(more, less, False, False, False, False)
+    assert not helps(None, less) and not helps(Desired(Mode.HOLD), Desired(Mode.HOLD))
+
+
 def test_schedules_and_goals_naming_a_monitor_only_battery_say_it_does_nothing_to_it():
     from core.report import goal_warnings, schedule_warnings
     devs = [{"device_id": "a", "name": "Garage", "min_soc": 10, "supported_modes": ["charge", "hold"]},

@@ -116,6 +116,15 @@ def power_change(prev: Desired | None, new: Desired) -> int:
     return 1 if new.power_w is None or prev.power_w is not None and new.power_w > prev.power_w else -1
 
 
+def relieves(prev: Desired | None, new: Desired, over_import: bool, over_export: bool, over_charge: bool, over_discharge: bool) -> bool:
+    """Does this change of power bring the house, or all batteries together, back under a limit it is over now? Then it does not
+    wait out the cooldown, however small it is (#1402)."""
+    change = power_change(prev, new)
+    if new.mode is Mode.CHARGE:
+        return change < 0 and (over_import or over_charge) or change > 0 and over_export
+    return change < 0 and (over_export or over_discharge) or change > 0 and over_import
+
+
 def materially_different(prev: Desired | None, new: Desired, min_w: int = 150, frac: float = 0.15) -> bool:
     """Is `new` a genuinely new instruction (so it should not wait out the re-apply cooldown)?
 
