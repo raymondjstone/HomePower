@@ -220,6 +220,11 @@ map = new Error("no map"); await open({ dno: "NPG", received: "2026-12-26T17:00:
 map = { home: true, reach: 300, outline: { coast: [], borders: [], places: [] }, shapes: {}, cuts: [mc("Z", [1, 1], { listed: true }), mc("Y", [2, 2])] }; await open({ dno: "NPG", received: "2026-12-26T17:30:00+00:00" }); if (el._pcEvery) press(act("everyone"));
 press(pin(0)); check(q("[data-cut]").length === 1, "chosen"); map.cuts[0].listed = false; await open({ dno: "NPG", received: "2026-12-26T18:00:00+00:00" }); check(!q("[data-cut]").length && !q(".pcpin").length, "no longer on this page: nor its details");
 const paint = el._pcPaint; let paints = 0; el._pcPaint = function () { paints++; return paint.call(this); }; for (let i = 0; i < 3; i++) { el._lastHtml = null; el._render(); } check(!paints, "the same view of the same list is not worked out again"); delete el._pcPaint;
+// the contents go while the hand is on the map (another operator saved): nothing moves, nothing throws
+const gone = el._pcMap, errs = []; w.addEventListener("error", (e) => { errs.push(e.message); e.preventDefault(); });
+const on = svg(), s9 = (t, x, o) => send(t, x, x, o, on);
+s9("pointerdown", 100); el._pcMap = null; s9("pointermove", 200); s9("wheel", 100, { deltaY: 90 }); s9("dblclick", 100); on.dispatchEvent(new w.KeyboardEvent("keydown", { key: "+" })); s9("pointerup", 200);
+el._pcMap = gone; s9("wheel", 100, { deltaY: 90 }); el._pcMap = null; await sleep(280); s9("pointerdown", 9); el._pcMap = gone; s9("pointermove", 90); check(!errs.length, "the map's contents gone in the middle of a move: " + errs.join()); await sleep(80);
 // a long line with both ends outside is drawn where it crosses, and only there
 const way = el._mapPath([-900, 0, -500, 0, 500, 1, 900, 0, 900, 900, 0.1, 0.1], el._mapView({ cx: 0, cy: 0, R: 10 })); check((way.match(/M/g) || []).length === 2 && (way.match(/L/g) || []).length === 2, "only the parts of a coast that are on the map: " + way);
 el.remove();

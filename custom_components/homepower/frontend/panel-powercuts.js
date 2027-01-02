@@ -105,7 +105,7 @@ export default (U) => {
 
   _pcHands() {
     const svg = this.shadowRoot.getElementById("pc-svg");
-    if (svg) this._mapHands(svg, () => this._pcView(), () => this._pcLimits(), (view, done) => this._pcMove(view, done));
+    if (svg) this._mapHands(svg, () => this._pcMap && this._pcView(), () => this._pcLimits(), (view, done) => this._pcMove(view, done));
   },
 
   // The buttons: on the cut chosen, when there is one, which then stays where it is on the map (or comes to the middle, from outside it); else on the middle

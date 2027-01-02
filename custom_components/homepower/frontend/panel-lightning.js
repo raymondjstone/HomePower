@@ -61,7 +61,7 @@ export default (U) => {
   _ltView() { return this._ltAt || { cx: 0, cy: 0, R: this._ltKm || (ZOOMS.find((z) => z >= this.live.lightning.km * 1.5) || 300) }; },
   _ltHands() {
     const svg = this.shadowRoot.getElementById("lt-svg"), limits = { min: 10, max: 300, reach: 450 };      // (reach: as far as the backend sends the coast)
-    if (svg) this._mapHands(svg, () => this._ltView(), () => limits, (view, done) => { this._ltAt = view; if (done) this._render(); else svg.innerHTML = this._ltInner(this.live.lightning); });
+    if (svg) this._mapHands(svg, () => this._ltMap && this.live.lightning && this._ltView(), () => limits, (view, done) => { this._ltAt = view; if (done) this._render(); else svg.innerHTML = this._ltInner(this.live.lightning); });
   },
 
   _ltInner(v) {

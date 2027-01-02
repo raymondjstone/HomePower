@@ -32,13 +32,13 @@ export default (U) => {
     return `<g fill="none" stroke="var(--secondary-text-color)"><path class="mcoast" d="${path(outline.coast)}" stroke-width="1.3"/><path d="${path(outline.borders)}" stroke-width="1" stroke-dasharray="4 3"/></g>`;
   },
 
-  // Towns: the biggest first, those whose name would lie over another's or over `taken` (boxes: left, top, right, bottom) left out
+  // Towns: the biggest first, those whose name would lie over another's over `taken` (boxes: left, top, right, bottom) or over the map's edge left out
   _mapTowns(outline, { X, Y, inside }, taken) {
     const towns = [];
     for (const [name, x, y] of outline.places) {
       if (!inside(x, y) || towns.length >= 24) continue;
       const px = X(x), py = Y(y), w = name.length * 7 + 10, left = px + w > W, b = [left ? px - w : px - 4, py - 9, left ? px + 4 : px + w, py + 9];
-      if (taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
+      if (b[1] < 0 || b[3] > W || b[0] < 0 || taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
       taken.push(b);
       towns.push(`<circle cx="${px}" cy="${py}" r="2"/><text x="${left ? px - 6 : px + 6}" y="${py + 4}"${left ? ` text-anchor="end"` : ""}>${esc(name)}</text>`);
     }
@@ -53,7 +53,7 @@ export default (U) => {
   },
 
   // A map that is moved by hand (#1431): dragged, pinched, the wheel over it, a double click, and arrows, + and - with the keyboard on it.
-  // `get` gives the view and `limits` how far it goes; `set(view, done)` shows another one, `done` once the hand has let go.
+  // `get` gives the view (nothing: the map's contents are gone, as after a change of settings) and `limits` how far it goes; `set(view, done)` shows another one, `done` once the hand has let go.
   _mapHands(svg, get, limits, set) {
     const at = (e) => { const b = svg.getBoundingClientRect(), k = W / (b.width || W); return [(e.clientX - b.left) * k, (e.clientY - b.top) * k]; };
     const held = new Map();
@@ -61,17 +61,17 @@ export default (U) => {
     const begin = () => { base = { view: get(), pts: [...held.values()] }; };
     const span = (p) => (p.length < 2 ? [p[0], 1] : [[(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], Math.max(20, Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]))]);
     svg.addEventListener("pointerdown", (e) => {
-      if (e.button || held.size > 1) return;
+      if (e.button || held.size > 1 || !get()) return;
       if (!held.size) moving = false;
       held.set(e.pointerId, at(e)); begin();
     });
     svg.addEventListener("pointermove", (e) => {
-      if (!held.has(e.pointerId)) return;
+      if (!held.has(e.pointerId) || !get()) return;
       const p = at(e), was = base.pts[[...held.keys()].indexOf(e.pointerId)];
       if (!moving && held.size < 2 && Math.hypot(p[0] - was[0], p[1] - was[1]) < 6) return;      // (a press on a pin is not quite still)
       if (!moving) { moving = true; svg.style.cursor = "grabbing"; }
       this._mapHeld = true;                                // (a reading that comes now is drawn when the last finger is up)
-      for (const id of held.keys()) if (!svg.hasPointerCapture?.(id)) svg.setPointerCapture?.(id);      // it goes on outside the map; what was pressed is drawn anew
+      for (const id of held.keys()) try { if (!svg.hasPointerCapture(id)) svg.setPointerCapture(id); } catch { /* lifted a moment ago */ }      // it goes on outside the map; what was pressed is drawn anew
       held.set(e.pointerId, p);
       const [from, wide] = span(base.pts), [to, now] = span([...held.values()]);
       set(this._mapMoved(base.view, from, to, wide / now, limits()), false);
@@ -81,20 +81,21 @@ export default (U) => {
       if (held.size) { begin(); return; }                 // one finger of two lifted: the other goes on
       svg.style.cursor = "grab";
       this._mapHeld = false;
-      if (moving) { this._press = false; set(get(), true); }
+      if (moving) { this._press = false; if (get()) set(get(), true); }
     };
     for (const k of ["pointerup", "pointercancel"]) svg.addEventListener(k, end);
     svg.addEventListener("wheel", (e) => {
+      if (!get()) return;
       e.preventDefault();                                  // (the page stays where it is. With ctrl: two fingers on a laptop's touch pad, in small steps)
       const by = 2 ** Math.max(-1, Math.min(1, e.deltaY * (e.deltaMode ? 33 : e.ctrlKey ? 5 : 1) / 250)), p = at(e);
       set(this._mapMoved(get(), p, p, by, limits()), false);
       if (held.size) begin();
-      clearTimeout(wheel); wheel = setTimeout(() => { if (!held.size) set(get(), true); }, 250);
+      clearTimeout(wheel); wheel = setTimeout(() => { if (!held.size && svg.isConnected && get()) set(get(), true); }, 250);
     }, { passive: false });
-    svg.addEventListener("dblclick", (e) => { if (e.target.closest("[data-act]")) return; const p = at(e); e.preventDefault(); set(this._mapMoved(get(), p, p, 0.5, limits()), true); });
+    svg.addEventListener("dblclick", (e) => { if (e.target.closest("[data-act]") || !get()) return; const p = at(e); e.preventDefault(); set(this._mapMoved(get(), p, p, 0.5, limits()), true); });
     svg.addEventListener("keydown", (e) => {
       const mid = [W / 2, W / 2], step = { ArrowLeft: [120, 0], ArrowRight: [-120, 0], ArrowUp: [0, 120], ArrowDown: [0, -120] }[e.key], by = { "+": 0.5, "=": 0.5, "-": 2 }[e.key];
-      if ((!step && !by) || e.ctrlKey || e.metaKey || e.altKey) return;
+      if ((!step && !by) || !get() || e.ctrlKey || e.metaKey || e.altKey) return;
       e.preventDefault();
       set(this._mapMoved(get(), mid, step ? [mid[0] + step[0], mid[1] + step[1]] : mid, by || 1, limits()), true);
     });
