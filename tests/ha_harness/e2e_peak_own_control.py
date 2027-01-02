@@ -1,10 +1,12 @@
 """Peak shaving with a battery that takes no order to discharge (#1383): held to save its charge, it is let go while the house is over its
 import limit, and a hob going on and off there does not send it a command each time. Nor does it where the battery is the zero-import one (#1387), or one
 that is to charge and has room under the limit only between the hob's turns (#1388). One that is told its watts, and keeps each in a settings
-memory that wears, is charged with less at once, and with more again only after ten minutes (#1390)."""
+memory that wears, is charged with less at once, and once that has come often, with more again only after ten minutes (#1390)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
 import time
+
+from homeassistant.util import dt as dt_util
 import custom_components.homepower.manager as M
 from custom_components.homepower.core.models import Actual, Desired, Mode
 from custom_components.homepower.core.serde import device_from_dict, device_to_dict
@@ -65,8 +67,16 @@ async def main():
         assert await cycle(2000, 300) is Mode.AUTO and await cycle(2000, 290) is Mode.HOLD, bat.sent          # ten minutes after it was last needed
         assert bat.sent == [Mode.AUTO, Mode.HOLD], bat.sent
 
-        # the zero-import battery: held while the sun goes out, on its own control for the hob, and after the second time it stays on that
+        # the zero-import battery: held while the sun goes out, on its own control for the hob, and after the second time it stays on that,
+        # once most of the day's commands are used (#1391)
         coord.apply_settings({"grid_import_entity": "sensor.grid", "zero_import_device": "b", "cooldown_s": 30})
+        for _ in range(3):
+            await cycle(1000, 700)
+        bat.sent.clear()
+        for k in range(20):
+            await cycle(1500 if k % 4 < 2 else -1500)
+        assert len(bat.sent) > 6, bat.sent                  # most of the day's commands are left: no wait
+        coord.budget._n["b"] = (dt_util.now().strftime("%Y-%m-%d"), 125)
         for _ in range(3):
             await cycle(1000, 700)
         bat.sent.clear()
@@ -106,10 +116,10 @@ async def main():
                 await cycle(500, 700)
             bat.sent.clear()
             powers = bat.powers = []
-            for k in range(50):
+            for k in range(80):
                 await cycle(3300 if k % 4 < 2 else 500)
             told[kind] = list(powers)
-            for _ in range(64):
+            for _ in range(70):
                 await cycle(500)
             assert bat.watts == 3000, (kind, bat.watts)
             for use in [3300] * 3 + [500] * 12:
@@ -120,7 +130,7 @@ async def main():
                 await cycle(500)
             assert bat.watts == 2500, (kind, bat.watts)                 # by hand: without the wait
             coord.clear_override()
-        assert len(told["sunsynk_hybrid"]) == 1 < 20 < len(told["victron_gx_ess"]), told
+        assert sum(a > b for a, b in zip(told["sunsynk_hybrid"], told["sunsynk_hybrid"][1:])) == 6 and len(told["victron_gx_ess"]) > 2 * len(told["sunsynk_hybrid"]), told
     finally:
         time.monotonic = mono
         await h.stop()

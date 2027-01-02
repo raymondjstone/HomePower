@@ -2258,7 +2258,8 @@ def test_an_order_its_own_reading_does_not_show_yet():
 
 
 def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
-    """A Sunsynk keeps every power it is sent in its settings memory: lowered at once, raised after ten minutes, or for what cannot wait (#1390)."""
+    """A Sunsynk keeps every power it is sent in its settings memory: lowered at once, and once that has come often in an hour raised after
+    ten minutes, or for what cannot wait (#1390)."""
     c, st = bare(), types.SimpleNamespace(last_applied=Desired(Mode.DISCHARGE, 3000), reason="paid export: x")
     c._lowered_at = {}
 
@@ -2267,7 +2268,9 @@ def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
         world = types.SimpleNamespace(grid_w=grid, grid_event=event, settings=types.SimpleNamespace(peak_shaving=shaving, import_limit_w=4000))
         return Coord._sparing(c, "a", st, Desired(Mode.DISCHARGE, w, 20), world, mono)
     assert sent(4000, 50.0).power_w == 4000                                 # never lowered: no wait
-    assert sent(1000, 100.0).power_w == 1000
+    for k in range(7):
+        assert sent(4000, 99.0).power_w == 4000                             # (nor a few times in the hour)
+        assert sent(1000, 94.0 + k).power_w == 1000
     st.last_applied = Desired(Mode.DISCHARGE, 1000)
     assert sent(3000, 690.0) == Desired(Mode.DISCHARGE, 1000, 20) and sent(3000, 700.0).power_w == 3000
     assert sent(3000, 200.0, "manual override").power_w == sent(3000, 200.0, "peak shaving").power_w == sent(3000, 200.0, event=True).power_w == 3000
@@ -2278,13 +2281,21 @@ def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
 
 @pytest.mark.parametrize("driver, told_its_watts, counts", [("ecoflow_stream", False, True), ("sunsynk", True, True), ("victron", True, False)])
 def test_whose_holds_are_kept_once_they_come_and_go(driver, told_its_watts, counts):
-    """Where commands are counted, or wear the battery (#1387, #1390)."""
+    """Where commands are counted and few are left, or each wears the battery and there were many in the hour (#1387, #1390, #1391)."""
     cfg = replace(eco_cfg(told_its_watts), extra={"driver": driver})
     c, a = bare(), types.SimpleNamespace(config=cfg)
     c._own_held, c._own_hold_starts = {}, {}
     hold, none = types.SimpleNamespace(wants={"e": Desired(Mode.HOLD)}, reasons={"e": "held: x"}), types.SimpleNamespace(wants={}, reasons={})
-    seen = []
-    for k in range(5):
-        Coord._note_own_holds(c, none if k % 2 else hold, 100.0 * k)
-        seen.append(Coord._flaps(c, a, 100.0 * k))
-    assert seen == [False, False, counts, counts, counts] and not Coord._flaps(c, a, 1000.0), seen
+    day = f"{coordinator.dt_util.now():%Y-%m-%d}"
+    for used, first, lasts in ((0, 7, 0), (59, 7, 0), (60, 2, 120), (120, 2, 600)):
+        if driver == "sunsynk":
+            first, lasts = 7, 600                       # (the seventh within an hour)
+        c.budget._n["e"], c._own_hold_starts, c._own_held, seen = (day, used), {}, {}, []
+        for k in range(8):
+            Coord._note_own_holds(c, hold, 100.0 * k)
+            seen.append(Coord._flaps(c, a, 100.0 * k))
+            Coord._note_own_holds(c, none, 100.0 * k + 50)
+        assert seen == [counts and lasts > 0 and k + 1 >= first for k in range(8)], (used, seen)
+        assert Coord._flaps(c, a, 700.0 + max(0, lasts - 1)) is (counts and lasts > 0) and not Coord._flaps(c, a, 700.0 + lasts), used
+    c._own_hold_starts["e"] = [0.0, 1300.0]
+    assert not Coord._flaps(c, a, 1310.0)               # not within twenty minutes: not in turn

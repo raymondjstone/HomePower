@@ -65,7 +65,8 @@ from .coord_powercuts import PowerCutsMixin
 from .coord_updates import UpdatesMixin
 
 FIRST_WAIT_S = 10.0       # the longest the first decisions wait for the prices, the forecast and the like (#815)
-LET_GO_S = 600.0          # a battery let go for the import limit is not held again for so long after it was last needed (#1383), nor one held twice within minutes let go (#1387)
+LET_GO_S = 600.0          # a battery let go for the import limit is not held again for so long after it was last needed (#1383)
+OFTEN = 6                 # up to so many times an hour a battery may be held, or its power lowered, before it stays so a while (#1390)
 OBEYS_IN_S = 30.0         # within this a battery has carried out an order: until then its power may be from before it (#1384)
 HEAT_SHOWS_W = 100.0      # a cold battery asked to heat itself is doing something with it: charging or heating at this much (#689)
 
@@ -243,8 +244,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._forced_ids = set(manager.forced)
         self._held_at_start = len(self._forced_ids & set(manager.devices))       # for the start-up note (#1108)
         self._own_held: dict[str, str] = {}                        # the batteries held by HomePower's own choice or for the limits, and why
-        self._own_hold_starts: dict[str, list[float]] = {}         # when such holds began, in the last twenty minutes
-        self._lowered_at: dict[str, float] = {}                    # when the power of a battery whose memory wears was last lowered
+        self._own_hold_starts: dict[str, list[float]] = {}         # when such holds began, in the last hour
+        self._lowered_at: dict[str, list[float]] = {}              # when the power of a battery whose memory wears was lowered, in the last hour
         self._let_go_at: dict[str, float] = {}                     # when a battery that takes no order to discharge was last needed for the import limit
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
         self._last_persist = _time.monotonic()
@@ -745,22 +746,31 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """Remember which batteries are held by HomePower's own choice or for the power limits, and when that began."""
         own = {did: why for did, x in res.wants.items() if x.mode is Mode.HOLD and ((why := res.reasons[did]).startswith((*OWN_HOLDS, "zero-import")) or why.endswith(NO_ROOM))}
         for did in own.keys() - self._own_held.keys():
-            self._own_hold_starts[did] = [t for t in self._own_hold_starts.get(did, ()) if mono - t < 2 * LET_GO_S] + [mono]
+            self._own_hold_starts[did] = [t for t in self._own_hold_starts.get(did, ()) if mono - t < 3600] + [mono]
         self._own_held = own
 
     def _flaps(self, a: DeviceAdapter, mono: float) -> bool:
-        """Are its commands counted, and did it start to be held twice within twenty minutes, the last time less than ten ago (#1387)?"""
-        starts = self._own_hold_starts.get(a.config.device_id, [])
-        counted = not a.config.caps.power_control or a.config.extra.get("driver") in OWN_ZERO_DRIVERS        # (or each one wears it, #1390)
-        return counted and len(starts) > 1 and mono - starts[-1] < LET_GO_S
+        """Is it held and let go in turn, and that oftener than its commands last for (#1387), or than is good for it (#1390)?"""
+        did = a.config.device_id
+        starts = self._own_hold_starts.get(did, [])
+        if len(starts) < 2 or starts[-1] - starts[-2] > 2 * LET_GO_S:
+            return False
+        wait = (self.budget.wait_s(did, dt_util.now().strftime("%Y-%m-%d")) if not a.config.caps.power_control
+                else self._wears_s(starts, mono) if a.config.extra.get("driver") in OWN_ZERO_DRIVERS else 0.0)
+        return mono - starts[-1] < wait
+
+    @staticmethod
+    def _wears_s(times: list[float], mono: float) -> float:
+        """How long to wait after the last of these orders, where each wears the battery: not while there were few of them in the last hour."""
+        return LET_GO_S if sum(mono - t < 3600 for t in times) > OFTEN else 0.0
 
     def _sparing(self, did: str, st: DeviceStatus, want: Desired, world: World, mono: float) -> Desired:
         """The order for a battery whose settings memory wears with every power it is sent: lowered at once (a limit asks for it), and raised
-        again only ten minutes after that. At once by hand, in a grid event and for peak shaving (#1390)."""
-        change, s = power_change(st.last_applied, want), world.settings
+        again only ten minutes after that once it happens often. At once by hand, in a grid event and for peak shaving (#1390)."""
+        change, s, lowered = power_change(st.last_applied, want), world.settings, self._lowered_at.get(did, [])
         if change < 0:
-            self._lowered_at[did] = mono
-        if (change <= 0 or mono - self._lowered_at.get(did, -LET_GO_S) >= LET_GO_S or world.grid_event or st.reason.startswith(("manual override", "peak shaving"))
+            self._lowered_at[did] = [t for t in lowered if mono - t < 3600] + [mono]
+        if (change <= 0 or not lowered or mono - lowered[-1] >= self._wears_s(lowered, mono) or world.grid_event or st.reason.startswith(("manual override", "peak shaving"))
                 or s.peak_shaving and s.import_limit_w and (world.grid_w or 0.0) > s.import_limit_w):
             return want
         return _replace(want, power_w=cast(Desired, st.last_applied).power_w)

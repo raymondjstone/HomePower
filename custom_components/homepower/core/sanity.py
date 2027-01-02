@@ -172,10 +172,20 @@ class CommandBudget:
         self.limit = limit
         self._n: dict[str, tuple[str, int]] = {}
 
+    def used(self, did: str, day: str) -> int:
+        """How many of today's commands this battery has had."""
+        d, n = self._n.get(did, (day, 0))
+        return n if d == day else 0
+
     def spent(self, did: str, day: str) -> bool:
         """Has this battery had all of today's commands?"""
-        d, n = self._n.get(did, (day, 0))
-        return d == day and n >= self.limit
+        return self.used(did, day) >= self.limit
+
+    def wait_s(self, did: str, day: str) -> float:
+        """How long a hold that comes and goes is to last, for the commands to last the day: not at all while most of them are left, and ten
+        minutes once few are (#1387). A longer one from the start left a battery half empty beside a heat pump that turns every few minutes (#1391)."""
+        share = self.used(did, day) / self.limit
+        return 0.0 if share < 0.4 else 120.0 if share < 0.8 else 600.0
 
     def allow(self, did: str, day: str, is_auto: bool) -> bool:
         d, n = self._n.get(did, (day, 0))
