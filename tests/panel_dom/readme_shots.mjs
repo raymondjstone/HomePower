@@ -144,6 +144,11 @@ const LIGHTNING = { ...JSON.parse(fs.readFileSync(path.join(HERE, "payload.json"
 lv.lightning = { km: 30, notify: true, map_km: 300, site: "https://view.eumetsat.int", blitz_site: "https://www.blitzortung.org", seen: true, until: at(9), error: "", asked: at(1), old: false,
   near: { km: 24, wind: 5, from: at(14), to: at(9) }, blitz: true, strikes: 46, strike: { km: 22, wind: 5, at: at(2) }, place: 1, rev: "a" };
 
+// what the money settings would save (#1441), and the options for power cuts and for when the grid is down (#1439-#1444)
+Object.assign(g.settings, { savings_check: true, dno_notify: true, dno_prepare: true, warn_prepare: true, outage_claim: true, shed_entities: "switch.tumble_dryer, switch.towel_rail" });
+const SAVINGS = { now: 61.4, days: 30, tariff: "My tariff", cheap_pct: 50, rows: [{ key: "cheap_pct", on: false, pct: 100, month: 11.8 }, { key: "export_discharge", on: false, pct: null, month: -2.1 },
+  { key: "save_for_peak", on: true, pct: null, month: 3.4 }], best: { cheap_pct: 100, save_for_peak: true, export_discharge: false, month: 11.8, same: false } };
+
 // each battery's own backup reserve, on its card (#788)
 const rsv = (level, x = {}) => ({ level, lo: 5, hi: 99, step: 1, on: true, can_switch: true, raised: null, locked: "", note: "", login: "", ...x });
 const RESERVES = { reserves: { garage: rsv(20), utility: rsv(30, { lo: 3, hi: 95, on: null, can_switch: false }) } };
@@ -172,8 +177,9 @@ const page_html = `<!doctype html><html style="${THEME}"><body style="margin:0;b
   const RESERVES = ${JSON.stringify(RESERVES)};
   const LIGHTNING = ${JSON.stringify(LIGHTNING)};
   const PCMAP = ${JSON.stringify(PCMAP)};
+  const SAVINGS = ${JSON.stringify(SAVINGS)};
   const reply = (m) => m.type === "recorder/statistics_during_period" ? stats(m)
-    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD, "homepower/reserves": RESERVES, "homepower/lightning/map": LIGHTNING, "homepower/powercuts/map": PCMAP }[m.type] ?? null);
+    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD, "homepower/reserves": RESERVES, "homepower/savings": SAVINGS, "homepower/lightning/map": LIGHTNING, "homepower/powercuts/map": PCMAP }[m.type] ?? null);
   await import("/homepower-panel.js?v=shots");
   const el = document.createElement("homepower-panel"); document.body.appendChild(el);
   el.hass = { states: {}, language: "en-GB", config: { time_zone: "Europe/London" }, callWS: async (m) => JSON.parse(JSON.stringify(reply(m))),
@@ -256,6 +262,26 @@ await page.screenshot({ path: path.join(OUT, "weather-settings.png"), clip: awai
   const r = window.__panel.shadowRoot.getElementById("warn-box").closest(".card").getBoundingClientRect();
   return { x: Math.floor(r.left - 8), y: Math.floor(r.top - 8), width: Math.ceil(r.width + 16), height: Math.ceil(r.height + 16) };
 }) });
+// ... and what happens when the grid is down
+const card = async (file, find) => { await page.waitForTimeout(300); await page.screenshot({ path: path.join(OUT, file), clip: await page.evaluate((q) => {
+  const e = window.__panel.shadowRoot.querySelector(q), r = (e.closest(".card") || e).getBoundingClientRect();
+  return { x: Math.max(0, Math.floor(r.left - 8)), y: Math.floor(r.top + window.scrollY - 8), width: Math.ceil(r.width + 16), height: Math.ceil(r.height + 16) };
+}, find) }); };
+const still = async () => { await page.evaluate(() => { document.activeElement?.blur(); window.__panel.shadowRoot.activeElement?.blur(); window.scrollTo(0, 0); }); await page.waitForTimeout(2500); };
+await page.evaluate(async () => { await window.__panel._openSetting("shed_entities"); });
+await still();
+await card("grid-down-settings.png", "#st-shed_entities");
+// Insights: which settings would save money, worked out
+await page.evaluate(async () => { const p = window.__panel; p.tab = "insights"; await p._tabLoad(); p._render(); p.shadowRoot.querySelector("[data-act='savings-run']").click(); });
+await page.setViewportSize({ width: 1100, height: 4000 });
+await card("money-check.png", "[data-act='savings-run']");
+// the Power cuts map, close to one of its cuts, chosen with its pin
+await page.evaluate(async () => { const p = window.__panel; p.tab = "powercuts"; await p._tabLoad(); p._render(); });
+await page.waitForTimeout(400);
+await page.evaluate(async () => { const R = window.__panel.shadowRoot, press = (q) => R.querySelector(q).dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
+  press("[data-act='powercuts-pin'][data-i='0']"); window.__panel._pcMove({ cx: -3, cy: -1, R: 13 }, true); await new Promise((r) => setTimeout(r, 200)); });
+await card("powercuts-map.png", "#pc-svg");
+await page.setViewportSize({ width: WIDE, height: 900 });
 // Help: one question open
 await page.evaluate(() => { const p = window.__panel; p._helpShow("offline"); window.scrollTo(0, 0); });
 await shot("help", "help.png", 1000);

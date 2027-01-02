@@ -126,9 +126,9 @@ Smart plugs and sub-meters inside the house: power now, energy, share of the hou
 ### Power cuts
 
 UK only, and optional: the power cuts, live and planned, that your electricity network operator (DNO) lists for your postcode,
-or every one it lists. See [Power cuts in your area](#power-cuts-in-your-area-uk-only).
+or every one it lists, and a map of them with the postcode areas they are in. See [Power cuts in your area](#power-cuts-in-your-area-uk-only).
 
-![The Power cuts tab: a cut listed for the home's postcode, then all of the operator's live faults and planned cuts](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/powercuts.png)
+![The Power cuts tab: a cut listed for the home's postcode, the map with a pin for each cut, then all of the operator's live faults and planned cuts](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/powercuts.png)
 
 ### Weather warnings
 
@@ -1358,7 +1358,10 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
   setting changed on its own: charging to 50, 80 or 100% in the cheap hours, *Save the battery for peak hours*, *Keep stored energy for dearer
   hours* and paid export. It lists what each would save a month, or saves already, the largest first, and the best of them together. It changes
   nothing. An estimate like the what-if's, with your battery wear and export limit counted; the use to come is taken as the average of those
-  days. Half-hourly prices such as Agile are not in it.
+  days. Half-hourly prices such as Agile are not in it. No tariff has to be picked or listed: the rates your IHD shows are enough.
+
+  ![Insights, Which settings would save me money: each money setting, how it is now, and what it would save or cost a month](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/money-check.png)
+
 - **Weekly digest:** tick *Also send a weekly digest* in Settings > Alerts for one message every Monday (at the daily summary time, or 08:00; up to Thursday when Home Assistant was off on Monday): savings, grid use, outages, each battery's round-trip efficiency over the week just ended (left out when that week could not be judged) and health, and any cheaper-tariff flag.
 - **Clocks about to change:** tick *Tell me the day before the clocks change* in Settings > Alerts for a message the day before (at the daily summary time, or 08:00) that says when and by how much, and that your cheap rate times may vary: some meters and tariffs, many Economy 7 ones among them, do not move with the clocks. It lists the cheap hours HomePower goes by, so you can check them. Off by default.
 - **Downloads and charts:** the tariff comparison (with its monthly table) and the grid outage list have a *Download CSV* link, and the temperature and pack balance card draws each battery's daily peak temperature as a line over up to 60 days.
@@ -1701,6 +1704,9 @@ Islands.
   arrows, + and - do the same. The Lightning map moves in the same way (#1432). Choose a pin to see that cut. Pins are where the operator says the cut is; SP Energy Networks gives
   postcodes only, so its pins are in the middle of them. A shaded area has at least one listed postcode in it: not every home there is
   off, and its edges are about right, not exact. The map is drawn by HomePower from files it brings: no map service is asked.
+
+![The Power cuts map zoomed in on the home: a pin, the shaded postcode areas with a cut, and the details of the cut chosen](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/powercuts-map.png)
+
 - The list comes straight from the operator, with no service in between. Its whole list is read and searched here, so your
   postcode is not sent; it is also left out of the debug file, the diagnostics download and a setup copy.
 - It is read at most **once an hour**. **Refresh now**, on the tab and in Settings, reads it at once, at most **once a minute**.
@@ -1718,6 +1724,8 @@ Islands.
 
 In **Settings > Backup & loads > When the grid is down**, both off by default. They need a battery that reports the grid being down, such as the
 Anker X1.
+
+![Settings, When the grid is down: the switches to turn off, and the reminder of compensation after a long power cut](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/grid-down-settings.png)
 
 - **Switch these off** (#1443): switches (`switch.*`, `input_boolean.*`) for what you can do without, so that the batteries last longer. They go
   off once the grid has been down for about 15 seconds. Those that were on are switched on again a minute after it is back, also when Home
