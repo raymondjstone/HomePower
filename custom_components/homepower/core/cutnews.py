@@ -93,12 +93,19 @@ def follow(told: dict[str, Told], mine: list[Cut], who: str, now: datetime, tz: 
     """What to say of the cuts listed for the postcode (`mine`, of a list just read), given what the user was told: `told` is
     brought up to date. A new one; one whose hours have changed, or that was planned and is now a fault; and one that is gone."""
     news, seen = News(), set[str]()
-    for cut in mine:
-        c = {k: cut[k] for k in FIELDS}
+    rows = [{k: cut[k] for k in FIELDS} for cut in mine]
+    # several entries may share a reference (work over more days): the ones that have not changed are matched first (#1447)
+    as_told: dict[int, str] = {}
+    for i, c in enumerate(rows):
+        key = next((k for k, was in told.items() if k not in as_told.values() and was["planned"] == c["planned"] and _same(was, c, tz)
+                    and not _moved(was["start"], c["start"], tz) and not _moved(was["fix"], c["fix"], tz)), None)
+        if key is not None:
+            as_told[i] = key
+    for i, c in enumerate(rows):
         at = span(c, tz)
         if c["planned"] and at is not None and at[1] <= now:
             continue                                 # (work that should be over, and is still listed)
-        key = next((k for k, was in told.items() if k not in seen and _same(was, c, tz)), None)
+        key = as_told.get(i) or next((k for k, was in told.items() if k not in seen and k not in as_told.values() and _same(was, c, tz)), None)
         text = _text(c, tz, who)
         if key is None:
             key = _key(c, told)

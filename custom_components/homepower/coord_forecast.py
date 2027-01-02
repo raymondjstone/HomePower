@@ -57,6 +57,7 @@ class ForecastMixin:
         _takes_other_solar: Any
         profile: Any
         adapters: list[DeviceAdapter]
+        bad_data: Any
         cold_model: ColdModel
         daily: DailyStats
         hass: HomeAssistant
@@ -229,7 +230,11 @@ class ForecastMixin:
             return None
         today = dt_util.now().date().isoformat()
         if self._fc_learnt is None or self._fc_learnt[0] != today:
-            rows = {d: (self.solar_log.forecast_total(d), (v or {}).get("pv")) for d, v in self.daily.days.items()} if self.manager.pv_seen else {}
+            if not self.manager.pv_seen:                # (no solar seen yet: asked again, not kept for the day, #1448)
+                return learn({}, today)
+            # (not a day the user marked as bad data for a battery with panels)
+            rows = {d: (self.solar_log.forecast_total(d), (v or {}).get("pv")) for d, v in self.daily.days.items()
+                    if not any(self.bad_data.day(did, d) for did in self.manager.pv_seen)}
             self._fc_learnt = (today, learn(rows, today))
         return self._fc_learnt[1]
 

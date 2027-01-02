@@ -84,6 +84,17 @@ def test_cuts_without_a_reference_and_two_at_once():
     assert "from 06-01-2027." in day
 
 
+def test_cuts_sharing_a_reference_in_another_order_are_not_news():
+    """Work over more days, one reference (#1447): the same list in another order says nothing; one moved says that one."""
+    days = [cut(planned=True, start=(NOW + timedelta(days=d)).isoformat(), fix=(NOW + timedelta(days=d, hours=6)).isoformat()) for d in (1, 2, 3)]
+    told = {}
+    assert len(cn.follow(told, days, "X", NOW, UK).say) == 3
+    assert cn.follow(told, days[::-1], "X", NOW, UK).say == [] == cn.follow(told, [days[1], days[2], days[0]], "X", NOW, UK).say
+    later = cut(planned=True, start=(NOW + timedelta(days=5)).isoformat(), fix=(NOW + timedelta(days=5, hours=6)).isoformat())
+    (_, text, _), = cn.follow(told, [later, days[2], days[0]], "X", NOW, UK).say
+    assert "starts 12:00 on 09-01-2027, was 12:00 on 06-01-2027" in text, text
+
+
 def test_what_was_told_survives_a_restart_and_damage():
     told = {}
     cn.follow(told, [cut(fix="2027-01-04T15:00+00:00")], "SP", NOW, UK)

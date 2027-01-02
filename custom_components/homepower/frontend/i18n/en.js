@@ -1487,6 +1487,7 @@ export default {
  "overview.not_for_this_type_of_battery": "Not for this type of battery",
  "overview.nothing_from_just_now": "Nothing from {p0} just now",
  "overview.of": "{level}% of {p0}",
+ "overview.of_its_figures_as_learnt": "({p0}% of its figures, as learnt from your panels)",
  "overview.of_its_figures_as_set_in": "({p0}% of its figures, as set in Settings)",
  "overview.offline": "Offline",
  "overview.online": "({online} online)",

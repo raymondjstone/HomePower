@@ -212,6 +212,26 @@ async def main():
     coord._event_state.pop("shed")
     print("shed      : off without the grid, on again after it")
 
+    # ---- nor does the cheap rate switch on or heat anything then (#1446)
+    hass.states.async_set("switch.pool", "off")
+    hass.states.async_set("water_heater.tank", "eco", {"temperature": 50.0, "min_temp": 30, "max_temp": 70})
+    set_to = []
+
+    async def heat(call):
+        set_to.append(call.data["temperature"])
+    hass.services.async_register("water_heater", "set_temperature", heat)
+    coord.apply_settings({"divert_entity": "switch.pool", "divert_cheap": True, "heat_entities": "water_heater.tank", "heat_boost_c": 5})
+    coord._cheap_now, acts = True, {"a": st.actual}
+    for down in (True, False):
+        await cycle(down)
+        acts["a"] = st.actual
+        for i in range(10):
+            await coord._divert(clock["t"] + i * 600 + (0 if down else 9000), acts, 0.0)
+            await coord._heat_storage(dt_util.now(), clock["t"] + i * 600 + (0 if down else 9000), None)
+        assert bool(set_to) != down and (("on", "switch.pool") in calls) != down, (down, set_to, calls)
+    coord.apply_settings({})
+    print("cheap     : nothing switched on or heated off the batteries")
+
     # ---- the reminder after a long power cut: once, when the grid is back
     now = dt_util.now()
     coord.grid_events.events[:] = [{"did": "a", "name": "A", "start": (now - timedelta(hours=14)).isoformat(), "end": None, "soc_start": 90, "soc_end": None}]
@@ -275,7 +295,18 @@ async def main():
         day = (today - timedelta(days=i)).isoformat()
         coord.solar_log.note_total(day, 10.0)
         coord.daily.days[day] = {"pv": 7.0}
-    assert coord.forecast_pct() == 90                                      # worked out once a day
+    assert coord.forecast_pct() == 70                                      # (not kept for the day while no solar was seen, #1448)
+    for d in coord.daily.days.values():
+        d["pv"] = 9.0
+    assert coord.forecast_pct() == 70                                      # worked out once a day
+    for i in range(1, 9):                                                  # a week the battery was faulty, marked as such: not counted
+        coord.daily.days[(today - timedelta(days=i)).isoformat()]["pv"] = 2.0
+    day = lambda n: (today - timedelta(days=n)).strftime("%d-%m-%Y")       # noqa: E731
+    coord.apply_settings({"forecast_use_pct": 90, "forecast_learn": True, "bad_data": f"a: {day(8)} to {day(1)}"})
+    coord._fc_learnt = None
+    assert coord.forecast_pct() == 90 and coord.forecast_learnt()["days"] == 11
+    for d in coord.daily.days.values():
+        d["pv"] = 7.0
     coord._fc_learnt = None
     assert coord.forecast_pct() == 70 and coord._used_kwh(10.0) == 7.0 and coord.solar_comparison()["use_pct"] == 70
     print("learnt    : 70 %")
