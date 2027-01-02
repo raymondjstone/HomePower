@@ -50,6 +50,11 @@ check(/No charging from the grid in the cheap hoursonmakes no real difference/.t
 answer = { now: 80, days: 20, tariff: "Go", cheap_pct: 80, rows: [], best: { cheap_pct: 0, save_for_peak: true, month: 3, same: false } };
 await run(); t = words(card("Which settings would save"));
 check(/No charging from the grid in the cheap hours; Save the battery for peak hours\./.test(t), "the best may be to buy nothing");
+answer = { now: 80, days: 20, tariff: "Go", cheap_pct: 80, rows: [{ key: "cheap_pct", on: false, pct: 100, month: 5 }], best: { cheap_pct: 100, month: 0.1, same: false } };
+el.live = { ...el.live, currency: "€" };
+await run(); t = words(card("Which settings would save"));
+check(/would save about €5\.00/.test(t) && /about the best these settings can do/.test(t) && !/a month less/.test(t), "another currency; a best that is next to nothing is none");
+el.live = { ...el.live, currency: "£" };
 answer = new Error("needs at least 14 days");
 await run();
 check(/at least 14 days/.test(card("Which settings would save").querySelector("[role=alert]").textContent) && !R.querySelector("[data-act=savings-run]").disabled, "a refusal in words, and the button works again");
