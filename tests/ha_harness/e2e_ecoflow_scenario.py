@@ -191,6 +191,10 @@ async def main():
         coord.apply_settings(limits)
         got = room().get("good")
         assert got is None if said is None else said in got["detail"] and not got["ok"] and got["setting"] in limits, (limits, got)
+        if said:                                               # (one that does not charge when told to: no limit is what holds it)
+            seen, coord.traces.verdict = coord.traces.verdict, lambda did: "unreliable"
+            assert room() == {}
+            coord.traces.verdict = seen
     coord.settings = was
     assert room() == {}
     print("7 setup    : the checklist shows the first-command step, and a limit with no room")

@@ -5,6 +5,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 sys.path[:0] = [ROOT, os.path.join(ROOT, "tests"), os.path.dirname(__file__)]
 
 import asyncio
+from dataclasses import replace
 import conftest  # noqa: F401
 import _harness  # noqa: F401
 import _home
@@ -52,8 +53,10 @@ async def idle_check(h):
     drv.rated_w = (None, caps.max_discharge_w)
     assert key not in {i["key"] for i in coord.setup_check()}
     drv.rated_w = None
+    was, coord.settings = coord.settings, replace(coord.settings, engine=replace(coord.settings.engine, import_limit_w=500))      # told its watts, it takes what room there is (#1397)
+    assert not any(i["key"].startswith("room:") for i in coord.setup_check())
+    coord.settings = was
     # added while it was cold: it offers clearly more than the odd figure filled in then (#1064); a round one is the user's own
-    from dataclasses import replace
     cfg, did = coord.adapters[0].config, coord.adapters[0].config.device_id
     act = coord._snap.devices[did].actual
     coord._snap.devices[did].actual = replace(act, avail_charge_w=2500.0, avail_discharge_w=2500.0)

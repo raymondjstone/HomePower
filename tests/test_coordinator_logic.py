@@ -2272,7 +2272,7 @@ def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
         assert sent(4000, 99.0).power_w == 4000                             # (nor a few times in the hour)
         assert sent(1000, 94.0 + k).power_w == 1000
     st.last_applied = Desired(Mode.DISCHARGE, 1000)
-    assert sent(3000, 690.0) == Desired(Mode.DISCHARGE, 1000, 20) and sent(3000, 700.0).power_w == 3000
+    assert sent(3000, 690.0) == sent(3000, 695.0) == Desired(Mode.DISCHARGE, 1000, 20) and sent(3000, 700.0).power_w == 3000
     assert sent(3000, 200.0, "manual override").power_w == sent(3000, 200.0, "peak shaving").power_w == sent(3000, 200.0, event=True).power_w == 3000
     assert sent(3000, 200.0, grid=4500.0, shaving=True).power_w == 3000 and sent(3000, 200.0, grid=4500.0).power_w == sent(3000, 200.0, grid=3900.0, shaving=True).power_w == 1000
     st.last_applied = Desired(Mode.CHARGE, 1000)
@@ -2281,6 +2281,7 @@ def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
     c._lowered_at, st.last_applied, st.last_apply = {}, Desired(Mode.DISCHARGE, 4000), 1000.0
     assert sent(4599, 1599.0) == Desired(Mode.DISCHARGE, 4000, 20) and sent(4599, 1600.0).power_w == 4599 and sent(4600, 1001.0).power_w == 4600
     assert sent(3990, 1001.0).power_w == 3990 and sent(4599, 1001.0, "manual override").power_w == sent(4599, 1001.0, event=True).power_w == 4599
+    assert sent(None, 1001.0).power_w is None                               # as much as it can
     st.last_apply = None                                                    # (not sent since the start)
     assert sent(4599, 1001.0).power_w == 4599
 

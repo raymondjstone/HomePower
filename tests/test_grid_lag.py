@@ -1,5 +1,6 @@
 """A grid reading brought up to date with what the batteries have done since (#739)."""
 import random
+from collections import deque
 
 import pytest
 
@@ -155,7 +156,29 @@ def test_how_late_a_meter_is_is_found_out_from_what_the_batteries_do():
     assert g.delay_s == 0.0
 
 
-@pytest.mark.parametrize("jumps", [[2500] * 6, [300, 400, 300, 400, 300, 6000], [2500, 2500, 2500, 2500, 7000, 300, 7000]])
+def test_what_a_delay_must_do_to_be_taken():
+    """Clearly better than the one in use, and the batteries must explain the jumps with it, those of the last while (#1399)."""
+    def after(wrong, jumps, own=0.0):
+        g = GridLag()
+        g._swings, g._jumps, g._last = 10, jumps, (0.0, 0.0, dict.fromkeys(g._wrong, 0.0))
+        g._wrong.update(dict.fromkeys(g._wrong, 9000.0))
+        g._wrong.update(wrong)
+        g._seen = {"a": deque([(0.0, 400.0)])}       # (the same for every delay)
+        g._compare(10.0, 400.0 + own)
+        return g.delay_s
+    assert after({0.0: 1000.0, 10.0: 100.0}, 1000.0) == 10.0
+    assert after({0.0: 1000.0, 10.0: 600.0}, 5000.0) == 0.0                     # better, not clearly
+    assert after({0.0: 3000.0, 10.0: 1000.0}, 700.0) == 0.0                     # with no battery at all it would fit as well
+    assert after({0.0: 3000.0, 10.0: 500.0}, 1000.0) == 10.0 and after({0.0: 3000.0, 10.0: 855.0}, 600.0) == 0.0      # (older jumps count, less and less)
+    g = GridLag()
+    for k in range(200):                                                        # told this and that by a meter in time, then on its own control
+        gives = (1500.0 if k % 7 < 3 else 0.0) if k < 100 else min(5000.0, 7000.0 if k // 20 % 2 else 400.0)
+        g.note(10.0 * k, {"a": on(-gives)})
+        g.learn("m", (500.0 if k < 100 else 7000.0 if k // 20 % 2 else 400.0) - gives, 0.0, 10.0 * k)
+        assert g.delay_s == 0.0, k
+
+
+@pytest.mark.parametrize("jumps", [[2500] * 6, [7000] * 6, [300, 400, 300, 400, 300, 6000], [2500, 2500, 2500, 2500, 7000, 300, 7000]])
 def test_a_jump_a_battery_covers_at_once_tells_nothing_about_the_meter(jumps):
     """A meter in time, a battery on its own control: the reading stays at 0 when a heat pump comes on, and is taken as it is (#1399)."""
     lag, t, use = GridLag(), 0.0, 400.0
