@@ -1,5 +1,6 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.41", items: [
+  [1431, "Power cuts map: move it by dragging, and zoom with the wheel or two fingers", "new"],
   [1430, "Power cuts tab: a map with a pin for each cut, and an option to show all of the operator's", "new"],
   [1429, "Lightning tab: recent lightning on a map, and a message when it is closer than a set distance", "new"],
   [1428, "Power cuts: with one part of the operator's area chosen, the counts are still those of its whole area", "fixed"],
