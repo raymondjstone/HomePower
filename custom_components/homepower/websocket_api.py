@@ -99,7 +99,7 @@ def _payload(hass: HomeAssistant) -> dict[str, Any]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_subscribe, ws_save_device, ws_delete_device, ws_reorder_devices, ws_scan_registers, ws_read_registers, ws_register_notes, ws_whatif, ws_backups, ws_backup_now, ws_restore_backup, ws_compare_tariffs, ws_solar_forecast,
+    for cmd in (ws_get, ws_subscribe, ws_save_device, ws_delete_device, ws_reorder_devices, ws_scan_registers, ws_read_registers, ws_register_notes, ws_whatif, ws_savings, ws_backups, ws_backup_now, ws_restore_backup, ws_compare_tariffs, ws_solar_forecast,
                 ws_save_schedule, ws_delete_schedule, ws_save_settings, ws_pause,
                 ws_override, ws_clear_override,
                 ws_discover_anker, ws_discover_ecoflow, ws_probe, ws_control, ws_confirm, ws_safe, ws_debug, ws_scan_ports,
@@ -526,6 +526,18 @@ async def ws_whatif(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     try:
         return c.whatif(msg["days"], *({"reserve_pct": x["reserve"], "cheap_pct": x["cheap"], "extra_kwh": x["add_kwh"], "solar_pct": x["solar_pct"]}
                                         for x in (msg["base"], msg["alt"])))
+    except ValueError as err:
+        raise ValidationError(str(err)) from err
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/savings"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_savings(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    c = _coord(hass)
+    try:
+        return await c.savings()
     except ValueError as err:
         raise ValidationError(str(err)) from err
 

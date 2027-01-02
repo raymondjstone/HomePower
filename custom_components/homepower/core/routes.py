@@ -7,7 +7,7 @@ on). Groups:
   headsups  battery full or low, the cheap rate soon
   reports   the daily summary, weekly digest, monthly and yearly reports, the evening preview
   tariff    another tariff would be cheaper, the cheap hours changed, the clocks about to change, the bill check
-  weather   official weather warnings for the home (#1358), and lightning near it (#1429)
+  weather   official weather warnings for the home (#1358), lightning near it (#1429), and power cuts listed for the postcode (#1439)
   other     everything else (advice: losses, always-on load, full-charge reminder, panels, firmware...)"""
 from __future__ import annotations
 
@@ -33,7 +33,7 @@ def group_of(key: str) -> str:
         return "reports"
     if key.startswith("tariff") or key in ("billcheck", "event_clocks"):
         return "tariff"
-    if key.startswith("event_weather"):
+    if key.startswith(("event_weather", "event_powercut")):
         return "weather"
     return "other"
 

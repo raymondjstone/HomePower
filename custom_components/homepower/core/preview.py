@@ -64,6 +64,7 @@ def preview(
     events: list[tuple[datetime, datetime]] | None = None, event_w: dict[str, int] | None = None,
     paid: list[tuple[datetime, datetime]] | None = None, paid_w: dict[str, int] | None = None,
     empty: tuple[str, datetime] | None = None, cheap: list[tuple[datetime, datetime]] | None = None,
+    free: list[tuple[datetime, datetime]] | None = None,
 ) -> dict[str, list[Segment]]:
     """Per battery, merged segments of schedule (or planned goal) behaviour. Gaps mean 'no instruction'. `does`: whether a
     battery is told anything by a schedule (carries_out). `overrides`: what each is told by hand and until when, which comes
@@ -71,18 +72,20 @@ def preview(
     at up to that power then, and any other is on its own control, whatever the schedules say (#950).
     `paid`: when importing pays (a price below zero): each battery in `paid_w` charges at that power, unless a schedule
     says what it does (#951). `empty`: the battery being emptied before its full charge, and until when at the latest: that
-    comes before its schedules, and it is held in the `cheap` hours (#1252)."""
+    comes before its schedules, and it is held in the `cheap` hours (#1252). `free`: free electricity sessions, which do as `paid` (#1442)."""
     forced = overrides or {}
     ends = [until.astimezone(timezone.utc) if start.tzinfo else until for _, until in forced.values()]
-    ends += [x.astimezone(timezone.utc) if start.tzinfo else x for span in [*(events or []), *(paid or []), *(cheap or [] if empty else [])] for x in span]
+    ends += [x.astimezone(timezone.utc) if start.tzinfo else x for span in [*(events or []), *(paid or []), *(free or []), *(cheap or [] if empty else [])] for x in span]
     ends += [empty[1].astimezone(timezone.utc) if start.tzinfo else empty[1]] if empty else []
     cheaply = [(a.timestamp(), b.timestamp()) for a, b in cheap or []]
     sessions = [(a.timestamp(), b.timestamp()) for a, b in events or []]
     paying = [(a.timestamp(), b.timestamp()) for a, b in paid or []]
+    gratis = [(a.timestamp(), b.timestamp()) for a, b in free or []]
     out: dict[str, list[Segment]] = {d: [] for d in device_ids}
     for t, nxt in _steps(start, hours, step_min, _cuts(schedules, start, hours) + ends):
         event = any(a <= t.timestamp() < b for a, b in sessions)
-        pays = any(a <= t.timestamp() < b for a, b in paying)
+        given = any(a <= t.timestamp() < b for a, b in gratis)
+        pays = given or any(a <= t.timestamp() < b for a, b in paying)
         on = [e for e in schedules if e.on(t)]          # (asked once for the moment, not for each battery, #947)
         for did in device_ids:
             e = resolve_entry(on, did, t, condition_ok, away)
@@ -102,7 +105,7 @@ def preview(
                 via = e.source if e.desired.mode is Mode.CHARGE else ""
                 key = (e.desired.mode.value, None if shared else e.desired.power_w, f"schedule {e.id}", shared or None, via)
             elif pays and paid_w and did in paid_w:
-                key = (Mode.CHARGE.value, paid_w[did], "paid to import", None, "grid")
+                key = (Mode.CHARGE.value, paid_w[did], "free electricity" if given else "paid to import", None, "grid")
             else:
                 # two goals on one battery may plan the same half-hour: it is sent the larger, not both added up (#313)
                 p = max((a.power_w for a in (allocs or []) if a.device_id == did and a.start <= t < a.end), default=0)

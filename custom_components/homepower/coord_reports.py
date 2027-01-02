@@ -91,6 +91,9 @@ class ReportsMixin:
         _cycling: Any
         _day_ahead: Any
         _event_windows: Any
+        _free_windows: Any
+        _free_view: Any
+        _wear: Any
         _export_better: Any
         _forecast_saves: Any
         _dispatch_found: Any
@@ -220,26 +223,52 @@ class ReportsMixin:
         return (f" About {'more than ' if r['capped'] else ''}{r['hours']:g} h of cover left at {r['basis']}, ignoring solar"
                 + (f", {ASSUMES_HOUSE}." if r.get("assumes_house") else "."))
 
-    def whatif(self, days: int, base: dict[str, Any], alt: dict[str, Any]) -> dict[str, Any]:
-        """Replay the recorded house load and solar with two different sets of battery settings (core/whatif.py)."""
+    def _replayed(self, days: int, least: int) -> tuple[dict[str, Any], dict[str, Any], float, float, float]:
+        """(the recorded days, the tariff the user is on, and the batteries as one: kWh, kW, one-way efficiency) for a replay of them."""
         from .core.tariffs import parse_tariffs
-        from .core.whatif import ONE_WAY, simulate
+        from .core.whatif import ONE_WAY
         ts = parse_tariffs(self.settings.compare_tariffs, True)   # (checked for the currency when saved)
         if not ts:
             raise ValueError("List the tariff you are on, first, in Settings > Compare tariffs so there are prices to work with")
         usable = {k: v for k, v in self.usage.days.items() if "load" in v}
         keys = sorted(usable)[-days:]
-        if len(keys) < 3:
-            raise ValueError(f"needs at least 3 days of recorded house load and solar; HomePower has {len(keys)} so far (it records them from this version on)")
+        if len(keys) < least:
+            raise ValueError(f"needs at least {least} days of recorded house load and solar; HomePower has {len(keys)} so far (it records them from this version on)")
         cap = sum(a.config.caps.capacity_wh for a in self.adapters) / 1000
         kw = sum(a.config.caps.max_charge_w for a in self.adapters) / 1000
         if cap <= 0 or kw <= 0:
             raise ValueError("the batteries' capacity and charge power are not known")
-        data = {k: usable[k] for k in keys}
         kept = sum(charge_efficiency(self.health.overall(a.config.device_id, RECENT_WEEKS), ONE_WAY) * a.config.caps.capacity_wh for a in self.adapters) / cap / 1000
-        return {"days": len(keys), "capacity_kwh": round(cap, 1), "max_kw": round(kw, 1), "tariff": ts[0]["name"],
-                "one_way_pct": round(100 * kept), "base": simulate(data, ts[0], cap, kw, **base, one_way=kept),
-                "alt": simulate(data, ts[0], cap, kw, **alt, one_way=kept)}
+        return {k: usable[k] for k in keys}, ts[0], cap, kw, kept
+
+    def whatif(self, days: int, base: dict[str, Any], alt: dict[str, Any]) -> dict[str, Any]:
+        """Replay the recorded house load and solar with two different sets of battery settings (core/whatif.py)."""
+        from .core.whatif import simulate
+        data, t, cap, kw, kept = self._replayed(days, 3)
+        return {"days": len(data), "capacity_kwh": round(cap, 1), "max_kw": round(kw, 1), "tariff": t["name"],
+                "one_way_pct": round(100 * kept), "base": simulate(data, t, cap, kw, **base, one_way=kept),
+                "alt": simulate(data, t, cap, kw, **alt, one_way=kept)}
+
+    async def savings(self) -> dict[str, Any]:
+        """What each money setting would save, or saves already, by the days recorded (core/savings.py, #1441)."""
+        from .core import savings as sv
+        if not self.settings.savings_check:
+            raise ValueError("switch on 'Which settings would save me money' in Settings first")
+        data, t, cap, kw, kept = self._replayed(60, sv.MIN_DAYS)
+        s, cells = self.settings, {a.config.device_id: a.config.caps.capacity_wh for a in self.adapters}
+        whole = sum(cells.values())
+
+        def bought(did: str) -> int:             # how full the user's goals and schedules buy it
+            asked = [g.target_soc for g in self.goals if g.enabled and g.source != "solar" and g.covers(did)]
+            asked += [e.desired.target_soc or 100 for e in self.schedules if e.enabled and e.desired.mode is Mode.CHARGE and e.source != "solar"
+                      and (not e.device_ids or did in e.device_ids)]
+            return max(asked, default=0)
+        now = sv.Plan(round(sum(bought(d) * c for d, c in cells.items()) / whole), s.engine.save_for_peak, s.engine.hold_for_dearer, s.engine.export_discharge)
+        limit = s.engine.export_limit_w
+        battery = sv.Cells(cap, kw, sum(self._floor_pct(a) * cells[a.config.device_id] for a in self.adapters) / whole, kept, self._wear(self._rates()),
+                           limit / 1000 if limit else None)
+        got = await self.hass.async_add_executor_job(sv.advise, data, t, battery, now)
+        return {**got, "days": len(data), "tariff": t["name"], "cheap_pct": now.cheap_pct}
 
     def setup_check(self) -> list[dict[str, Any]]:
         """Is everything set up? A plain checklist for the panel (ok / what is missing / where to fix it)."""
@@ -457,7 +486,7 @@ class ReportsMixin:
         segs = build_preview(self.schedules, ids, now, hours, allocs=self.last_result.allocs, overrides=self.overrides, events=self._event_windows(),
                              event_w={did: c.caps.max_discharge_w for did, c in cfgs.items() if Mode.DISCHARGE in c.caps.supported_modes
                                       and c.caps.power_control and c.caps.max_discharge_w > 0},
-                             paid=paid, paid_w={did: c.caps.max_charge_w for did, c in cfgs.items()
+                             free=self._free_windows(), paid=paid, paid_w={did: c.caps.max_charge_w for did, c in cfgs.items()
                                                 if Mode.CHARGE in c.caps.supported_modes and c.caps.max_charge_w > 0},
                              empty=(empty := self.emptying_until()), cheap=self.cheap_ahead(now, hours) if empty else None, **kw)
         unit = self._unit(self._rates())
@@ -816,7 +845,7 @@ class ReportsMixin:
             "meter_entity": self.grid_source, "rates_entity": self._rates_entity(),
             "hw_report_ask": self._hw_report_ask(now), "grid_mirror": sorted(getattr(self, "grid_mirror", ())),
             "combined": self._combined(actuals), "solar_forecast": self.solar_view(now), "ecoflow_live": self.manager.live_status(), "anker_app": self.manager.anker_view(), "ecoflow_app": self.manager.ecoflow_app_view(), "setup": self.setup_check(), "solar_room": self.solar_room, "export_better": self._export_better(rates, now), "paid_now": bool(getattr(self, "_paid_now", False)), "dispatch_found": self._dispatch_found(), "dispatching": self._dispatching(), "carbon": self._carbon_view(now),
-            "export": self._export_view(rates, now), "grid_event": self.grid_event, "forecast_saves": self._forecast_saves(rates, now),
+            "export": self._export_view(rates, now), "grid_event": self.grid_event, "free": self._free_view(), "forecast_saves": self._forecast_saves(rates, now),
             "divert": {"entity": self.settings.divert_entity, "on": self.diverter.on} if self.settings.divert_entity else None,
             "daily": {"self_consumption": self.daily.self_consumption(day_key), "cheap_share": self.daily.cheap_share(day_key)},
             "plan_actual": {a.config.device_id: self.plan_log.view(a.config.device_id, now) for a in self.adapters},

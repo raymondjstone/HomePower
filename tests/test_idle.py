@@ -161,3 +161,11 @@ def test_an_entity_long_unavailable_is_named():
     out = run(cfg, schedules=[sc], dead=("binary_sensor.storm", "climate.hall", "sensor.car", "binary_sensor.cheap"))
     assert set(out) == {"idle_dead:storm_entity", "idle_dead:heat_entities", "idle_rules", "idle_condition:s1"}
     assert "'climate.hall' has" in out["idle_dead:heat_entities"].detail and "unavailable" in out["idle_rules"].title and "unavailable" in out["idle_condition:s1"].detail
+
+
+def test_power_cut_messages_without_a_place_to_look():
+    for cfg, where in (({"dno_notify": True}, "dno_postcode"), ({"dno_prepare": True, "dno": "SP", "dno_all": True}, "dno_postcode")):
+        assert {k: x.setting for k, x in run(cfg).items()} == {"idle_dno_home": where}
+    assert run({"dno_notify": True, "dno_postcode": "EH14 2BN"})["idle_dno_home"].setting == "dno"
+    assert run({"dno_notify": True, "dno_prepare": True, "dno": "SP", "dno_postcode": "EH14 2BN"}) == {}
+    assert set(run({"warn_prepare": True})) == {"idle_warnings"} and run({"warn_prepare": True, "warn_country": "UK"}) == {}

@@ -103,7 +103,7 @@ def reply(kind: str, coord: HomePowerCoordinator, state: str | None = None) -> s
             who = "battery is" if len(coord.adapters) == 1 else "batteries are"
             return f"Backup mode is on, but {held}, so the {who} not topped up." if (held := _held(coord)) else "Backup mode is on."
         # a storm warning or a planned power cut keeps it on whatever the switch says (as the panel says, #293)
-        why = {"storm": "a storm warning", "outage": "a planned power cut"}.get(str(coord.backup_by()))
+        why = {"storm": "a storm warning", "outage": "a planned power cut", "warning": "a weather warning"}.get(str(coord.backup_by()))
         return f"Backup mode stays on for {why}." if why else "Backup mode is off."
     if state == "on":
         return "HomePower is paused."

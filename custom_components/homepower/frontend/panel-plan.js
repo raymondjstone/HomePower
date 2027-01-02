@@ -25,7 +25,7 @@ export default (U) => {
     for (const n of this.live.notes || []) out.push(`<div class="banner info">${esc(n)}</div>`);
     if (this.live.backup) {
       const by = { storm: _t("plan.backup_on_storm"),
-                   outage: _t("plan.backup_on_outage") }[this.live.backup_by];
+                   outage: _t("plan.backup_on_outage"), warning: _t("plan.backup_on_warning") }[this.live.backup_by];
       // nothing is sent to the batteries: said, not that they are topped up (#1244)
       const idle = this.live.paused ? _t("plan.backup_idle_paused") : (this.data.settings || {}).dry_run ? _t("plan.backup_idle_test_run")
         : !this.data.devices.length || this.data.devices.some((d) => d.control_enabled !== false) ? "" : _t("plan.backup_idle_monitor_only");
@@ -549,7 +549,7 @@ export default (U) => {
     const room = (this.live.solar_room || {}), rb = room.batteries || {};
     const why = (src) => src === "goal plan" ? _t("plan.to_reach_a_goal_in_the") : src.startsWith("schedule ") ? _t("plan.schedule", { p0: src.slice(9) })
       : src === "manual override" ? _t("plan.manual_override_words") : src === "grid event" ? _t("plan.grid_event_saving_session")
-      : src === "paid to import" ? _t("plan.paid_to_import_words") : src === "emptying" ? _t("plan.emptying_words") : src;
+      : src === "paid to import" ? _t("plan.paid_to_import_words") : src === "free electricity" ? _t("plan.free_electricity_words") : src === "emptying" ? _t("plan.emptying_words") : src;
     const items = this.data.devices.map((d) => {
       const { segs: all, app } = this._planSegs(d, pv), segs = all.filter((sg) => Date.parse(sg.end) > Date.now());
       const lines = segs.map((sg) => {

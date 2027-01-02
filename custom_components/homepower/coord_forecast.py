@@ -19,6 +19,7 @@ from .core.models import Actual
 from .core.rates import RateTable
 from .core.solar_forecast import compare_days, compare_hours, hours_by_day, remaining_kwh, spread_day, sun_between
 from .core.weather import BASE_C, cold_extra_wh, day_delta_wh, parse_open_meteo, pick_tomorrow, recent_degree_days, to_celsius
+from .core.forecast_trust import learn
 from .core.solar_room import SolarDay, charge_ceiling_pct, split_by_capacity
 from .coord_base import ASK_AGAIN_S, _LOGGER, FORECAST_PLATFORMS, _real, answer
 
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 class ForecastMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         _fc_at: Any
+        _fc_learnt: tuple[str, dict[str, Any]] | None
         _full_due: Any
         _fc_cache: dict[str, list[str]]
         _solar_busy: Any
@@ -193,7 +195,7 @@ class ForecastMixin:
                 "tomorrow_kwh": None if fc.get(tomorrow) is None else round(fc[tomorrow], 2),
                 "remaining_kwh": remaining_kwh([self._used_kwh(h) for h in hours] if hours else None, now),
                 "so_far_kwh": round((self.daily.days.get(today) or {}).get("pv", 0.0), 2) if measured else None,
-                "source": self.forecast_source, "use_pct": self.settings.forecast_use_pct}
+                "source": self.forecast_source, "use_pct": self.forecast_pct(), "learnt": self.forecast_learnt()}
 
     def solar_comparison(self, days: int = 30, day: str | None = None) -> dict[str, Any]:
         """Forecast against the solar HomePower measured: the last `days` days, and one day hour by hour (today by default)."""
@@ -209,7 +211,7 @@ class ForecastMixin:
             for r in rows[now.hour + 1:]:
                 r["actual"] = None              # hours still to come have nothing measured yet (not "0 kWh")
         return {"days": compare_days(self.solar_log, actual, today, days), "day": day,
-                "hours": rows, "measured": measured, "source": self.forecast_source, "use_pct": self.settings.forecast_use_pct}
+                "hours": rows, "measured": measured, "source": self.forecast_source, "use_pct": self.forecast_pct()}
 
     def _kwh(self, entity_id: str) -> float | None:
         st = self.hass.states.get(entity_id)
@@ -221,6 +223,21 @@ class ForecastMixin:
             return None
         return in_kwh(v, st.attributes.get("unit_of_measurement"))
 
+    def forecast_learnt(self) -> dict[str, Any] | None:
+        """What the panels gave of the forecast lately (core/forecast_trust.py, #1445), worked out once a day; None with the option off."""
+        if not getattr(self.settings, "forecast_learn", False):
+            return None
+        today = dt_util.now().date().isoformat()
+        if self._fc_learnt is None or self._fc_learnt[0] != today:
+            rows = {d: (self.solar_log.forecast_total(d), (v or {}).get("pv")) for d, v in self.daily.days.items()} if self.manager.pv_seen else {}
+            self._fc_learnt = (today, learn(rows, today))
+        return self._fc_learnt[1]
+
+    def forecast_pct(self) -> int:
+        """How much of the solar forecast to count on: what was learnt, else (or until there is enough to go by) as typed."""
+        got = self.forecast_learnt()
+        return self.settings.forecast_use_pct if got is None or got["pct"] is None else int(got["pct"])
+
     @overload
     def _used_kwh(self, kwh: float) -> float: ...
     @overload
@@ -228,7 +245,7 @@ class ForecastMixin:
 
     def _used_kwh(self, kwh: float | None) -> float | None:
         """A forecast figure as HomePower counts on it (Settings > Solar forecast: how much of the forecast to use)."""
-        pct = self.settings.forecast_use_pct
+        pct = self.forecast_pct()
         return kwh if kwh is None or pct == 100 else round(kwh * pct / 100, 4)
 
     def _forecast_by_day(self, now: datetime) -> dict[str, float]:

@@ -931,6 +931,12 @@ ${esc(where)}</pre></div>`;
         } catch (e) { this._whatif = { in: inn, error: U.errText(e) }; }
         return this._render();
       }
+      case "savings-run": {
+        this._savings = { busy: true }; this._render();
+        try { this._savings = { result: await this._hass.callWS({ type: "homepower/savings" }) }; }
+        catch (e) { this._savings = { error: U.errText(e) }; }
+        return this._render();
+      }
       case "watch-start": return this._watchStart(id);
       case "watch-stop": return this._watchStop();
       case "reg-label": {

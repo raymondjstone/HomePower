@@ -55,6 +55,22 @@ export default (U) => {
     return o.active ? ` ${_t("settings.now_backup_mode_is_on_for", { when })}` : ` ${_t("settings.next", { when })}`;
   },
 
+  // Free electricity sessions (#1442): the one under way or coming.
+  _freeText() {
+    const f = this.live.free;
+    if (!f) return _t("settings.off_2");
+    if (!f.known) return _t("settings.free_unknown");
+    const at = (iso) => new Date(iso).toLocaleString(U.loc(), this._tzOpt({ weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }));
+    return f.on ? _t("settings.free_on") : f.start ? _t("settings.free_next", { start: at(f.start), end: at(f.end) }) : _t("settings.free_none");
+  },
+
+  // How much of the solar forecast to count on, as learnt (#1445).
+  _learntForecastText() {
+    const l = (this.live.solar_forecast || {}).learnt;
+    if (!l) return "";
+    return ` ${l.pct == null ? _t("settings.forecast_learn_wait", { days: l.days, need: l.need }) : _t("settings.forecast_learnt", { pct: l.pct, days: l.days })}`;
+  },
+
   // Prices left blank, filled from the meter's price history (#612): what is used, and where it comes from.
   _bandPricesText(s) {
     const b = this.live.band_prices;
@@ -163,6 +179,11 @@ export default (U) => {
       [_t("settings.grid_events"), "mdi:calendar-alert", "prices", [
         { k: "event_entity", t: "text", label: _t("settings.while_any_of_these_is_on"), hint: (this.live.grid_event ? _t("settings.a_grid_event_is_running_now") : "") + _t("settings.a_binary_sensor_the_octopus_energy") },
         num("event_charge_pct", _t("settings.charge_up_to_before_the_next"), _t("settings.charges_in_the_cheapest_half_hours"))]],
+      [_t("settings.free_sessions"), "mdi:lightning-bolt-circle", "prices", [
+        { k: "free_entity", t: "text", label: _t("settings.free_entity"), hint: _t("settings.free_entity_hint") },
+        { k: "free_note", t: "note", label: this._freeText() }]],
+      [_t("settings.savings_check"), "mdi:piggy-bank-outline", "prices", [
+        { k: "savings_check", t: "bool", label: _t("settings.savings_check_label") }]],
       [_t("settings.solar_forecast"), "mdi:weather-sunny", "solar", [
         { k: "solar_room", t: "bool", label: _t("settings.leave_room_for_the_solar_forecast") },
         num("base_load_w", _t("settings.house_base_load_w"), _t("settings.your_steady_use_fridge_standby_outside")),
@@ -170,6 +191,7 @@ export default (U) => {
         { k: "base_load_learnt_note", t: "learnt" },
         { k: "solar_room_note", t: "note", label: this._solarRoomText() },
         num("forecast_use_pct", _t("settings.use_this_much_of_the_solar"), _t("settings.100_takes_the_forecast_as_it")),
+        { k: "forecast_learn", t: "bool", label: _t("settings.forecast_learn"), hint: _t("settings.forecast_learn_hint") + this._learntForecastText() },
         { k: "forecast_entity", t: "entity", dom: ["sensor"], label: _t("settings.tomorrow_s_solar_forecast_kwh_optional"), hint: _t("settings.leave_empty_to_use_forecast_solar") },
         num("forecast_share", _t("settings.share_of_forecast_solar_that_reaches"), "", "0.05")]],
       [_t("settings.cold_weather"), "mdi:snowflake-thermometer", "solar", [
@@ -194,10 +216,15 @@ export default (U) => {
         num("storm_above", _t("settings.backup_mode_while_it_is_above"), "", "any"),
         { k: "away_entity", t: "entity", dom: ["binary_sensor", "input_boolean", "person", "device_tracker", "zone"], label: _t("settings.away_entity_on_away_not_home") },
         num("away_rest_pct", _t("settings.rest_level_while_away"), _t("settings.rest_level_hint"))]],
+      [_t("settings.grid_down"), "mdi:home-battery", "backup", [
+        { k: "shed_entities", t: "text", label: _t("settings.shed_entities"), hint: _t("settings.shed_entities_hint") },
+        { k: "outage_claim", t: "bool", label: _t("settings.outage_claim"), hint: _t("settings.outage_claim_hint") }]],
       [_t("settings.power_cuts"), "mdi:transmission-tower-off", "backup", [
         { k: "dno_note", t: "note", label: _t("settings.power_cuts_note") },
         { k: "dno_postcode", t: "text", label: _t("settings.dno_postcode"), hint: _t("settings.dno_postcode_hint") },
         { k: "dno", t: "select", label: _t("settings.dno"), hint: _t("settings.dno_hint"), options: [["", _t("settings.dno_off")], ...Object.entries(this.live.dnos || {}).map(([k, n]) => [esc(k), esc(n)])], blank: true },
+        { k: "dno_notify", t: "bool", label: _t("settings.dno_notify"), hint: _t("settings.dno_notify_hint") },
+        { k: "dno_prepare", t: "bool", label: _t("settings.dno_prepare"), hint: _t("settings.dno_prepare_hint") },
         { k: "dno_all", t: "bool", label: _t("settings.dno_all") },
         { k: "dno_part", t: "select", label: _t("settings.dno_part"), hint: _t("settings.dno_part_hint"), options: [["", _t("settings.dno_part_all")], ...Object.entries(this.live.dno_parts || {}).map(([k, n]) => [esc(k), esc(n)])], blank: true },
         { k: "dno_limits", t: "note", label: _t("powercuts.uk_only") },
@@ -209,6 +236,7 @@ export default (U) => {
         { k: "warn_all", t: "bool", label: _t("settings.warn_all") },
         { k: "warn_notify", t: "bool", label: _t("settings.warn_notify"), hint: _t("settings.warn_notify_hint") },
         { k: "warn_level", t: "select", label: _t("settings.warn_level"), options: [["2", _t("settings.warn_level_2")], ["3", _t("settings.warn_level_3")], ["4", _t("settings.warn_level_4")]] },
+        { k: "warn_prepare", t: "bool", label: _t("settings.warn_prepare"), hint: _t("settings.warn_prepare_hint") },
         { k: "warn_status", t: "warnings" }]],
       [_t("panel.lightning"), "mdi:flash-alert", "backup", [
         { k: "lightning_note", t: "note", label: _t("settings.lightning_note") },

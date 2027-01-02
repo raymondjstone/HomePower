@@ -54,6 +54,11 @@ DEFAULTS: dict[str, Any] = {
     "warn_country": "", "warn_place": "", "warn_all": False, "warn_notify": False, "warn_level": 2,
     # recent lightning (#1429): the tab, messages, and how near (km)
     "lightning": False, "lightning_notify": False, "lightning_km": 30,
+    # each off until switched on or filled in: messages about the postcode's power cuts (#1439), backup mode for a planned one or a
+    # weather warning (#1440), free electricity sessions (#1442), what to switch off without the grid (#1443), the reminder after a
+    # long power cut (#1444), the solar forecast's percentage learnt (#1445), and what each money setting would save (#1441)
+    "dno_notify": False, "dno_prepare": False, "warn_prepare": False, "free_entity": "", "shed_entities": "", "outage_claim": False,
+    "forecast_learn": False, "savings_check": False,
     "power_step_w": 0,               # a power sensor is written again once it has moved by this much, or after a minute (#768; 0: any change)
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
@@ -68,13 +73,14 @@ BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "x1_export_limit_plan", "divert_
              "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice",
              "cross_charge_watch", "full_charge_lift", "full_charge_now", "full_charge_empty", "idle_drain_notify", "solar_at_export", "carbon_report",
              "good_time_sensors", "soiling_watch", "gauge_watch", "alarm_help", "year_report", "solar_curtail", "clock_change_notify",
-             "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all", "warn_all", "warn_notify", "lightning", "lightning_notify")
+             "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all", "warn_all", "warn_notify", "lightning", "lightning_notify",
+             "dno_notify", "dno_prepare", "warn_prepare", "outage_claim", "forecast_learn", "savings_check")
 # settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
 ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "forecast_entity", "storm_entity", "away_entity",
                "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "divert_entity", "export_rates_entity", "event_entity",
                "dispatch_entity", "carbon_entity", "storm_number_entity", "frost_entity", "outage_calendar", "voltage_entity",
-               "divert_power_entity", "bill_kwh_entity", "bill_cost_entity", "heat_entities")
-ENTITY_LIST_KEYS = ("event_entity", "heat_entities")
+               "divert_power_entity", "bill_kwh_entity", "bill_cost_entity", "heat_entities", "free_entity", "shed_entities")
+ENTITY_LIST_KEYS = ("event_entity", "heat_entities", "free_entity", "shed_entities")
 _ENTITY_RX = re.compile(r"[a-z0-9_]+\.[a-z0-9_]+")
 _SYMBOLS = {"GBP": "£", "EUR": "€", "USD": "$", "AUD": "$", "CAD": "$", "NZD": "$", "SEK": "kr", "NOK": "kr", "DKK": "kr", "ISK": "kr",
             "PLN": "zł", "CZK": "Kč", "JPY": "¥", "CNY": "¥", "INR": "₹", "ZAR": "R", "ILS": "₪", "UAH": "₴", "TRY": "₺", "KRW": "₩"}
@@ -96,7 +102,8 @@ STR_KEYS = ("rates_unit", "grid_import_entity", "grid_export_entity", "zero_impo
             "storm_number_entity", "appliance_energy_entities", "frost_entity", "bad_data",
             "pushover_user", "pushover_token", "pushover_device", "pushover_sound", "pushover_priority", "warranty", "outage_calendar",
             "quiet_start", "quiet_end", "voltage_entity", "divert_power_entity",
-            "bill_kwh_entity", "bill_cost_entity", "octopus_region", "preview_time", "heat_entities", "notify_routes", "dear_windows", "dno", "dno_postcode", "dno_part", "warn_country", "warn_place")
+            "bill_kwh_entity", "bill_cost_entity", "octopus_region", "preview_time", "heat_entities", "notify_routes", "dear_windows", "dno", "dno_postcode", "dno_part", "warn_country", "warn_place",
+            "free_entity", "shed_entities")
 
 
 class SettingsError(ValueError):
@@ -338,6 +345,14 @@ def clean(raw: dict[str, Any], currency: str = "") -> dict[str, Any]:
             raise SettingsError("heating as storage drives water heaters and thermostats (water_heater.* or climate.*)")
         if len(parts) > 10:
             raise SettingsError("heating as storage: at most 10 entities")
+    if out.get("shed_entities"):
+        parts = _listed(out["shed_entities"])
+        if any(p.split(".", 1)[0] not in ("switch", "input_boolean") for p in parts):
+            raise SettingsError("what to switch off without the grid must be switches (switch.* or input_boolean.*)")
+        if len(parts) > 30:
+            raise SettingsError("what to switch off without the grid: at most 30 switches")
+    if out.get("free_entity") and out.get("event_entity") and set(_listed(out["free_entity"])) & set(_listed(out["event_entity"])):
+        raise SettingsError("a free electricity session charges the batteries and a grid event empties them: give each its own entity")
     for k in ("heat_boost_c", "heat_cut_c"):
         if out.get(k) is not None and not 0 <= out[k] <= 20:
             raise SettingsError(f"{k} must be 0-20 degrees")
@@ -613,6 +628,14 @@ class AppSettings:
     lightning: bool = False           # the Lightning tab (core/lightning.py, #1429)
     lightning_notify: bool = False    # a message when the satellite sees lightning ...
     lightning_km: int = 30            # ... within this distance
+    dno_notify: bool = False          # messages about the power cuts listed for the postcode (core/cutnews.py, #1439)
+    dno_prepare: bool = False         # backup mode before planned work listed for it (#1440) ...
+    warn_prepare: bool = False        # ... and before an orange or red weather warning that can bring lines down
+    free_entities: tuple[str, ...] = ()       # free electricity sessions: room before, charge during (#1442)
+    shed_entities: tuple[str, ...] = ()       # switched off while a battery runs the house without the grid (#1443)
+    outage_claim: bool = False        # a message after a long power cut that may be worth a payment (#1444)
+    forecast_learn: bool = False      # how much of the solar forecast to count on, from what the panels gave (#1445)
+    savings_check: bool = False       # Insights: what each money setting would save (#1441)
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -712,11 +735,19 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         warn_country=_warn_country(c["warn_country"]), warn_place=_warn_place(c["warn_place"]), warn_all=bool(c["warn_all"]),
         warn_notify=bool(c["warn_notify"]), warn_level=min(4, max(2, _int_or(c["warn_level"], 2))),
         lightning=bool(c["lightning"]), lightning_notify=bool(c["lightning_notify"]), lightning_km=min(200, max(1, _int_or(c["lightning_km"], 30))),
+        dno_notify=bool(c["dno_notify"]), dno_prepare=bool(c["dno_prepare"]), warn_prepare=bool(c["warn_prepare"]), outage_claim=bool(c["outage_claim"]),
+        free_entities=tuple(_listed(c["free_entity"])), shed_entities=tuple(_listed(c["shed_entities"])), forecast_learn=bool(c["forecast_learn"]),
+        savings_check=bool(c["savings_check"]),
     )
 
 
 def _float_or(v: float | None, default: float | None) -> float | None:
     return default if v is None else v          # (a number or None by now: _build made it so)
+
+
+def _listed(v: Any) -> list[str]:
+    """The entities in a comma-separated list, each once."""
+    return list(dict.fromkeys(p.strip() for p in str(v or "").split(",") if p.strip()))
 
 
 def _dno(v: str) -> str:

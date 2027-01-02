@@ -81,6 +81,7 @@ class AdviceMixin:
         _wall: Callable[[], float]
         _watch_extras: Any
         _extras_messages: Any
+        _listed_cuts: Any
         extras_view: Any
 
     def _init_advice(self, data: dict[str, Any] | None) -> None:
@@ -304,11 +305,10 @@ class AdviceMixin:
     # ------------------------------------------------------------------ planned power cuts (#293)
 
     def _outage(self) -> dict[str, Any] | None:
-        """The planned power cut being prepared for or under way, else the next one (from the calendar last read)."""
+        """The planned power cut being prepared for or under way, else the next one (from the calendar or the operator's list last read)."""
         s, w = self.settings, self._advice_weather
-        if not s.outage_calendar or w.get("outages_for") != s.outage_calendar:
-            return None
-        return outage_window(w.get("outages") or [], dt_util.now(), s.outage_lead_h)
+        spans = list(w.get("outages") or []) if s.outage_calendar and w.get("outages_for") == s.outage_calendar else []
+        return outage_window(spans + self._listed_cuts(), dt_util.now(), s.outage_lead_h)      # (and those the operator lists, #1440)
 
     def _outage_on(self) -> bool:
         o = self._outage()
@@ -451,7 +451,8 @@ class AdviceMixin:
         alerts = (s.weekly_digest or s.monthly_report or s.clock_change_notify or s.notify_full or bool(s.notify_low_pct) or s.notify_cheap_soon
                   or s.daily_summary_time is not None or s.peak_import_notify or s.base_load_watch or s.cross_charge_watch
                   or bool(s.full_charge_days) or s.idle_drain_notify or bool(s.warn_country and s.warn_notify)
-                  or s.lightning and s.lightning_notify)
+                  or s.lightning and s.lightning_notify
+                  or bool(s.dno and s.dno_postcode and s.dno_notify) or s.outage_claim)
         if alerts and not s.notify_service and not s.pushover_on and not getattr(s, "notify_routes", None):
             names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if n not in NOT_PHONES)
             names = names or sorted(st.entity_id[7:] for st in self.hass.states.async_all("notify") if st.state != "unavailable")     # (#1092)
@@ -578,7 +579,7 @@ class AdviceMixin:
                                    **self.appliance_runs.view(e)} for e in s.appliance_energy_entities}
             if self.frost_view:
                 out["frost"] = self.frost_view
-            if s.outage_calendar:
+            if s.outage_calendar or s.dno_prepare:
                 out["outage"] = self._outage()
             if s.storm_number_entity:
                 out["storm"] = {"entity": s.storm_number_entity, "value": self._storm_value(), "on": self._storm_number_on(),

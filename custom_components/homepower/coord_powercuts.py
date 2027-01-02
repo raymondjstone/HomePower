@@ -14,11 +14,13 @@ from homeassistant.util import dt as dt_util
 
 from .const import POWERCUTS_KEY, STORAGE_VERSION
 from .coord_base import _LOGGER
-from .core import localmap, powercuts as pc, sectors as sc
+from .core import cutnews, localmap, powercuts as pc, sectors as sc
 from .core.serde import ValidationError
 from .drivers.local_http import err_words, read_capped
 
 if TYPE_CHECKING:
+    from collections.abc import Awaitable, Callable
+
     from homeassistant.core import HomeAssistant
     from homeassistant.helpers.storage import Store
 
@@ -43,6 +45,10 @@ class PowerCutsMixin:
         hass: HomeAssistant
         settings: AppSettings
         _closing: bool
+        _restored_sent: set[str]
+        _quiet_held: dict[str, tuple[str, bool]]
+        _log: Callable[[str, str], None]
+        _notify: Callable[[str, str, bool], Awaitable[None]]
 
     def _init_powercuts(self) -> None:
         self._pc: dict[str, dict[str, Any]] = {}             # {operator: {asked, received, error, cuts}}
@@ -51,6 +57,10 @@ class PowerCutsMixin:
         self._pc_all: tuple[tuple[str, str, float], list[dict[str, Any]]] | None = None      # the whole list as shown, and which one it is
         self._pc_placed: tuple[tuple[Any, ...], dict[str, Any]] | None = None      # what the map shows, and of which list
         self._pc_outline: tuple[tuple[Any, ...], dict[str, Any]] | None = None
+        self._pc_home: tuple[tuple[Any, ...], tuple[list[pc.Cut], list[pc.Cut]]] | None = None      # those for the postcode and near it, and of which list
+        self._pc_told: dict[str, cutnews.Told] = {}          # what the user was told of (#1439), by the message's key ...
+        self._pc_told_for = ""                               # ... and the operator and postcode it was for
+        self._pc_followed: tuple[Any, ...] | None = None     # the list it was last told from
 
     def _pc_dno(self) -> str:
         """The operator to ask; "" while the feature is off (no operator, or neither a postcode nor every cut wanted)."""
@@ -63,9 +73,9 @@ class PowerCutsMixin:
     async def _refresh_powercuts(self, manual: bool = False) -> None:
         """Each cycle: ask the operator when an hour has passed. `manual`: the Refresh button, when a minute has."""
         dno = self._pc_dno()
-        if not dno:
-            if manual:
-                raise ValidationError("save your network operator first, with your postcode or the option to show every cut")
+        if not dno and manual:
+            raise ValidationError("save your network operator first, with your postcode or the option to show every cut")
+        if not dno and not self._pc_told:
             return
         if self._pc_busy:
             if manual:
@@ -73,36 +83,105 @@ class PowerCutsMixin:
             return
         self._pc_busy = True
         try:
-            if self._pc_store is None:
-                from homeassistant.helpers.storage import Store
-
-                store: Store[dict[str, Any]] = Store(self.hass, STORAGE_VERSION, POWERCUTS_KEY)
-                try:
-                    self._pc = pc.stored(await store.async_load())
-                except Exception:  # noqa: BLE001 - a damaged file: the list is simply read again
-                    _LOGGER.debug("the kept power cuts could not be read", exc_info=True)
-                self._pc_store = store
-            now = _time.time()
-            if manual:
-                if (wait := pc.wait_s(self._pc_last(), now, pc.MANUAL_S)) > 0:
-                    raise ValidationError(f"the list was asked for less than a minute ago: try again in {int(wait) + 1} s")
-            elif pc.wait_s(self._pc[dno]["asked"] if dno in self._pc else None, now, pc.AUTO_S) > 0:
+            if not dno:                                      # switched off: what it put up is taken down
+                await self._pc_take_down()
                 return
-            row = self._pc.setdefault(dno, {"asked": now, "received": None, "error": "", "cuts": []})
-            row["asked"] = now
-            await self._pc_store.async_save(self._pc)        # before asking: a restart half way does not ask again
             try:
-                pages = await self._pc_fetch(pc.DNOS[dno])
-                # (off the event loop: the list can be long, and the time zone is read from a file)
-                row["cuts"] = await self.hass.async_add_executor_job(pc.parse, dno, pages)
-                row["received"], row["error"] = _time.time(), ""
-            except Exception as err:  # noqa: BLE001 - said in the panel beside the last list; asked again in an hour
-                _LOGGER.debug("the power cuts could not be read from %s", dno, exc_info=True)
-                row["error"] = err_words(err)
-            if not self._closing:          # (removed while the operator was answering the button: its erased file stays erased)
-                await self._pc_store.async_save(self._pc)
+                await self._pc_look(dno, manual)
+            finally:
+                await self._pc_tell(dno)
         finally:
             self._pc_busy = False
+
+    async def _pc_look(self, dno: str, manual: bool) -> None:
+        """Read the list when its time has come."""
+        if self._pc_store is None:
+            from homeassistant.helpers.storage import Store
+
+            store: Store[dict[str, Any]] = Store(self.hass, STORAGE_VERSION, POWERCUTS_KEY)
+            try:
+                kept = await store.async_load()
+                self._pc = pc.stored(kept)
+                self._pc_told, self._pc_told_for = cutnews.stored((kept or {}).get("told")), str((kept or {}).get("told_for") or "")
+            except Exception:  # noqa: BLE001 - a damaged file: the list is simply read again
+                _LOGGER.debug("the kept power cuts could not be read", exc_info=True)
+            self._pc_store = store
+        now = _time.time()
+        if manual:
+            if (wait := pc.wait_s(self._pc_last(), now, pc.MANUAL_S)) > 0:
+                raise ValidationError(f"the list was asked for less than a minute ago: try again in {int(wait) + 1} s")
+        elif pc.wait_s(self._pc[dno]["asked"] if dno in self._pc else None, now, pc.AUTO_S) > 0:
+            return
+        row = self._pc.setdefault(dno, {"asked": now, "received": None, "error": "", "cuts": []})
+        row["asked"] = now
+        await self._pc_save()                            # before asking: a restart half way does not ask again
+        try:
+            pages = await self._pc_fetch(pc.DNOS[dno])
+            # (off the event loop: the list can be long, and the time zone is read from a file)
+            row["cuts"] = await self.hass.async_add_executor_job(pc.parse, dno, pages)
+            row["received"], row["error"] = _time.time(), ""
+        except Exception as err:  # noqa: BLE001 - said in the panel beside the last list; asked again in an hour
+            _LOGGER.debug("the power cuts could not be read from %s", dno, exc_info=True)
+            row["error"] = err_words(err)
+        await self._pc_save()
+
+    async def _pc_save(self) -> None:
+        if self._pc_store is not None and not self._closing:      # (removed while the operator was answering the button: its erased file stays erased)
+            told = {"told": self._pc_told, "told_for": self._pc_told_for} if self._pc_told else {}
+            await self._pc_store.async_save({**self._pc, **told})
+
+    def _pc_split(self) -> tuple[list[pc.Cut], list[pc.Cut]]:
+        """(the cuts listed for the postcode, the others in its district), looked for again only in another list."""
+        dno, home = self._pc_dno(), self.settings.dno_postcode
+        row = self._pc.get(dno)
+        if not home or row is None or row["received"] is None:
+            return [], []
+        key = (dno, row["received"], home)
+        if self._pc_home is None or self._pc_home[0] != key:
+            self._pc_home = (key, pc.match(row["cuts"], home))
+        return self._pc_home[1]
+
+    def _pc_mine(self) -> list[pc.Cut]:
+        return self._pc_split()[0]
+
+    async def _pc_take_down(self) -> None:
+        """Messages switched off, or another postcode: those on screen are taken down, with nothing to say."""
+        keys, self._pc_told = list(self._pc_told), {}
+        self._pc_followed = None
+        if keys:
+            await self._pc_save()
+        for key in keys:
+            await self._notify(key, "", False)
+
+    async def _pc_tell(self, dno: str) -> None:
+        """A message when a power cut is listed for the postcode, when its times change and when it is gone (core/cutnews.py)."""
+        s, what = self.settings, f"{dno} {self.settings.dno_postcode}"
+        on = s.dno_notify and bool(s.dno_postcode)
+        if self._pc_told and (not on or self._pc_told_for != what):
+            await self._pc_take_down()
+        row = self._pc.get(dno)
+        from homeassistant.core import CoreState          # (here: the tests' stand-in for Home Assistant has none)
+        # (while Home Assistant starts, the phone's notify service may not be there yet: told a little later)
+        if not on or self._closing or row is None or row["received"] is None or self.hass.state is not CoreState.running:
+            return
+        first, mark = self._pc_followed is None, (what, row["received"])
+        if self._pc_followed == mark:
+            return
+        self._pc_followed, self._pc_told_for = mark, what
+        before = {k: dict(c) for k, c in self._pc_told.items()}
+        news = cutnews.follow(self._pc_told, self._pc_mine(), pc.DNOS[dno].name, dt_util.now(), dt_util.DEFAULT_TIME_ZONE)
+        if before != self._pc_told:
+            await self._pc_save()                            # before sending: a restart half way does not send again
+        for line in news.log:                                # (the log may be shared: not the postcode)
+            self._log("events", line)
+        for key, text, raised in news.say:
+            if raised:
+                self._restored_sent.discard(key)             # (news, not the message from before a restart)
+            await self._notify(key, text, raised)
+        for key, text in news.standing if first else []:     # Home Assistant forgets what is on screen at a restart
+            if key not in self._quiet_held:
+                self._restored_sent.add(key)                 # (the phone has had it)
+            await self._notify(key, text, True)
 
     async def _pc_fetch(self, dno: pc.Dno) -> list[bytes]:
         """The operator's list; page by page where it is posted for, all of it or nothing (half a list could hide the cut)."""
@@ -191,7 +270,7 @@ class PowerCutsMixin:
             # the count is of the part chosen, also where the list itself is not shown (#1428)
             out.update(old=_time.time() - got > pc.OLD_S, total=len(self._pc_all[1]), part=pc.PARTS[part].name if part else "")
             if self.settings.dno_postcode:
-                mine, near = pc.match(row["cuts"], self.settings.dno_postcode)
+                mine, near = self._pc_split()
                 out.update(status=pc.status(mine, near), cuts=[shown(c) for c in mine], near=[shown(c) for c in near[:pc.NEAR_SHOWN]], near_count=len(near))
             if self.settings.dno_all:
                 out.update(all=self._pc_all[1])

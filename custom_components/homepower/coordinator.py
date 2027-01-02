@@ -62,6 +62,7 @@ from .coord_extras import ExtrasMixin
 from .coord_more import MoreMixin
 from .coord_meteoalarm import WeatherWarningsMixin
 from .coord_lightning import LightningMixin
+from .coord_outage import OutageMixin
 from .coord_powercuts import PowerCutsMixin
 from .coord_updates import UpdatesMixin
 
@@ -92,7 +93,7 @@ def _reports(act: Actual) -> str:
     return f"the battery reports {act.mode.value}" if act.mode else "the battery does not say its mode"
 
 
-class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, MoreMixin, UpdatesMixin, PowerCutsMixin, WeatherWarningsMixin, LightningMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, MoreMixin, UpdatesMixin, PowerCutsMixin, WeatherWarningsMixin, LightningMixin, OutageMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -194,6 +195,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._init_advice(getattr(manager, "advice_data", None))    # optional advice and extras (coord_advice, #256-#263)
         self._init_powercuts()                                       # power cuts the network operator lists (coord_powercuts, #886)
         self._init_lightning()                                       # recent lightning (coord_lightning, #1429)
+        self.free_now = False                                        # a free electricity session is running (#1442) ...
+        self.free_next: tuple[datetime, datetime] | None = None      # ... or comes next
+        self._init_outage()                                          # ready for a power cut, and through one (coord_outage, #1440, #1443, #1444)
+        self._fc_learnt: tuple[str, dict[str, Any]] | None = None    # how much of the solar forecast to count on, and the day it was worked out (#1445)
         self._init_warnings()                                        # official weather warnings (coord_meteoalarm, #1358)
         self._init_updates()                                         # HomePower's own updates in the panel (coord_updates, #281)
         from .core.trial import load as load_trials
@@ -265,12 +270,19 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def backup_active(self) -> bool:
         return self.manager.backup or bool(self.backup_by())
 
+    def _free_room(self, now: datetime, actuals: dict[str, Actual], rates: RateTable | None, floor: int) -> dict[str, int]:
+        try:
+            return self._free_ceilings(now, actuals, rates, floor)
+        except Exception:  # noqa: BLE001 - without it the batteries are only charged as they would have been
+            self._log_failure("free session", "could not work out the room for the free electricity session")
+            return {}
+
     def backup_by(self) -> str | None:
-        """What other than the user's own switch has backup mode on: "storm" (a storm entity or number) or "outage" (a
-        planned power cut, #293); None when nothing does. The panel says so, as switching it off there would not end it."""
+        """What other than the user's own switch has backup mode on: "storm" (a storm entity or number), "outage" (a
+        planned power cut, #293) or "warning" (an official weather warning, #1440); None when nothing does. The panel says so, as switching it off there would not end it."""
         if self._storm_entity_on() or self._storm_number_on():
             return "storm"
-        return "outage" if self._outage_on() else None
+        return "outage" if self._outage_on() else "warning" if self._warning_on() else None
 
     @property
     def away(self) -> bool:
@@ -853,7 +865,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                           ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
                           ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus),
                           ("price lists", self._refresh_price_lists), ("power cuts", self._refresh_powercuts),
-                          ("weather warnings", self._refresh_warnings), ("lightning", self._refresh_lightning)):
+                          ("weather warnings", self._refresh_warnings), ("lightning", self._refresh_lightning), ("grid down", self._refresh_outage)):
             asked[name] = cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         if not self._started:
             # the first decisions wait a little for what they are planned with: decided without the prices or the forecast, a
@@ -897,6 +909,11 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self.grid_event = event
             self._log("events", "grid event ended" if not event else "grid event started: "
                       + ("batteries discharge and nothing charges from the grid" if self._sends() else "nothing is sent to the batteries"))
+        free = self._free_on()
+        if free != self.free_now:
+            self.free_now = free
+            self._log("events", "free electricity session ended" if not free else "free electricity session started: "
+                      + ("the batteries charge from the grid" if self._sends() else "nothing is sent to the batteries"))
         # (what is shown, recorded and warned about stays the reading itself)
         level = {did: self._steady.reading(did, act, mono) for did, act in actuals.items()}
         reserve_floor, backup = max(self._forecast_floor(now), self._frost_floor(now)), self.backup_active
@@ -937,6 +954,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             export_better=self._export_better(rates, now),
             dispatching=self._dispatching(), carbon_at=self._carbon_lookup(),
             solar_ceiling=self._solar_ceilings(now, actuals, rates),
+            free_ceiling=self._free_room(now, actuals, rates, reserve_floor), free_now=free,
             efficiency={a.config.device_id: charge_efficiency(self.health.overall(a.config.device_id, RECENT_WEEKS)) for a in adapters},
             given={a.config.device_id: self._one_way(a.config.device_id) for a in adapters},
             round_trip=self._round_trip(),

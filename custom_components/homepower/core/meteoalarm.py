@@ -113,6 +113,7 @@ COUNTRY_NAMES = {k: c.name for k, c in COUNTRIES.items()}        # as Settings l
 LEVELS = {2: "yellow", 3: "orange", 4: "red"}
 TYPES = {1: "wind", 2: "snow and ice", 3: "thunderstorms", 4: "fog", 5: "high temperatures", 6: "low temperatures", 7: "coastal conditions",
          8: "forest fire", 9: "avalanches", 10: "rain", 12: "flooding", 13: "rain and flooding"}
+LINES_DOWN = frozenset({1, 2, 3, 7, 10, 12, 13})      # those that can cut the power: not heat, cold, fog, fire or avalanches
 _TYPE_WORDS = {"wind": 1, "snow-ice": 2, "thunderstorm": 3, "fog": 4, "high-temperature": 5, "low-temperature": 6, "coastalevent": 7,
                "forest-fire": 8, "forestfire": 8, "avalanches": 9, "rain": 10, "flooding": 12, "rain-flood": 13}      # in a short feed's titles
 _COLOURS = {"green": 1, "yellow": 2, "orange": 3, "red": 4}

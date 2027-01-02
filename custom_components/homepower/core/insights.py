@@ -526,9 +526,20 @@ class GridEvents:
     def outages_since(self, cutoff_iso: str, now: datetime) -> tuple[int, float]:
         """(number of outages, total minutes) since `cutoff_iso`, with batteries that saw the same outage counted once:
         overlapping reports are merged, so two batteries do not double the figures."""
-        spans = []
+        merged = self._merged(cutoff_iso, now)
+        return len(merged), sum((b - a).total_seconds() for a, b in merged) / 60
+
+    def spans(self, cutoff_iso: str, now: datetime) -> list[tuple[datetime, datetime]]:
+        """The outages since `cutoff_iso` that are over, merged, in order."""
+        running = [datetime.fromisoformat(e["start"]) for e in self.events if not e.get("end")]
+        return [(a, b) for a, b in self._merged(cutoff_iso, now) if not any(a <= t <= b for t in running)]
+
+    def _merged(self, cutoff_iso: str, now: datetime) -> list[tuple[datetime, datetime]]:
+        if not self.events:
+            return []
+        spans, cutoff = [], datetime.fromisoformat(cutoff_iso)
         for e in self.events:
-            if e.get("start", "") < cutoff_iso:
+            if datetime.fromisoformat(e["start"]) < cutoff:
                 continue
             a = datetime.fromisoformat(e["start"])             # (each one read when loaded: a time with its zone)
             b = datetime.fromisoformat(e["end"]) if e.get("end") else now
@@ -540,7 +551,7 @@ class GridEvents:
                 merged[-1][1] = max(merged[-1][1], b)
             else:
                 merged.append([a, b])
-        return len(merged), sum((b - a).total_seconds() for a, b in merged) / 60
+        return [(a, b) for a, b in merged]
 
     def view(self, n: int = 20) -> list[dict[str, Any]]:
         return list(reversed(self.events[-n:]))

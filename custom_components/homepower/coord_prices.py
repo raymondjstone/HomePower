@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import time as _time
+from collections.abc import Iterable
 from datetime import datetime, timedelta, timezone
 
 from homeassistant.util import dt as dt_util
@@ -25,6 +26,7 @@ from .coord_base import _LOGGER, TARIFF_REFRESH_S, TARIFF_HISTORY_DAYS, _real, a
 BANDS_EVERY_S = 3600          # the tariff's levels from the price history (#280) are worked out again this often
 PRICES_EVERY_S = 3600          # a price list asked for by an action (#811): again after this long
 PRICES_RETRY_S = 300           # and after this long when there was none
+FREE_HOUSE_W = 400             # what the house is taken to use where that is not learnt yet, or beside charging at an import limit (#1442)
 EVENT_LOST_S = 600             # a running grid event whose entity drops out still runs for this long (#803)
 WHOLE_DAY_S = 20 * 3600        # prices covering this long tell their unit by themselves
 LARGE_UNITS = ("£", "gbp", "€", "eur", "$", "usd", "chf", "fr", "fr.", "a$", "aud", "nz$", "nzd", "c$", "cad")   # a kWh never costs 5 of these
@@ -189,6 +191,8 @@ class PricesMixin:
         hass: HomeAssistant
         health: Health
         profile: LoadProfile
+        free_next: tuple[datetime, datetime] | None
+        free_now: bool
         _full_goal: Any
         settings: AppSettings
         usage: UsageHistory
@@ -711,10 +715,25 @@ class PricesMixin:
 
     def _event_windows(self) -> list[Any]:
         """Start and end of the events the chosen entities describe (a calendar, the Octopus saving-session entities...)."""
+        return self._session_windows(self._event_entities())
+
+    def _free_windows(self) -> list[Any]:
+        """Start and end of the free electricity sessions (#1442)."""
+        return self._session_windows(self.settings.free_entities)
+
+    def _free_view(self) -> dict[str, Any] | None:
+        """For the panel: whether a session runs, and when the next one starts and ends; None with no entity chosen."""
+        if not self.settings.free_entities:
+            return None
+        nxt = self.free_next
+        return {"on": self.free_now, "start": nxt[0].isoformat() if nxt else None, "end": nxt[1].isoformat() if nxt else None,
+                "known": any(self.hass.states.get(e) is not None for e in self.settings.free_entities)}
+
+    def _session_windows(self, entities: Iterable[str]) -> list[Any]:
         from .core.events import event_windows
 
         out = []
-        for ent in self._event_entities():
+        for ent in entities:
             st = self.hass.states.get(ent)
             if st is not None:
                 out += event_windows(dict(st.attributes), dt_util.DEFAULT_TIME_ZONE)
@@ -843,10 +862,17 @@ class PricesMixin:
     def _grid_event_on(self) -> bool:
         """Is a demand-flexibility event running (a saving session)? Any of the chosen entities on: a binary sensor, a calendar
         while one of its events runs, or an input_boolean. One that drops out during its event still counts for EVENT_LOST_S (#803)."""
+        return self._session_on(self._event_entities())
+
+    def _free_on(self) -> bool:
+        """Is a free electricity session running? Told as a grid event is."""
+        return bool(self.settings.free_entities) and self._session_on(self.settings.free_entities)
+
+    def _session_on(self, entities: Iterable[str]) -> bool:
         from .core.events import all_day
 
         on, mono = False, _time.monotonic()
-        for e in self._event_entities():
+        for e in entities:
             st = self.hass.states.get(e)
             if st is not None and st.state == "on" and not all_day(dict(st.attributes)):
                 self._event_seen[e] = mono
@@ -858,7 +884,31 @@ class PricesMixin:
         if on:
             return True
         now = dt_util.now()          # an entity that lists the events (not on / off): one of them is running now
-        return any(s <= now < e for s, e in self._event_windows())
+        return any(s <= now < e for s, e in self._session_windows(entities))
+
+    def _free_ceilings(self, now: datetime, actuals: dict[str, Any], rates: RateTable | None, floor_pct: int) -> dict[str, int]:
+        """How full each battery may be bought before the next free electricity session (core/freepower.py); none while one runs."""
+        from .core import freepower
+
+        nxt = freepower.coming(self._free_windows(), now)
+        self.free_next = nxt
+        if nxt is None or nxt[0] <= now:
+            return {}
+        # the charge ends with the cheap hours before the session; without any, it may end at any time from now
+        t0 = rates.next_cheap_end(now) if rates is not None and rates.windows else None
+        t0 = now if t0 is None or t0 >= nxt[0] else t0
+        hours = (nxt[0] - t0).total_seconds() / 3600
+        use = self.profile.expected_wh(t0, hours)
+        use = FREE_HOUSE_W * hours if use is None else use
+        if (sun := self._sun_ahead(now)) is not None:
+            use -= sun(t0, hours)
+        limit = self.settings.engine.import_limit_w
+        cells = {}
+        for a in self.adapters:
+            did, c, act = a.config.device_id, a.config.caps, actuals.get(a.config.device_id)
+            if act is not None and act.online and a.config.extra.get("control_enabled", True) and c.max_charge_w > 0:
+                cells[did] = freepower.Battery(c.capacity_wh, c.max_charge_w, max(self._floor_pct(a), floor_pct), own_charge_limit(act) or 100, self._one_way(did))
+        return freepower.ceilings(cells, *nxt, use, None if not limit else limit - FREE_HOUSE_W)
 
     def _unit(self, rates: RateTable | None) -> str:
         """pence or main units for the prices in use. With "auto" the whole table decides (any price of 5 or more means pence),

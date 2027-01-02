@@ -392,6 +392,27 @@ export default (U) => {
       <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.an_estimate_95_one_way_efficiency")}</p></div>`;
   },
 
+  // What each money setting would save, or saves already (#1441): asked for with the button, as it replays weeks of use.
+  _savingsCard() {
+    if (!(this.data.settings || {}).savings_check) return "";
+    const s = this._savings || {}, cur = esc(this.live.currency || "£"), r = s.result;
+    const name = (k, pct) => ({ cheap_pct: pct ? _t("insights.savings_cheap", { pct }) : _t("insights.savings_cheap_none"), save_for_peak: _t("insights.savings_peak"),
+      hold_for_dearer: _t("insights.savings_dearer"), export_discharge: _t("insights.savings_export") })[k];
+    let res = s.error ? `<div class="err" role="alert">${esc(s.error)}</div>` : "";
+    if (r) {
+      const words = (x) => (Math.abs(x.month) < 0.2 ? _t("insights.savings_same") : x.on ? (x.month > 0 ? _t("insights.savings_has", { p0: U.fmtMoney(cur, x.month) }) : _t("insights.savings_costs", { p0: U.fmtMoney(cur, -x.month) }))
+        : x.month > 0 ? _t("insights.savings_would", { p0: U.fmtMoney(cur, x.month) }) : _t("insights.savings_would_cost", { p0: U.fmtMoney(cur, -x.month) }));
+      const b = r.best, all = ["cheap_pct", "save_for_peak", "hold_for_dearer", "export_discharge"].filter((k) => (k === "cheap_pct" ? b[k] !== r.cheap_pct : b[k] !== undefined && b[k] !== ((r.rows.find((x) => x.key === k) || {}).on)));
+      res = `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.savings_setting")}</th><th>${_t("insights.savings_now")}</th><th>${_t("insights.savings_month")}</th></tr>
+        ${r.rows.map((x) => `<tr><td>${esc(name(x.key, x.pct))}</td><td>${x.key === "cheap_pct" && !x.on ? _t("insights.savings_to", { pct: r.cheap_pct }) : x.on ? _t("insights.savings_on") : _t("insights.savings_off")}</td><td>${words(x)}</td></tr>`).join("")}</table></div>
+        <p style="margin:8px 0"><b>${b.same || b.month < 0.2 ? _t("insights.savings_best_now") : _t("insights.savings_best", { p0: U.fmtMoney(cur, b.month) })}</b>${b.same || b.month < 0.2 ? "" : ` ${all.map((k) => esc(k === "cheap_pct" || b[k] ? name(k, b.cheap_pct) : _t("insights.savings_switch_off", { p0: name(k) }))).join("; ")}.`}</p>
+        <p class="sub">${_t("insights.savings_from", { days: r.days, tariff: esc(r.tariff) })}</p>`;
+    }
+    return `<div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:piggy-bank-outline"></ha-icon>${_t("insights.savings_title")}</h2>
+      <p class="sub" style="font-size:12px;color:var(--secondary-text-color);margin-top:0">${_t("insights.savings_lead")}</p>
+      <button class="btn pri" data-act="savings-run"${s.busy ? " disabled" : ""}>${s.busy ? _t("insights.savings_busy") : _t("insights.savings_run")}</button>${res ? `<div style="margin-top:10px">${res}</div>` : ""}</div>`;
+  },
+
   _trendCard() {
     const tr = this.live.trend || {};
     const has = (d, i) => ((tr[d.device_id] || {}).days || []).some((r) => r[i] != null);
@@ -563,7 +584,7 @@ export default (U) => {
         ${L.daily && L.daily.self_consumption != null ? tile(_t("insights.solar_used_at_home_today"), `${L.daily.self_consumption}%`, _t("insights.not_exported_to_the_grid")) : ""}
         ${L.daily && L.daily.cheap_share != null ? tile(_t("insights.cheap_rate_share_today"), `${L.daily.cheap_share}%`, _t("insights.of_the_grid_energy_you_imported")) : ""}
         ${L.export && L.export.price_now != null && L.export.buyback != null ? tile(_t("insights.exporting_now_pays"), U.fmtPrice(cur, L.export.price_now), _t("insights.buying_back_costs", { cur: "", p0: U.fmtPrice(cur, L.export.buyback), p1: L.export.pays ? _t("insights.worth_exporting") : "", p2: L.export.on ? "" : _t("insights.paid_export_is_off") })) : ""}
-      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._energyCheckCard()}${this._readingsCard()}${this._energyGuideCard()}${this._controlReportCard()}${this._planCard()}${this._shadowCard()}${this._adviceCards()}${this._monthlyCard()}${this._trendCard()}${this._gridEventsCard()}${this._whatifCard()}
+      </div>${this._solarForecastCard()}${this._tariffCard(cur)}${this._solarStringsCard()}${this._healthCard()}${this._energyCheckCard()}${this._readingsCard()}${this._energyGuideCard()}${this._controlReportCard()}${this._planCard()}${this._shadowCard()}${this._adviceCards()}${this._monthlyCard()}${this._trendCard()}${this._gridEventsCard()}${this._savingsCard()}${this._whatifCard()}
       <div class="card" style="margin-top:16px"><h2><ha-icon icon="mdi:battery-sync"></ha-icon>${_t("insights.batteries_since_homepower_started_recording")}</h2>
         <div class="tblw"><table class="tbl"><tr><th>${_t("insights.battery")}</th><th>${_t("insights.charged")}</th><th>${_t("insights.discharged")}</th><th>${_t("insights.round_trip")}</th><th>${_t("insights.cycles")}</th></tr>${rows || ""}</table></div>
         <p class="sub" style="font-size:12px;color:var(--secondary-text-color)">${_t("insights.these_are_also_home_assistant_sensors")}</p></div>

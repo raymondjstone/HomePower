@@ -19,9 +19,10 @@ ENTITY_SETTINGS = (
     ("voltage_entity", "Grid voltage sensor"), ("divert_power_entity", "Diverter power number"),
     ("appliance_energy_entities", "Appliance sensors"), ("bill_kwh_entity", "Bill check import sensor"),
     ("bill_cost_entity", "Bill check cost sensor"), ("heat_entities", "Heating and hot water entities"),
+    ("free_entities", "Free electricity session entity"), ("shed_entities", "Switches for when the grid is down"),
 )
-PANEL_KEY = {"grid_entity": "grid_import_entity"}      # a setting's name here -> its key in the panel's Settings, where they differ
-LIST_SETTINGS = ("event_entity", "heat_entities")      # a comma-separated list of entities: each is looked for on its own (as is a list)
+PANEL_KEY = {"grid_entity": "grid_import_entity", "free_entities": "free_entity"}      # a setting's name here -> its key in the panel's Settings, where they differ
+LIST_SETTINGS = ("event_entity", "heat_entities", "free_entities", "shed_entities")      # a comma-separated list of entities: each is looked for on its own (as is a list)
 
 
 @dataclass(frozen=True)
@@ -169,10 +170,14 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_dno", "Power cuts have no network operator",
                         "Your postcode is set, but not which network operator to ask, so no power cuts are looked for. Pick it in "
                         "Settings > Power cuts (UK only), or clear the postcode.", "dno"))
-    if (s.warn_notify or s.warn_place or s.warn_all) and not s.warn_country:
+    if (s.warn_notify or s.warn_place or s.warn_all or s.warn_prepare) and not s.warn_country:
         out.append(Idle("idle_warnings", "Weather warnings have no country",
                         "Weather warnings are set up, but not which country's to read, so none are looked for. Pick it in Settings > Weather "
                         "warnings, or switch the rest off.", "warn_country"))
+    if (s.dno_notify or s.dno_prepare) and not (s.dno and s.dno_postcode):
+        out.append(Idle("idle_dno_home", "Power cuts for your postcode have none to look for",
+                        "Messages or backup mode for the power cuts listed for your postcode are on, but they need both your postcode and your "
+                        "network operator. Fill them in in Settings > Power cuts (UK only), or switch the two off.", "dno" if s.dno_postcode else "dno_postcode"))
     if s.lightning_notify and not s.lightning:
         out.append(Idle("idle_lightning", "Lightning messages need the Lightning tab",
                         "Messages about lightning near your home are on, but the Lightning tab is not, so none is looked for. Switch it on in "

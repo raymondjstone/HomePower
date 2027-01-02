@@ -695,6 +695,18 @@ Octopus Energy saving-session sensor or event entity; a plain on/off helper cann
 goal charges the batteries to that level in the cheapest half-hours before it starts, so there is more to sell during the
 session. It is not held back by *leave room for the solar forecast*, since the energy is meant to go out during the event.
 
+### Free electricity sessions
+
+Settings > Prices > Free electricity sessions (#1442, off until an entity is filled in): one or more entities that show when electricity is
+free, such as the calendar or the events entity of the Octopus Energy integration for its free electricity (Power Up) sessions.
+
+- **During** a session every battery that can be told to charges from the grid at full power, within your import limit, and a full one is
+  held so that the house uses the grid. Manual overrides, backup mode, grid events and your schedules still come first.
+- **Before** one that starts within a day, the charge bought from the grid stops short, so that there is room for what the session can
+  bring, less what the house is likely to use until then. It never stops below the batteries' minimum and that use.
+- Suppliers give only what you use **above your usual** for nothing, so HomePower still counts costs and savings at your normal prices: what it
+  shows for such a day is on the low side.
+
 ## Grid reading
 
 Peak shaving, the export limit, solar-only charging, the zero-import battery and savings need to know what the house is
@@ -1133,6 +1145,11 @@ For the power second by second, a Glow display or Glow Stick paired with the met
 - **How much of the forecast to use** (Settings > Solar forecast, 100% by default): 75% means HomePower plans with three
   quarters of every forecast figure, for room for solar, goals, the dull-day reserve and the Overview tile. The Insights
   comparison keeps the forecast as given, so its percentage shows what to set.
+- **Learn that percentage from my own panels** (Settings > Solar forecast, off by default, #1445): HomePower compares the forecast as first
+  seen each day with the solar measured over the last six weeks, leaves out the few days furthest off, and uses what it finds (between 50%
+  and 130%) in place of the typed percentage. It needs 10 days; until then the typed one is used. Settings shows what is in use. Leave it
+  off if your panels are often turned down because the batteries are full and nothing may be exported: they would seem to give less than
+  they can.
 - **Solar forecast for goals:** a goal can also charge less when the solar after its deadline is forecast to be good (a goal
   due before sunset uses that day's forecast; one due after sunset, the next day's), using the share of forecast solar that reaches the battery. The forecast is the sensor you pick, or
   else Forecast.Solar / Solcast / Open-Meteo, found automatically.
@@ -1336,6 +1353,12 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **If the grid went down now (Overview):** how long the batteries could run the house: the usable energy (above each battery's minimum, its own backup reserve included, as a power cut is what that is for: the note says how much that is) against your learned usual use for the coming hours, or the current load until that is learned, the sockets on the batteries' backup ports included. What the batteries lose on the way out is taken off, once their round trip has been measured. It ignores solar, so it is the cautious figure. It also assumes the batteries can power the house in a power cut: a plug-in battery powers only its own backup (EPS) sockets then, so while any battery is not marked *Its backup (EPS) sockets power the house* the figure says so. The same estimate is added to the grid-down alert.
 - **Why it did that (Diagnostics):** each time a battery's instruction changes, HomePower keeps what it was told, the reason, and the readings behind it (charge level, grid power, price, cheap rate, backup / away / pause, solar forecast, reserve floor, room-for-solar limit); what was only planned (a monitor-only battery, paused, a test run) is marked as not sent. Click one to open it.
 - **What if I changed the battery settings? (Insights):** HomePower now also records your house load and solar every half-hour. Once it has at least 3 days it replays them through a simple battery model on the first tariff in Compare tariffs, with two sets of reserve and cheap-rate top-up percentages side by side, and shows the cost difference. The what-if side can also add battery capacity (kWh, with power in proportion: another battery like yours) and scale the solar (150 % = half as much again), to see what an expansion would have saved. With a top-up set, the house runs from the grid in cheap hours while the battery fills, as HomePower does. It is an estimate (with the losses measured on your batteries, 5% each way until they are; all batteries as one, none of HomePower's other rules).
+- **Which settings would save me money? (Insights, off until switched on in Settings > Prices > Money settings check, #1441):** press *Work it
+  out* and HomePower replays up to 60 days of recorded house load and solar (at least 14) on the first tariff in Compare tariffs, with each money
+  setting changed on its own: charging to 50, 80 or 100% in the cheap hours, *Save the battery for peak hours*, *Keep stored energy for dearer
+  hours* and paid export. It lists what each would save a month, or saves already, the largest first, and the best of them together. It changes
+  nothing. An estimate like the what-if's, with your battery wear and export limit counted; the use to come is taken as the average of those
+  days. Half-hourly prices such as Agile are not in it.
 - **Weekly digest:** tick *Also send a weekly digest* in Settings > Alerts for one message every Monday (at the daily summary time, or 08:00; up to Thursday when Home Assistant was off on Monday): savings, grid use, outages, each battery's round-trip efficiency over the week just ended (left out when that week could not be judged) and health, and any cheaper-tariff flag.
 - **Clocks about to change:** tick *Tell me the day before the clocks change* in Settings > Alerts for a message the day before (at the daily summary time, or 08:00) that says when and by how much, and that your cheap rate times may vary: some meters and tariffs, many Economy 7 ones among them, do not move with the clocks. It lists the cheap hours HomePower goes by, so you can check them. Off by default.
 - **Downloads and charts:** the tariff comparison (with its monthly table) and the grid outage list have a *Download CSV* link, and the temperature and pack balance card draws each battery's daily peak temperature as a line over up to 60 days.
@@ -1683,7 +1706,27 @@ Islands.
 - It is read at most **once an hour**. **Refresh now**, on the tab and in Settings, reads it at once, at most **once a minute**.
   Both show when a list was last received, and why the last look failed if it did. A list more than two hours old is marked as such and never shown as "no power cuts".
 - Being listed does not always mean your home is off, and small cuts may not be listed. No power and nothing listed: call **105**.
-- It informs only: no battery is charged or held because of it. For that, see [Planned power cuts](#advice-and-extras-optional) and backup mode.
+- **Tell me about power cuts listed for my postcode** (#1439, off by default) sends a message when a fault or planned work is listed for
+  your postcode, when its times change by half an hour or more, and when it is no longer listed. The list is read once an hour, so a message
+  can be that late. In [*Who gets which messages*](#messages-and-alerts) they belong to the group `weather`.
+- **Get the batteries ready for planned work** (#1440, off by default) switches backup mode on by itself before planned work listed for your
+  postcode, as many hours ahead as set under Backup & away, and off again when it is over. The batteries are charged to the **backup reserve**
+  set there (50% unless you change it) and kept at it. Without an end in the list, work is taken to last 8 hours (given as a day only, that day).
+  A fault that has begun does not switch it on. With both options off, the tab informs only: no battery is charged or held because of it.
+
+### When the grid is down
+
+In **Settings > Backup & loads > When the grid is down**, both off by default. They need a battery that reports the grid being down, such as the
+Anker X1.
+
+- **Switch these off** (#1443): switches (`switch.*`, `input_boolean.*`) for what you can do without, so that the batteries last longer. They go
+  off once the grid has been down for about 15 seconds. Those that were on are switched on again a minute after it is back, also when Home
+  Assistant was restarted meanwhile. One you switch on yourself during the power cut is left on. Not the socket a battery is plugged into, nor
+  your router's.
+- **Remind me of compensation** (#1444): a message with the times after a power cut of 12 hours or more, which your network operator normally
+  has to pay for (24 hours where 5,000 or more homes were off or in a severe storm, 48 in the very worst). That payment should come by itself;
+  the one for more than four power cuts of 3 hours or more in a year to 31 March has to be asked for, and the message says so when you get there.
+  England, Scotland and Wales only, by [Ofgem's rules](https://www.ofgem.gov.uk/power-cuts) as they stood in January 2027.
 
 UK Power Networks' list is its [Live Faults](https://ukpowernetworks.opendatasoft.com/explore/dataset/ukpn-live-faults/) open data (CC BY 4.0). The postcode areas are made from
 Ordnance Survey's [Code-Point Open](https://osdatahub.os.uk/downloads/open/CodePointOpen) (Open Government Licence): contains OS data © Crown
@@ -1731,8 +1774,10 @@ notify service, and by **Pushover** if *Also send alerts to Pushover* is on. To 
   another of its kind, no lower in level, covers the same hours: for your home nothing has changed.
 - Quiet hours hold them like other messages, except a **red** warning, which is sent at once.
 
-They inform only: no battery is charged or held because of one. For that, see
-backup mode's storm entity under [Modes, scenes and overrides](#modes-scenes-and-overrides).
+**Get the batteries ready for an orange or red warning** (#1440, off by default) switches backup mode on by itself before a warning for
+wind, snow and ice, thunderstorms, rain, flooding or the coast, as many hours ahead as set under Backup & away, and off when it ends. Heat,
+cold, fog, forest fire and avalanche warnings do not. Without it, no battery is charged or held because of a warning. Backup mode can also
+follow any entity of yours: see the storm entity under [Modes, scenes and overrides](#modes-scenes-and-overrides).
 
 Source: EUMETNET – MeteoAlarm and the national weather services named on each warning (terms equivalent to CC BY 4.0). Time delays between
 HomePower and www.meteoalarm.org are possible. For the most up-to-date information as published by the participating National
@@ -1778,9 +1823,11 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Tariff & prices | Quick-fill presets, rates sensor, rates unit, standard rate, cheap rate, export price, export prices in the peak and cheap hours, count stored solar at the export price, estimate the cheap period from history, cheap-rate start and end, more cheap periods, peak rate and peak hours, save the battery for peak hours, keep stored energy for dearer hours, but not what the sun brings back first, battery wear per kWh, currency symbol (at first that of Home Assistant's own currency) |
 | Paid export | Export price sensor, discharge to the grid while exporting pays, the lowest charge to export down to |
 | Grid events | Entities that say when a saving session runs (binary sensor, calendar, the Octopus event entity, input_boolean), charge up before the next one |
+| Free electricity sessions | Entities that show when electricity is free: room is left before, and the batteries charge during. See [Free electricity sessions](#free-electricity-sessions) |
+| Money settings check | Show *Which settings would save me money?* on the Insights tab |
 | Compare tariffs | Other tariffs, one per line, priced on your recorded use; your region for today's Octopus prices |
 | Lowest carbon | How much the grid's carbon intensity counts beside the price when goals pick half-hours, the carbon forecast sensor, or National Grid ESO's forecast |
-| Solar forecast | Leave room for the solar forecast, house base load, how much of the forecast to use, tomorrow's forecast sensor (optional), share that reaches the battery (goals) |
+| Solar forecast | Leave room for the solar forecast, house base load, how much of the forecast to use (or learn it from your panels), tomorrow's forecast sensor (optional), share that reaches the battery (goals) |
 | Cold weather | Charge more before a cold day, goals that follow the forecast temperature, the weather entity, the temperature sensors, the weather forecast from the internet |
 | Backup & away | Backup reserve, reserve by solar forecast, entity that turns backup mode on, or a number that does (lightning distance or strikes, a weather entity's gusts: a level below or above), away entity (a binary sensor, a person, or `zone.home`: away while nobody is home), rest level while away |
 | Frost protection | Keep a reserve on nights forecast below a temperature, the frost heater (its power sensor or its switch), its power while switched on. See [Advice and extras](#advice-and-extras-optional) |
@@ -1794,9 +1841,10 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Alerts & heads-ups | Extra notify service, battery full, battery low level, cheap-rate-soon warning and its level, daily summary time, weekly digest, monthly report, clocks about to change, quiet hours for phone messages |
 | Pushover | Send alerts by Pushover, its user key and API token (not needed with Home Assistant's own Pushover integration), device, sound and priority |
 | Solar surplus | The switch to run, export needed (50 W at least; a cleared box means the usual 500 W), minimum home battery charge, a number that follows the spare solar (a diverter's power) |
-| Power cuts (UK only) | Your postcode, your network operator, show every live fault and planned cut, which part of its area to list (SSEN and SP Energy Networks). See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
+| When the grid is down | What to switch off while the batteries run the house, a reminder of compensation after a long power cut. See [When the grid is down](#when-the-grid-is-down) |
+| Power cuts (UK only) | Your postcode, your network operator, messages about cuts for your postcode, backup mode before planned work, show every live fault and planned cut, which part of its area to list (SSEN and SP Energy Networks). See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
 | Lightning | Show the tab, messages, and the distance they start at. See [Lightning](#lightning) |
-| Weather warnings | Your country, where the home is (empty: Home Assistant's home location), show every warning in the country, messages and the level they start at. See [Weather warnings](#weather-warnings) |
+| Weather warnings | Your country, where the home is (empty: Home Assistant's home location), show every warning in the country, messages and the level they start at, backup mode before an orange or red one. See [Weather warnings](#weather-warnings) |
 | EcoFlow | Live feed (see below) |
 | Anker app | Fill blank prices from the rate plan in the app, wait for the battery's own answer when a schedule is saved |
 | Finding batteries | Find batteries automatically (on by default: see [Batteries found automatically](#batteries-found-automatically)) |
