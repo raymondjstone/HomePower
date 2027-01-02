@@ -26,7 +26,7 @@ from ..core.anker_x1_map import alarm_texts
 from ..core.reserve import NO_SWITCH, Reserve, percent
 from .discovery import read_serial
 from .stamp import stamp
-from .modbus import ModbusError, ModbusTcpClient, describe_failure, known_down, detect_word_order, from_i32, to_i32, to_text, to_text_low_first, to_u32
+from .modbus import PASSING, ModbusError, ModbusTcpClient, describe_failure, known_down, detect_word_order, from_i32, to_i32, to_text, to_text_low_first, to_u32
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -364,8 +364,8 @@ class AnkerModbusDriver:
             try:
                 await self._read_rated_w()
             except ModbusError as err:
-                if err.code is None:
-                    self.rated_w = None          # no answer (a moment's timeout): asked again
+                if err.code is None or err.code in PASSING:
+                    self.rated_w = None          # no answer (a moment's timeout, or busy, #1395): asked again
 
     async def _read_rated_w(self) -> None:
         """X1: its rated power (charging) and most active power (discharging), 10124 / 10126 (U32, W); beyond 100 kW is no reading."""

@@ -2340,13 +2340,14 @@ def test_x1_reads_its_state_of_health_with_the_pack_voltages():
     asyncio.run(go())
 
 
-def test_an_x1s_rated_power_is_read_once_and_asked_again_only_when_it_did_not_answer():
+@pytest.mark.parametrize("lost", [ModbusError("timeout"), ModbusError("busy", code=6)])
+def test_an_x1s_rated_power_is_read_once_and_asked_again_only_when_it_did_not_answer(lost):
     """What the setup check compares the saved limits with (#772)."""
     async def go():
         async with fake_anker() as dev:
             dev.put(10124, 6000); dev.put(10126, 6600)
             d = AnkerModbusDriver(cfg(dev.port, house_meter=True))
-            d._order, asked, fail = "big", [], [ModbusError("timeout"), None]
+            d._order, asked, fail = "big", [], [lost, None]
             real = d.client.read_input
 
             async def read_input(addr, n):
