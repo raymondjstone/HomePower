@@ -46,7 +46,6 @@ class PowerCutsMixin:
         settings: AppSettings
         _closing: bool
         _restored_sent: set[str]
-        _quiet_held: dict[str, tuple[str, bool]]
         _log: Callable[[str, str], None]
         _notify: Callable[[str, str, bool], Awaitable[None]]
 
@@ -164,7 +163,7 @@ class PowerCutsMixin:
         # (while Home Assistant starts, the phone's notify service may not be there yet: told a little later)
         if not on or self._closing or row is None or row["received"] is None or self.hass.state is not CoreState.running:
             return
-        first, mark = self._pc_followed is None, (what, row["received"])
+        mark = (what, row["received"])
         if self._pc_followed == mark:
             return
         self._pc_followed, self._pc_told_for = mark, what
@@ -178,10 +177,7 @@ class PowerCutsMixin:
             if raised:
                 self._restored_sent.discard(key)             # (news, not the message from before a restart)
             await self._notify(key, text, raised)
-        for key, text in news.standing if first else []:     # Home Assistant forgets what is on screen at a restart
-            if key not in self._quiet_held:
-                self._restored_sent.add(key)                 # (the phone has had it)
-            await self._notify(key, text, True)
+        self._restored_sent.difference_update(self._pc_told)      # (told before a restart: not shown nor sent again, #1455)
 
     async def _pc_fetch(self, dno: pc.Dno) -> list[bytes]:
         """The operator's list; page by page where it is posted for, all of it or nothing (half a list could hide the cut)."""

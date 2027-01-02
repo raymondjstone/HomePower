@@ -256,7 +256,7 @@ def test_a_new_warning_is_told_once():
     assert raised and text == "Yellow weather warning for wind, from 15:00 Fri 01-01-2027 to 20:00 Fri 01-01-2027: Windy. (UK Met Office, issued 11:00 01-01-2027)"
     assert group_of(key) == "weather" and ":" not in key and news.log == ["Yellow weather warning for wind, from 15:00 Fri 01-01-2027 to 20:00 Fri 01-01-2027"]
     again = tell(told, row())
-    assert again.say == [] and list(told) == [key] and again.standing == [(key, text)] and news.standing == []
+    assert again.say == [] and list(told) == [key]
     (_, text, _), = tell({}, row(kind=0, level=3, expires=None, sender="", sent=None, headline="")).say
     assert text == "Amber weather warning, from 15:00 Fri 01-01-2027: Wind."
     told = {}

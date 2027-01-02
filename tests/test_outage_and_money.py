@@ -37,7 +37,7 @@ def test_a_cut_is_told_once_then_only_what_changes_then_its_end():
     assert group_of(key) == "weather"
     for _ in range(3):
         n = tell(cut(fix="2027-01-04T15:20+00:00"))                                # 20 minutes: not worth a message
-        assert n.say == [] and n.standing[0][0] == key
+        assert n.say == [] and list(told) == [key]
     n = tell(cut(fix="2027-01-04T15:40+00:00"))                                    # small changes add up
     assert n.say[0][0] == key and "power back by 15:40 on 04-01-2027, was 15:00 on 04-01-2027" in n.say[0][1] and n.say[0][2]
     n = tell(cut(fix=None))
@@ -78,7 +78,7 @@ def test_cuts_without_a_reference_and_two_at_once():
     a, b = cut("", True, "2027-01-06T09:00+00:00"), cut("", True, "2027-01-09T09:00+00:00")
     assert len(cn.follow(told, [a, b, cut(""), cut("")], "SP", NOW, UK).say) == 4 and len(told) == 4
     n = cn.follow(told, [cut(""), b, a, cut("")], "SP", NOW, UK)
-    assert n.say == [] and len(n.standing) == 4
+    assert n.say == [] and len(told) == 4
     assert cn._moved("2027-01-06", "2027-01-06T00:00+00:00", UK)                                 # a day, and now an hour
     day = cn.follow({}, [cut("D", True, "2027-01-06")], "ENW", NOW, UK).say[0][1]
     assert "from 06-01-2027." in day

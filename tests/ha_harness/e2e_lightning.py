@@ -162,13 +162,12 @@ async def main():
     assert any("Lightning seen within 30 km" in str(e) for e in coord._snap.events) and not any("north of" in str(e) for e in coord._snap.events)
     await picture(22)
     assert len(sent) == 1
-    # a restart: back on screen, not on the phone again
-    said = dict(shown)
+    # a restart: neither on screen nor on the phone again (#1455)
     shown.clear()
     coord._init_lightning()
     coord._restored_sent = set(coord._quiet_sent)
     await cycle(10)
-    assert shown == said and len(sent) == 1, (shown, sent)
+    assert not shown and len(sent) == 1 and lt.KEY in coord._quiet_sent, (shown, sent)
     await picture(6)
     assert len(sent) == 2 and "has come closer" in sent[1] and len(shown) == 1
     await picture(n=6)

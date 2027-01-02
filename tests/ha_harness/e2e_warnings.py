@@ -170,16 +170,11 @@ async def main():
     assert len(sent) == len(pushed) == len(shown) == 1 and sent[0][1]["message"].startswith("Yellow weather warning for wind, from") and pushed[0][1] is None, (sent, pushed, shown)
     assert "Little Snoring" in sent[0][1]["message"] and not any("Snoring" in str(e) for e in coord._snap.events) and any("Yellow weather warning" in str(e) for e in coord._snap.events)
     await cycle(10)
-    said = dict(shown)
-    shown.clear()                                                      # a restart: back on screen (#1361), not on the phone again
+    shown.clear()                                                      # a restart: told of already, so not again, on screen or on the phone (#1455)
     coord._init_warnings()
     coord._restored_sent = set(coord._quiet_sent)
     await cycle(10)
-    assert len(sent) == len(pushed) == 1 and shown == said
-    shown.clear()
-    await cycle(10)
-    assert not shown                                                   # (once: one put away by hand stays away)
-    shown.update(said)
+    assert len(sent) == len(pushed) == 1 and not shown and not coord._restored_sent, (sent, shown)
     # updated: the same message again only for what matters, in place of the first (and not taken for the one sent before the restart)
     answers[:] = [feed(warning("B", refs="A", start=1.5, end=8.5))]
     await cycle(1800)
@@ -215,7 +210,7 @@ async def main():
     shown.clear()
     coord._init_warnings()                                             # a restart in the quiet hours: what they hold is still held
     await cycle(10)
-    assert coord._quiet_held == held and orange in held and len(pushed) == 1 and not sent and set(shown) == {f"homepower_alert_{k}" for k in (orange, red)}, (held, coord._quiet_held, shown)
+    assert coord._quiet_held == held and orange in held and len(pushed) == 1 and not sent and not shown, (held, coord._quiet_held, shown)
     # one the phone has, changed in the night, then a restart: the change is still told in the morning (#1368)
     answers[:] = [feed(warning("Y", 2), warning("O", 3), warning("R2", 3, refs="R", start=20, end=40))]
     await cycle(1800)
@@ -223,7 +218,7 @@ async def main():
     coord._init_warnings()
     coord._restored_sent = set(coord._quiet_sent)
     await cycle(10)
-    assert coord._quiet_held[red][0].startswith("Amber weather warning") and len(pushed) == 1 and not sent, coord._quiet_held
+    assert "now amber, was red" in coord._quiet_held[red][0] and len(pushed) == 1 and not sent, coord._quiet_held
     # the home somewhere else: the ones for the old place go without a word
     coord.apply_settings({**on, "warn_place": "53.8, -1.55"})
     await cycle(10)

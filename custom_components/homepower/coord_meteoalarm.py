@@ -38,7 +38,6 @@ class WeatherWarningsMixin:
         settings: AppSettings
         _closing: bool
         _restored_sent: set[str]
-        _quiet_held: dict[str, tuple[str, bool]]
         _log: Callable[[str, str], None]
         _notify: Callable[[str, str, bool], Awaitable[None]]
 
@@ -52,7 +51,6 @@ class WeatherWarningsMixin:
         self._wx_mine: tuple[tuple[Any, ...], list[ma.Row]] | None = None      # the warnings for it, and of which list
         self._wx_told_at: ma.Point | None = None             # where the home was when the user was last told
         self._wx_red: set[str] = set()                       # the messages that quiet hours do not hold (coord_extras._held_now)
-        self._wx_shown = False                               # those told before a restart are back on screen
 
     def _wx_last(self) -> float | None:
         """When any country's list was last asked for."""
@@ -200,14 +198,7 @@ class WeatherWarningsMixin:
             if raised:
                 self._restored_sent.discard(key)             # (an update after a restart is news, not the message from before it)
             await self._notify(key, text, raised)
-        if not self._wx_shown:
-            self._wx_shown = True
-            for key, text in news.standing:                  # Home Assistant forgets what is on screen at a restart (#1361)
-                if key in self._quiet_held:
-                    self._restored_sent.discard(key)         # (the phone has an older one, or none: held until the quiet hours end, #1368)
-                else:
-                    self._restored_sent.add(key)             # (the phone has had it)
-                await self._notify(key, text, True)
+        self._restored_sent.difference_update(self._wx_told)      # (told before a restart: not shown nor sent again, #1455; they are on the tab)
 
     async def warnings_refresh(self) -> dict[str, Any] | None:
         """The Refresh button: the list read now, and the view of it."""

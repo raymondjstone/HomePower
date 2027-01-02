@@ -78,7 +78,6 @@ def _key(c: Told, told: dict[str, Told]) -> str:
 @dataclass
 class News:
     say: list[tuple[str, str, bool]] = field(default_factory=list)      # (key, text, raised)
-    standing: list[tuple[str, str]] = field(default_factory=list)       # told before, and nothing new
     log: list[str] = field(default_factory=list)
 
 
@@ -125,8 +124,7 @@ def follow(told: dict[str, Told], mine: list[Cut], who: str, now: datetime, tz: 
                 told[key] = c
                 news.say.append((key, f"Changed: {'; '.join(diff)}. {text}", True))
                 news.log.append(f"Power cut for the postcode changed: {'; '.join(diff)}")
-            else:
-                news.standing.append((key, text))    # (the times kept are those told: small changes add up to one worth telling)
+            # (else the times kept are those told: small changes add up to one worth telling)
         seen.add(key)
     for key in [k for k in told if k not in seen]:
         was = told.pop(key)

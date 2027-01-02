@@ -83,10 +83,10 @@ async def main():
     assert sent == [] and coord.powercuts_view()["error"]                # a failed look says nothing of the cut
     print("told      :", text)
 
-    # ---- over a restart: on screen again, not sent to the phone again; damage does no harm
+    # ---- over a restart: not told again, on screen or on the phone (#1455); damage does no harm
     coord._init_powercuts()
     await coord._refresh_powercuts()
-    assert [(k, r) for k, _, r in sent] == [(key, True)] and "Changed" not in sent[0][1] and key not in coord._restored_sent
+    assert sent == [] and list(coord._pc_told) == [key] and key not in coord._restored_sent, sent
     assert HOME not in json.dumps(list(coord._snap.events), default=str) and "Planned power cut listed" in json.dumps(list(coord._snap.events), default=str)
     got = await look()
     assert got[0][0] == key and not got[0][2] and "cancelled or moved" in got[0][1]

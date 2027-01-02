@@ -534,7 +534,6 @@ class Told:
 class News:
     """What to say now: (key, message, raised). A message "" only takes the notification down."""
     say: list[tuple[str, str, bool]] = field(default_factory=list)
-    standing: list[tuple[str, str]] = field(default_factory=list)      # (key, message) of those told before, with nothing new to say
     log: list[str] = field(default_factory=list)        # for the event log: without the service's words, which can name the place
 
 
@@ -614,7 +613,6 @@ def follow(told: dict[str, Told], mine: list[Row], ids: set[str], country: str, 
                 told[claimed[n]] = t
             else:
                 was.id = t.id                # (the figures stay those told: small changes add up to one worth telling)
-                news.standing.append((claimed[n], text))
         elif t.level >= least:
             tag, k = hashlib.sha1(t.id.encode(), usedforsecurity=False).hexdigest()[:10], 1
             while (key := f"{KEY}{tag}{f'_{k}' if k > 1 else ''}") in told:      # (one id, two warnings: each its own message)

@@ -35,7 +35,6 @@ class LightningMixin:
         settings: AppSettings
         _closing: bool
         _restored_sent: set[str]
-        _quiet_held: dict[str, tuple[str, bool]]
         _log: Callable[[str, str], None]
         _notify: Callable[[str, str, bool], Awaitable[None]]
 
@@ -48,7 +47,6 @@ class LightningMixin:
         self._lt_busy = False
         self._lt_home: Point | None = None                   # where the home was for these
         self._lt_told: lt.Told | None = None                 # what the user was told of (kept over a restart)
-        self._lt_shown = False                               # ... and it is back on screen
         self._lt_store: Store[dict[str, Any]] | None = None
         self._lt_outline: tuple[Point, dict[str, Any]] | None = None
         self._lt_place: tuple[Point | None, float] = (None, 0.0)      # the home as last shown, and since when
@@ -139,11 +137,8 @@ class LightningMixin:
         if self.hass.state is not CoreState.running:
             return
         was = self._lt_told
-        if was is not None and not self._lt_shown:           # Home Assistant forgets what is on screen at a restart
-            if lt.KEY not in self._quiet_held:
-                self._restored_sent.add(lt.KEY)              # (the phone has had it; not one that quiet hours still hold)
-            await self._notify(lt.KEY, was.text, True)
-        self._lt_shown = True
+        if was is not None:
+            self._restored_sent.discard(lt.KEY)              # (told before a restart: not shown nor sent again, #1455)
         told, say = lt.follow(was, self._lt_slots, self.settings.lightning_km, dt_util.DEFAULT_TIME_ZONE)
         if told is not None and now - told.last > lt.LOST_S:      # no picture for hours: neither near nor over is known
             told, say = None, ("", False)
