@@ -210,6 +210,8 @@ def test_kept_over_a_restart():
     assert pc.stored(None) == {}
     old = {k: v for k, v in cut("a", "EH14 2BN, G1").items() if k not in ("at", "sectors")}        # from before the map (#1430)
     assert pc.stored({"SP": {**good, "cuts": [old]}})["SP"]["cuts"] == [cut("a", "EH14 2BN, G1")]
+    for odd in ("x", [1], [55, None], 7):                      # damaged: as if the operator had not said
+        assert pc.stored({"SP": {**good, "cuts": [{**cut("a", "EH14 2BN"), "at": odd}]}})["SP"]["cuts"] == [cut("a", "EH14 2BN")]
 
 
 def test_settings():

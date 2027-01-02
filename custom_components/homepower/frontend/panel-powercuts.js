@@ -72,9 +72,10 @@ export default (U) => {
     this._pcAsking = true;
     try {
       const was = this._pcMap?.cuts[this._pcSel]?.ref;
+      if (this._pcMapOf !== v.dno) Object.assign(this, { _pcMap: null, _pcAt: null, _pcMapOf: v.dno });      // another operator: its cuts are elsewhere
       const got = await this._hass.callWS({ type: "homepower/powercuts/map" });
       this._pcMap = got && got.cuts ? got : null;
-      this._pcSel = this._pcMap && was ? this._pcMap.cuts.findIndex((c) => c.ref === was) : -1;      // the one chosen stays chosen
+      this._pcSel = this._pcMap && was ? this._pcMap.cuts.findIndex((c) => c.ref === was && (this._pcEvery || c.listed)) : -1;      // the one chosen stays chosen
       if (!this._pcMap || !this._pcMap.home) this._pcAt = null;      // (with no home, km are counted from the middle of the list's cuts: another place)
       this._pcRev = rev; this._pcMapErr = "";
     } catch (e) { this._pcFailed = now; this._pcMapErr = U.errText(e); }
@@ -92,13 +93,12 @@ export default (U) => {
     const [x0, x1, y0, y1] = [0, 1].flatMap((n) => [Math.min(...all.map((p) => p[n])), Math.max(...all.map((p) => p[n]))]);
     return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, R: Math.max(pts.length ? 8 : 25, Math.max(x1 - x0, y1 - y0) * 0.6) };
   },
-  _pcLimits() { return { min: 1.5, max: Math.max(60, this._pcFit().R * 2) }; },
+  _pcLimits() { const reach = this._pcMap.reach; return { min: 1.5, max: Math.min(reach, Math.max(60, this._pcFit().R * 2)), reach }; },
   _pcView() { return this._pcAt || this._pcFit(); },
 
   // Another view. While a hand moves it only the map is drawn: the page follows when it lets go (`done`)
   _pcMove(view, done) {
-    const fit = this._pcFit(), far = this._pcLimits().max, within = (x, mid) => Math.max(mid - far, Math.min(mid + far, x));      // (never lost out at sea)
-    this._pcAt = { R: view.R, cx: within(view.cx, fit.cx), cy: within(view.cy, fit.cy) };
+    this._pcAt = view;
     const svg = this.shadowRoot.getElementById("pc-svg");
     if (!done && svg) svg.innerHTML = this._pcInner(); else this._render();
   },
@@ -115,7 +115,14 @@ export default (U) => {
     this._pcMove(this._mapMoved(at && by > 0 && !inside(...at) ? { ...v, cx: at[0], cy: at[1] } : v, p, p, by > 0 ? 0.5 : 2, this._pcLimits()), true);
   },
 
+  // What is on the map. The page is drawn at every reading: the same view of the same list is not worked out again
   _pcInner() {
+    const same = [this._pcMap, this._pcSel, !!this._pcEvery, JSON.stringify(this._pcView())];
+    if (!this._pcWas || same.some((x, i) => x !== this._pcWas.same[i])) this._pcWas = { same, html: this._pcPaint() };
+    return this._pcWas.html;
+  },
+
+  _pcPaint() {
     const m = this._pcMap, sel = m.cuts[this._pcSel], shown = this._pcShown(), V = this._mapView(this._pcView()), { X, Y, R, inside } = V;
     const color = (c) => (c.planned ? "var(--hp-auto)" : "var(--hp-err)");
     // each sector once for the faults and once for planned work, however many cuts are in it; the chosen cut's stand out

@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
 
 TIMEOUT_S = 30
-MAP_KM = 210            # the map's outline reaches this far at least
+MAP_KM, MAP_MOST = 300, 1300      # the map's outline reaches at least and at most this far from its middle (Great Britain is some 1,000 km long)
 MIDDLE = (54.5, -2.5)   # of Great Britain: for a list with nothing in it to put on the map
 SAME_KM = 15            # Home Assistant's own home is the postcode's when it is this near to it
 
@@ -151,7 +151,7 @@ class PowerCutsMixin:
                 "listed": id(c) in listed} for c, within, p in rows]
         shapes = {s: [[v for p in ring for v in place(*p)] for ring in sc.rings(s, known)] for s in sorted({s for _, within, _ in rows for s in within})}
         far = max((abs(v) for c in out for v in c["at"] or []), default=0.0)
-        return {"origin": origin, "home": home is not None, "reach": max(MAP_KM, 50 * (int(far * 1.2) // 50 + 1)), "cuts": out, "shapes": shapes}
+        return {"origin": origin, "home": home is not None, "reach": min(MAP_MOST, max(MAP_KM, 50 * (int(far * 2.2) // 50 + 1))), "cuts": out, "shapes": shapes}
 
     async def powercuts_map(self) -> dict[str, Any] | None:
         """The map: every cut the operator lists, in km from the home; asked for by the tab when it is open and there is another list."""
@@ -167,7 +167,7 @@ class PowerCutsMixin:
         spot = (got["origin"], got["reach"])
         if self._pc_outline is None or self._pc_outline[0] != spot:
             self._pc_outline = (spot, await self.hass.async_add_executor_job(localmap.outline, *spot))
-        return {"home": got["home"], "cuts": got["cuts"], "shapes": got["shapes"], "outline": self._pc_outline[1]}
+        return {"home": got["home"], "reach": got["reach"], "cuts": got["cuts"], "shapes": got["shapes"], "outline": self._pc_outline[1]}
 
     def powercuts_view(self) -> dict[str, Any] | None:
         """The Power cuts tab, and the lines in Settings: None while the feature is off."""

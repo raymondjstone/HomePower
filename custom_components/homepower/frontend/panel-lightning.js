@@ -11,6 +11,7 @@ export default (U) => {
     () => _t("lightning.south"), () => _t("lightning.south_west"), () => _t("lightning.west"), () => _t("lightning.north_west")];
   const ZOOMS = [50, 100, 200, 300], AGES = [[15, "#d32f2f"], [60, "#f57c00"], [121, "#7e8a97"]];      // minutes old: up to this, in this colour
   const color = (min) => (AGES.find(([most]) => min < most) || AGES[2])[1];
+  const HAND = "cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;";      // (fingers move the map, not the page)
   const MAP_EVERY_MS = 60000;      // the map's ages move on with nothing new to show
   return {
   _ltOn() { return !!(this.data.settings || {}).lightning; },
@@ -53,23 +54,31 @@ export default (U) => {
     if (this.tab === "lightning") this._render();
   },
 
-  _ltZoom(km) { this._ltKm = km; this._render(); },
+  _ltZoom(km) { this._ltKm = km; this._ltAt = null; this._render(); },
   _ltToggle() { this._ltHide = !this._ltHide; this._render(); },
 
-  _ltDraw(v) {
-    const m = this._ltMap, R = this._ltKm || (ZOOMS.find((z) => z >= v.km * 1.5) || 300), V = this._mapView({ R }), { X, Y, k, inside } = V;
+  // The map's view: where it was moved to by hand (#1431), else around the home, as far as the button says
+  _ltView() { return this._ltAt || { cx: 0, cy: 0, R: this._ltKm || (ZOOMS.find((z) => z >= this.live.lightning.km * 1.5) || 300) }; },
+  _ltHands() {
+    const svg = this.shadowRoot.getElementById("lt-svg"), limits = { min: 10, max: 300, reach: 450 };      // (reach: as far as the backend sends the coast)
+    if (svg) this._mapHands(svg, () => this._ltView(), () => limits, (view, done) => { this._ltAt = view; if (done) this._render(); else svg.innerHTML = this._ltInner(this.live.lightning); });
+  },
+
+  _ltInner(v) {
+    const m = this._ltMap, V = this._mapView(this._ltView()), { X, Y, k, R, inside } = V, hx = X(0), hy = Y(0);
     const side = Math.max(4, 6.7 * k);      // (a square of the satellite's, about 6.7 km)
     const flashes = this._ltHide ? "" : [...m.flashes].filter(([x, y]) => inside(x, y)).sort((a, b) => b[2] - a[2])
       .map(([x, y, min]) => `<rect x="${(X(x) - side / 2).toFixed(1)}" y="${(Y(y) - side / 2).toFixed(1)}" width="${side.toFixed(1)}" height="${side.toFixed(1)}" fill="${color(min)}"/>`).join("");
     const strikes = [...m.strikes].filter(([x, y]) => inside(x, y)).sort((a, b) => b[2] - a[2])
       .map(([x, y, min]) => `<path d="M${X(x)} ${Y(y)}m2-9l-7 10h5l-2 8 7-10h-5z" fill="${color(min)}"/>`).join("");
-    const rings = [R / 2, R].map((r) => `<circle cx="300" cy="300" r="${(r * k).toFixed(1)}"/><text x="304" y="${(300 - r * k + 13).toFixed(1)}" stroke="none" fill="var(--secondary-text-color)">${r} km</text>`).join("");
-    return this._mapFrame(_t("lightning.map_label", { km: R }), "img", `${this._mapLines(m.outline, V)}
+    const ring = [10, 20, 50, 100, 200, 300].filter((n) => n <= R * 1.001).pop();
+    const rings = [ring / 2, ring].map((r) => `<circle cx="${hx}" cy="${hy}" r="${(r * k).toFixed(1)}"/><text x="${hx + 4}" y="${(hy - r * k + 13).toFixed(1)}" stroke="none" fill="var(--secondary-text-color)">${r} km</text>`).join("");
+    return `${this._mapLines(m.outline, V)}
       <g id="lt-flashes" fill-opacity=".45">${flashes}</g>
       <g id="lt-rings" fill="none" stroke="var(--secondary-text-color)" stroke-opacity=".5" font-size="11">${rings}</g>
-      ${v.notify ? `<circle id="lt-within" cx="300" cy="300" r="${(v.km * k).toFixed(1)}" fill="none" stroke="var(--hp-err)" stroke-width="2" stroke-dasharray="8 5"/>` : ""}
-      ${this._mapTowns(m.outline, V, [[286, 286, 314, 314]])}
-      <g id="lt-strikes" stroke="var(--card-background-color)" stroke-width=".8">${strikes}</g>${this._mapHome(300, 300)}`);
+      ${v.notify ? `<circle id="lt-within" cx="${hx}" cy="${hy}" r="${(v.km * k).toFixed(1)}" fill="none" stroke="var(--hp-err)" stroke-width="2" stroke-dasharray="8 5"/>` : ""}
+      ${this._mapTowns(m.outline, V, [[hx - 14, hy - 14, hx + 14, hy + 14]])}
+      <g id="lt-strikes" stroke="var(--card-background-color)" stroke-width=".8">${strikes}</g>${inside(0, 0) ? this._mapHome(hx, hy) : ""}`;
   },
 
   // The Lightning tab
@@ -84,14 +93,14 @@ export default (U) => {
       : ["mdi:flash-alert", "var(--hp-warn)", _t("lightning.status_some")];
     const rows = [[_t("lightning.by_blitz"), v.blitz && (v.strike ? _t("lightning.strike", { where: this._ltWhere(v.strike), when: at(v.strike.at), n: v.strikes }) : _t("lightning.none_hour"))],
       [_t("lightning.by_satellite"), v.seen && v.until && (v.near ? _t("lightning.flash", { where: this._ltWhere(v.near), from: at(v.near.from), to: at(v.near.to) }) : _t("lightning.none_hour"))]].filter(([, x]) => x);
-    const R = this._ltKm || (ZOOMS.find((z) => z >= v.km * 1.5) || 300);
+    const R = this._ltAt ? 0 : this._ltView().R;      // (0: moved by hand, none of the buttons' own)
     const key = (html, t) => `<span style="display:inline-flex;gap:6px;align-items:center">${html}${t}</span>`, dot = (x) => `<i style="width:12px;height:12px;border-radius:3px;background:${x}"></i>`;
     return `${head}<div class="card" id="lt-status" style="overflow-wrap:anywhere"><h3 style="margin:0;display:flex;gap:8px;align-items:center"><ha-icon icon="${icon}" style="color:${c}"></ha-icon><span style="min-width:0">${text}</span></h3>
         ${rows.length ? `<table class="tbl" style="margin-top:8px">${rows.map(([h, x]) => `<tr><th scope="row" style="overflow-wrap:normal">${h}</th><td>${x}</td></tr>`).join("")}</table>` : ""}
         ${this._ltSources(v)}${hint(v.notify ? _t("lightning.notify_on", { km: v.km }) : _t("lightning.notify_off"))}</div>
       <div class="card" style="margin-top:12px"><div style="display:flex;gap:8px;flex-wrap:wrap">${ZOOMS.map((z) => `<button class="btn sm${z === R ? " pri" : ""}" data-act="lightning-zoom" data-km="${z}" aria-pressed="${z === R}">${z} km</button>`).join("")}
           <button class="btn sm" data-act="lightning-satellite" aria-pressed="${!this._ltHide}">${this._ltHide ? _t("lightning.show_satellite") : _t("lightning.hide_satellite")}</button></div>
-        ${this._ltErr ? hint(esc(this._ltErr), true) : ""}${this._ltMap ? this._ltDraw(v) : hint(_t("lightning.loading"))}
+        ${this._ltErr ? hint(esc(this._ltErr), true) : ""}${this._ltMap ? this._mapFrame(_t("lightning.map_label"), "group", this._ltInner(v), `id="lt-svg" tabindex="0"`, HAND) + hint(_t("lightning.map_hint")) : hint(_t("lightning.loading"))}
         <div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:10px;font-size:13px">${key(dot(AGES[0][1]), _t("lightning.age_new"))}${key(dot(AGES[1][1]), _t("lightning.age_hour"))}${key(dot(AGES[2][1]), _t("lightning.age_old"))}
           ${key(`<ha-icon icon="mdi:flash" style="--mdc-icon-size:16px"></ha-icon>`, _t("lightning.key_strike"))}${key(`<i style="width:12px;height:12px;background:currentColor;opacity:.45"></i>`, _t("lightning.key_flash"))}</div></div>
       <div class="card" style="margin-top:12px"><p style="margin:0">${_t("lightning.safety")}</p>${hint(_t("lightning.about_satellite"))}

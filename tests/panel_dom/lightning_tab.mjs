@@ -88,4 +88,14 @@ check(/It is not known whether/.test(text()) && /integration is not set up/.test
 view({ near: null, strike: null, strikes: 0, blitz: false, until: null, old: true }); await show("lightning"); check(/No satellite picture received yet/.test(text()) && !R.querySelector("#lt-status table"), "nothing yet");
 view({ near: null, seen: false, until: null, old: true }); await show("lightning"); check(/does not see your home/.test(text()) && /Lightning in the last hour/.test(text()) && !/Nearest flash/.test(text()), "beyond the satellite's sight: strikes only");
 view({ near: { ...near, km: 2 }, km: 180 }); el._ltKm = null; await show("lightning"); check(/over or beside your home, between/.test(text()) && /Blitzortung/.test(text()) && R.querySelector('[data-km="300"]').getAttribute("aria-pressed") === "true", "overhead; a long distance starts with the whole map");
+// moved by hand, like the Power cuts map (#1432)
+view({ km: 30 }); el._ltKm = 50; el._ltAt = null; await show("lightning");
+const svg = () => R.getElementById("lt-svg"), send = (type, x, y, o) => { const e = new w.MouseEvent(type, { bubbles: true, composed: true, cancelable: true, clientX: x, clientY: y, ...o }); for (const [k, v] of Object.entries({ pointerId: 1, deltaY: 0, deltaMode: 0, ...o })) if (!(k in e)) Object.defineProperty(e, k, { value: v }); svg().dispatchEvent(e); };
+globalThis.window = w; const held = svg(); send("pointerdown", 300, 300); send("pointermove", 360, 300);
+check(el._ltView().cx === -10 && num("#lt-within", "cx") === 360 && svg() === held && R.querySelector(".mhome").getAttribute("d").startsWith("M360 "), "dragged: the home, the rings and the lightning go with it");
+send("pointerup", 360, 300); await sleep(80); check(![...R.querySelectorAll('[data-act="lightning-zoom"]')].some((b) => b.getAttribute("aria-pressed") === "true"), "none of the distances is on then");
+send("wheel", 300, 300, { deltaY: -50, ctrlKey: true }); check(el._ltView().R === 25, "two fingers on a touch pad: small steps count for more"); await sleep(280);
+for (let i = 0; i < 12; i++) { send("wheel", 300, 300, { deltaY: 250 }); } check(el._ltView().R === 300, "out to all there is"); for (let i = 0; i < 9; i++) { send("pointerdown", 300, 300); send("pointermove", 0, 300); send("pointerup", 0, 300); }
+check(el._ltView().cx === 150 && !/NaN/.test(svg().innerHTML), "and no further than there is a coast"); send("wheel", 300, 300, { deltaY: -9e3 }); send("wheel", 300, 300, { deltaY: -9e3 }); await sleep(280); check(!R.querySelector(".mhome"), "the home out of sight: not drawn at the edge");
+await click('[data-act="lightning-zoom"][data-km="100"]'); check(el._ltView().cx === 0 && el._ltView().R === 100, "a button: the home in the middle again");
 console.log(failures ? `${failures} failed` : "all passed"); process.exit(failures ? 1 : 0);

@@ -405,7 +405,8 @@ def stored(raw: Any) -> dict[str, dict[str, Any]]:
         cuts = r.get("cuts")
         ok = isinstance(r.get("received"), (int, float)) and isinstance(cuts, list) and all(isinstance(c, dict) and keys <= set(c) for c in cuts)
         for c in cuts if ok and isinstance(cuts, list) else []:
-            c.setdefault("at", None)         # (kept by a version from before the map)
+            at = c.get("at")                 # (none: kept by a version from before the map)
+            c["at"] = at if isinstance(at, list) and len(at) == 2 and all(isinstance(v, (int, float)) for v in at) else None
             c.setdefault("sectors", sorted({sector(str(p)) for p in c["postcodes"]}))
         out[dno] = {"asked": float(r["asked"]), "received": float(r["received"]) if ok else None, "error": str(r.get("error") or ""),
                     "cuts": cuts if ok else []}

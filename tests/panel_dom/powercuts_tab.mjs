@@ -145,7 +145,7 @@ await open({ received: "2026-12-26T13:00:00+00:00" });
 check(/no <b>map/.test(R.getElementById("pc-map").textContent) && !q("svg").length, "the map cannot be had: why, as written");
 const tries = asks(); show("powercuts"); await sleep(20); check(asks() === tries, "and not asked for again at once");
 el._pcFailed = 0;
-map = { home: true, outline: { coast: [[-50, 0, 50, 5]], borders: [[-20, -20, 20, -20]], places: [["Ham<b>let", 3, 3, 1], ["Faraway", 900, 900, 1]] }, shapes: { "EH14 2": [box4, hole], "G1 1": [[-60, 0, -62, 0, -62, 3]] },
+map = { home: true, reach: 300, outline: { coast: [[-50, 0, 50, 5]], borders: [[-20, -20, 20, -20]], places: [["Ham<b>let", 3, 3, 1], ["Faraway", 900, 900, 1]] }, shapes: { "EH14 2": [box4, hole], "G1 1": [[-60, 0, -62, 0, -62, 3]] },
   cuts: [mc("M1", [2, 1], { listed: true }), mc("F<2>", [-61, 1], { where: evil, sectors: ["G1 1"], rough: true }), mc("P3", [5, 5], { planned: true, sectors: ["EH14 2", "XX1 1"] }), mc("L4", null, { sectors: [] })] };
 show("powercuts"); check(/Loading the map/.test(text()) || /no <b>map/.test(text()), "while it is fetched"); await sleep(20);
 check(q(".pcpin").length === 1 && q(".mhome").length === 1 && q("#pc-areas path").length === 1 && !/no <b>map/.test(text()), "only what the tab shows to begin with: its pin, its area, and the home");
@@ -199,9 +199,11 @@ press(act("zoom", "fit")); send("dblclick", 200, 100, {}, pin(1)); check(same2(V
 const type = (key, o) => svg().dispatchEvent(new w.KeyboardEvent("keydown", { key, bubbles: true, composed: true, cancelable: true, ...o }));
 svg().focus(); type("ArrowRight"); check(V().cx > fit.cx && V().cy === fit.cy && R.activeElement === svg(), "arrows move it, and the keyboard stays on it"); type("ArrowLeft"); type("ArrowUp"); check(V().cy > fit.cy, "up too"); type("ArrowDown");
 type("+"); check(Math.abs(V().R - fit.R / 2) < 1e-6, "+ and - zoom"); type("-"); type("x"); type("+", { ctrlKey: true }); check(same2(V(), fit), "other keys do nothing (Ctrl and + is the browser's)");
-for (let i = 0; i < 60; i++) type("ArrowRight"); check(V().cx <= fit.cx + el._pcLimits().max + 1e-6, "it cannot be lost");
+for (let i = 0; i < 60; i++) type("ArrowRight"); check(Math.abs(V().cx + V().R - 300) < 1e-6, "it goes no further than there is a coast to draw");
 press(act("zoom", "in")); check(pin(1) && Math.abs(spot(1)[0] - 300) < 0.5, "the one chosen is out of sight: the button goes to it");
 send("pointerdown", 100, 100, {}, pin(1)); press(pin(1)); check(!q("[data-cut]").length, "a press on a pin still chooses, or puts away"); press(pin(1)); send("pointerup", 100, 100); await sleep(90);
+send("pointerdown", 200, 300); send("pointerdown", 400, 300, { pointerId: 2 }); send("pointermove", 190, 300); send("pointerup", 190, 300); await sleep(90); const mid2 = svg();
+el._lastHtml = null; el._render(); check(svg() === mid2, "one finger still on it: a reading does not end the move"); send("pointerup", 400, 300, { pointerId: 2 }); await sleep(10); el._lastHtml = null; el._render(); check(svg() !== mid2, "both up: drawn again");
 const kept = V(); await open({ received: "2026-12-26T13:30:00+00:00" }); check(same2(V(), kept), "another list: the map stays where it was moved to");
 press(act("zoom", "fit")); map.cuts.reverse(); await open({ received: "2026-12-26T14:00:00+00:00" });
 check(asks() > n0 && q("[data-cut]")[0].dataset.cut === "F<2>", "another list: asked for, and the one chosen still is");
@@ -212,5 +214,13 @@ check(!act("everyone") && !q(".pcpin").length && !q(".mhome").length && /There a
 map = { ...map, cuts: [mc("A", [1, 1]), mc("B", [3, 3])] }; await open({ received: "2026-12-26T16:00:00+00:00" });
 check(/There are no cuts to show/.test(text()) && q("svg").length === 1 && act("everyone"), "none for this page, and no home: still a map");
 press(act("everyone")); check(q(".pcpin").length === 2 && !/There are no cuts/.test(text()), "and all of them when asked for");
+// another operator: the old one's map goes at once, also when the new one cannot be had
+map = new Error("no map"); await open({ dno: "NPG", received: "2026-12-26T17:00:00+00:00" }); check(!q("svg").length && /no map/.test(text()) && !el._pcAt, "another operator: not the old one's cuts"); el._pcFailed = 0;
+// one chosen that is no longer for this page is put away
+map = { home: true, reach: 300, outline: { coast: [], borders: [], places: [] }, shapes: {}, cuts: [mc("Z", [1, 1], { listed: true }), mc("Y", [2, 2])] }; await open({ dno: "NPG", received: "2026-12-26T17:30:00+00:00" }); if (el._pcEvery) press(act("everyone"));
+press(pin(0)); check(q("[data-cut]").length === 1, "chosen"); map.cuts[0].listed = false; await open({ dno: "NPG", received: "2026-12-26T18:00:00+00:00" }); check(!q("[data-cut]").length && !q(".pcpin").length, "no longer on this page: nor its details");
+const paint = el._pcPaint; let paints = 0; el._pcPaint = function () { paints++; return paint.call(this); }; for (let i = 0; i < 3; i++) { el._lastHtml = null; el._render(); } check(!paints, "the same view of the same list is not worked out again"); delete el._pcPaint;
+// a long line with both ends outside is drawn where it crosses, and only there
+const way = el._mapPath([-900, 0, -500, 0, 500, 1, 900, 0, 900, 900, 0.1, 0.1], el._mapView({ cx: 0, cy: 0, R: 10 })); check((way.match(/M/g) || []).length === 2 && (way.match(/L/g) || []).length === 2, "only the parts of a coast that are on the map: " + way);
 el.remove();
 console.log(failures ? `${failures} FAILED` : "all ok"); process.exit(failures ? 1 : 0);

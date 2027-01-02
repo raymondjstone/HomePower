@@ -3,15 +3,32 @@
    east and north of the home, drawn in a square of 600. A view is {cx, cy, R}: its middle, and how far it reaches, in km. */
 export default (U) => {
   const { esc } = U;
-  const W = 600;
+  const W = 600, BOX = new WeakMap();      // (a ring's corners, worked out once)
   return {
   _mapView({ cx = 0, cy = 0, R }) {
     const k = W / 2 / R;
-    return { R, k, W, X: (x) => +(W / 2 + (x - cx) * k).toFixed(1), Y: (y) => +(W / 2 - (y - cy) * k).toFixed(1), inside: (x, y) => Math.abs(x - cx) <= R && Math.abs(y - cy) <= R };
+    return { cx, cy, R, k, W, X: (x) => +(W / 2 + (x - cx) * k).toFixed(1), Y: (y) => +(W / 2 - (y - cy) * k).toFixed(1), inside: (x, y) => Math.abs(x - cx) <= R && Math.abs(y - cy) <= R };
   },
 
-  _mapLines(outline, { X, Y }) {
-    const path = (lines) => lines.map((l) => { let d = ""; for (let i = 0; i < l.length; i += 2) d += `${i ? "L" : "M"}${X(l[i])} ${Y(l[i + 1])}`; return d; }).join("");
+  // A line [x, y, x, y...] as a path: only the parts on the map (a country's coast is one long line), and no step smaller than the eye sees
+  _mapPath(l, { cx, cy, R, k }, closed) {
+    let d = "", drawn = false, px = 0, py = 0, x = l[0], y = l[1];
+    const far = R * 1.05, x0 = cx - far, x1 = cx + far, y0 = cy - far, y1 = cy + far, sx = (v) => +(W / 2 + (v - cx) * k).toFixed(1), sy = (v) => +(W / 2 - (v - cy) * k).toFixed(1);
+    for (let i = 2; i < l.length; i += 2) {
+      const u = l[i], v = l[i + 1];
+      if (!closed && ((x < x0 && u < x0) || (x > x1 && u > x1) || (y < y0 && v < y0) || (y > y1 && v > y1))) drawn = false;
+      else {
+        if (!drawn) { px = sx(x); py = sy(y); d += `M${px} ${py}`; drawn = true; }
+        const a = sx(u), b = sy(v);
+        if (Math.abs(a - px) + Math.abs(b - py) > 1.2 || i + 2 >= l.length) { d += `L${a} ${b}`; px = a; py = b; }
+      }
+      x = u; y = v;
+    }
+    return closed ? `${d}Z` : d;
+  },
+
+  _mapLines(outline, V) {
+    const path = (lines) => lines.map((l) => this._mapPath(l, V)).join("");
     return `<g fill="none" stroke="var(--secondary-text-color)"><path class="mcoast" d="${path(outline.coast)}" stroke-width="1.3"/><path d="${path(outline.borders)}" stroke-width="1" stroke-dasharray="4 3"/></g>`;
   },
 
@@ -28,10 +45,11 @@ export default (U) => {
     return `<g class="mtowns" fill="var(--primary-text-color)" font-size="12" stroke="var(--card-background-color)" stroke-width="3" stroke-opacity=".8" paint-order="stroke">${towns.join("")}</g>`;
   },
 
-  // A view after a move: what was under `from` is under `to` (places in the square of 600), and the map reaches `by` times as far, within `min` and `max` km
-  _mapMoved({ cx, cy, R }, from, to, by, { min, max }) {
-    const far = Math.min(max, Math.max(min, R * by)), h = W / 2;
-    return { R: far, cx: cx + ((from[0] - h) * R - (to[0] - h) * far) / h, cy: cy - ((from[1] - h) * R - (to[1] - h) * far) / h };
+  // A view after a move: what was under `from` is under `to` (places in the square of 600), and the map reaches `by` times as far, within `min` and `max` km.
+  // Nothing is drawn beyond `reach` km from the home: the view stays inside that
+  _mapMoved({ cx, cy, R }, from, to, by, { min, max, reach }) {
+    const far = Math.min(max, Math.max(min, R * by)), h = W / 2, most = Math.max(0, reach - far), within = (v) => Math.max(-most, Math.min(most, v));
+    return { R: far, cx: within(cx + ((from[0] - h) * R - (to[0] - h) * far) / h), cy: within(cy - ((from[1] - h) * R - (to[1] - h) * far) / h) };
   },
 
   // A map that is moved by hand (#1431): dragged, pinched, the wheel over it, a double click, and arrows, + and - with the keyboard on it.
@@ -52,6 +70,7 @@ export default (U) => {
       const p = at(e), was = base.pts[[...held.keys()].indexOf(e.pointerId)];
       if (!moving && held.size < 2 && Math.hypot(p[0] - was[0], p[1] - was[1]) < 6) return;      // (a press on a pin is not quite still)
       if (!moving) { moving = true; svg.style.cursor = "grabbing"; }
+      this._mapHeld = true;                                // (a reading that comes now is drawn when the last finger is up)
       for (const id of held.keys()) if (!svg.hasPointerCapture?.(id)) svg.setPointerCapture?.(id);      // it goes on outside the map; what was pressed is drawn anew
       held.set(e.pointerId, p);
       const [from, wide] = span(base.pts), [to, now] = span([...held.values()]);
@@ -61,12 +80,13 @@ export default (U) => {
       if (!held.delete(e.pointerId)) return;
       if (held.size) { begin(); return; }                 // one finger of two lifted: the other goes on
       svg.style.cursor = "grab";
-      if (moving) set(get(), true);
+      this._mapHeld = false;
+      if (moving) { this._press = false; set(get(), true); }
     };
     for (const k of ["pointerup", "pointercancel"]) svg.addEventListener(k, end);
     svg.addEventListener("wheel", (e) => {
-      e.preventDefault();                                  // (the page stays where it is)
-      const by = 2 ** Math.max(-1, Math.min(1, e.deltaY * (e.deltaMode ? 33 : 1) / 250)), p = at(e);
+      e.preventDefault();                                  // (the page stays where it is. With ctrl: two fingers on a laptop's touch pad, in small steps)
+      const by = 2 ** Math.max(-1, Math.min(1, e.deltaY * (e.deltaMode ? 33 : e.ctrlKey ? 5 : 1) / 250)), p = at(e);
       set(this._mapMoved(get(), p, p, by, limits()), false);
       if (held.size) begin();
       clearTimeout(wheel); wheel = setTimeout(() => { if (!held.size) set(get(), true); }, 250);
@@ -81,8 +101,16 @@ export default (U) => {
   },
 
   // Shapes: each a list of rings [x, y, x, y...], one inside another being a hole
-  _mapShape(rings, { X, Y }) {
-    return rings.map((l) => { let d = ""; for (let i = 0; i < l.length; i += 2) d += `${i ? "L" : "M"}${X(l[i])} ${Y(l[i + 1])}`; return `${d}Z`; }).join("");
+  _mapShape(rings, V) {
+    return rings.filter((l) => {
+      let box = BOX.get(l);
+      if (!box) {
+        box = [Infinity, -Infinity, Infinity, -Infinity];
+        for (let i = 0; i < l.length; i += 2) { box = [Math.min(box[0], l[i]), Math.max(box[1], l[i]), Math.min(box[2], l[i + 1]), Math.max(box[3], l[i + 1])]; }
+        BOX.set(l, box);
+      }
+      return box[0] <= V.cx + V.R && box[1] >= V.cx - V.R && box[2] <= V.cy + V.R && box[3] >= V.cy - V.R;
+    }).map((l) => this._mapPath(l, V, true)).join("");
   },
 
   _mapHome(x, y) {
