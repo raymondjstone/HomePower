@@ -318,8 +318,9 @@ def test_solar_surplus_is_shared_and_ignores_deliberate_charging_elsewhere():
 
 def test_solar_only_on_a_hold_only_battery_becomes_hold():
     eco = dev("e", soc=50, modes=[Mode.AUTO, Mode.HOLD], mc=0, md=0)
-    r = compute(_src_world([eco], "solar", -1000))
+    r = compute(_src_world([eco], "solar", 300))
     assert r.wants["e"].mode is Mode.HOLD and "(solar only)" in r.reasons["e"]
+    assert "e" not in compute(_src_world([eco], "solar", -1000)).wants         # spare solar: it takes that in on its own control (#1414)
     r = compute(_src_world([eco], "grid", -1000))                             # a grid charge it cannot do: left alone, with a note
     assert "e" not in r.wants and any("not supported" in n for n in r.notes)
 
@@ -391,7 +392,7 @@ def test_hold_only_battery_without_panels_is_not_held_for_solar_only():
     for known in (True, None):                                                  # panels, or not known: Hold so its panels charge it
         d = dev("e", soc=50, modes=[Mode.AUTO, Mode.HOLD], mc=0, md=0)
         d.has_solar = known
-        assert compute(_src_world([d], "solar", -1000)).wants["e"].mode is Mode.HOLD
+        assert compute(_src_world([d], "solar", 300)).wants["e"].mode is Mode.HOLD
 
 
 def test_goal_and_battery_fields_round_trip():

@@ -113,11 +113,11 @@ def schedule_warnings(s: dict[str, Any], devices: list[dict[str, Any]], now: dat
         if mode in ("charge", "discharge", "hold") and modes and mode not in modes and not (mode == "charge" and solar and "hold" in modes):
             out.append(f"{_name(d)} cannot {mode} on command, so this schedule will not do anything to it.")
         elif mode == "charge" and solar and (modes and "charge" not in modes or d.get("power_control") is False):
-            # what the engine does with it: Hold never buys, and its own panels go on; without panels it is left alone (#1235)
+            # what the engine does with it: Hold never buys, and its own panels go on (#1414); without panels it is left alone (#1235)
             out.append(f"{_name(d)} cannot be made to follow your spare solar and has no panels of its own, so this schedule will not do anything to it."
                        if d.get("solar") == "no" else
-                       f"{_name(d)} cannot be made to follow your spare solar, so this schedule holds it: only its own panels charge it, and it "
-                       "does not run the house meanwhile.")
+                       f"{_name(d)} cannot be made to follow your spare solar, so this schedule holds it, and leaves it to its own control while there is "
+                       "solar to spare. Held, it is charged by its own panels only, and does not run the house.")
         elif mode == "charge" and d.get("power_control") is False and s.get("power_w"):
             out.append(f"{_name(d)} picks its own charge rate, so the power you set is ignored: it charges at its own speed and stops at the target.")
         # (what a discharge stops at is its reserve_soc, "don't discharge below"; a target only ever stops a charge, #939)

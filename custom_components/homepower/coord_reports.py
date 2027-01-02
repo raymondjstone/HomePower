@@ -384,6 +384,7 @@ class ReportsMixin:
                              schedules=list(self.manager.schedules.values()),
                              exists=lambda e: not running or self.hass.states.get(e) is not None, service_exists=service_exists, dead=dead,
                              own_zero={a.config.device_id for a in self.adapters if a.config.extra.get("driver") in OWN_ZERO_DRIVERS},
+                             no_power={a.config.device_id for a in self.adapters if not a.config.caps.power_control},
                              has_export_price=any(getattr(s, k, None) is not None for k in ("export_price", "export_price_dear", "export_price_cheap"))
                              or bool(s.export_rates_entity))
 

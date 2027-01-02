@@ -65,7 +65,7 @@ def test_the_look_ahead_shows_only_what_each_battery_will_be_told():
         e = ScheduleEntry(id="s", device_ids=frozenset(), start=time(11), end=time(13), desired=Desired(rnd.choice([Mode.CHARGE, Mode.HOLD, Mode.DISCHARGE]), 1000),
                           source=rnd.choice(["grid", "solar", "both"]))
         cfg = DeviceConfig("a", "a", "x", caps)
-        res = compute(World(now=now, devices=[DevIn(cfg, Actual(online=True, soc=50, power_w=0.0, mode=Mode.AUTO), has_solar=solar)], schedules=[e], grid_w=-1500))
+        res = compute(World(now=now, devices=[DevIn(cfg, Actual(online=True, soc=50, power_w=0.0, mode=Mode.AUTO), has_solar=solar)], schedules=[e], grid_w=-1500 if caps.power_control and Mode.CHARGE in modes else 300))      # (spare solar: one that takes no power may be left to it, #1414)
         does = lambda _did, x, c=caps, s=solar: carries_out(c, s, x)
         shown = bool(preview([e], ["a"], now, hours=1, does=does)["a"])
         assert shown == res.reasons.get("a", "").startswith("schedule 's'"), (e.desired.mode, e.source, sorted(modes), caps.power_control, solar, res)

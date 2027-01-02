@@ -77,6 +77,16 @@ def test_batteries_are_held_during_a_dispatch_and_the_zero_import_battery_too():
     assert "a" not in res.wants
 
 
+def test_the_zero_import_battery_stores_spare_solar_in_a_dispatch():
+    """It was held all through it: what the panels gave beyond the car and the house went out (#1412)."""
+    def z(grid, **kw):
+        r = compute(World(now=datetime(2026, 9, 1, 12, 0, tzinfo=timezone.utc), devices=[_dev("z", power=0.0)], settings=Settings(zero_import_device="z", **kw.pop("st", {})), grid_w=grid, dispatching=True, **kw))
+        return r.wants["z"].mode, r.wants["z"].power_w, r.reasons["z"]
+    assert z(-1500.0) == (Mode.CHARGE, 1500, "zero-import")
+    for grid in (7000.0, 0.0, None):
+        assert z(grid) == (Mode.HOLD, None, f"zero-import, held: {DISPATCH_REASON}")
+
+
 def test_a_little_sun_does_not_let_a_battery_empty_itself_into_the_car():
     """#927: with anything over 50 W on its panels the battery was left alone in a dispatch, and gave the car 3 kW."""
     from dataclasses import replace

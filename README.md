@@ -244,7 +244,8 @@ The four modes mean: **Auto** = the battery runs its own logic; **Charge** / **D
   instead, which does: see the table above and [EcoFlow protocol notes](#ecoflow-protocol-notes)). Auto = the battery's own settings, exactly as they were before HomePower changed them. Hold = the backup reserve is raised to the battery's current charge level, so
   it stops discharging and is not told to top up from the grid (its own panels still charge it). Charge = the reserve is
   raised to the target (95 % at most), so the battery tops itself up from the grid at its own rate: the power you set is
-  not sent, and solar-only / follow-the-meter charging holds the battery instead of grid-charging it. There is no force discharge.
+  not sent, and a solar-only schedule holds the battery instead of grid-charging it, or leaves it to its own control while there is
+  solar to spare. There is no force discharge.
   Raising the reserve is the same method other tools use to grid-charge a STREAM (the evcc EV-charging controller documents
   setting the backup reserve to its upper limit for grid charging, and notes that EcoFlow keeps the reserve at least 3 points
   above the discharge limit and that active control overwrites the reserve set in the EcoFlow app; HomePower puts your own
@@ -1141,7 +1142,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
 ## Limits and protection
 
 - **House import limit:** caps total charging so charging never pushes import over it. A manual override gets its power first, then
-  the batteries by their priority; a battery held or cut by the limit says so.
+  the batteries by their priority; a battery held or cut by the limit says so. A battery that takes no power setting charges at all of its power
+  or not at all: with no room for that it is left to its own control while there is spare solar, which it then stores, and held otherwise.
 - **Peak shaving:** with it on, batteries also discharge to keep whole-house import under the limit. What a
   battery is told to charge from the grid does not count: that is cut to the room under the limit instead. While the house by
   itself is over the limit, a battery that was to charge for a goal or schedule helps too, after the others, and charges again
@@ -1149,7 +1151,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   sells while the house needs it. A battery that takes no order to discharge is not held back by HomePower's own choice meanwhile (to
   save its charge, say): let go, it runs the house by itself until the peak is over (and up to ten minutes longer, or an hour for the last ones, once many of a cloud battery's commands for the day
   are used). One you hold yourself stays held.
-- **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
+- **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit. A battery that takes no power setting cannot be charged
+  for it: HomePower does not hold it while the sun alone is over the limit, so it takes that in on its own control.
 - **Sunsynk / Deye under a limit:** such an inverter keeps every power it is sent in its settings memory, which wears with each
   write. A raise of less than 15 % therefore waits until ten minutes after the last order, and once a limit has lowered it more than six times within an hour, so does any other (at once by hand, in a grid event and for peak shaving).
 - **Overall caps** on total charge and total discharge power across all batteries. A battery that picks its own charge rate only
@@ -1360,7 +1363,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
 - **Reserve battery:** give a battery the *Reserve* role and it is held back until the everyday batteries have run down.
   Needs control allowed and a battery that supports Hold; solar still charges it.
 - **Zero-import battery:** one battery can be chosen to keep grid import at 0 W whenever nothing else applies to it. (Not a
-  Sunsynk / Deye: it does that by itself, and wears its settings memory with every power it is sent, so HomePower leaves it to it.) Once it
+  Sunsynk / Deye: it does that by itself, and wears its settings memory with every power it is sent, so HomePower leaves it to it. Nor one
+  that takes no power, only a mode: an EcoFlow over the cloud, a Powerwall, a HomeWizard battery. It does this on its own control.) Once it
   has reached a goal and nothing cheaper is coming before the goal is due, it holds instead of discharging: the goal would
   only buy the same energy back.
 - **No energy round and round:** while one battery charges from the grid, the others are held, or they would feed it with

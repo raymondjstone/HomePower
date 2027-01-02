@@ -216,7 +216,7 @@ def test_the_note_on_a_solar_only_schedule_matches_what_the_battery_is_told():
         dev = DevIn(DeviceConfig("a", "A", "x", Capabilities(5000, 2000, 2000, 10, own, power)), Actual(online=True, soc=50, power_w=0),
                     has_solar=False if solar == "no" else None)
         entry = schedule_from_dict({"id": "s", "start": "13:00", "end": "15:00", "mode": "charge", "source": "solar", "power_w": watts})
-        want = compute(World(now=NOW, devices=[dev], settings=Settings(), schedules=[entry], grid_w=-1500.0)).wants.get("a")
+        want = compute(World(now=NOW, devices=[dev], settings=Settings(), schedules=[entry], grid_w=-1500.0 if "c" in modes and power else 300.0)).wants.get("a")
         assert ("holds it" in said) == (want is not None and want.mode is Mode.HOLD), (modes, solar, said, want)
         assert ("will not do anything" in said) == (want is None), (modes, solar, said, want)
         assert "stops at the target" not in said

@@ -1,6 +1,6 @@
 """Peak shaving with a battery that takes no order to discharge (#1383): held to save its charge, it is let go while the house is over its
-import limit, and a hob going on and off there does not send it a command each time. Nor does it where the battery is the zero-import one (#1387), or one
-that is to charge and has room under the limit only between the hob's turns (#1388). A charging power lowered only a little for the limit is
+import limit, and a hob going on and off there does not send it a command each time. As the zero-import one it is sent none at all (#1411). Nor does the hob where it
+is to charge and has room under the limit only between the hob's turns (#1388). A charging power lowered only a little for the limit is
 sent at once (#1402). One that is told its watts, and keeps each in a settings
 memory that wears, is charged with less at once, and once that has come often, with more again only after ten minutes (#1390)."""
 import _home  # noqa: F401 - sets up the paths first
@@ -78,24 +78,14 @@ async def main():
         assert await cycle(2000, 300) is Mode.AUTO and await cycle(2000, 290) is Mode.HOLD, bat.sent          # ten minutes after it was last needed
         assert bat.sent == [Mode.AUTO, Mode.HOLD], bat.sent
 
-        coord.budget._n.clear()
-        # the zero-import battery: held while the sun goes out, on its own control for the hob, and after the second time it stays on that,
-        # once most of the day's commands are used (#1391)
+        # the zero-import battery: it takes no power, so it is left to its own control, which stores the sun and runs the hob (#1411)
         coord.apply_settings({"grid_import_entity": "sensor.grid", "zero_import_device": "b", "cooldown_s": 30})
         for _ in range(3):
             await cycle(1000, 700)
         bat.sent.clear()
         for k in range(20):
-            await cycle(1500 if k % 4 < 2 else -1500)
-        assert len(bat.sent) > 6, bat.sent                  # most of the day's commands are left: no wait
-        coord.budget._n["b"] = (dt_util.now().strftime("%Y-%m-%d"), 125)
-        for _ in range(3):
-            await cycle(1000, 700)
-        bat.sent.clear()
-        for k in range(60):
-            await cycle(1500 if k % 4 < 2 else -1500)
-        assert bat.sent == [Mode.HOLD, Mode.AUTO, Mode.HOLD, Mode.AUTO], bat.sent
-        assert await cycle(-1500, 590) is Mode.HOLD, bat.sent
+            assert await cycle(1500 if k % 4 < 2 else -1500) is Mode.AUTO
+        assert bat.sent == [] and any("takes no power setting" in str(c) for c in coord.setup_check()), bat.sent
 
         # charged by a schedule near the import limit: stopped for the hob twice, it stays held for ten minutes (#1388)
         coord.apply_settings({"grid_import_entity": "sensor.grid", "import_limit_w": 6000, "cooldown_s": 30})
@@ -110,6 +100,16 @@ async def main():
             await cycle(3500 if k % 4 < 2 else 500)
         assert bat.sent == [Mode.HOLD, Mode.CHARGE, Mode.HOLD], bat.sent
         assert "leave no room" in coord._snap.devices["b"].reason, coord._snap.devices["b"].reason
+        for _ in range(3):
+            await cycle(500, 300)
+        assert bat.mode is Mode.CHARGE, bat.sent
+        # with peak shaving, and a hob that takes the house itself over the limit: let go for it, and neither charged nor let go each time (#1414)
+        coord.apply_settings({"grid_import_entity": "sensor.grid", "import_limit_w": 4000, "peak_shaving": True, "cooldown_s": 30})
+        coord.budget._n["b"] = (dt_util.now().strftime("%Y-%m-%d"), 125)
+        bat.sent.clear()
+        for k in range(50):
+            await cycle(5000 if k % 4 < 2 else 500)
+        assert bat.sent == [Mode.AUTO], bat.sent
         for _ in range(3):
             await cycle(500, 300)
         assert bat.mode is Mode.CHARGE, bat.sent

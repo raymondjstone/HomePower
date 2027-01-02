@@ -173,8 +173,25 @@ def test_spare_sun_goes_into_the_other_battery_when_a_limit_cuts_the_charge(limi
 
 
 def test_spare_sun_is_not_kept_for_a_battery_the_limit_has_no_room_for():
-    """One that cannot be given a power charges at its full 3,000 W or not at all: under a limit of 2,000 W it takes nothing (#1378)."""
+    """One that cannot be given a power charges at its full 3,000 W or not at all: under a limit of 2,000 W it is told nothing (#1378), and
+    takes in spare sun by itself, as the other one does (#1414)."""
     a = bat("a", soc=30)
     a = replace(a, config=replace(a.config, caps=replace(CAPS, power_control=False)))
-    r = compute(World(now=T0, devices=[a, bat("b", held=True, soc=50)], settings=Settings(charge_cap_w=2000), schedules=[CHARGE], grid_w=-1500.0, **DEARER))
-    assert r.wants["a"].mode is Mode.HOLD and "leave no room" in r.reasons["a"] and r.wants["b"].mode is Mode.AUTO, r
+    w = World(now=T0, devices=[a, bat("b", held=True, soc=50)], settings=Settings(charge_cap_w=2000), schedules=[CHARGE], grid_w=-1500.0, **DEARER)
+    r = compute(w)
+    assert "a" not in r.wants and r.wants["b"].mode is Mode.AUTO, r
+    # held for want of room, it is let go with enough sun to spare, its own included, and stays so down to next to none
+    def a_is(now, grid, power=0.0, pv=0.0, soc=30, **kw):
+        x = bat("a", power, pv, soc=soc, commanded=now)
+        r = compute(replace(w, devices=[replace(x, config=a.config, **kw)], grid_w=grid))
+        return r.wants["a"].mode if "a" in r.wants else None, r.reasons.get("a", "")
+    no_room = "schedule 's' (held: the power limits in Settings leave no room for it)"
+    assert a_is(Mode.HOLD, -60.0) == (Mode.HOLD, no_room) == a_is(Mode.AUTO, 0.0) == a_is(Mode.HOLD, None)
+    want, why = a_is(Mode.HOLD, -150.0)
+    assert want is Mode.AUTO and why.startswith("schedule 's' (from spare solar, on its own control")
+    assert a_is(Mode.AUTO, -60.0)[0] is None and a_is(Mode.AUTO, 0.0, 500.0, 800.0)[0] is None                        # (500 W of its own sun go into it)
+    assert a_is(Mode.HOLD, -150.0, soc=100)[0] is Mode.HOLD                                                          # full
+    # the same for a schedule that charges it from solar only, limit or not
+    w = replace(w, schedules=[replace(CHARGE, source="solar")], settings=Settings())
+    assert a_is(Mode.HOLD, -60.0)[0] is a_is(Mode.AUTO, 300.0)[0] is a_is(Mode.HOLD, -150.0, soc=100)[0] is Mode.HOLD and a_is(Mode.AUTO, -60.0)[0] is None
+    assert a_is(Mode.HOLD, -150.0) == (Mode.AUTO, "schedule 's' (solar only) (on its own control while there is some to spare)")

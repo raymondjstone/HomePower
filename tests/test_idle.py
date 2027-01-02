@@ -3,11 +3,11 @@ from core.idle import idle_settings
 from core.settings import build
 
 
-def run(cfg=None, *, ids=("a", "b"), ctl=("a",), goals=(), schedules=(), missing=(), services=("notify.phone",), export=False, read_only=(), dead=(), own_zero=()):
+def run(cfg=None, *, ids=("a", "b"), ctl=("a",), goals=(), schedules=(), missing=(), services=("notify.phone",), export=False, read_only=(), dead=(), own_zero=(), no_power=()):
     s = build(cfg or {})
     found = idle_settings(s, all_ids=set(ids), controllable=set(ctl), goals=list(goals), schedules=list(schedules),
                           exists=lambda e: e not in missing, service_exists=lambda v: v in services, has_export_price=export, read_only=set(read_only),
-                          dead=lambda e: e in dead, own_zero=own_zero)
+                          dead=lambda e: e in dead, own_zero=own_zero, no_power=no_power)
     return {x.key: x for x in found}
 
 
@@ -19,6 +19,7 @@ def test_a_zero_import_battery_that_does_it_by_itself():
     assert run({"zero_import_device": "a"}, own_zero=("b",)) == {}
     assert "by itself" in run({"zero_import_device": "a"}, own_zero=("a",))["idle_zero"].title
     assert "cannot be controlled" in run({"zero_import_device": "a"}, ctl=(), own_zero=("a",))["idle_zero"].title
+    assert "takes no power" in run({"zero_import_device": "a"}, no_power=("a",))["idle_zero"].title and run({"zero_import_device": "a"}, no_power=("b",)) == {}      # (#1411)
 
 
 def test_goal_and_schedule_on_monitor_only_batteries():

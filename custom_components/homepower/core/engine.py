@@ -21,7 +21,7 @@ from .calibrate import GOAL_ID as FULL_GOAL_ID
 from .events import GOAL_ID as EVENT_GOAL_ID
 from .goals import Goal, next_deadline
 from .insights import auto_target_soc
-from .grid import BACKUP_MARGIN, PEAK_MARGIN, apply_load_rules, backup_desired, better_alone, export_guard, kept_split, peak_shave, split_power
+from .grid import BACKUP_MARGIN, DRIFT_W, PEAK_MARGIN, apply_load_rules, backup_desired, better_alone, export_guard, kept_split, peak_shave, split_power
 from .limits import LEAST_W, apply_totals, charge_ceiling, needs_a_little, soc_guard
 from .models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from .report import hold_for_dearer
@@ -306,9 +306,14 @@ def _by_itself(d: DevIn) -> float:
     return (0.0 if d.commanded is Mode.CHARGE else meter_net_w(d.actual)) if _stands(d) else d.actual.power_w or 0.0
 
 
+def _own_in(d: DevIn) -> float:
+    """What it puts away of its own panels' sun."""
+    return max(0.0, d.actual.power_w or 0.0) - max(0.0, meter_net_w(d.actual))
+
+
 def _stored_sun(d: DevIn) -> float:
-    """What it puts away of its own panels' sun, and the house could have instead: not what its inverter is too full to pass on (#1410)."""
-    own = max(0.0, d.actual.power_w or 0.0) - max(0.0, meter_net_w(d.actual))
+    """What of that the house could have instead: not what its inverter is too full to pass on (#1410)."""
+    own = _own_in(d)
     return min(own, max(0.0, d.config.caps.max_discharge_w - (d.actual.pv_w or 0.0) + own))
 
 
@@ -672,6 +677,10 @@ def compute(w: World) -> Result:
     (never the guards: peak shaving, export limiting, holds, paid export) is filled in afterwards, to show; a battery
     HomePower was holding is still handed back. In the same way the others are decided without a battery that takes no orders
     now (#1051); its own are what they would be if it took them, for when it does."""
+    zero = w.settings.zero_import_device
+    if zero and any(d.config.device_id == zero and not d.config.caps.power_control for d in w.devices):
+        # (it takes no power, so it cannot be steered by the meter: on its own control it keeps the grid at 0 W itself, #1411)
+        w = replace(w, settings=replace(w.settings, zero_import_device=None))
     out = {d.config.device_id for d in w.devices if d.out and d.controllable}
     res = _compute(w if not out else replace(w, devices=[replace(d, controllable=False) if d.config.device_id in out else d for d in w.devices]))
     if out:
@@ -855,11 +864,12 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                 goal_src[did] = "both"      # (it takes the spare sun without a goal: not less for having one, #1179)
         elif did == S.zero_import_device:
             # during a dispatch the house is on the cheap rate, and while importing pays it is paid for: following the meter would
-            # empty the battery into the car, or turn down paid import (a full battery that cannot charge it)
-            if w.dispatching or paid:
+            # empty the battery into the car, or turn down paid import (a full battery that cannot charge it). Spare solar is stored all
+            # the same during a dispatch (#1412)
+            want, reason = _zero_import(w, d), "zero-import"
+            if paid or w.dispatching and want.mode is not Mode.CHARGE:
                 want, reason = Desired(Mode.HOLD), f"zero-import, held: {DISPATCH_REASON if w.dispatching else PAID_REASON}"
             else:
-                want, reason = _zero_import(w, d), "zero-import"
                 if (S.save_for_peak and w.cheap_now and (not solar_about or w.day_plan is not None and sun_used(d, before)) and want.mode is Mode.DISCHARGE
                         and Mode.HOLD in caps.supported_modes):
                     # its charge is kept for the dear hours, as every other battery's is (#725): left to peak shaving and the hold below
@@ -887,10 +897,6 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                       + (", planned: the best-paid half-hours for what is stored)" if w.day_plan is not None else ")"))
         if want is None:
             continue
-        if want.mode is Mode.CHARGE and reason == "zero-import" and not caps.power_control:
-            want = Desired(Mode.HOLD)   # cannot follow the meter without a power setpoint, and must not charge from the grid
-        if want.mode is Mode.HOLD and reason == "zero-import" and d.flaps and d.commanded is not Mode.HOLD:
-            want = Desired(Mode.AUTO)   # (nor does it on its own control, which it stays on for a while once the two take turns, #1387)
         nothing = want.mode is Mode.CHARGE and want.power_w == 0 and not caps.power_control and not (did in entries and entries[did].total_power_w)
         # (0 W: one that picks its own rate would charge at all of it, #1344. With "both": only what the sun has to spare)
         if nothing and not (did in entries and entries[did].source != "grid") and {Mode.CHARGE, Mode.HOLD} <= caps.supported_modes:
@@ -937,6 +943,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         may help."""
         return bool(sellers) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if held else 0))
     sold_w = sold()
+    soaks: dict[str, int] = {}          # what the export guard charges each battery with
+
+    def sun_over(d: DevIn) -> bool:
+        """Does the sun alone go over the export limit, by more than the other batteries take in? One that can be told no power to take that in is
+        not kept from it by our own choice, then (#1413)."""
+        if alone is None or not S.export_limit_w or d.config.caps.power_control or d.actual.soc is None or d.actual.soc >= _full_at(d):
+            return False
+        over_w = -alone + stored_w - S.export_limit_w - sum(soaks.values()) - sum(
+            max(0.0, meter_net_w(x.actual)) for x in w.devices if x is not d and x.actual.online and x.config.device_id not in soaks)
+        return over_w > (0 if d.commanded is Mode.HOLD else -2 * DRIFT_W)
     sun_pays = well_paid or bool(w.grid_event) and not paid
     room = w.day_plan.room_wh if w.day_plan is not None and not w.grid_event else 0.0
     full = room is not None and room <= SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in w.devices if d.controllable and d.actual.online)
@@ -1294,6 +1310,15 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             for did, p in charges.items():
                 res.wants[did] = Desired(Mode.CHARGE, p, target_soc=_full_at(by_id[did]))
                 res.reasons[did] = "export limit"
+            soaks = charges
+            for did in waiting:
+                if did in res.wants and sun_over(by_id[did]):
+                    let_go(did, "export limit (own control)")       # (and nothing is sold meanwhile, or that would go into it as well)
+                    for seller in sellers:
+                        if (x := res.wants.get(seller)) is not None and x.mode is Mode.DISCHARGE:
+                            res.wants[seller] = Desired(Mode.HOLD)
+                            res.reasons[seller] += " (trimmed for export limit)"
+                    break
             for did in [x for x in waiting if res.reasons.get(x, "").startswith(SALE_REASON)]:      # (the sale may be trimmed to nothing by now, #1407)
                 if not leaves(sold(), True):
                     del res.wants[did], res.reasons[did]
@@ -1310,12 +1335,19 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # (nor, with peak shaving, when the import limit leaves nothing to charge with: the house needs the others to stay under it)
     # All that a battery told to charge takes is shared out again under the limit, what comes from its own panels too: left out here,
     # its own sun was taken off the limit (#1035). One charging from its panels by itself is not in the sharing, and gives no room.
-    panels_w = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices if x.actual.online
-                   and (y := res.wants.get(x.config.device_id)) is not None and y.mode is Mode.CHARGE)
-    ceiling_w = charge_ceiling(S.charge_cap_w, S.import_limit_w, w.grid_w if w.grid_fresh else None, online_net + panels_w)   # (old: the limit itself)
+    # Sun that a full inverter cannot pass on goes into its battery whatever that is told: it is no room for the others (#1415).
+    told_in = [x for x in w.devices if x.actual.online and (y := res.wants.get(x.config.device_id)) is not None and y.mode is Mode.CHARGE]
+    stays_w = {x.config.device_id: w_in for x in told_in if x.config.caps.power_control and (w_in := _own_in(x) - _stored_sun(x)) > DRIFT_W}
+    panels_w = sum(_own_in(x) - stays_w.get(x.config.device_id, 0.0) for x in told_in)
+    def asked_in(did: str) -> float:
+        x = res.wants[did]
+        return float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w)
+    # (the total limit is about what they are told)
+    ceiling_w = charge_ceiling(S.charge_cap_w and max(1, int(S.charge_cap_w - sum(min(own, asked_in(did)) for did, own in stays_w.items()))), S.import_limit_w,
+                               w.grid_w if w.grid_fresh else None, online_net + panels_w)   # (old: the limit itself)
     # Less room is kept to at once, more of it is taken up half at a time: a meter one reading behind shows room that the batteries'
     # last change has already used (or room that is gone), and taking all of it swings the charging up and down for good (#823)
-    told = sum(d.actual.set_power_w if d.actual.set_power_w is not None else max(0.0, d.actual.power_w or 0.0)
+    told = sum(max(0.0, (d.actual.set_power_w if d.actual.set_power_w is not None else max(0.0, d.actual.power_w or 0.0)) - stays_w.get(d.config.device_id, 0.0))
                for d in w.devices if d.actual.online and d.commanded is Mode.CHARGE)
     # (not beside a battery that takes no power setting: it starts only with room for all of its power, which half never is)
     whole = any(x.mode is Mode.CHARGE and not by_id[did].config.caps.power_control for did, x in res.wants.items())
@@ -1324,8 +1356,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     def within_limits() -> dict[str, Desired]:
         # (what the user asked of a battery by hand comes before what is worked out for the others, #926; with the same priority number a
         # schedule, a goal or the backup reserve does too: not whichever battery was added first, #1376)
-        return apply_totals({k: (v, by_id[k].config.caps, (res.reasons[k] != "manual override", by_id[k].config.priority, not res.reasons[k].startswith(ASKED_REASONS)))
-                             for k, v in res.wants.items()}, ceiling_w, S.discharge_cap_w)
+        asks = dict(res.wants)
+        for did, own in stays_w.items():
+            if (x := asks.get(did)) is not None and x.mode is Mode.CHARGE:      # (only what it is to take beyond its own sun is shared out)
+                asks[did] = replace(x, power_w=max(0, int(asked_in(did) - own)))
+        out = apply_totals({k: (v, by_id[k].config.caps, (res.reasons[k] != "manual override", by_id[k].config.priority, not res.reasons[k].startswith(ASKED_REASONS)))
+                            for k, v in asks.items()}, ceiling_w, S.discharge_cap_w)
+        for did, own in stays_w.items():
+            if (x := res.wants.get(did)) is not None and x.mode is Mode.CHARGE:
+                out[did] = replace(x, power_w=min(int(asked_in(did)), int(own) + (out[did].power_w or 0 if out[did].mode is Mode.CHARGE else 0)))
+        return out
     # One whose commands are counted, charged and held in turn as a hob near the limit goes on and off, stays held for a while (#1388)
     for did, x in list(res.wants.items()):
         d = by_id[did]
@@ -1360,6 +1400,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         if (did in res.wants or did in freed or not d.controllable or not d.actual.online
                 or Mode.HOLD not in caps.supported_modes and not (buying and needs_a_little(caps))
                 or solar_about and not used and (bought is None or bought < (-50 if d.release_pending else 50)) or w.grid_event):     # during a grid event stored energy is meant to be used, not held
+            continue
+        if sun_over(d):
+            freed.add(did)
             continue
         ceiling, soc = w.solar_ceiling.get(did), d.actual.soc
         if (not solar_about and ceiling is not None and w.cheap_now and soc is not None
@@ -1410,31 +1453,50 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
             res.reasons[did] += A_LITTLE
 
+    # One that takes no power charges at all of it, or not at all: with no room for that under the limits it would stand still. On its own
+    # control it takes in the spare solar instead (and helps the house over its import limit, below, #1414)
+    limited = within_limits()
+    no_room = {did for did, x in limited.items() if res.wants[did].mode is Mode.CHARGE and not by_id[did].config.caps.power_control
+               and res.reasons[did] != "manual override" and (x.mode is Mode.HOLD or by_id[did].lately_let_go and by_id[did].commanded in (None, Mode.AUTO))}
+    # (the same for a schedule that is to charge it from solar only: held, it stores its own panels' sun and no other)
+    for did in [*no_room, *(x for x in entries if x in res.wants and res.reasons[x].endswith(" (solar only)")
+                                                 and not (by_id[x].config.caps.power_control and Mode.CHARGE in by_id[x].config.caps.supported_modes))]:
+        d = by_id[did]
+        if alone is not None and alone - _stored_sun(d) < (-SOLAR_START_W if d.commanded is Mode.HOLD else -20) and (d.actual.soc or 0) < _full_at(d):
+            let_go(did, res.reasons[did] + (" (from spare solar, on its own control: the power limits in Settings leave no room for its full power)" if did in no_room
+                                            else " (on its own control while there is some to spare)"))
+            no_room.discard(did)
+
     # ---- 4c. peak shaving: one that takes no order to discharge helps when it is let go, so it is not held back by our own choice while the
     # house would be over its limit with it standing still (#1383). The same where the total discharge limit leaves less to tell than that takes.
     if S.peak_shaving and S.import_limit_w and w.grid_w is not None and w.grid_fresh and "discharge" not in w.load_blocks:
+        told_out = {did: x for did, x in limited.items() if x.mode is Mode.DISCHARGE and did in res.wants}
         drawn_w = w.grid_w - told_to_charge() - sum(_can_give(by_id[did], x.power_w) + min(0.0, by_id[did].actual.power_w or 0.0)
-                                                    for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and by_id[did].actual.online)
+                                                    for did, x in told_out.items() if by_id[did].actual.online)
         may_tell_w = max(0.0, S.discharge_cap_w - sum(float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w)
-                                                      for did, x in res.wants.items() if x.mode is Mode.DISCHARGE)) if S.discharge_cap_w else None
-        for did, x in list(res.wants.items()):
+                                                      for did, x in told_out.items())) if S.discharge_cap_w else None
+        helps = [did for did, x in res.wants.items() if (d := by_id[did]).actual.online and d.controllable and d.actual.soc is not None and not _spent(d)
+                 and d.actual.soc > _floor(d.config.caps, w) + SOC_MARGIN and (Mode.DISCHARGE not in d.config.caps.supported_modes or may_tell_w is not None)
+                 and (did in no_room or x.mode is Mode.DISCHARGE and limited[did].mode is Mode.HOLD and res.reasons[did] != "manual override"      # (#1417)
+                      or x.mode is Mode.HOLD and res.reasons[did].startswith(OWN_HOLDS) and res.reasons[did] != LOAD_REASON)]
+        gives_w = {did: max(0.0, -(by_id[did].actual.power_w or 0.0)) for did in helps}
+        drawn_w += sum(gives_w.values())            # (with all of them standing still)
+        if may_tell_w:      # (one that runs the house by itself is told to, next, and that is part of the limit)
+            may_tell_w = max(0.0, may_tell_w - sum(max(0.0, -(d.actual.power_w or 0.0)) for d in w.devices if d.actual.online and d.controllable
+                                                   and d.config.device_id not in res.wants and Mode.DISCHARGE in d.config.caps.supported_modes))
+        for did in helps:
             d, c = by_id[did], by_id[did].config.caps
-            if (x.mode is not Mode.HOLD or Mode.DISCHARGE in c.supported_modes and may_tell_w is None or not res.reasons[did].startswith(OWN_HOLDS) or res.reasons[did] == LOAD_REASON
-                    or not d.actual.online or not d.controllable or d.actual.soc is None or _spent(d) or d.actual.soc <= _floor(c, w) + SOC_MARGIN):
-                continue
-            by_self_w, is_held = max(0.0, -(d.actual.power_w or 0.0)), d.commanded is Mode.HOLD
-            takes_it = Mode.DISCHARGE in c.supported_modes
-            if drawn_w + by_self_w > S.import_limit_w * (1 if is_held else PEAK_MARGIN) + (may_tell_w or 0.0) * takes_it:
+            is_held, takes_it = d.commanded is Mode.HOLD, Mode.DISCHARGE in c.supported_modes
+            if drawn_w > S.import_limit_w * (1 if is_held else PEAK_MARGIN) + (may_tell_w or 0.0) * takes_it:
                 let_go(did, "peak shaving (own control)")
-                drawn_w -= max(0.0, c.max_discharge_w - by_self_w) if is_held else 0.0         # (the next one only when that cannot be enough)
+                drawn_w -= c.max_discharge_w if is_held else gives_w[did]         # (the next one only when that cannot be enough)
                 if not takes_it:
                     res.let_go.add(did)
             elif d.lately_let_go and not takes_it:
                 # it stays so for a while: many of these have a cloud with a daily number of commands, which a hob going on and off at
                 # the limit used up in two hours
                 let_go(did, "peak shaving (own control)")
-            else:
-                drawn_w += by_self_w
+                drawn_w -= gives_w[did]
 
     # ---- 5. hand back batteries we forced earlier and nothing wants any more
     for d in w.devices:
