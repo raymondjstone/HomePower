@@ -21,7 +21,7 @@ from .core.clock import later
 from .core.cold import HeatWatch, ZeroSeen
 from .core.energy import EnergyMeter, Ledger
 from .core.dayplan import ROUND_TRIP
-from .core.engine import NO_ROOM, OWN_HOLDS, DevIn, Result, World, compute, own_charge_limit
+from .core.engine import A_LITTLE, NO_ROOM, OWN_HOLDS, DevIn, Result, World, compute, own_charge_limit
 from .core.goals import Goal
 from .core.models import Actual, Desired, Mode, heating_w
 from .core.meter import MeterReader, possible
@@ -1230,9 +1230,10 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     @staticmethod
     def _grid_charging(st: DeviceStatus) -> bool:
-        """Is this battery being told to charge from the grid at a fixed power (schedule, goal, override, backup)?"""
+        """Is this battery being told to charge from the grid at a fixed power (schedule, goal, override, backup)? Not where it is charged a
+        little only because it cannot be held (#1424)."""
         return (st.desired is not None and st.desired.mode is Mode.CHARGE and st.reason.startswith(FORCING_REASONS)
-                and "(solar only)" not in st.reason and "(grid + solar)" not in st.reason)
+                and "(solar only)" not in st.reason and "(grid + solar)" not in st.reason and not st.reason.endswith(A_LITTLE))
 
     def _log_unsent(self, did: str, st: DeviceStatus, kind: str, want: Desired, msg: str) -> None:
         """An instruction that is not sent (a test run, waiting to be allowed, the battery's own protection) comes round every
