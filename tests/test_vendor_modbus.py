@@ -1013,7 +1013,49 @@ def test_a_large_single_phase_sunsynk_is_not_the_house_s_meter_unasked():
         d, fake, _ = make(SunsynkDriver)
         _ss(fake)
         fake.put("h", 16, words32(rated, "little"))
-        assert run(d.read()).grid_metered is said
+        a = run(d.read())
+        assert a.grid_metered is said and (a.load_w is None) is (said is False)
+
+
+@pytest.mark.parametrize("unit", [1, 10])
+@pytest.mark.parametrize("clamp", [False, True])
+def test_a_large_single_phase_sunsynk_tells_its_own_unit(unit, clamp):
+    """#1394: the load is the inverter's own power, always in watts, and the grid. Charging (as read from a real 16 kW one), then discharging."""
+    def put(fake, own, grid, load, port=0):
+        fake.put("h", 175, [own & 0xFFFF])
+        fake.put("h", 169, [(port if clamp else grid) // unit & 0xFFFF])
+        fake.put("h", 172, [grid // unit & 0xFFFF if clamp else 0])
+        fake.put("h", 178, [load // unit])
+
+    def new():
+        d, fake, _ = make(SunsynkDriver)
+        _ss(fake)
+        fake.put("h", 16, words32(160_000, "little"))
+        return d, fake
+    d, fake = new()
+    put(fake, 120, 300, 420)
+    for _ in range(9):
+        assert run(d.read()).grid_metered is False              # too little power to tell
+    put(fake, -15876, 19440, 3560, port=15880)
+    seen = [run(d.read()) for _ in range(5)]
+    assert [a.grid_metered for a in seen] == [False] * 4 + [None] and [a.load_w for a in seen] == [None] * 4 + [3560.0]
+    assert seen[-1].grid_w == 19440 and d.last_quota["load"] == 3560 and d.last_quota["inverter"] == -15876
+    put(fake, 3200, 20, 3220, port=-3200)
+    a = run(d.read())
+    assert (a.grid_w, a.load_w) == (20, 3220)
+    put(fake, 0, 300, 300)
+    a = run(d.read())
+    assert (a.grid_w, a.load_w, a.grid_metered) == (300, 300, None)             # known from then on
+    put(fake, 3000, 20, 9000)                                   # (what does not add up says nothing)
+    assert [run(d.read()).load_w for _ in range(9)] == [9000.0] * 9
+    d, fake = new()
+    put(fake, -15876, 19440, 3560, port=15880)
+    p = run(d.probe())
+    assert (p["grid_w"], p["load_w"]) == (19440, 3560)          # the connection test sees it in one reading
+    fake.fail[("h", 175)] = 2       # an inverter without that figure: as before, not used
+    d, _, _ = make(SunsynkDriver, fake)
+    d._apart.add(169)                                           # (its registers read one by one)
+    assert [run(d.read()).grid_metered for _ in range(9)] == [False] * 9
 
 
 def test_sunsynk_moves_with_the_slot_and_detects():

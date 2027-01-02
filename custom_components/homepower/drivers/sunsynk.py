@@ -14,6 +14,8 @@ three-phase models use a third map and are refused.
   169           625           power at the inverter's grid port (i16, W, + import)
   172           619           power at the external clamp, at the house's supply (i16, W, + import): the grid figure where there is one (#999)
   178           653           load power (i16, W)
+  175           -             the inverter's own power (i16, W, + to the loads): the load is this and the grid together. On 15 kW and more some
+                              firmware gives grid and load in tens of watts, and this one in watts: that tells which (#1394)
   186-189       672-675       PV1 to PV4 power (W; the last two on larger models, #992)
   72-73, 74-75  516-17, 518-19 lifetime battery charge / discharge (low word first, 0.1 kWh)
   250-255       148-153       program 1-6 start time (HHMM)
@@ -55,7 +57,7 @@ from .stamp import stamp
 from .vendor_modbus import VendorModbusDriver, pct, s16, text, u32
 
 MAPS: dict[str, dict[str, Any]] = {
-    "single": {"soc": 184, "power": 190, "volt": 183, "temp": 182, "grid": 169, "ct": 172, "load": 178, "pv": (186, 187), "charged": 72,
+    "single": {"own": 175, "soc": 184, "power": 190, "volt": 183, "temp": 182, "grid": 169, "ct": 172, "load": 178, "pv": (186, 187), "charged": 72,
                "discharged": 74, "time": 250, "ppow": 256, "pcap": 268, "pflag": 274, "sell": 0x40, "load_limit": 244,
                "timer": 248, "grid_en": 232, "grid_amps": 230, "block": 230, "clock": 22, "top_amps": 210, "spans": ((169, 23), (72, 4))},
     "three": {"soc": 588, "power": 590, "volt": 587, "temp": 586, "grid": 625, "ct": 619, "load": 653, "pv": (672, 673), "charged": 516,
@@ -72,6 +74,7 @@ MAX_AMPS = 185                              # where the inverter does not say wh
 TOP_AMPS = 350                              # the most any of them takes: more is no current
 HOLD_STEP_PCT = 3                           # held, and the sun has added this much: held at the new level (#1200)
 GIVING_W = 100                              # held, but giving this much: held at the new level from 1 % on
+UNIT_W, UNIT_SEEN = 500, 5                  # the unit of a large one's grid and load is told by so much power, seen so many times
 UNDONE_S = 300.0                            # settings gone back this soon after they were sent: the inverter did not keep them
 LO = "little"
 
@@ -96,12 +99,14 @@ class SunsynkDriver(VendorModbusDriver):
         "grid": ("Grid power (+ import)", "W", "live"),
         "grid_ct": ("Grid CT power (+ import)", "W", "live"), "load": ("Load power", "W", "live"), "pv1": ("PV1 power", "W", "live"),
         "pv2": ("PV2 power", "W", "live"), "pv3": ("PV3 power", "W", "live"), "pv4": ("PV4 power", "W", "live"), "charged": ("Total battery charge", "kWh", "live"),
+        "inverter": ("Inverter power (+ to the loads)", "W", "live"),
         "discharged": ("Total battery discharge", "kWh", "live"), "slot": ("Program in force", "", "live"),
         "load_limit": ("Load limit", "", "live"), "use_timer": ("Use timer", "", "live")}
 
     def __init__(self, *a: Any, **kw: Any) -> None:
         super().__init__(*a, **kw)
-        self._large: bool | None = None     # single-phase, 15 kW or more: some of their firmware gives the grid in tens of watts
+        self._large: bool | None = None     # single-phase, 15 kW or more: some of their firmware gives the grid and the load in tens of watts
+        self._unit, self._unit_seen = 0, (0, 0)          # ... and this one in so many watts (0: not known yet); the last finding, and how often
         self._apart: set[int] = set()       # blocks this inverter refuses: read one by one
         self._undone = 0                    # times in a row that what was sent had gone back soon after (#1192)
         self._put_at = 0.0
@@ -144,7 +149,8 @@ class SunsynkDriver(VendorModbusDriver):
         m = self._m()
         pv = [m["pv"][0] + i for i in range(4)]
         two = [589, 593, 595] if self._family == "three" else []            # a second battery's (#1190)
-        may_lack = {m["ct"], pv[2], pv[3], *two}
+        one = [m["own"]] if self._family == "single" else []
+        may_lack = {m["ct"], pv[2], pv[3], *two, *one}
         need = {*(m[k] for k in ("soc", "power", "volt", "temp", "grid", "load")), *may_lack, *pv,
                 *(m[k] + i for k in ("charged", "discharged") for i in (0, 1))}
         v: dict[int, int] = {}
@@ -165,17 +171,36 @@ class SunsynkDriver(VendorModbusDriver):
                 "pv1": v[pv[0]], "pv2": v[pv[1]], "pv3": v[pv[2]], "pv4": v[pv[3]],
                 "charged": u32([v[m["charged"]], v[m["charged"] + 1]], 0, LO) / 10,
                 "discharged": u32([v[m["discharged"]], v[m["discharged"] + 1]], 0, LO) / 10}
+        if one:
+            q["inverter"] = s16(v[one[0]])
         if two and v[593] >= 1000 and 0 < v[589] <= 100:                      # (10 V: something is connected there)
             q.update(soc_1=q["soc"], soc_2=float(v[589]), battery_2_power=s16(v[595]), battery_power=q["battery_power"] + s16(v[595]))
             q["soc"] = q["soc_2"] if q["soc_1"] is None else round((q["soc_1"] + q["soc_2"]) / 2, 1)
         return q
 
-    async def _read(self) -> Actual:
-        await self._detect()
-        q = await self._flow()
+    async def _size(self) -> bool:
         if self._large is None:
             rated = await self.optional(self.holding, 16, 2) if self._family == "single" else None
             self._large = rated is not None and u32(rated, 0, LO) >= 150_000
+        return self._large
+
+    def _in_watts(self, q: dict[str, Any], clamp: bool, seen: int = UNIT_SEEN) -> bool:
+        """A large one's grid and load put into watts. False while it is not known what they are in (#1394)."""
+        through = q["load"] - q["grid_ct" if clamp else "grid"]
+        ratio = q["inverter"] / through if through and abs(q["inverter"]) >= UNIT_W else 0.0
+        unit = 10 if 8 < ratio < 12.5 else 1 if 0.8 < ratio < 1.25 else 0
+        if unit:
+            self._unit_seen = unit, self._unit_seen[1] + 1 if unit == self._unit_seen[0] else 1
+            if self._unit_seen[1] >= seen:
+                self._unit = unit
+        for k in ("grid", "grid_ct", "load"):
+            q[k] *= self._unit or 1
+        return self._unit > 0
+
+    async def _read(self) -> Actual:
+        await self._detect()
+        q = await self._flow()
+        large = await self._size()
         m, regs = self._m(), await self._settings()
         b = m["block"]
         times = regs[m["time"] - b:m["time"] - b + 6]
@@ -184,6 +209,7 @@ class SunsynkDriver(VendorModbusDriver):
             regs[m["load_limit"] - b], regs[m["load_limit"] - b]), use_timer="on" if regs[m["timer"] - b] & 1 else "off")
         self._ct = self._ct or q["grid_ct"] != 0
         clamp = self._ct or regs[m["load_limit"] - b] == 2          # ("zero export to CT" needs one)
+        known = not large or self._in_watts(q, clamp)
         self.last_quota = q
         held = (self.orig or {}).get("held")
         mode: Mode = Mode.AUTO
@@ -204,8 +230,8 @@ class SunsynkDriver(VendorModbusDriver):
                     self._undone = self._undone + 1 if since <= UNDONE_S else 0
                 await self._command(Desired(Mode.AUTO))
         return Actual(online=True, soc=q["soc"], power_w=-float(q["battery_power"]), grid_w=float(q["grid_ct"] if clamp else q["grid"]),
-                      grid_metered=False if self._large else None,
-                      pv_w=float(q["pv1"] + q["pv2"] + q["pv3"] + q["pv4"]), load_w=float(q["load"]), mode=mode, set_power_w=set_w,
+                      grid_metered=None if known else False,
+                      pv_w=float(q["pv1"] + q["pv2"] + q["pv3"] + q["pv4"]), load_w=float(q["load"]) if known else None, mode=mode, set_power_w=set_w,
                       temp_c=q["battery_temp"], own_kwh=(q["charged"], q["discharged"]))
 
     def _in_force(self, held: dict[str, Any], regs: list[int], soc: float | None) -> bool:
@@ -227,6 +253,8 @@ class SunsynkDriver(VendorModbusDriver):
     async def _probe(self) -> dict[str, Any]:
         fam = await self._detect()
         q = await self._flow()
+        if await self._size():
+            self._in_watts(q, q["grid_ct"] != 0, 1)
         sn = await self.optional(self.holding, 3, 5)
         return {"soc": q["soc"], "power_w": -q["battery_power"], "grid_w": q["grid_ct"] or q["grid"], "pv_w": q["pv1"] + q["pv2"] + q["pv3"] + q["pv4"],
                 "load_w": q["load"], "model": "Sunsynk / Deye hybrid (" + ("single-phase" if fam == "single" else "three-phase") + ")",

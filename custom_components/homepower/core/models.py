@@ -69,7 +69,7 @@ class Actual:
     protected: bool = False         # manufacturer protection/calibration active
     grid_w: float | None = None     # house grid power if the device can see it (+ importing)
     pv_w: float | None = None
-    grid_metered: bool | None = None  # X1: its external grid meter answers (status 10631 = 0); False = its grid figure is no meter reading. A large Sunsynk: False, its scale is not certain
+    grid_metered: bool | None = None  # X1: its external grid meter answers (status 10631 = 0); False = its grid figure is no meter reading. A large Sunsynk: False until its scale is known (#1394)
     pv_ext_w: float | None = None   # solar from another inverter that the battery's own meter measures (Anker 10004, Sigenergy 30194, a Sessy's clamps, a GX's PV inverters); never in pv_w
     # what the battery puts out on its AC side now (+ into the house, - taken from it: its own solar and battery together),
     # when the battery says (Solarbank 10006, an X1's inverter PV less its charging, a STREAM's onGridPwr). None: worked out
