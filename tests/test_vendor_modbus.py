@@ -1582,6 +1582,23 @@ def test_busy_is_no_answer_to_what_an_inverter_is(make_of):
         assert not run(d.read()).online
 
 
+@pytest.mark.parametrize("here,there", [("12:10", (10, 50)), ("23:50", (1, 20)), ("00:10", (22, 40))])
+def test_a_sunsynk_clock_not_answered_for_once_goes_on(here, there, monkeypatch):
+    """#1396: an inverter whose clock is off was sent everything again after one such reading."""
+    import hp.drivers.sunsynk as ss
+    monkeypatch.setattr(ss, "stamp", lambda: f"2027-01-02T{here}:00")
+    d, fake, _ = make(SunsynkDriver)
+    _ss(fake)
+    fake.put("h", 22, [0x1A0C, (12 << 8) | there[0], there[1] << 8])
+    run(d.apply(Desired(Mode.CHARGE, 1000)))
+    run(d.read())
+    n = len(fake.writes)
+    monkeypatch.setattr(ss, "stamp", lambda: f"2027-01-02T{here[:4]}5:00")
+    fake.fail[("h", 22)] = 6
+    assert run(d.read()).mode is Mode.CHARGE and len(fake.writes) == n
+    assert run(d._clock()) == there[0] * 100 + there[1] + 5
+
+
 def test_a_sunsynk_block_lost_on_the_bus_once_is_read_whole_again():
     # #1008: only a refusal is remembered
     d, fake, _ = make(SunsynkDriver, conn={"model": "single"})

@@ -110,6 +110,7 @@ class SunsynkDriver(VendorModbusDriver):
         self._apart: set[int] = set()       # blocks this inverter refuses: read one by one
         self._undone = 0                    # times in a row that what was sent had gone back soon after (#1192)
         self._put_at = 0.0
+        self._ahead = 0                     # minutes its clock is ahead of this machine's
         self._ct = False                    # the external clamp has read something: there is one
         self._family: str | None = {"single": "single", "three": "three"}.get(str(self.conn.get("model") or ""))
 
@@ -131,12 +132,15 @@ class SunsynkDriver(VendorModbusDriver):
         return await self.holding(self._m()["block"], BLOCK)
 
     async def _clock(self) -> int:
-        """The inverter's own time as HHMM (its schedule runs on it); this machine's if it cannot be read."""
+        """The inverter's own time as HHMM (its schedule runs on it). While it cannot be read, what it would show by now: this
+        machine's time, as far off as it was at the last reading (#1396)."""
         r = await self.optional(self.holding, self._m()["clock"], 3)
-        if r and 1 <= (r[0] & 0xFF) <= 12 and 1 <= (r[1] >> 8) <= 31 and (r[1] & 0xFF) < 24 and (r[2] >> 8) < 60:      # (a date too, or it is no clock)
-            return (r[1] & 0xFF) * 100 + (r[2] >> 8)
         now = stamp()                   # (Home Assistant's zone: the system's may be left on UTC)
-        return int(now[11:13]) * 100 + int(now[14:16])
+        here = int(now[11:13]) * 60 + int(now[14:16])
+        if r and 1 <= (r[0] & 0xFF) <= 12 and 1 <= (r[1] >> 8) <= 31 and (r[1] & 0xFF) < 24 and (r[2] >> 8) < 60:      # (a date too, or it is no clock)
+            self._ahead = (r[1] & 0xFF) * 60 + (r[2] >> 8) - here
+        there = (here + self._ahead) % 1440
+        return there // 60 * 100 + there % 60
 
     async def _top_amps(self) -> int:
         """The most its battery may be charged with, as set in the inverter: the grid charge current stays within it (#1189)."""
