@@ -1674,7 +1674,8 @@ Islands.
   does one the operator gives no postcode for.
 - **A map** (#1430) shows the cuts of the page: a pin for each, faults red and planned work blue, with the **postcode areas** they are in
   (such as EH14 2) shaded. **Show all of the operator's cuts** puts its whole list on the map, whatever your postcode and the part
-  chosen. Choose a pin to see that cut, and zoom in on it. Pins are where the operator says the cut is; SP Energy Networks gives
+  chosen. Drag the map to move it, and zoom with the mouse wheel, two fingers or the buttons (#1431); with the keyboard on it, the
+  arrows, + and - do the same. Choose a pin to see that cut. Pins are where the operator says the cut is; SP Energy Networks gives
   postcodes only, so its pins are in the middle of them. A shaded area has at least one listed postcode in it: not every home there is
   off, and its edges are about right, not exact. The map is drawn by HomePower from files it brings: no map service is asked.
 - The list comes straight from the operator, with no service in between. Its whole list is read and searched here, so your

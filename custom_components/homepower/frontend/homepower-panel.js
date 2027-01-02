@@ -548,6 +548,7 @@ ${esc(where)}</pre></div>`;
     const mb = app.querySelector("ha-menu-button");
     if (mb) { mb.hass = this._hass; mb.narrow = this._narrow; }
     if (this.tab === "flow") this._flowFigures();
+    if (this.tab === "powercuts") this._pcHands();
   }
 
   // Flow's figures, put in place on every update: an error there is reported once and leaves the last figures, as a drawing

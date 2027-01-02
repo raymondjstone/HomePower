@@ -1930,7 +1930,7 @@ export default {
  "powercuts.map_credit": "Postcode areas made from Code-Point Open: contains OS data © Crown copyright and database right 2026, Royal Mail data © Royal Mail copyright and database right 2026, and National Statistics data © Crown copyright and database right 2026. Map: Natural Earth.",
  "powercuts.map_every": "Show all of the operator's cuts ({n})",
  "powercuts.map_fit": "Fit all",
- "powercuts.map_hint": "Choose a pin to see its cut; zooming in then stays on it. A shaded area (such as EH14 2) has at least one listed postcode in it: not every home there is off, and its edges are about right, not exact.",
+ "powercuts.map_hint": "Drag the map to move it, and zoom with the wheel, two fingers or the buttons. Choose a pin to see its cut. A shaded area (such as EH14 2) has at least one listed postcode in it: not every home there is off, and its edges are about right, not exact.",
  "powercuts.map_in": "Zoom in",
  "powercuts.map_label": "Map of power cuts",
  "powercuts.map_loading": "Loading the map...",

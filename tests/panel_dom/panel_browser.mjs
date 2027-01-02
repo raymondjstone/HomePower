@@ -451,6 +451,31 @@ await page.emulateMedia({ forcedColors: "active" });
 await page.screenshot({ path: path.join(SHOTS, "high-contrast.png") });
 await page.emulateMedia({ forcedColors: "none" });
 
+// the Power cuts map moved with a real mouse and real fingers (#1431)
+await page.setViewportSize({ width: 1000, height: 900 });
+await page.evaluate(async () => { const p = window.__panel; p.tab = "powercuts"; p._pcAt = null; p._lastHtml = null; p._render(); await new Promise((r) => setTimeout(r, 300)); p.shadowRoot.getElementById("pc-svg").scrollIntoView({ block: "center" }); await new Promise((r) => setTimeout(r, 100)); });
+const mapNow = () => page.evaluate(() => { const p = window.__panel, b = p.shadowRoot.getElementById("pc-svg").getBoundingClientRect(), v = p._pcView(), pins = [...p.shadowRoot.querySelectorAll(".pcpin circle, .pcpin rect")].map((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }); return { ...v, x: b.x, y: b.y, w: b.width, pins, sel: p._pcSel, top: b.top }; });
+const m0 = await mapNow(), cx = m0.x + m0.w / 2, cy = m0.y + m0.w / 2, perKm = m0.w / 2 / m0.R;
+await page.mouse.move(m0.x + 20, m0.y + 20); await page.mouse.down(); await page.mouse.move(m0.x + 70, m0.y + 50, { steps: 5 }); await page.mouse.move(m0.x - 30, m0.y + 50, { steps: 5 }); await page.mouse.up(); await page.waitForTimeout(120);
+const m1 = await mapNow();
+must("map: dragged with the mouse, also past its edge", Math.abs((m1.cx - m0.cx) * perKm - 50) < 1 && Math.abs((m1.cy - m0.cy) * perKm - 30) < 1 && m1.R === m0.R, JSON.stringify([m0, m1]));
+await page.evaluate(() => window.__panel._pcZoomBy(0));
+await page.mouse.move(cx + 100, cy); await page.mouse.wheel(0, -250); await page.waitForTimeout(350);
+const m2 = await mapNow();
+must("map: the wheel zooms where the pointer is, and the page does not scroll", Math.abs(m2.R - m0.R / 2) < 0.01 && Math.abs((m2.cx - m0.cx) * perKm - 50) < 1 && Math.abs(m2.top - m0.top) < 1, JSON.stringify([m0, m2]));
+await page.evaluate(() => window.__panel._pcZoomBy(0)); const m3 = await mapNow(), top = m3.pins[m3.pins.length - 1];
+await page.mouse.click(...top); await page.waitForTimeout(120); const m4 = await mapNow();
+must("map: a click on a pin still chooses it", m4.sel >= 0 && Math.abs(m4.R - m3.R) < 1e-9, JSON.stringify([m3, m4]));
+await page.mouse.move(...m4.pins[m4.pins.length - 1]); await page.mouse.down(); await page.mouse.move(top[0] + 60, top[1] + 60, { steps: 4 }); await page.mouse.up(); await page.waitForTimeout(120); const m5 = await mapNow();
+must("map: a drag that begins on a pin moves the map and chooses nothing", m5.sel === m4.sel && m5.cx < m4.cx, JSON.stringify([m4, m5]));
+await page.evaluate(() => window.__panel._pcZoomBy(0)); await page.waitForTimeout(60);
+const cdp = await page.context().newCDPSession(page), touch = (type, ...pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+const m6 = await mapNow(), ty = m6.y + m6.w / 2;
+await touch("touchStart", [cx - 50, ty], [cx + 50, ty]); for (const d of [60, 75, 100]) await touch("touchMove", [cx - d, ty], [cx + d, ty]); await touch("touchEnd"); await page.waitForTimeout(150); const m7 = await mapNow();
+must("map: two fingers apart zoom it", Math.abs(m7.R - m6.R / 2) < 0.05 * m6.R && Math.abs(m7.top - m6.top) < 1, JSON.stringify([m6, m7]));
+await touch("touchStart", [cx, ty]); for (const d of [10, 40, 80]) await touch("touchMove", [cx, ty - d]); await touch("touchEnd"); await page.waitForTimeout(150); const m8 = await mapNow();
+must("map: one finger moves it", Math.abs((m7.cy - m8.cy) * m7.w / 2 / m7.R - 80) < 2 && m8.R === m7.R && Math.abs(m8.top - m7.top) < 1, JSON.stringify([m7, m8]));
+
 // an update while the page is open: Home Assistant loads the panel again under its new ?v= tag; nothing may throw
 const again = await page.evaluate(() => import("/homepower-panel.js?v=9.9.9-update").then(() => "ok", (e) => String(e)));
 must("the panel loaded again under a new version tag throws nothing", again === "ok", again);
