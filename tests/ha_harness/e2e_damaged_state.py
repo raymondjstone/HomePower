@@ -88,6 +88,10 @@ async def main():
     for asked, kept in ((-1, set()), (1.5, set()), ("e", set()), (None, set()), ({"e": 1}, set()), (["e", 5, None], {"e"})):      # (#1398)
         mgr, coord = await start({"devices": [good], "hw_report": {"asked": asked, "never": False}})
         assert mgr.hw_asked == kept, (asked, mgr.hw_asked)
+    for conn in (None, True, "x", [1]):                         # one battery's connection: the other goes on
+        mgr, coord = await start({"devices": [{**good, "device_id": "f", "connection": conn}, good]})
+        assert [a.config.device_id for a in coord.adapters] == ["e"] and [d["device_id"] for d in mgr.public_devices()] == ["f", "e"], conn
+        assert list(mgr.unusable) == ["f"], mgr.unusable
     # a goal or schedule whose list of batteries or weekdays is not one (#1229): left out, never taken as "all batteries"; the rest stay
     row = {"name": "n", "start": "01:00", "end": "05:00", "mode": "charge", "by": "07:00", "target_soc": 90, "enabled": True}
     rows = [{**row, "id": "ok", "device_ids": ["e"], "days": [1, 0]}, {**row, "id": "none"}, {**row, "id": "bad", "device_ids": 5},

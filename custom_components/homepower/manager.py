@@ -199,7 +199,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         def rows(key: str, id_key: str) -> dict[str, Any]:     # a damaged row must never stop HomePower starting
             return {r[id_key]: r for r in seq(key) if isinstance(r, dict) and isinstance(r.get(id_key), str)}
         self.devices, self.schedules, self.goals = rows("devices", "device_id"), rows("schedules", "id"), rows("goals", "id")
-        self.devices = {k: right_charge_w(d) for k, d in self.devices.items()}
+        # (a damaged connection: that battery is to be set up again, the others go on, #1398)
+        self.devices = {k: right_charge_w(d if isinstance(d.get("connection", {}), dict) else {**d, "connection": {}}) for k, d in self.devices.items()}
         for what, table in (("schedule", self.schedules), ("goal", self.goals)):
             for rid, row in list(table.items()):
                 try:                                            # (never guessed as "all batteries": it would move ones it was not for, #1229)
