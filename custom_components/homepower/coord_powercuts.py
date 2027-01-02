@@ -48,6 +48,7 @@ class PowerCutsMixin:
         _restored_sent: set[str]
         _log: Callable[[str, str], None]
         _notify: Callable[[str, str, bool], Awaitable[None]]
+        _to_the_end: Callable[[Any], Awaitable[None]]
 
     def _init_powercuts(self) -> None:
         self._pc: dict[str, dict[str, Any]] = {}             # {operator: {asked, received, error, cuts}}
@@ -169,15 +170,17 @@ class PowerCutsMixin:
         self._pc_followed, self._pc_told_for = mark, what
         before = {k: dict(c) for k, c in self._pc_told.items()}
         news = cutnews.follow(self._pc_told, self._pc_mine(), pc.DNOS[dno].name, dt_util.now(), dt_util.DEFAULT_TIME_ZONE)
-        if before != self._pc_told:
+        self._restored_sent.difference_update(self._pc_told)      # (told before a restart: not shown nor sent again, #1455. A change is news)
+        if (changed := before != self._pc_told) or news.say:
+            await self._to_the_end(self._pc_say(news, changed))
+
+    async def _pc_say(self, news: cutnews.News, changed: bool) -> None:
+        if changed:
             await self._pc_save()                            # before sending: a restart half way does not send again
         for line in news.log:                                # (the log may be shared: not the postcode)
             self._log("events", line)
         for key, text, raised in news.say:
-            if raised:
-                self._restored_sent.discard(key)             # (news, not the message from before a restart)
             await self._notify(key, text, raised)
-        self._restored_sent.difference_update(self._pc_told)      # (told before a restart: not shown nor sent again, #1455)
 
     async def _pc_fetch(self, dno: pc.Dno) -> list[bytes]:
         """The operator's list; page by page where it is posted for, all of it or nothing (half a list could hide the cut)."""

@@ -37,6 +37,7 @@ class LightningMixin:
         _restored_sent: set[str]
         _log: Callable[[str, str], None]
         _notify: Callable[[str, str, bool], Awaitable[None]]
+        _to_the_end: Callable[[Any], Awaitable[None]]
 
     def _init_lightning(self) -> None:
         self._lt_slots: list[lt.Slot] = []                   # the pictures of the last two hours, the oldest first
@@ -139,18 +140,19 @@ class LightningMixin:
         if self.hass.state is not CoreState.running:
             return
         was = self._lt_told
-        if was is not None:
-            self._restored_sent.discard(lt.KEY)              # (told before a restart: not shown nor sent again, #1455)
+        self._restored_sent.discard(lt.KEY)                  # (told before a restart: not shown nor sent again, #1455. What comes now is news)
         told, say = lt.follow(was, self._lt_slots, self.settings.lightning_km, dt_util.DEFAULT_TIME_ZONE)
         if told is not None and now - told.last > lt.LOST_S:      # no picture for hours: neither near nor over is known
             told, say = None, ("", False)
+        if told != was or say is not None:
+            await self._to_the_end(self._lt_say(told, say))
+
+    async def _lt_say(self, told: lt.Told | None, say: lt.Say | None) -> None:
         await self._lt_set_told(told)                        # before sending: a restart half way does not send again
         if say is not None:
             text, raised = say
             if text:                                         # (the log may be shared: not how far and which way)
                 self._log("events", f"Lightning seen within {self.settings.lightning_km} km" if raised else text)
-            if raised:
-                self._restored_sent.discard(lt.KEY)          # (news, not the message from before a restart)
             await self._notify(lt.KEY, text, raised)
 
     def _lt_strikes(self, home: Point, now: float) -> list[list[float]]:

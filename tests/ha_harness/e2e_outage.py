@@ -96,7 +96,27 @@ async def main():
     assert got[0][0] == key and not got[0][2] and "cancelled or moved" in got[0][1]
 
     # ---- another postcode, or switched off: taken down with nothing said
-    got = await look(work("F", hours=-1, planned=False))
+    # (and cut off just as it is noting what it tells, a reload: told all the same, and once: #1458)
+    save = coord._pc_save
+
+    async def slowly():
+        await asyncio.sleep(0.05)
+        await save()
+
+    coord._pc_save = slowly
+    clock["t"] += 3600
+    lists[:] = [[work("F", hours=-1, planned=False)]]
+    sent.clear()
+    job = asyncio.create_task(coord._refresh_powercuts())
+    while not coord._pc_told:
+        await asyncio.sleep(0.001)
+    job.cancel()
+    assert (await asyncio.gather(job, return_exceptions=True))[0].__class__ is asyncio.CancelledError and not sent
+    await hass.async_block_till_done()
+    coord._pc_save = save
+    got = list(sent)
+    await coord._refresh_powercuts()
+    assert sent == got and len(got) == 1, sent
     assert "Power cut listed for your postcode" in got[0][1]
     sent.clear()
     coord.apply_settings({**cfg, "dno_postcode": "EH14 2BP"})

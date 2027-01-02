@@ -173,6 +173,20 @@ async def main():
     await cycle(10)
     assert not sent and not shown and coord._lt_told is None
     coord._closing, coord._lt_load = False, read
+    # cut off just as it is noting what it tells (a reload): told all the same, and once (#1458)
+    save = coord._lt_set_told
+
+    async def slowly(*a):
+        await asyncio.sleep(0.05)
+        await save(*a)
+    coord._lt_set_told = slowly
+    job = asyncio.create_task(coord._refresh_lightning())
+    await asyncio.sleep(0.02)
+    job.cancel()
+    assert (await asyncio.gather(job, return_exceptions=True))[0].__class__ is asyncio.CancelledError and not sent
+    await hass.async_block_till_done()
+    coord._lt_set_told = save
+    assert len(sent) == 1
     await cycle(10)
     assert len(sent) == 1 and "to the north of your home" in sent[0] and list(shown.values()) == sent, sent
     assert any("Lightning seen within 30 km" in str(e) for e in coord._snap.events) and not any("north of" in str(e) for e in coord._snap.events)

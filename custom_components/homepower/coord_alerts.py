@@ -31,6 +31,8 @@ SILENT_LINE_S = 86400.0     # a silenced alert is written in the event log once 
 PHONE_TIMEOUT_S = 10.0      # a phone notify service that hangs must not hold up the alerts
 
 if TYPE_CHECKING:
+    from collections.abc import Coroutine
+
     from homeassistant.core import Event, HomeAssistant
 
     from .coord_base import Snapshot
@@ -270,6 +272,11 @@ class AlertsMixin:
             await self._phone(key, message, raised)          # (held in quiet hours unless urgent: coord_extras.py, #365)
         elif not raised:
             self._phone_taken_down(key)                      # ... and one held meanwhile is not sent later
+
+    async def _to_the_end(self, job: Coroutine[Any, Any, None]) -> None:
+        """Noting that something was told, and telling it: one piece of work, which goes on when HomePower is stopped or reloaded half way.
+        Noted and not sent, it would never be told (#1458)."""
+        await asyncio.shield(self.hass.async_create_task(job))
 
     async def _phone_send(self, key: str, message: str, raised: bool) -> None:
         """The phone's part of an alert: the notify service and Pushover, each tried on its own."""

@@ -183,6 +183,20 @@ async def main():
     await cycle()
     assert not sent and not shown and not coord._wx_told
     coord._closing, coord._wx_match = False, match
+    # cut off just as it is noting what it tells (a reload): told all the same, and once (#1458)
+    save = coord._wx_save
+
+    async def slowly(*a):
+        await asyncio.sleep(0.05)
+        await save(*a)
+    coord._wx_save = slowly
+    job = asyncio.create_task(coord._refresh_warnings())
+    await asyncio.sleep(0.02)
+    job.cancel()
+    assert (await asyncio.gather(job, return_exceptions=True))[0].__class__ is asyncio.CancelledError and not sent
+    await hass.async_block_till_done()
+    coord._wx_save = save
+    assert len(sent) == 1
     await cycle()
     assert len(sent) == len(pushed) == len(shown) == 1 and sent[0][1]["message"].startswith("Yellow weather warning for wind, from") and pushed[0][1] is None, (sent, pushed, shown)
     assert "Little Snoring" in sent[0][1]["message"] and not any("Snoring" in str(e) for e in coord._snap.events) and any("Yellow weather warning" in str(e) for e in coord._snap.events)

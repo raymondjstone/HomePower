@@ -40,6 +40,7 @@ class WeatherWarningsMixin:
         _restored_sent: set[str]
         _log: Callable[[str, str], None]
         _notify: Callable[[str, str, bool], Awaitable[None]]
+        _to_the_end: Callable[[Any], Awaitable[None]]
 
     def _init_warnings(self) -> None:
         self._wx: dict[str, dict[str, Any]] = {}             # {country: {asked, received, error, unread, rows}}
@@ -188,19 +189,22 @@ class WeatherWarningsMixin:
         self._wx_told_for, self._wx_told_at = country, home.at
         news = ma.follow(self._wx_told, [r for r in self._wx_mine[1] if not ma.over(r, now)], {r["id"] for r in row["rows"]}, country, s.warn_level, now,
                          dt_util.DEFAULT_TIME_ZONE, moved, bool(row["unread"]))
-        if before != {k: asdict(t) for k, t in self._wx_told.items()}:
+        self._restored_sent.difference_update(self._wx_told)      # (told before a restart: not shown nor sent again, #1455. An update is news)
+        changed = before != {k: asdict(t) for k, t in self._wx_told.items()}
+        if changed or news.say:
+            await self._to_the_end(self._wx_say(news, changed))
+
+    async def _wx_say(self, news: ma.News, changed: bool) -> None:
+        if changed:
             await self._wx_save()                            # before sending: a restart half way does not send again
         for line in news.log:
             self._log("events", line)
         for key, text, raised in news.say:
-            if raised and self._wx_told[key].level == 4:
+            if raised and (t := self._wx_told.get(key)) is not None and t.level == 4:
                 self._wx_red.add(key)
             else:
                 self._wx_red.discard(key)
-            if raised:
-                self._restored_sent.discard(key)             # (an update after a restart is news, not the message from before it)
             await self._notify(key, text, raised)
-        self._restored_sent.difference_update(self._wx_told)      # (told before a restart: not shown nor sent again, #1455; they are on the tab)
 
     async def warnings_refresh(self) -> dict[str, Any] | None:
         """The Refresh button: the list read now, and the view of it."""
