@@ -746,18 +746,18 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """Remember which batteries are held by HomePower's own choice or for the power limits, and when that began."""
         own = {did: why for did, x in res.wants.items() if x.mode is Mode.HOLD and ((why := res.reasons[did]).startswith((*OWN_HOLDS, "zero-import")) or why.endswith(NO_ROOM))}
         for did in own.keys() - self._own_held.keys():
-            self._own_hold_starts[did] = [t for t in self._own_hold_starts.get(did, ()) if mono - t < 3600] + [mono]
+            self._own_hold_starts[did] = [t for t in self._own_hold_starts.get(did, ()) if mono - t < 2 * 3600] + [mono]
         self._own_held = own
 
     def _flaps(self, a: DeviceAdapter, mono: float) -> bool:
         """Is it held and let go in turn, and that oftener than its commands last for (#1387), or than is good for it (#1390)?"""
         did = a.config.device_id
         starts = self._own_hold_starts.get(did, [])
-        if len(starts) < 2 or starts[-1] - starts[-2] > 2 * LET_GO_S:
+        if len(starts) < 2:
             return False
         wait = (self.budget.wait_s(did, dt_util.now().strftime("%Y-%m-%d")) if not a.config.caps.power_control
                 else self._wears_s(starts, mono) if a.config.extra.get("driver") in OWN_ZERO_DRIVERS else 0.0)
-        return mono - starts[-1] < wait
+        return starts[-1] - starts[-2] <= wait + LET_GO_S and mono - starts[-1] < wait
 
     @staticmethod
     def _wears_s(times: list[float], mono: float) -> float:

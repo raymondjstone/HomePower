@@ -189,10 +189,11 @@ class CommandBudget:
         return self.used(did, day) >= self.limit
 
     def wait_s(self, did: str, day: str) -> float:
-        """How long a hold that comes and goes is to last, for the commands to last the day: not at all while most of them are left, and ten
-        minutes once few are (#1387). A longer one from the start left a battery half empty beside a heat pump that turns every few minutes (#1391)."""
+        """How long a hold that comes and goes is to last, for the commands to last the day: not at all while most of them are left, ten
+        minutes once few are (#1387), and an hour for the last ones, or the night had them all. A longer one from the start left a battery
+        half empty beside a heat pump that turns every few minutes (#1391)."""
         share = self.used(did, day) / self.limit
-        return 0.0 if share < 0.4 else 120.0 if share < 0.8 else 600.0
+        return 0.0 if share < 0.4 else 120.0 if share < 0.8 else 600.0 if share < 0.9 else 3600.0
 
     def allow(self, did: str, day: str, is_auto: bool) -> bool:
         d, n = self._n.get(did, (day, 0))

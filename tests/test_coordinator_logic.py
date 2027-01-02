@@ -2287,7 +2287,7 @@ def test_whose_holds_are_kept_once_they_come_and_go(driver, told_its_watts, coun
     c._own_held, c._own_hold_starts = {}, {}
     hold, none = types.SimpleNamespace(wants={"e": Desired(Mode.HOLD)}, reasons={"e": "held: x"}), types.SimpleNamespace(wants={}, reasons={})
     day = f"{coordinator.dt_util.now():%Y-%m-%d}"
-    for used, first, lasts in ((0, 7, 0), (59, 7, 0), (60, 2, 120), (120, 2, 600)):
+    for used, first, lasts in ((0, 7, 0), (59, 7, 0), (60, 2, 120), (120, 2, 600), (134, 2, 600), (135, 2, 3600)):
         if driver == "sunsynk":
             first, lasts = 7, 600                       # (the seventh within an hour)
         c.budget._n["e"], c._own_hold_starts, c._own_held, seen = (day, used), {}, {}, []
@@ -2297,5 +2297,8 @@ def test_whose_holds_are_kept_once_they_come_and_go(driver, told_its_watts, coun
             Coord._note_own_holds(c, none, 100.0 * k + 50)
         assert seen == [counts and lasts > 0 and k + 1 >= first for k in range(8)], (used, seen)
         assert Coord._flaps(c, a, 700.0 + max(0, lasts - 1)) is (counts and lasts > 0) and not Coord._flaps(c, a, 700.0 + lasts), used
-    c._own_hold_starts["e"] = [0.0, 1300.0]
-    assert not Coord._flaps(c, a, 1310.0)               # not within twenty minutes: not in turn
+    for used, gap in ((125, 1200.0), (140, 4200.0)):    # so long after the one before, it is not in turn any more
+        c.budget._n["e"] = (day, used)
+        for late, kept in ((0, counts), (10, False)):
+            c._own_hold_starts["e"] = [-gap - late - 30 * k for k in range(8, -1, -1)] + [0.0]
+            assert Coord._flaps(c, a, 10.0) is (kept and (driver != "sunsynk" or gap == 1200.0)), (used, late)
