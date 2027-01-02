@@ -1,5 +1,12 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.41", items: [
+  [1445, "Learn how far the solar forecast can be trusted", "new"],
+  [1444, "A reminder that a long power cut may mean compensation", "new"],
+  [1443, "Grid down: switch off the sockets marked as not essential", "new"],
+  [1442, "Free electricity sessions: leave room before, charge at full power during", "new"],
+  [1441, "Insights: which settings would save money", "new"],
+  [1440, "Get ready by itself for a planned power cut or a severe weather warning", "new"],
+  [1439, "Power cuts: a message when a cut is listed for my postcode", "new"],
   [1438, "Lightning, weather warnings and power cuts: an answer that never ends fills the memory", "fixed"],
   [1437, "Maps: an error when the map's contents go away while it is being moved", "fixed"],
   [1436, "Power cuts map is slow with very many cuts", "fixed"],
