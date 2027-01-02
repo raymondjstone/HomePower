@@ -284,7 +284,8 @@ The **Setup check** (on Overview until everything is done or dismissed, always o
 *Fix* or *Test now* button, and a *Dismiss* button for one you do not mean to fix: it leaves Overview for good (kept over
 restarts and in backups), and Diagnostics still lists it, marked, with *Show again* to bring it back. It checks: batteries reporting, control allowed and tested, prices known, cheap-rate hours confirmed, grid reading
 available and live. It also names settings that are switched on but cannot do anything as things stand: a goal or schedule
-whose batteries are all monitor-only (or removed), paid export with no export price, peak shaving with no import limit,
+whose batteries are all monitor-only (or removed), paid export with no export price, peak shaving with no import limit, a battery that picks its own charging power
+(EcoFlow through the cloud) under a power limit that never has room for it,
 charging before a grid event with no event entity, a surplus load with no switch, a diverter power number with no surplus
 load, a zero-import battery that cannot be controlled, a cold-weather target with no forecast, the idle drain message with
 the losses report off, letting the room for solar off (or charging to 100 %) with no full-charge reminder period, emptying a battery before a full charge that is off, quiet hours with no phone to

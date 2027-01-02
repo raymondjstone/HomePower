@@ -181,7 +181,19 @@ async def main():
     assert item and item[0]["ok"] is False and "Allow first command" in item[0]["detail"], item
     mgr.confirmed.add("good")
     assert [i for i in coord.setup_check() if i["key"] == "first:good"][0]["ok"] is True
-    print("7 setup    : the checklist shows the first-command step")
+    # ... and a limit that never has room for what it charges at (#1397)
+    def room():
+        return {i["key"][5:]: i for i in coord.setup_check() if i["key"].startswith("room:")}
+    was, most = coord.settings, coord._effective_config(next(a for a in coord.adapters if a.config.device_id == "good").config).caps.max_charge_w
+    for limits, said in (({"import_limit_w": most + 200}, None), ({"import_limit_w": most + 100}, "The import limit (" + str(most + 100) + " W) never leaves"),
+                         ({"total_charge_limit_w": most}, None), ({"total_charge_limit_w": most - 100}, "The total charge limit"),
+                         ({"import_limit_w": most, "total_charge_limit_w": most - 100}, "and the total charge limit (" + str(most - 100) + " W) never leave room")):
+        coord.apply_settings(limits)
+        got = room().get("good")
+        assert got is None if said is None else said in got["detail"] and not got["ok"] and got["setting"] in limits, (limits, got)
+    coord.settings = was
+    assert room() == {}
+    print("7 setup    : the checklist shows the first-command step, and a limit with no room")
 
     # ---- daily command cap: stops Hold/Charge commands, never the hand-back
     from custom_components.homepower.core.sanity import CommandBudget

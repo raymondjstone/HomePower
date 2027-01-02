@@ -59,6 +59,7 @@ if TYPE_CHECKING:
 _T = TypeVar("_T")
 
 
+LEAST_HOUSE_W = 200          # a house hardly ever uses less
 _TAB_NAMES = {"settings": "Settings", "meters": "Meters", "inverters": "Inverters", "ihd": "IHD"}     # (the panel's tab names)
 
 
@@ -292,6 +293,16 @@ class ReportsMixin:
                 ok = did in self.manager.confirmed or bool(t and t.get("ok"))
                 add(f"first:{did}", ok, f"{a.config.name}: first command allowed", "" if ok else
                     "Press 'Allow first command' on its card (or pass Test control). This battery's control has not been proven yet.", "tab", "overview")
+                # it charges at a power of its own or not at all: under a limit that never has room for all of it, it is held for ever (#1397)
+                e, mine = s.engine, self._effective_config(a.config).caps
+                small = [(key, f"{word} ({top} W)") for key, word, top, use in (
+                    ("import_limit_w", "import limit", e.import_limit_w, LEAST_HOUSE_W), ("total_charge_limit_w", "total charge limit", e.charge_cap_w, 0))
+                         if top and mine.max_charge_w + use > top and Mode.CHARGE in mine.supported_modes]
+                if small:
+                    add(f"room:{did}", False, f"{a.config.name}: the power limits leave room to charge it",
+                        f"It charges at a power of its own, about {mine.max_charge_w} W, or not at all. The {' and the '.join(w for _, w in small)} "
+                        f"{'never leaves' if len(small) == 1 else 'never leave'} room for all of that from the grid, so HomePower does not charge it there. Lower its "
+                        "charging power in its own app, if it has that setting, or raise the limit if your supply allows it.", "tab", "settings", small[0][0])
         rates = self._rates()
         # known ahead, not only now: a "price now" sensor (a Glow's rate) with no rates typed prices the half-hour now alone, and
         # goals and the plan then have nothing to choose from (#584)
