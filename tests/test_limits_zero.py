@@ -1,3 +1,5 @@
+import pytest
+
 from core.limits import apply_totals
 from core.models import Capabilities, Desired, Mode
 from core.zero_import import desired_for, setpoint
@@ -155,3 +157,28 @@ def test_a_held_zero_import_battery_starts_only_with_a_little_more_than_it_stops
     assert setpoint(-35, 60, 0, current_set_w=60, **K) == 0
     assert setpoint(-105, 60, 0, current_set_w=60, **K) == 0                 # turning round: as from a stop
     assert setpoint(-120, 60, 0, current_set_w=60, **K) == -60
+
+
+@pytest.mark.parametrize("cap,gives", [
+    (5000, [3000, 1000, 1000]),              # all of it fits
+    (3100, [2900, 100, 100]), (3000, [2800, 100, 100]), (300, [100, 100, 100]), (201, [1, 100, 100]),
+    (200, [200, 0, 0]), (50, [50, 0, 0]), (0, [0, 0, 0])])
+def test_one_that_cannot_rest_is_left_a_little_of_the_charging(cap, gives):
+    """(or it empties itself into the ones that charge, #1403)"""
+    full, no_hold = frozenset(Mode), frozenset(Mode) - {Mode.HOLD}
+    items = {k: (Desired(Mode.CHARGE, w), Capabilities(10000, 3000, 3000, 10, modes), i)
+             for i, (k, w, modes) in enumerate((("a", 3000, full), ("b", 1000, no_hold), ("c", 1000, no_hold)))}
+    out = apply_totals(items, cap, None)
+    assert [x.power_w or 0 for x in out.values()] == gives and all((x.mode is Mode.HOLD) == (not w) for x, w in zip(out.values(), gives))
+    assert sum(gives) <= cap
+
+
+def test_the_little_kept_for_one_keeps_no_other_from_starting():
+    full, no_hold = frozenset(Mode), frozenset(Mode) - {Mode.HOLD}
+
+    def out(cap, mode=Mode.CHARGE):
+        items = {"flat": (Desired(mode), Capabilities(10000, 2000, 2000, 10, full, power_control=False), 0), "b": (Desired(mode, 1000), Capabilities(10000, 3000, 3000, 10, no_hold), 1)}
+        x = apply_totals(items, cap if mode is Mode.CHARGE else None, cap if mode is Mode.DISCHARGE else None)
+        return [v.power_w if v.mode is mode else v.mode for v in x.values()]
+    assert out(2000) == [2000, Mode.HOLD] and out(2099) == [2000, 99] and out(2100) == [2000, 100] and out(1999) == [Mode.HOLD, 1000]
+    assert out(1500, mode=Mode.DISCHARGE) == [1500, Mode.HOLD]

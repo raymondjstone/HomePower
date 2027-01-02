@@ -6,6 +6,14 @@ from typing import Any
 from .models import Capabilities, Desired, Mode
 
 
+LEAST_W = 100        # what a battery without Hold is charged with where it should stand still
+
+
+def needs_a_little(caps: Capabilities) -> bool:
+    """It has no Hold, but takes a charging power: told to charge with as little as this, it neither gives nor takes more (#1403)."""
+    return Mode.HOLD not in caps.supported_modes and Mode.CHARGE in caps.supported_modes and caps.power_control
+
+
 def apply_totals(
     items: dict[str, tuple[Desired, Capabilities, Any]],
     charge_cap_w: int | None,
@@ -15,7 +23,8 @@ def apply_totals(
 
     items: device_id -> (desired, caps, priority). Lower priority (a number, or anything that sorts) is served
     first (primary battery keeps its power, secondary ones are cut). A device cut to
-    zero is put on HOLD. Devices in AUTO are the device's own business and cannot be
+    zero is put on HOLD, and one that has none is given a little first: on its own control it would empty itself into
+    the ones that charge (#1403). Devices in AUTO are the device's own business and cannot be
     capped here. Returns a new desired per device (unchanged where within the cap).
     """
     out = {k: v[0] for k, v in items.items()}
@@ -27,8 +36,14 @@ def apply_totals(
             key=lambda k: items[k][2],
         )
         remaining = max(0, cap)
+        little = {k: LEAST_W for k in group if mode is Mode.CHARGE and len(group) > 1 and needs_a_little(items[k][1])}
+        flat_out = [items[k][1].max_charge_w for k in group if not items[k][1].power_control]
+        if remaining <= sum(little.values()) or any(remaining - sum(little.values()) < p <= remaining for p in flat_out):
+            little = {}                                        # (no room for it, or it would keep one that takes all or nothing from starting)
+        remaining -= sum(little.values())
         for k in group:
             d, caps, _ = items[k]
+            remaining += little.get(k, 0)
             max_w = caps.max_charge_w if mode is Mode.CHARGE else caps.max_discharge_w
             want = d.power_w if d.power_w is not None else max_w
             want = min(want, max_w)

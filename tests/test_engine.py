@@ -1345,6 +1345,34 @@ def test_a_battery_that_cannot_be_held_is_charged_a_little_above_the_backup_rese
     assert told(61.0, Mode.CHARGE, tuple(Mode)).mode is Mode.HOLD, "one that can be held is"
 
 
+NO_HOLD = (Mode.AUTO, Mode.CHARGE, Mode.DISCHARGE)
+
+
+def test_a_battery_that_cannot_be_held_does_not_empty_itself_into_one_that_charges():
+    """A Solis has no Hold: left to its own control it gave all it had to the battery that bought (#1403)."""
+    def told(soc=60.0, modes=NO_HOLD, both=False, online=True, price=.07, control=True, **kw):
+        other = replace(dev("b", soc=soc, modes=modes, online=online), commanded=kw.pop("commanded", None))
+        if not control:
+            other = replace(other, config=replace(other.config, caps=replace(other.config.caps, power_control=False)))
+        if kw.pop("no_level", False):
+            other = replace(other, actual=replace(other.actual, soc=None))
+        job = replace(sched(devs=() if both else ("a",), power=None), desired=Desired(Mode.CHARGE, None, target_soc=kw.pop("target", 90)))
+        r = compute(world([dev("a", soc=20.0), other], schedules=[job] if kw.pop("job", True) else [], settings=Settings(**kw.pop("limits", {})),
+                          rates=RateTable(peak=.3, offpeak=price), price_now=price, price_later_max=.3, buyback_price=.07, grid_w=300.0, **kw))
+        return r.wants.get("b"), r.reasons.get("b", ""), r.wants.get("a")
+    want, why, other = told()                                    # only the other one is told to charge
+    assert want == Desired(Mode.CHARGE, 100) and "it cannot hold" in why and other.power_w is None
+    assert told(modes=tuple(Mode))[0].mode is Mode.HOLD, "one that can be held is"
+    want, why, other = told(soc=92.0, both=True)                 # its schedule is done
+    assert want == Desired(Mode.CHARGE, 100) and why.startswith("schedule 's'") and "it cannot hold" in why and other.mode is Mode.CHARGE
+    want, why, other = told(both=True, limits={"charge_cap_w": 3000})             # the limit leaves it nothing
+    assert (want.mode, want.power_w, other.power_w) == (Mode.CHARGE, 100, 2900) and "less than asked" in why
+    # left to its own control, as before: nothing bought, no level read, no power it can be told, empty, or dear now; a grid event uses it
+    assert told(job=False)[0] is None and told(grid_event=True)[0].mode is Mode.DISCHARGE and told(no_level=True)[0] is None and told(online=False)[0] is None
+    assert told(control=False)[0] is None and told(soc=10.0)[0] is None and told(price=.29)[0] is None
+    assert told(soc=92.0, both=True, grid_event=True)[0].mode is not Mode.CHARGE and told(control=False, soc=92.0, both=True)[0].mode is Mode.AUTO
+
+
 def test_a_fast_battery_keeps_no_power_that_a_slow_one_needs_under_the_limit():
     """#1338: the fast one kept 3000 W where its plan had come down to 2100 W, and the limit cut the slow one to 70 W: it ended short."""
     now = datetime(2026, 12, 1, 19, 50, tzinfo=UTC)

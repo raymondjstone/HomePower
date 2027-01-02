@@ -1175,6 +1175,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   for an hour. Not yet proven on every model: watch it on the first cold night, and leave it off for a battery without heating.
 - **Manufacturer protection:** if a battery reports its own protection is active, HomePower does not override it and
   raises an alert.
+- **Batteries without Hold** (Solis, Zonneplan Nexus, some set up from entities): while another battery buys from or sells to the
+  grid, the others are held, or the energy would only go round between them. One that has no Hold is charged at 100 W instead.
 - **Commands are verified** by reading back, and not re-sent more often than the re-apply cooldown. A power changed by less than
   15 % waits for the cooldown too, except one that brings a limit you set back: that is sent at once.
 - **Hand-back:** a battery HomePower forced is handed back to its own control when it is no longer needed. What is

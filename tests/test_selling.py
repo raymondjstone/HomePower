@@ -130,9 +130,26 @@ def test_the_day_plan_starts_selling_only_with_something_worth_sending_out():
     assert told(250, None) and not told(100, None) and told(100, Mode.DISCHARGE)      # 2 % of 10 kWh starts it; once going, less goes on
 
 
-def test_a_battery_that_cannot_be_held_or_charges_from_its_own_panels_is_left_alone():
-    no_hold = Capabilities(10000, 3000, 3000, 10, frozenset({Mode.AUTO, Mode.CHARGE, Mode.DISCHARGE}), True)
-    assert run([11], sun=2500, minutes=1, caps=no_hold)[4].wants == {}
+NO_HOLD = Capabilities(10000, 3000, 3000, 10, frozenset({Mode.AUTO, Mode.CHARGE, Mode.DISCHARGE}), True)
+
+
+@pytest.mark.parametrize("soc,sun", [([11], 2500), ([90, 11], 0), ([90, 11], 2500), ([90, 11.9], 800)])
+def test_a_battery_that_cannot_be_held_is_charged_a_little_instead(soc, sun):
+    """A Solis has no Hold: left to its own control it took in all that the other one sold, and sold it again (#1403)."""
+    flips, _, charged, sent, r = run(soc, sun=sun, minutes=60, caps=NO_HOLD)
+    last = str(len(soc) - 1)
+    assert r.wants[last] == Desired(Mode.CHARGE, 100) and r.reasons[last].endswith("(it cannot hold: charging a little instead)")
+    assert flips <= 3 and charged[-1] < 120 and sent > (sun - 300) * .95 + 2500 * (len(soc) - 1), (flips, charged, sent)
+
+
+def test_a_battery_that_cannot_be_held_is_left_alone_where_that_helps_nothing():
+    assert run([11], sun=2500, minutes=1, caps=replace(NO_HOLD, power_control=False))[4].wants == {}         # it would charge flat out
+    assert run([11], sun=0, minutes=1, caps=NO_HOLD)[4].wants == {}                                          # nothing goes out
+    for soc, kept in ((99.0, True), (100.0, False)):                                                         # full, it takes nothing
+        d = [DevIn(DeviceConfig(i, i, "x", c, extra={"control_enabled": True}), Actual(online=True, soc=s, power_w=0.0), controllable=True)
+             for i, s, c in (("a", 80, replace(NO_HOLD, supported_modes=frozenset(Mode))), ("b", soc, replace(NO_HOLD, supported_modes=NO_HOLD.supported_modes - {Mode.DISCHARGE})))]
+        r = compute(World(now=T0, devices=d, settings=Settings(export_discharge=True), price_now=.25, buyback_price=.08, export_price_now=.2, grid_w=300.0))
+        assert r.wants["a"].mode is Mode.DISCHARGE and ("b" in r.wants) is kept
 
 
 @pytest.mark.parametrize("sun", [0, 1000, 1800, 2300, 4000])

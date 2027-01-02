@@ -35,6 +35,6 @@ The battery's sheet (the cog on its card) lists every value read, named as in th
 | Charge at P W | 43135 = 1 (remote charge), 43136 = P / 10, 43282 = 5 (minutes). |
 | Discharge at P W | 43135 = 2, 43129 = P / 10, 43282 = 5. |
 | Auto | 43135 = 0: the inverter's own mode. |
-| Hold | Not offered: Solis's own modes keep the battery otherwise. |
+| Hold | Not offered: Solis's own modes keep the battery otherwise. While another battery buys from or sells to the grid, where others are held, it is charged at 100 W instead, so that it does not empty itself into that one or take in what it sells. |
 
 See also: [the list of batteries](README.md), [`docs/DESIGN.md`](../DESIGN.md).

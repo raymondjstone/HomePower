@@ -22,7 +22,7 @@ from .events import GOAL_ID as EVENT_GOAL_ID
 from .goals import Goal, next_deadline
 from .insights import auto_target_soc
 from .grid import BACKUP_MARGIN, PEAK_MARGIN, apply_load_rules, backup_desired, better_alone, export_guard, kept_split, peak_shave, split_power
-from .limits import apply_totals, charge_ceiling, soc_guard
+from .limits import LEAST_W, apply_totals, charge_ceiling, needs_a_little, soc_guard
 from .models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from .report import hold_for_dearer
 from .weather import boost_points
@@ -916,7 +916,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         did, caps, soc = d.config.device_id, d.config.caps, d.actual.soc
         # Once held, held a little past the line: a battery that was following the meter leaves it at exactly 0, and a meter one
         # reading behind then shows neither spare solar nor anything going out, so it was released and held in turn (#820)
-        holding = d.commanded is Mode.HOLD
+        # (it has no Hold, and on its own control took in all that the other one sold, #1403. Full, it takes nothing anyway)
+        a_little = needs_a_little(caps) and (soc or 0) < _full_at(d)
+        holding = d.commanded is (Mode.CHARGE if a_little else Mode.HOLD)
         # (else the house takes it all and more: the others may help)
         goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if holding else 0))
         # (once held, what one on its own control stores of its own sun counts as spare: this one, let go, would take it in instead, #1374)
@@ -925,7 +927,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         sun_out = sun_pays and alone is not None and alone - put_away < (SOLAR_START_W / 2 if holding else -SOLAR_START_W)
         keep = _floor(caps, w) if w.grid_event else sell_to(d)
         if ((did in res.wants and not (res.wants[did].mode is Mode.AUTO and res.reasons[did].startswith(EVENT_REASON))) or not d.controllable
-                or not d.actual.online or soc is None or Mode.HOLD not in caps.supported_modes):
+                or not d.actual.online or soc is None or Mode.HOLD not in caps.supported_modes and not a_little):
             continue
         own_sun = d.actual.pv_w or 0
         # (without a power setting Hold may waste its sun: held only where it would take in far more of what is sold, #1385)
@@ -938,7 +940,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             res.reasons[did] = "held: spare solar earns more going out now than stored"
         else:
             continue
-        res.wants[did] = Desired(Mode.HOLD)
+        res.wants[did] = Desired(Mode.CHARGE, LEAST_W) if a_little else Desired(Mode.HOLD)
+        res.reasons[did] += " (it cannot hold: charging a little instead)" if a_little else ""
         waiting.add(did)
 
     # Full, or at its own charge limit, a battery takes nothing more: that is its target too, or its share of the spare solar, of a total or
@@ -1323,7 +1326,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         used = solar_about and sun_used(d, before if bought is None else bought)
         dull = not solar_about or used and w.day_plan is not None       # (the plan knows of sun still to come, that a full battery could not take)
-        if (did in res.wants or did in freed or not d.controllable or not d.actual.online or Mode.HOLD not in caps.supported_modes
+        if (did in res.wants or did in freed or not d.controllable or not d.actual.online
+                or Mode.HOLD not in caps.supported_modes and not (buying and needs_a_little(caps))
                 or solar_about and not used and (bought is None or bought < (-50 if d.release_pending else 50)) or w.grid_event):     # during a grid event stored energy is meant to be used, not held
             continue
         ceiling, soc = w.solar_ceiling.get(did), d.actual.soc
@@ -1364,6 +1368,13 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         if (d.flaps and d.held_why.startswith(OWN_HOLDS) and did != zero and d.commanded is Mode.HOLD and did not in res.wants and did not in freed and d.controllable and d.actual.online
                 and not w.grid_event and not w.backup_active and 3 * (d.actual.pv_w or 0) < d.config.caps.max_charge_w):
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), d.held_why
+
+    # One that cannot be held is charged with as little as it takes instead, while another one buys: on its own control it emptied itself
+    # into that one (#1403)
+    for did, x in list(res.wants.items()):
+        if x.mode is Mode.HOLD and buying and needs_a_little(by_id[did].config.caps) and by_id[did].actual.soc is not None and not w.grid_event:
+            res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
+            res.reasons[did] += " (it cannot hold: charging a little instead)"
 
     # ---- 4c. peak shaving: one that takes no order to discharge helps when it is let go, so it is not held back by our own choice while the
     # house would be over its limit with it standing still (#1383). The same where the total discharge limit leaves less to tell than that takes.
