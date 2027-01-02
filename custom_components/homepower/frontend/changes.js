@@ -1,5 +1,18 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.41", items: [
+  [1458, "A weather warning, power cut or lightning message can be lost when HomePower is stopped or reloaded at that moment", "fixed"],
+  [1457, "Setup check says the same thing twice for power cuts without a network operator", "fixed"],
+  [1456, "Keyboard focus is lost when 'Work it out' is pressed by keyboard", "fixed"],
+  [1455, "Weather warnings already sent are sent again after a restart", "fixed"],
+  [1454, "The money check and 'What if' refuse although HomePower knows the prices", "new"],
+  [1453, "A grid that comes and goes sends a water heater a command a minute", "fixed"],
+  [1452, "One lost answer replaces the whole page with 'Couldn't load', and what was typed is gone", "fixed"],
+  [1451, "Diagnostics download: Octopus entity names carry the supply number, meter serial and account number", "fixed"],
+  [1450, "Settings: the chosen sub-tab is hard to read", "fixed"],
+  [1449, "The length of a power cut is counted by the clock on the wall when the clocks change", "fixed"],
+  [1448, "Learnt solar forecast: says 'as set in Settings', counts days marked as bad data, and can wait a day for nothing", "fixed"],
+  [1447, "A power cut already told of is announced again as changed", "fixed"],
+  [1446, "Cheap-rate loads and heaters are switched on while the grid is down", "fixed"],
   [1445, "Learn how far the solar forecast can be trusted", "new"],
   [1444, "A reminder that a long power cut may mean compensation", "new"],
   [1443, "Grid down: switch off the sockets marked as not essential", "new"],
