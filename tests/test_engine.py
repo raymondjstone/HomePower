@@ -750,6 +750,26 @@ def test_charge_without_power_control_never_follows_solar_or_meter():
 
 
 
+@pytest.mark.parametrize("apart", [False, True])
+def test_a_battery_that_does_not_fit_under_the_limit_leaves_the_room_to_the_others(apart):
+    """One that charges flat out or not at all has its place in the plan, but the house leaves it no room now: the other one got nothing
+    either, all night (#1392)."""
+    caps = Capabilities(5000, 3000, 3000, 10, frozenset({Mode.AUTO, Mode.CHARGE, Mode.HOLD}), power_control=False)
+    cloud = DevIn(DeviceConfig("a", "a", "x", caps, extra={"control_enabled": True}), Actual(online=True, soc=10.0, power_w=0.0, mode=Mode.HOLD),
+                  controllable=True, guard_held=True, commanded=Mode.HOLD)
+    goals = [Goal("one", frozenset({"a"}), 90, time(5)), Goal("two", frozenset({"b"}), 90, time(5, 30))] if apart else [Goal("g", frozenset(), 90, time(5, 30))]
+    rates = RateTable([Slot(NOW + timedelta(minutes=30 * k), NOW + timedelta(minutes=30 * k + 30), 0.07 if k < 15 else 0.3) for k in range(30)])
+
+    def at(house, limit=3000, a=cloud):
+        r = compute(world([a, dev("b", soc=26, cap=2000, mc=2000)], goals=goals, rates=rates, settings=Settings(import_limit_w=limit), grid_w=float(house), grid_fresh=True))
+        return r.wants["a"].mode, r.wants["b"].mode, r.wants["b"].power_w
+
+    a, b, power = at(1600)
+    assert a is Mode.HOLD and b is Mode.CHARGE and 1000 < power <= 1400, (a, b, power)
+    a, b, power = at(400, limit=3600)               # room for the first: it has it, and the other what is left
+    assert a is Mode.CHARGE and (b is not Mode.CHARGE or power <= 200), (a, b, power)
+
+
 def test_solar_only_charging_does_not_count_another_batterys_own_panel_charging_as_surplus():
     """Battery b charges from its own panels (never seen by the house meter) while the house imports 500 W: a solar-only
     schedule on battery a has no surplus and must not import to charge."""

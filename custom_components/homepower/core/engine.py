@@ -448,7 +448,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             if tgt(d) < target and not _fills(w, d):
                 res.notes.append(f"goal '{g.id}': {d.config.name} charges to {tgt(d)}% from the grid, leaving room for the solar forecast")
         allocs: list[Alloc] = []
-        waiting = False
+        waiting, stuck = False, set[str]()
         if g.source != "solar" and w.rates is not None:
             def soc_for_plan(d: DevIn) -> float:
                 # A battery that is idle and within GOAL_TOLERANCE_PTS of its target counts as there: otherwise, while the house draws a
@@ -466,6 +466,9 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
             spare = charge_ceiling(w.settings.charge_cap_w, w.settings.import_limit_w, w.grid_w if w.grid_fresh else None,
                                    sum(meter_net_w(x.actual) for x in w.devices if x.actual.online))
             waiting = "charge" in w.load_blocks or spare is not None and spare < SOLAR_START_W
+            # One that charges flat out or not at all has a place in the plan where the limit has room for it, but the house may leave it
+            # none now: meanwhile the others have what there is (#1392)
+            stuck = {d.config.device_id for d in w.devices if not d.config.caps.power_control and spare is not None and d.config.caps.max_charge_w > spare}
             needs = [Need(d.config.device_id, soc_for_plan(d), d.config.caps.capacity_wh, d.config.caps.max_charge_w, tgt(d),
                           not d.config.caps.power_control, w.efficiency.get(d.config.device_id), d.config.priority,
                           charging_now(d) or waiting and d.commanded is Mode.HOLD, _set_to(Mode.CHARGE, d)) for d in devs]
@@ -479,8 +482,12 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                 weight = w.settings.carbon_weight if w.carbon_at is not None else 0.0
                 house = _house_ceiling(w, devs, deadline)
                 together = min((x for x in (g.max_power_w, house) if x is not None), default=None)
-                allocs, unmet = plan_charge(w.now, deadline, needs, slots, together, key=rank(slots, w.carbon_at, weight),
-                                            spread=w.settings.spread_charge, left=_booked(house, res.allocs, devs) if house is not None else None)
+                booked = [a for a in res.allocs if a.device_id not in stuck or not a.start <= w.now < a.end]
+                left = _booked(house, booked, devs) if house is not None else None
+                allocs, unmet = plan_charge(w.now, deadline, needs, slots, together, key=rank(slots, w.carbon_at, weight), spread=w.settings.spread_charge, left=left)
+                if any(a.device_id in stuck and a.start <= w.now < a.end for a in allocs) and (free_to := [n for n in needs if n.device_id not in stuck]):
+                    others = plan_charge(w.now, deadline, free_to, slots, together, key=rank(slots, w.carbon_at, weight), spread=w.settings.spread_charge, left=left)[0]
+                    allocs = [a for a in allocs if a.device_id in stuck or not a.start <= w.now < a.end] + [a for a in others if a.start <= w.now < a.end]
                 allocs = [replace(a, goal=g.id) for a in allocs]
                 said = f"Goals: half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)"
                 if weight > 0 and said not in res.notes:      # (once: it is one setting, the same for every goal, #1121)
@@ -524,7 +531,7 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
         room: int | None = None
         has: dict[str, int] = {}
         for a in res.allocs:
-            if a.goal != g.id and a.start <= w.now < a.end:
+            if a.goal != g.id and a.start <= w.now < a.end and a.device_id not in stuck:
                 has[a.device_id] = max(has.get(a.device_id, 0), a.power_w)
         if any(d.config.device_id in has for d in devs) and (limit := _house_ceiling(w, devs, deadline)) is not None:
             room = max(0, limit - sum(has.values()))
