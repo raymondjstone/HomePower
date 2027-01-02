@@ -980,3 +980,52 @@ def test_sun_that_a_full_inverter_has_no_room_for_goes_on_going_in():
                   commanded=Mode.DISCHARGE, release_pending=True)]
     r = compute(World(now=T0, devices=devs, grid_w=0.0, settings=Settings(export_limit_w=1, zero_import_device="b")))
     assert r.wants["b"].mode is Mode.CHARGE and "a" not in r.wants, r
+
+
+@pytest.mark.parametrize("limits, told, held", [({"import_limit_w": 3000}, Mode.HOLD, False), ({"import_limit_w": 3600}, Mode.HOLD, True), ({"import_limit_w": 3000}, Mode.CHARGE, True),
+                                                ({"charge_cap_w": 2500}, Mode.HOLD, False), ({"charge_cap_w": 3000}, Mode.HOLD, True), ({}, Mode.HOLD, True)])
+def test_no_battery_is_held_for_one_that_has_no_room_to_charge(limits, told, held):
+    """It charges at 3,000 W or not at all, and with 500 W for the house that is over the limit: held itself, it had all others held too,
+    "another battery is charging from the grid" (#1423)."""
+    full = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+    job = ScheduleEntry("s", frozenset(["b"]), time(0), time(23, 59), Desired(Mode.CHARGE, 3000))
+    for was in (None, Mode.HOLD):               # (whether it was held before makes no difference: it is not held and let go in turn)
+        gives = 0.0 if was else 500.0
+        a = DevIn(DeviceConfig("a", "a", "x", full, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=-gives, mode=was or Mode.AUTO), controllable=True, commanded=was, release_pending=was is not None)
+        b = cloud("b", 3000.0 if told is Mode.CHARGE else 0.0, told, soc=30)
+        r = compute(World(now=T0, devices=[a, b], schedules=[job], grid_w=500.0 - gives + (b.actual.power_w or 0.0), settings=Settings(**limits)))
+        assert ("a" in r.wants and r.wants["a"].mode is Mode.HOLD) is held, (was, r.reasons)
+
+
+def test_one_trimmed_to_nothing_is_not_charged_a_little_where_nobody_sells():
+    """No Hold, and a grid event it has no room to sell in, with spare sun going out: on its own control it takes that in just so. Charged a
+    little as if another one sold (#1404), it then was the export guard's, one reading behind."""
+    none = Capabilities(10000, 3000, 3000, 10, frozenset(Mode) - {Mode.HOLD}, True)
+    a = DevIn(DeviceConfig("a", "a", "x", none, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=-900.0, mode=Mode.DISCHARGE, set_power_w=900), controllable=True, commanded=Mode.DISCHARGE, release_pending=True)
+    r = compute(World(now=T0, devices=[a], grid_w=-1100.0, grid_event=True, settings=Settings(export_limit_w=1, export_discharge=True), export_price_now=.15, buyback_price=.1))
+    assert r.wants["a"].mode is Mode.AUTO and "trimmed for export limit" in r.reasons["a"], r
+
+
+def _follower_beside(other, grid, power, set_w, sell_w=None, **settings):
+    full = Capabilities(10000, 5000, 5000, 10, frozenset(Mode), True)
+    z = DevIn(DeviceConfig("z", "z", "x", full, extra={"control_enabled": True}), Actual(online=True, soc=50, power_w=power, mode=Mode.CHARGE, set_power_w=set_w), controllable=True,
+              commanded=Mode.CHARGE, release_pending=True)
+    jobs = [] if sell_w is None else [ScheduleEntry("s", frozenset(["b"]), time(0), time(23, 59), Desired(Mode.DISCHARGE, sell_w))]
+    return compute(World(now=T0, devices=[z, other], grid_w=grid, schedules=jobs, settings=Settings(zero_import_device="z", **settings), export_price_now=.3, buyback_price=.12))
+
+
+def test_what_the_follower_takes_less_is_not_an_export_to_charge_for():
+    """The zero-import battery is told to take in less, as the one on its own control runs the house: that one then has less to give. Taken for
+    an export to come, it was told to charge for the export limit, from the grid (#1420)."""
+    full = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+    b = DevIn(DeviceConfig("b", "b", "x", full, extra={"control_enabled": True}), Actual(online=True, soc=50, power_w=-900.0), controllable=True)
+    r = _follower_beside(b, 0.0, 2500.0, 2500, export_limit_w=1)
+    assert r.wants["z"].mode is Mode.CHARGE and r.wants["z"].power_w < 2000 and "b" not in r.wants, r
+
+
+def test_what_the_follower_may_not_take_is_no_room_to_sell():
+    """It wants 1,500 W more than the total charge limit leaves it: the other one sold that, over the export limit, every other cycle (#1420)."""
+    none = Capabilities(10000, 3000, 3000, 10, frozenset(Mode) - {Mode.HOLD}, True)
+    b = DevIn(DeviceConfig("b", "b", "x", none, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=2600.0), controllable=True)
+    r = _follower_beside(b, 0.0, 2500.0, 2500, sell_w=2500, export_limit_w=1500, charge_cap_w=2500)
+    assert r.wants["b"].mode is not Mode.DISCHARGE and "trimmed for export limit" in r.reasons["b"], r

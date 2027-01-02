@@ -1290,9 +1290,14 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                         held.add(d.config.device_id)
             # Those that follow the sun (zero-import, "solar only") have just been told to take in what is spare by the same reading: that
             # is left to them, or both took all of it, and both let it go again, for good (#1420)
-            out_w = -w.grid_w - (0.0 if any(by_id[did].commanded is Mode.DISCHARGE for did in discharging) else sum(
-                _more_in(by_id[did], x) for did, x in res.wants.items() if by_id[did].actual.online and by_id[did].config.caps.power_control
-                and did not in waiting and did not in discharging and (res.reasons[did] == "zero-import" or res.reasons[did].endswith((" (solar only)", " (grid + solar)")))))
+            # (only what they are to take more: less is taken up by one on its own control, or shows in the next reading; and no more than
+            # the total charge limit leaves them)
+            takes_w = 0.0 if any(by_id[did].commanded is Mode.DISCHARGE for did in discharging) else sum(
+                max(0.0, _more_in(by_id[did], x)) for did, x in res.wants.items() if by_id[did].actual.online and by_id[did].config.caps.power_control
+                and did not in waiting and did not in discharging and (res.reasons[did] == "zero-import" or res.reasons[did].endswith((" (solar only)", " (grid + solar)"))))
+            if S.charge_cap_w:
+                takes_w = min(takes_w, max(0.0, S.charge_cap_w - sum(max(0.0, d.actual.power_w or 0.0) for d in w.devices if d.actual.online and d.commanded is Mode.CHARGE)))
+            out_w = -w.grid_w - takes_w
             most = S.charge_cap_w
             if most is not None:
                 # (what the others are told to charge is part of the same limit)
@@ -1392,7 +1397,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         d = by_id[did]
         if x.mode is Mode.CHARGE and d.flaps and d.commanded is Mode.HOLD and d.held_why.endswith(NO_ROOM) and d.held_why.split(" (")[0] == res.reasons[did].split(" (")[0]:
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD, None, x.target_soc, x.reserve_soc), d.held_why
-    buying = (not S.peak_shaving or ceiling_w is None or ceiling_w >= SOLAR_START_W) and any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0)
+    # (one that takes all of its power or none, and has no room for that whatever the others do, buys nothing: they were held for it, #1423)
+    def can_start(d: DevIn) -> bool:
+        return d.config.caps.power_control or ceiling_w is None or d.commanded is Mode.CHARGE or d.config.caps.max_charge_w <= ceiling_w
+    buying = (not S.peak_shaving or ceiling_w is None or ceiling_w >= SOLAR_START_W) and any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0) and can_start(by_id[did])
                  and (did in goal_src and goal_src[did] != "solar" or did in entries and entries[did].source != "solar"
                       or res.reasons[did].startswith((PAID_REASON, "backup reserve"))) for did, x in res.wants.items())
     # what the house and every battery told to charge take, less the sun: with this much to buy, own sun is no reason to give any (and
@@ -1568,7 +1576,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         if (mode is Mode.HOLD and needs_a_little(caps) and d.actual.online and d.actual.soc is not None and d.actual.soc < _full_at(d)
                 and "charge" not in w.load_blocks and (own_sun < 100 or own_sun < OWN_SUN_ROOM * caps.max_discharge_w)
-                and leaves(still_w, d.commanded is Mode.CHARGE)):
+                and still_w > 0 and leaves(still_w, d.commanded is Mode.CHARGE)):
             res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
             res.reasons[did] += A_LITTLE
             continue
