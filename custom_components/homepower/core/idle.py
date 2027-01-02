@@ -173,6 +173,10 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_warnings", "Weather warnings have no country",
                         "Weather warnings are set up, but not which country's to read, so none are looked for. Pick it in Settings > Weather "
                         "warnings, or switch the rest off.", "warn_country"))
+    if s.lightning_notify and not s.lightning:
+        out.append(Idle("idle_lightning", "Lightning messages need the Lightning tab",
+                        "Messages about lightning near your home are on, but the Lightning tab is not, so none is looked for. Switch it on in "
+                        "Settings > Lightning, or switch the messages off.", "lightning"))
     if eng.carbon_weight and not s.carbon_entity and not s.carbon_online:
         out.append(Idle("idle_carbon", "Choosing by carbon has no carbon forecast",
                         "Goals should choose half-hours by the grid's carbon, but nothing gives its forecast, so they go by price alone. Pick a "

@@ -130,6 +130,11 @@ def test_settings_half_filled_in():
                 "dno": "UKPN", "dno_postcode": "AB1 2CD", "carbon_weight": 40, "carbon_online": True}) == {}
 
 
+def test_lightning_messages_without_the_tab():
+    assert {k: x.setting for k, x in run({"lightning_notify": True}).items()} == {"idle_lightning": "lightning"}
+    assert run({"lightning_notify": True, "lightning": True}) == {} == run({"lightning": True})
+
+
 def test_weather_warnings_without_a_country():
     """Set up, but not which country's to read (#1358)."""
     for half in ({"warn_notify": True}, {"warn_place": "51.5, -0.12"}, {"warn_all": True}):

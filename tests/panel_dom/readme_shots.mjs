@@ -16,7 +16,7 @@ const OUT = path.join(HERE, "..", "..", "docs", "images");
 fs.mkdirSync(OUT, { recursive: true });
 const demo = JSON.parse(fs.readFileSync(path.join(HERE, "demo.json"), "utf8"));
 
-const WIDE = 1600;      // the whole tab bar is in the picture, with every optional tab there
+const WIDE = 1720;      // the whole tab bar is in the picture, with every optional tab there
 const NOW = Date.now(), H = 3600e3;
 const ids = ["garage", "utility"];
 const g = demo.get, lv = g.live;
@@ -132,6 +132,14 @@ lv.warnings = { country: "UK", name: "United Kingdom", site: "https://www.meteoa
       impacts: ["Road, rail, air and ferry services may be affected", "Power cuts may occur"], instruction: "Tie down anything loose outside, and check before you travel." }),
     wx("b", 2, 2, "Yellow snow and ice warning", -900, -1620, { headline: "Snow showers and icy surfaces may lead to some disruption", description: "2 to 5 cm of snow is possible, most of it above 150 metres.", instruction: "Allow more time for journeys." })] };
 
+// the Lightning tab: a made-up storm on the real outline of the coast (#1429)
+Object.assign(g.settings, { lightning: true, lightning_notify: true, lightning_km: 30 });
+const storm = (n, far, x0, y0, old) => Array.from({ length: n }, (_, i) => { const a = i * 2.4, r = far * Math.sqrt((i + 0.5) / n); return [x0 + r * Math.cos(a), y0 + r * 0.7 * Math.sin(a), Math.max(1, Math.round(old + (i % 7) * 2))]; });
+const LIGHTNING = { ...JSON.parse(fs.readFileSync(path.join(HERE, "payload.json"), "utf8")).lightning_map,
+  strikes: [...storm(26, 16, -32, -22, 2), ...storm(20, 18, -58, -44, 22), ...storm(14, 16, -84, -62, 70)], flashes: [...storm(22, 14, -33, -20, 8), ...storm(18, 16, -58, -42, 25), ...storm(12, 15, -84, -60, 75)] };
+lv.lightning = { km: 30, notify: true, map_km: 300, site: "https://view.eumetsat.int", blitz_site: "https://www.blitzortung.org", seen: true, until: at(9), error: "", asked: at(1), old: false,
+  near: { km: 24, wind: 5, from: at(14), to: at(9) }, blitz: true, strikes: 46, strike: { km: 22, wind: 5, at: at(2) }, place: 1, rev: "a" };
+
 // each battery's own backup reserve, on its card (#788)
 const rsv = (level, x = {}) => ({ level, lo: 5, hi: 99, step: 1, on: true, can_switch: true, raised: null, locked: "", note: "", login: "", ...x });
 const RESERVES = { reserves: { garage: rsv(20), utility: rsv(30, { lo: 3, hi: 95, on: null, can_switch: false }) } };
@@ -158,8 +166,9 @@ const page_html = `<!doctype html><html style="${THEME}"><body style="margin:0;b
   const shape = ${shape.toString()};
   const IHD = ${JSON.stringify(IHD)};
   const RESERVES = ${JSON.stringify(RESERVES)};
+  const LIGHTNING = ${JSON.stringify(LIGHTNING)};
   const reply = (m) => m.type === "recorder/statistics_during_period" ? stats(m)
-    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD, "homepower/reserves": RESERVES }[m.type] ?? null);
+    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD, "homepower/reserves": RESERVES, "homepower/lightning/map": LIGHTNING }[m.type] ?? null);
   await import("/homepower-panel.js?v=shots");
   const el = document.createElement("homepower-panel"); document.body.appendChild(el);
   el.hass = { states: {}, language: "en-GB", config: { time_zone: "Europe/London" }, callWS: async (m) => JSON.parse(JSON.stringify(reply(m))),
@@ -210,6 +219,8 @@ await shot("sockets", "sockets.png", 900);
 await shot("ihd", "ihd.png", 1000);
 await shot("powercuts", "powercuts.png", 1600);
 await shot("weather", "weather.png", 1000);
+await page.evaluate(() => { window.__panel._ltKm = 100; });
+await shot("lightning", "lightning.png", 1300);
 await shot("settings", "settings.png", 1100);
 await shot("diagnostics", "diagnostics.png", 1180);
 

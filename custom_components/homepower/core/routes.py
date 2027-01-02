@@ -7,7 +7,7 @@ on). Groups:
   headsups  battery full or low, the cheap rate soon
   reports   the daily summary, weekly digest, monthly and yearly reports, the evening preview
   tariff    another tariff would be cheaper, the cheap hours changed, the clocks about to change, the bill check
-  weather   official weather warnings for the home (#1358)
+  weather   official weather warnings for the home (#1358), and lightning near it (#1429)
   other     everything else (advice: losses, always-on load, full-charge reminder, panels, firmware...)"""
 from __future__ import annotations
 

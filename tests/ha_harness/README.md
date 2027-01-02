@@ -53,6 +53,7 @@ open to the simulated battery (without it most scripts hang at the end). The scr
     python tests/ha_harness/e2e_enhancements.py   # below-zero prices, Intelligent Octopus dispatches, the carbon forecast, the longer day plan, the blueprints
     python tests/ha_harness/e2e_recorder_rows.py   # lifetime totals written once a minute at most, a reset or a lost reading at once
     python tests/ha_harness/e2e_warnings.py        # official weather warnings: how often MeteoAlarm is asked, failures, a restart, messages for new, updated and withdrawn ones
+    python tests/ha_harness/e2e_lightning.py       # recent lightning: each satellite picture once, failures, messages from the satellite only, a restart, quiet hours
     python tests/ha_harness/e2e_powercuts.py       # power cuts the network operator lists: how often it is asked, failures, a restart, nothing personal sent
     python tests/ha_harness/e2e_renames.py         # an entity renamed in Home Assistant is followed wherever it is kept
 

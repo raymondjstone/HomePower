@@ -450,7 +450,8 @@ class AdviceMixin:
                  "forecast_entity", cands[0] if cands else "")     # (no sensor to offer: Fix opens the setting)
         alerts = (s.weekly_digest or s.monthly_report or s.clock_change_notify or s.notify_full or bool(s.notify_low_pct) or s.notify_cheap_soon
                   or s.daily_summary_time is not None or s.peak_import_notify or s.base_load_watch or s.cross_charge_watch
-                  or bool(s.full_charge_days) or s.idle_drain_notify or bool(s.warn_country and s.warn_notify))
+                  or bool(s.full_charge_days) or s.idle_drain_notify or bool(s.warn_country and s.warn_notify)
+                  or s.lightning and s.lightning_notify)
         if alerts and not s.notify_service and not s.pushover_on and not getattr(s, "notify_routes", None):
             names = sorted(n for n in (self.hass.services.async_services().get("notify") or {}) if n not in NOT_PHONES)
             names = names or sorted(st.entity_id[7:] for st in self.hass.states.async_all("notify") if st.state != "unavailable")     # (#1092)

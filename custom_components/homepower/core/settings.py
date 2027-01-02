@@ -52,12 +52,14 @@ DEFAULTS: dict[str, Any] = {
     "dno_part": "",                  # ... in one part of its area only (core/powercuts.PARTS, #1366); empty: all of it
     # official weather warnings (#1358): off without a country; the place empty: Home Assistant's home location
     "warn_country": "", "warn_place": "", "warn_all": False, "warn_notify": False, "warn_level": 2,
+    # recent lightning (#1429): the tab, messages, and how near (km)
+    "lightning": False, "lightning_notify": False, "lightning_km": 30,
     "power_step_w": 0,               # a power sensor is written again once it has moved by this much, or after a minute (#768; 0: any change)
 }
 INT_KEYS = ("import_limit_w", "cooldown_s", "total_charge_limit_w", "total_discharge_limit_w", "export_limit_w", "backup_reserve_pct",
             "notify_low_pct", "cheap_soon_below_pct", "forecast_reserve_kwh", "forecast_reserve_pct", "divert_export_w", "divert_min_soc", "base_load_w", "export_keep_pct", "event_charge_pct",
             "offline_after_min", "forecast_use_pct", "carbon_weight", "away_rest_pct", "sized_margin_pct", "frost_load_w", "update_check_min", "outage_lead_h",
-            "full_charge_days", "voltage_high", "bill_drift_pct", "power_step_w", "warn_level")
+            "full_charge_days", "voltage_high", "bill_drift_pct", "power_step_w", "warn_level", "lightning_km")
 FLOAT_KEYS = ("price_peak", "price_offpeak", "forecast_share", "export_price", "wear_cost", "storm_below", "storm_above", "frost_below_c", "payback_cost", "payback_before",
               "bill_standing", "heat_boost_c", "heat_cut_c", "price_dear", "export_price_dear", "export_price_cheap")
 BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "x1_export_limit_plan", "divert_cheap", "dry_run", "peak_shaving", "grid_invert", "offpeak_auto", "ecoflow_live", "erase_on_remove", "solar_room", "save_for_peak", "hold_for_dearer", "hold_with_sun", "weather_boost", "weather_online", "notify_full", "notify_cheap_soon", "export_discharge", "auto_discover", "base_load_auto", "paid_import", "carbon_online", "ev_protect", "monthly_report",
@@ -66,7 +68,7 @@ BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "x1_export_limit_plan", "divert_
              "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice",
              "cross_charge_watch", "full_charge_lift", "full_charge_now", "full_charge_empty", "idle_drain_notify", "solar_at_export", "carbon_report",
              "good_time_sensors", "soiling_watch", "gauge_watch", "alarm_help", "year_report", "solar_curtail", "clock_change_notify",
-             "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all", "warn_all", "warn_notify")
+             "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all", "warn_all", "warn_notify", "lightning", "lightning_notify")
 # settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
 ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "forecast_entity", "storm_entity", "away_entity",
                "weather_entity", "temp_sensor_entity", "forecast_temp_entity", "divert_entity", "export_rates_entity", "event_entity",
@@ -199,7 +201,7 @@ def parse_windows(v: str, same_ok: bool = False) -> list[tuple[time, time]]:
 # no surplus (#1132). For the others 0 is "none" or "no limit"
 BLANK_IS_USUAL = frozenset({"forecast_use_pct", "update_check_min", "voltage_high", "bill_drift_pct", "heat_boost_c", "heat_cut_c", "sized_margin_pct",
                             "divert_export_w", "divert_min_soc", "backup_reserve_pct", "forecast_reserve_pct", "cheap_soon_below_pct", "cooldown_s",
-                            "outage_lead_h", "offline_after_min", "warn_level"})
+                            "outage_lead_h", "offline_after_min", "warn_level", "lightning_km"})
 
 
 def clean(raw: dict[str, Any], currency: str = "") -> dict[str, Any]:
@@ -311,6 +313,8 @@ def clean(raw: dict[str, Any], currency: str = "") -> dict[str, Any]:
         raise SettingsError("full_charge_days must be 0-365 days")
     if "warn_level" in out and not 2 <= out["warn_level"] <= 4:
         raise SettingsError("warn_level must be 2 (yellow), 3 (orange) or 4 (red)")
+    if "lightning_km" in out and not 1 <= out["lightning_km"] <= 200:
+        raise SettingsError("the distance for a lightning message must be 1-200 km")
     if "voltage_high" in out and not 200 <= out["voltage_high"] <= 300:
         raise SettingsError("voltage_high must be 200-300 V")
     if out.get("weather_entity") and not out["weather_entity"].startswith("weather."):
@@ -606,6 +610,9 @@ class AppSettings:
     warn_all: bool = False            # every warning in the country too
     warn_notify: bool = False         # messages about those for the home ...
     warn_level: int = 2               # ... from this level up (2 yellow, 3 orange, 4 red)
+    lightning: bool = False           # the Lightning tab (core/lightning.py, #1429)
+    lightning_notify: bool = False    # a message when the satellite sees lightning ...
+    lightning_km: int = 30            # ... within this distance
 
 
 def _int_or(v: Any, default: int) -> int:
@@ -704,6 +711,7 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         export_price_cheap=c["export_price_cheap"], dno=_dno(c["dno"]), dno_postcode=_postcode(c["dno_postcode"]), dno_all=bool(c["dno_all"]), dno_part=_dno_part(c["dno_part"], c["dno"]),
         warn_country=_warn_country(c["warn_country"]), warn_place=_warn_place(c["warn_place"]), warn_all=bool(c["warn_all"]),
         warn_notify=bool(c["warn_notify"]), warn_level=min(4, max(2, _int_or(c["warn_level"], 2))),
+        lightning=bool(c["lightning"]), lightning_notify=bool(c["lightning_notify"]), lightning_km=min(200, max(1, _int_or(c["lightning_km"], 30))),
     )
 
 

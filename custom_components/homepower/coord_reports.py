@@ -76,6 +76,7 @@ class ReportsMixin:
         update_view: Any
         powercuts_view: Any
         warnings_view: Any
+        lightning_view: Any
         reading_log: Any
         alert_label: Any
         _meters_for_report: Any
@@ -780,6 +781,13 @@ class ReportsMixin:
             _LOGGER.debug("weather warnings view failed", exc_info=True)
             return None
 
+    def _safe_lightning_view(self) -> dict[str, Any] | None:
+        try:
+            return cast("dict[str, Any] | None", self.lightning_view())
+        except Exception:  # noqa: BLE001 - only shown: never in the way of the live view
+            _LOGGER.debug("lightning view failed", exc_info=True)
+            return None
+
     def view(self) -> dict[str, Any]:
         """JSON-safe live view for the panel."""
         now = dt_util.now()
@@ -815,7 +823,7 @@ class ReportsMixin:
             "shadow": {a.config.device_id: v for a in self.adapters       # (monitor-only ones: a controlled battery's is history)
                        if not a.config.extra.get("control_enabled", True) and (v := self.shadow.view(a.config.device_id, now))},
             "trials": self.trials_view(now), "big_loads": self._big_loads(), "goal_ranges": self._goal_ranges(now, actuals),
-            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates), "update": self._safe_update_view(), "powercuts": self._safe_powercuts_view(), "dnos": DNO_NAMES, "dno_parts": PART_NAMES, "warnings": self._safe_warnings_view(), "warn_countries": COUNTRY_NAMES, "pushover_service": self.pushover_service(), "voice_note": getattr(self, "voice_note", None), "pushover_sounds": _pushover_sounds(),
+            "monthly": self.monthly_reports(now), "appliances": self.appliances_view(), "advice": self.advice_view(now, rates), "update": self._safe_update_view(), "powercuts": self._safe_powercuts_view(), "dnos": DNO_NAMES, "dno_parts": PART_NAMES, "warnings": self._safe_warnings_view(), "lightning": self._safe_lightning_view(), "warn_countries": COUNTRY_NAMES, "pushover_service": self.pushover_service(), "voice_note": getattr(self, "voice_note", None), "pushover_sounds": _pushover_sounds(),
             "bad_data": self.bad_data.view({a.config.device_id: a.config.name for a in self.adapters}) if self.settings.bad_periods else None,
             "health": {a.config.device_id: {"efficiency": self.health.efficiency(a.config.device_id)[-8:],
                                              "left_out_weeks": self.health.left_out(a.config.device_id),

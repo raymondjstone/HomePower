@@ -28,7 +28,7 @@ while exporting does harm. See [Plug-in solar](#plug-in-solar).
 [Limits and protection](#limits-and-protection) · [Trying control first](#trying-control-first) · [Taking and handing back control](#taking-and-handing-back-control) ·
 [Modes, scenes and overrides](#modes-scenes-and-overrides) ·
 [Several batteries](#several-batteries) · [Messages and alerts](#messages-and-alerts) · [The panel](#the-panel) ·
-[Power cuts in your area](#power-cuts-in-your-area-uk-only) · [Weather warnings](#weather-warnings) · [Settings reference](#settings-reference) · [Entities, services and card](#entities-services-and-card) ·
+[Power cuts in your area](#power-cuts-in-your-area-uk-only) · [Weather warnings](#weather-warnings) · [Lightning](#lightning) · [Settings reference](#settings-reference) · [Entities, services and card](#entities-services-and-card) ·
 [Troubleshooting](#troubleshooting) ·
 [EcoFlow protocol notes](#ecoflow-protocol-notes) · [Generic Modbus map](#generic-modbus-register-map) · [Savings](#how-savings-are-estimated) ·
 [Removing HomePower](#removing-homepower) · [Known limits](#known-limits) · [Disclaimer](#disclaimer)
@@ -136,6 +136,13 @@ Optional: the official weather warnings issued for your home, in the UK and 38 o
 you want them. See [Weather warnings](#weather-warnings).
 
 ![The Weather tab: a warning in force for the home and one to come, each with its level, times, area and what to do](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/weather.png)
+
+### Lightning
+
+Optional: recent lightning around your home on a map, with a message when it is closer than the distance you set. See
+[Lightning](#lightning).
+
+![The Lightning tab: the nearest strike and flash, and a map of a storm coming towards the home](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/lightning.png)
 
 ### Insights
 
@@ -360,6 +367,7 @@ HomePower polls: the batteries do not push their readings to Home Assistant (the
 | Schedules set in the EcoFlow app ([optional](#schedules-set-in-the-ecoflow-app)) | The same: at start, every 30 minutes, and on *Refresh*. A read takes a few seconds up to about a minute (the STREAM Ultra X sends its schedule only in its full report) |
 | Cheap-rate hours learned from a price sensor's history | Re-checked every 6 hours |
 | Power cuts your network operator lists ([optional, UK only](#power-cuts-in-your-area-uk-only)) | At most once an hour, failed looks and restarts included, and on *Refresh now* (Power cuts tab or Settings), at most once a minute |
+| Lightning seen by satellite ([optional](#lightning)) | One small request and one picture about every 5 minutes, only with the Lightning tab on |
 | Official weather warnings ([optional](#weather-warnings)) | At most once an hour, every 30 minutes with messages on, failed looks and restarts included, and on *Refresh now* (Weather tab or Settings), at most once a minute |
 | Energy, money and plan history | Saved every 5 minutes, and at shutdown |
 
@@ -1425,7 +1433,7 @@ that only when it lasts an hour. A power cut, a battery's own alarm or protectio
 - **Who gets which messages (optional, Settings > Alerts, #418):** one line per group, such as
   `urgent: notify.mobile_app_anna, notify.mobile_app_ben` or `reports: pushover`. The groups are *urgent* (offline,
   alarms, a power cut), *headsups* (full, low, cheap rate soon), *reports* (summary, digest, monthly, preview, year),
-  *tariff* (tariff and bill check), *weather* (official weather warnings) and *other*. A group with no line goes where it always did.
+  *tariff* (tariff and bill check), *weather* (official weather warnings, lightning) and *other*. A group with no line goes where it always did.
 - **Daily summary (optional):** one message at a time you choose with the battery level, yesterday's charging and
   discharging, estimated savings, solar self-consumption and cheap-rate share, the alerts happening now (not suppressed
   or snoozed ones), and anything unusual about each battery's day: hard to read (with its dropouts), charged but never
@@ -1622,6 +1630,7 @@ does not take in time is tried again: the next minute, or at the next start). Wi
 | IHD | **Tariff**: the rate levels the price sensor's last week shows (the Glow display's or the DCC's unit rate), each with its times, price and when it last began, e.g. cheap 23:30–07:30 and peak otherwise, or three or more levels; a price that follows the market is said to have no set times. Your smart meter's in-home display account (Hildebrand Glow) and HomeWizard P1 meters: each meter's usage, cost, export and tariff today, a Glow display's power and register, meter points and displays, Catch up and Clear cache, and taking over from the Hildebrand Glow (DCC) integration. See [In-home displays](#in-home-displays-ihd) |
 | Sockets | Sensors that measure power used inside the house (smart plugs, sub-meters): add, edit and remove them, each one's power now, energy, share of the house and cost today, and the last week. See [Sockets](#sockets) |
 | Power cuts | Only with a network operator set (UK only): the cuts, planned or not, the operator lists for your postcode, and others in the same district, or every one it lists. See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
+| Lightning | Only when switched on: recent lightning on a map around your home. See [Lightning](#lightning) |
 | Weather | Only with a country set: the official weather warnings for your home, and every one in the country if you ask for them. See [Weather warnings](#weather-warnings) |
 | Insights | Savings today and this month, energy totals, solar forecast against measured solar (by day and by hour), solar self-consumption and cheap-rate share, what exporting pays now, solar strings (Anker X1, EcoFlow), battery health (weekly round-trip efficiency), **Energy check** (each battery's own lifetime counters against what HomePower counted, day by day, and its own round-trip figure: X1, Solarbank, most EcoFlow models over the cloud; a battery that reports no totals of its own, such as the STREAM 5000 series, is listed with HomePower's count only), **Readings** (how much of each day each battery could be read, its dropouts and the longest), **Energy dashboard** (which HomePower sensor goes in each slot of Home Assistant's Energy dashboard, whether it is there, and a warning when the same energy is in it twice), long-term history charts. On any chart with a clickable legend, click an item to hide that series and again to show it (also on the Overview power chart). Hover over (or touch) a line chart to see the time and each line's value there; a bar shows its own value |
 | Settings | Everything in the [settings reference](#settings-reference) |
@@ -1720,6 +1729,33 @@ Source: EUMETNET – MeteoAlarm and the national weather services named on each 
 HomePower and www.meteoalarm.org are possible. For the most up-to-date information as published by the participating National
 Meteorological and Hydrological Services, please refer to [www.meteoalarm.org](https://www.meteoalarm.org/).
 
+## Lightning
+
+Optional and off by default (#1429). In **Settings > Backup & loads > Lightning**, switch on **Show the Lightning tab**, then Save. A
+**Lightning** tab then shows the last two hours of lightning up to 300 km around your home (where Home Assistant has it on the map),
+coloured by age, with the nearest and its direction. It has two sources, kept apart:
+
+- **Single strikes** (bolts on the map) from the [Blitzortung integration](https://github.com/mrk-its/homeassistant-blitzortung), which
+  you install in Home Assistant yourself. They are there within seconds. The integration keeps them only within the radius, and for the
+  time, set in it.
+- **Flashes seen by satellite** (squares) from EUMETSAT's Lightning Imager on Meteosat, with no account and nothing to install. It covers
+  Europe, Africa, the Middle East and the Atlantic. There is a picture every 5 minutes, which arrives 7 to 15 minutes after the lightning,
+  and it shows the clouds that were lit up, good to several km. A button hides them.
+
+**Messages (off by default).** *Send me a message when lightning is close* sends one when the **satellite** sees lightning within the
+distance you set (30 km unless you change it), another only if it comes at least twice as close, and one when there has been none within it
+for 30 minutes. They go where your other alerts go, as *weather* in
+[*Who gets which messages*](#messages-and-alerts), and wait in quiet hours. Blitzortung's strikes never cause one: Blitzortung
+[does not allow](https://www.blitzortung.org/en/contact.php) its data to be used for storm warnings.
+
+**This is not a safety warning.** Lightning can strike before any is shown or told. If you hear thunder, go indoors.
+
+Your location is not sent: the satellite's picture is asked for by whole squares of 5 degrees, and the map is drawn by HomePower itself, so no
+map service is asked. No battery is charged or held because of lightning shown here.
+
+Lightning strikes by Blitzortung.org and contributors (CC BY-SA 4.0). Satellite flashes: EUMETSAT. Coast, borders and towns:
+[Natural Earth](https://www.naturalearthdata.com/).
+
 ## Settings reference
 
 The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, zero-import battery, Anker X1 limits), **Prices & tariffs** (tariff & prices, paid export, grid events, compare tariffs, lowest carbon), **Solar & weather** (solar forecast, solar surplus, cold weather, frost protection, heat storage), **Backup & loads** (backup & away, power cuts, weather warnings, protect loads), **Alerts** (alerts & heads-ups, Pushover), **Insights & extras** (advice and extras, warranty, bad data) and **System** (EcoFlow, Anker app, finding batteries, updates, Home Assistant's database, backup & restore, default dashboard, test run, removing HomePower). Each sub-tab has its own Save button, which saves only that sub-tab's settings; what is typed in another sub-tab and not saved yet stays there.
@@ -1750,6 +1786,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | Pushover | Send alerts by Pushover, its user key and API token (not needed with Home Assistant's own Pushover integration), device, sound and priority |
 | Solar surplus | The switch to run, export needed (50 W at least; a cleared box means the usual 500 W), minimum home battery charge, a number that follows the spare solar (a diverter's power) |
 | Power cuts (UK only) | Your postcode, your network operator, show every live fault and planned cut, which part of its area to list (SSEN and SP Energy Networks). See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
+| Lightning | Show the tab, messages, and the distance they start at. See [Lightning](#lightning) |
 | Weather warnings | Your country, where the home is (empty: Home Assistant's home location), show every warning in the country, messages and the level they start at. See [Weather warnings](#weather-warnings) |
 | EcoFlow | Live feed (see below) |
 | Anker app | Fill blank prices from the rate plan in the app, wait for the battery's own answer when a schedule is saved |

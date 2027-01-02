@@ -210,6 +210,12 @@ export default (U) => {
         { k: "warn_notify", t: "bool", label: _t("settings.warn_notify"), hint: _t("settings.warn_notify_hint") },
         { k: "warn_level", t: "select", label: _t("settings.warn_level"), options: [["2", _t("settings.warn_level_2")], ["3", _t("settings.warn_level_3")], ["4", _t("settings.warn_level_4")]] },
         { k: "warn_status", t: "warnings" }]],
+      [_t("panel.lightning"), "mdi:flash-alert", "backup", [
+        { k: "lightning_note", t: "note", label: _t("settings.lightning_note") },
+        { k: "lightning", t: "bool", label: _t("settings.lightning") },
+        { k: "lightning_notify", t: "bool", label: _t("settings.lightning_notify"), hint: _t("settings.lightning_notify_hint") },
+        num("lightning_km", _t("settings.lightning_km"), _t("settings.lightning_km_hint")),
+        { k: "lightning_status", t: "lightning" }]],
       [_t("settings.frost_protection"), "mdi:snowflake-alert", "solar", [
         num("frost_below_c", _t("settings.keep_a_reserve_on_nights_forecast"), _t("settings.from_midday_until_09_00_on"), "any"),
         { k: "frost_entity", t: "entity", dom: ["sensor", "switch", "binary_sensor", "input_boolean"], label: _t("settings.the_frost_heater_its_power_sensor") },
@@ -335,6 +341,7 @@ export default (U) => {
       if (f.t === "secret") return `<div class="f"><label>${esc(f.label)}</label><input type="password" id="st-${f.k}" value="${esc(v ?? "")}" autocomplete="new-password" data-lpignore="true" data-1p-ignore></div>`;
       if (f.t === "pushover") return `<div class="presets"><button class="btn sm" data-act="pushover-test">${_t("settings.send_a_test")}</button><button class="btn sm" data-act="pushover-sounds">${_t("settings.load_sounds_from_pushover")}</button></div><div class="err" id="po-msg" role="status"></div>`;
       if (f.t === "powercuts") return `<div id="dno-box">${this._pcBox()}</div><div class="err" id="dno-msg" role="status"></div>`;
+      if (f.t === "lightning") return `<div id="lightning-box">${this._ltBox()}</div>`;
       if (f.t === "warnings") return `<div id="warn-box">${this._wxBox()}</div><div class="err" id="warn-msg" role="status"></div>`;
       if (f.t === "device") return `<div class="f"><label>${esc(f.label)}</label><select id="st-${f.k}"><option value="">${_t("settings.none")}</option>${this.data.devices.map((d) => `<option value="${esc(d.device_id)}" ${v === d.device_id ? "selected" : ""}>${esc(d.name)}</option>`).join("")}</select></div>`;
       if (f.t === "order") {

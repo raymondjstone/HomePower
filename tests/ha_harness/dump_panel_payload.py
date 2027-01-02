@@ -66,7 +66,18 @@ async def main():
                for i, up, level, kind, event, begin in (("W1", True, 3, 1, "Amber wind warning", -1), ("W2", False, 2, 2, "Yellow snow warning", 12), ("W3", False, 2, 10, "Yellow rain warning", 20))]
     coord._wx = {"UK": {"asked": time.time(), "received": time.time(), "error": "", "unread": 0, "rows": made_up}}
     coord._wx_home, coord._wx_mine = ("UK", ma.Home((55.95, -3.19))), (("UK",), made_up[:2])
+    # the Lightning tab, in the same way (#1429)
+    from custom_components.homepower.core import lightning as lt
+    from homeassistant.const import STATE_UNKNOWN
+    hass.config.latitude, hass.config.longitude = 55.95, -3.19
+    coord.settings.lightning = coord.settings.lightning_notify = True
+    slot = time.time() // 300 * 300 - 600
+    coord._lt_slots = [lt.Slot(slot, lt.Near(21.4, 5), ((55.8, -3.4), (55.74, -3.4)))]
+    coord._lt_last, coord._lt_asked = slot, time.time()
+    hass.states.async_set("geo_location.lightning_strike_1", STATE_UNKNOWN, {"source": "blitzortung", "latitude": 56.1, "longitude": -3.5, "publication_date": dt_util.utcnow()})
+    lightning_map = await coord.lightning_map(True)
     payload = {
+        "lightning_map": lightning_map,
         "get": H._payload(hass),
         "diag": {"devices": coord.diagnostics(), "events": [list(e) for e in list(coord._snap.events)[-100:]],
                  "alerts": sorted(coord.alerts.active()), "notes": coord.last_result.notes, "decisions": list(reversed(coord.why))[:40]},
@@ -75,7 +86,7 @@ async def main():
     }
     # The panel tests load the panel files from disk under made-up tags (?v=1): a page with its server's files. The tag that
     # makes an open page reload itself after an update is tested on its own (tests/panel_dom/reload_on_update.mjs).
-    payload["get"]["settings"].update(dno="SP", dno_postcode="EH14 2BN", dno_all=True, warn_country="UK", warn_all=True)
+    payload["get"]["settings"].update(dno="SP", dno_postcode="EH14 2BN", dno_all=True, warn_country="UK", warn_all=True, lightning=True, lightning_notify=True)
     payload["get"]["versions"].pop("asset_tag", None)
     try:
         payload["whatif"] = coord.whatif(30, {"reserve_pct": 20, "cheap_pct": 80}, {"reserve_pct": 10, "cheap_pct": 60})

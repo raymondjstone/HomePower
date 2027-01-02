@@ -61,6 +61,7 @@ from .coord_advice import AdviceMixin
 from .coord_extras import ExtrasMixin
 from .coord_more import MoreMixin
 from .coord_meteoalarm import WeatherWarningsMixin
+from .coord_lightning import LightningMixin
 from .coord_powercuts import PowerCutsMixin
 from .coord_updates import UpdatesMixin
 
@@ -91,7 +92,7 @@ def _reports(act: Actual) -> str:
     return f"the battery reports {act.mode.value}" if act.mode else "the battery does not say its mode"
 
 
-class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, MoreMixin, UpdatesMixin, PowerCutsMixin, WeatherWarningsMixin, DataUpdateCoordinator[Snapshot]):
+class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSocketsMixin, InputsMixin, AccountingMixin, PricesMixin, AlertsMixin, ForecastMixin, ReportsMixin, AdviceMixin, ExtrasMixin, MoreMixin, UpdatesMixin, PowerCutsMixin, WeatherWarningsMixin, LightningMixin, DataUpdateCoordinator[Snapshot]):
     def __init__(self, hass: HomeAssistant, config_entry: ConfigEntry[Any], manager: HomePowerManager, adapters: list[DeviceAdapter],
                  schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         super().__init__(hass, _LOGGER, config_entry=config_entry, name=DOMAIN,
@@ -192,6 +193,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self.appliances = load_runs(getattr(manager, "appliances_data", None))   # appliances to run at the cheapest time
         self._init_advice(getattr(manager, "advice_data", None))    # optional advice and extras (coord_advice, #256-#263)
         self._init_powercuts()                                       # power cuts the network operator lists (coord_powercuts, #886)
+        self._init_lightning()                                       # recent lightning (coord_lightning, #1429)
         self._init_warnings()                                        # official weather warnings (coord_meteoalarm, #1358)
         self._init_updates()                                         # HomePower's own updates in the panel (coord_updates, #281)
         from .core.trial import load as load_trials
@@ -851,12 +853,12 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                           ("carbon", self._refresh_carbon), ("advice", self._refresh_advice), ("tariff bands", self._refresh_bands),
                           ("updates", self._refresh_updates), ("octopus prices", self._refresh_octopus),
                           ("price lists", self._refresh_price_lists), ("power cuts", self._refresh_powercuts),
-                          ("weather warnings", self._refresh_warnings)):
+                          ("weather warnings", self._refresh_warnings), ("lightning", self._refresh_lightning)):
             asked[name] = cast("ConfigEntry[Any]", self.config_entry).async_create_background_task(self.hass, job(), f"homepower {name} refresh")
         if not self._started:
             # the first decisions wait a little for what they are planned with: decided without the prices or the forecast, a
             # goal would charge at any price until the next cycle (#815). What takes longer goes on in the background
-            await asyncio.wait([t for name, t in asked.items() if name not in ("updates", "octopus prices", "power cuts", "weather warnings")], timeout=FIRST_WAIT_S)
+            await asyncio.wait([t for name, t in asked.items() if name not in ("updates", "octopus prices", "power cuts", "weather warnings", "lightning")], timeout=FIRST_WAIT_S)
         # A battery removed while we were reading is dropped; one added meanwhile waits for the next cycle.
         adapters = [a for a in adapters if a.config.device_id in self._snap.devices]
         actuals = {k: v for k, v in actuals.items() if k in self._snap.devices}
