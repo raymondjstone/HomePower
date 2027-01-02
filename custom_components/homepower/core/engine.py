@@ -152,6 +152,7 @@ OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its
 EVENT_REASON = "grid event"
 COVERED_W = 100             # the meter this near 0 beside a battery on its own control: that one covers the rest
 NO_ROOM = " (held: the power limits in Settings leave no room for it)"
+A_LITTLE = " (it cannot hold: charging a little instead)"
 OWN_HOLDS = ("held: ", "kept in reserve", "saving charge", "zero-import, held", "paid to import")      # held by HomePower's own choice, not as asked
 EMPTY_REASON = "emptied before its full charge"
 FILL_REASON = "to 100%: a full charge is due"
@@ -907,6 +908,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON, *(["schedule '"] if well_paid else [])))
                and not _idle_spent(by_id[did])]
     sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
+    sellers = tuple(selling)
     alone = before
     sun_pays = well_paid or bool(w.grid_event) and not paid
     room = w.day_plan.room_wh if w.day_plan is not None and not w.grid_event else 0.0
@@ -941,7 +943,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         else:
             continue
         res.wants[did] = Desired(Mode.CHARGE, LEAST_W) if a_little else Desired(Mode.HOLD)
-        res.reasons[did] += " (it cannot hold: charging a little instead)" if a_little else ""
+        res.reasons[did] += A_LITTLE if a_little else ""
         waiting.add(did)
 
     # Full, or at its own charge limit, a battery takes nothing more: that is its target too, or its share of the spare solar, of a total or
@@ -990,7 +992,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     src.update({did: s for did, s in goal_src.items() if did not in entries})
     src.update({did: "solar" for did in soak})
     trackers = [did for did, s in src.items() if did in res.wants and res.wants[did].mode is Mode.CHARGE and s in ("solar", "both")
-                and by_id[did].config.caps.power_control]
+                and did not in waiting and by_id[did].config.caps.power_control]      # (nor one charged a little only as it cannot hold, #1404)
     # The battery that keeps the grid at zero shares the sun with them: each left out what the other took, so both took all of it
     # and "solar only" bought as much again from the grid (#1180). (Not beside one that may buy as well: the others have
     # no sun to spare then, as all of it goes to that one.)
@@ -1374,7 +1376,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     for did, x in list(res.wants.items()):
         if x.mode is Mode.HOLD and buying and needs_a_little(by_id[did].config.caps) and by_id[did].actual.soc is not None and not w.grid_event:
             res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
-            res.reasons[did] += " (it cannot hold: charging a little instead)"
+            res.reasons[did] += A_LITTLE
 
     # ---- 4c. peak shaving: one that takes no order to discharge helps when it is let go, so it is not held back by our own choice while the
     # house would be over its limit with it standing still (#1383). The same where the total discharge limit leaves less to tell than that takes.
@@ -1441,10 +1443,20 @@ def _compute(w: World, show_watched: bool = False) -> Result:
 
     # ---- 7. never an instruction the battery cannot carry out. The limits above stop charging and discharging with Hold, and a
     # battery set up from Home Assistant entities may have no Hold: it is left to its own control instead (or to nothing).
+    # (Not while another one sells: there it took in all that one sent out, and is charged a little instead, as in 1b, #1404.)
+    still_w = sum(float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w)
+                  for did in sellers if (x := res.wants.get(did)) is not None and x.mode is Mode.DISCHARGE)
     for did in list(res.wants):
-        caps = by_id[did].config.caps
+        d = by_id[did]
+        caps, own_sun = d.config.caps, d.actual.pv_w or 0
         mode = res.wants[did].mode
         if mode in caps.supported_modes:
+            continue
+        if (mode is Mode.HOLD and still_w and needs_a_little(caps) and d.actual.online and d.actual.soc is not None and d.actual.soc < _full_at(d)
+                and "charge" not in w.load_blocks and (own_sun < 100 or own_sun < OWN_SUN_ROOM * caps.max_discharge_w)
+                and (not w.grid_event if alone is None else alone < still_w + (SOLAR_START_W if d.commanded is Mode.CHARGE else 0))):
+            res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
+            res.reasons[did] += A_LITTLE
             continue
         if Mode.AUTO in caps.supported_modes:
             res.wants[did] = Desired(Mode.AUTO)

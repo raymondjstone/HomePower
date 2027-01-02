@@ -152,6 +152,32 @@ def test_a_battery_that_cannot_be_held_is_left_alone_where_that_helps_nothing():
         assert r.wants["a"].mode is Mode.DISCHARGE and ("b" in r.wants) is kept
 
 
+@pytest.mark.parametrize("extra,soc,pv,grid,b", [
+    ({}, 60, 0, 300.0, Mode.CHARGE), ({}, 60, 0, None, Mode.CHARGE), ({"grid_event": True}, 60, 0, 300.0, Mode.CHARGE),
+    ({"grid_event": True}, 60, 0, None, Mode.AUTO),                     # no meter, in an event: it may be needed for the house
+    ({}, 60, 0, 2600.0, Mode.AUTO),                                     # the house takes all that is sold, and more: this one helps
+    ({}, 100, 0, 300.0, Mode.AUTO), ({}, 60, 2900, 300.0, Mode.AUTO),    # full; or its own sun fills it
+    ({"grid_event": True, "load_blocks": frozenset({"charge"})}, 60, 0, 300.0, Mode.AUTO)])
+def test_one_that_cannot_be_held_and_has_no_part_in_the_sale_does_not_take_it_in(extra, soc, pv, grid, b):
+    """The total limit leaves its own part nothing: on its own control it took in the 2500 W the other one sold (#1404)."""
+    d = [DevIn(DeviceConfig(i, i, "x", c, extra={"control_enabled": True}), Actual(online=True, soc=s, power_w=0.0, pv_w=sun), controllable=True)
+         for i, s, c, sun in (("a", 80, replace(NO_HOLD, supported_modes=frozenset(Mode)), 0), ("b", soc, NO_HOLD, pv))]
+    r = compute(World(now=T0, devices=d, settings=Settings(export_discharge=True, discharge_cap_w=2500), price_now=.25, buyback_price=.08, export_price_now=.2,
+                      grid_w=grid, **extra))
+    assert r.wants["a"] == Desired(Mode.DISCHARGE, 2500, reserve_soc=r.wants["a"].reserve_soc)
+    assert r.wants["b"] == (Desired(Mode.CHARGE, 100) if b is Mode.CHARGE else Desired(Mode.AUTO)), r.reasons
+    assert r.reasons["b"].endswith("charging a little instead)" if b is Mode.CHARGE else "left to its own control)")
+
+
+def test_a_hold_schedule_for_solar_does_not_end_the_little_charge():
+    """Its source says nothing for a Hold; the 100 W was taken for solar-only charging without sun, and it was left to itself (#1404)."""
+    d = [DevIn(DeviceConfig(i, i, "x", c, extra={"control_enabled": True}), Actual(online=True, soc=s, power_w=0.0), controllable=True)
+         for i, s, c in (("a", 80, replace(NO_HOLD, supported_modes=frozenset(Mode))), ("b", 11, NO_HOLD))]
+    sch = [ScheduleEntry("s", frozenset(["b"]), time(0), time(23, 59), Desired(Mode.HOLD), source="solar")]
+    r = compute(World(now=T0, devices=d, settings=Settings(export_discharge=True), schedules=sch, price_now=.25, buyback_price=.08, export_price_now=.2, grid_w=300.0))
+    assert r.wants["b"] == Desired(Mode.CHARGE, 100) and r.reasons["b"].endswith("charging a little instead)")
+
+
 @pytest.mark.parametrize("sun", [0, 1000, 1800, 2300, 4000])
 @pytest.mark.parametrize("second", [11, 60])
 @pytest.mark.parametrize("event", [False, True])
