@@ -1143,7 +1143,8 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   itself is over the limit, a battery that was to charge for a goal or schedule helps too, after the others, and charges again
   once there is room; one charging by hand or for a power cut does not. One that is selling (paid export) gives more than it
   sells while the house needs it. A battery that takes no order to discharge is not held back by HomePower's own choice meanwhile (to
-  save its charge, say): let go, it runs the house by itself, until ten minutes after the last peak. One you hold yourself stays held.
+  save its charge, say): let go, it runs the house by itself until the peak is over (and up to ten minutes longer once many of a cloud battery's commands for the day
+  are used). One you hold yourself stays held.
 - **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
 - **Sunsynk / Deye under a limit:** such an inverter keeps every power it is sent in its settings memory, which wears with each
   write. Once a limit has lowered it six times within an hour, it is therefore raised again only after ten minutes (at once by hand, in a grid event and for peak shaving).

@@ -52,7 +52,7 @@ class DevIn:
     out: bool = False           # takes no orders now: offline for a while, or protecting itself (#1051)
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
     told_w: int | None = None       # its last order (W, + discharging), while its own reading is from before it (#1352)
-    lately_let_go: bool = False     # in Result.let_go within the last minutes
+    lately_let_go: bool = False     # in Result.let_go so lately that holding it again would use up its commands for the day
     flaps: bool = False             # its commands are counted, and our own hold, or one for the limits, came and went within minutes: it stays as it is a while (#1387)
     held_why: str = ""              # the reason of such a hold, while it is held
     due_w: int | None = None        # its last order (W, + discharging), while that is so new that it may not have carried it out yet (#1384)

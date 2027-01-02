@@ -60,6 +60,10 @@ async def main():
         for _ in range(4):
             await cycle(2000)
         assert bat.mode is Mode.HOLD, (bat.sent, coord._snap.devices["b"].reason)
+        for k in range(20):
+            await cycle(5000 if k % 4 < 2 else 2000)
+        assert len(bat.sent) > 8 and bat.mode is Mode.HOLD, bat.sent         # most of the day's commands are left: held again at once
+        coord.budget._n["b"] = (dt_util.now().strftime("%Y-%m-%d"), 125)
         bat.sent.clear()
         for k in range(60):                                  # ten minutes of a hob: 20 s on, 20 s off
             await cycle(5000 if k % 4 < 2 else 2000)
@@ -67,6 +71,7 @@ async def main():
         assert await cycle(2000, 300) is Mode.AUTO and await cycle(2000, 290) is Mode.HOLD, bat.sent          # ten minutes after it was last needed
         assert bat.sent == [Mode.AUTO, Mode.HOLD], bat.sent
 
+        coord.budget._n.clear()
         # the zero-import battery: held while the sun goes out, on its own control for the hob, and after the second time it stays on that,
         # once most of the day's commands are used (#1391)
         coord.apply_settings({"grid_import_entity": "sensor.grid", "zero_import_device": "b", "cooldown_s": 30})

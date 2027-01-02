@@ -65,7 +65,7 @@ from .coord_powercuts import PowerCutsMixin
 from .coord_updates import UpdatesMixin
 
 FIRST_WAIT_S = 10.0       # the longest the first decisions wait for the prices, the forecast and the like (#815)
-LET_GO_S = 600.0          # a battery let go for the import limit is not held again for so long after it was last needed (#1383)
+LET_GO_S = 600.0          # a battery whose memory wears with every order stays as it is for so long, once they come often (#1390)
 OFTEN = 6                 # up to so many times an hour a battery may be held, or its power lowered, before it stays so a while (#1390)
 OBEYS_IN_S = 30.0         # within this a battery has carried out an order: until then its power may be from before it (#1384)
 HEAT_SHOWS_W = 100.0      # a cold battery asked to heat itself is doing something with it: charging or heating at this much (#689)
@@ -914,7 +914,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
                            heats=bool(a.config.extra.get("self_heats")) and self.heat_watch.allowed(a.config.device_id, mono),
                            kept_pct=self.manager.kept_back(a.config.device_id), commanded=self._commanded(a.config.device_id), told_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0)),
                            due_w=self._told_since(a.config.device_id, clock - ages.get(a.config.device_id, 0.0) - OBEYS_IN_S),
-                           lately_let_go=mono - self._let_go_at.get(a.config.device_id, -LET_GO_S) < LET_GO_S,
+                           lately_let_go=mono - self._let_go_at.get(a.config.device_id, -LET_GO_S) < self.budget.wait_s(a.config.device_id, now.strftime("%Y-%m-%d")),
                            flaps=self._flaps(a, mono), held_why=self._own_held.get(a.config.device_id, ""),
                            out=bool(a.config.extra.get("control_enabled", True)) and (actuals[a.config.device_id].protected or self.link(a.config.device_id) == "offline")) for a in adapters],
             export_better=self._export_better(rates, now),
