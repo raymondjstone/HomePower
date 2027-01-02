@@ -1,5 +1,6 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.41", items: [
+  [1460, "Work it out advises 80% where 100% costs the same, and does not count charging set in the Anker and EcoFlow apps", "fixed"],
   [1458, "A weather warning, power cut or lightning message can be lost when HomePower is stopped or reloaded at that moment", "fixed"],
   [1457, "Setup check says the same thing twice for power cuts without a network operator", "fixed"],
   [1456, "Keyboard focus is lost when 'Work it out' is pressed by keyboard", "fixed"],
