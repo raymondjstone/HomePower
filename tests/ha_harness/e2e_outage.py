@@ -224,6 +224,9 @@ async def main():
     coord._cheap_now, acts = True, {"a": st.actual}
     for down in (True, False):
         await cycle(down)
+        await cycle(not down, 5)                                          # (a moment the other way changes nothing, #1453)
+        await cycle(down, 5)
+        await cycle(down, 70)
         acts["a"] = st.actual
         for i in range(10):
             await coord._divert(clock["t"] + i * 600 + (0 if down else 9000), acts, 0.0)

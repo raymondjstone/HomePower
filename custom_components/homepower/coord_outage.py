@@ -53,6 +53,7 @@ class OutageMixin:
 
     def _init_outage(self) -> None:
         self._shed_busy = False
+        self._off_grid = False                                   # the grid is down, and has been for a little: what may run off the batteries goes by it (#1453)
         self._grid_since: tuple[bool, float] | None = None       # (is the grid down?, since when it has been told so: monotonic)
 
     # ------------------------------------------------------------------ ready for it (#1440)
@@ -92,9 +93,13 @@ class OutageMixin:
         down, mono = self._grid_down(), _time.monotonic()
         if down is None:                      # (not read now: as it was)
             return
+        if self._grid_since is None:
+            self._off_grid = down
         if self._grid_since is None or self._grid_since[0] != down:
             self._grid_since = (down, mono)
         lasted = mono - self._grid_since[1]
+        if lasted >= (SHED_AFTER_S if down else BACK_AFTER_S):
+            self._off_grid = down
         rec = self._event_state.get("shed")
         rec = rec if isinstance(rec, dict) and isinstance(rec.get("off"), list) and isinstance(rec.get("todo"), list) else None
         if down:

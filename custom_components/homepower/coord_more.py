@@ -61,7 +61,7 @@ class MoreMixin:
         grid_age_s: float | None
         _cheap_now: bool | None
         _paid_now: bool
-        _grid_down: Any
+        _off_grid: bool
         paused: Any
         _event_state: dict[str, Any]
         _price_now: Any
@@ -301,7 +301,7 @@ class MoreMixin:
         ahead = [to_main_units(x.price, unit) for x in rates.slots_between(now, now + timedelta(hours=24))] if rates is not None else []
         # paused (or safe mode) or a test run: nothing new is set, and what HomePower raised or lowered is put back
         # (nor while the grid is down: a heater then runs off the battery, #1446)
-        hold_off = bool(self.paused or s.dry_run or self._grid_down())
+        hold_off = bool(self.paused or s.dry_run or self._off_grid)
         dear = rates is not None and rates.dear is not None and rates.in_dear_window(now.astimezone(dt_util.DEFAULT_TIME_ZONE).time())
         ph = None if hold_off else heatstore.phase(price, ahead, self._cheap_now, self._paid_now, dear)
         jobs: list[tuple[str, float, str, heatstore.Held | None]] = []

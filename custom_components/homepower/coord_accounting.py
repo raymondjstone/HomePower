@@ -44,7 +44,7 @@ if TYPE_CHECKING:
 class AccountingMixin:
     if TYPE_CHECKING:    # used here but defined on the class this is mixed into: declared for the type checker only
         own_counters: Any
-        _grid_down: Any
+        _off_grid: bool
         _floor_pct: Any
         availability: Any
         _account_meters: Any
@@ -122,7 +122,7 @@ class AccountingMixin:
         if grid is not None:
             grid += sum(max(0.0, -(a.power_w or 0.0)) for a in actuals.values() if a.online)
         # (not while the grid is down: what it costs there is the battery's charge, #1446)
-        cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not idle and not self._grid_down())
+        cheap = bool((s.divert_cheap and self._cheap_now or self._paid_now) and not idle and not self._off_grid)
         act = self.diverter.decide(now_s, soc, grid, s.divert_export_w, enough, cheap=cheap)
         load = self.hass.states.get(s.divert_entity)
         if self._divert_restored and load is not None and load.state in ("on", "off"):
