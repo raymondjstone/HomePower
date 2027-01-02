@@ -190,14 +190,21 @@ async def main():
     await mgr.save_schedule({"id": "Flap", "start": "00:00", "end": "23:59", "mode": "charge", "power_w": 2000, "target_soc": 95})
     await cycles(14)
     assert g.reserve == 95, g.reserve                          # the one command the day allows: it is charging now
-    await mgr.save_schedule({"id": "Flap", "start": "00:00", "end": "23:59", "mode": "hold"})          # a different command: the cap refuses it
-    await cycles(14)
-    assert g.reserve == 95 and st("good").last_error and "Daily limit of 1" in st("good").last_error, (g.reserve, st("good").last_error)
+    await mgr.save_schedule({"id": "Flap", "start": "00:00", "end": "23:59", "mode": "hold"})          # refused too, but it must not go on charging (#1389)
+    await cycles(3)
+    assert g.reserve == 30 and "Daily limit of 1" in st("good").last_error, (g.reserve, st("good").last_error)
+    await cycles(10)
     sent_now = len(g.sent)
+    await cycles(14)
+    assert len(g.sent) == sent_now and not st("good").release_pending, "handed back once, and then left alone"
+    coord.budget = CommandBudget(1)
+    await mgr.save_schedule({"id": "Flap", "start": "00:00", "end": "23:59", "mode": "charge", "power_w": 2000, "target_soc": 95})
+    await cycles(14)
+    assert g.reserve == 95, g.reserve
     await mgr.delete_schedule("Flap")
     await cycles(30)
-    assert g.reserve == 30 and len(g.sent) > sent_now, "the hand-back must still go through at the cap"
-    print("8 cap      : the second command was refused (reserve stayed 95); the hand-back still restored", g.reserve, "%")
+    assert g.reserve == 30, "the hand-back must still go through at the cap"
+    print("8 cap      : the second command was refused; the battery stopped charging, and the hand-back still restored", g.reserve, "%")
     coord.budget = CommandBudget()
 
     # ---- EcoFlow refuses commands (error 1006) then rate limits: friendly message, back-off, no hammering

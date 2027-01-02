@@ -1216,9 +1216,14 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self._log_unsent(did, st, "confirm", want, f"waiting for you to allow the first {want.mode.value} command (button on the battery's card), or pass Test control")
             return
         if not a.config.caps.power_control and not self.budget.allow(did, dt_util.now().strftime("%Y-%m-%d"), want.mode is Mode.AUTO):
-            st.last_error = (f"Daily limit of {self.budget.limit} commands reached for {a.config.name}: HomePower will not send more "
-                             "until tomorrow (it can still hand the battery back).")
-            self._log_unsent(did, st, "budget", want, st.last_error)
+            full = (f"Daily limit of {self.budget.limit} commands reached for {a.config.name}: HomePower will not send more "
+                    "until tomorrow (it can still hand the battery back).")
+            st.last_error = full
+            self._log_unsent(did, st, "budget", want, full)
+            if want.mode is Mode.HOLD and st.release_pending and st.last_applied is not None and st.last_applied.mode is not Mode.HOLD:
+                # it is charging, and should stop (the import limit, say): that much handing it back does too (#1389)
+                await self._apply_and_verify(a, st, Desired(Mode.AUTO), diffs, "instead, so that it stops charging")
+                st.last_error = st.last_error or full
             return
         self._log(did, f"{st.reason or 'plan'}: sending {in_words(diffs) if again is None else f'{want.mode.value} {again}'}")
         st.awaiting_confirm = False
