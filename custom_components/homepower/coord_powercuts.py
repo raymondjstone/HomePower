@@ -16,7 +16,7 @@ from .const import POWERCUTS_KEY, STORAGE_VERSION
 from .coord_base import _LOGGER
 from .core import localmap, powercuts as pc, sectors as sc
 from .core.serde import ValidationError
-from .drivers.local_http import err_words
+from .drivers.local_http import err_words, read_capped
 
 if TYPE_CHECKING:
     from homeassistant.core import HomeAssistant
@@ -115,7 +115,7 @@ class PowerCutsMixin:
             async with session.request("POST" if body else "GET", dno.url, data=body, headers=dno.headers, timeout=ClientTimeout(total=TIMEOUT_S)) as resp:
                 if resp.status != 200:
                     raise OSError(f"{dno.name} answered {resp.status}")
-                raw = await resp.read()
+                raw = await read_capped(resp, pc.MAX_BYTES, dno.name)
             pages.append(raw)
             if body is None or not pc.sp_count(raw):
                 return pages

@@ -23,6 +23,7 @@ class Resp:
     async def __aenter__(self): return self
     async def __aexit__(self, *a): return False
     async def read(self): return self.body
+    content = property(_home.Body)
 
 
 async def refused(job, words):
@@ -111,8 +112,12 @@ async def main():
     v = coord.powercuts_view()
     assert len(asked) == 6 and v["error"] == "no answer in time" and v["total"] == 3, v          # half a list is no list
     clock["t"] += 3600
-    answers[:] = [Resp(200, b"<html>")]
+    answers[:] = [Resp(200, bytes(pc.MAX_BYTES + 1))]
     await coord._refresh_powercuts()
+    assert "too long to read" in coord.powercuts_view()["error"] and coord.powercuts_view()["total"] == 3
+    clock["t"] += 60
+    answers[:] = [Resp(200, b"<html>")]
+    await coord._refresh_powercuts(manual=True)
     v = coord.powercuts_view()
     assert "something other than" in v["error"] and not v["old"], v
     clock["t"] += 3600

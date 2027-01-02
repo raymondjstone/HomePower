@@ -21,10 +21,11 @@ START = 1_800_000_000 // 300 * 300
 
 
 class Resp:
-    def __init__(self, status, body, length=None, headers=None): self.status, self.body, self.content_length, self.headers = status, body, length, headers or {}
+    def __init__(self, status, body, headers=None): self.status, self.body, self.headers = status, body, headers or {}
     async def __aenter__(self): return self
     async def __aexit__(self, *a): return False
     async def read(self): return self.body
+    content = property(_home.Body)
 
 
 async def main():
@@ -117,7 +118,7 @@ async def main():
     fail[:] = [None, Resp(200, b"x", headers={"Warning": "99 Nearest value used: time=2027"})]
     await cycle(60)
     assert "another time" in coord.lightning_view()["error"]
-    fail[:] = [Resp(200, b"", lt.MAX_BYTES + 1)]
+    fail[:] = [Resp(200, bytes(lt.MAX_BYTES + 1))]
     await cycle(120)
     assert "too long" in coord.lightning_view()["error"]
     fail[:] = [TimeoutError()]

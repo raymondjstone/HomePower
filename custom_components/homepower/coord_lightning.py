@@ -15,7 +15,7 @@ from homeassistant.util import dt as dt_util
 from .const import LIGHTNING_KEY, STORAGE_VERSION
 from .coord_base import _LOGGER
 from .core import lightning as lt, localmap
-from .drivers.local_http import err_words
+from .drivers.local_http import err_words, read_capped
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -123,9 +123,7 @@ class LightningMixin:
                 raise OSError(f"EUMETSAT answered {resp.status}")
             if lt.other_time(resp.headers.get("Warning"), at):
                 raise OSError("EUMETSAT sent the picture of another time")      # (taken for the one asked for, old lightning would be new)
-            if (resp.content_length or 0) > lt.MAX_BYTES:
-                raise OSError("EUMETSAT's answer is too long to read")
-            return bytes(await resp.read())
+            return await read_capped(resp, lt.MAX_BYTES, "EUMETSAT")
 
     async def _lt_take_down(self) -> None:
         if self._lt_told is not None:

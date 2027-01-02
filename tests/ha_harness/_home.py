@@ -35,6 +35,16 @@ def new_entry(options=None):
                        subentries_data=[], title="HomePower", unique_id="homepower", version=1)
 
 
+class Body:
+    """A made-up answer's body in pieces, as aiohttp gives it: `content = property(_home.Body)` on one that has read()."""
+    def __init__(self, resp): self.resp = resp
+
+    async def iter_chunked(self, n):
+        raw = await self.resp.read()
+        for i in range(0, len(raw), n):
+            yield raw[i:i + n]
+
+
 class Home:
     async def start(self, batteries=("a",), kind="anker_e5000_pro", control=True, options=None):
         dt_util.set_default_time_zone(dt_util.get_time_zone("Europe/London"))

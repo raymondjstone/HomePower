@@ -41,6 +41,17 @@ def err_words(err: BaseException) -> str:
     return "no answer in time" if isinstance(err, (asyncio.TimeoutError, TimeoutError)) else f"the request failed ({type(err).__name__})"
 
 
+async def read_capped(resp: Any, most: int, who: str) -> bytes:
+    """An answer's body, given up once it is longer than `most` bytes: one that never ends must not fill the computer's memory
+    (not all say their length first)."""
+    got = bytearray()
+    async for part in resp.content.iter_chunked(65536):
+        got += part
+        if len(got) > most:
+            raise OSError(f"{who} sent an answer too long to read")
+    return bytes(got)
+
+
 def num(v: Any) -> float | None:
     """A number the API gave as a number or a string; None for anything else (or NaN / absurd)."""
     if isinstance(v, bool):

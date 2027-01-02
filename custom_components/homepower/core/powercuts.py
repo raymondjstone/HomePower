@@ -32,6 +32,7 @@ AUTO_S = 3600          # by itself: at most once an hour
 MANUAL_S = 60          # the Refresh button: at most once a minute, however the last list was asked for
 OLD_S = 2 * AUTO_S + 600      # a list older than this has missed two looks: not to be trusted to say there is no cut
 MAX_PAGES = 50
+MAX_BYTES = 40_000_000          # a list (or a page of one) longer than this is not read on a small computer
 NEAR_SHOWN = 20
 MESSAGE_LEN = 600
 

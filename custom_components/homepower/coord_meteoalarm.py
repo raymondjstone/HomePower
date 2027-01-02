@@ -18,7 +18,7 @@ from .const import STORAGE_VERSION, WARNINGS_KEY
 from .coord_base import _LOGGER
 from .core import meteoalarm as ma
 from .core.serde import ValidationError
-from .drivers.local_http import err_words
+from .drivers.local_http import err_words, read_capped
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -155,9 +155,7 @@ class WeatherWarningsMixin:
         async with async_get_clientsession(self.hass).get(url, timeout=ClientTimeout(total=TIMEOUT_S)) as resp:
             if resp.status != 200:
                 raise OSError(f"MeteoAlarm answered {resp.status}")
-            if (resp.content_length or 0) > ma.MAX_BYTES:
-                raise OSError("MeteoAlarm's list is too long to read")
-            return bytes(await resp.read())
+            return await read_capped(resp, ma.MAX_BYTES, "MeteoAlarm")
 
     async def _wx_match(self, country: str, home: ma.Home) -> None:
         """The home's warnings, looked for again only when the list or the home is another."""

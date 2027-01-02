@@ -19,10 +19,11 @@ CAP = "urn:oasis:names:tc:emergency:cap:1.2"
 
 
 class Resp:
-    def __init__(self, status, body, length=None): self.status, self.body, self.content_length = status, body, length
+    def __init__(self, status, body): self.status, self.body = status, body
     async def __aenter__(self): return self
     async def __aexit__(self, *a): return False
     async def read(self): return self.body
+    content = property(_home.Body)
 
 
 async def refused(job, words):
@@ -121,7 +122,7 @@ async def main():
     clock["t"] += 20.5
     await refused(coord.warnings_refresh(), "try again in 40 s")
     clock["t"] -= 20.5
-    answers[:] = [Resp(200, b"", ma.MAX_BYTES + 1), TimeoutError()]
+    answers[:] = [Resp(200, bytes(ma.MAX_BYTES + 1)), TimeoutError()]
     await cycle(3600)
     assert "too long" in coord.warnings_view()["error"]
     await cycle(3600)
