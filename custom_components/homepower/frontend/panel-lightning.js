@@ -61,7 +61,8 @@ export default (U) => {
   _ltView() { return this._ltAt || { cx: 0, cy: 0, R: this._ltKm || (ZOOMS.find((z) => z >= this.live.lightning.km * 1.5) || 300) }; },
   _ltHands() {
     const svg = this.shadowRoot.getElementById("lt-svg"), limits = { min: 10, max: 300, reach: 450 };      // (reach: as far as the backend sends the coast)
-    if (svg) this._mapHands(svg, () => this._ltMap && this.live.lightning && this._ltView(), () => limits, (view, done) => { this._ltAt = view; if (done) this._render(); else svg.innerHTML = this._ltInner(this.live.lightning); });
+    if (svg) this._mapHands(svg, () => this._ltMap && this.live.lightning && this._ltView(), () => limits, (view, done) => { this._ltAt = view; if (done) this._render(); else { svg.innerHTML = this._ltInner(this.live.lightning); this._mapSat(svg, this._ltMap.at, view); } });
+    if (svg && this._ltMap) this._mapSat(svg, this._ltMap.at, this._ltView(), true);
   },
 
   _ltInner(v) {
@@ -73,7 +74,7 @@ export default (U) => {
       .map(([x, y, min]) => `<path d="M${X(x)} ${Y(y)}m2-9l-7 10h5l-2 8 7-10h-5z" fill="${color(min)}"/>`).join("");
     const ring = [10, 20, 50, 100, 200, 300].filter((n) => n <= R * 1.001).pop();
     const rings = [ring / 2, ring].map((r) => `<circle cx="${hx}" cy="${hy}" r="${(r * k).toFixed(1)}"/><text x="${hx + 4}" y="${(hy - r * k + 13).toFixed(1)}" stroke="none" fill="var(--secondary-text-color)">${r} km</text>`).join("");
-    return `${this._mapLines(m.outline, V)}
+    return `${this._mapLines(m.outline, V, m.at)}
       <g id="lt-flashes" fill-opacity=".45">${flashes}</g>
       <g id="lt-rings" fill="none" stroke="var(--secondary-text-color)" stroke-opacity=".5" font-size="11">${rings}</g>
       ${v.notify ? `<circle id="lt-within" cx="${hx}" cy="${hy}" r="${(v.km * k).toFixed(1)}" fill="none" stroke="var(--hp-err)" stroke-width="2" stroke-dasharray="8 5"/>` : ""}
@@ -100,7 +101,7 @@ export default (U) => {
         ${this._ltSources(v)}${hint(v.notify ? _t("lightning.notify_on", { km: v.km }) : _t("lightning.notify_off"))}</div>
       <div class="card" style="margin-top:12px"><div style="display:flex;gap:8px;flex-wrap:wrap">${ZOOMS.map((z) => `<button class="btn sm${z === R ? " pri" : ""}" data-act="lightning-zoom" data-km="${z}" aria-pressed="${z === R}">${z} km</button>`).join("")}
           <button class="btn sm" data-act="lightning-satellite" aria-pressed="${!this._ltHide}">${this._ltHide ? _t("lightning.show_satellite") : _t("lightning.hide_satellite")}</button></div>
-        ${this._ltErr ? hint(esc(this._ltErr), true) : ""}${this._ltMap ? this._mapFrame(_t("lightning.map_label"), "group", this._ltInner(v), `id="lt-svg" tabindex="0"`, HAND) + hint(_t("lightning.map_hint")) : hint(_t("lightning.loading"))}
+        ${this._ltErr ? hint(esc(this._ltErr), true) : ""}${this._ltMap ? this._mapFrame(_t("lightning.map_label"), "group", this._ltInner(v), `id="lt-svg" tabindex="0"`, HAND, !!this._ltMap.at) + this._mapSatText(this._ltMap.at) + hint(_t("lightning.map_hint")) : hint(_t("lightning.loading"))}
         <div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:10px;font-size:13px">${key(dot(AGES[0][1]), _t("lightning.age_new"))}${key(dot(AGES[1][1]), _t("lightning.age_hour"))}${key(dot(AGES[2][1]), _t("lightning.age_old"))}
           ${key(`<ha-icon icon="mdi:flash" style="--mdc-icon-size:16px"></ha-icon>`, _t("lightning.key_strike"))}${key(`<i style="width:12px;height:12px;background:currentColor;opacity:.45"></i>`, _t("lightning.key_flash"))}</div></div>
       <div class="card" style="margin-top:12px"><p style="margin:0">${_t("lightning.safety")}</p>${hint(_t("lightning.about_satellite"))}

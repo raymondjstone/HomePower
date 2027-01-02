@@ -182,6 +182,10 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
         out.append(Idle("idle_lightning", "Lightning messages need the Lightning tab",
                         "Messages about lightning near your home are on, but the Lightning tab is not, so none is looked for. Switch it on in "
                         "Settings > Lightning, or switch the messages off.", "lightning"))
+    if s.map_satellite and not s.lightning and not s.dno:
+        out.append(Idle("idle_satellite", "The satellite picture has no map to go under",
+                        "It goes under the Lightning and Power cuts maps, and both are off. Switch one of them on in Settings, or switch the picture "
+                        "off.", "map_satellite"))
     if eng.carbon_weight and not s.carbon_entity and not s.carbon_online:
         out.append(Idle("idle_carbon", "Choosing by carbon has no carbon forecast",
                         "Goals should choose half-hours by the grid's carbon, but nothing gives its forecast, so they go by price alone. Pick a "

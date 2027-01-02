@@ -281,6 +281,9 @@ await page.waitForTimeout(400);
 await page.evaluate(async () => { const R = window.__panel.shadowRoot, press = (q) => R.querySelector(q).dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true }));
   press("[data-act='powercuts-pin'][data-i='0']"); window.__panel._pcMove({ cx: -3, cy: -1, R: 13 }, true); await new Promise((r) => setTimeout(r, 200)); });
 await card("powercuts-map.png", "#pc-svg");
+// the same with the satellite picture under it (#1459), and the Lightning map: EOX's own pictures, of the README's example place
+await page.evaluate(async () => { const p = window.__panel; p._pcMap = { ...p._pcMap, at: p._pcMap.origin }; p._lastHtml = null; p._render(); await new Promise((r) => setTimeout(r, 6000)); });
+await card("satellite-map.png", "#pc-svg");
 await page.setViewportSize({ width: WIDE, height: 900 });
 // Help: one question open
 await page.evaluate(() => { const p = window.__panel; p._helpShow("offline"); window.scrollTo(0, 0); });

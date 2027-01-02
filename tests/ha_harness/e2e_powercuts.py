@@ -236,6 +236,10 @@ async def main():
     assert all(len(r) % 2 == 0 and len(r) >= 6 for s in got["shapes"].values() for r in s) and got["outline"]["coast"] and len(asked) == n
     json.dumps(got)
     placed, drawn = coord._pc_placed, coord._pc_outline
+    assert "at" not in got and not coord.view()["powercuts"]["satellite"]
+    coord.settings.map_satellite = True                                      # the satellite picture (#1459): only then does it say where it is
+    assert (await coord.powercuts_map())["at"] == (55.92, -3.28) and coord.view()["powercuts"]["satellite"]
+    coord.settings.map_satellite = False
     await coord.powercuts_map()
     assert coord._pc_placed is placed and coord._pc_outline is drawn        # made once for each list
     hass.config.latitude, hass.config.longitude = 51.5, -0.1                 # the postcode of another home: that one is in the middle

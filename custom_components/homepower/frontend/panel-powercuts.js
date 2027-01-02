@@ -67,7 +67,7 @@ export default (U) => {
 
   // ---- the map (#1430): a pin for each cut and the postcode sectors it is in, asked for while the tab is open, when there is another list
   async _pcLoad(v) {
-    const now = Date.now(), rev = JSON.stringify([v.dno, v.received, v.postcode, v.part, !!v.all]);
+    const now = Date.now(), rev = JSON.stringify([v.dno, v.received, v.postcode, v.part, !!v.all, !!v.satellite]);
     if (this._pcAsking || this._pcRev === rev || now - (this._pcFailed || 0) < 10000) return;
     this._pcAsking = true;
     try {
@@ -100,12 +100,13 @@ export default (U) => {
   _pcMove(view, done) {
     this._pcAt = view;
     const svg = this.shadowRoot.getElementById("pc-svg");
-    if (!done && svg) svg.innerHTML = this._pcInner(); else this._render();
+    if (!done && svg) { svg.innerHTML = this._pcInner(); this._mapSat(svg, this._pcMap.at, view); } else this._render();
   },
 
   _pcHands() {
     const svg = this.shadowRoot.getElementById("pc-svg");
     if (svg) this._mapHands(svg, () => this._pcMap && this._pcView(), () => this._pcLimits(), (view, done) => this._pcMove(view, done));
+    if (svg && this._pcMap) this._mapSat(svg, this._pcMap.at, this._pcView(), true);
   },
 
   // The buttons: on the cut chosen, when there is one, which then stays where it is on the map (or comes to the middle, from outside it); else on the middle
@@ -117,7 +118,7 @@ export default (U) => {
 
   // What is on the map. The page is drawn at every reading: the same view of the same list is not worked out again
   _pcInner() {
-    const same = [this._pcMap, this._pcSel, !!this._pcEvery, JSON.stringify(this._pcView())];
+    const same = [this._pcMap, this._pcSel, !!this._pcEvery, !!this._sat?.failed, JSON.stringify(this._pcView())];
     if (!this._pcWas || same.some((x, i) => x !== this._pcWas.same[i])) this._pcWas = { same, html: this._pcPaint() };
     return this._pcWas.html;
   },
@@ -140,7 +141,7 @@ export default (U) => {
     }).join("");
     const home = m.home && inside(0, 0), hx = X(0), hy = Y(0);
     const bar = [1, 2, 5, 10, 20, 50, 100, 200].filter((n) => n <= R * 0.6).pop() || 1;
-    return `<g id="pc-areas" fill-rule="evenodd" stroke-linejoin="round">${areas}</g>${this._mapLines(m.outline, V)}
+    return `<g id="pc-areas" fill-rule="evenodd" stroke-linejoin="round">${areas}</g>${this._mapLines(m.outline, V, m.at)}
       ${this._mapTowns(m.outline, V, home ? [[hx - 14, hy - 14, hx + 14, hy + 14]] : [])}${home ? this._mapHome(hx, hy) : ""}<g id="pc-pins">${pins}</g>
       <g stroke="var(--primary-text-color)" stroke-width="2" fill="none"><path d="M12 582v6h${(bar * V.k).toFixed(1)}v-6"/><text x="16" y="580" font-size="12" stroke="none" fill="var(--primary-text-color)">${bar} km</text></g>`;
   },
@@ -155,7 +156,7 @@ export default (U) => {
     const key = (html, t) => `<span style="display:inline-flex;gap:6px;align-items:center">${html}${t}</span>`, dot = (x, r) => `<i style="width:12px;height:12px;border-radius:${r};background:${x}"></i>`;
     return card(`<div style="display:flex;gap:8px;flex-wrap:wrap">${btn("powercuts-zoom", _t("powercuts.map_in"), `data-k="in" data-by="1"`, R <= min * 1.01)}${btn("powercuts-zoom", _t("powercuts.map_out"), `data-k="out" data-by="-1"`, R >= max * 0.99)}${btn("powercuts-zoom", _t("powercuts.map_fit"), `data-k="fit" data-by="0"`)}
         ${listed.length < rows.length ? btn("powercuts-everyone", this._pcEvery ? _t("powercuts.map_some", { n: listed.length }) : _t("powercuts.map_every", { n: rows.length }), `aria-pressed="${!!this._pcEvery}"`) : ""}</div>
-      ${err}${this._mapFrame(_t("powercuts.map_label"), "group", this._pcInner(), `id="pc-svg" tabindex="0"`, "cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;")}
+      ${err}${this._mapFrame(_t("powercuts.map_label"), "group", this._pcInner(), `id="pc-svg" tabindex="0"`, "cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none;", !!m.at)}${this._mapSatText(m.at)}
       <div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:10px;font-size:13px">${key(dot("var(--hp-err)", "50%"), _t("powercuts.unplanned"))}${key(dot("var(--hp-auto)", "2px"), _t("powercuts.planned"))}${key(`<i style="width:16px;height:12px;border:1px solid var(--hp-err);background:color-mix(in srgb,var(--hp-err) 22%,transparent)"></i>`, _t("powercuts.map_area"))}</div>
       ${shown.length ? hint(_t("powercuts.map_hint")) : hint(_t("powercuts.map_none"))}${shown.some(([c]) => c.rough && c.at) ? hint(_t("powercuts.map_rough")) : ""}${lost ? hint(_t("powercuts.map_lost", { n: lost }), true) : ""}
       <div aria-live="polite">${sel ? `<div style="margin-top:12px">${this._pcCut(sel)}</div>` : ""}</div>${hint(_t("powercuts.map_credit"))}`);

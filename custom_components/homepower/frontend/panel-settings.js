@@ -244,6 +244,8 @@ export default (U) => {
         { k: "lightning_notify", t: "bool", label: _t("settings.lightning_notify"), hint: _t("settings.lightning_notify_hint") },
         num("lightning_km", _t("settings.lightning_km"), _t("settings.lightning_km_hint")),
         { k: "lightning_status", t: "lightning" }]],
+      [_t("settings.maps"), "mdi:satellite-variant", "backup", [
+        { k: "map_satellite", t: "bool", label: _t("settings.map_satellite"), hint: _t("settings.map_satellite_hint") }]],
       [_t("settings.frost_protection"), "mdi:snowflake-alert", "solar", [
         num("frost_below_c", _t("settings.keep_a_reserve_on_nights_forecast"), _t("settings.from_midday_until_09_00_on"), "any"),
         { k: "frost_entity", t: "entity", dom: ["sensor", "switch", "binary_sensor", "input_boolean"], label: _t("settings.the_frost_heater_its_power_sensor") },

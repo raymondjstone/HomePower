@@ -244,7 +244,8 @@ class PowerCutsMixin:
         spot = (got["origin"], got["reach"])
         if self._pc_outline is None or self._pc_outline[0] != spot:
             self._pc_outline = (spot, await self.hass.async_add_executor_job(localmap.outline, *spot))
-        return {"home": got["home"], "reach": got["reach"], "cuts": got["cuts"], "shapes": got["shapes"], "outline": self._pc_outline[1]}
+        sat = {"at": got["origin"]} if s.map_satellite else {}      # (the satellite picture's squares are found by it, #1459)
+        return {**sat, "home": got["home"], "reach": got["reach"], "cuts": got["cuts"], "shapes": got["shapes"], "outline": self._pc_outline[1]}
 
     def powercuts_view(self) -> dict[str, Any] | None:
         """The Power cuts tab, and the lines in Settings: None while the feature is off."""
@@ -256,7 +257,7 @@ class PowerCutsMixin:
         row = self._pc.get(dno) or {"asked": None, "received": None, "error": "", "cuts": []}
         got, last = row["received"], self._pc_last()
         out = {"dno": dno, "name": pc.DNOS[dno].name, "site": pc.DNOS[dno].site, "postcode": self.settings.dno_postcode,
-               "received": local(got), "asked": local(row["asked"]), "error": row["error"], "busy": self._pc_busy,
+               "received": local(got), "asked": local(row["asked"]), "error": row["error"], "busy": self._pc_busy, "satellite": self.settings.map_satellite,
                "next": local(row["asked"] + pc.AUTO_S) if row["asked"] is not None else None,
                "manual_from": local(last + pc.MANUAL_S) if last is not None else None,
                "status": None, "old": False, "total": 0, "cuts": [], "near": [], "near_count": 0,

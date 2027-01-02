@@ -54,6 +54,7 @@ DEFAULTS: dict[str, Any] = {
     "warn_country": "", "warn_place": "", "warn_all": False, "warn_notify": False, "warn_level": 2,
     # recent lightning (#1429): the tab, messages, and how near (km)
     "lightning": False, "lightning_notify": False, "lightning_km": 30,
+    "map_satellite": False,          # a satellite picture under both maps, from EOX's server (#1459)
     # each off until switched on or filled in: messages about the postcode's power cuts (#1439), backup mode for a planned one or a
     # weather warning (#1440), free electricity sessions (#1442), what to switch off without the grid (#1443), the reminder after a
     # long power cut (#1444), the solar forecast's percentage learnt (#1445), and what each money setting would save (#1441)
@@ -73,7 +74,7 @@ BOOL_KEYS = ("weekly_digest", "x1_grid_limits", "x1_export_limit_plan", "divert_
              "power_eff_report", "power_eff_first", "temp_load", "phone_actions", "pushover_on", "plan_calendar", "remember_tab", "voice",
              "cross_charge_watch", "full_charge_lift", "full_charge_now", "full_charge_empty", "idle_drain_notify", "solar_at_export", "carbon_report",
              "good_time_sensors", "soiling_watch", "gauge_watch", "alarm_help", "year_report", "solar_curtail", "clock_change_notify",
-             "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all", "warn_all", "warn_notify", "lightning", "lightning_notify",
+             "anker_rate_prices", "anker_battery_check", "eco_overlap_warn", "dno_all", "warn_all", "warn_notify", "lightning", "lightning_notify", "map_satellite",
              "dno_notify", "dno_prepare", "warn_prepare", "outage_claim", "forecast_learn", "savings_check")
 # settings that name Home Assistant entities (#331): each must look like one (event_entity: a comma-separated list of them)
 ENTITY_KEYS = ("grid_import_entity", "grid_export_entity", "rates_entity", "forecast_entity", "storm_entity", "away_entity",
@@ -628,6 +629,7 @@ class AppSettings:
     lightning: bool = False           # the Lightning tab (core/lightning.py, #1429)
     lightning_notify: bool = False    # a message when the satellite sees lightning ...
     lightning_km: int = 30            # ... within this distance
+    map_satellite: bool = False       # a satellite picture under the Lightning and Power cuts maps, which the browser asks EOX's server for (#1459)
     dno_notify: bool = False          # messages about the power cuts listed for the postcode (core/cutnews.py, #1439)
     dno_prepare: bool = False         # backup mode before planned work listed for it (#1440) ...
     warn_prepare: bool = False        # ... and before an orange or red weather warning that can bring lines down
@@ -734,7 +736,7 @@ def _build(cfg: dict[str, Any]) -> AppSettings:
         export_price_cheap=c["export_price_cheap"], dno=_dno(c["dno"]), dno_postcode=_postcode(c["dno_postcode"]), dno_all=bool(c["dno_all"]), dno_part=_dno_part(c["dno_part"], c["dno"]),
         warn_country=_warn_country(c["warn_country"]), warn_place=_warn_place(c["warn_place"]), warn_all=bool(c["warn_all"]),
         warn_notify=bool(c["warn_notify"]), warn_level=min(4, max(2, _int_or(c["warn_level"], 2))),
-        lightning=bool(c["lightning"]), lightning_notify=bool(c["lightning_notify"]), lightning_km=min(200, max(1, _int_or(c["lightning_km"], 30))),
+        map_satellite=bool(c["map_satellite"]), lightning=bool(c["lightning"]), lightning_notify=bool(c["lightning_notify"]), lightning_km=min(200, max(1, _int_or(c["lightning_km"], 30))),
         dno_notify=bool(c["dno_notify"]), dno_prepare=bool(c["dno_prepare"]), warn_prepare=bool(c["warn_prepare"]), outage_claim=bool(c["outage_claim"]),
         free_entities=tuple(_listed(c["free_entity"])), shed_entities=tuple(_listed(c["shed_entities"])), forecast_learn=bool(c["forecast_learn"]),
         savings_check=bool(c["savings_check"]),

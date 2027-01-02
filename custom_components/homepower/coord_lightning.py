@@ -181,7 +181,7 @@ class LightningMixin:
                 "blitz": bool(self.hass.config_entries.async_entries(lt.BLITZ)), "strikes": len(strikes),
                 "strike": None if close is None else {"km": round(localmap.km_to(home, close[0], close[1])), "wind": lt.wind(home, close[0], close[1]), "at": local(close[2])},
                 "place": self._lt_place[1],                     # another one: the home is somewhere else (not said where: this may be shared)
-                "rev": f"{self._lt_last} {len(strikes)} {strikes[0][2] if strikes else 0}"}      # another one: the map is to be asked for again
+                "rev": f"{self._lt_last} {len(strikes)} {strikes[0][2] if strikes else 0}{' sat' if self.settings.map_satellite else ''}"}      # another one: the map is to be asked for again
 
     async def lightning_map(self, outline: bool) -> dict[str, Any]:
         """What the map shows, in km east and north of the home, with minutes ago: asked for by the tab when it is open."""
@@ -192,6 +192,8 @@ class LightningMixin:
 
         on = self.settings.lightning
         out: dict[str, Any] = {"flashes": placed(lt.latest_cells(self._lt_slots)) if on else [], "strikes": placed(self._lt_strikes(home, now)) if on else []}
+        if self.settings.map_satellite:
+            out["at"] = home                                  # (the picture's squares are found by it, #1459)
         if outline:
             if self._lt_outline is None or self._lt_outline[0] != home:
                 self._lt_outline = (home, await self.hass.async_add_executor_job(lt.outline, home))

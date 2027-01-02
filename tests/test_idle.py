@@ -135,6 +135,11 @@ def test_lightning_messages_without_the_tab():
     assert run({"lightning_notify": True, "lightning": True}) == {} == run({"lightning": True})
 
 
+def test_the_satellite_picture_without_a_map():
+    assert {k: x.setting for k, x in run({"map_satellite": True}).items()} == {"idle_satellite": "map_satellite"}      # (#1459)
+    assert run({"map_satellite": True, "lightning": True}) == {} == run({"map_satellite": True, "dno": "UKPN", "dno_postcode": "AB1 2CD"})
+
+
 def test_weather_warnings_without_a_country():
     """Set up, but not which country's to read (#1358)."""
     for half in ({"warn_notify": True}, {"warn_place": "51.5, -0.12"}, {"warn_all": True}):

@@ -67,7 +67,7 @@ async def main():
     coord._wx = {"UK": {"asked": time.time(), "received": time.time(), "error": "", "unread": 0, "rows": made_up}}
     coord._wx_home, coord._wx_mine = ("UK", ma.Home((55.95, -3.19))), (("UK",), made_up[:2])
     # the Lightning tab, in the same way (#1429)
-    from custom_components.homepower.core import lightning as lt
+    from custom_components.homepower.core import lightning as lt, localmap
     from homeassistant.const import STATE_UNKNOWN
     hass.config.latitude, hass.config.longitude = 55.95, -3.19
     coord.settings.lightning = coord.settings.lightning_notify = True
@@ -82,7 +82,7 @@ async def main():
     powercuts_shot = coord._pc_place(shot_cuts, "EH14 2BN", "", True, (0.0, 0.0))
     payload = {
         "powercuts_map": powercuts_map,
-        "powercuts_shot": {**powercuts_shot, "outline": powercuts_map["outline"]},
+        "powercuts_shot": {**powercuts_shot, "outline": localmap.outline(powercuts_shot["origin"], powercuts_shot["reach"])},
         "lightning_map": lightning_map,
         "get": H._payload(hass),
         "diag": {"devices": coord.diagnostics(), "events": [list(e) for e in list(coord._snap.events)[-100:]],

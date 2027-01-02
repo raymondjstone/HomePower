@@ -1704,7 +1704,8 @@ Islands.
   chosen. Drag the map to move it, and zoom with the mouse wheel, two fingers or the buttons (#1431); with the keyboard on it, the
   arrows, + and - do the same. The Lightning map moves in the same way (#1432). Choose a pin to see that cut. Pins are where the operator says the cut is; SP Energy Networks gives
   postcodes only, so its pins are in the middle of them. A shaded area has at least one listed postcode in it: not every home there is
-  off, and its edges are about right, not exact. The map is drawn by HomePower from files it brings: no map service is asked.
+  off, and its edges are about right, not exact. The map is drawn by HomePower from files it brings: no map service is asked, unless
+  you switch on the satellite picture (below).
 
 ![The Power cuts map zoomed in on the home: a pin, the shaded postcode areas with a cut, and the details of the cut chosen](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/powercuts-map.png)
 
@@ -1814,7 +1815,16 @@ for 30 minutes. They go where your other alerts go, as *weather* in
 **This is not a safety warning.** Lightning can strike before any is shown or told. If you hear thunder, go indoors.
 
 Your location is not sent: the satellite's picture is asked for by whole squares of 5 degrees, and the map is drawn by HomePower itself, so no
-map service is asked. No battery is charged or held because of lightning shown here.
+map service is asked unless you switch on the satellite picture (below). No battery is charged or held because of lightning shown here.
+
+**A satellite picture under the maps (off by default, #1459).** *Settings > Maps* puts one under this map and the
+[Power cuts](#power-cuts-in-your-area-uk-only) map: EOX's *Sentinel-2 cloudless* of 2016, good for towns, fields and woods (about 10 m) and too
+coarse for single streets. Your browser asks EOX's server for the squares you look at, so that server can tell roughly where your home is; it
+is not told the address of your Home Assistant. If it cannot be reached, the map works as it does without.
+
+![The Power cuts map with the satellite picture under it](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/satellite-map.png)
+
+Satellite picture: [EOxCloudless](https://cloudless.eox.at) by EOX IT Services GmbH (contains modified Copernicus Sentinel data 2016 & 2017), CC BY 4.0.
 
 Lightning strikes by Blitzortung.org and contributors (CC BY-SA 4.0). Satellite flashes: EUMETSAT. Coast, borders and towns:
 [Natural Earth](https://www.naturalearthdata.com/).
@@ -1853,6 +1863,7 @@ The Settings tab is split into sub-tabs: **Grid & limits** (grid meter, limits, 
 | When the grid is down | What to switch off while the batteries run the house, a reminder of compensation after a long power cut. See [When the grid is down](#when-the-grid-is-down) |
 | Power cuts (UK only) | Your postcode, your network operator, messages about cuts for your postcode, backup mode before planned work, show every live fault and planned cut, which part of its area to list (SSEN and SP Energy Networks). See [Power cuts in your area](#power-cuts-in-your-area-uk-only) |
 | Lightning | Show the tab, messages, and the distance they start at. See [Lightning](#lightning) |
+| Maps | A satellite picture under the Lightning and Power cuts maps, from EOX's server. See [Lightning](#lightning) |
 | Weather warnings | Your country, where the home is (empty: Home Assistant's home location), show every warning in the country, messages and the level they start at, backup mode before an orange or red one. See [Weather warnings](#weather-warnings) |
 | EcoFlow | Live feed (see below) |
 | Anker app | Fill blank prices from the rate plan in the app, wait for the battery's own answer when a schedule is saved |

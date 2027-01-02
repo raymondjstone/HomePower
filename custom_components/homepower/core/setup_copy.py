@@ -11,7 +11,8 @@ from collections.abc import Callable
 from typing import Any
 
 SECRET_SETTINGS = ("pushover_user", "pushover_token")
-HOME_SETTINGS = ("dno", "dno_postcode", "dno_all", "dno_part", "octopus_region", "warn_country", "warn_place", "warn_all")     # where this house is (#886, #1314, #1358): neither another house's nor to be shared
+HOME_SETTINGS = ("dno", "dno_postcode", "dno_all", "dno_part", "octopus_region", "warn_country", "warn_place", "warn_all",
+                 "map_satellite")     # where this house is (#886, #1314, #1358): neither another house's nor to be shared; the last tells a server where (#1459)
 KIND = "homepower_setup"
 
 

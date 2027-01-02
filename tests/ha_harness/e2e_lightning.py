@@ -114,6 +114,13 @@ async def main():
     assert len(asked) == 9
     m = await map_(outline=True)
     assert len(m["flashes"]) == 2 and abs(m["flashes"][0][0]) < 5 and {round(f[1], -1) for f in m["flashes"]} == {20, 120} and m["outline"]["coast"], m["flashes"]
+    # the satellite picture (#1459): only with it on does the map say where it is, and the tab asks again
+    rev = coord.lightning_view()["rev"]
+    assert "at" not in m
+    coord.settings.map_satellite = True
+    at = (await map_())["at"]
+    assert at == coord._lt_at() and coord.lightning_view()["rev"] != rev and str(at[0]) not in json.dumps(coord.view()["lightning"])
+    coord.settings.map_satellite = False
     assert "outline" not in await map_() and coord._lt_outline[1] is m["outline"] and (await map_(outline=True))["outline"] is m["outline"]
     print("read      : each picture once, by whole squares")
 
