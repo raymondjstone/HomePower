@@ -174,6 +174,15 @@ async def main():
     await cycle(1800)
     assert not sent                                                    # Home Assistant is starting: the phone's service may not be there
     hass.set_state(CoreState.running)
+    match = coord._wx_match                                            # stopped while it is at work: it could not keep what it told, so it tells nothing (#1455)
+
+    async def stopped(*a):
+        await match(*a)
+        coord._closing = True
+    coord._wx_match = stopped
+    await cycle()
+    assert not sent and not shown and not coord._wx_told
+    coord._closing, coord._wx_match = False, match
     await cycle()
     assert len(sent) == len(pushed) == len(shown) == 1 and sent[0][1]["message"].startswith("Yellow weather warning for wind, from") and pushed[0][1] is None, (sent, pushed, shown)
     assert "Little Snoring" in sent[0][1]["message"] and not any("Snoring" in str(e) for e in coord._snap.events) and any("Yellow weather warning" in str(e) for e in coord._snap.events)

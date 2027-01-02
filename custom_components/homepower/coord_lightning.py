@@ -129,6 +129,8 @@ class LightningMixin:
             await self._notify(lt.KEY, "", False)
 
     async def _lt_tell(self, now: float) -> None:
+        if self._closing:                                    # (stopped while the pictures were read: what is told now could not be kept, and would be told again, #1455)
+            return
         if not self.settings.lightning_notify:
             await self._lt_take_down()
             return

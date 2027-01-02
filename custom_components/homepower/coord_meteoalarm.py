@@ -174,6 +174,8 @@ class WeatherWarningsMixin:
     async def _wx_tell(self, country: str, home: ma.Home) -> None:
         """A message for a new warning for the home, for one that has changed, and for one withdrawn early (core: follow)."""
         s = self.settings
+        if self._closing:                                    # (stopped while the list was read: what is told now could not be kept, and would be told again, #1455)
+            return
         if not s.warn_notify or self._wx_told and self._wx_told_for != country:
             await self._wx_take_down()
         row = self._wx[country]

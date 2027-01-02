@@ -164,6 +164,15 @@ async def main():
     await picture(25)
     assert not sent                                                  # (the phone's service may not be there yet)
     hass.set_state(CoreState.running)
+    read = coord._lt_load                                            # stopped while it is at work: it could not keep what it told, so it tells nothing (#1455)
+
+    async def stopped():
+        await read()
+        coord._closing = True
+    coord._lt_load = stopped
+    await cycle(10)
+    assert not sent and not shown and coord._lt_told is None
+    coord._closing, coord._lt_load = False, read
     await cycle(10)
     assert len(sent) == 1 and "to the north of your home" in sent[0] and list(shown.values()) == sent, sent
     assert any("Lightning seen within 30 km" in str(e) for e in coord._snap.events) and not any("north of" in str(e) for e in coord._snap.events)
