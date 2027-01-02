@@ -215,7 +215,7 @@ class HomePowerPanel extends HTMLElement {
     this.shadowRoot.addEventListener("pointerdown", () => this._pressed());
     // The wheel scrolls the page; over a number field being edited it would count that number up or down, unnoticed (#1122).
     this.shadowRoot.addEventListener("wheel", (e) => { const a = this.shadowRoot.activeElement; if (a && a === e.target && a.type === "number") a.blur(); }, { passive: true });
-    for (const k of ["focusin", "input", "keydown", "pointerdown"]) this.shadowRoot.addEventListener(k, () => { this._handAt = Date.now(); });
+    for (const k of ["focusin", "input", "keydown", "pointerdown"]) this.shadowRoot.addEventListener(k, () => { this._handAt = Date.now(); if (k === "pointerdown") this._focusDue = null; });
     this.shadowRoot.addEventListener("keydown", (e) => this._key(e));
     for (const k of ["pointermove", "pointerdown"]) this.shadowRoot.addEventListener(k, (e) => this._plotHover(e));    // a chart's values (#279)
     this.shadowRoot.addEventListener("pointerout", (e) => this._plotOut(e));
@@ -529,13 +529,14 @@ ${esc(where)}</pre></div>`;
     const apTyped = [...app.querySelectorAll('[id^="ap-"]')].filter((e) => e.tagName !== "DATALIST").map((e) => [e.id, e.type === "checkbox" ? e.checked : e.value]);
     // Keyboard focus survives a redraw (readings arrive every few seconds): the same control, found by what it does, is focused again.
     // Several alike (a section's opening line, a chart's Download link): the one at the same place among them.
-    const place = focusPlace(app, this.shadowRoot.activeElement);
+    // One that is greyed out while it works cannot hold it: it gets it back once it is done, unless the focus went elsewhere (#1456).
+    const place = focusPlace(app, this.shadowRoot.activeElement) || (this._focusDue && !this.shadowRoot.activeElement ? this._focusDue : null);
     // Open sections (<details>) stay open: readings redraw the page every few seconds, which would otherwise shut them again.
     const opened = new Map([...app.querySelectorAll("details")].map((e) => [(e.querySelector("summary") || {}).textContent, e.open]));
     const scrolled = new Map(scrollers(app).filter(([k, e]) => (e.scrollLeft || e.scrollTop) && (this._drawnTab === this.tab || k.startsWith("nav|"))).map(([k, e]) => [k, [e.scrollLeft, e.scrollTop]]));
     app.innerHTML = html;
     for (const e of app.querySelectorAll("details")) { const k = (e.querySelector("summary") || {}).textContent; if (opened.has(k)) e.open = opened.get(k); }
-    focusAgain(app, place);
+    this._focusDue = focusAgain(app, place) && !this.shadowRoot.activeElement ? place : null;
     if (scrolled.size) for (const [k, e] of scrollers(app)) if (scrolled.has(k)) [e.scrollLeft, e.scrollTop] = scrolled.get(k);
     if (this._drawnTab !== this.tab) {                 // another tab: its button in view, when the row of tabs is wider than the screen
       this._drawnTab = this.tab;

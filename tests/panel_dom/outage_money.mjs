@@ -53,6 +53,16 @@ check(/No charging from the grid in the cheap hours; Save the battery for peak h
 answer = new Error("needs at least 14 days");
 await run();
 check(/at least 14 days/.test(card("Which settings would save").querySelector("[role=alert]").textContent) && !R.querySelector("[data-act=savings-run]").disabled, "a refusal in words, and the button works again");
+// pressed by keyboard: greyed out while it works, and the keyboard's place is there again after it, unless it went elsewhere (#1456)
+const button = () => R.querySelector("[data-act=savings-run]"), press = () => button().dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true }));
+button().focus(); press();
+check(button().disabled && !R.activeElement, "greyed out, it cannot hold the focus");
+draw(); await sleep(30);
+check(!button().disabled && R.activeElement === button(), "done: the focus is on it again");
+press(); R.querySelector("nav [data-tab]").focus(); await sleep(30);
+check(R.activeElement?.dataset.tab, "moved on meanwhile: left where it is");
+button().focus(); press(); globalThis.window = w; R.dispatchEvent(new w.Event("pointerdown")); w.dispatchEvent(new w.Event("pointerup")); await sleep(100); delete globalThis.window;
+check(!R.activeElement, "a click elsewhere: not taken back");
 
 show("settings");
 check(["dno_notify", "dno_prepare", "warn_prepare", "free_entity", "shed_entities", "outage_claim", "forecast_learn", "savings_check"].every((k) => R.getElementById("st-" + k)), "every setting is there");
