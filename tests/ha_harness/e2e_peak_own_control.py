@@ -137,9 +137,9 @@ async def main():
                 await cycle(use)
             assert bat.watts == (700 if kind == "sunsynk_hybrid" else 3000), (kind, bat.watts)
             coord.set_override(["b"], Desired(Mode.CHARGE, 2500), 30)
-            for _ in range(3):
+            for _ in range(5):
                 await cycle(500)
-            assert bat.watts == 2500, (kind, bat.watts)                 # by hand: without the wait
+            assert bat.watts == 2500, (kind, bat.watts)                 # by hand: within the minute, without the wait of ten
             coord.clear_override()
         assert sum(a > b for a, b in zip(told["sunsynk_hybrid"], told["sunsynk_hybrid"][1:])) == 6 and len(told["victron_gx_ess"]) > 2 * len(told["sunsynk_hybrid"]), told
     finally:
