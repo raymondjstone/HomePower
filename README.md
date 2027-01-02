@@ -1988,6 +1988,10 @@ here is read from those sources and is **not yet confirmed on a real ES5000** un
 | **Local Modbus TCP** (HomePower's "local Modbus" ES5000 profile) | Firmware 1.1.7.28 or later; Modbus TCP switched on in the app | Readings and a real power setpoint on your own network |
 | Local LAN channel (the app's own) | A token fetched from EcoFlow's cloud for each session | Not used by HomePower: see below |
 
+**Firmware 1.1.8.15 of the STREAM 5000 may ignore control.** An owner reports (ha-EcoFlow-official issue 27, December 2026) that since that
+update the battery keeps what is written over Modbus but does not act on it; reading works, and 1.1.7.34 did follow. EcoFlow has not answered
+yet. HomePower says so when a battery does not do as it is told; **Test control** on its card shows it straight away.
+
 **Switching Modbus TCP on.** In the EcoFlow app: STREAM system > **Energy management** > section **Device integration** >
 **Third-party control** (id `third_party_control`) > turn on **Modbus TCP** and choose the access permission (read/write or
 read-only). It is off by default.
