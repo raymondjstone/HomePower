@@ -760,14 +760,25 @@ def test_a_battery_that_does_not_fit_under_the_limit_leaves_the_room_to_the_othe
     goals = [Goal("one", frozenset({"a"}), 90, time(5)), Goal("two", frozenset({"b"}), 90, time(5, 30))] if apart else [Goal("g", frozenset(), 90, time(5, 30))]
     rates = RateTable([Slot(NOW + timedelta(minutes=30 * k), NOW + timedelta(minutes=30 * k + 30), 0.07 if k < 15 else 0.3) for k in range(30)])
 
-    def at(house, limit=3000, a=cloud):
-        r = compute(world([a, dev("b", soc=26, cap=2000, mc=2000)], goals=goals, rates=rates, settings=Settings(import_limit_w=limit), grid_w=float(house), grid_fresh=True))
+    def at(house, limit=3000, cap=2000, goals=goals):
+        r = compute(world([cloud, dev("b", soc=26, cap=cap, mc=2000)], goals=goals, rates=rates, settings=Settings(import_limit_w=limit), grid_w=float(house), grid_fresh=True))
+        later = {}
+        for x in r.allocs:
+            if x.start > NOW:
+                later[x.start] = later.get(x.start, 0) + x.power_w
+        assert max(later.values()) <= 3200, later                   # (in the half-hours to come the first still has its place)
+        assert len(goals) > 1 or [x.start for x in r.allocs] == sorted(x.start for x in r.allocs)
         return r.wants["a"].mode, r.wants["b"].mode, r.wants["b"].power_w
 
     a, b, power = at(1600)
     assert a is Mode.HOLD and b is Mode.CHARGE and 1000 < power <= 1400, (a, b, power)
     a, b, power = at(400, limit=3600)               # room for the first: it has it, and the other what is left
     assert a is Mode.CHARGE and (b is not Mode.CHARGE or power <= 200), (a, b, power)
+    a, b, _ = at(400, limit=3400)                   # (just enough)
+    assert a is Mode.CHARGE and b is not Mode.CHARGE, (a, b)
+    both = [Goal("one", frozenset({"a", "b"}), 32, time(5)), Goal("two", frozenset({"b"}), 90, time(5, 30))]      # two goals on the other one
+    a, b, power = at(1600, goals=both)
+    assert a is Mode.HOLD and b is Mode.CHARGE and 1000 < power <= 1400, (a, b, power)
 
 
 def test_solar_only_charging_does_not_count_another_batterys_own_panel_charging_as_surplus():

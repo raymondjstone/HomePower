@@ -487,7 +487,8 @@ def _plan_goals(w: World, res: Result, show_watched: bool, settled: set[str], ke
                 allocs, unmet = plan_charge(w.now, deadline, needs, slots, together, key=rank(slots, w.carbon_at, weight), spread=w.settings.spread_charge, left=left)
                 if any(a.device_id in stuck and a.start <= w.now < a.end for a in allocs) and (free_to := [n for n in needs if n.device_id not in stuck]):
                     others = plan_charge(w.now, deadline, free_to, slots, together, key=rank(slots, w.carbon_at, weight), spread=w.settings.spread_charge, left=left)[0]
-                    allocs = [a for a in allocs if a.device_id in stuck or not a.start <= w.now < a.end] + [a for a in others if a.start <= w.now < a.end]
+                    allocs = sorted([a for a in allocs if a.device_id in stuck or not a.start <= w.now < a.end] + [a for a in others if a.start <= w.now < a.end],
+                                    key=lambda a: (a.start, a.device_id))
                 allocs = [replace(a, goal=g.id) for a in allocs]
                 said = f"Goals: half-hours chosen by price and the grid's carbon ({round(100 * weight)}% carbon)"
                 if weight > 0 and said not in res.notes:      # (once: it is one setting, the same for every goal, #1121)
