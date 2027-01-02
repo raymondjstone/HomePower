@@ -166,7 +166,7 @@ def idle_settings(s: Any, *, all_ids: set[str], controllable: set[str], goals: I
             out.append(Idle("idle_frost", "The reserve for frosty nights is not complete",
                             f"It keeps nothing back without {' and '.join(t for _, t in lacks)}. Set it in Settings > "
                             f"{'Cold weather' if lacks[0][0] == 'weather_entity' else 'Frost protection'}, or clear the rest.", lacks[0][0]))
-    if s.dno_postcode and not s.dno:
+    if s.dno_postcode and not s.dno and not (s.dno_notify or s.dno_prepare):      # (with those on it is said below, once: #1457)
         out.append(Idle("idle_dno", "Power cuts have no network operator",
                         "Your postcode is set, but not which network operator to ask, so no power cuts are looked for. Pick it in "
                         "Settings > Power cuts (UK only), or clear the postcode.", "dno"))

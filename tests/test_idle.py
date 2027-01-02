@@ -166,6 +166,6 @@ def test_an_entity_long_unavailable_is_named():
 def test_power_cut_messages_without_a_place_to_look():
     for cfg, where in (({"dno_notify": True}, "dno_postcode"), ({"dno_prepare": True, "dno": "SP", "dno_all": True}, "dno_postcode")):
         assert {k: x.setting for k, x in run(cfg).items()} == {"idle_dno_home": where}
-    assert run({"dno_notify": True, "dno_postcode": "EH14 2BN"})["idle_dno_home"].setting == "dno"
+    assert {k: x.setting for k, x in run({"dno_notify": True, "dno_postcode": "EH14 2BN"}).items()} == {"idle_dno_home": "dno"}      # one line, not two (#1457)
     assert run({"dno_notify": True, "dno_prepare": True, "dno": "SP", "dno_postcode": "EH14 2BN"}) == {}
     assert set(run({"warn_prepare": True})) == {"idle_warnings"} and run({"warn_prepare": True, "warn_country": "UK"}) == {}
