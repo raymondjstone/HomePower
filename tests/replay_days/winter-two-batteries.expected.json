@@ -969,7 +969,7 @@
   "t": "2026-12-02T23:30:00+00:00",
   "decisions": {
    "garage": "charge 2418 W: goal 'Morning'",
-   "loft": "hold: held: its goal would only buy the charge back at this price or more"
+   "loft": "no instruction: it runs itself"
   }
  },
  {

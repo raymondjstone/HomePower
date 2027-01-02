@@ -607,7 +607,8 @@ Rates in pence/cents or pounds/euros are detected automatically, or you can say 
 
 **Save the battery for peak hours** (optional) holds the batteries during cheap-rate periods so their charge is kept for
 the expensive hours, the zero-import battery's too. It never holds a battery while that battery's own panels are producing, nor any while there is
-spare solar. (With *Keep stored energy for dearer hours* on as well, one with its own panels is held too on a dull day, when the house uses all of their sun as it comes.) It is meant for a tariff with one cheap
+spare solar. (With *Keep stored energy for dearer hours* on as well, one with its own panels is held too on a dull day, when the house uses all of their sun as it comes.) One that is already charging by itself, from a plan in its own app, is left
+to it. It is meant for a tariff with one cheap
 rate, where it can save a lot with a battery that panels fill. With half-hourly prices "cheap" is much of the day, and on 130 days of
 real Agile prices it cost a little in most homes tried and more with a large battery and panels: leave it off there.
 

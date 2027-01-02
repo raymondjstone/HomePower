@@ -152,6 +152,7 @@ OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its
 EVENT_REASON = "grid event"
 COVERED_W = 100             # the meter this near 0 beside a battery on its own control: that one covers the rest
 NO_ROOM = " (held: the power limits in Settings leave no room for it)"
+SALE_REASON = "held: another battery is selling, and it would charge from that"
 A_LITTLE = " (it cannot hold: charging a little instead)"
 OWN_HOLDS = ("held: ", "kept in reserve", "saving charge", "zero-import, held", "paid to import")      # held by HomePower's own choice, not as asked
 EMPTY_REASON = "emptied before its full charge"
@@ -293,6 +294,16 @@ def _spent(d: DevIn) -> bool:
 def _idle_spent(d: DevIn) -> bool:
     """Down at its own limit and giving nothing, whatever it is told (one that gives all the same is counted as giving, #1152)."""
     return _spent(d) and (d.actual.power_w or 0.0) > -50
+
+
+def _stands(d: DevIn) -> bool:
+    """Was it last told to stand still: held, or, without a Hold, charged with as little as that takes (#1403)?"""
+    return d.commanded is Mode.HOLD or d.commanded is Mode.CHARGE and needs_a_little(d.config.caps) and 0 < _set_to(Mode.CHARGE, d) <= 1.5 * LEAST_W
+
+
+def _by_itself(d: DevIn) -> float:
+    """What it takes in by itself (+) or gives: not what it stores of its sun while held, nor the little it is told to take instead (#1408)."""
+    return (0.0 if d.commanded is Mode.CHARGE else meter_net_w(d.actual)) if _stands(d) else d.actual.power_w or 0.0
 
 
 def _filled(d: DevIn) -> bool:
@@ -784,14 +795,14 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     def sun_about(d: DevIn) -> bool:
         # (a held battery waits for a little more of it, and one that is not held for a little more import: no holding and releasing
         # around nothing. Asked of each battery: a full one that stays held took that margin from the others, #821)
-        surplus_w, import_w, own_w = (150, 100, 100) if d.commanded is Mode.HOLD else (50, 250, 50)
+        surplus_w, import_w, own_w = (150, 100, 100) if _stands(d) else (50, 250, 50)
         return panels or (d.actual.pv_w or 0) > own_w or before is not None and cast(float, w.grid_w) <= import_w and before < -surplus_w      # clearly importing: not surplus
 
     def sun_used(d: DevIn, taken_w: float | None) -> bool:
         """All of the sun is used as it comes, with `taken_w` used by the house (and by batteries charging from the grid): left alone, a
         battery with panels of its own gives its stored energy on top of its sun, and Hold keeps no sun from anybody (#1371).
         (Not near its inverter's power, where Hold may cut its panels back.)"""
-        return (taken_w is not None and taken_w - stored_w >= (-SOLAR_START_W if d.commanded is Mode.HOLD else SOLAR_START_W)
+        return (taken_w is not None and taken_w - stored_w >= (-SOLAR_START_W if _stands(d) else SOLAR_START_W)
                 and 0 < (d.actual.pv_w or 0) < OWN_SUN_ROOM * d.config.caps.max_discharge_w)
 
     for d in w.devices:
@@ -907,11 +918,19 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     well_paid = not paid and S.export_discharge and export_pays(w.export_price_now, w.buyback_price, S.wear_cost, w.round_trip)
     selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON, *(["schedule '"] if well_paid else [])))
                and not _idle_spent(by_id[did])]
-    sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
-    if S.discharge_cap_w:       # (what the total limit leaves of it: the others were held while the house bought the rest, #1406)
-        sold_w = min(sold_w, S.discharge_cap_w)
-    sellers = tuple(selling)
-    alone = before
+    sellers, alone = tuple(selling), before
+
+    def sold() -> float:
+        """What the sellers give, as they are told by now: no more than they can beside their own sun (#1407), or than the total limit
+        leaves of it (#1406)."""
+        told_w = sum(_can_give(by_id[did], x.power_w) for did in sellers if (x := res.wants.get(did)) is not None and x.mode is Mode.DISCHARGE)
+        return min(told_w, S.discharge_cap_w or told_w)
+
+    def leaves(sold_w: float, held: bool) -> bool:
+        """Does some of it go out to the grid, or spare sun that leaves no room for it? Else the house takes it all and more, and the others
+        may help."""
+        return bool(sellers) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if held else 0))
+    sold_w = sold()
     sun_pays = well_paid or bool(w.grid_event) and not paid
     room = w.day_plan.room_wh if w.day_plan is not None and not w.grid_event else 0.0
     full = room is not None and room <= SOC_MARGIN / 100 * sum(d.config.caps.capacity_wh for d in w.devices if d.controllable and d.actual.online)
@@ -923,8 +942,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         # (it has no Hold, and on its own control took in all that the other one sold, #1403. Full, it takes nothing anyway)
         a_little = needs_a_little(caps) and (soc or 0) < _full_at(d)
         holding = d.commanded is (Mode.CHARGE if a_little else Mode.HOLD)
-        # (else the house takes it all and more: the others may help)
-        goes_out = bool(selling) and (not w.grid_event if alone is None else alone < sold_w + (SOLAR_START_W if holding else 0))
+        goes_out = leaves(sold_w, holding)
         # (once held, what one on its own control stores of its own sun counts as spare: this one, let go, would take it in instead, #1374)
         put_away = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices
                        if holding and x is not d and x.actual.online and x.config.device_id not in res.wants)
@@ -939,7 +957,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         if own_sun >= 100 and not (own_sun < OWN_SUN_ROOM * caps.max_discharge_w if caps.power_control else 3 * own_sun < takes_w):
             continue
         if goes_out:
-            res.reasons[did] = "held: another battery is selling, and it would charge from that"
+            res.reasons[did] = SALE_REASON
         elif sun_out and full and soc > keep:
             res.reasons[did] = "held: spare solar earns more going out now than stored"
         else:
@@ -1093,24 +1111,23 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # goes into the battery), nor while it charges itself; not with the grid down.
     def feeds_load(d: DevIn) -> bool:
         """Left to its own control it would power the house, and whatever runs in it, from its store (not take in spare solar)."""
-        is_held = d.commanded is Mode.HOLD
         # (held, its own panels may still charge it: that is no reason to let it go, and hold it again the next cycle)
-        flow = meter_net_w(d.actual) if is_held else d.actual.power_w or 0.0
+        is_held, flow = _stands(d), _by_itself(d)
         return is_held or flow < -50 if before is None else flow <= 50 and before > (-150 if is_held else 50)
-    if "discharge" in w.load_blocks or w.reserve_floor_pct:
-        for d in w.devices:
-            did, caps, wanted = d.config.device_id, d.config.caps, res.wants.get(d.config.device_id)
-            if (wanted is not None and (wanted.mode is not Mode.AUTO or res.reasons[did] in ("manual override", "backup reserve"))
-                    or not d.controllable or not d.actual.online or d.actual.off_grid or Mode.HOLD not in caps.supported_modes):
-                continue
-            is_held, soc = d.commanded is Mode.HOLD, d.actual.soc
-            reserve = (w.reserve_floor_pct > caps.min_soc and soc is not None        # (released a little higher than it is held)
-                       and soc < w.reserve_floor_pct + BACKUP_MARGIN + (1 if is_held else 0))
-            if "discharge" not in w.load_blocks and not reserve:
-                continue
-            if feeds_load(d):
-                res.wants[did] = Desired(Mode.HOLD)
-                res.reasons[did] = LOAD_REASON if "discharge" in w.load_blocks else f"held at the reserve of {w.reserve_floor_pct}%"
+
+    def off_the_load(d: DevIn) -> None:
+        did, caps, wanted = d.config.device_id, d.config.caps, res.wants.get(d.config.device_id)
+        if (wanted is not None and (wanted.mode is not Mode.AUTO or res.reasons[did] in ("manual override", "backup reserve"))
+                or not d.controllable or not d.actual.online or d.actual.off_grid or Mode.HOLD not in caps.supported_modes):
+            return
+        is_held, soc = d.commanded is Mode.HOLD, d.actual.soc
+        reserve = (w.reserve_floor_pct > caps.min_soc and soc is not None        # (released a little higher than it is held)
+                   and soc < w.reserve_floor_pct + BACKUP_MARGIN + (1 if is_held else 0))
+        if ("discharge" in w.load_blocks or reserve) and feeds_load(d):
+            res.wants[did] = Desired(Mode.HOLD)
+            res.reasons[did] = LOAD_REASON if "discharge" in w.load_blocks else f"held at the reserve of {w.reserve_floor_pct}%"
+    for d in w.devices:
+        off_the_load(d)
 
     # ---- 4. grid guards for batteries nobody has instructed (not on a reading too old to steer by: stuck on export, the
     # export guard would charge from the grid for good; on import, peak shaving would discharge to the floor)
@@ -1271,6 +1288,10 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             for did, p in charges.items():
                 res.wants[did] = Desired(Mode.CHARGE, p, target_soc=_full_at(by_id[did]))
                 res.reasons[did] = "export limit"
+            for did in [x for x in waiting if res.reasons.get(x, "").startswith(SALE_REASON)]:      # (the sale may be trimmed to nothing by now, #1407)
+                if not leaves(sold(), True):
+                    del res.wants[did], res.reasons[did]
+                    off_the_load(by_id[did])
 
     # ---- 4b. hold charge back: a battery kept as reserve, and everything during cheap-rate hours
     def others_have_charge(margin: int) -> bool:
@@ -1340,10 +1361,13 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             # It is charging itself from the cheap rate (its own time-of-use setting): stop at the room-for-solar level.
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), f"stopped at {ceiling}% to leave room for solar"
             continue
-        if not solar_about and w.dispatching and d.actual.soc is not None and (meter_net_w(d.actual) if d.commanded is Mode.HOLD else d.actual.power_w or 0) <= 50:
+        if not solar_about and w.dispatching and d.actual.soc is not None and _by_itself(d) <= 50:
             # the car charges at the cheap rate, and so does the house: keep the stored energy for when it is dear again (a battery
             # charging itself, from its own cheap-rate setting or its panels, is left to it: Hold would stop that)
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), f"held: {DISPATCH_REASON}"
+            continue
+        # (one charging from the grid by itself, a plan in its own app, gives nothing to keep: held, its charge would end, #1409)
+        if d.commanded in (None, Mode.AUTO) and meter_net_w(d.actual) > 50 and (before is None or before > 50):
             continue
         # A reserve battery already being held is released a little later than it is taken (no flapping at the edge).
         if (not solar_about or used) and d.config.extra.get("role") == "reserve" and others_have_charge(1 if d.release_pending else 3):
@@ -1446,17 +1470,16 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # ---- 7. never an instruction the battery cannot carry out. The limits above stop charging and discharging with Hold, and a
     # battery set up from Home Assistant entities may have no Hold: it is left to its own control instead (or to nothing).
     # (Not while another one sells: there it took in all that one sent out, and is charged a little instead, as in 1b, #1404.)
-    still_w = sum(float(x.power_w if x.power_w is not None else by_id[did].config.caps.max_discharge_w)
-                  for did in sellers if (x := res.wants.get(did)) is not None and x.mode is Mode.DISCHARGE)
+    still_w = sold()
     for did in list(res.wants):
         d = by_id[did]
         caps, own_sun = d.config.caps, d.actual.pv_w or 0
         mode = res.wants[did].mode
         if mode in caps.supported_modes:
             continue
-        if (mode is Mode.HOLD and still_w and needs_a_little(caps) and d.actual.online and d.actual.soc is not None and d.actual.soc < _full_at(d)
+        if (mode is Mode.HOLD and needs_a_little(caps) and d.actual.online and d.actual.soc is not None and d.actual.soc < _full_at(d)
                 and "charge" not in w.load_blocks and (own_sun < 100 or own_sun < OWN_SUN_ROOM * caps.max_discharge_w)
-                and (not w.grid_event if alone is None else alone < still_w + (SOLAR_START_W if d.commanded is Mode.CHARGE else 0))):
+                and leaves(still_w, d.commanded is Mode.CHARGE)):
             res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
             res.reasons[did] += A_LITTLE
             continue

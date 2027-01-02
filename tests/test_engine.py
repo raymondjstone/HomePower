@@ -844,9 +844,9 @@ def test_surplus_a_battery_is_soaking_up_still_counts_as_solar_so_it_is_not_held
     # on its own control it takes the 1500 W the house has spare, so the meter reads 0
     r = compute(world([dev(power=1500)], settings=st, grid_w=0.0, cheap_now=True))
     assert "a" not in r.wants
-    # charging from the grid on its own cheap-rate setting is not surplus: it is still held
-    r = compute(world([dev(power=1500)], settings=st, grid_w=1900.0, cheap_now=True))
-    assert r.wants["a"].mode is Mode.HOLD
+    # charging from the grid on its own cheap-rate setting is not surplus, but it gives nothing either: left to it (#1409)
+    assert "a" not in compute(world([dev(power=1500)], settings=st, grid_w=1900.0, cheap_now=True)).wants
+    assert compute(world([dev(power=0)], settings=st, grid_w=400.0, cheap_now=True)).wants["a"].mode is Mode.HOLD
     r = compute(world([dev(power=1500)], settings=st, grid_w=300.0, cheap_now=True))      # still importing, so not surplus
     assert r.wants["a"].mode is Mode.HOLD
     # another battery's discharge going out is not solar either: this one is held rather than left to soak it up
@@ -1371,6 +1371,43 @@ def test_a_battery_that_cannot_be_held_does_not_empty_itself_into_one_that_charg
     assert told(job=False)[0] is None and told(grid_event=True)[0].mode is Mode.DISCHARGE and told(no_level=True)[0] is None and told(online=False)[0] is None
     assert told(control=False)[0] is None and told(soc=10.0)[0] is None and told(price=.29)[0] is None
     assert told(soc=92.0, both=True, grid_event=True)[0].mode is not Mode.CHARGE and told(control=False, soc=92.0, both=True)[0].mode is Mode.AUTO
+
+
+def test_a_battery_charged_a_little_instead_of_held_is_not_let_go_for_that_charging():
+    """Those 100 W were taken for a battery that charges by itself, which a dispatch leaves alone: started and let go every 10 seconds (#1408)."""
+    def b(ours, grid=300.0, power=None, pv=None, set_w=100, **kw):
+        p = (100.0 if ours else 0.0) if power is None else power
+        other = replace(dev("b", soc=60.0, modes=NO_HOLD, power=p, mode=Mode.CHARGE if ours else Mode.AUTO, set_w=set_w if ours else None),
+                        commanded=Mode.CHARGE if ours else None, release_pending=ours)
+        other = replace(other, actual=replace(other.actual, pv_w=pv))
+        r = compute(world([dev("a", soc=20.0, modes=tuple(Mode), power=3000.0), other], schedules=[sched(devs=("a",), power=3000)], price_now=.25, price_later_max=.3,
+                          buyback_price=.07, grid_w=grid + 3000.0 + p, **kw))
+        assert "b" not in r.wants or r.wants["b"] in (Desired(Mode.CHARGE, 100), Desired(Mode.AUTO))
+        return r.wants["b"].mode is Mode.CHARGE if "b" in r.wants else None
+    for sun in (None, 80.0, 300.0):
+        assert b(False, dispatching=True, pv=sun) and b(True, dispatching=True, pv=sun)
+    assert b(False, dispatching=True, power=2000.0) is None                        # it does charge by itself
+    assert b(True, dispatching=True, power=2000.0, set_w=2000)                     # one that was asked for, and is over: a little from now on
+    # its own sun is all used while the other one buys: what started it is asked with a margin, and what ends it with another
+    assert [(b(False, grid=g, pv=300.0), b(True, grid=g, pv=300.0)) for g in (-2700.0, -2950.0, -3200.0)] == [(True, True), (None, True), (None, False)]
+
+
+@pytest.mark.parametrize("st, kw", [({"save_for_peak": True}, {}), ({"save_for_peak": True}, {"dispatching": True}), ({"hold_for_dearer": True}, {}),
+                                    ({}, {"role": "reserve"}), ({}, {"jobs": True})])
+def test_a_battery_that_charges_from_a_plan_in_its_own_app_is_left_to_it(st, kw):
+    """Hold, there to keep it from giving any, ended its charge (#1409)."""
+    role, jobs = kw.pop("role", "normal"), kw.pop("jobs", False)
+
+    def b(power, commanded=None, pv=None, grid=300.0):
+        x = replace(dev("b", soc=40.0, modes=tuple(Mode), power=power), commanded=commanded, release_pending=commanded not in (None, Mode.AUTO))
+        x = replace(x, actual=replace(x.actual, pv_w=pv), config=replace(x.config, extra={**x.config.extra, "role": role}))
+        r = compute(world([dev("a", soc=80.0, modes=tuple(Mode), power=3000.0 if jobs else 0.0), x], schedules=[sched(devs=("a",), power=3000)] if jobs else [], price_now=.07,
+                          price_later_max=.3, buyback_price=.07, cheap_now=True, grid_w=None if grid is None else grid + power + (3000.0 if jobs else 0.0), settings=Settings(**st), **kw))
+        return r.wants["b"].mode if "b" in r.wants else None
+    assert b(2000.0) is b(2000.0, Mode.AUTO) is b(2000.0, grid=None) is None
+    assert b(0.0) is b(-300.0) is Mode.HOLD                                 # it stands still, or gives
+    assert b(2000.0, Mode.CHARGE) is b(2000.0, Mode.DISCHARGE) is Mode.HOLD  # HomePower's own charge, just over; a reading from before the last order
+    assert b(40.0, pv=40.0) is Mode.HOLD                                    # only its own bit of sun goes in
 
 
 def test_a_fast_battery_keeps_no_power_that_a_slow_one_needs_under_the_limit():

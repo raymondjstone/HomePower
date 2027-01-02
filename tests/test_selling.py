@@ -221,6 +221,38 @@ def test_what_the_house_takes_in_full_holds_no_battery_back():
             assert beside_two_that_sell(6500.0, soc, caps, told, each=3000.0, cap=9000).get("b") == free               # (a limit above what they sell)
 
 
+@pytest.mark.parametrize("event", [False, True])
+def test_one_whose_own_sun_fills_its_inverter_holds_no_battery_back(event):
+    """It is told to sell 800 W beside 700 W of its own sun, and all of that is used in the house: nothing of its charge goes out (#1407)."""
+    small, full = Capabilities(5000, 800, 800, 10, frozenset(Mode), True), Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+
+    def other(load, sun, told=None, gives=0.0):
+        d = [DevIn(DeviceConfig("a", "a", "x", small, extra={"control_enabled": True}), controllable=True, release_pending=True, commanded=Mode.DISCHARGE,
+                   actual=Actual(online=True, soc=80, power_w=-gives, pv_w=sun, mode=Mode.DISCHARGE, set_power_w=800)),
+             DevIn(DeviceConfig("b", "b", "x", full, extra={"control_enabled": True}), Actual(online=True, soc=12, power_w=0.0), controllable=True,
+                   commanded=told, release_pending=told is not None)]
+        return compute(World(now=T0, devices=d, settings=Settings(export_discharge=not event), price_now=.25, buyback_price=.08, export_price_now=.2,
+                             grid_w=load - sun - gives, grid_event=event)).wants.get("b")
+    for told, free in ((None, None), (Mode.HOLD, Desired(Mode.AUTO))):
+        assert other(1500.0, 780.0, told) == free                                   # the house buys 720 W
+        assert other(600.0, 0.0, told, gives=800.0) == Desired(Mode.HOLD)           # without sun 200 W of its charge are sold
+
+
+@pytest.mark.parametrize("blocks, held", [(frozenset(), ("handing back to the battery", Mode.AUTO)),
+                                          (frozenset({"discharge"}), ("held: a protected load is running", Mode.HOLD))])
+def test_a_sale_that_the_export_limit_trims_to_nothing_holds_no_battery_back(blocks, held):
+    """Its sun fills its 800 W inverter and charges it with the rest: told to sell, that would go out too, over the limit, so it stays held.
+    The other one was held for that sale all the same, while the house bought 700 W (#1407)."""
+    small, full = Capabilities(5000, 800, 800, 10, frozenset(Mode), True), Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+    d = [DevIn(DeviceConfig("a", "a", "x", small, extra={"control_enabled": True}), controllable=True, release_pending=True, commanded=Mode.HOLD,
+               actual=Actual(online=True, soc=60, power_w=2100.0, pv_w=2900.0, mode=Mode.HOLD)),
+         DevIn(DeviceConfig("b", "b", "x", full, extra={"control_enabled": True}), Actual(online=True, soc=12, power_w=0.0), controllable=True,
+               release_pending=True, commanded=Mode.HOLD)]
+    r = compute(World(now=T0, devices=d, settings=Settings(export_limit_w=1500), price_now=.25, buyback_price=.08, grid_w=700.0, grid_event=True,
+                      load_blocks=blocks))
+    assert r.wants["a"].mode is Mode.HOLD and (r.reasons["b"], r.wants["b"].mode) == held
+
+
 @pytest.mark.parametrize("sun", [0, 1000, 1800, 2300, 4000])
 @pytest.mark.parametrize("second", [11, 60])
 @pytest.mark.parametrize("event", [False, True])
