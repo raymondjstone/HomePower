@@ -848,7 +848,8 @@ def test_sun_over_the_limit_is_not_kept_from_it_beside_one_that_charges_either(t
     w = World(now=T0, devices=[a, cloud("b", takes, told, soc=30)], schedules=[job], settings=Settings(export_limit_w=1), grid_w=takes - 150.0, price_now=.2, price_later_max=.45, buyback_price=.19)
     r = compute(w)
     assert ("b" in r.wants and r.wants["b"].mode is Mode.HOLD) is held
-    assert compute(replace(w, settings=Settings(export_limit_w=1000))).wants["b"].mode is Mode.HOLD
+    r = compute(replace(w, settings=Settings(export_limit_w=1000)))         # (below it too: nothing is bought, the other one charges from its own panels, #1418;
+    assert ("b" in r.wants and r.wants["b"].mode is Mode.HOLD) is (told is Mode.HOLD)           # one that is held waits for a little more sun)
 
 
 def test_batteries_kept_in_reserve_help_peak_shaving_steadily_under_a_discharge_limit():
@@ -934,3 +935,48 @@ def test_a_charge_stopped_for_the_limits_again_and_again_waits_a_while(more, by_
     sch = [] if by_hand else [ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(Mode.CHARGE, None, 90))]
     r = compute(World(now=T0, devices=[d], grid_w=500.0, schedules=sch, overrides={"a": Desired(Mode.CHARGE)} if by_hand else {}, settings=Settings(import_limit_w=6000)))
     assert r.wants["a"].mode is (Mode.HOLD if held else Mode.CHARGE) and (not held or r.wants["a"].target_soc == 90 and r.reasons["a"] == d.held_why), r
+
+
+@pytest.mark.parametrize("follows, sun, most, told", [("zero-import", 1800.0, 3000, {"a": (Mode.CHARGE, 82), "b": (Mode.CHARGE, 1518)}), ("solar only", 1200.0, 800, {"a": (Mode.CHARGE, 699), "b": (Mode.HOLD, 0)})])
+def test_spare_sun_is_left_to_the_battery_that_follows_it(follows, sun, most, told):
+    """With an export limit near zero the other one was told to take in the same spare sun, by the same reading: 500 W bought, then 500 W
+    out again, for good (#1420)."""
+    full, told, seen = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), dict(told), []
+    jobs = [] if follows == "zero-import" else [ScheduleEntry("s", frozenset(["b"]), time(0), time(23, 59), Desired(Mode.CHARGE), source="solar")]
+    for k in range(40):
+        gave = {n: float(p) if m is Mode.CHARGE else -float(p) if m is Mode.DISCHARGE else 0.0 for n, (m, p) in told.items()}
+        devs = [DevIn(DeviceConfig(n, n, "x", full if n == "a" else replace(full, max_charge_w=most, max_discharge_w=most), extra={"control_enabled": True}), Actual(online=True, soc=50, power_w=gave[n], mode=told[n][0], set_power_w=told[n][1] or None, pv_w=1500.0 if n == "a" else 0.0), controllable=True,
+                      commanded=told[n][0], release_pending=True) for n in "ab"]
+        r = compute(World(now=T0 + timedelta(seconds=10 * k), devices=devs, grid_w=sum(gave.values()) - sun, schedules=jobs,
+                          settings=Settings(export_limit_w=1, zero_import_device="b" if follows == "zero-import" else None)))
+        seen.append(round(sum(gave.values()) - sun))
+        for n in "ab":
+            x = r.wants.get(n)
+            told[n] = (x.mode, int(x.power_w or 0)) if x is not None and x.mode in (Mode.CHARGE, Mode.DISCHARGE) else (Mode.HOLD, 0)
+    assert all(abs(g) <= 60 for g in seen[-20:]), seen
+
+
+def test_a_battery_without_hold_starts_to_sell_when_there_is_room_for_more_than_it_charges_with():
+    """About 25 W of room: told to sell those, it stopped the 100 W it charges with in place of Hold, and was over the limit by that (#1419)."""
+    none = Capabilities(10000, 3000, 3000, 10, frozenset(Mode) - {Mode.HOLD}, True)
+    job = ScheduleEntry("s", frozenset(["a"]), time(0), time(23, 59), Desired(Mode.DISCHARGE, 2000))
+
+    def order(room, stands=True):
+        a = DevIn(DeviceConfig("a", "a", "x", none, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=100.0 if stands else 0.0, mode=Mode.CHARGE if stands else Mode.AUTO, set_power_w=100 if stands else None),
+                  controllable=True, commanded=Mode.CHARGE if stands else None, release_pending=stands)
+        r = compute(World(now=T0, devices=[a], schedules=[job], settings=Settings(export_limit_w=1000), grid_w=room - 950.0))
+        return r.wants["a"].mode, r.wants["a"].power_w, r.reasons["a"]
+
+    assert [order(w)[0] for w in (25, 175)] == [Mode.AUTO] * 2 and order(200)[:2] == (Mode.DISCHARGE, 200)
+    assert order(25, False)[:2] == (Mode.DISCHARGE, 25)                 # (one that does not charge has nothing to stop)
+
+
+def test_sun_that_a_full_inverter_has_no_room_for_goes_on_going_in():
+    """The one that follows the meter stores 2,100 W of its 2,900 W of sun whatever it is told: told 800 W, the rest was not about to go
+    out, and the other one is not told to charge for it (#1420)."""
+    a, b = Capabilities(10000, 5000, 5000, 10, frozenset(Mode), True), Capabilities(10000, 800, 800, 10, frozenset(Mode), True)
+    devs = [DevIn(DeviceConfig("a", "a", "x", a, extra={"control_enabled": True}), Actual(online=True, soc=80, power_w=-940.0, pv_w=2900.0), controllable=True),
+            DevIn(DeviceConfig("b", "b", "x", b, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=2100.0, pv_w=2900.0, mode=Mode.DISCHARGE, set_power_w=139), controllable=True,
+                  commanded=Mode.DISCHARGE, release_pending=True)]
+    r = compute(World(now=T0, devices=devs, grid_w=0.0, settings=Settings(export_limit_w=1, zero_import_device="b")))
+    assert r.wants["b"].mode is Mode.CHARGE and "a" not in r.wants, r

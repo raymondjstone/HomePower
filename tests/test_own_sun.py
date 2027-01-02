@@ -172,6 +172,20 @@ def test_spare_sun_goes_into_the_other_battery_when_a_limit_cuts_the_charge(limi
         assert k < 2 or a_w + b_w >= 2350, (k, a_w, told, r.reasons)
 
 
+@pytest.mark.parametrize("roof, kept", [(4000.0, False), (1400.0, True)])
+def test_what_it_charges_with_from_its_own_panels_is_not_bought(roof, kept):
+    """3,000 W for a goal, 2,900 W of them from its own panels, and 2.4 kW from the roof went out past the other one, that was held (#1418)."""
+    full = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+    for b_takes in (0.0, max(0.0, roof - 1600.0)):
+        a = DevIn(DeviceConfig("a", "a", "x", full, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=3000.0, pv_w=2900.0, set_power_w=3000, mode=Mode.CHARGE), controllable=True,
+                  commanded=Mode.CHARGE, release_pending=True)
+        b = DevIn(DeviceConfig("b", "b", "x", full, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=b_takes), controllable=True, commanded=None if b_takes else Mode.HOLD, release_pending=not b_takes)
+        job = ScheduleEntry("s", frozenset(["a"]), time(0), time(23, 59), Desired(Mode.CHARGE, 3000))
+        r = compute(World(now=datetime(2026, 7, 1, 12, tzinfo=timezone.utc), devices=[a, b], schedules=[job], grid_w=1500.0 - roof + 100.0 + b_takes, settings=Settings()))
+        x = r.wants.get("b")
+        assert (x is not None and x.mode is Mode.HOLD) is kept, (b_takes, x, r.reasons.get("b"))
+
+
 def test_spare_sun_is_not_kept_for_a_battery_the_limit_has_no_room_for():
     """One that cannot be given a power charges at its full 3,000 W or not at all: under a limit of 2,000 W it is told nothing (#1378), and
     takes in spare sun by itself, as the other one does (#1414)."""

@@ -317,6 +317,20 @@ def _stored_sun(d: DevIn) -> float:
     return min(own, max(0.0, d.config.caps.max_discharge_w - (d.actual.pv_w or 0.0) + own))
 
 
+def _more_in(d: DevIn, x: Desired) -> float:
+    """How much more (+) or less (-) than now it takes in with this order, as far as it was not told so before: one that does not do it
+    is not counted on a second time."""
+    now = d.actual.power_w or 0.0
+    most = d.config.caps.max_charge_w if x.mode is Mode.CHARGE else d.config.caps.max_discharge_w
+    then = float(x.power_w if x.power_w is not None else most) * (-1 if x.mode is Mode.DISCHARGE else 1) if x.mode is not Mode.HOLD else _own_in(d)
+    # (what its inverter has no room for goes in whatever it is told)
+    then = max(then, (d.actual.pv_w or 0.0) - d.config.caps.max_discharge_w)
+    told = [now, *(-float(v) for v in (d.told_w, d.due_w) if v is not None)]
+    if x.mode is not Mode.HOLD and d.commanded is x.mode:
+        told.append(_set_to(x.mode, d) * (-1.0 if x.mode is Mode.DISCHARGE else 1.0))
+    return max(0.0, then - max(told)) if then > now else min(0.0, then - min(told))
+
+
 def _filled(d: DevIn) -> bool:
     """Does it give less than it was told, because its own panels' sun goes out through the same inverter and fills it (#1377)? Only
     where that shows: there are batteries that give all they are told beside their sun, and those would go over the export limit."""
@@ -1274,12 +1288,17 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                                      max(c.capacity_wh * (_full_at(d) - _soc(d)) / 100, 1.0)))
                     if d.release_pending and d.commanded is Mode.CHARGE:
                         held.add(d.config.device_id)
+            # Those that follow the sun (zero-import, "solar only") have just been told to take in what is spare by the same reading: that
+            # is left to them, or both took all of it, and both let it go again, for good (#1420)
+            out_w = -w.grid_w - (0.0 if any(by_id[did].commanded is Mode.DISCHARGE for did in discharging) else sum(
+                _more_in(by_id[did], x) for did, x in res.wants.items() if by_id[did].actual.online and by_id[did].config.caps.power_control
+                and did not in waiting and did not in discharging and (res.reasons[did] == "zero-import" or res.reasons[did].endswith((" (solar only)", " (grid + solar)")))))
             most = S.charge_cap_w
             if most is not None:
                 # (what the others are told to charge is part of the same limit)
                 most = max(0, most - sum(int(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w) for did, x in res.wants.items()
                                          if x.mode is Mode.CHARGE and by_id[did].controllable))
-                by_self = better_alone(-w.grid_w - S.export_limit_w * PEAK_MARGIN - sum(discharging.values()) + sum(c[1] for c in chargers), most, chargers,
+                by_self = better_alone(out_w - S.export_limit_w * PEAK_MARGIN - sum(discharging.values()) + sum(c[1] for c in chargers), most, chargers,
                                    held, {c[0] for c in chargers if by_id[c[0]].commanded is Mode.HOLD})
                 chargers = [c for c in chargers if c[0] not in by_self]
                 for did in by_self:
@@ -1291,20 +1310,22 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             asked_w = {did: p + above.get(did, 0.0) for did, p in commanded.items()}
             # (one slow to obey still gives what it was told before its last order: by that the two took turns every cycle, #1384)
             due = {did: float(max(0, w_due)) for did in discharging if (w_due := by_id[did].due_w) is not None}
-            trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most, due)
+            trims, charges = export_guard(-out_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most, due)
             if above and trims:
                 cut_w = sum(asked_w[did] - p for did, p in trims.items())
                 for did, plus in above.items():
                     less_w = min(plus, cut_w)
                     asked_w[did], cut_w = asked_w[did] - less_w, cut_w - less_w
                     res.wants[did] = replace(res.wants[did], power_w=int(asked_w[did]))
-                trims, charges = export_guard(w.grid_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most, due)
+                trims, charges = export_guard(-out_w, S.export_limit_w, discharging, chargers, asked_w, held, given_w, turning, most, due)
             for did in filled - trims.keys():   # (counted for less than it is told: not told more until it gives that, #1377)
                 set_w = _set_to(Mode.DISCHARGE, by_id[did])
                 if res.wants[did].mode is Mode.DISCHARGE and (res.wants[did].power_w or 10 ** 9) > set_w:
                     trims[did] = set_w
             for did, p in trims.items():
                 old = res.wants[did]
+                if p < 2 * LEAST_W and needs_a_little(by_id[did].config.caps) and _stands(by_id[did]):
+                    p = 0           # (started, it also stops the little it charges with in place of Hold: more than that room, #1419)
                 res.wants[did] = replace(old, power_w=p) if p > 0 else Desired(Mode.HOLD)
                 res.reasons[did] += " (trimmed for export limit)"
             for did, p in charges.items():
@@ -1375,9 +1396,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
                  and (did in goal_src and goal_src[did] != "solar" or did in entries and entries[did].source != "solar"
                       or res.reasons[did].startswith((PAID_REASON, "backup reserve"))) for did, x in res.wants.items())
     # what the house and every battery told to charge take, less the sun: with this much to buy, own sun is no reason to give any (and
-    # what they take is what the limits leave them, #1378)
+    # what they take is what the limits leave them, #1378; what one puts away of its own panels' sun never passes the meter, #1418)
     charging = any(x.mode is Mode.CHARGE for x in res.wants.values())
-    to_buy = alone if alone is None or not charging else alone + sum(x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w
+    to_buy = alone if alone is None or not charging else alone + sum(max(0.0, (x.power_w if x.power_w is not None else by_id[did].config.caps.max_charge_w) - _own_in(by_id[did]))
                                                                      for did, x in within_limits().items() if x.mode is Mode.CHARGE)
     # (what they take is more than the spare solar: none of it is left to go out while the others are held)
     bought = to_buy if buying else None
