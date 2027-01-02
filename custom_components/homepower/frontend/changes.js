@@ -1,5 +1,12 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.41", items: [
+  [1438, "Lightning, weather warnings and power cuts: an answer that never ends fills the memory", "fixed"],
+  [1437, "Maps: an error when the map's contents go away while it is being moved", "fixed"],
+  [1436, "Power cuts map is slow with very many cuts", "fixed"],
+  [1435, "Maps: lifting one of two fingers can end the move, and a laptop touch pad zooms very slowly", "fixed"],
+  [1434, "Power cuts map: no coast when zoomed out or moved far", "fixed"],
+  [1433, "Power cuts map: after changing the network operator the old operator's cuts stay on it", "fixed"],
+  [1432, "Lightning map: move and zoom it by hand, like the Power cuts map", "new"],
   [1431, "Power cuts map: move it by dragging, and zoom with the wheel or two fingers", "new"],
   [1430, "Power cuts tab: a map with a pin for each cut, and an option to show all of the operator's", "new"],
   [1429, "Lightning tab: recent lightning on a map, and a message when it is closer than a set distance", "new"],
