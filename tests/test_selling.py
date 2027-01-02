@@ -238,6 +238,15 @@ def test_one_whose_own_sun_fills_its_inverter_holds_no_battery_back(event):
         assert other(600.0, 0.0, told, gives=800.0) == Desired(Mode.HOLD)           # without sun 200 W of its charge are sold
 
 
+def test_a_schedule_that_sells_less_than_the_house_takes_holds_no_battery_back():
+    """500 W of 3,000 W it could give: counted is what it is told."""
+    full = Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True)
+    d = [DevIn(DeviceConfig(i, i, "x", full, extra={"control_enabled": True}), Actual(online=True, soc=s, power_w=0.0), controllable=True) for i, s in (("a", 80), ("b", 11))]
+    job = ScheduleEntry("s", frozenset({"a"}), time(0), time(23), Desired(Mode.DISCHARGE, 500))
+    w = World(now=T0, devices=d, settings=Settings(export_discharge=True), schedules=[job], price_now=.25, buyback_price=.08, export_price_now=.2)
+    assert ["b" in compute(replace(w, grid_w=x)).wants for x in (300.0, 1500.0)] == [True, False]
+
+
 @pytest.mark.parametrize("blocks, held", [(frozenset(), ("handing back to the battery", Mode.AUTO)),
                                           (frozenset({"discharge"}), ("held: a protected load is running", Mode.HOLD))])
 def test_a_sale_that_the_export_limit_trims_to_nothing_holds_no_battery_back(blocks, held):
@@ -422,6 +431,8 @@ def test_one_held_for_spare_solar_is_not_let_go_while_another_stores_its_own_sun
     assert not a_is(b("a", 0.0, 300.0, True), b("c", 0.0, 2900.0), 300.0)          # the house takes all of it, and more
     assert not a_is(b("a", 0.0, 300.0), b("c", 2000.0, 2900.0), 0.0)               # not held yet, and nothing goes out: no reason to
     assert not a_is(b("a", 300.0, 300.0, True), b("c", 0.0, 2900.0), 200.0)        # (what it stores itself while held is not spare)
+    small = replace(c := b("c", 2100.0, 2900.0), config=replace(c.config, caps=replace(c.config.caps, max_discharge_w=800)))
+    assert not a_is(b("a", 0.0, 300.0, True), small, 200.0)                        # nor is what its inverter is too full to pass on (#1410)
     # c is charged by a schedule: that sun is not spare
     charge = ScheduleEntry("s", frozenset(["c"]), time(0), time(23), Desired(Mode.CHARGE, 2900), source="grid")
     assert not a_is(b("a", 0.0, 300.0, True), b("c", 2900.0, 2900.0, told=Mode.CHARGE), 600.0, schedules=[charge])

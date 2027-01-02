@@ -1375,9 +1375,9 @@ def test_a_battery_that_cannot_be_held_does_not_empty_itself_into_one_that_charg
 
 def test_a_battery_charged_a_little_instead_of_held_is_not_let_go_for_that_charging():
     """Those 100 W were taken for a battery that charges by itself, which a dispatch leaves alone: started and let go every 10 seconds (#1408)."""
-    def b(ours, grid=300.0, power=None, pv=None, set_w=100, **kw):
+    def b(ours, grid=300.0, power=None, pv=None, set_w=100, soc=60.0, **kw):
         p = (100.0 if ours else 0.0) if power is None else power
-        other = replace(dev("b", soc=60.0, modes=NO_HOLD, power=p, mode=Mode.CHARGE if ours else Mode.AUTO, set_w=set_w if ours else None),
+        other = replace(dev("b", soc=soc, modes=NO_HOLD, power=p, mode=Mode.CHARGE if ours else Mode.AUTO, set_w=set_w if ours else None),
                         commanded=Mode.CHARGE if ours else None, release_pending=ours)
         other = replace(other, actual=replace(other.actual, pv_w=pv))
         r = compute(world([dev("a", soc=20.0, modes=tuple(Mode), power=3000.0), other], schedules=[sched(devs=("a",), power=3000)], price_now=.25, price_later_max=.3,
@@ -1386,6 +1386,8 @@ def test_a_battery_charged_a_little_instead_of_held_is_not_let_go_for_that_charg
         return r.wants["b"].mode is Mode.CHARGE if "b" in r.wants else None
     for sun in (None, 80.0, 300.0):
         assert b(False, dispatching=True, pv=sun) and b(True, dispatching=True, pv=sun)
+        assert b(False, dispatching=True, pv=sun, soc=10.0) and b(True, dispatching=True, pv=sun, soc=10.0)      # (empty: only the dispatch's own rule)
+    assert b(True, dispatching=True, soc=10.0, set_w=None) is False                 # it does not say what it is set to: that may be a charge of its own
     assert b(False, dispatching=True, power=2000.0) is None                        # it does charge by itself
     assert b(True, dispatching=True, power=2000.0, set_w=2000)                     # one that was asked for, and is over: a little from now on
     # its own sun is all used while the other one buys: what started it is asked with a margin, and what ends it with another
@@ -1407,7 +1409,7 @@ def test_a_battery_that_charges_from_a_plan_in_its_own_app_is_left_to_it(st, kw)
     assert b(2000.0) is b(2000.0, Mode.AUTO) is b(2000.0, grid=None) is None
     assert b(0.0) is b(-300.0) is Mode.HOLD                                 # it stands still, or gives
     assert b(2000.0, Mode.CHARGE) is b(2000.0, Mode.DISCHARGE) is Mode.HOLD  # HomePower's own charge, just over; a reading from before the last order
-    assert b(40.0, pv=40.0) is Mode.HOLD                                    # only its own bit of sun goes in
+    assert b(40.0, pv=40.0) is b(90.0, pv=45.0) is Mode.HOLD                # only its own bit of sun goes in
 
 
 def test_a_fast_battery_keeps_no_power_that_a_slow_one_needs_under_the_limit():
