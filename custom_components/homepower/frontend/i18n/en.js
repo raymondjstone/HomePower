@@ -1232,7 +1232,7 @@ export default {
  "lightning.key_strike": "Single strike (Blitzortung)",
  "lightning.loading": "Loading the map...",
  "lightning.map_hint": "Drag the map to move it, and zoom with the wheel or two fingers. The buttons put your home back in the middle.",
-"lightning.map_label": "Map of recent lightning around your home",
+ "lightning.map_label": "Map of recent lightning around your home",
  "lightning.name_blitz": "Blitzortung.org",
  "lightning.name_satellite": "EUMETSAT",
  "lightning.never": "No satellite picture received yet",

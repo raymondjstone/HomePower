@@ -81,6 +81,7 @@ def test_box_holds_the_map_and_hides_the_home():
             lat = home[0] + 300 / 111.2 * math.cos(math.radians(turn))
             lon = home[1] + 300 / 111.32 / math.cos(math.radians(home[0])) * math.sin(math.radians(turn))
             assert south <= lat <= north and west <= lon <= east, home
+        assert (north - south) * 111.2 < 600 + 2 * 5 * 111.2              # and not much more: it is a picture to fetch
     assert lt.box((55.90, -3.3)) == lt.box((56.1, -3.0)) and lt.box((89.9, 179))[2:] == (90, 180)
 
 
@@ -203,6 +204,8 @@ def test_outline():
     pts = [(c[i], c[i + 1]) for c in o["coast"] for i in range(0, len(c), 2)]
     assert min(math.hypot(x, y) for x, y in pts) < 8                 # the Forth is beside Edinburgh
     assert all(len(c) >= 4 and len(c) % 2 == 0 for c in o["coast"])
+    for c in o["coast"]:                                           # each stretch touches the map: nothing beside it is sent
+        assert all(min(c[i], c[i + 2]) <= 450.1 and max(c[i], c[i + 2]) >= -450.1 and min(c[i + 1], c[i + 3]) <= 450.1 and max(c[i + 1], c[i + 3]) >= -450.1 for i in range(0, len(c) - 2, 2))
     fiji = lt.outline((-17.8, 179.0))                                # across the date line
     assert max(c[i] for c in fiji["coast"] for i in range(0, len(c), 2)) > 110
     assert all(abs(c[i + 2] - c[i]) < 700 for c in fiji["coast"] for i in range(0, len(c) - 2, 2))
