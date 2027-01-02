@@ -306,6 +306,12 @@ def _by_itself(d: DevIn) -> float:
     return (0.0 if d.commanded is Mode.CHARGE else meter_net_w(d.actual)) if _stands(d) else d.actual.power_w or 0.0
 
 
+def _stored_sun(d: DevIn) -> float:
+    """What it puts away of its own panels' sun, and the house could have instead: not what its inverter is too full to pass on (#1410)."""
+    own = max(0.0, d.actual.power_w or 0.0) - max(0.0, meter_net_w(d.actual))
+    return min(own, max(0.0, d.config.caps.max_discharge_w - (d.actual.pv_w or 0.0) + own))
+
+
 def _filled(d: DevIn) -> bool:
     """Does it give less than it was told, because its own panels' sun goes out through the same inverter and fills it (#1377)? Only
     where that shows: there are batteries that give all they are told beside their sun, and those would go over the export limit."""
@@ -728,7 +734,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # shows at the meter. A little sun on one had every other let go, with the house importing (#1157).
     before = w.grid_w - online_net if w.grid_w is not None and w.grid_fresh else None      # the meter without the batteries
     # (what goes straight out of a battery's own panels is out of `before` already: what goes into the batteries from them is not)
-    stored_w = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices if x.actual.online)
+    stored_w = sum(_stored_sun(x) for x in w.devices if x.actual.online)
     export_w: dict[str, int] = {}
 
     freed: set[str] = set()
@@ -944,7 +950,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         holding = d.commanded is (Mode.CHARGE if a_little else Mode.HOLD)
         goes_out = leaves(sold_w, holding)
         # (once held, what one on its own control stores of its own sun counts as spare: this one, let go, would take it in instead, #1374)
-        put_away = sum(max(0.0, x.actual.power_w or 0.0) - max(0.0, meter_net_w(x.actual)) for x in w.devices
+        put_away = sum(_stored_sun(x) for x in w.devices
                        if holding and x is not d and x.actual.online and x.config.device_id not in res.wants)
         sun_out = sun_pays and alone is not None and alone - put_away < (SOLAR_START_W / 2 if holding else -SOLAR_START_W)
         keep = _floor(caps, w) if w.grid_event else sell_to(d)

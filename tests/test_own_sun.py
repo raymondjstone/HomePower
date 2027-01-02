@@ -54,6 +54,18 @@ def test_left_alone_while_its_sun_is_more_than_all_of_them_take():
     assert b_is(replace(w, devices=[w.devices[0], bat("b", -400.0, 100.0)]))[0] is Mode.HOLD
 
 
+@pytest.mark.parametrize("out, sun, spare", [(800, 2900.0, False), (1000, 2900.0, False), (3000, 2900.0, True), (2000, 2900.0, True)])
+def test_sun_that_an_inverter_is_too_full_to_pass_on_is_not_spare(out, sun, spare):
+    """Of 2,900 W of sun an 800 W inverter passes on 800 W, and the battery stores the rest: nobody else can have that. It counted as spare,
+    and the next battery gave its charge to the one that buys (#1410)."""
+    c = bat("c", 2100.0, sun)
+    c = replace(c, config=replace(c.config, caps=replace(CAPS, max_discharge_w=out)))
+    a = bat("a", 1500.0, soc=30, commanded=Mode.CHARGE)
+    w = World(now=T0, devices=[a, bat("b", -700.0, 300.0), c], settings=Settings(), schedules=[replace(CHARGE, desired=Desired(Mode.CHARGE, 1500))],
+              grid_w=400.0 + 1500.0 - 1000.0 - 800.0, **DEARER)
+    assert (b_is(w)[0] is Mode.HOLD) is not spare
+
+
 @pytest.mark.parametrize("settings,cheap", [(Settings(hold_for_dearer=True), False), (Settings(save_for_peak=True), True)])
 def test_its_charge_is_kept_for_dear_hours_on_a_dull_day(settings, cheap):
     def w(b, grid, day=None):
