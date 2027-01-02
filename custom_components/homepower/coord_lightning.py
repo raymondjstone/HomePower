@@ -144,7 +144,7 @@ class LightningMixin:
         told, say = lt.follow(was, self._lt_slots, self.settings.lightning_km, dt_util.DEFAULT_TIME_ZONE)
         if told is not None and now - told.last > lt.LOST_S:      # no picture for hours: neither near nor over is known
             told, say = None, ("", False)
-        if told != was or say is not None:
+        if told != was:
             await self._to_the_end(self._lt_say(told, say))
 
     async def _lt_say(self, told: lt.Told | None, say: lt.Say | None) -> None:

@@ -190,13 +190,11 @@ class WeatherWarningsMixin:
         news = ma.follow(self._wx_told, [r for r in self._wx_mine[1] if not ma.over(r, now)], {r["id"] for r in row["rows"]}, country, s.warn_level, now,
                          dt_util.DEFAULT_TIME_ZONE, moved, bool(row["unread"]))
         self._restored_sent.difference_update(self._wx_told)      # (told before a restart: not shown nor sent again, #1455. An update is news)
-        changed = before != {k: asdict(t) for k, t in self._wx_told.items()}
-        if changed or news.say:
-            await self._to_the_end(self._wx_say(news, changed))
+        if before != {k: asdict(t) for k, t in self._wx_told.items()}:
+            await self._to_the_end(self._wx_say(news))
 
-    async def _wx_say(self, news: ma.News, changed: bool) -> None:
-        if changed:
-            await self._wx_save()                            # before sending: a restart half way does not send again
+    async def _wx_say(self, news: ma.News) -> None:
+        await self._wx_save()                                # before sending: a restart half way does not send again
         for line in news.log:
             self._log("events", line)
         for key, text, raised in news.say:

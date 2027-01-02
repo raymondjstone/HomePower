@@ -143,7 +143,7 @@ async def main():
     coord.apply_settings(on)
     strike = {"latitude": 55.96, "longitude": -3.19, "publication_date": dt_util.utc_from_timestamp(clock["t"] - 30)}
     hass.states.async_set("geo_location.lightning_strike_a", "1", {**strike, "source": "blitzortung"})
-    hass.states.async_set("geo_location.quake", "1", {**strike, "source": "usgs_earthquakes_feed"})
+    hass.states.async_set("geo_location.quake", "1", {**strike, "latitude": HOME[0] + 0.5, "source": "usgs_earthquakes_feed"})
     for _ in range(4):
         await cycle(300)
     v = coord.lightning_view()
@@ -190,8 +190,9 @@ async def main():
     await cycle(10)
     assert len(sent) == 1 and "to the north of your home" in sent[0] and list(shown.values()) == sent, sent
     assert any("Lightning seen within 30 km" in str(e) for e in coord._snap.events) and not any("north of" in str(e) for e in coord._snap.events)
+    was = coord._lt_told.last
     await picture(22)
-    assert len(sent) == 1
+    assert len(sent) == 1 and coord._lt_told.last > was              # (nothing to say, but it goes on: the half hour without any counts from now)
     # a restart: neither on screen nor on the phone again (#1455)
     shown.clear()
     coord._init_lightning()

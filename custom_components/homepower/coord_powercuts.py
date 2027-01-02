@@ -171,12 +171,11 @@ class PowerCutsMixin:
         before = {k: dict(c) for k, c in self._pc_told.items()}
         news = cutnews.follow(self._pc_told, self._pc_mine(), pc.DNOS[dno].name, dt_util.now(), dt_util.DEFAULT_TIME_ZONE)
         self._restored_sent.difference_update(self._pc_told)      # (told before a restart: not shown nor sent again, #1455. A change is news)
-        if (changed := before != self._pc_told) or news.say:
-            await self._to_the_end(self._pc_say(news, changed))
+        if before != self._pc_told:
+            await self._to_the_end(self._pc_say(news))
 
-    async def _pc_say(self, news: cutnews.News, changed: bool) -> None:
-        if changed:
-            await self._pc_save()                            # before sending: a restart half way does not send again
+    async def _pc_say(self, news: cutnews.News) -> None:
+        await self._pc_save()                                # before sending: a restart half way does not send again
         for line in news.log:                                # (the log may be shared: not the postcode)
             self._log("events", line)
         for key, text, raised in news.say:
