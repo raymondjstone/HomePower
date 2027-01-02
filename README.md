@@ -302,7 +302,7 @@ Batteries can be added by hand as above, or found for you:
 
 - **EcoFlow STREAM** batteries with Modbus TCP switched on (EcoFlow app: STREAM system > Energy management > Device
   integration > Third-party control) announce themselves on your network (zeroconf `_ecoflow._tcp`), and Home Assistant
-  passes them to HomePower. They are added as *EcoFlow STREAM 5000 / AC 5000 - local Modbus*.
+  passes them to HomePower. They are added as *EcoFlow STREAM 5000 / AC 5000 (ES5000) - local Modbus*.
 - **Anker** batteries and smart meters announce themselves too (mDNS `_anker_power._udp`, with their serial number), so
   they are found as soon as they are on the network; a smart meter is offered on the **Meters** tab (under *Found*), not
   here. HomePower also looks for Anker batteries itself, for any that do not announce themselves: the same network scan as
@@ -1149,7 +1149,7 @@ For the power second by second, a Glow display or Glow Stick paired with the met
   are used). One you hold yourself stays held.
 - **Export limit (G98/G99):** trims discharge, then charges, to stay under an export limit.
 - **Sunsynk / Deye under a limit:** such an inverter keeps every power it is sent in its settings memory, which wears with each
-  write. Once a limit has lowered it six times within an hour, it is therefore raised again only after ten minutes (at once by hand, in a grid event and for peak shaving).
+  write. A raise of less than 15 % therefore waits until ten minutes after the last order, and once a limit has lowered it more than six times within an hour, so does any other (at once by hand, in a grid event and for peak shaving).
 - **Overall caps** on total charge and total discharge power across all batteries. A battery that picks its own charge rate only
   charges when the cap has room for its full rate. They limit what HomePower tells the batteries: one on its own control follows the house,
   and where the import or export limit needs more than the cap lets HomePower ask for, a battery that does more by itself is left to it.

@@ -66,6 +66,7 @@ from .coord_updates import UpdatesMixin
 
 FIRST_WAIT_S = 10.0       # the longest the first decisions wait for the prices, the forecast and the like (#815)
 LET_GO_S = 600.0          # a battery whose memory wears with every order stays as it is for so long, once they come often (#1390)
+LITTLE = 0.15             # a raise by less than this part is not worth a write for such a battery until it has been so for a while (#1400)
 OFTEN = 6                 # up to so many times an hour a battery may be held, or its power lowered, before it stays so a while (#1390)
 OBEYS_IN_S = 30.0         # within this a battery has carried out an order: until then its power may be from before it (#1384)
 HEAT_SHOWS_W = 100.0      # a cold battery asked to heat itself is doing something with it: charging or heating at this much (#689)
@@ -766,11 +767,15 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
 
     def _sparing(self, did: str, st: DeviceStatus, want: Desired, world: World, mono: float) -> Desired:
         """The order for a battery whose settings memory wears with every power it is sent: lowered at once (a limit asks for it), and raised
-        again only ten minutes after that once it happens often. At once by hand, in a grid event and for peak shaving (#1390)."""
+        again only ten minutes after that once it happens often, and a little only ten minutes after its last order (#1400). At once by
+        hand, in a grid event and for peak shaving (#1390)."""
         change, s, lowered = power_change(st.last_applied, want), world.settings, self._lowered_at.get(did, [])
         if change < 0:
             self._lowered_at[did] = [t for t in lowered if mono - t < 3600] + [mono]
-        if (change <= 0 or not lowered or mono - lowered[-1] >= self._wears_s(lowered, mono) or world.grid_event or st.reason.startswith(("manual override", "peak shaving"))
+        last = st.last_applied.power_w if st.last_applied is not None else None
+        little = change > 0 and last is not None and want.power_w is not None and want.power_w < last * (1 + LITTLE) and st.last_apply is not None and mono - st.last_apply < LET_GO_S
+        often = bool(lowered) and mono - lowered[-1] < self._wears_s(lowered, mono)
+        if (change <= 0 or not little and not often or world.grid_event or st.reason.startswith(("manual override", "peak shaving"))
                 or s.peak_shaving and s.import_limit_w and (world.grid_w or 0.0) > s.import_limit_w):
             return want
         return _replace(want, power_w=cast(Desired, st.last_applied).power_w)

@@ -2260,7 +2260,7 @@ def test_an_order_its_own_reading_does_not_show_yet():
 def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
     """A Sunsynk keeps every power it is sent in its settings memory: lowered at once, and once that has come often in an hour raised after
     ten minutes, or for what cannot wait (#1390)."""
-    c, st = bare(), types.SimpleNamespace(last_applied=Desired(Mode.DISCHARGE, 3000), reason="paid export: x")
+    c, st = bare(), types.SimpleNamespace(last_applied=Desired(Mode.DISCHARGE, 3000), last_apply=0.0, reason="paid export: x")
     c._lowered_at = {}
 
     def sent(w, mono, reason="paid export: x", grid=0.0, event=False, shaving=False):
@@ -2277,6 +2277,12 @@ def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
     assert sent(3000, 200.0, grid=4500.0, shaving=True).power_w == 3000 and sent(3000, 200.0, grid=4500.0).power_w == sent(3000, 200.0, grid=3900.0, shaving=True).power_w == 1000
     st.last_applied = Desired(Mode.CHARGE, 1000)
     assert sent(3000, 200.0).power_w == 3000                                # another order altogether
+    # a little more is not worth a write until ten minutes after the last order (#1400)
+    c._lowered_at, st.last_applied, st.last_apply = {}, Desired(Mode.DISCHARGE, 4000), 1000.0
+    assert sent(4599, 1599.0) == Desired(Mode.DISCHARGE, 4000, 20) and sent(4599, 1600.0).power_w == 4599 and sent(4600, 1001.0).power_w == 4600
+    assert sent(3990, 1001.0).power_w == 3990 and sent(4599, 1001.0, "manual override").power_w == sent(4599, 1001.0, event=True).power_w == 4599
+    st.last_apply = None                                                    # (not sent since the start)
+    assert sent(4599, 1001.0).power_w == 4599
 
 
 @pytest.mark.parametrize("driver, told_its_watts, counts", [("ecoflow_stream", False, True), ("sunsynk", True, True), ("victron", True, False)])
