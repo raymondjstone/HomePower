@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import time as _time
-from datetime import datetime, timedelta
+from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
 from homeassistant.util import dt as dt_util
