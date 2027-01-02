@@ -144,7 +144,7 @@ export default (U) => {
   _mapSat(svg, at, view, done) {
     const box = svg.previousElementSibling;
     if (!at || !box) return;
-    if (!this._sat || this._sat.at !== at.join()) this._sat = { at: at.join(), imgs: new Map(), R: 0, failed: 0 };
+    if (!this._sat || this._sat.at !== at.join()) { this._sat = { at: at.join(), imgs: new Map(), R: 0, failed: 0 }; box.replaceChildren(); }
     const sat = this._sat, { imgs } = sat, want = this._mapTiles(at, view);
     const note = () => { const e = this.shadowRoot.getElementById("map-sat-failed"); if (e) e.hidden = !sat.failed; };
     if ((done || sat.R === view.R) && Date.now() - sat.failed > SAT_WAIT_MS) {

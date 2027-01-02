@@ -82,6 +82,9 @@ el._sat.failed -= 31000; el._lastHtml = null; el._render(); await sleep(5);
 check(imgs().length === count + 1, "but half a minute later");
 imgs().at(-1).dispatchEvent(new w.Event("load")); check(note().hidden, "and when it comes nothing is said any more");
 
+const old = imgs(); el._mapSat(svg(), [51.5, -0.12], V(), true);
+check(imgs().length > 0 && !imgs().some((i) => old.includes(i)), "the home is somewhere else, also in the middle of a drag: none of the old place's pictures stay");
+
 // The Power cuts map
 await show("powercuts");
 check(R.getElementById("pc-svg") && imgs().length > 0 && /EOxCloudless/.test(R.getElementById("pc-map").textContent), "the Power cuts map has it too");
