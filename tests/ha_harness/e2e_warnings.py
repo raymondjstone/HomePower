@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from homeassistant.core import CoreState
 from homeassistant.helpers import aiohttp_client, storage
 from custom_components.homepower import coord_meteoalarm as CM, diagnostics, websocket_api as W
+from custom_components.homepower.const import WARNINGS_KEY
 from custom_components.homepower.core import meteoalarm as ma
 from custom_components.homepower.core.serde import ValidationError
 
@@ -41,6 +42,7 @@ async def main():
     clock = {"t": 1_800_000_000.0}
     CM._time = SimpleNamespace(time=lambda: clock["t"])
     hass.config.latitude, hass.config.longitude = 51.5074, -0.1278
+    made, filed = [], []
     asked, answers, sent, shown = [], [], [], {}
 
     class Session:
@@ -62,7 +64,13 @@ async def main():
 
     async def note(call): sent.append((call.service, call.data))
     hass.services.async_register("notify", "phone", note)
-    async def create(call): shown[call.data["notification_id"]] = call.data["message"]
+    async def create(call):
+        shown[call.data["notification_id"]] = call.data["message"]
+        # by the time it goes out the file says so: a restart right after it does not tell again (#1455)
+        made.append(1)
+        kept = ((await storage.Store(hass, 1, WARNINGS_KEY).async_load()) or {}).get("told", {})
+        assert {k: t["id"] for k, t in kept.items()} == {k: t.id for k, t in coord._wx_told.items()}, (kept, coord._wx_told)
+        filed.append(1)
     async def dismiss(call): shown.pop(call.data["notification_id"], None)
     hass.services.async_register("persistent_notification", "create", create)
     hass.services.async_register("persistent_notification", "dismiss", dismiss)
@@ -193,6 +201,7 @@ async def main():
     answers[:] = [feed()]
     await cycle(1800)
     assert len(sent) == 4 and not shown and not coord._wx_told
+    assert made and filed == made, (made, filed)                       # (an error in there is not seen here)
     print("messages  : new, updated, withdrawn, over")
 
     # ---- quiet hours hold a yellow one, not a red one; who gets them

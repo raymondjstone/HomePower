@@ -10,6 +10,7 @@ from homeassistant.core import CoreState
 from homeassistant.helpers import aiohttp_client, storage
 from homeassistant.util import dt as dt_util
 from custom_components.homepower import coord_outage as CO, coord_powercuts as CP, websocket_api as W
+from custom_components.homepower.const import POWERCUTS_KEY
 from custom_components.homepower.core.meteoalarm import LINES_DOWN
 from custom_components.homepower.core.models import Actual
 
@@ -50,6 +51,9 @@ async def main():
 
     async def notify(key, text, raised):
         sent.append((key, text, raised))
+        # by the time it goes out the file says so: a restart right after it does not tell again (#1455)
+        kept = ((await storage.Store(hass, 1, POWERCUTS_KEY).async_load()) or {}).get("told", {})
+        assert kept == json.loads(json.dumps(coord._pc_told)), (kept, coord._pc_told)
         await real_notify(key, text, raised)
     coord._notify = notify
 

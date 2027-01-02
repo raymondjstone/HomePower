@@ -14,6 +14,7 @@ from homeassistant.core import CoreState
 from homeassistant.helpers import aiohttp_client, storage
 from homeassistant.util import dt as dt_util
 from custom_components.homepower import coord_lightning as CL, diagnostics, websocket_api as W
+from custom_components.homepower.const import LIGHTNING_KEY
 from custom_components.homepower.core import lightning as lt
 
 HOME = (55.9533, -3.1883)
@@ -34,6 +35,7 @@ async def main():
     clock = {"t": float(START + 700)}
     CL._time = SimpleNamespace(time=lambda: clock["t"])
     hass.config.latitude, hass.config.longitude = HOME
+    made, filed = [], []
     asked, storms, fail, sent, shown = [], {}, [], [], {}
 
     def newest(): return (clock["t"] - 600) // 300 * 300           # the service has each picture 10 minutes after it starts
@@ -61,7 +63,12 @@ async def main():
 
     async def note(call): sent.append(call.data["message"])
     hass.services.async_register("notify", "phone", note)
-    async def create(call): shown[call.data["notification_id"]] = call.data["message"]
+    async def create(call):
+        shown[call.data["notification_id"]] = call.data["message"]
+        made.append(1)
+        kept = (await storage.Store(hass, 1, LIGHTNING_KEY).async_load())["told"]      # (by the time it goes out the file says so, #1455)
+        assert kept["last"] == coord._lt_told.last, kept
+        filed.append(1)
     async def dismiss(call): shown.pop(call.data["notification_id"], None)
     hass.services.async_register("persistent_notification", "create", create)
     hass.services.async_register("persistent_notification", "dismiss", dismiss)
@@ -172,6 +179,7 @@ async def main():
     assert len(sent) == 2 and "has come closer" in sent[1] and len(shown) == 1
     await picture(n=6)
     assert len(sent) == 3 and sent[2].startswith("Resolved: no lightning has been seen within 30 km") and not shown and coord._lt_told is None, sent
+    assert made and filed == made, (made, filed)                       # (an error in there is not seen here)
     print("messages  : near, closer, over, a restart")
 
     # ---- quiet hours hold it, over a restart too; no pictures for hours: taken down without a word
