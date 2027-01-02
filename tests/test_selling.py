@@ -156,6 +156,7 @@ def test_a_battery_that_cannot_be_held_is_left_alone_where_that_helps_nothing():
     ({}, 60, 0, 300.0, Mode.CHARGE), ({}, 60, 0, None, Mode.CHARGE), ({"grid_event": True}, 60, 0, 300.0, Mode.CHARGE),
     ({"grid_event": True}, 60, 0, None, Mode.AUTO),                     # no meter, in an event: it may be needed for the house
     ({}, 60, 0, 2600.0, Mode.AUTO),                                     # the house takes all that is sold, and more: this one helps
+    ({}, 60, 1500, 300.0, Mode.CHARGE),
     ({}, 100, 0, 300.0, Mode.AUTO), ({}, 60, 2900, 300.0, Mode.AUTO),    # full; or its own sun fills it
     ({"grid_event": True, "load_blocks": frozenset({"charge"})}, 60, 0, 300.0, Mode.AUTO)])
 def test_one_that_cannot_be_held_and_has_no_part_in_the_sale_does_not_take_it_in(extra, soc, pv, grid, b):
@@ -175,7 +176,49 @@ def test_a_hold_schedule_for_solar_does_not_end_the_little_charge():
          for i, s, c in (("a", 80, replace(NO_HOLD, supported_modes=frozenset(Mode))), ("b", 11, NO_HOLD))]
     sch = [ScheduleEntry("s", frozenset(["b"]), time(0), time(23, 59), Desired(Mode.HOLD), source="solar")]
     r = compute(World(now=T0, devices=d, settings=Settings(export_discharge=True), schedules=sch, price_now=.25, buyback_price=.08, export_price_now=.2, grid_w=300.0))
-    assert r.wants["b"] == Desired(Mode.CHARGE, 100) and r.reasons["b"].endswith("charging a little instead)")
+    assert r.wants["b"] == Desired(Mode.CHARGE, 100)
+    assert r.reasons["b"] == "held: another battery is selling, and it would charge from that (it cannot hold: charging a little instead)"
+
+
+@pytest.mark.parametrize("grid", [-20.0, 300.0])
+def test_one_that_cannot_be_held_is_charged_from_nothing_while_no_other_sells_or_buys(grid):
+    d = [DevIn(DeviceConfig("b", "b", "x", NO_HOLD, extra={"control_enabled": True}), Actual(online=True, soc=50, power_w=0.0), controllable=True)]
+    sch = [ScheduleEntry("s", frozenset(["b"]), time(0), time(23, 59), Desired(Mode.CHARGE), source="solar")]
+    r = compute(World(now=T0, devices=d, schedules=sch, price_now=.25, grid_w=grid))         # waits for the sun
+    assert r.wants["b"] == Desired(Mode.AUTO)
+    r = compute(World(now=T0, devices=d, settings=Settings(save_for_peak=True), price_now=.08, cheap_now=True, grid_w=grid))
+    assert r.wants == {}                                                                     # nor told anything to save its charge
+
+
+def beside_two_that_sell(load, soc, caps, told=None, each=1000.0, cap=2000):
+    """The orders where "a" and "c" would sell 3000 W each, under a total discharge limit, and "b" has `soc`."""
+    both = replace(NO_HOLD, supported_modes=frozenset(Mode))
+    p = 100.0 if told is Mode.CHARGE else 0.0
+    d = [DevIn(DeviceConfig(i, i, "x", c, extra={"control_enabled": True}), Actual(online=True, soc=s, power_w=w), controllable=True, commanded=m,
+               release_pending=m is not None) for i, s, c, w, m in (("a", 80, both, -each, None), ("c", 80, both, -each, None), ("b", soc, caps, p, told))]
+    return compute(World(now=T0, devices=d, settings=Settings(export_discharge=True, discharge_cap_w=cap), price_now=.25, buyback_price=.08, export_price_now=.2,
+                         grid_w=load - 2 * each + p)).wants
+
+
+@pytest.mark.parametrize("soc", [11, 60])       # nothing to sell; with a part of its own, which the limit leaves no room for
+def test_it_goes_on_a_little_past_the_line_it_was_started_at(soc):
+    """2000 W are sold: with the house at just as much, it is not started and stopped in turn."""
+    does = {(told, load): (x := beside_two_that_sell(load, soc, NO_HOLD, told).get("b")) is not None and x == Desired(Mode.CHARGE, 100)
+            for told in (None, Mode.CHARGE) for load in (1990.0, 2000.0, 2030.0, 2200.0)}
+    assert does == {(None, 1990.0): True, (None, 2000.0): False, (None, 2030.0): False, (None, 2200.0): False,
+                    (Mode.CHARGE, 1990.0): True, (Mode.CHARGE, 2000.0): True, (Mode.CHARGE, 2030.0): True, (Mode.CHARGE, 2200.0): False}
+
+
+def test_what_the_house_takes_in_full_holds_no_battery_back():
+    """6000 W were to be sold, of which the total limit leaves 2000: a battery with charge was held while the house bought the rest (#1406)."""
+    cloud = replace(NO_HOLD, supported_modes=frozenset(Mode) - {Mode.DISCHARGE}, power_control=False)
+    full = replace(NO_HOLD, supported_modes=frozenset(Mode))
+    for soc, caps in ((80, cloud), (11, full)):
+        for told, free in ((None, None), (Mode.HOLD, Desired(Mode.AUTO))):
+            assert beside_two_that_sell(1900.0, soc, caps, told)["b"] == Desired(Mode.HOLD)
+            assert [beside_two_that_sell(x, soc, caps, told).get("b") for x in (2600.0, 4500.0, 6500.0)] == [free] * 3
+            assert beside_two_that_sell(4500.0, soc, caps, told, each=3000.0, cap=None)["b"] == Desired(Mode.HOLD)      # 1500 W do go out
+            assert beside_two_that_sell(6500.0, soc, caps, told, each=3000.0, cap=9000).get("b") == free               # (a limit above what they sell)
 
 
 @pytest.mark.parametrize("sun", [0, 1000, 1800, 2300, 4000])

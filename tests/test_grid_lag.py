@@ -208,6 +208,13 @@ def test_what_a_battery_on_its_own_control_did(read, told, itself, now):
     assert g.now_w(read, 0.0, 30.0) == read                  # read just now: as it is
 
 
+def test_what_two_on_their_own_control_did_counts_together():
+    g = GridLag()
+    g.note(0.0, {"a": on(0), "b": on(0)}, own=("a", "b"))
+    g.note(30.0, {"a": on(-400), "b": on(-500)}, own=("a", "b"))
+    assert g.now_w(1000.0, 30.0, 30.0) == 100 and g.now_w(700.0, 30.0, 30.0) == 0
+
+
 @pytest.mark.parametrize("says_ac", [False, True])
 def test_a_battery_with_its_own_panels_does_not_swing_with_a_slow_meter(says_ac):
     """2.5 kW of its own sun, a house of 500 W then 1,200 W, a reading every 30 s and a decision every 10 s: charging more from

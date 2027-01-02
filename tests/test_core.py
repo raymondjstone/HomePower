@@ -97,7 +97,8 @@ def test_a_change_that_brings_a_limit_back_does_not_wait_however_small():
     assert helps(more, less) == {"import", "charge"} and helps(less, more) == {"export"}
     more, less = Desired(Mode.DISCHARGE, 2000), Desired(Mode.DISCHARGE, 1900)
     assert helps(more, less) == {"export", "discharge"} and helps(less, more) == {"import"}
-    assert not helps(more, more) and not relieves(more, less, False, False, False, False)
+    assert not helps(Desired(Mode.CHARGE, 500), Desired(Mode.CHARGE, 500))
+    assert not helps(more, more) and not helps(less, less) and not relieves(more, less, False, False, False, False)
     assert not helps(None, less) and not helps(Desired(Mode.HOLD), Desired(Mode.HOLD))
 
 

@@ -908,6 +908,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     selling = [did for did, x in res.wants.items() if x.mode is Mode.DISCHARGE and res.reasons[did].startswith((EXPORT_REASON, EVENT_REASON, *(["schedule '"] if well_paid else [])))
                and not _idle_spent(by_id[did])]
     sold_w = sum(p if (p := res.wants[did].power_w) is not None else by_id[did].config.caps.max_discharge_w for did in selling)
+    if S.discharge_cap_w:       # (what the total limit leaves of it: the others were held while the house bought the rest, #1406)
+        sold_w = min(sold_w, S.discharge_cap_w)
     sellers = tuple(selling)
     alone = before
     sun_pays = well_paid or bool(w.grid_event) and not paid
