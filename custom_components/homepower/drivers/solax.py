@@ -64,11 +64,14 @@ class SolaxDriver(VendorModbusDriver):
             if sn is None:
                 return                                       # (not answered: asked again at the next read)
             name = text(sn) or ""
-            self._gen = 5 if name.startswith(GEN5) else 6 if name.startswith(GEN6) else 0
+            gen = 5 if name.startswith(GEN5) else 6 if name.startswith(GEN6) else 0
             self._aelio = name.startswith(AELIO)
-            if self._gen:
-                ver = await self.optional(self.holding, 0x82, 1)
+            if gen:
+                ver, sure = await self.once(self.holding, 0x82, 1)
+                if not sure:
+                    return
                 self._protocol = ver[0] if ver else 0
+            self._gen = gen
         if not self._gen or (x := await self.optional(self.inputs, 0x124, 14)) is None:        # 0x124 ... 0x131
             return
         q["pv3"], new = x[0], self._protocol >= 100

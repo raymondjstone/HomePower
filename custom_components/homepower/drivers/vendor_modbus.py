@@ -21,7 +21,7 @@ import time
 from ..core.models import Actual, Desired, DeviceConfig, Mode
 from ..core.reconcile import UNSAID, other_level
 from ..core.reserve import Reserve, percent
-from .modbus import ModbusError, ModbusTcpClient, describe_failure, known_down, to_text
+from .modbus import PASSING, ModbusError, ModbusTcpClient, describe_failure, known_down, to_text
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -64,6 +64,7 @@ def coldest(low: float | None, high: float | None) -> float | None:
 SUN_W = 50.0             # solar worth taking into account
 SUN_REFRESH_S = 9.0      # with it, a command worked out from it is worked out again this often
 FULL_PCT = 98.0          # from here a battery takes hardly any surplus
+BUSY_TIMES = 10          # so often a block may be answered with "busy" before it counts as one the inverter does not have
 KEPT_EVERY_S = 600.0     # the reserve set in the inverter is read this often, and at once after a change from here
 
 
@@ -103,6 +104,7 @@ class VendorModbusDriver:
         self._held: Desired | None = None     # the last command sent while HomePower holds the battery (None: handed back)
         self._sent_at = 0.0
         self._kept, self._kept_at = 0, float("-inf")      # the charge its own reserve keeps back, and when that was read (#1137)
+        self._busy: dict[int, int] = {}       # the blocks asked for once: how often that was answered with "busy"
         self._top: int | None = None          # the hardware's most, where the battery's limit is set above it (#760)
 
     async def close(self) -> None:
@@ -133,6 +135,18 @@ class VendorModbusDriver:
             if err.code is None:
                 raise
             return None
+
+    async def once(self, fn: Callable[[int, int], Any], addr: int, count: int) -> tuple[list[int] | None, bool]:
+        """A block by which something is decided for good (how large the inverter is, which batteries it has): what it reads, and
+        whether that is its answer. Busy is none: to be asked again at the next read, but not for ever, as some gateways say so for
+        every block the inverter does not have (#1395)."""
+        try:
+            return await fn(addr, count), True
+        except ModbusError as err:
+            if err.code is None:
+                raise
+            self._busy[addr] = self._busy.get(addr, 0) + 1
+            return None, err.code not in PASSING or self._busy[addr] >= BUSY_TIMES
 
     def watts(self, desired: Desired, top: int = 1_000_000) -> int:
         """The power for Charge / Discharge within the battery's own limit (and the register's), 0 otherwise."""

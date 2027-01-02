@@ -1524,6 +1524,64 @@ def test_solax_and_foxess_follow_the_sun():
         assert sent() == 0 and d.REFRESH_S == 60 and run(d.read()).mode is Mode.HOLD
 
 
+@pytest.mark.parametrize("make_of", ["sunsynk", "solaredge", "solax", "sungrow"])
+def test_busy_is_no_answer_to_what_an_inverter_is(make_of):
+    """#1395: what is decided once and for good is asked again after "busy", but not for ever: some gateways say so for every block there is not."""
+    def new():
+        if make_of == "sunsynk":
+            d, fake, _ = make(SunsynkDriver)
+            _ss(fake)
+            fake.put("h", 16, words32(160_000, "little"))
+            return d, fake, ("h", 16), lambda: run(d.read()).grid_metered, False, None, False
+        if make_of == "solaredge":
+            d, fake, _ = make(SolarEdgeDriver)
+            fake.fail[("h", 57666 + 768)] = 2                    # no third
+            _se_battery(fake, soe=40.0, power=-1000.0)
+            fake.put("h", 57666, to_f32(10000.0))
+            fake.put("h", 57708 + 256, [fake.h[57708 + k] for k in range(26)])
+            fake.put("h", 57666 + 256, to_f32(5000.0))
+            return d, fake, ("h", 57666 + 256), lambda: (lambda a: (a.power_w, a.own_kwh is None))(run(d.read())), (-2000, False), (-1000, False), (-1000, True)
+        if make_of == "solax":
+            d, fake, _ = make(SolaxDriver)
+            fake.put("h", 0x00, [int.from_bytes(b"H3BC2500000000"[i:i + 2], "big") for i in range(0, 14, 2)])
+            fake.put("h", 0x82, [101])
+            fake.put("i", 0x0A, [1200, 800])
+            fake.put("i", 0x16, [0, 0, 24, 0, 0, 0, 77])
+            fake.put("i", 0x3C, [64])
+            fake.put("i", 0x124, [500, 0, 0, 0, 0, 0, 0, 0, 0, 55, 66, 0, 0, 0])
+            return d, fake, ("h", 0x82), lambda: run(d.read()).soc, 64, 66, 77
+        d, fake, _ = make(SungrowDriver)
+        d.config = replace(d.config, caps=replace(d.config.caps, max_discharge_w=9000))
+        fake.put("i", 5627, [50])
+
+        def sent():
+            fake.writes.clear()
+            run(d.apply(Desired(Mode.DISCHARGE, 9000)))
+            return dict(fake.writes)[13051]
+        return d, fake, ("i", 5627), sent, [5000], [9000], [9000]
+    for code in (6, 11):
+        d, fake, where, ask, right, without, meanwhile = new()
+        fake.fail[where] = code
+        assert ask() == meanwhile
+        fake.fail.pop(where)
+        assert ask() == right, code
+        fake.fail[where] = code
+        assert ask() == right                                    # known from then on
+    for code, times in ((11, 9), (2, 0)):
+        d, fake, where, ask, right, without, meanwhile = new()
+        fake.fail[where] = code
+        assert [ask() for _ in range(times)] == [meanwhile] * times and ask() == without, code
+        fake.fail.pop(where)
+        assert ask() == without                                  # it has no such block: not asked again
+    d, fake, where, ask, *_ = new()
+    fake.fail[where] = None                                      # the link drops: no answer at all
+    if make_of == "sungrow":
+        with pytest.raises(ModbusError):
+            ask()
+    else:
+        assert not run(d.read()).online
+
+
 def test_a_sunsynk_block_lost_on_the_bus_once_is_read_whole_again():
     # #1008: only a refusal is remembered
     d, fake, _ = make(SunsynkDriver, conn={"model": "single"})

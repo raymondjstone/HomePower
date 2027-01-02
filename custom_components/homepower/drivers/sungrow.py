@@ -138,8 +138,9 @@ class SungrowDriver(VendorModbusDriver):
             self.remember({"ems": ems})                          # its own EMS mode, put back on Auto: the last one chosen (#1195)
         cmd = CMD_CHARGE if desired.mode is Mode.CHARGE else CMD_DISCHARGE if desired.mode is Mode.DISCHARGE else CMD_STOP
         if self._rated is None:
-            got = await self.optional(self.inputs, 5627, 1)
-            self._rated = got[0] * 100 if got and got[0] != 0xFFFF else 0
+            got, sure = await self.once(self.inputs, 5627, 1)
+            if sure:
+                self._rated = got[0] * 100 if got and got[0] != 0xFFFF else 0
         await w(13051, self.watts(desired, self._rated or 65000))
         await w(13050, cmd)
         await w(13049, EMS_FORCED)

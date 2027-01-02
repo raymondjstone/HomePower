@@ -78,12 +78,15 @@ class SolarEdgeDriver(VendorModbusDriver):
     async def _found(self) -> dict[int, float]:
         """The batteries connected, looked for once: the first always, another when it gives a rated energy."""
         if self._units is None:
-            units = {}
+            units, all_sure = {}, True
             for off in (0, *MORE):
-                r = await self.optional(self.holding, 57666 + off, 2)
+                r, sure = await self.once(self.holding, 57666 + off, 2)
+                all_sure = all_sure and sure
                 wh = f32(r) if r else None
                 if off == 0 or (wh is not None and wh > 0):
                     units[off] = wh or 0.0
+            if not all_sure:
+                return units                     # (it was busy: looked for again at the next read)
             self._units = units
         return self._units
 
@@ -106,7 +109,7 @@ class SolarEdgeDriver(VendorModbusDriver):
         power, soh, temp = each(8), [v for v in each(22) if v > 0], each(0)
         return {"soe": soe, "soh": min(soh) if soh else None, "battery_power": sum(power) if power else None,
                 "temp": min(temp) if temp else None, "discharged": sum(u64(b, 10) for b in got.values()) / 1000,
-                "charged": sum(u64(b, 14) for b in got.values()) / 1000, "all": len(got) == len(units) and all(u64(b, 10) or u64(b, 14) for b in got.values())}   # (some never count, #985)
+                "charged": sum(u64(b, 14) for b in got.values()) / 1000, "all": self._units is not None and len(got) == len(units) and all(u64(b, 10) or u64(b, 14) for b in got.values())}   # (some never count, #985)
 
     async def _solar(self, battery_w: float | None) -> float | None:
         r = await self.optional(self.holding, 40100, 2)

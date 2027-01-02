@@ -179,8 +179,11 @@ class SunsynkDriver(VendorModbusDriver):
         return q
 
     async def _size(self) -> bool:
+        """Is it a large one (or not known yet: taken for one meanwhile, so that its figures are not trusted unproven)?"""
         if self._large is None:
-            rated = await self.optional(self.holding, 16, 2) if self._family == "single" else None
+            rated, sure = await self.once(self.holding, 16, 2) if self._family == "single" else (None, True)
+            if not sure:
+                return True
             self._large = rated is not None and u32(rated, 0, LO) >= 150_000
         return self._large
 
