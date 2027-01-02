@@ -53,8 +53,8 @@ class DevIn:
     commanded: Mode | None = None   # what HomePower last told it to do (None = nothing): not every battery reports its mode
     told_w: int | None = None       # its last order (W, + discharging), while its own reading is from before it (#1352)
     lately_let_go: bool = False     # in Result.let_go within the last minutes
-    flaps: bool = False             # its commands are counted, and our own hold came and went within minutes: it stays as it is a while (#1387)
-    held_why: str = ""              # the reason of our own hold, while it is held
+    flaps: bool = False             # its commands are counted, and our own hold, or one for the limits, came and went within minutes: it stays as it is a while (#1387)
+    held_why: str = ""              # the reason of such a hold, while it is held
     due_w: int | None = None        # its last order (W, + discharging), while that is so new that it may not have carried it out yet (#1384)
 
 
@@ -151,6 +151,7 @@ SUN_AGAIN = timedelta(hours=20)      # a goal due no sooner than this has a day'
 OWN_SUN_ROOM = 0.9         # a battery's own panels giving more than this of its power may be cut back when it is held: left to charge it
 EVENT_REASON = "grid event"
 COVERED_W = 100             # the meter this near 0 beside a battery on its own control: that one covers the rest
+NO_ROOM = " (held: the power limits in Settings leave no room for it)"
 OWN_HOLDS = ("held: ", "kept in reserve", "saving charge", "zero-import, held", "paid to import")      # held by HomePower's own choice, not as asked
 EMPTY_REASON = "emptied before its full charge"
 FILL_REASON = "to 100%: a full charge is due"
@@ -1283,6 +1284,11 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         # schedule, a goal or the backup reserve does too: not whichever battery was added first, #1376)
         return apply_totals({k: (v, by_id[k].config.caps, (res.reasons[k] != "manual override", by_id[k].config.priority, not res.reasons[k].startswith(ASKED_REASONS)))
                              for k, v in res.wants.items()}, ceiling_w, S.discharge_cap_w)
+    # One whose commands are counted, charged and held in turn as a hob near the limit goes on and off, stays held for a while (#1388)
+    for did, x in list(res.wants.items()):
+        d = by_id[did]
+        if x.mode is Mode.CHARGE and d.flaps and d.commanded is Mode.HOLD and d.held_why.endswith(NO_ROOM) and d.held_why.split(" (")[0] == res.reasons[did].split(" (")[0]:
+            res.wants[did], res.reasons[did] = Desired(Mode.HOLD, None, x.target_soc, x.reserve_soc), d.held_why
     buying = (not S.peak_shaving or ceiling_w is None or ceiling_w >= SOLAR_START_W) and any(x.mode is Mode.CHARGE and (x.power_w is None or x.power_w > 0)
                  and (did in goal_src and goal_src[did] != "solar" or did in entries and entries[did].source != "solar"
                       or res.reasons[did].startswith((PAID_REASON, "backup reserve"))) for did, x in res.wants.items())
@@ -1347,7 +1353,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # sells had it held and let go twice a minute, and its commands for the day were gone in two hours (#1387)
     for d in w.devices:
         did = d.config.device_id
-        if (d.flaps and d.held_why and did != zero and d.commanded is Mode.HOLD and did not in res.wants and did not in freed and d.controllable and d.actual.online
+        if (d.flaps and d.held_why.startswith(OWN_HOLDS) and did != zero and d.commanded is Mode.HOLD and did not in res.wants and did not in freed and d.controllable and d.actual.online
                 and not w.grid_event and not w.backup_active and 3 * (d.actual.pv_w or 0) < d.config.caps.max_charge_w):
             res.wants[did], res.reasons[did] = Desired(Mode.HOLD), d.held_why
 
@@ -1396,7 +1402,7 @@ def _compute(w: World, show_watched: bool = False) -> Result:
         want, limits = asked[did], by_id[did].config.caps
         most = limits.max_charge_w if want.mode is Mode.CHARGE else limits.max_discharge_w
         if x.mode is not want.mode:
-            res.reasons[did] += " (held: the power limits in Settings leave no room for it)"
+            res.reasons[did] += NO_ROOM
         elif (res.reasons[did] == "manual override" or did in entries) and x.power_w is not None and x.power_w < min(most, most if want.power_w is None else want.power_w):
             res.reasons[did] += " (less than asked: the power limits in Settings)"
 

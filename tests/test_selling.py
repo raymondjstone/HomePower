@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from core.dayplan import DayPlan, PlanSlot, plan_day
-from core.engine import DevIn, Settings, World, compute
+from core.engine import NO_ROOM, DevIn, Settings, World, compute
 from core.goals import Goal
 from core.grid import export_guard
 from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
@@ -669,3 +669,13 @@ def test_a_zero_import_battery_without_a_power_setting_stays_on_its_own_control_
     assert r.wants["a"].mode is want, r
     r = compute(World(now=T0, devices=[replace(d, held_why="zero-import", release_pending=True)], grid_w=1500.0, settings=Settings(zero_import_device="a")))
     assert r.wants["a"].mode is Mode.AUTO, r                        # (and let go at once when the house needs it)
+
+
+@pytest.mark.parametrize("more, by_hand, held", [({}, False, True), ({"flaps": False}, False, False), ({"commanded": Mode.CHARGE}, False, False), ({"held_why": "goal 'g' (planned)" + NO_ROOM}, False, False),
+                                                 ({"held_why": "schedule 's'"}, False, False), ({}, True, False)])
+def test_a_charge_stopped_for_the_limits_again_and_again_waits_a_while(more, by_hand, held):
+    """Charged and held in turn as a hob near the import limit goes on and off: a day's commands were gone in an hour (#1388). Not where it is another order."""
+    d = replace(no_discharge_order("a", 0.0, held=True), **{"flaps": True, "held_why": "schedule 's'" + NO_ROOM, **more})
+    sch = [] if by_hand else [ScheduleEntry("s", frozenset(["a"]), time(0), time(23), Desired(Mode.CHARGE, None, 90))]
+    r = compute(World(now=T0, devices=[d], grid_w=500.0, schedules=sch, overrides={"a": Desired(Mode.CHARGE)} if by_hand else {}, settings=Settings(import_limit_w=6000)))
+    assert r.wants["a"].mode is (Mode.HOLD if held else Mode.CHARGE) and (not held or r.wants["a"].target_soc == 90 and r.reasons["a"] == d.held_why), r

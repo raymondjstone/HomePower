@@ -21,7 +21,7 @@ from .core.clock import later
 from .core.cold import HeatWatch, ZeroSeen
 from .core.energy import EnergyMeter, Ledger
 from .core.dayplan import ROUND_TRIP
-from .core.engine import OWN_HOLDS, DevIn, Result, World, compute, own_charge_limit
+from .core.engine import NO_ROOM, OWN_HOLDS, DevIn, Result, World, compute, own_charge_limit
 from .core.goals import Goal
 from .core.models import Actual, Desired, Mode, heating_w
 from .core.meter import MeterReader, possible
@@ -241,7 +241,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         # persisted: devices we put into forced control. One deleted before it could be handed back stays in it: added again, it is
         self._forced_ids = set(manager.forced)
         self._held_at_start = len(self._forced_ids & set(manager.devices))       # for the start-up note (#1108)
-        self._own_held: dict[str, str] = {}                        # the batteries held by HomePower's own choice, and why
+        self._own_held: dict[str, str] = {}                        # the batteries held by HomePower's own choice or for the limits, and why
         self._own_hold_starts: dict[str, list[float]] = {}         # when such holds began, in the last twenty minutes
         self._let_go_at: dict[str, float] = {}                     # when a battery that takes no order to discharge was last needed for the import limit
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
@@ -740,8 +740,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         return st.desired.mode
 
     def _note_own_holds(self, res: Result, mono: float) -> None:
-        """Remember which batteries are held by HomePower's own choice, and when that began."""
-        own = {did: res.reasons[did] for did, x in res.wants.items() if x.mode is Mode.HOLD and res.reasons[did].startswith((*OWN_HOLDS, "zero-import"))}
+        """Remember which batteries are held by HomePower's own choice or for the power limits, and when that began."""
+        own = {did: why for did, x in res.wants.items() if x.mode is Mode.HOLD and ((why := res.reasons[did]).startswith((*OWN_HOLDS, "zero-import")) or why.endswith(NO_ROOM))}
         for did in own.keys() - self._own_held.keys():
             self._own_hold_starts[did] = [t for t in self._own_hold_starts.get(did, ()) if mono - t < 2 * LET_GO_S] + [mono]
         self._own_held = own

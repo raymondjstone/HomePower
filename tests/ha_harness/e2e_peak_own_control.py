@@ -1,5 +1,6 @@
 """Peak shaving with a battery that takes no order to discharge (#1383): held to save its charge, it is let go while the house is over its
-import limit, and a hob going on and off there does not send it a command each time. Nor does it where the battery is the zero-import one (#1387)."""
+import limit, and a hob going on and off there does not send it a command each time. Nor does it where the battery is the zero-import one (#1387), or one
+that is to charge and has room under the limit only between the hob's turns (#1388)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
 import time
@@ -37,7 +38,7 @@ async def main():
         """The house uses this much more than its sun gives."""
         nonlocal ahead
         ahead += seconds
-        bat.gives = max(-3000, min(3000, use)) if bat.mode is Mode.AUTO else 0
+        bat.gives = max(-3000, min(3000, use)) if bat.mode is Mode.AUTO else -3000 if bat.mode is Mode.CHARGE else 0
         hass.states.async_set("sensor.grid", str(use - bat.gives), {"unit_of_measurement": "W", "device_class": "power"}, force_update=True)
         await coord._async_update_data()
         return bat.mode
@@ -71,6 +72,23 @@ async def main():
             await cycle(1500 if k % 4 < 2 else -1500)
         assert bat.sent == [Mode.HOLD, Mode.AUTO, Mode.HOLD, Mode.AUTO], bat.sent
         assert await cycle(-1500, 590) is Mode.HOLD, bat.sent
+
+        # charged by a schedule near the import limit: stopped for the hob twice, it stays held for ten minutes (#1388)
+        coord.apply_settings({"grid_import_entity": "sensor.grid", "import_limit_w": 6000, "cooldown_s": 30})
+        await mgr.save_schedule({"id": "n", "name": "n", "device_ids": ["b"], "start": "00:00", "end": "23:59", "mode": "charge", "power_w": 3000, "target_soc": 100})
+        coord.set_config(*mgr.build())
+        coord.adapters[0].driver = bat
+        for _ in range(3):
+            await cycle(500, 700)
+        assert bat.mode is Mode.CHARGE, bat.sent
+        bat.sent.clear()
+        for k in range(50):
+            await cycle(3500 if k % 4 < 2 else 500)
+        assert bat.sent == [Mode.HOLD, Mode.CHARGE, Mode.HOLD], bat.sent
+        assert "leave no room" in coord._snap.devices["b"].reason, coord._snap.devices["b"].reason
+        for _ in range(3):
+            await cycle(500, 300)
+        assert bat.mode is Mode.CHARGE, bat.sent
     finally:
         time.monotonic = mono
         await h.stop()
