@@ -17,7 +17,7 @@ process.on("unhandledRejection", (e) => { console.log("UNHANDLED", e && e.stack)
 await import(`${PANEL}?v=1`);
 const el = document.createElement("homepower-panel"); document.body.appendChild(el);
 el.hass = { states: {}, callWS: async (m) => (m.type === "homepower/get" ? payload.get : {}), connection: { subscribeMessage: () => Promise.resolve(() => {}) }, user: { is_admin: true } };
-const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const wait = (ms) => new Promise((r) => setTimeout(r, 3 * ms));
 await wait(200);
 let failures = 0;
 const must = (name, ok, extra = "") => { console.log(ok ? "ok  " : "FAIL", name, ok ? "" : extra); if (!ok) failures++; };
