@@ -7,6 +7,7 @@ import asyncio
 import time
 
 from homeassistant.util import dt as dt_util
+import custom_components.homepower.coordinator as C
 import custom_components.homepower.manager as M
 from custom_components.homepower.core.models import Actual, Desired, Mode
 from custom_components.homepower.core.serde import device_from_dict, device_to_dict
@@ -68,6 +69,11 @@ async def main():
         for k in range(60):                                  # ten minutes of a hob: 20 s on, 20 s off
             await cycle(5000 if k % 4 < 2 else 2000)
         assert bat.sent == [Mode.AUTO], bat.sent
+        day, sent = dt_util.now().strftime("%Y-%m-%d"), coord.budget.used("b", dt_util.now().strftime("%Y-%m-%d"))
+        await mgr.save_runtime()
+        again = M.HomePowerManager(hass)                     # after a restart: the day's commands are still counted (#1393)
+        await again.async_load()
+        assert sent >= 125 and C.HomePowerCoordinator(hass, coord.config_entry, again, *again.build()).budget.used("b", day) == sent, (sent, again.budget_data)
         assert await cycle(2000, 300) is Mode.AUTO and await cycle(2000, 290) is Mode.HOLD, bat.sent          # ten minutes after it was last needed
         assert bat.sent == [Mode.AUTO, Mode.HOLD], bat.sent
 

@@ -171,6 +171,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.trials_data: dict[str, Any] = {}                  # guided first control: each battery's trial
         self.firmware_data: dict[str, Any] = {}                # each battery's firmware version, and its changes
         self.appliances_data: dict[str, Any] = {}              # appliances to run at the cheapest time
+        self.budget_data: dict[str, Any] = {}                  # today's commands to each cloud battery
         self.advice_data: dict[str, Any] = {}                  # optional advice: losses, standard-rate import, nights, frost, runs
         self.charge_rates: dict[str, int] = {}       # measured charge power of batteries that pick their own rate
         self.hw_tokens: dict[str, dict[str, Any]] = {}        # HomeWizard battery API v2 tokens by address ({"token": ...})
@@ -253,7 +254,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.trials_data = dict(plain("trials"))
         self.firmware_data = dict(plain("firmware"))
         self.appliances_data = dict(plain("appliances"))
-        self.advice_data = dict(plain("advice"))
+        self.advice_data, self.budget_data = dict(plain("advice")), dict(plain("budget"))
         self.own_check_data, self.availability_data = dict(plain("own_check")), dict(plain("availability"))
         self.solar_forecast_data = dict(plain("solar_forecast"))
         self.overrides_data = {k: v for k, v in plain("overrides").items() if isinstance(v, dict)}
@@ -298,7 +299,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             "firmware": c.firmware.dump() if c else self.firmware_data,
             "appliances": {k: r.dump() for k, r in c.appliances.items()} if c else self.appliances_data,
             "advice": c.advice_dump() if c else self.advice_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
-            "own_check": c.own_counters.dump() if c else self.own_check_data,
+            "own_check": c.own_counters.dump() if c else self.own_check_data, "budget": c.budget.dump() if c else self.budget_data,
             "availability": c.availability.dump() if c else self.availability_data,
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,
             "overrides": c.dump_overrides() if c else getattr(self, "overrides_data", {}),

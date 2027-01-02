@@ -173,7 +173,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._read_said: dict[tuple[str, str], float] = {}       # (battery, kind of error) -> when it was last logged as a warning
         self._start_slow: set[str] = set()        # batteries whose first read after the start ran out of time: said at info (#646)
         self.rate_learner = RateLearner(manager.charge_rates)   # real charge rate of batteries that pick their own
-        self.budget = CommandBudget()                       # daily cap on commands to cloud batteries
+        self.budget = CommandBudget(data=getattr(manager, "budget_data", None))                       # daily cap on commands to cloud batteries
         self._steady = Steady()                             # the readings decided with: no flicker, no short gaps (#1184, #1185)
         self._grid_last: tuple[float, tuple[float | None, float, float]] | None = None     # the last grid reading and its _grid_taken (#1185)
         self.zero_seen = ZeroSeen()                         # a temperature of 0 °C that is a real one (#994)

@@ -168,9 +168,16 @@ def next_unconfirmed(unconfirmed: int, waited: int, remaining: bool, slow: bool,
 class CommandBudget:
     """At most `limit` non-Auto commands per battery per day, so a flapping plan cannot hammer a rate-limited cloud."""
 
-    def __init__(self, limit: int = 150) -> None:
+    def __init__(self, limit: int = 150, data: dict[str, Any] | None = None) -> None:
         self.limit = limit
         self._n: dict[str, tuple[str, int]] = {}
+        for did, kept in (data or {}).items():          # (a damaged one counts as none sent)
+            if isinstance(kept, list) and len(kept) == 2 and isinstance(kept[0], str) and type(kept[1]) is int:
+                self._n[did] = (kept[0], kept[1])
+
+    def dump(self) -> dict[str, Any]:
+        """To keep over a restart: the day's commands are the day's (#1393)."""
+        return {did: list(v) for did, v in self._n.items()}
 
     def used(self, did: str, day: str) -> int:
         """How many of today's commands this battery has had."""
