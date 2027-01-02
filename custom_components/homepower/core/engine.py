@@ -253,10 +253,15 @@ def _zero_import(w: World, dev: DevIn) -> Desired:
     cur = act.set_power_w or 0
     does = act.mode if act.mode is not None or dev.commanded is None or not act.could_be(dev.commanded) else dev.commanded
     signed_cur = cur if does is Mode.DISCHARGE else -cur if does is Mode.CHARGE else 0
+    given = sum(max(0.0, -(o.actual.power_w or 0.0)) for o in w.devices if o is not dev and o.actual.online)
+    if dev.commanded is Mode.CHARGE:
+        # (the house takes that in place of the sun another one stores on its own control: it is not what this one charges with. Let go for
+        # it, it took in that sun as well, was told to charge with less, and so on, #1427)
+        given -= sum(_stored_sun(o) for o in w.devices if o is not dev and o.actual.online and o.commanded in (None, Mode.AUTO))
     sp = setpoint(
         w.grid_w, own_net_discharge_w=-(act.power_w or 0.0), other_charge_w=other_charge,
         max_discharge_w=caps.max_discharge_w, max_charge_w=caps.max_charge_w, current_set_w=signed_cur,
-        other_discharge_w=sum(max(0.0, -(o.actual.power_w or 0.0)) for o in w.devices if o is not dev and o.actual.online),
+        other_discharge_w=given,
     )
     told = dev.told_w
     if told is None and abs(w.grid_w) < COVERED_W and any(o is not dev and o.actual.online and o.commanded in (None, Mode.AUTO) for o in w.devices):

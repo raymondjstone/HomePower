@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, time
 
 import pytest
 
 from conftest import *  # noqa: F401,F403
 from core.engine import DevIn, Settings, World, compute
 from core.grid import export_guard
-from core.models import Actual, Capabilities, DeviceConfig, Mode
+from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
+from core.schedule import ScheduleEntry
 
 T0 = datetime(2026, 1, 5, 12, 0)
 
@@ -81,3 +82,20 @@ def test_two_that_sell_at_the_export_limit_do_not_take_turns():
 def test_who_is_trimmed_goes_by_the_newest_orders(due, cut):
     trims, _ = export_guard(-1900.0, 1500, {"a": 500.0, "b": 0.0}, [], {"a": 1000.0, "b": 1000.0}, due=due)
     assert trims[cut] == 0, trims
+
+
+def test_zero_import_keeps_charging_beside_one_that_gives_and_one_that_stores_its_own_sun():
+    """What one gives was taken for what it charges with, as the other one stored the sun in its place: told to charge and let go in turn (#1427)."""
+    def dev(name, power, told=None, **actual):
+        mode = Mode.AUTO if told is None else Mode.DISCHARGE if told > 0 else Mode.CHARGE
+        return DevIn(DeviceConfig(name, name, "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode), True), extra={"control_enabled": True}),
+                     Actual(online=True, soc=60, power_w=power, mode=mode, set_power_w=abs(told) if told else None, **actual),
+                     release_pending=told is not None, commanded=None if told is None else mode)
+    job = ScheduleEntry("s", frozenset(["a"]), time(0), time(23, 59), Desired(Mode.DISCHARGE, 500))
+
+    def zero(*devs):
+        return compute(World(now=T0, devices=list(devs), schedules=[job], grid_w=0.0, settings=Settings(zero_import_device="z"))).wants["z"]
+    gives = dev("a", -500, 500)
+    assert zero(gives, dev("z", 860), dev("c", 0, pv_w=1500.0)) == Desired(Mode.CHARGE, 360, target_soc=100)      # only the sun, not what the other one gives
+    assert zero(gives, dev("z", 360, -360), dev("c", 500, pv_w=1500.0)) == Desired(Mode.CHARGE, 360, target_soc=100)        # ... and it goes on with it
+    assert zero(gives, dev("z", 360, -360), dev("c", 0, pv_w=0.0)).mode is not Mode.CHARGE         # no sun is stored: it is what the other one gives
