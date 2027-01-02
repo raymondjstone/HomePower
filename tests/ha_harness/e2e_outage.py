@@ -210,6 +210,24 @@ async def main():
     assert await cycle(True, 100) == []
     coord._shed_busy = False
     coord._event_state.pop("shed")
+    # the grid counts as down, or back, once it has been so for a little; as first read, at once (#1453)
+    coord.apply_settings({})
+    for first in (True, False):
+        coord._init_outage()
+        await cycle(first)
+        assert coord._off_grid is first
+    for secs, now_down, off in ((10, True, False), (14, True, False), (1, True, True), (9, False, True), (59, False, True), (1, False, False)):
+        await cycle(now_down, secs)
+        assert coord._off_grid is off, (secs, now_down)
+    # one that will not go off is tried for ten minutes, no longer
+    coord.apply_settings({"shed_entities": "switch.tv"})
+    hass.states.async_set("switch.tv", "on")
+    stuck.add("switch.tv")
+    await cycle(True)
+    assert await cycle(True, 20) == [("off", "switch.tv")] == await cycle(True, 570) and await cycle(True, 20) == []
+    stuck.clear()
+    coord._event_state.pop("shed")
+    coord._init_outage()
     print("shed      : off without the grid, on again after it")
 
     # ---- nor does the cheap rate switch on or heat anything then (#1446)
