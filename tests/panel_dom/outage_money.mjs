@@ -59,6 +59,11 @@ check(["dno_notify", "dno_prepare", "warn_prepare", "free_entity", "shed_entitie
 const free = (f) => { el.live = { ...el.live, free: f }; draw(); return words(card("Free electricity sessions")); };
 check(/Off/.test(free(null)) && /does not have that entity/.test(free({ on: false, known: false })) && /No session is listed/.test(free({ on: false, known: true, start: null })), "free sessions: off, unknown, none");
 check(/A session is running now/.test(free({ on: true, known: true })) && /Next session: .*13.* to .*14/.test(free({ on: false, known: true, start: "2027-01-05T13:00:00+00:00", end: "2027-01-05T14:00:00+00:00" })), "free sessions: on, and the next");
+{   // the Overview says where the percentage comes from (#1448)
+  const tip = (l) => { el.live = { ...el.live, solar_forecast: { today_kwh: 9, use_pct: 84, source: "forecast_solar", learnt: l } }; el.tab = "overview"; el._lastHtml = null; el._render(); return R.innerHTML; };
+  check(/84% of its figures, as learnt from your panels/.test(tip({ pct: 84, days: 30, need: 10 })) && /84% of its figures, as set in Settings/.test(tip({ pct: null, days: 3, need: 10 })), "where the forecast's percentage comes from");
+  el.tab = "settings"; el._lastHtml = null; el._render();
+}
 const learnt = (l) => { el.live = { ...el.live, solar_forecast: { ...(el.live.solar_forecast || {}), learnt: l } }; draw(); return words(R.getElementById("st-forecast_learn").closest(".card")); };
 check(!/In use now|days needed/.test(learnt(null)) && /4 of the 10 days needed/.test(learnt({ pct: null, days: 4, need: 10 })) && /In use now: 83%, from 30 days/.test(learnt({ pct: 83, days: 30, need: 10 })), "the forecast's percentage: off, waiting, learnt");
 

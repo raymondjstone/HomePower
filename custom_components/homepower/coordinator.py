@@ -382,6 +382,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         from .core.baddata import BadData
         self.bad_data = BadData(self.settings.bad_periods, {a.config.device_id: a.config.name for a in self.adapters})
         self.health.bad = self.capacity.bad = self.losses.bad = self.power_eff.bad = self.bad_data
+        self._fc_learnt = None           # (worked out again without them, #1448)
 
     def set_config(self, adapters: list[DeviceAdapter], schedules: list[ScheduleEntry], goals: list[Goal]) -> None:
         self._drop_reads(adapters)

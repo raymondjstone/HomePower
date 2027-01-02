@@ -302,8 +302,7 @@ async def main():
     for i in range(1, 9):                                                  # a week the battery was faulty, marked as such: not counted
         coord.daily.days[(today - timedelta(days=i)).isoformat()]["pv"] = 2.0
     day = lambda n: (today - timedelta(days=n)).strftime("%d-%m-%Y")       # noqa: E731
-    coord.apply_settings({"forecast_use_pct": 90, "forecast_learn": True, "bad_data": f"a: {day(8)} to {day(1)}"})
-    coord._fc_learnt = None
+    coord.apply_settings({"forecast_use_pct": 90, "forecast_learn": True, "bad_data": f"a: {day(8)} to {day(1)}"})          # (and at once)
     assert coord.forecast_pct() == 90 and coord.forecast_learnt()["days"] == 11
     for d in coord.daily.days.values():
         d["pv"] = 7.0
