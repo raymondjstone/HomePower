@@ -1,5 +1,6 @@
 // The changes since the last main release, for the Help tab. Written by tools/changes.py: do not edit by hand.
 export default { since: "0.3.41", items: [
+  [1429, "Lightning tab: recent lightning on a map, and a message when it is closer than a set distance", "new"],
   [1428, "Power cuts: with one part of the operator's area chosen, the counts are still those of its whole area", "fixed"],
   [1427, "Zero-import battery is told to charge and let go in turn, every cycle, beside a battery that discharges on a schedule and one that stores its own sun", "fixed"],
   [1426, "A load rule that stops charging does not stop the 100 W a battery without Hold is charged with", "fixed"],
