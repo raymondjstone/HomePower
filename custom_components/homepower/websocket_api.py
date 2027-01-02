@@ -109,7 +109,7 @@ def async_register(hass: HomeAssistant) -> None:
                 ws_save_socket, ws_delete_socket, ws_socket_candidates,
                 ws_ihd, ws_glow_save, ws_glow_remove, ws_glow_action, ws_glow_takeover, ws_hw_save, ws_hw_pair, ws_hw_remove, ws_octo_save, ws_octo_remove, ws_n3_save, ws_n3_remove, ws_tibber_save, ws_tibber_remove, ws_geo_save, ws_geo_remove,
                 ws_anker_save, ws_anker_refresh, ws_anker_week, ws_anker_remove, ws_ecoflow_app_save, ws_ecoflow_app_refresh, ws_ecoflow_app_remove,
-                ws_ecoflow_app_task, ws_powercuts_refresh, ws_warnings_refresh, ws_lightning_map):
+                ws_ecoflow_app_task, ws_powercuts_refresh, ws_warnings_refresh, ws_lightning_map, ws_powercuts_map):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -836,6 +836,15 @@ async def ws_update_install(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
 async def ws_powercuts_refresh(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
     """Read the network operator's list of power cuts now (#886): refused within a minute of the last time."""
     return await _coord(hass).powercuts_refresh()
+
+
+@websocket_api.websocket_command({vol.Required("type"): "homepower/powercuts/map"})
+@websocket_api.require_admin
+@websocket_api.async_response
+@_guard
+async def ws_powercuts_map(hass: HomeAssistant, msg: dict[str, Any]) -> Any:
+    """The operator's cuts as the Power cuts tab's map shows them (#1430)."""
+    return await _coord(hass).powercuts_map()
 
 
 @websocket_api.websocket_command({vol.Required("type"): "homepower/warnings/refresh"})

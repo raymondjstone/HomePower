@@ -37,8 +37,8 @@ const server = http.createServer((req, res) => {
     return res.end(`<!doctype html><html><head><style>/* Home Assistant's default light theme, as the panel finds it there (without it a dialog has no background in the screenshots) */
       :root{--card-background-color:#fff;--primary-background-color:#fafafa;--secondary-background-color:#e5e5e5;--primary-text-color:#212121;--secondary-text-color:#727272;--primary-color:#03a9f4;--divider-color:rgba(0,0,0,.12)}</style></head><body style="margin:0;background:#fff"><script type="module">
       window.__calls = [];
-      const get = ${JSON.stringify(payload.get)}, diag = ${JSON.stringify(payload.diag)}, preview = ${JSON.stringify(payload.preview)}, tariffs = ${JSON.stringify(payload.tariffs)};
-      const reply = (m) => ({ "homepower/get": get, "homepower/diagnostics": diag, "homepower/preview": preview, "homepower/tariffs/compare": tariffs, "homepower/backups": { backups: [] } }[m.type] ?? {});
+      const get = ${JSON.stringify(payload.get)}, diag = ${JSON.stringify(payload.diag)}, preview = ${JSON.stringify(payload.preview)}, tariffs = ${JSON.stringify(payload.tariffs)}, cutsMap = ${JSON.stringify(payload.powercuts_map)};
+      const reply = (m) => ({ "homepower/get": get, "homepower/diagnostics": diag, "homepower/preview": preview, "homepower/tariffs/compare": tariffs, "homepower/backups": { backups: [] }, "homepower/powercuts/map": cutsMap }[m.type] ?? {});
       await import("/homepower-panel.js?v=1.2.3-browser");
       const el = document.createElement("homepower-panel"); document.body.appendChild(el);
       el.hass = { states: {}, language: "en", callWS: async (m) => { window.__calls.push(m.type); window.__scanHosts = window.__scanHosts || [];

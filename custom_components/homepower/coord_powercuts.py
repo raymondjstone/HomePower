@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import POWERCUTS_KEY, STORAGE_VERSION
 from .coord_base import _LOGGER
-from .core import powercuts as pc
+from .core import localmap, powercuts as pc, sectors as sc
 from .core.serde import ValidationError
 from .drivers.local_http import err_words
 
@@ -25,6 +25,17 @@ if TYPE_CHECKING:
     from .core.settings import AppSettings
 
 TIMEOUT_S = 30
+MAP_KM = 210            # the map's outline reaches this far at least
+MIDDLE = (54.5, -2.5)   # of Great Britain: for a list with nothing in it to put on the map
+SAME_KM = 15            # Home Assistant's own home is the postcode's when it is this near to it
+
+
+def _local(at: Any) -> str | None:
+    """A time as the home's clock has it; a day as it is."""
+    if isinstance(at, str) and len(at) == 10:
+        return at
+    when = datetime.fromisoformat(at) if isinstance(at, str) else dt_util.utc_from_timestamp(at) if at is not None else None
+    return dt_util.as_local(when).isoformat(timespec="seconds") if when is not None else None
 
 
 class PowerCutsMixin:
@@ -38,6 +49,8 @@ class PowerCutsMixin:
         self._pc_store: Store[dict[str, Any]] | None = None
         self._pc_busy = False
         self._pc_all: tuple[tuple[str, str, float], list[dict[str, Any]]] | None = None      # the whole list as shown, and which one it is
+        self._pc_placed: tuple[tuple[Any, ...], dict[str, Any]] | None = None      # what the map shows, and of which list
+        self._pc_outline: tuple[tuple[Any, ...], dict[str, Any]] | None = None
 
     def _pc_dno(self) -> str:
         """The operator to ask; "" while the feature is off (no operator, or neither a postcode nor every cut wanted)."""
@@ -113,22 +126,56 @@ class PowerCutsMixin:
         await self._refresh_powercuts(manual=True)
         return self.powercuts_view()
 
+    def _pc_shown(self, c: pc.Cut) -> dict[str, Any]:
+        """A cut as the panel gets it: times as the home's clock has them, and not its postcodes."""
+        return {**{k: c[k] for k in ("ref", "planned", "state", "where", "customers", "message")}, **{k: _local(c[k]) for k in ("reported", "start", "fix")}}
+
+    def _pc_place(self, cuts: list[pc.Cut], postcode: str, part: str, every: bool, at: tuple[float, float]) -> dict[str, Any]:
+        """Where the home and each cut are, and the shapes of the postcode sectors they are in (reads a file: not for the event loop)."""
+        known = sc.read()
+        by_code = sc.middle(sc.of_cut([pc.sector(postcode)], [postcode.split(" ")[0]], known), known) if postcode else None
+        # Home Assistant knows the home better than its postcode's sector does, unless it is the postcode of another one
+        home = at if pc.in_gb(*at) and (by_code is None or localmap.km_to(at, by_code[0], by_code[1]) <= SAME_KM) else (by_code[0], by_code[1]) if by_code else None
+        mine, near = pc.match(cuts, postcode) if postcode else ([], [])
+        listed = {id(c) for c in [*mine, *near, *(pc.in_part(cuts, part) if every else [])]}      # those the tab shows
+        rows = []
+        for c in pc.in_order(cuts):
+            within = sc.of_cut(c["sectors"], c["areas"], known)
+            rows.append((c, within, c["at"] or sc.middle(within, known)))
+        spots = [p for _, _, p in rows if p is not None]
+        origin = home or ((sum(p[0] for p in spots) / len(spots), sum(p[1] for p in spots) / len(spots)) if spots else MIDDLE)
+
+        def place(lat: float, lon: float) -> list[float]:
+            return [round(v, 2) for v in localmap.offset(origin, lat, lon)]
+        out = [{**self._pc_shown(c), "areas": c["areas"], "sectors": within, "at": place(*p) if p is not None else None, "rough": c["at"] is None,
+                "listed": id(c) in listed} for c, within, p in rows]
+        shapes = {s: [[v for p in ring for v in place(*p)] for ring in sc.rings(s, known)] for s in sorted({s for _, within, _ in rows for s in within})}
+        far = max((abs(v) for c in out for v in c["at"] or []), default=0.0)
+        return {"origin": origin, "home": home is not None, "reach": max(MAP_KM, 50 * (int(far * 1.2) // 50 + 1)), "cuts": out, "shapes": shapes}
+
+    async def powercuts_map(self) -> dict[str, Any] | None:
+        """The map: every cut the operator lists, in km from the home; asked for by the tab when it is open and there is another list."""
+        s, dno = self.settings, self._pc_dno()
+        row = self._pc.get(dno)
+        if not dno or row is None or row["received"] is None:
+            return None
+        at = (round(float(self.hass.config.latitude), 3), round(float(self.hass.config.longitude), 3))
+        key = (dno, row["received"], s.dno_postcode, s.dno_part, s.dno_all, at)
+        if self._pc_placed is None or self._pc_placed[0] != key:
+            self._pc_placed = (key, await self.hass.async_add_executor_job(self._pc_place, row["cuts"], s.dno_postcode, s.dno_part, s.dno_all, at))
+        got = self._pc_placed[1]
+        spot = (got["origin"], got["reach"])
+        if self._pc_outline is None or self._pc_outline[0] != spot:
+            self._pc_outline = (spot, await self.hass.async_add_executor_job(localmap.outline, *spot))
+        return {"home": got["home"], "cuts": got["cuts"], "shapes": got["shapes"], "outline": self._pc_outline[1]}
+
     def powercuts_view(self) -> dict[str, Any] | None:
         """The Power cuts tab, and the lines in Settings: None while the feature is off."""
         dno = self._pc_dno()
         if not dno:
             return None
 
-        def local(at: Any) -> str | None:
-            if isinstance(at, str) and len(at) == 10:
-                return at                                    # a day
-            when = datetime.fromisoformat(at) if isinstance(at, str) else dt_util.utc_from_timestamp(at) if at is not None else None
-            return dt_util.as_local(when).isoformat(timespec="seconds") if when is not None else None
-
-        def shown(c: pc.Cut) -> dict[str, Any]:
-            return {**{k: c[k] for k in ("ref", "planned", "state", "where", "customers", "message")},
-                    **{k: local(c[k]) for k in ("reported", "start", "fix")}}
-
+        local, shown = _local, self._pc_shown
         row = self._pc.get(dno) or {"asked": None, "received": None, "error": "", "cuts": []}
         got, last = row["received"], self._pc_last()
         out = {"dno": dno, "name": pc.DNOS[dno].name, "site": pc.DNOS[dno].site, "postcode": self.settings.dno_postcode,

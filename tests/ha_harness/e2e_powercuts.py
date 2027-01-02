@@ -219,6 +219,39 @@ async def main():
     assert coord.powercuts_view()["all"] is None and coord.powercuts_view()["total"] == 0 and coord.powercuts_view()["status"] == "cut"
     coord.apply_settings({"dno": "NPG", "dno_postcode": HOME, "dno_all": True})
 
+    # ---- the map (#1430): every cut, those the tab shows marked; km from the home, which is Home Assistant's own when that fits the postcode
+    hass.config.latitude, hass.config.longitude = 55.92, -3.28
+    coord.apply_settings({"dno": "SP", "dno_postcode": HOME, "dno_part": "SPD"})
+    n = len(asked)
+    got = (await call("homepower/powercuts/map"))[1]
+    assert [(c["ref"], c["listed"], c["rough"]) for c in got["cuts"]] == [("A", True, True), ("F", False, True), ("P", False, True)] and got["home"], got["cuts"]
+    a, f, p = got["cuts"]
+    assert a["sectors"] == ["EH14 2"] and max(map(abs, a["at"])) < 6 and f["at"][1] > 15 and p["at"][0] < -50 and "postcodes" not in a
+    assert f["sectors"][0] == "KY1 1" and len(f["sectors"]) > 3 and set(got["shapes"]) == {s for c in got["cuts"] for s in c["sectors"]}
+    assert all(len(r) % 2 == 0 and len(r) >= 6 for s in got["shapes"].values() for r in s) and got["outline"]["coast"] and len(asked) == n
+    json.dumps(got)
+    placed, drawn = coord._pc_placed, coord._pc_outline
+    await coord.powercuts_map()
+    assert coord._pc_placed is placed and coord._pc_outline is drawn        # made once for each list
+    hass.config.latitude, hass.config.longitude = 51.5, -0.1                 # the postcode of another home: that one is in the middle
+    near = (await coord.powercuts_map())["cuts"][0]["at"]
+    assert max(map(abs, near)) < 1, near
+    coord.apply_settings({"dno": "SP", "dno_all": True, "dno_part": "SPM"})
+    hass.config.latitude, hass.config.longitude = 48.9, 2.35                 # no postcode, and a home elsewhere: none on the map
+    got = await coord.powercuts_map()
+    assert not got["home"] and not any(c["listed"] for c in got["cuts"]) and abs(sum(c["at"][0] for c in got["cuts"])) < 5
+    coord._pc["SP"]["cuts"], keep_cuts = [pc._cut("X", False, "")], coord._pc["SP"]["cuts"]
+    coord._pc_placed = None
+    got = await coord.powercuts_map()
+    assert got["cuts"][0]["at"] is None and got["shapes"] == {} and got["cuts"][0]["sectors"] == []      # a cut with no place at all
+    coord._pc["SP"]["cuts"], coord._pc_placed = keep_cuts, None
+    coord.apply_settings({"dno": "SSEN", "dno_postcode": HOME})
+    assert await coord.powercuts_map() is None                               # nothing received yet
+    coord.apply_settings({})
+    assert await coord.powercuts_map() is None
+    coord.apply_settings({"dno": "NPG", "dno_postcode": HOME, "dno_all": True})
+    print("map       : each cut's place and postcode sectors")
+
     # ---- where the home is stays out of what is made for sharing
     entry_options = {**entry.options, "dno": "NPG", "dno_postcode": HOME}
     object.__setattr__(entry, "options", entry_options)

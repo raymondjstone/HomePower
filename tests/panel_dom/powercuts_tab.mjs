@@ -14,7 +14,7 @@ Object.defineProperty(globalThis, "navigator", { value: {}, configurable: true }
 await import(`${PANEL}?v=pc`); await customElements.get("homepower-panel").ready;
 const clone = (x) => JSON.parse(JSON.stringify(x)), sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 payload.get.live.powercuts = null; Object.assign(payload.get.settings, { dno: "", dno_postcode: "", dno_all: false });      // off to begin with
-let failures = 0, answer = null;
+let failures = 0, answer = null, map = null;
 const sent = [];
 const check = (ok, what) => { console.log(ok ? "ok  " : "FAIL", what); if (!ok) failures++; };
 const el = document.createElement("homepower-panel"); document.body.appendChild(el);
@@ -23,6 +23,7 @@ el.hass = { states: {}, language: "en", connection: { subscribeMessage: () => Pr
     sent.push(m.type);
     if (m.type === "homepower/get") return clone(payload.get);
     if (m.type === "homepower/powercuts/refresh") { if (answer instanceof Error) throw answer; return clone(answer); }
+    if (m.type === "homepower/powercuts/map") { if (map instanceof Error) throw map; return clone(map); }
     return {};
   } };
 await sleep(200);
@@ -132,5 +133,49 @@ answer = new Error("less than a minute ago"); btn().click(); check(btn().disable
 check(R.getElementById("dno-msg").textContent === "less than a minute ago" && !btn().disabled, "refused on the tab: the reason, and the button back");
 answer = { ...base, status: "clear", cuts: [], received: "2026-12-26T12:34:00+00:00", manual_from: at(60) }; btn().click(); await sleep(30);
 check(/No power cuts are listed/.test(text()) && /12:34/.test(text()) && btn().disabled && !R.getElementById("dno-msg").textContent, "read: the new list on the tab, the button waiting its minute");
+// the map (#1430)
+const q = (s) => R.querySelectorAll(`#pc-map ${s}`), press = (e) => { e.dispatchEvent(new w.MouseEvent("click", { bubbles: true, composed: true })); }, act = (a, k) => R.querySelector(`#pc-map [data-act="powercuts-${a}"]${k ? `[data-k="${k}"]` : ""}`);
+const asks = () => sent.filter((t) => t === "homepower/powercuts/map").length, open = async (o) => { view(o); show("powercuts"); await sleep(20); };
+const mc = (ref, at, x) => ({ ...cut, ref, at, areas: ["EH14"], sectors: ["EH14 2"], rough: false, listed: false, ...x });
+const box4 = [0, 0, 4, 0, 4, 4, 0, 4], hole = [1, 1, 2, 1, 2, 2, 1, 2];
+await open({ received: null }); check(!R.getElementById("pc-map"), "no list yet: no map");
+map = new Error("no <b>map");
+await open({ received: "2026-12-26T13:00:00+00:00" });
+check(/no <b>map/.test(R.getElementById("pc-map").textContent) && !q("svg").length, "the map cannot be had: why, as written");
+const tries = asks(); show("powercuts"); await sleep(20); check(asks() === tries, "and not asked for again at once");
+el._pcFailed = 0;
+map = { home: true, outline: { coast: [[-50, 0, 50, 5]], borders: [[-20, -20, 20, -20]], places: [["Ham<b>let", 3, 3, 1], ["Faraway", 900, 900, 1]] }, shapes: { "EH14 2": [box4, hole], "G1 1": [[-60, 0, -62, 0, -62, 3]] },
+  cuts: [mc("M1", [2, 1], { listed: true }), mc("F<2>", [-61, 1], { where: evil, sectors: ["G1 1"], rough: true }), mc("P3", [5, 5], { planned: true, sectors: ["EH14 2", "XX1 1"] }), mc("L4", null, { sectors: [] })] };
+show("powercuts"); check(/Loading the map/.test(text()) || /no <b>map/.test(text()), "while it is fetched"); await sleep(20);
+check(q(".pcpin").length === 1 && q(".mhome").length === 1 && q("#pc-areas path").length === 1 && !/no <b>map/.test(text()), "only what the tab shows to begin with: its pin, its area, and the home");
+check((q("#pc-areas path")[0].getAttribute("d").match(/Z/g) || []).length === 2 && q("#pc-areas")[0].getAttribute("fill-rule") === "evenodd", "an area with its hole");
+check([...q(".mtowns text")].map((t) => t.textContent).join() === "Ham<b>let", "towns on the map, escaped; those off it not");
+const n0 = asks(); el._render(); await sleep(20); check(asks() === n0, "the same list: not asked for again");
+check(act("everyone").textContent === "Show all of the operator's cuts (4)" && act("everyone").getAttribute("aria-pressed") === "false" && !/without a place/.test(text()), "the button for all of the operator's");
+press(act("everyone"));
+check(q(".pcpin").length === 3 && /without a place that can be shown on the map: 1/.test(text()) && /gives postcodes and no place/.test(text()) && act("everyone").textContent === "Show only those for this page (1)", "all of them: three pins, one cut without a place");
+check(q("#pc-areas path").length === 2 && !R.querySelector("i.evil") && [...q(".pcpin")].some((p) => p.getAttribute("aria-label").includes("F<2>")), "areas of faults and of planned work; the operator's words escaped");
+check([...q(".pcpin")].map((p) => p.dataset.i).join() === "2,0,1" && q(".pcpin rect").length === 1 && q(".pcpin circle").length === 2, "faults on top of planned work, and another mark");
+const pin = (i) => R.querySelector(`#pc-map .pcpin[data-i="${i}"]`);
+press(pin(1));
+check(q("[data-cut]").length === 1 && q("[data-cut]")[0].dataset.cut === "F<2>" && pin(1).getAttribute("aria-pressed") === "true" && [...q(".pcpin")].pop() === pin(1) && q("#pc-areas path").length === 3, "a pin chosen: its cut below, on top, its area stronger");
+pin(0).dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true, composed: true }));
+check(q("[data-cut]")[0].dataset.cut === "M1", "with the keyboard too");
+press(pin(1));
+const km = () => +/(\d+) km/.exec([...q("svg > g:last-of-type text")].pop().textContent)[1], was = km();
+for (let i = 0; i < 9; i++) if (!act("zoom", "in").disabled) press(act("zoom", "in"));
+check(act("zoom", "in").disabled && km() < was && pin(1) && /translate\(300 300\)/.test(pin(1).getAttribute("transform")) && !q(".mhome").length && q(".pcpin").length === 1, "nearer, around the one chosen");
+press(act("zoom", "fit")); check(km() === was && !act("zoom", "in").disabled, "all of it again");
+for (let i = 0; i < 5; i++) if (!act("zoom", "out").disabled) press(act("zoom", "out"));
+check(act("zoom", "out").disabled && km() > was, "further out, to an end");
+press(act("zoom", "fit")); map.cuts.reverse(); await open({ received: "2026-12-26T14:00:00+00:00" });
+check(asks() > n0 && q("[data-cut]")[0].dataset.cut === "F<2>", "another list: asked for, and the one chosen still is");
+press(pin(2)); check(!q("[data-cut]").length, "chosen again: put away");
+press(pin(2)); map.cuts = map.cuts.filter((c) => c.ref !== "F<2>"); await open({ received: "2026-12-26T14:30:00+00:00" }); check(!q("[data-cut]").length && q("svg").length === 1, "the one chosen is over: none is");
+press(act("everyone")); map = { ...map, home: false, cuts: [] }; await open({ received: "2026-12-26T15:00:00+00:00" });
+check(!act("everyone") && !q(".pcpin").length && !q(".mhome").length && /There are no cuts to show/.test(text()) && q("svg").length === 1, "an empty list: said, with no button for more");
+map = { ...map, cuts: [mc("A", [1, 1]), mc("B", [3, 3])] }; await open({ received: "2026-12-26T16:00:00+00:00" });
+check(/There are no cuts to show/.test(text()) && q("svg").length === 1 && act("everyone"), "none for this page, and no home: still a map");
+press(act("everyone")); check(q(".pcpin").length === 2 && !/There are no cuts/.test(text()), "and all of them when asked for");
 el.remove();
 console.log(failures ? `${failures} FAILED` : "all ok"); process.exit(failures ? 1 : 0);

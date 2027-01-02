@@ -1672,6 +1672,11 @@ Islands.
   central southern England, and SP Energy Networks' central and southern Scotland or Merseyside, Cheshire, north and mid Wales. The
   list of every cut then holds that part only, and the number of cuts shown is that part's too. A cut for your own postcode always shows, and so
   does one the operator gives no postcode for.
+- **A map** (#1430) shows the cuts of the page: a pin for each, faults red and planned work blue, with the **postcode areas** they are in
+  (such as EH14 2) shaded. **Show all of the operator's cuts** puts its whole list on the map, whatever your postcode and the part
+  chosen. Choose a pin to see that cut, and zoom in on it. Pins are where the operator says the cut is; SP Energy Networks gives
+  postcodes only, so its pins are in the middle of them. A shaded area has at least one listed postcode in it: not every home there is
+  off, and its edges are about right, not exact. The map is drawn by HomePower from files it brings: no map service is asked.
 - The list comes straight from the operator, with no service in between. Its whole list is read and searched here, so your
   postcode is not sent; it is also left out of the debug file, the diagnostics download and a setup copy.
 - It is read at most **once an hour**. **Refresh now**, on the tab and in Settings, reads it at once, at most **once a minute**.
@@ -1679,7 +1684,10 @@ Islands.
 - Being listed does not always mean your home is off, and small cuts may not be listed. No power and nothing listed: call **105**.
 - It informs only: no battery is charged or held because of it. For that, see [Planned power cuts](#advice-and-extras-optional) and backup mode.
 
-UK Power Networks' list is its [Live Faults](https://ukpowernetworks.opendatasoft.com/explore/dataset/ukpn-live-faults/) open data (CC BY 4.0).
+UK Power Networks' list is its [Live Faults](https://ukpowernetworks.opendatasoft.com/explore/dataset/ukpn-live-faults/) open data (CC BY 4.0). The postcode areas are made from
+Ordnance Survey's [Code-Point Open](https://osdatahub.os.uk/downloads/open/CodePointOpen) (Open Government Licence): contains OS data © Crown
+copyright and database right 2026, Royal Mail data © Royal Mail copyright and database right 2026, and National Statistics data © Crown
+copyright and database right 2026.
 
 **On your phone:** [NaePower](https://play.google.com/store/apps/details?id=net.galcomp.naepower), a free app by the author of HomePower,
 shows current and past power cuts across the UK on a map, with the weather and live lightning: on

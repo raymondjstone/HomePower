@@ -40,7 +40,7 @@ const el = document.createElement("homepower-panel"); document.body.appendChild(
 el._reloadPage = () => {};        // (data from another version asks for a reload: there is no page to reload here)
 el.hass = { states: {}, config: { time_zone: "Europe/London" }, locale: { language: "en" },
   callWS: async (m) => (m.type === "homepower/get" ? clone(get) : m.type === "homepower/diagnostics" ? clone(DIAG) : m.type === "homepower/device/details" ? clone(DETAILS)
-    : m.type === "homepower/preview" ? clone(payload.preview) : m.type === "homepower/tariffs/compare" ? clone(payload.tariffs)
+    : m.type === "homepower/powercuts/map" ? clone(payload.powercuts_map) : m.type === "homepower/preview" ? clone(payload.preview) : m.type === "homepower/tariffs/compare" ? clone(payload.tariffs)
     : m.type === "homepower/backups" ? { backups: [{ name: "homepower-2026-12-15.json", size: 100 }] } : {}),
   connection: { subscribeMessage: () => Promise.resolve(() => {}) } };
 await wait(300);

@@ -7,7 +7,9 @@ Each operator puts its whole list of current cuts, planned and not, on its own p
 and the home's postcode is looked for in it here, so the postcode is never sent. Every list is turned into the same rows:
 
     ref, planned, state ("fault" | "planned" | "on_way" | "on_site"), where, reported / start / fix (UTC, ISO), customers,
-    message, postcodes (whole ones, "EH142BN") and areas (the outward codes of all of them, "EH14")
+    message, postcodes (whole ones, "EH142BN"), areas (the outward codes of all of them, "EH14"),
+    sectors (those with their next digit too, "EH14 2") and at ([latitude, longitude]; None:
+    not said, which is every cut of Scottish Power's. Its postcodes say about where: middles, #1430)
 
 A list that is not what the operator usually sends raises ValueError: read as "no cuts" it would say all is well."""
 from __future__ import annotations
@@ -16,6 +18,7 @@ import csv
 import html
 import io
 import json
+import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -95,6 +98,7 @@ ELSEWHERE = {"IM": "the Isle of Man", "BT": "Northern Ireland", "JE": "Jersey", 
 
 _FULL = re.compile(r"[A-Z]{1,2}\d[A-Z\d]?\d[A-Z]{2}", re.ASCII)
 _OUT = re.compile(r"[A-Z]{1,2}\d[A-Z\d]?", re.ASCII)
+_SECTOR = re.compile(r"[A-Z]{1,2}\d[A-Z\d]? \d", re.ASCII)
 _OVER = "There was a fault in your area which has now been resolved"
 
 
@@ -109,19 +113,29 @@ def postcode(v: Any) -> str:
     return f"{p[:-3]} {p[-3:]}"
 
 
-def _places(raw: Any) -> tuple[list[str], list[str]]:
-    """An operator's postcodes: (the whole ones, every outward code among them). Lists hold parts too: 'SY13', 'PE34 3'."""
+def sector(whole: str) -> str:
+    """'EH142BN' or 'EH14 2BN' -> 'EH14 2'."""
+    p = whole.replace(" ", "")
+    return f"{p[:-3]} {p[-3:-2]}"
+
+
+def _places(raw: Any) -> tuple[list[str], list[str], list[str]]:
+    """An operator's postcodes: (the whole ones, every outward code among them, every sector). Lists hold parts too: 'SY13', 'PE34 3'."""
     whole: set[str] = set()
     areas: set[str] = set()
+    sectors: set[str] = set()
     for one in raw.split(",") if isinstance(raw, str) else raw if isinstance(raw, list) else []:
         text = str(one or "").strip().upper()
         p = re.sub(r"\s", "", text)
         if _FULL.fullmatch(p):
             whole.add(p)
             areas.add(p[:-3])
+            sectors.add(sector(p))
         elif _OUT.fullmatch(out := (text.split() or [""])[0]):
             areas.add(out)
-    return sorted(whole), sorted(areas)
+            if _SECTOR.fullmatch(part := " ".join(text.split())):
+                sectors.add(part)
+    return sorted(whole), sorted(areas), sorted(sectors)
 
 
 # ---------------------------------------------------------------- reading the lists
@@ -169,11 +183,34 @@ def _count(*vals: Any) -> int | None:
     return None
 
 
+def in_gb(lat: float, lon: float) -> bool:
+    """On a map of Great Britain (roughly)?"""
+    return 49.5 <= lat <= 61.5 and -9.0 <= lon <= 2.5
+
+
+def central(*points: tuple[Any, Any]) -> list[float] | None:
+    """The one of a cut's places nearest to the middle of them all (the middle itself may be out at sea); None for none that can be."""
+    good = []
+    for a, b in points:
+        try:
+            if in_gb(lat := float(a), lon := float(b)):
+                good.append((lat, lon))
+        except (TypeError, ValueError, OverflowError):
+            continue
+    if not good:
+        return None
+    lat, lon = (sum(p[i] for p in good) / len(good) for i in (0, 1))
+    wide = math.cos(math.radians(lat))
+    best = min(good, key=lambda p: math.hypot(p[0] - lat, (p[1] - lon) * wide))
+    return [round(best[0], 4), round(best[1], 4)]
+
+
 def _cut(ref: Any, planned: bool, places: Any, state: str = "", where: Any = "", reported: str | None = None, start: str | None = None,
-         fix: str | None = None, customers: int | None = None, message: Any = "") -> Cut:
-    whole, areas = _places(places)
+         fix: str | None = None, customers: int | None = None, message: Any = "", at: list[float] | None = None) -> Cut:
+    whole, areas, sectors = _places(places)
     return {"ref": str(ref or "")[:60], "planned": planned, "state": state or ("planned" if planned else "fault"), "where": _text(where)[:120],
-            "reported": reported, "start": start, "fix": fix, "customers": customers, "message": _text(message), "postcodes": whole, "areas": areas}
+            "reported": reported, "start": start, "fix": fix, "customers": customers, "message": _text(message), "postcodes": whole, "areas": areas,
+            "sectors": sectors, "at": at}
 
 
 def _decoded(raw: bytes) -> str:
@@ -207,7 +244,7 @@ def _ssen(pages: list[bytes]) -> list[Cut]:
         planned, at = r.get("type") == "PSI", _when(r.get("loggedAt"))       # (planned work is "logged" at the time it begins)
         out.append(_cut(r.get("reference"), planned, r.get("affectedAreas"), "on_site" if r.get("engineerOnSiteTime") else "", r.get("name"),
                         None if planned else at, at if planned else None, _when(r.get("estimatedRestoration")), _count(r.get("affectedCustomerCount")),
-                        r.get("message")))
+                        r.get("message"), central((r.get("latitude"), r.get("longitude")))))
     return out
 
 
@@ -240,11 +277,13 @@ def _ukpn(pages: list[bytes]) -> list[Cut]:
         if kind in ("Multiple", "Restored") or r.get("restoreddatetime"):
             continue                   # ("Multiple" only groups others that are in the list themselves)
         planned = kind == "Planned"
+        point = p if isinstance(p := r.get("geopoint"), dict) else {}
         places = ";".join(str(r.get(k) or "") for k in ("fullpostcodedata", "postcodesaffected")).split(";")
         out.append(_cut(r.get("incidentreference"), planned, places, "", "", _when(r.get("creationdatetime")),
                         _when(r.get("planneddate")) if planned else None, _when(r.get("estimatedrestorationdate")),
                         _count(r.get("nocustomeraffected"), r.get("noplannedcustomers")),
-                        r.get("plannedincidentreason" if planned else "incidentcategorycustomerfriendlydescription") or r.get("mainmessage")))
+                        r.get("plannedincidentreason" if planned else "incidentcategorycustomerfriendlydescription") or r.get("mainmessage"),
+                        central((point.get("lat"), point.get("lon")))))
     return out
 
 
@@ -264,24 +303,26 @@ def _ng(pages: list[bytes]) -> list[Cut]:
         planned = str(r.get("Planned") or "").strip().lower() == "true"       # (not said: a fault, the one not to play down)
         begun = _when(r.get("Start Time"))
         out.append(_cut(r.get("Incident ID"), planned, r.get("Postcodes"), _NG_STATE.get(crew, ""), r.get("Region"), None if planned else begun,
-                        begun if planned else None, _when(r.get("ETR")), off, str(r.get("Category") or "").capitalize().replace("Lv ", "LV ").replace("Hv ", "HV ")))
+                        begun if planned else None, _when(r.get("ETR")), off, str(r.get("Category") or "").capitalize().replace("Lv ", "LV ").replace("Hv ", "HV "),
+                        central((r.get("Location Latitude"), r.get("Location Longitude")))))
     return out
 
 
 def _npg(pages: list[bytes]) -> list[Cut]:
-    by_ref: dict[str, tuple[dict[str, Any], list[Any]]] = {}      # a row for each postcode of a cut
+    by_ref: dict[str, tuple[dict[str, Any], list[dict[str, Any]]]] = {}      # a row for each postcode of a cut
     for r in _rows(read_json(pages[0])):
-        by_ref.setdefault(str(r.get("Reference") or r.get("ID") or ""), (r, []))[1].append(r.get("Postcode"))    # (no reference: each on its own)
+        by_ref.setdefault(str(r.get("Reference") or r.get("ID") or ""), (r, []))[1].append(r)    # (no reference: each on its own)
     out = []
-    for ref, (r, places) in by_ref.items():
+    for ref, (r, each) in by_ref.items():
         if _OVER in str(r.get("Reason")):
             continue
         planned, stage = "Planned" in str(r.get("NatureOfOutage")), _count(r.get("CustomerStageSequence")) or 0
         state = "" if planned else "on_way" if stage == 3 else "on_site" if 4 <= stage <= 7 else ""
         at = _when(r.get("LoggedTime"))        # planned work is "logged" at the time it begins, which can be still to come
-        out.append(_cut(ref, planned, places, state, r.get("Area"), None if planned else at, at if planned else None, _when(r.get("EstimatedTimeTillResolution")),
+        out.append(_cut(ref, planned, [x.get("Postcode") for x in each], state, r.get("Area"), None if planned else at, at if planned else None, _when(r.get("EstimatedTimeTillResolution")),
                         _count(r.get("TotalConfirmedPowercut"), r.get("TotalPredictedPowercut")),
-                        " ".join(str(r[k]) for k in ("Reason", "CustomerStageSequenceMessage") if r.get(k))))
+                        " ".join(str(r[k]) for k in ("Reason", "CustomerStageSequenceMessage") if r.get(k)),
+                        central(*((x.get("Lat"), x.get("Lng")) for x in each))))
     return out
 
 
@@ -292,11 +333,13 @@ def _enw(pages: list[bytes]) -> list[Cut]:
         if _OVER in str(r.get("AdditionalFaultInfo")):
             continue
         planned, status = r.get("faultType") == "Planned Work", r.get("faultStatus")
+        point = p if isinstance(p := r.get("outageCentrePoint"), dict) else {}
         state = "on_site" if status == "We're on site" else "on_way" if status == "Team on their way" and not planned else ""
         # planned work is dated, with no hour (sent as midnight): shown as the day
         at = str(r["date"])[:10] if planned and str(r.get("date")).endswith("T00:00:00") else _when(r.get("date"))
         out.append(_cut(r.get("faultNumber"), planned, r.get("AffectedPostcodes"), state, r.get("region"), None if planned else at, at if planned else None,
-                        _when(r.get("estimatedTimeOfRestoration")), _count(r.get("consumersOff")), r.get("AdditionalFaultInfo")))
+                        _when(r.get("estimatedTimeOfRestoration")), _count(r.get("consumersOff")), r.get("AdditionalFaultInfo"),
+                        central((point.get("lat"), point.get("lng")))))
     return out
 
 
@@ -361,6 +404,9 @@ def stored(raw: Any) -> dict[str, dict[str, Any]]:
             continue
         cuts = r.get("cuts")
         ok = isinstance(r.get("received"), (int, float)) and isinstance(cuts, list) and all(isinstance(c, dict) and keys <= set(c) for c in cuts)
+        for c in cuts if ok and isinstance(cuts, list) else []:
+            c.setdefault("at", None)         # (kept by a version from before the map)
+            c.setdefault("sectors", sorted({sector(str(p)) for p in c["postcodes"]}))
         out[dno] = {"asked": float(r["asked"]), "received": float(r["received"]) if ok else None, "error": str(r.get("error") or ""),
                     "cuts": cuts if ok else []}
     return out

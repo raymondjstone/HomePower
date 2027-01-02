@@ -54,7 +54,7 @@ const tabs = [...R.querySelectorAll("[data-tab]")].map((b) => b.dataset.tab);
 check(tabs.indexOf("lightning") === tabs.indexOf("weather") + 1 && tabs.includes("weather"), "on: the tab, just after Weather");
 check(/Lightning in the last hour/.test(text()) && /\(Blitzortung\)about 18 km to the north-west, at 01-01-2027 11:31\. Strikes in the last hour: 4/.test(text()) && /\(satellite\)about 21 km to the south-west, between 01-01-2027 11:20 and 01-01-2027 11:25/.test(text()), "the nearest from each source, apart");
 check(JSON.stringify(asked) === "[true]" && R.querySelectorAll("#lt-strikes path").length === full.strikes.length && full.strikes.length === 1 && R.querySelectorAll("#lt-flashes rect").length === full.flashes.length && full.flashes.length === 2, "the map: asked for once, each strike and each flash on it");
-check(R.getElementById("lt-coast").getAttribute("d").length > 500 && R.querySelector("#lt-towns"), "with the coast");
+check(R.querySelector(".mcoast").getAttribute("d").length > 500 && R.querySelector(".mtowns"), "with the coast");
 const num = (q, a) => +R.querySelector(q).getAttribute(a), ring = () => num("#lt-within", "r");
 check(Math.abs(ring() - 30 * 6) < 0.1, "the distance for messages as a ring, to scale: 30 of the 50 km shown");
 const [fx, fy] = full.flashes[0], rect = R.querySelector("#lt-flashes rect");
@@ -62,23 +62,23 @@ check([...R.querySelectorAll("#lt-flashes rect")].some((r) => Math.abs(+r.getAtt
 check(/Lightning strikes by Blitzortung\.org and contributors \(CC BY-SA 4\.0\)/.test(text()) && [...R.querySelectorAll("main a")].map((a) => a.href).join() === "https://www.blitzortung.org/,https://view.eumetsat.int/" && /not a safety warning/.test(text()), "both sources credited, and that it is no safety warning");
 await show("lightning"); check(asked.length === 1, "drawn again with nothing new: not asked again");
 await click('[data-act="lightning-zoom"][data-km="200"]');
-check(Math.abs(ring() - 45) < 0.1 && R.querySelector('[data-km="200"]').getAttribute("aria-pressed") === "true" && asked.length === 1 && [...R.querySelectorAll("#lt-towns text")].some((t) => t.textContent === "Glasgow"), "another zoom: drawn from what is here, with its towns");
+check(Math.abs(ring() - 45) < 0.1 && R.querySelector('[data-km="200"]').getAttribute("aria-pressed") === "true" && asked.length === 1 && [...R.querySelectorAll(".mtowns text")].some((t) => t.textContent === "Glasgow"), "another zoom: drawn from what is here, with its towns");
 await click('[data-act="lightning-satellite"]');
 check(!R.querySelector("#lt-flashes rect") && R.querySelectorAll("#lt-strikes path").length === 1 && /Show satellite flashes/.test(text()), "the satellite's flashes hidden, the strikes left");
 await click('[data-act="lightning-satellite"]'); check(R.querySelectorAll("#lt-flashes rect").length === 2, "and back");
 
 answer = { ...full, flashes: [[10, 0, 3], [20, 0, 40], [30, 0, 100], [299, 299, 5]], strikes: [[0, 10, 14], [0, 20, 15], [0, 30, 60]] };
 view({ rev: "b" }); await show("lightning");
-check(JSON.stringify(asked) === "[true,false]" && R.getElementById("lt-coast").getAttribute("d").length > 500, "something new: asked for, the coast kept");
+check(JSON.stringify(asked) === "[true,false]" && R.querySelector(".mcoast").getAttribute("d").length > 500, "something new: asked for, the coast kept");
 check([...R.querySelectorAll("#lt-flashes rect")].map((r) => r.getAttribute("fill")).join() === "#7e8a97,#f57c00,#d32f2f" && [...R.querySelectorAll("#lt-strikes path")].map((r) => r.getAttribute("fill")).join() === "#7e8a97,#f57c00,#d32f2f", "coloured by age, the newest on top, none outside the map");
 view({ rev: "b", place: 2 }); await show("lightning"); check(asked[2] === true && asked.length === 3, "the home moved: another coast");
 answer = new Error("no <b>luck</b>"); view({ rev: "c", place: 2 }); await show("lightning");
-check(/no <b>luck<\/b>/.test(text()) && R.querySelector("#lt-coast"), "a failure is said, over the map as it was");
+check(/no <b>luck<\/b>/.test(text()) && R.querySelector(".mcoast"), "a failure is said, over the map as it was");
 await show("lightning"); check(asked.length === 4, "and not asked again at once");
 answer = full; el._ltFailed = 0; await show("lightning"); check(asked.length === 5 && !/luck/.test(text()), "then it is well again");
 answer = { ...full, outline: { coast: [], borders: [], places: [["<img src=x>", 60, 60, 1], ["Hidden", 61, 60, 2], ["Edge", 190, 50, 3], ["Far", 400, 0, 0]] } };
 view({ place: 3, rev: "d" }); await show("lightning");
-const names = [...R.querySelectorAll("#lt-towns text")];
+const names = [...R.querySelectorAll(".mtowns text")];
 check(names.map((t) => t.textContent).join() === "<img src=x>,Edge" && !R.querySelector("main img") && names[1].getAttribute("text-anchor") === "end", "town names: escaped, none over another, none outside, turned inwards at the edge");
 
 view({ near: null, strike: null, strikes: 0 }); await show("lightning");

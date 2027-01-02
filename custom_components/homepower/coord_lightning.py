@@ -14,7 +14,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import LIGHTNING_KEY, STORAGE_VERSION
 from .coord_base import _LOGGER
-from .core import lightning as lt
+from .core import lightning as lt, localmap
 from .drivers.local_http import err_words
 
 if TYPE_CHECKING:
@@ -176,13 +176,13 @@ class LightningMixin:
         hits = [(s.near.km, s.near.wind, s.at) for s in self._lt_slots if s.near is not None and s.at + lt.SLOT_S > now - 3600]
         near = min(hits, default=None)
         strikes = [s for s in self._lt_strikes(home, now) if s[2] > now - 3600]
-        close = min(strikes, key=lambda s: lt.km_to(home, s[0], s[1]), default=None)
+        close = min(strikes, key=lambda s: localmap.km_to(home, s[0], s[1]), default=None)
         return {"km": self.settings.lightning_km, "notify": self.settings.lightning_notify, "map_km": lt.MAP_KM, "site": lt.SITE, "blitz_site": lt.BLITZ_SITE,
                 "seen": lt.seen(home), "until": local(self._lt_last + lt.SLOT_S if self._lt_last is not None else None), "error": self._lt_error, "asked": local(self._lt_asked),
                 "old": self._lt_last is None or now - self._lt_last - lt.SLOT_S > lt.OLD_S,
                 "near": None if near is None else {"km": round(near[0]), "wind": near[1], "from": local(near[2]), "to": local(near[2] + lt.SLOT_S)},
                 "blitz": bool(self.hass.config_entries.async_entries(lt.BLITZ)), "strikes": len(strikes),
-                "strike": None if close is None else {"km": round(lt.km_to(home, close[0], close[1])), "wind": lt.wind(home, close[0], close[1]), "at": local(close[2])},
+                "strike": None if close is None else {"km": round(localmap.km_to(home, close[0], close[1])), "wind": lt.wind(home, close[0], close[1]), "at": local(close[2])},
                 "place": self._lt_place[1],                     # another one: the home is somewhere else (not said where: this may be shared)
                 "rev": f"{self._lt_last} {len(strikes)} {strikes[0][2] if strikes else 0}"}      # another one: the map is to be asked for again
 
@@ -191,7 +191,7 @@ class LightningMixin:
         now, home = _time.time(), self._lt_at()
 
         def placed(rows: list[list[float]]) -> list[list[float]]:
-            return [[*(round(v, 1) for v in lt.offset(home, a, b)), max(0, round((now - t) / 60))] for a, b, t in rows]
+            return [[*(round(v, 1) for v in localmap.offset(home, a, b)), max(0, round((now - t) / 60))] for a, b, t in rows]
 
         on = self.settings.lightning
         out: dict[str, Any] = {"flashes": placed(lt.latest_cells(self._lt_slots)) if on else [], "strikes": placed(self._lt_strikes(home, now)) if on else []}

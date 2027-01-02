@@ -122,6 +122,10 @@ const { areas: _areas, ...mine } = CUTS[0];
 lv.powercuts = { dno: "SP", name: "SP Energy Networks", site: "https://powercuts.spenergynetworks.co.uk/", postcode: "EH14 2BN", received: at(12), asked: at(12), next: at(-48), manual_from: at(11),
   error: "", busy: false, status: "cut", old: false, total: CUTS.length + 5, cuts: [mine], near: [], near_count: 0, all: CUTS, part: "central and southern Scotland" };
 
+// its map: where those cuts are, and the real shapes of their postcode areas (#1430)
+const SHOT = JSON.parse(fs.readFileSync(path.join(HERE, "payload.json"), "utf8")).powercuts_shot;
+const PCMAP = { ...SHOT, cuts: SHOT.cuts.map((c) => ({ ...c, ...CUTS.find((x) => x.ref === c.ref) })) };
+
 // the Weather tab: made-up warnings of a made-up service (#1358)
 const wx = (id, level, type, event, begin, end, x) => ({ id, level, type, event, headline: "", sender: "Example Weather Service", updated: false, height: false, sent: at(200), onset: at(begin), expires: at(end), begun: begin > 0,
   where: ["Edinburgh", "East Lothian", "Fife"], where_more: 0, description: "", instruction: "", impacts: [], web: "https://www.meteoalarm.org/", ...x });
@@ -167,8 +171,9 @@ const page_html = `<!doctype html><html style="${THEME}"><body style="margin:0;b
   const IHD = ${JSON.stringify(IHD)};
   const RESERVES = ${JSON.stringify(RESERVES)};
   const LIGHTNING = ${JSON.stringify(LIGHTNING)};
+  const PCMAP = ${JSON.stringify(PCMAP)};
   const reply = (m) => m.type === "recorder/statistics_during_period" ? stats(m)
-    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD, "homepower/reserves": RESERVES, "homepower/lightning/map": LIGHTNING }[m.type] ?? null);
+    : ({ "homepower/get": demo.get, "homepower/diagnostics": demo.diag, "homepower/preview": demo.preview, "homepower/tariffs/compare": demo.tariffs, "homepower/backups": { backups: [] }, "homepower/ihd": IHD, "homepower/reserves": RESERVES, "homepower/lightning/map": LIGHTNING, "homepower/powercuts/map": PCMAP }[m.type] ?? null);
   await import("/homepower-panel.js?v=shots");
   const el = document.createElement("homepower-panel"); document.body.appendChild(el);
   el.hass = { states: {}, language: "en-GB", config: { time_zone: "Europe/London" }, callWS: async (m) => JSON.parse(JSON.stringify(reply(m))),
@@ -217,7 +222,7 @@ await shot("flow", "flow.png", 1100);
 await shot("meters", "meters.png", 800);
 await shot("sockets", "sockets.png", 900);
 await shot("ihd", "ihd.png", 1000);
-await shot("powercuts", "powercuts.png", 1600);
+await shot("powercuts", "powercuts.png", 2000);
 await shot("weather", "weather.png", 1000);
 await page.evaluate(() => { window.__panel._ltKm = 100; });
 await shot("lightning", "lightning.png", 1300);

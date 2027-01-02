@@ -9,7 +9,7 @@ const MY_TAG = new URLSearchParams(V).get("v") || "";
 // A tag is the version and a hash of the files. The same files under another version label (a beta made a release) are not older.
 const filesOf = (tag) => String(tag).split("-").pop();
 const LIVE_FRESH_MS = 60000;      // live updates come every cycle (10 s): none for this long and the page has no current reading
-const FILES = ["overview", "charts", "schedules", "inverters", "reserve", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "powercuts", "weather", "lightning", "help"];
+const FILES = ["overview", "charts", "schedules", "inverters", "reserve", "details", "plan", "insights", "diag", "settings", "history", "flow", "meters", "sockets", "ihd", "map", "powercuts", "weather", "lightning", "help"];
 // The parts are fetched in the background: the panel element exists at once and shows a loading page with the sidebar
 // button, instead of Home Assistant showing a blank page until every file has arrived.
 let U, MODES, SERIES, DAYS, esc, fmtW, fmtKwh, slug, CSS, _t, en;
@@ -754,7 +754,7 @@ ${esc(where)}</pre></div>`;
       if (main && !main.disabled) main.click();
       return;
     }
-    if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button" && t.dataset.act) { e.preventDefault(); t.click(); }
+    if ((e.key === "Enter" || e.key === " ") && t && t.getAttribute && t.getAttribute("role") === "button" && t.dataset.act) { e.preventDefault(); if (t.click) t.click(); else t.dispatchEvent(new MouseEvent("click", { bubbles: true, composed: true })); }      // (a map's pin has no click())
   }
 
   // A number the browser cannot read ("1e", or "0,25" where it wants a point) or half a time ("07:--") comes to the page as an empty box: saving would
@@ -1057,6 +1057,9 @@ ${esc(where)}</pre></div>`;
       case "settings-sub": return this._settingsSub(id);
       case "settings-found": return this._settingFound(t.dataset.k, t.dataset.i);
       case "powercuts-refresh": return this._pcRefresh(t);
+      case "powercuts-everyone": return this._pcEveryone();
+      case "powercuts-pin": return this._pcPick(+t.dataset.i);
+      case "powercuts-zoom": return this._pcZoomBy(+t.dataset.by);
       case "warnings-refresh": return this._wxRefresh(t);
       case "lightning-zoom": return this._ltZoom(+t.dataset.km);
       case "lightning-satellite": return this._ltToggle();

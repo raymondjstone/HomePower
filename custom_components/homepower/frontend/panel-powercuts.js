@@ -65,6 +65,69 @@ export default (U) => {
       ${c.message ? `<p style="margin:8px 0 0">${esc(c.message)}</p>` : ""}</div>`;
   },
 
+  // ---- the map (#1430): a pin for each cut and the postcode sectors it is in, asked for while the tab is open, when there is another list
+  async _pcLoad(v) {
+    const now = Date.now(), rev = JSON.stringify([v.dno, v.received, v.postcode, v.part, !!v.all]);
+    if (this._pcAsking || this._pcRev === rev || now - (this._pcFailed || 0) < 10000) return;
+    this._pcAsking = true;
+    try {
+      const was = this._pcMap?.cuts[this._pcSel]?.ref;
+      const got = await this._hass.callWS({ type: "homepower/powercuts/map" });
+      this._pcMap = got && got.cuts ? got : null;
+      this._pcSel = this._pcMap && was ? this._pcMap.cuts.findIndex((c) => c.ref === was) : -1;      // the one chosen stays chosen
+      this._pcRev = rev; this._pcMapErr = "";
+    } catch (e) { this._pcFailed = now; this._pcMapErr = U.errText(e); }
+    this._pcAsking = false;
+    if (this.tab === "powercuts") this._render();
+  },
+
+  _pcEveryone() { this._pcEvery = !this._pcEvery; this._pcZoom = 0; this._pcSel = -1; this._render(); },
+  _pcPick(i) { this._pcSel = this._pcSel === i ? -1 : i; this._render(); },
+  _pcZoomBy(by) { this._pcZoom = by ? Math.max(-2, Math.min(6, (this._pcZoom || 0) + by)) : 0; this._render(); },
+
+  _pcDraw(shown) {
+    const m = this._pcMap, sel = m.cuts[this._pcSel], zoom = this._pcZoom || 0;
+    const pts = shown.map(([c]) => c.at).filter(Boolean), all = m.home && !this._pcEvery ? [[0, 0], ...pts] : pts.length ? pts : [[0, 0]];
+    const [x0, x1, y0, y1] = [0, 1].flatMap((n) => [Math.min(...all.map((p) => p[n])), Math.max(...all.map((p) => p[n]))]);
+    const mid = zoom > 0 && sel && sel.at ? sel.at : [(x0 + x1) / 2, (y0 + y1) / 2];      // nearer, with one chosen: around that one
+    const R = Math.max(pts.length ? 8 : 25, Math.max(x1 - x0, y1 - y0) * 0.6) / 2 ** zoom, V = this._mapView({ cx: mid[0], cy: mid[1], R }), { X, Y, inside } = V;
+    const color = (c) => (c.planned ? "var(--hp-auto)" : "var(--hp-err)");
+    // each sector once for the faults and once for planned work, however many cuts are in it; the chosen cut's stand out
+    const area = (cuts, fill, o) => {
+      const d = [...new Set(cuts.flatMap((c) => c.sectors))].map((s) => this._mapShape(m.shapes[s] || [], V)).join("");
+      return d ? `<path d="${d}" fill="${fill}" fill-opacity="${o}" stroke="${fill}" stroke-width="${o > 0.3 ? 2.5 : 1}"/>` : "";
+    };
+    const cuts = shown.map(([c]) => c), areas = area(cuts.filter((c) => c.planned), "var(--hp-auto)", 0.2) + area(cuts.filter((c) => !c.planned), "var(--hp-err)", 0.22) + (sel ? area([sel], color(sel), 0.4) : "");
+    // planned work first, then faults, the chosen one last: the last drawn is on top
+    const rank = ([c]) => (c === sel ? 2 : c.planned ? 0 : 1);
+    const pins = shown.filter(([c]) => c.at && inside(...c.at)).sort((a, b) => rank(a) - rank(b)).map(([c, i]) => {
+      const label = esc([c.planned ? _t("powercuts.planned") : _t("powercuts.unplanned"), c.where, c.areas.join(", "), c.ref].filter(Boolean).join(" - ")), s = c === sel ? 1.4 : 1;
+      return `<g class="pcpin" transform="translate(${X(c.at[0])} ${Y(c.at[1])}) scale(${s})" data-act="powercuts-pin" data-i="${i}" role="button" tabindex="0" aria-pressed="${c === sel}" aria-label="${label}" style="cursor:pointer"><title>${label}</title>
+        <path d="M0 0C-2-7-9-11-9-18a9 9 0 0 1 18 0C9-11 2-7 0 0z" fill="${color(c)}" stroke="var(--card-background-color)" stroke-width="1.5"/>${c.planned ? `<rect x="-3" y="-21" width="6" height="6" fill="var(--card-background-color)"/>` : `<circle cy="-18" r="3.4" fill="var(--card-background-color)"/>`}</g>`;
+    }).join("");
+    const home = m.home && inside(0, 0), hx = X(0), hy = Y(0);
+    const bar = [1, 2, 5, 10, 20, 50, 100, 200].filter((n) => n <= R * 0.6).pop() || 1;
+    return this._mapFrame(_t("powercuts.map_label"), "group", `<g id="pc-areas" fill-rule="evenodd" stroke-linejoin="round">${areas}</g>${this._mapLines(m.outline, V)}
+      ${this._mapTowns(m.outline, V, home ? [[hx - 14, hy - 14, hx + 14, hy + 14]] : [])}${home ? this._mapHome(hx, hy) : ""}<g id="pc-pins">${pins}</g>
+      <g stroke="var(--primary-text-color)" stroke-width="2" fill="none"><path d="M12 582v6h${(bar * V.k).toFixed(1)}v-6"/><text x="16" y="580" font-size="12" stroke="none" fill="var(--primary-text-color)">${bar} km</text></g>`);
+  },
+
+  _pcMapCard(v) {
+    if (!v.received) return "";
+    this._pcLoad(v);
+    const m = this._pcMap, err = this._pcMapErr ? hint(esc(this._pcMapErr), true) : "", card = (x) => `<div class="card" id="pc-map" style="margin-top:12px"><h3 style="margin:0 0 8px">${_t("powercuts.map")}</h3>${x}</div>`;
+    if (!m) return card(err || hint(_t("powercuts.map_loading")));
+    const rows = m.cuts.map((c, i) => [c, i]), listed = rows.filter(([c]) => c.listed), shown = this._pcEvery ? rows : listed, lost = shown.filter(([c]) => !c.at).length, sel = m.cuts[this._pcSel];
+    const btn = (act, text, more, off) => `<button class="btn sm" data-act="${act}" ${more} ${off ? "disabled" : ""}>${text}</button>`, zoom = this._pcZoom || 0;
+    const key = (html, t) => `<span style="display:inline-flex;gap:6px;align-items:center">${html}${t}</span>`, dot = (x, r) => `<i style="width:12px;height:12px;border-radius:${r};background:${x}"></i>`;
+    return card(`<div style="display:flex;gap:8px;flex-wrap:wrap">${btn("powercuts-zoom", _t("powercuts.map_in"), `data-k="in" data-by="1"`, zoom >= 6)}${btn("powercuts-zoom", _t("powercuts.map_out"), `data-k="out" data-by="-1"`, zoom <= -2)}${btn("powercuts-zoom", _t("powercuts.map_fit"), `data-k="fit" data-by="0"`)}
+        ${listed.length < rows.length ? btn("powercuts-everyone", this._pcEvery ? _t("powercuts.map_some", { n: listed.length }) : _t("powercuts.map_every", { n: rows.length }), `aria-pressed="${!!this._pcEvery}"`) : ""}</div>
+      ${err}${this._pcDraw(shown)}
+      <div style="display:flex;gap:6px 16px;flex-wrap:wrap;margin-top:10px;font-size:13px">${key(dot("var(--hp-err)", "50%"), _t("powercuts.unplanned"))}${key(dot("var(--hp-auto)", "2px"), _t("powercuts.planned"))}${key(`<i style="width:16px;height:12px;border:1px solid var(--hp-err);background:color-mix(in srgb,var(--hp-err) 22%,transparent)"></i>`, _t("powercuts.map_area"))}</div>
+      ${shown.length ? hint(_t("powercuts.map_hint")) : hint(_t("powercuts.map_none"))}${shown.some(([c]) => c.rough && c.at) ? hint(_t("powercuts.map_rough")) : ""}${lost ? hint(_t("powercuts.map_lost", { n: lost }), true) : ""}
+      <div aria-live="polite">${sel ? `<div style="margin-top:12px">${this._pcCut(sel)}</div>` : ""}</div>${hint(_t("powercuts.map_credit"))}`);
+  },
+
   // The author's own phone app for power cuts (#889): links to the stores, opened only when clicked; nothing is asked of it
   _pcApp() {
     const link = (url, icon, text) => `<a class="btn sm" style="text-decoration:none" href="${url}" target="_blank" rel="noopener noreferrer"><ha-icon icon="${icon}"></ha-icon>${text}</a>`;
@@ -88,7 +151,7 @@ export default (U) => {
     const grid = (l) => `<div class="grid g-cards" style="margin-top:12px">${l.map((c) => this._pcCut(c)).join("")}</div>`;
     return `${head}<div class="card" id="pc-status" style="overflow-wrap:anywhere"><h3 style="margin:0;display:flex;gap:8px;align-items:center"><ha-icon icon="${icon}" style="color:${color}"></ha-icon><span style="min-width:0">${text}</span></h3>
         ${v.cuts.length ? hint(_t("powercuts.mine_note")) : ""}${v.old ? hint(_t("powercuts.old"), true) : ""}${this._pcReceived(v)}${v.received && !every ? hint(v.part ? _t("powercuts.status_part", { n: v.total, name: esc(v.name), part: esc(v.part) }) : _t("powercuts.total", { n: v.total })) : ""}</div>
-      ${v.cuts.length ? grid(v.cuts) : ""}
+      ${v.cuts.length ? grid(v.cuts) : ""}${this._pcMapCard(v)}
       ${v.near.length && !v.all ? `<h3 style="margin:16px 0 0">${_t("powercuts.near", { area: esc(v.postcode.split(" ")[0]) })}</h3>${grid(v.near)}${v.near_count > v.near.length ? hint(_t("powercuts.near_more", { n: v.near_count - v.near.length })) : ""}` : ""}
       ${v.all ? [false, true].map((planned) => {
         const l = v.all.filter((c) => !!c.planned === planned);

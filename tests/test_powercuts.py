@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from core import powercuts as pc
+from core import powercuts as pc, sectors as sc
 from core.settings import SettingsError, build, clean
 from core.setup_copy import export_setup, remap
 
@@ -22,8 +22,8 @@ def test_postcodes():
             pc.postcode(away)
     assert pc.postcode("B1 1AA") == "B1 1AA" and pc.postcode("G1 1AA") == "G1 1AA"          # not BT, GY
     # parts of postcodes are in the lists too, and what is no postcode at all
-    assert pc._places("SY13 2PG, SY13, UK,, G3 1, LU54BG") == (["LU54BG", "SY132PG"], ["G3", "LU5", "SY13"])
-    assert pc._places(None) == ([], [])
+    assert pc._places("SY13 2PG, SY13, UK,, G3 1, LU54BG") == (["LU54BG", "SY132PG"], ["G3", "LU5", "SY13"], ["G3 1", "LU5 4", "SY13 2"])
+    assert pc._places(None) == ([], [], [])
 
 
 def test_a_postcode_is_found_however_either_side_writes_it():
@@ -57,7 +57,7 @@ def test_ssen():
          "loggedAt": "2026-12-25T22:36:00.000+0000", "estimatedRestoration": "2026-12-26T16:00:00.000+0000", "affectedCustomerCount": 19, "message": "Sorry<br/>", "resolved": False},
         {"reference": "P1", "type": "PSI", "affectedAreas": ["DT2 9SD"], "loggedAt": "2026-12-27T08:30:00.000+0000"}, {"reference": "OLD", "resolved": True}, "junk"]}))
     assert cuts[0] == {"ref": "UR1", "planned": False, "state": "on_site", "where": "RG5 Area", "reported": "2026-12-25T22:36+00:00", "start": None,
-                       "fix": "2026-12-26T16:00+00:00", "customers": 19, "message": "Sorry", "postcodes": ["RG54PG"], "areas": ["RG5"]}
+                       "fix": "2026-12-26T16:00+00:00", "customers": 19, "message": "Sorry", "postcodes": ["RG54PG"], "areas": ["RG5"], "sectors": ["RG5 4"], "at": None}
     assert [(c["ref"], c["planned"], c["state"]) for c in cuts[1:]] == [("P1", True, "planned")]
     assert (cuts[1]["start"], cuts[1]["reported"]) == ("2026-12-27T08:30+00:00", None)         # planned work: when it begins (#890)
 
@@ -208,6 +208,8 @@ def test_kept_over_a_restart():
     assert pc.stored({"SP": good, "XX": good, "NG": "x", "UKPN": {"asked": "x"}, "ENW": {**good, "cuts": [{"ref": 1}]}}) == {
         "SP": {**good, "asked": 5.0, "received": 4.0}, "ENW": {"asked": 5.0, "received": None, "error": "", "cuts": []}}
     assert pc.stored(None) == {}
+    old = {k: v for k, v in cut("a", "EH14 2BN, G1").items() if k not in ("at", "sectors")}        # from before the map (#1430)
+    assert pc.stored({"SP": {**good, "cuts": [old]}})["SP"]["cuts"] == [cut("a", "EH14 2BN, G1")]
 
 
 def test_settings():
@@ -250,3 +252,44 @@ def test_what_each_list_leaves_unsaid_stays_unsaid():
     assert pc._text("x" * pc.MESSAGE_LEN) == "x" * pc.MESSAGE_LEN and len(pc._text("x " * pc.MESSAGE_LEN)) <= pc.MESSAGE_LEN
     assert (pc.AUTO_S, pc.MANUAL_S, pc.OLD_S) == (3600, 60, 7800)
     assert pc.stored({"SP": {"asked": 5, "received": 4, "error": "no answer", "cuts": []}})["SP"]["error"] == "no answer"
+
+
+# ---------------------------------------------------------------- the map (#1430)
+def test_where_each_operator_says_a_cut_is():
+    at = {"SSEN": j({"Faults": [{"reference": "a", "latitude": 51.88053, "longitude": -1.43896}, {"reference": "b"}]}),
+          "UKPN": j([{"incidentreference": "a", "geopoint": {"lon": -0.44443, "lat": 51.65171}}, {"incidentreference": "b", "geopoint": None}]),
+          "NG": [b"Incident ID,Planned,Postcodes,Location Latitude,Location Longitude\na,false,TQ1 3TQ,50.47022,-3.508483\nb,false,TQ1 3TQ,,\n"],
+          "ENW": j({"Items": [{"faultNumber": "a", "outageCentrePoint": {"lat": 54.432464, "lng": -2.964438}}, {"faultNumber": "b", "outageCentrePoint": "x"}]}),
+          "NPG": j([{"Reference": "a", "Postcode": "HU12 0BT", "Lat": la, "Lng": lo} for la, lo in ((53.0, -0.1), (53.1, -0.1), (53.3, -0.1))] + [{"Reference": "b", "Lat": 0, "Lng": 0}])}
+    said = {dno: [c["at"] for c in pc.parse(dno, pages)] for dno, pages in at.items()}
+    assert said == {"SSEN": [[51.8805, -1.439], None], "UKPN": [[51.6517, -0.4444], None], "NG": [[50.4702, -3.5085], None], "ENW": [[54.4325, -2.9644], None],
+                    "NPG": [[53.1, -0.1], None]}                       # (of several places, the one nearest to their middle)
+    assert pc.parse("SP", j({"returnValue": [{"incidentReference": "a", "postcodeList": "CW4 8AX"}]}))[0]["at"] is None
+
+
+def test_places_that_are_none():
+    assert pc.central() is None and pc.central((None, None), ("x", 1), (float("nan"), -3), (95, -3), (53, 30)) is None
+    assert pc.central((None, 1), ("55.9", "-3.2")) == [55.9, -3.2]
+
+
+def inside(at, rings):
+    hit = False
+    for r in rings:
+        for (a, b), (c, d) in zip(r, r[1:] + r[:1], strict=True):
+            hit ^= (b > at[1]) != (d > at[1]) and at[0] < (c - a) * (at[1] - b) / (d - b) + a
+    return hit
+
+
+def test_postcode_sectors():
+    known = sc.read()
+    assert sum(map(len, known.values())) > 10000 and {"ZE1", "TR21", "EH14", "W1A"} <= set(known)
+    holyrood, parliament = (55.9520, -3.1750), (51.4995, -0.1248)       # EH99 is of its own; these two are in EH8 8 and SW1A 0
+    assert inside(holyrood, sc.rings("EH8 8", known)) and inside(parliament, sc.rings("SW1A 0", known)) and not inside(holyrood, sc.rings("EH14 2", known))
+    assert sc.middle(["SW1A 0"], known) == pytest.approx(parliament, abs=0.01)
+    # a district with nothing more said of it: all of it. One with a sector listed: that one. What is not there: nothing
+    assert sc.of_cut(["EH14 2", "ZZ1 1"], ["EH14", "G12", "ZZ1"], known) == ["EH14 2", *(f"G12 {d}" for d in known["G12"])]
+    assert sc.of_cut(["EH14 7"], ["EH14"], {"EH14": {"2": [55900, -3250]}}) == ["EH14 2"] and sc.of_cut([""], [], known) == []
+    assert sc.middle([], known) is None
+    for d, each in known.items():
+        for n, (lat, lon, *shape) in each.items():
+            assert pc.in_gb(lat / 1000, lon / 1000) and all(len(r) >= 6 and len(r) % 2 == 0 for r in shape), (d, n)

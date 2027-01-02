@@ -76,7 +76,13 @@ async def main():
     coord._lt_last, coord._lt_asked = slot, time.time()
     hass.states.async_set("geo_location.lightning_strike_1", STATE_UNKNOWN, {"source": "blitzortung", "latitude": 56.1, "longitude": -3.5, "publication_date": dt_util.utcnow()})
     lightning_map = await coord.lightning_map(True)
+    powercuts_map = await coord.powercuts_map()
+    # ... and the made-up cuts of the README's picture on the real shapes of their postcodes (#1430)
+    shot_cuts = [pc._cut("INCD-100201", False, "EH14 2BN, EH14 1AA"), pc._cut("INCD-100198", False, "G12 8AA, G13 1AA"), pc._cut("INCD-100187", False, "KA1 3AA"), pc._cut("PLAN-20455", True, "DG1 1AA, DG1 2AA")]
+    powercuts_shot = coord._pc_place(shot_cuts, "EH14 2BN", "", True, (0.0, 0.0))
     payload = {
+        "powercuts_map": powercuts_map,
+        "powercuts_shot": {**powercuts_shot, "outline": powercuts_map["outline"]},
         "lightning_map": lightning_map,
         "get": H._payload(hass),
         "diag": {"devices": coord.diagnostics(), "events": [list(e) for e in list(coord._snap.events)[-100:]],

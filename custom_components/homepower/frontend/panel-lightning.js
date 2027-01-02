@@ -57,32 +57,19 @@ export default (U) => {
   _ltToggle() { this._ltHide = !this._ltHide; this._render(); },
 
   _ltDraw(v) {
-    const m = this._ltMap, R = this._ltKm || (ZOOMS.find((z) => z >= v.km * 1.5) || 300), W = 600, k = W / 2 / R;
-    const X = (x) => (W / 2 + x * k).toFixed(1), Y = (y) => (W / 2 - y * k).toFixed(1), inside = (x, y) => Math.abs(x) <= R && Math.abs(y) <= R;
-    const path = (lines) => lines.map((l) => { let d = ""; for (let i = 0; i < l.length; i += 2) d += `${i ? "L" : "M"}${X(l[i])} ${Y(l[i + 1])}`; return d; }).join("");
-    // towns: the biggest first, those whose name would lie over another's left out
-    const taken = [[W / 2 - 14, W / 2 - 14, W / 2 + 14, W / 2 + 14]], towns = [];
-    for (const [name, x, y] of m.outline.places) {
-      if (!inside(x, y) || towns.length >= 24) continue;
-      const px = +X(x), py = +Y(y), w = name.length * 7 + 10, left = px + w > W, b = [left ? px - w : px - 4, py - 9, left ? px + 4 : px + w, py + 9];
-      if (taken.some((t) => b[0] < t[2] && b[2] > t[0] && b[1] < t[3] && b[3] > t[1])) continue;
-      taken.push(b);
-      towns.push(`<circle cx="${px}" cy="${py}" r="2"/><text x="${left ? px - 6 : px + 6}" y="${py + 4}"${left ? ` text-anchor="end"` : ""}>${esc(name)}</text>`);
-    }
+    const m = this._ltMap, R = this._ltKm || (ZOOMS.find((z) => z >= v.km * 1.5) || 300), V = this._mapView({ R }), { X, Y, k, inside } = V;
     const side = Math.max(4, 6.7 * k);      // (a square of the satellite's, about 6.7 km)
     const flashes = this._ltHide ? "" : [...m.flashes].filter(([x, y]) => inside(x, y)).sort((a, b) => b[2] - a[2])
       .map(([x, y, min]) => `<rect x="${(X(x) - side / 2).toFixed(1)}" y="${(Y(y) - side / 2).toFixed(1)}" width="${side.toFixed(1)}" height="${side.toFixed(1)}" fill="${color(min)}"/>`).join("");
     const strikes = [...m.strikes].filter(([x, y]) => inside(x, y)).sort((a, b) => b[2] - a[2])
       .map(([x, y, min]) => `<path d="M${X(x)} ${Y(y)}m2-9l-7 10h5l-2 8 7-10h-5z" fill="${color(min)}"/>`).join("");
-    const rings = [R / 2, R].map((r) => `<circle cx="300" cy="300" r="${(r * k).toFixed(1)}"/><text x="304" y="${(300 - r * k + 13).toFixed(1)}">${r} km</text>`).join("");
-    return `<svg viewBox="0 0 ${W} ${W}" role="img" aria-label="${_t("lightning.map_label", { km: R })}" style="display:block;width:100%;max-width:720px;margin:12px auto 0;border-radius:8px;border:1px solid var(--divider-color);background:color-mix(in srgb,var(--hp-auto) 7%,var(--card-background-color))">
-      <g fill="none" stroke="var(--secondary-text-color)"><path id="lt-coast" d="${path(m.outline.coast)}" stroke-width="1.3"/><path d="${path(m.outline.borders)}" stroke-width="1" stroke-dasharray="4 3"/></g>
+    const rings = [R / 2, R].map((r) => `<circle cx="300" cy="300" r="${(r * k).toFixed(1)}"/><text x="304" y="${(300 - r * k + 13).toFixed(1)}" stroke="none" fill="var(--secondary-text-color)">${r} km</text>`).join("");
+    return this._mapFrame(_t("lightning.map_label", { km: R }), "img", `${this._mapLines(m.outline, V)}
       <g id="lt-flashes" fill-opacity=".45">${flashes}</g>
-      <g id="lt-rings" fill="none" stroke="var(--secondary-text-color)" stroke-opacity=".5" font-size="11">${rings.replace(/<text/g, `<text stroke="none" fill="var(--secondary-text-color)"`)}</g>
+      <g id="lt-rings" fill="none" stroke="var(--secondary-text-color)" stroke-opacity=".5" font-size="11">${rings}</g>
       ${v.notify ? `<circle id="lt-within" cx="300" cy="300" r="${(v.km * k).toFixed(1)}" fill="none" stroke="var(--hp-err)" stroke-width="2" stroke-dasharray="8 5"/>` : ""}
-      <g id="lt-towns" fill="var(--primary-text-color)" font-size="12" stroke="var(--card-background-color)" stroke-width="3" stroke-opacity=".8" paint-order="stroke">${towns.join("")}</g>
-      <g id="lt-strikes" stroke="var(--card-background-color)" stroke-width=".8">${strikes}</g>
-      <path d="M300 289l12 11h-3v9h-18v-9h-3z" fill="var(--hp-auto)" stroke="var(--card-background-color)" stroke-width="1.5"/></svg>`;
+      ${this._mapTowns(m.outline, V, [[286, 286, 314, 314]])}
+      <g id="lt-strikes" stroke="var(--card-background-color)" stroke-width=".8">${strikes}</g>${this._mapHome(300, 300)}`);
   },
 
   // The Lightning tab

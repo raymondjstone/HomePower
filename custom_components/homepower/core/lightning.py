@@ -18,17 +18,16 @@ does not allow its data in a system that warns of storms (https://www.blitzortun
 are drawn, credited, and nothing else. Never let them into `follow`."""
 from __future__ import annotations
 
-import gzip
 import io
-import json
 import math
 import re
 from dataclasses import dataclass
 from datetime import datetime, timezone, tzinfo
-from pathlib import Path
 from typing import Any
 
-from .meteoalarm import Point, unpack
+from . import localmap
+from .localmap import km_to, offset
+from .meteoalarm import Point
 
 OWS = "https://view.eumetsat.int/geoserver/mtg_fd/li_afa/ows"
 SITE = "https://view.eumetsat.int"
@@ -56,20 +55,9 @@ MAX_BYTES = 8_000_000
 KEY = "event_weather_lightning"    # the message's key: sent where the weather messages go (core/routes.py)
 
 WINDS = ("north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west")
-_MAP = Path(__file__).parent / "data" / "lightning_map.json.gz"
 
 
 # ---------------------------------------------------------------- where things are
-def offset(home: Point, lat: float, lon: float) -> tuple[float, float]:
-    """(km east, km north) of the home, good to about 1 % within MAP_KM."""
-    east = (lon - home[1] + 540) % 360 - 180
-    return east * 111.32 * math.cos(math.radians((lat + home[0]) / 2)), (lat - home[0]) * 111.2
-
-
-def km_to(home: Point, lat: float, lon: float) -> float:
-    return math.hypot(*offset(home, lat, lon))
-
-
 def wind(home: Point, lat: float, lon: float) -> int:
     """Which of WINDS it is in, seen from the home."""
     east, north = offset(home, lat, lon)
@@ -269,28 +257,5 @@ def strikes(states: list[dict[str, Any]], home: Point, now: float) -> list[list[
 
 
 def outline(home: Point) -> dict[str, Any]:
-    """The coast, borders and towns around the home, in km east and north of it. Reads a file: not for the event loop."""
-    with gzip.open(_MAP, "rt", encoding="utf-8") as f:
-        doc = json.load(f)
-    far = MAP_KM * 1.5                # (the map is a square: its corners are further than its sides)
-
-    def near(packed: list[list[int]]) -> list[list[float]]:
-        out: list[list[float]] = []
-        for line in packed:
-            run: list[float] = []
-            was: tuple[float, float] | None = None
-            for p in unpack(line):
-                at = offset(home, *p)
-                # a part of a line counts when its box meets the map's: a long straight one can cross it with both ends outside
-                if was is not None and all(min(a, b) <= far and max(a, b) >= -far for a, b in zip(was, at, strict=True)) and abs(at[0] - was[0]) < 5000:
-                    run += [round(v, 1) for v in (at if run else (*was, *at))]
-                elif run:
-                    out.append(run)
-                    run = []
-                was = at
-            if run:
-                out.append(run)
-        return out
-
-    places = [[name, *(round(v, 1) for v in at), rank] for name, lat, lon, rank in doc["places"] if max(map(abs, at := offset(home, lat, lon))) <= MAP_KM]
-    return {"coast": near(doc["coast"]), "borders": near(doc["borders"]), "places": places}
+    """The coast, borders and towns on the map. Reads a file: not for the event loop."""
+    return localmap.outline(home, MAP_KM * 1.5, MAP_KM)      # (the map is a square: its corners are further than its sides)
