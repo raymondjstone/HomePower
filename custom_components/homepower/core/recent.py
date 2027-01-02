@@ -3,6 +3,7 @@ that were busy, grid events that ran, a storm number, planned power cuts, the ni
 from __future__ import annotations
 
 from datetime import datetime, timedelta
+from math import isfinite
 from typing import Any
 
 FROM_START_S = 3600          # stopped for longer than this: a load or event that ran then is not taken as still running
@@ -34,6 +35,8 @@ def load(d: Any, now: datetime, mono: float) -> tuple[dict[tuple[str, Any], floa
             loads = {(str(e), None if w is None else float(w)): mono - max(0.0, float(t)) for e, w, t in d["loads"]}
             events = {str(e): mono - max(0.0, float(t)) for e, t in d["events"].items()}
         storm = mono + min(float(d["storm_s"]), FROM_START_S) - max(0.0, gone)
+        if not isfinite(storm):
+            raise ValueError("no time")
         cuts: list[Cut] = [(datetime.fromisoformat(a), datetime.fromisoformat(b), str(n)) for a, b, n in d["cuts"]]
         # (as calendar_spans gives them: both with a time zone, or both dates)
         cuts = [c for c in cuts if (c[0].tzinfo is None) == (c[1].tzinfo is None) and c[1] - c[0] > timedelta()]

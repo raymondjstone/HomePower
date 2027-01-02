@@ -242,7 +242,8 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
         self.divert_on = str(data.get("divert_on") or "")
         self.pv_seen = {x for x in seq("pv_seen") if isinstance(x, str)}
         hw: Any = data.get("hw_report") if isinstance(data.get("hw_report"), dict) else {}
-        self.hw_asked = {x for x in (hw.get("asked") or []) if isinstance(x, str)}
+        asked = hw.get("asked")
+        self.hw_asked = {x for x in asked if isinstance(x, str)} if isinstance(asked, list) else set()       # (#1398)
         self.hw_never = bool(hw.get("never"))
         sup: Any = data.get("suppressed") if isinstance(data.get("suppressed"), dict) else {}
         self.suppressed = {str(k): {"label": str(v.get("label") or k)[:200], "at": str(v.get("at") or ""), "until": str(v.get("until") or "")[:40]}

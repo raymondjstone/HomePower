@@ -30,7 +30,7 @@ def test_a_long_stop_keeps_only_the_planned_cuts():
 
 def test_nothing_or_damage_is_nothing_known():
     empty = ({}, {}, -1e18, {}, ("", []))
-    for bad in (None, [], {}, _saved(at="x"), _saved(loads=[1]), _saved(events=None), _saved(storm_s="x"), _saved(cuts=[["a", "b", "c"]]), _saved(at="2026-12-25"), _saved(night={}, dispatch=1), _saved(night={"low": 1})):
+    for bad in (None, [], {}, _saved(at="x"), _saved(loads=[1]), _saved(events=None), _saved(storm_s="x"), _saved(storm_s="nan"), _saved(cuts=[["a", "b", "c"]]), _saved(at="2026-12-25"), _saved(night={}, dispatch=1), _saved(night={"low": 1})):
         assert recent.load(bad, NOW, 50.0) == empty
     assert recent.load(_saved(cuts=[["2026-12-26", "2026-12-26T10:00:00+00:00", "x"]]), NOW, 50.0)[3] == NIGHT
     none = recent.dump(NOW, 1000.0, {}, {}, -1e18, {}, ("", []))

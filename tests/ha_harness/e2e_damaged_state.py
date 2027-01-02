@@ -64,10 +64,10 @@ async def main():
     import random
     from custom_components.homepower.core.settings import DEFAULTS
     rnd = random.Random(1)
-    fields = ["advice", "appliances", "availability", "away", "backup", "capacity", "charge_rates", "confirmed", "daily", "divert_on", "ecoflow_orig",
+    fields = ["advice", "appliances", "availability", "away", "backup", "budget", "capacity", "charge_rates", "confirmed", "daily", "divert_on", "ecoflow_orig",
               "energy", "event_state", "firmware", "forced", "forecast_days", "grid_events", "health", "hw_report", "hw_tokens", "ihd", "ledger",
               "ledger_stores", "overrides", "own_check", "paused", "plan_log", "profile", "pv_health", "pv_seen", "register_notes", "safe", "scenes",
-              "setup_dismissed", "shadow", "socket_log", "solar_forecast", "suppressed", "tests", "traces", "trend", "trials", "usage",
+              "setup_dismissed", "shadow", "socket_gaps", "socket_log", "solar_forecast", "suppressed", "tests", "traces", "trend", "trials", "usage",
               "warranty_seeded", "weather", "schedules", "goals", "meters", "sockets"]
     keys = ["2026-12-19", "2026-12", "e", "days", "pv", "load", "import", "export", "soc", "rates", "in", "out", "cost", "kwh", "totals", "w", "t",
             "at", "since", "temps", "model", "k", "r", "mode", "until", "start", "end", "did", "name", "id", "device_ids", "0", "glow", "auth"]
@@ -85,6 +85,9 @@ async def main():
     good = {**GOOD_DEVICE, "kind": "ecoflow_stream_ultra_x", "capacity_wh": 5000, "max_charge_w": 2000, "max_discharge_w": 800, "min_soc": 10}
     mgr, coord = await start({"devices": [good], "tests": {"e": True, "f": {"ok": True}}})       # a test result that is not one (#651)
     assert mgr.tests == {"f": {"ok": True}}, mgr.tests
+    for asked, kept in ((-1, set()), (1.5, set()), ("e", set()), (None, set()), ({"e": 1}, set()), (["e", 5, None], {"e"})):      # (#1398)
+        mgr, coord = await start({"devices": [good], "hw_report": {"asked": asked, "never": False}})
+        assert mgr.hw_asked == kept, (asked, mgr.hw_asked)
     # a goal or schedule whose list of batteries or weekdays is not one (#1229): left out, never taken as "all batteries"; the rest stay
     row = {"name": "n", "start": "01:00", "end": "05:00", "mode": "charge", "by": "07:00", "target_soc": 90, "enabled": True}
     rows = [{**row, "id": "ok", "device_ids": ["e"], "days": [1, 0]}, {**row, "id": "none"}, {**row, "id": "bad", "device_ids": 5},
