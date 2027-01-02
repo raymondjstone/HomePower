@@ -897,7 +897,7 @@ class PricesMixin:
         # the charge ends with the cheap hours before the session; without any, it may end at any time from now
         t0 = rates.next_cheap_end(now) if rates is not None and rates.windows else None
         t0 = now if t0 is None or t0 >= nxt[0] else t0
-        hours = (nxt[0] - t0).total_seconds() / 3600
+        hours = (nxt[0].timestamp() - t0.timestamp()) / 3600
         use = self.profile.expected_wh(t0, hours)
         use = FREE_HOUSE_W * hours if use is None else use
         if (sun := self._sun_ahead(now)) is not None:

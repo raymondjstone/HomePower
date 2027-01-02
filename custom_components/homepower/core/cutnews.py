@@ -172,13 +172,14 @@ def claim(spans: list[tuple[datetime, datetime]], now: datetime, told: str) -> t
     is not it. `spans`: the power cuts that are over, in order. Said within a week of its end."""
     if not spans:
         return None
+    last = tuple(t.timestamp() for t in spans[-1])        # (real time: two times of one zone are taken from each other by the clock on the wall, #1449)
     a, b = (t.astimezone(now.tzinfo) for t in spans[-1])
     mark = a.isoformat(timespec="minutes")
-    hours = (b - a).total_seconds() / 3600
-    if mark == told or not timedelta(0) <= now - b < timedelta(days=7):
+    hours = (last[1] - last[0]) / 3600
+    if mark == told or not 0 <= now.timestamp() - last[1] < 7 * 86400:
         return None
     first = _year_from(a)
-    many = [x for x in spans if x[0] >= first and (x[1] - x[0]).total_seconds() >= SHORT_H * 3600]
+    many = [x for x in spans if x[0] >= first and x[1].timestamp() - x[0].timestamp() >= SHORT_H * 3600]
     when = f"The power was off for {_long(a.astimezone(timezone.utc), b.astimezone(timezone.utc))}, from {a:%H:%M on %d-%m-%Y} to {b:%H:%M on %d-%m-%Y}, as your battery saw it."
     out = []
     if hours >= NORMAL_H:

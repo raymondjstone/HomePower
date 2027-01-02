@@ -33,7 +33,7 @@ def ceilings(batteries: dict[str, Battery], start: datetime, end: datetime, use_
     if whole <= 0 or power <= 0:
         return {}
     part = 1.0 if spare_w is None else min(1.0, max(0.0, spare_w) / power)
-    hours, out = (end - start).total_seconds() / 3600, {}
+    hours, out = (end.timestamp() - start.timestamp()) / 3600, {}
     for did, b in batteries.items():
         if b.capacity_wh <= 0:
             continue

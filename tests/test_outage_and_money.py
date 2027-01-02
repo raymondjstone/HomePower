@@ -133,6 +133,16 @@ def test_what_a_long_power_cut_may_be_worth():
     assert cn.claim([(april - timedelta(days=9 * i, hours=3), april - timedelta(days=9 * i)) for i in range(5, -1, -1)], april, "") is None      # a new year
 
 
+def test_a_long_power_cut_when_the_clocks_change():
+    def said(a, b):
+        return cn.claim([(a, b)], b + timedelta(hours=1), "")
+    assert said(datetime(2027, 3, 27, 20, 0, tzinfo=UK), datetime(2027, 3, 28, 8, 30, tzinfo=UK)) is None          # 11 h 30 min
+    assert "12 h 30 min" in said(datetime(2027, 10, 30, 20, 0, tzinfo=UK), datetime(2027, 10, 31, 7, 30, tzinfo=UK))[1]
+    b = {"a": fp.Battery(10000, 2000, 10)}
+    plain = fp.ceilings(b, datetime(2027, 1, 5, 0, 30, tzinfo=UK), datetime(2027, 1, 5, 2, 30, tzinfo=UK), 0, None)
+    assert fp.ceilings(b, datetime(2027, 3, 28, 0, 30, tzinfo=UK), datetime(2027, 3, 28, 3, 30, tzinfo=UK), 0, None) == plain
+
+
 def test_outages_that_are_over_merged_between_batteries():
     g, t = GridEvents(), datetime(2027, 1, 3, tzinfo=timezone.utc)
     for did, a, b in (("x", 0, 5), ("y", 1, 6), ("x", 20, 22)):
