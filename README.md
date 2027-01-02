@@ -729,7 +729,8 @@ to a minute, a charge level for two. Nor does a charge level that goes back and 
 
 A reading can also be later than it says, when a sensor passes on what its meter showed 10 or 20 seconds before. HomePower
 finds that out by itself from how the reading follows the batteries, and allows for it, so batteries do not swing up and down
-after a late reading (the debug file shows the delay it found as `meter_delay_s`).
+after a late reading (the debug file shows the delay it found as `meter_delay_s`). What a battery on its own control does in the
+meantime is taken as its answer to the house, not as an export or an import of its own.
 
 When several batteries could stand for the house, one you set to **Yes** ("Does this battery's meter measure the whole
 house?") comes before one that only usually does, then the order of your battery list. An Anker X1 counts as measuring

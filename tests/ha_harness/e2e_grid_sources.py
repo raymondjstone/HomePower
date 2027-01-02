@@ -243,6 +243,14 @@ async def main():
     order = st.last_apply
     await coord.async_refresh()
     assert seen["told"]["sb"] == order and {d.config.device_id: d.told_w for d in seen["world"].devices}["sb"] == 750, seen
+    # and which of them are on their own control: those told nothing, or given back (#1401)
+    note, ids = coord._grid_lag.note, set(coord._snap.devices)
+    coord._grid_lag.note = lambda *a, own=(): (seen.update(own=set(own)), note(*a, own))[1]
+    for how in (Mode.DISCHARGE, Mode.HOLD, Mode.AUTO, None):
+        coord._commanded = lambda did, how=how: how if did == "sb" else None
+        await coord.async_refresh()
+        assert seen["own"] == (ids if how in (Mode.AUTO, None) else ids - {"sb"}) and len(ids) > 1, (how, seen["own"])
+    del coord._commanded, coord._grid_lag.note
     st.last_apply, st.last_applied, coord._power_ages, coord._grid_lag.now_w, co.compute = was
 
     # the Hildebrand Glow cloud sensor (found by itself in the entity registry): the "glow" source while there is no live feed

@@ -192,6 +192,22 @@ def test_a_jump_a_battery_covers_at_once_tells_nothing_about_the_meter(jumps):
             assert lag.now_w(use - gives, 0.0, t) == use - gives and lag.delay_s == 0.0, (n, t, lag.delay_s)
 
 
+@pytest.mark.parametrize("read,told,itself,now", [
+    (0, 0, -2500, 0), (0, 0, 2500, 0),                       # the house's use jumped, and it covers that: no export, no import
+    (10, 0, -2500, 0), (-10, 0, 2500, 0),
+    (0, 1000, -1000, 0), (0, -1000, 1000, 0),                # it makes up for another one that was told something
+    (2500, 0, -2500, 0), (2500, 0, -1000, 1500), (-2500, 0, 1000, -1500),        # it follows slowly: what the meter saw it is now giving
+    (5000, 0, 3000, 5000), (-3000, 0, -500, -3000),          # never more than the meter has shown
+    (200, 1000, 0, 1200)])
+def test_what_a_battery_on_its_own_control_did(read, told, itself, now):
+    """It answers the house, and is no reason to believe in an export the meter has not shown (#1401)."""
+    g = GridLag()
+    g.note(0.0, {"own": on(0), "ours": on(0)}, own={"own"})
+    g.note(30.0, {"own": on(itself), "ours": on(told)}, own={"own"})
+    assert g.now_w(read, 30.0, 30.0) == now
+    assert g.now_w(read, 0.0, 30.0) == read                  # read just now: as it is
+
+
 @pytest.mark.parametrize("says_ac", [False, True])
 def test_a_battery_with_its_own_panels_does_not_swing_with_a_slow_meter(says_ac):
     """2.5 kW of its own sun, a house of 500 W then 1,200 W, a reading every 30 s and a decision every 10 s: charging more from

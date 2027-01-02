@@ -862,7 +862,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         grid = self._grid_w(actuals)
         clock = _time.monotonic()
         ages = self._power_ages(adapters, clock)
-        self._grid_lag.note(clock, actuals, ages)
+        self._grid_lag.note(clock, actuals, ages, own={did for did in self._snap.devices if self._commanded(did) in (None, Mode.AUTO)})
         told = {did: st.last_apply for did, st in self._snap.devices.items() if st.last_apply is not None}
         # what the batteries (and the solar limits) are steered by: the reading, brought up to date (#739)
         taken: tuple[float | None, float, float] = self._grid_taken(clock)

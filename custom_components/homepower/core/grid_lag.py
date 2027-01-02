@@ -11,10 +11,15 @@ while the batteries change what they do.
 
 The other way round, a battery's own reading can be the older one (from a cloud, or through entities). Once it has been told
 something new, that is in the meter's reading and not in its own: then the meter's reading of that earlier moment is used (#1352).
+
+What a battery on its own control has done since is another matter: it is its answer to the house, or to another battery being told
+something, which the old reading does not show either. It brings the grid nearer to 0, and never is a reason to believe in an export
+or an import (#1401).
 """
 from __future__ import annotations
 
 from collections import deque
+from collections.abc import Collection
 
 from .models import Actual, battery_ac_w
 
@@ -34,6 +39,7 @@ def meter_net_w(a: Actual) -> float:
 class GridLag:
     def __init__(self) -> None:
         self._seen: dict[str, deque[tuple[float, float]]] = {}
+        self._own: Collection[str] = ()          # the batteries on their own control
         self._forget("")
 
     def _forget(self, source: str) -> None:
@@ -82,10 +88,11 @@ class GridLag:
         if self._swings >= MIN_SWINGS and self._wrong[best] < min(0.5 * self._wrong[self.delay_s], 0.8 * self._jumps):
             self.delay_s = best
 
-    def note(self, now_s: float, actuals: dict[str, Actual], ages: dict[str, float] | None = None) -> None:
+    def note(self, now_s: float, actuals: dict[str, Actual], ages: dict[str, float] | None = None, own: Collection[str] = ()) -> None:
         """Each cycle, before the reading is used. A battery with no reading of its power starts again. ages: how old a
         battery's own reading is (s), where that is known: one from a cloud can be as old as the grid reading, and is then
-        from the same moment, so there is nothing to add for it (#741)."""
+        from the same moment, so there is nothing to add for it (#741). own: those HomePower has told nothing (see now_w)."""
+        self._own = own
         for did in [d for d in self._seen if d not in actuals]:
             del self._seen[did]
         for did, a in actuals.items():
@@ -130,7 +137,8 @@ class GridLag:
 
     def now_w(self, grid_w: float | None, age_s: float | None, now_s: float, span_s: float = 0.0,
               told: dict[str, float] | None = None) -> float | None:
-        """The reading, with each battery's change in power since it was taken added (age None: read just now). span_s: it is
+        """The reading, with each battery's change in power since it was taken added (age None: read just now); that of those on
+        their own control only as far as it brings the grid nearer to 0. span_s: it is
         an average over that long before then (worked out from an energy counter). told: when each battery was last told
         something (see _before)."""
         late = max(0.0, age_s or 0.0) + (self.delay_s if span_s <= 0 else 0.0)
@@ -141,4 +149,13 @@ class GridLag:
             end, grid_w = was
         elif late <= 0 and span_s <= 0:
             return grid_w
-        return grid_w + sum(rows[-1][1] - self._mean(rows, end - span_s, end) for rows in self._seen.values())
+        by_itself = 0.0
+        for did, rows in self._seen.items():
+            change = rows[-1][1] - self._mean(rows, end - span_s, end)
+            if did in self._own:
+                by_itself += change
+            else:
+                grid_w += change
+        if grid_w * by_itself < 0:
+            return max(0.0, grid_w + by_itself) if grid_w > 0 else min(0.0, grid_w + by_itself)
+        return grid_w
