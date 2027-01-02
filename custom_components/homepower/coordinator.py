@@ -35,10 +35,11 @@ from .core.traces import CommandTrace
 from .core.weather import ColdModel, TempLog
 from .core.sanity import ChargeWatch, CommandBudget, HoldWatch, RateLearner, next_unconfirmed
 from .core.grid_lag import BEHIND_S, GridLag
-from .core.reconcile import Decision, decide, in_words, materially_different
+from .core.reconcile import Decision, decide, in_words, materially_different, power_change
 from .core.schedule import ScheduleEntry
 from .core.settings import AppSettings, build as build_settings, damaged as damaged_settings
 from .core.solar_forecast import SolarForecastLog
+from .core.zero_import import OWN_ZERO_DRIVERS
 from .coord_base import (  # noqa: F401 - shared names, also re-exported from coordinator.py
     _LOGGER, BRIEF_S, READ_TIMEOUT_S, HANDBACK_TIMEOUT_S, APPLY_TIMEOUT_S, POWER_WAIT_S, PERSIST_EVERY_S, TARIFF_REFRESH_S,
     TARIFF_HISTORY_DAYS, FORECAST_PLATFORMS, GLOW_DOMAIN, KEEPALIVE_EVERY_S, OFFLINE_ALERT_AFTER_S, PROTECT_ALERT_AFTER_S,
@@ -243,6 +244,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._held_at_start = len(self._forced_ids & set(manager.devices))       # for the start-up note (#1108)
         self._own_held: dict[str, str] = {}                        # the batteries held by HomePower's own choice or for the limits, and why
         self._own_hold_starts: dict[str, list[float]] = {}         # when such holds began, in the last twenty minutes
+        self._lowered_at: dict[str, float] = {}                    # when the power of a battery whose memory wears was last lowered
         self._let_go_at: dict[str, float] = {}                     # when a battery that takes no order to discharge was last needed for the import limit
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
         self._last_persist = _time.monotonic()
@@ -749,7 +751,19 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
     def _flaps(self, a: DeviceAdapter, mono: float) -> bool:
         """Are its commands counted, and did it start to be held twice within twenty minutes, the last time less than ten ago (#1387)?"""
         starts = self._own_hold_starts.get(a.config.device_id, [])
-        return not a.config.caps.power_control and len(starts) > 1 and mono - starts[-1] < LET_GO_S
+        counted = not a.config.caps.power_control or a.config.extra.get("driver") in OWN_ZERO_DRIVERS        # (or each one wears it, #1390)
+        return counted and len(starts) > 1 and mono - starts[-1] < LET_GO_S
+
+    def _sparing(self, did: str, st: DeviceStatus, want: Desired, world: World, mono: float) -> Desired:
+        """The order for a battery whose settings memory wears with every power it is sent: lowered at once (a limit asks for it), and raised
+        again only ten minutes after that. At once by hand, in a grid event and for peak shaving (#1390)."""
+        change, s = power_change(st.last_applied, want), world.settings
+        if change < 0:
+            self._lowered_at[did] = mono
+        if (change <= 0 or mono - self._lowered_at.get(did, -LET_GO_S) >= LET_GO_S or world.grid_event or st.reason.startswith(("manual override", "peak shaving"))
+                or s.peak_shaving and s.import_limit_w and (world.grid_w or 0.0) > s.import_limit_w):
+            return want
+        return _replace(want, power_w=cast(Desired, st.last_applied).power_w)
 
     def _told_since(self, did: str, read_at: float) -> int | None:
         """Its last order (W, + discharging), where its own reading is from before it (#1352)."""
@@ -928,6 +942,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             want = res.wants.get(did)
             st.desired = None if want is None else a.fit(want)
             st.reason = res.reasons.get(did, "")
+            if st.desired is not None and a.config.extra.get("driver") in OWN_ZERO_DRIVERS:
+                st.desired = self._sparing(did, st, st.desired, world, mono)
             st.guard_held = res.guard_held.get(did, False)
             if st.release_pending and (self.manager.safe or self.paused and did in self._retry_handback):
                 # still to be handed back (it did not answer when safe mode was switched on): whatever the plan wants of it (#824)

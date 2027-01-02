@@ -2255,3 +2255,36 @@ def test_an_order_its_own_reading_does_not_show_yet():
     assert told(90.0) is None
     st.last_applied = None
     assert told(90.0) is None and Coord._told_since(c, "gone", 90.0) is None
+
+
+def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
+    """A Sunsynk keeps every power it is sent in its settings memory: lowered at once, raised after ten minutes, or for what cannot wait (#1390)."""
+    c, st = bare(), types.SimpleNamespace(last_applied=Desired(Mode.DISCHARGE, 3000), reason="paid export: x")
+    c._lowered_at = {}
+
+    def sent(w, mono, reason="paid export: x", grid=0.0, event=False, shaving=False):
+        st.reason = reason
+        world = types.SimpleNamespace(grid_w=grid, grid_event=event, settings=types.SimpleNamespace(peak_shaving=shaving, import_limit_w=4000))
+        return Coord._sparing(c, "a", st, Desired(Mode.DISCHARGE, w, 20), world, mono)
+    assert sent(4000, 50.0).power_w == 4000                                 # never lowered: no wait
+    assert sent(1000, 100.0).power_w == 1000
+    st.last_applied = Desired(Mode.DISCHARGE, 1000)
+    assert sent(3000, 690.0) == Desired(Mode.DISCHARGE, 1000, 20) and sent(3000, 700.0).power_w == 3000
+    assert sent(3000, 200.0, "manual override").power_w == sent(3000, 200.0, "peak shaving").power_w == sent(3000, 200.0, event=True).power_w == 3000
+    assert sent(3000, 200.0, grid=4500.0, shaving=True).power_w == 3000 and sent(3000, 200.0, grid=4500.0).power_w == sent(3000, 200.0, grid=3900.0, shaving=True).power_w == 1000
+    st.last_applied = Desired(Mode.CHARGE, 1000)
+    assert sent(3000, 200.0).power_w == 3000                                # another order altogether
+
+
+@pytest.mark.parametrize("driver, told_its_watts, counts", [("ecoflow_stream", False, True), ("sunsynk", True, True), ("victron", True, False)])
+def test_whose_holds_are_kept_once_they_come_and_go(driver, told_its_watts, counts):
+    """Where commands are counted, or wear the battery (#1387, #1390)."""
+    cfg = replace(eco_cfg(told_its_watts), extra={"driver": driver})
+    c, a = bare(), types.SimpleNamespace(config=cfg)
+    c._own_held, c._own_hold_starts = {}, {}
+    hold, none = types.SimpleNamespace(wants={"e": Desired(Mode.HOLD)}, reasons={"e": "held: x"}), types.SimpleNamespace(wants={}, reasons={})
+    seen = []
+    for k in range(5):
+        Coord._note_own_holds(c, none if k % 2 else hold, 100.0 * k)
+        seen.append(Coord._flaps(c, a, 100.0 * k))
+    assert seen == [False, False, counts, counts, counts] and not Coord._flaps(c, a, 1000.0), seen

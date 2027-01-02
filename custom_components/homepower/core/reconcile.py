@@ -109,6 +109,13 @@ def clamp(desired: Desired, *, max_charge_w: int, max_discharge_w: int, min_soc:
     return Desired(desired.mode, power, desired.target_soc, reserve)
 
 
+def power_change(prev: Desired | None, new: Desired) -> int:
+    """-1 where `new` only lowers the power of the last order, 1 where it only raises it, else 0."""
+    if prev is None or prev.mode is not new.mode or new.mode not in (Mode.CHARGE, Mode.DISCHARGE) or prev.power_w == new.power_w:
+        return 0
+    return 1 if new.power_w is None or prev.power_w is not None and new.power_w > prev.power_w else -1
+
+
 def materially_different(prev: Desired | None, new: Desired, min_w: int = 150, frac: float = 0.15) -> bool:
     """Is `new` a genuinely new instruction (so it should not wait out the re-apply cooldown)?
 

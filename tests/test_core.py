@@ -138,3 +138,11 @@ def test_a_stop_level_that_moves_a_little_can_wait():
     assert other_level(60, 62, c, 59) and other_level(60, 62, c, 58) is None      # it would stop too early: told in time
     assert other_level(62, 60, c, 62) is None                                     # and never too late by more than this little
     assert other_level(22, 20, d, 23) and other_level(22, 20, d, 24) is None and other_level(20, 22, d, 20) is None
+
+
+def test_power_change_tells_a_lower_power_from_a_higher_one():
+    from core.reconcile import power_change as pc
+    a, full = Desired(Mode.CHARGE, 2000), Desired(Mode.CHARGE)
+    assert [pc(a, Desired(Mode.CHARGE, w)) for w in (1999, 2000, 2001, None)] == [-1, 0, 1, 1]
+    assert pc(full, a) == -1 and pc(full, full) == 0 and pc(Desired(Mode.DISCHARGE, 5), Desired(Mode.DISCHARGE, 4)) == -1
+    assert not any((pc(None, a), pc(a, Desired(Mode.DISCHARGE, 9)), pc(Desired(Mode.HOLD, 1), Desired(Mode.HOLD, 2))))

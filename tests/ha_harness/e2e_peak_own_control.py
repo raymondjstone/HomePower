@@ -1,11 +1,12 @@
 """Peak shaving with a battery that takes no order to discharge (#1383): held to save its charge, it is let go while the house is over its
 import limit, and a hob going on and off there does not send it a command each time. Nor does it where the battery is the zero-import one (#1387), or one
-that is to charge and has room under the limit only between the hob's turns (#1388)."""
+that is to charge and has room under the limit only between the hob's turns (#1388). One that is told its watts, and keeps each in a settings
+memory that wears, is charged with less at once, and with more again only after ten minutes (#1390)."""
 import _home  # noqa: F401 - sets up the paths first
 import asyncio
 import time
 import custom_components.homepower.manager as M
-from custom_components.homepower.core.models import Actual, Mode
+from custom_components.homepower.core.models import Actual, Desired, Mode
 from custom_components.homepower.core.serde import device_from_dict, device_to_dict
 
 M.async_get_clientsession = lambda hass: None        # no real network: the stand-in below takes the driver's place
@@ -15,14 +16,15 @@ class Cloud:
     """A battery that is told to hold or left to itself, and then gives the house up to 3 kW."""
 
     def __init__(self):
-        self.mode, self.gives, self.sent = Mode.AUTO, 0, []
+        self.mode, self.gives, self.sent, self.watts, self.powers = Mode.AUTO, 0, [], 0, []
 
     async def read(self):
-        return Actual(online=True, soc=60, power_w=-self.gives, mode=self.mode)
+        return Actual(online=True, soc=60, power_w=-self.gives, mode=self.mode, set_power_w=self.watts or None)
 
     async def apply(self, want):
         self.sent.append(want.mode)
-        self.mode = want.mode
+        self.mode, self.watts = want.mode, want.power_w or 0
+        self.powers.append(self.watts)
 
     async def close(self):
         pass
@@ -38,7 +40,7 @@ async def main():
         """The house uses this much more than its sun gives."""
         nonlocal ahead
         ahead += seconds
-        bat.gives = max(-3000, min(3000, use)) if bat.mode is Mode.AUTO else -3000 if bat.mode is Mode.CHARGE else 0
+        bat.gives = max(-3000, min(3000, use)) if bat.mode is Mode.AUTO else -(bat.watts or 3000) if bat.mode is Mode.CHARGE else 0
         hass.states.async_set("sensor.grid", str(use - bat.gives), {"unit_of_measurement": "W", "device_class": "power"}, force_update=True)
         await coord._async_update_data()
         return bat.mode
@@ -89,6 +91,36 @@ async def main():
         for _ in range(3):
             await cycle(500, 300)
         assert bat.mode is Mode.CHARGE, bat.sent
+
+        # told its watts: a Sunsynk, and another make
+        told = {}
+        for kind in ("sunsynk_hybrid", "victron_gx_ess"):
+            mgr.devices["b"] = device_to_dict(device_from_dict({
+                "device_id": "b", "name": "Hybrid", "kind": kind, "control_enabled": True, "capacity_wh": 5000, "max_charge_w": 3000, "max_discharge_w": 3000,
+                "min_soc": 10, "connection": {"host": "127.0.0.1", "port": 1}}))
+            bat.mode, bat.watts, bat.sent = Mode.AUTO, 0, []
+            coord.set_config(*mgr.build())
+            coord.adapters[0].driver = bat
+            coord.apply_settings({"grid_import_entity": "sensor.grid", "import_limit_w": 4000, "cooldown_s": 30})
+            for _ in range(3):
+                await cycle(500, 700)
+            bat.sent.clear()
+            powers = bat.powers = []
+            for k in range(50):
+                await cycle(3300 if k % 4 < 2 else 500)
+            told[kind] = list(powers)
+            for _ in range(64):
+                await cycle(500)
+            assert bat.watts == 3000, (kind, bat.watts)
+            for use in [3300] * 3 + [500] * 12:
+                await cycle(use)
+            assert bat.watts == (700 if kind == "sunsynk_hybrid" else 3000), (kind, bat.watts)
+            coord.set_override(["b"], Desired(Mode.CHARGE, 2500), 30)
+            for _ in range(3):
+                await cycle(500)
+            assert bat.watts == 2500, (kind, bat.watts)                 # by hand: without the wait
+            coord.clear_override()
+        assert len(told["sunsynk_hybrid"]) == 1 < 20 < len(told["victron_gx_ess"]), told
     finally:
         time.monotonic = mono
         await h.stop()
