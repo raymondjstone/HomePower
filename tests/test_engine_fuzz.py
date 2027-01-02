@@ -6,7 +6,7 @@ from datetime import datetime, time, timedelta, timezone
 import pytest
 
 from core.dayplan import DayPlan
-from core.engine import DevIn, Settings, World, compute
+from core.engine import NO_ROOM, OWN_HOLDS, DevIn, Settings, World, compute
 from core.goals import Goal
 from core.grid_lag import meter_net_w
 from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
@@ -156,6 +156,34 @@ def test_engine_invariants_hold_for_random_worlds(make):
                 raise AssertionError(f"{ctx}: forced battery {d.config.device_id} neither instructed nor released")
         # guard_held is only reported for instructed batteries
         assert set(r.guard_held) <= set(r.wants) | set(by)
+
+
+def test_one_that_is_to_stay_as_it_is_changes_little_else():
+    """Held for a while, or left to itself (#1387, #1388): no order but a charge or none becomes a Hold, only a zero-import Hold becomes Auto, nothing
+    done by hand changes (but where that is what came and went), and neither limit is used more."""
+    rng, held, freed = random.Random(11), 0, 0
+    for n in range(4000):
+        w = sunny_world(rng)
+        was = compute(w)
+        stay = [replace(d, flaps=True, held_why=why + NO_ROOM if rng.random() < 0.5 else rng.choice(OWN_HOLDS) if d.commanded is Mode.HOLD else "")
+                if not d.config.caps.power_control and (why := was.reasons.get(d.config.device_id, "held: ")) is not None else d for d in w.devices]
+        r = compute(replace(w, devices=stay))
+        for d in stay:
+            did = d.config.device_id
+            a, b, why = was.wants.get(did), r.wants.get(did), r.reasons.get(did, "")
+            if a == b or not d.flaps:
+                continue
+            assert was.reasons.get(did) != "manual override" or d.held_why == "manual override" + NO_ROOM, (n, did, a, b)
+            if b is not None and b.mode is Mode.HOLD:
+                assert d.commanded is Mode.HOLD and (a is None or a.mode is Mode.AUTO) and not (w.grid_event or w.backup_active) or a.mode is Mode.CHARGE, (n, did, a, b, why)
+                held += 1
+            elif b is not None and b.mode is Mode.AUTO:
+                freed += 1
+        for mode, cap in ((Mode.CHARGE, w.settings.charge_cap_w), (Mode.DISCHARGE, w.settings.discharge_cap_w)):
+            told = sum(x.power_w if x.power_w is not None else getattr(by.caps, f"max_{mode.value}_w") for did, x in r.wants.items()
+                       if x.mode is mode and (by := next(d for d in stay if d.config.device_id == did).config) and next(d for d in stay if d.config.device_id == did).controllable)
+            assert cap is None or told <= cap + 1, (n, mode, told, cap)
+    assert held > 5 and freed > 5, (held, freed)
 
 
 def test_a_battery_that_can_give_nothing_changes_nothing_for_the_others():
