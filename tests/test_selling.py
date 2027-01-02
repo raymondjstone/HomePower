@@ -1029,3 +1029,15 @@ def test_what_the_follower_may_not_take_is_no_room_to_sell():
     b = DevIn(DeviceConfig("b", "b", "x", none, extra={"control_enabled": True}), Actual(online=True, soc=60, power_w=2600.0), controllable=True)
     r = _follower_beside(b, 0.0, 2500.0, 2500, sell_w=2500, export_limit_w=1500, charge_cap_w=2500)
     assert r.wants["b"].mode is not Mode.DISCHARGE and "trimmed for export limit" in r.reasons["b"], r
+
+
+@pytest.mark.parametrize("other", [Mode.DISCHARGE, Mode.CHARGE])
+@pytest.mark.parametrize("temp, order", [(20.0, Desired(Mode.CHARGE, 100)), (3.0, Desired(Mode.CHARGE, 50)), (-5.0, Desired(Mode.AUTO))])
+def test_one_that_cannot_hold_is_not_charged_a_little_below_zero(other, temp, order):
+    """"Too cold to charge: held", and then charged with 100 W as it has no Hold, while another one sells (#1425)."""
+    def dev(name, **caps):
+        return DevIn(DeviceConfig(name, name, "x", Capabilities(10000, 3000, 3000, 10, frozenset(Mode) - caps.get("no", set()), True), extra={"control_enabled": True}),
+                     Actual(online=True, soc=60, power_w=0.0, temp_c=temp if name == "a" else 20.0), controllable=True)
+    job = ScheduleEntry("s", frozenset(["b"]), time(0), time(23, 59), Desired(other, 3000))
+    r = compute(World(now=T0, devices=[dev("a", no={Mode.HOLD}), dev("b")], schedules=[job], grid_w=500.0, settings=Settings(export_discharge=True), export_price_now=.3, buyback_price=.1, export_keep_pct=70))
+    assert r.wants["a"] == order and r.wants["b"].mode is other, r

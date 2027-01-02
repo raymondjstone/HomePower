@@ -1478,7 +1478,8 @@ def _compute(w: World, show_watched: bool = False) -> Result:
     # One that cannot be held is charged with as little as it takes instead, while another one buys: on its own control it emptied itself
     # into that one (#1403)
     for did, x in list(res.wants.items()):
-        if x.mode is Mode.HOLD and buying and needs_a_little(by_id[did].config.caps) and by_id[did].actual.soc is not None and not w.grid_event:
+        if (x.mode is Mode.HOLD and buying and needs_a_little(by_id[did].config.caps) and by_id[did].actual.soc is not None and not w.grid_event
+                and "charge" not in w.load_blocks):         # (the user's rule: nothing is charged now, #1426)
             res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
             res.reasons[did] += A_LITTLE
 
@@ -1576,8 +1577,9 @@ def _compute(w: World, show_watched: bool = False) -> Result:
             continue
         if (mode is Mode.HOLD and needs_a_little(caps) and d.actual.online and d.actual.soc is not None and d.actual.soc < _full_at(d)
                 and "charge" not in w.load_blocks and (own_sun < 100 or own_sun < OWN_SUN_ROOM * caps.max_discharge_w)
-                and still_w > 0 and leaves(still_w, d.commanded is Mode.CHARGE)):
-            res.wants[did] = Desired(Mode.CHARGE, LEAST_W)
+                and still_w > 0 and leaves(still_w, d.commanded is Mode.CHARGE)
+                and (cold := cold_limit(Desired(Mode.CHARGE, LEAST_W), d.actual, caps)[0]).mode is Mode.CHARGE):      # (nor below 0 °C, #1425)
+            res.wants[did] = cold
             res.reasons[did] += A_LITTLE
             continue
         if Mode.AUTO in caps.supported_modes:

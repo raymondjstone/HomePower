@@ -1216,11 +1216,11 @@ def test_a_battery_at_its_own_charge_ceiling_is_not_said_to_ignore_a_charge():
         a_little = "schedule 'x' (trimmed for export limit)" + coordinator.A_LITTLE
         for act, w in ((Actual(online=True, soc=95, power_w=0, grid_w=-800.0, limits=(95, 10, 10, False)), 2000),
                        # no Hold: charged with 100 W only to stand still, which reads as less (#1424)
-                       (Actual(online=True, soc=80, power_w=40, grid_w=-800.0), 100),
+                       (Actual(online=True, soc=80, power_w=40, grid_w=-800.0), 100), (Actual(online=True, soc=80, power_w=0, grid_w=-800.0), 50),
                        (Actual(online=True, soc=80, power_w=0, grid_w=-800.0, avail_charge_w=0.0), 2000),
                        # asked for only 40 W (all a cold battery offers): charging that slowly reads as not charging
                        (Actual(online=True, soc=80, power_w=40, grid_w=-800.0, avail_charge_w=40.0), 40)):
-            c._snap.devices["e"] = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, w, target_soc=100), reason=a_little if w == 100 else "schedule x",
+            c._snap.devices["e"] = coordinator.DeviceStatus(desired=Desired(Mode.CHARGE, w, target_soc=100), reason=a_little if w == 100 else a_little + " (cold (3 °C): charging at half power)" if w == 50 else "schedule x",
                                                             actual=act, decision=coordinator.Decision.OK)
             c.charge_watch.forget("e")
             await c._check_alerts(0, [a])

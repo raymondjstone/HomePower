@@ -6,9 +6,10 @@ from datetime import datetime, time, timedelta, timezone
 import pytest
 
 from core.dayplan import DayPlan
-from core.engine import NO_ROOM, OWN_HOLDS, DevIn, Settings, World, compute
+from core.engine import A_LITTLE, NO_ROOM, OWN_HOLDS, DevIn, Settings, World, compute
 from core.goals import Goal
 from core.grid_lag import meter_net_w
+from core.limits import LEAST_W, needs_a_little
 from core.models import Actual, Capabilities, Desired, DeviceConfig, Mode
 from core.rates import RateTable
 from core.schedule import ScheduleEntry
@@ -80,6 +81,46 @@ def sunny_world(rng):
         devs.append(replace(d, config=replace(d.config, caps=caps), commanded=told, release_pending=told is not None or d.release_pending, kept_pct=rng.choice([0, 0, 0, 20]),
                             actual=replace(d.actual, pv_w=pv, power_w=rng.choice([p, p, p, None, 0.0]), mode=told or d.actual.mode)))
     return replace(w, devices=devs)
+
+
+A, C, D, H = Mode.AUTO, Mode.CHARGE, Mode.DISCHARGE, Mode.HOLD
+ABILITIES = [({A, C, D}, True)] * 4 + [({A, C, D, H}, True)] * 2 + [({A, C, H}, False)] * 2 + [({A, D, H}, True), ({A, C}, True), ({A, C}, False)]
+
+
+def mixed_world(rng):
+    """The same with what real makes can and cannot do (many have no Hold, or take no power), and with the cold."""
+    w, devs = sunny_world(rng), []
+    for d in w.devices:
+        modes, power = rng.choice(ABILITIES)
+        told = d.commanded if d.commanded in modes else None
+        devs.append(replace(d, config=replace(d.config, caps=replace(d.config.caps, supported_modes=frozenset(modes), power_control=power)), commanded=told, release_pending=told is not None,
+                            out=rng.random() < 0.07, actual=replace(d.actual, mode=told or A, set_power_w=rng.choice([d.actual.set_power_w, 100]) if told in (C, D) else None,
+                                                                    temp_c=rng.choice([None, 20.0, 20.0, 3.0, -5.0]), avail_charge_w=rng.choice([None, None, None, 0.0, 60.0, 900.0]))))
+    return replace(w, devices=devs)
+
+
+def test_no_rule_is_forgotten_for_what_a_battery_cannot_do():
+    """A battery without Hold was charged a little instead also below 0 °C (#1425) and where a load rule stops all charging (#1426)."""
+    rng, little = random.Random(77), 0
+    for n in range(12000):
+        w = mixed_world(rng)
+        r = compute(w)
+        for d in w.devices:
+            did, a, caps = d.config.device_id, d.actual, d.config.caps
+            want, why = r.wants.get(did), r.reasons.get(did, "")
+            if want is None:
+                continue
+            ctx = f"world #{n}: {did} {want} ({why})"
+            assert want.mode in caps.supported_modes, ctx
+            if want.mode is not C:
+                continue
+            assert not (a.online and a.temp_c is not None and a.temp_c < 0) or why.startswith("export limit"), ctx
+            assert "charge" not in w.load_blocks or why.startswith(("manual override", "backup reserve")), ctx
+            assert not (a.online and a.avail_charge_w == 60.0 and caps.power_control) or (want.power_w or 0) <= 60 or why.startswith("export limit"), ctx
+            if A_LITTLE in why:
+                little += 1
+                assert needs_a_little(caps) and want.power_w is not None and want.power_w <= LEAST_W, ctx
+    assert little > 100
 
 
 def sun_all_used(w, d, r):

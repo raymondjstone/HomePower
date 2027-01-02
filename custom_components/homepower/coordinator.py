@@ -1233,7 +1233,7 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         """Is this battery being told to charge from the grid at a fixed power (schedule, goal, override, backup)? Not where it is charged a
         little only because it cannot be held (#1424)."""
         return (st.desired is not None and st.desired.mode is Mode.CHARGE and st.reason.startswith(FORCING_REASONS)
-                and "(solar only)" not in st.reason and "(grid + solar)" not in st.reason and not st.reason.endswith(A_LITTLE))
+                and "(solar only)" not in st.reason and "(grid + solar)" not in st.reason and A_LITTLE not in st.reason)
 
     def _log_unsent(self, did: str, st: DeviceStatus, kind: str, want: Desired, msg: str) -> None:
         """An instruction that is not sent (a test run, waiting to be allowed, the battery's own protection) comes round every
