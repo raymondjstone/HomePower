@@ -1,7 +1,8 @@
 """Spread charging (core/planner.py, #286): over half-hours of one price at an even, low power, not flat out at the start."""
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from core.planner import SPREAD_MARGIN, Need, plan_charge
+from core.planner import SPREAD_MARGIN, Need, plan_charge, power_now
 from core.rates import Slot
 
 UTC = timezone.utc
@@ -73,3 +74,33 @@ def test_spread_never_costs_more_than_flat_out_under_a_house_limit():
     assert all(a.price == 0.07 for a in flat) and all(a.price == 0.07 for a in even), even
     assert price(even) <= price(flat) + 1e-9
     assert plan_charge(t0, end, [Need("c", 100, 2000, 800, 100, False, 1.0)], slots, 1000, spread=True) == ([], {})   # nothing to buy
+
+
+def _night(start, minutes, needs, price, limit, take, whole=False):
+    """The plan asked again each minute, with what the batteries were told and took meanwhile: the power of each, minute by minute."""
+    slots = [Slot(start + timedelta(minutes=30 * i), start + timedelta(minutes=30 * i + 30), price(start + timedelta(minutes=30 * i))) for i in range(40)]
+    due, told = start + timedelta(minutes=minutes), []
+    for k in range(take):
+        now = start + timedelta(minutes=k, seconds=10)
+        allocs, _ = plan_charge(now, due, needs, slots, limit, spread=True)
+        p = {n.device_id: power_now(allocs, n.device_id, now) for n in needs}
+        told.append(p)
+        needs = [replace(n, soc=n.soc + p[n.device_id] / 60 * .92 / n.capacity_wh * 100, charging=p[n.device_id] > 0, set_w=p[n.device_id]) for n in needs]
+    return told
+
+
+def test_charging_that_was_started_goes_on():
+    # the cheap hours are too few under the limit: 89 W in the dear ones before. Charging, "h" was put last in the cheap hours, the plan
+    # cost 1.1 % more for it, and it was stopped; not charging, it was started again: at every cycle, all day (#1405)
+    day = datetime(2027, 3, 8, 12, 30, tzinfo=timezone.utc)
+    told = _night(day, 17 * 60, [Need("s", 57.0, 5000, 5000, 100), Need("h", 17.4, 15000, 2500, 100)], lambda t: .07 if t.date() != day.date() and t.hour * 60 + t.minute >= 30 else .3, 3000, 60)
+    assert all(80 <= p["h"] <= 100 and p["s"] == 0 for p in told), told
+
+
+def test_one_that_picks_its_own_rate_gets_its_half_hours_first():
+    # its 2500 W fitted under the limit only where the others happened to leave all of a half-hour: the way was dropped, and all charged flat
+    # out, then taken again, every few minutes (#1405)
+    night = datetime(2027, 3, 9, 2, tzinfo=timezone.utc)
+    told = _night(night, 210, [Need("a", 62.0, 10000, 2500, 90), Need("b", 54.0, 2000, 5000, 90), Need("c", 77.0, 2000, 2500, 90, fixed_rate=True)], lambda t: .07, 3000, 200)
+    assert sum(bool(a[k]) != bool(b[k]) for a, b in zip(told, told[1:]) for k in "abc") <= 4
+    assert all(p["a"] < 1500 for p in told[30:150]) and all(sum(p.values()) <= 3000 for p in told), told

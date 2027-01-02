@@ -78,16 +78,19 @@ def plan_charge(now: datetime, deadline: datetime, needs: list[Need], slots: lis
         # spread may never cost more or reach less than charging flat out (#301): under a house limit, batteries spread thin
         # over every cheap slot can leave no room there for a fixed-rate battery's whole power, which then charges dearer
         flat = plan_charge(now, deadline, needs, slots, ceiling_w, efficiency, key, left=left)
-        even = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, spread=True, left=left)
         # as good as each other but for a hair, whole per cents of charge had the two take turns every few minutes, all night
         # (#1162): the way that stops nothing goes on, for as long as the other is not clearly better
         on = [n.device_id for n in needs if n.charging]
-        cut, cut_flat = (sum(not power_now(way[0], k, now) for k in on) for way in (even, flat))
-        dearer = 1.001 if cut or not on else SPREAD_KEEP
-        if (sum(even[1].values()) > sum(flat[1].values()) + MIN_REMAINING_WH or cut > cut_flat
-                or _unit_price(even[0]) > _unit_price(flat[0]) * dearer + 1e-9):
-            return flat
-        return even
+        # (then as it was planned when nothing charged yet: last in the cheap hours to come, what charges now was left a little less there,
+        # the whole way cost too much for it, and it was started and stopped at every cycle, #1405)
+        for asked in (needs, [replace(n, charging=False) for n in needs])[:2 if on else 1]:
+            even = _plan(now, deadline, asked, slots, ceiling_w, efficiency, share=False, key=key, spread=True, left=left)
+            cut, cut_flat = (sum(not power_now(way[0], k, now) for k in on) for way in (even, flat))
+            dearer = 1.001 if cut or not on else SPREAD_KEEP
+            if (sum(even[1].values()) <= sum(flat[1].values()) + MIN_REMAINING_WH and cut <= cut_flat
+                    and _unit_price(even[0]) <= _unit_price(flat[0]) * dearer + 1e-9):
+                return even
+        return flat
     plan = _plan(now, deadline, needs, slots, ceiling_w, efficiency, share=False, key=key, left=left)
     if ceiling_w is not None and len(needs) > 1:
         rank = {n.device_id: n.priority for n in needs}
@@ -247,7 +250,9 @@ def _spread(order: list[Slot], remaining: dict[str, float], maxw: dict[str, int]
     at = next((i for i, tier in enumerate(tiers) if any(sl.start == now for sl in tier)), len(tiers))
     for i, tier in enumerate(tiers):
         on = -1 if i < at else 1              # (last in the cheaper half-hours that come later, as in _plan)
-        rank = sorted(remaining, key=lambda k: (first[k], -eff[k], on * (k not in now_on), -on * now_on.get(k, 0), -remaining[k]))
+        # (one that picks its own rate first: the others go around its whole half-hours, which cost the same here. After them it found room
+        # only where they happened to leave all of it, and the way was dropped and taken again every few minutes, #1405)
+        rank = sorted(remaining, key=lambda k: (first[k], k not in fixed, -eff[k], on * (k not in now_on), -on * now_on.get(k, 0), -remaining[k]))
         hours_all = sum((sl.end - sl.start).total_seconds() for sl in tier) / 3600
         even = {d: remaining[d] * SPREAD_MARGIN / hours_all for d in remaining if d not in fixed}
         used = {sl.start: 0 for sl in tier}
