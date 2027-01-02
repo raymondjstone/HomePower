@@ -403,7 +403,7 @@ export default (U) => {
       const words = (x) => (Math.abs(x.month) < 0.2 ? _t("insights.savings_same") : x.on ? (x.month > 0 ? _t("insights.savings_has", { p0: U.fmtMoney(cur, x.month) }) : _t("insights.savings_costs", { p0: U.fmtMoney(cur, -x.month) }))
         : x.month > 0 ? _t("insights.savings_would", { p0: U.fmtMoney(cur, x.month) }) : _t("insights.savings_would_cost", { p0: U.fmtMoney(cur, -x.month) }));
       const b = r.best, all = ["cheap_pct", "save_for_peak", "hold_for_dearer", "export_discharge"].filter((k) => (k === "cheap_pct" ? b[k] !== r.cheap_pct : b[k] !== undefined && b[k] !== ((r.rows.find((x) => x.key === k) || {}).on)));
-      res = `<div class="tblw"><table class="tbl"><tr><th>${_t("insights.savings_setting")}</th><th>${_t("insights.savings_now")}</th><th>${_t("insights.savings_month")}</th></tr>
+      res = `<div class="tblw"${r.rows.length ? "" : " hidden"}><table class="tbl"><tr><th>${_t("insights.savings_setting")}</th><th>${_t("insights.savings_now")}</th><th>${_t("insights.savings_month")}</th></tr>
         ${r.rows.map((x) => `<tr><td>${esc(name(x.key, x.pct))}</td><td>${x.key === "cheap_pct" && !x.on ? _t("insights.savings_to", { pct: r.cheap_pct }) : x.on ? _t("insights.savings_on") : _t("insights.savings_off")}</td><td>${words(x)}</td></tr>`).join("")}</table></div>
         <p style="margin:8px 0"><b>${b.same || b.month < 0.2 ? _t("insights.savings_best_now") : _t("insights.savings_best", { p0: U.fmtMoney(cur, b.month) })}</b>${b.same || b.month < 0.2 ? "" : ` ${all.map((k) => esc(k === "cheap_pct" || b[k] ? name(k, b.cheap_pct) : _t("insights.savings_switch_off", { p0: name(k) }))).join("; ")}.`}</p>
         <p class="sub">${_t("insights.savings_from", { days: r.days, tariff: esc(r.tariff) })}</p>`;

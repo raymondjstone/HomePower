@@ -335,6 +335,24 @@ async def main():
     coord.usage.days = {(today - timedelta(days=i)).isoformat(): {"imp": [0.3] * 48, "exp": [0.0] * 48, "load": [0.3] * 48, "pv": [0.0] * 48} for i in range(1, 31)}
     ok, got = await ask()
     assert ok == "ok" and got["days"] == 30 and got["tariff"] == "Go" and got["cheap_pct"] == 0 and got["rows"][0]["key"] == "cheap_pct" and got["rows"][0]["month"] > 1, got
+    # with no tariff listed: at the prices HomePower goes by, typed or learnt from a price sensor (#1454)
+    typed = {"savings_check": True, "price_peak": 0.30, "price_offpeak": 0.08, "offpeak_start": "00:30", "offpeak_end": "05:30", "export_price": 0.15, "export_limit_w": 3000}
+    coord.apply_settings(typed)
+    ok, same = await ask()
+    assert ok == "ok" and same["tariff"] == "My tariff" and same["rows"] == got["rows"] and coord.whatif(30, {}, {})["tariff"] == "My tariff", same
+    # ... as from an IHD: nothing typed, a sensor that gives the price now, and its two rates as Home Assistant recorded them
+    hass.states.async_set("sensor.ihd_rate", "0.2886", {"unit_of_measurement": "GBP/kWh"})
+    coord.apply_settings({"savings_check": True, "rates_entity": "sensor.ihd_rate"})
+    at, to = [["23:30", "07:30"]], [["07:30", "23:30"]]
+    coord.tariff_bands = {"entity": "sensor.ihd_rate", "known_slots": 48, "varies": False, "last_change": dt_util.utcnow().isoformat(),
+                          "levels": [{"price": 0.1358, "windows": at, "hours": 8.0, "last_began": None}, {"price": 0.2886, "windows": to, "hours": 16.0, "last_began": None}]}
+    assert coord._tariff_lines(coord._rates()).startswith("My tariff; peak=0.2886; cheap=0.1358; window=23:30-07:30\n"), coord._tariff_lines(coord._rates())
+    ok, ihd = await ask()
+    assert ok == "ok" and ihd["tariff"] == "My tariff" and ihd["rows"][0]["key"] == "cheap_pct" and ihd["rows"][0]["month"] > 1, ihd
+    coord.tariff_bands = None
+    coord.apply_settings({"savings_check": True})
+    assert "does not know your prices yet" in (await ask())[1]
+    coord.apply_settings(money)
     from custom_components.homepower.core.goals import Goal
     from datetime import time
     coord.goals = [Goal("g", frozenset(), 80, time(5, 30)), Goal("s", frozenset(), 100, time(5, 30), source="solar")]

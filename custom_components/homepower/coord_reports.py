@@ -118,6 +118,8 @@ class ReportsMixin:
         cheap_ahead: Any
         emptying_until: Any
         _rates: Any
+        _typed_main: Any
+        _export_price_now: Any
         octopus_lines: Any
         _unit: Any
         _rates_entity: Any
@@ -228,8 +230,14 @@ class ReportsMixin:
         from .core.tariffs import parse_tariffs
         from .core.whatif import ONE_WAY
         ts = parse_tariffs(self.settings.compare_tariffs, True)   # (checked for the currency when saved)
+        if not ts:                                                 # none listed: the prices HomePower goes by (#1454)
+            rates, s = self._rates(), self.settings
+            mine = self._tariff_lines(rates).split("\n", 1)[0]
+            pays = self._typed_main(s.export_price, rates) if s.export_price is not None else self._export_price_now(rates, dt_util.now())
+            ts = parse_tariffs(f"{mine}; export={pays or 0:g}", True) if mine.startswith("My tariff;") else []
         if not ts:
-            raise ValueError("List the tariff you are on, first, in Settings > Compare tariffs so there are prices to work with")
+            raise ValueError("HomePower does not know your prices yet: give them in Settings > Prices (typed, or a price sensor such as your IHD's), or list "
+                             "your tariff first in Settings > Compare tariffs (prices that change every half-hour cannot be worked with here)")
         usable = {k: v for k, v in self.usage.days.items() if "load" in v}
         keys = sorted(usable)[-days:]
         if len(keys) < least:
