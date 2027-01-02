@@ -40,6 +40,7 @@ class GridLag:
         self.delay_s = 0.0                       # how much later than its time says the reading is (0 = not late, or not known)
         self._source = source
         self._wrong = dict.fromkeys(DELAYS_S, 0.0)      # delay -> how much the house's use would have jumped about with it
+        self._jumps = 0.0                               # how much the readings themselves did
         self._swings = 0
         self._grids: deque[tuple[float, float]] = deque()     # the readings of the last minutes: when (by what they say), W
         self._new: deque[tuple[float, float]] = deque()       # those not compared with the batteries' power yet
@@ -73,9 +74,12 @@ class GridLag:
             return
         for d in DELAYS_S:
             self._wrong[d] = 0.9 * self._wrong[d] + abs((grid_w - last[1]) - (net[d] - last[2][d]))
+        self._jumps = 0.9 * self._jumps + abs(grid_w - last[1])
         self._swings += 1
         best = min(DELAYS_S, key=lambda d: (self._wrong[d], d))
-        if self._swings >= MIN_SWINGS and self._wrong[best] < 0.5 * self._wrong[self.delay_s]:
+        # (the batteries must explain the readings' jumps with it: where one covers a jump in the house's use at once, the reading does
+        # not move, and that counted against "not late" first and against a longer delay only that much later, #1399)
+        if self._swings >= MIN_SWINGS and self._wrong[best] < min(0.5 * self._wrong[self.delay_s], 0.8 * self._jumps):
             self.delay_s = best
 
     def note(self, now_s: float, actuals: dict[str, Actual], ages: dict[str, float] | None = None) -> None:

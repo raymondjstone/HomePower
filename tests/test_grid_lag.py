@@ -155,6 +155,20 @@ def test_how_late_a_meter_is_is_found_out_from_what_the_batteries_do():
     assert g.delay_s == 0.0
 
 
+@pytest.mark.parametrize("jumps", [[2500] * 6, [300, 400, 300, 400, 300, 6000], [2500, 2500, 2500, 2500, 7000, 300, 7000]])
+def test_a_jump_a_battery_covers_at_once_tells_nothing_about_the_meter(jumps):
+    """A meter in time, a battery on its own control: the reading stays at 0 when a heat pump comes on, and is taken as it is (#1399)."""
+    lag, t, use = GridLag(), 0.0, 400.0
+    for n, w in enumerate(jumps * 2):
+        use = 400.0 if n % 2 else 400.0 + w
+        for _ in range(45):
+            t += 10
+            gives = min(use, 5000.0)
+            lag.note(t, {"b": on(-gives)})
+            lag.learn("m", use - gives, 0.0, t)
+            assert lag.now_w(use - gives, 0.0, t) == use - gives and lag.delay_s == 0.0, (n, t, lag.delay_s)
+
+
 @pytest.mark.parametrize("says_ac", [False, True])
 def test_a_battery_with_its_own_panels_does_not_swing_with_a_slow_meter(says_ac):
     """2.5 kW of its own sun, a house of 500 W then 1,200 W, a reading every 30 s and a decision every 10 s: charging more from
