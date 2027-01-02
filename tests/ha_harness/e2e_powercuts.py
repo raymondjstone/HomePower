@@ -206,7 +206,7 @@ async def main():
     # ---- one part of the operator's area (#1366): the list kept to it, a cut for the home's own postcode shown all the same
     assert v["part"] == "" and set(coord.view()["dno_parts"]) == set(pc.PARTS)
     coord.apply_settings({"dno": "SP", "dno_all": True, "dno_part": "SPM"})
-    assert coord.powercuts_view()["all"] == [] and coord.powercuts_view()["total"] == 3 and coord.powercuts_view()["part"] == pc.PARTS["SPM"].name
+    assert coord.powercuts_view()["all"] == [] and coord.powercuts_view()["total"] == 0 and coord.powercuts_view()["part"] == pc.PARTS["SPM"].name
     coord.apply_settings({"dno": "SP", "dno_postcode": HOME, "dno_all": True, "dno_part": "SPM"})
     v = coord.powercuts_view()
     assert [c["ref"] for c in v["cuts"]] == ["A"] and v["all"] == [] and v["status"] == "cut", v
@@ -214,7 +214,9 @@ async def main():
     assert len(coord.powercuts_view()["all"]) == 3 and len(asked) == n + 2             # the list is not asked for again
     print("part      : one network of the operator's two")
     coord.apply_settings({"dno": "SP", "dno_postcode": HOME, "dno_part": "SPD"})
-    assert coord.powercuts_view()["all"] is None and coord.powercuts_view()["part"] == ""
+    assert coord.powercuts_view()["all"] is None and coord.powercuts_view()["total"] == 3 and coord.powercuts_view()["part"] == pc.PARTS["SPD"].name
+    coord.apply_settings({"dno": "SP", "dno_postcode": HOME, "dno_part": "SPM"})       # the list itself is not shown: counted there all the same (#1428)
+    assert coord.powercuts_view()["all"] is None and coord.powercuts_view()["total"] == 0 and coord.powercuts_view()["status"] == "cut"
     coord.apply_settings({"dno": "NPG", "dno_postcode": HOME, "dno_all": True})
 
     # ---- where the home is stays out of what is made for sharing

@@ -1661,7 +1661,7 @@ Islands.
   planned ones apart, each with its districts; your own postcode's stay at the top. No postcode is needed with it on.
 - **Which part of its area to list** (#1366), for the two operators that each run two networks far apart: SSEN's north Scotland or
   central southern England, and SP Energy Networks' central and southern Scotland or Merseyside, Cheshire, north and mid Wales. The
-  list of every cut then holds that part only, and says how many there are in all. A cut for your own postcode always shows, and so
+  list of every cut then holds that part only, and the number of cuts shown is that part's too. A cut for your own postcode always shows, and so
   does one the operator gives no postcode for.
 - The list comes straight from the operator, with no service in between. Its whole list is read and searched here, so your
   postcode is not sent; it is also left out of the debug file, the diagnostics download and a setup copy.

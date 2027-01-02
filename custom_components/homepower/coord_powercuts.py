@@ -136,15 +136,16 @@ class PowerCutsMixin:
                "next": local(row["asked"] + pc.AUTO_S) if row["asked"] is not None else None,
                "manual_from": local(last + pc.MANUAL_S) if last is not None else None,
                "status": None, "old": False, "total": 0, "cuts": [], "near": [], "near_count": 0,
-               "all": None, "part": ""}                          # every cut in the list, with the option on, or those of one part of the area
+               "all": None, "part": ""}                          # all: every cut in the list, with the option on; part: only that part of the area is listed and counted
         if got is not None:
-            out.update(old=_time.time() - got > pc.OLD_S, total=len(row["cuts"]))
+            part = self.settings.dno_part
+            if self._pc_all is None or self._pc_all[0] != (dno, part, got):      # (made once for each list: a storm's is long, and this runs every cycle)
+                self._pc_all = ((dno, part, got), [{**shown(c), "areas": c["areas"]} for c in pc.in_order(pc.in_part(row["cuts"], part))])
+            # the count is of the part chosen, also where the list itself is not shown (#1428)
+            out.update(old=_time.time() - got > pc.OLD_S, total=len(self._pc_all[1]), part=pc.PARTS[part].name if part else "")
             if self.settings.dno_postcode:
                 mine, near = pc.match(row["cuts"], self.settings.dno_postcode)
                 out.update(status=pc.status(mine, near), cuts=[shown(c) for c in mine], near=[shown(c) for c in near[:pc.NEAR_SHOWN]], near_count=len(near))
             if self.settings.dno_all:
-                part = self.settings.dno_part
-                if self._pc_all is None or self._pc_all[0] != (dno, part, got):      # (made once for each list: a storm's is long, and this runs every cycle)
-                    self._pc_all = ((dno, part, got), [{**shown(c), "areas": c["areas"]} for c in pc.in_order(pc.in_part(row["cuts"], part))])
-                out.update(all=self._pc_all[1], part=pc.PARTS[part].name if part else "")
+                out.update(all=self._pc_all[1])
         return out

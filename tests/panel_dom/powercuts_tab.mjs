@@ -92,10 +92,12 @@ el.data.settings.dno_postcode = ""; el.data.settings.dno_all = true;
 view({ postcode: "", status: null, cuts: [], all: [far], total: 1 }); show("powercuts");
 check(R.querySelector('[data-tab="powercuts"]') && /Power cuts listed by SP Energy Networks: 1/.test(text()) && /None in the list/.test(text()) && !/listed for/.test(text()) && !/No list received/.test(text()), "no postcode: the whole list, nothing said about a home");
 check(!/Listed below/.test(text()), "all of its area: nothing said of a part");
-view({ postcode: "", status: null, cuts: [], all: [far], total: 9, part: "north <Scotland>" }); show("powercuts");      // one part of its area (#1366)
-check(/Power cuts listed by SP Energy Networks: 1/.test(text()) && /Listed below: north <Scotland> only, 1 of the 9 in the operator's whole list/.test(text()), "one part of its area: how many there, of how many in all");
-view({ all: [far], total: 9, part: "north Scotland" }); show("powercuts");
-check(/A power cut is listed for EH14 2BN/.test(text()) && /only, 1 of the 9/.test(text()) && !/whole list: 9/.test(text()), "with a postcode too, the total said once");
+view({ postcode: "", status: null, cuts: [], all: [far], total: 1, part: "north <Scotland>" }); show("powercuts");      // one part of its area (#1366)
+check(/Power cuts listed by SP Energy Networks in north <Scotland>: 1/.test(text()) && !/whole list/.test(text()) && text().split("in north <Scotland>").length === 2, "one part of its area: how many there, said once, and nothing of its whole area (#1428)");
+view({ all: [far], total: 1, part: "north Scotland" }); show("powercuts");
+check(/A power cut is listed for EH14 2BN/.test(text()) && /in north Scotland: 1/.test(text()) && !/whole list/.test(text()), "with a postcode too, the count of that part");
+view({ total: 4, part: "north Scotland" }); show("powercuts");
+check(/in north Scotland: 4/.test(text()) && !/whole list/.test(text()) && !R.querySelector("[data-all]"), "the full list off: the count is of that part all the same");
 view({ postcode: "", status: null, cuts: [], all: null, total: 0, received: null }); show("powercuts");
 check(/No list received yet/.test(text()), "no postcode and nothing received yet");
 el.data.settings.dno_postcode = "EH14 2BN"; view({});
