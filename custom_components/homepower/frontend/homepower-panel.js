@@ -374,7 +374,8 @@ class HomePowerPanel extends HTMLElement {
     if (!this._loaded || this._loadError) {         // a load failed (Home Assistant still starting, the connection lost for a moment, #1287): keep trying
       if (!this._retrying && Date.now() - (this._lastTry || 0) > 8000) {
         this._retrying = true; this._lastTry = Date.now();
-        this._reload().then(() => { if (this._loaded) this._subscribeIfNeeded(); }).finally(() => { this._retrying = false; });
+        this._keepForm = true;                       // (what was typed in Settings meanwhile stays)
+        this._reload().then(() => { if (this._loaded) this._subscribeIfNeeded(); }).finally(() => { this._retrying = this._keepForm = false; });
       }
       return;
     }
@@ -475,7 +476,7 @@ class HomePowerPanel extends HTMLElement {
     let body = "";
     try {
       if (!this._loaded && !this._loadError) body = `<div class="card empty"><h3>${_t("panel.loading_homepower")}</h3></div>`;
-      else if (this._loadError) body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>${_t("panel.couldn_t_load_homepower")}</h3>${esc(this._loadError)}</div>`;
+      else if (!this._loaded) body = `<div class="card empty"><ha-icon icon="mdi:alert-circle"></ha-icon><h3>${_t("panel.couldn_t_load_homepower")}</h3>${esc(this._loadError)}</div>`;
       else if (this.tab === "overview") body = this._overview();
       else if (this.tab === "flow") body = this._flowView();
       else if (this.tab === "schedules") body = this._schedules();
@@ -491,6 +492,8 @@ class HomePowerPanel extends HTMLElement {
       else if (this.tab === "diagnostics") body = this._diagView();
       else if (this.tab === "help") body = this._helpView();
       else body = this._settingsView();
+      // (one read lost on a page that is loaded: it stays, with what was typed in it, and says so; _tick tries again, #1452)
+      if (this._loaded && this._loadError) body = `<div class="strip" role="alert"><ha-icon icon="mdi:alert-circle"></ha-icon><span>${_t("panel.couldn_t_load_homepower")}: ${esc(this._loadError)}</span></div>${body}`;
     } catch (e) {
       // A drawing error must never leave a blank page (it would repeat on every refresh): say what failed, keep the tabs usable.
       if (String(e) !== this._lastDrawError) { this._lastDrawError = String(e); console.error("HomePower: could not draw the", this.tab, "tab", e); }

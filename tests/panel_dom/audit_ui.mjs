@@ -30,6 +30,15 @@ await wait(150);
 must("the first load failed and says so", /Couldn't load/.test(el.shadowRoot.textContent));
 fail = false; el._lastTry = 0; el._tick(true); await wait(150);
 must("it retries by itself and recovers", el._loaded === true && !/Couldn't load/.test(el.shadowRoot.textContent), String(el._loadError));
+{   // one read lost later on (#1452): the page stays, with what was typed on it, says so, and the next one clears that
+  el.tab = "settings"; el._lastHtml = null; el._render();
+  const box = () => el.shadowRoot.getElementById("st-backup_reserve_pct"); box().value = "37"; box().dispatchEvent(new w.Event("input", { bubbles: true }));
+  fail = true; el._keepForm = true; await el._reload(); el._keepForm = false;
+  must("a read lost on a loaded page: it stays and says so", box() && box().value === "37" && /Couldn't load HomePower: still starting/.test(el.shadowRoot.textContent), box() && box().value);
+  fail = false; el._lastTry = 0; el._tick(true); await wait(150);
+  must("... and the next read clears that, what was typed still there", box().value === "37" && !el._loadError && !/Couldn't load/.test(el.shadowRoot.textContent), box().value);
+  el.tab = "overview"; el._lastHtml = null; el._render();
+}
 must("after recovering it subscribes to the live feed", subs.at(-1) === "ok" && !!el._unsub, JSON.stringify(subs));
 {   // while the first data is on its way the page shows the sidebar button and 'Loading', never a blank page
   const slow = document.createElement("homepower-panel"); document.body.appendChild(slow);
