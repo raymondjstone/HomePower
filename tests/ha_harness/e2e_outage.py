@@ -391,6 +391,22 @@ async def main():
     assert coord._tariff_lines(coord._rates()).startswith("My tariff; peak=0.2886; cheap=0.1358; window=23:30-07:30\n"), coord._tariff_lines(coord._rates())
     ok, ihd = await ask()
     assert ok == "ok" and ihd["tariff"] == "My tariff" and ihd["rows"][0]["key"] == "cheap_pct" and ihd["rows"][0]["month"] > 1, ihd
+    # ... and charged every night by a schedule in the battery's own app: that is how it is now, not 0 % (#1460)
+    def app(custom, soc):
+        slots = [{"start": "00:00", "end": "07:30", "mode": "charge", "power_w": 1000, "soc": soc}, {"start": "07:30", "end": "24:00", "mode": "idle", "power_w": 0, "soc": None}]
+        return lambda: {"batteries": {"a": {"custom": custom, "week": [{"days": list(range(7)), "slots": slots}]}}}
+    for view, custom, soc, now in (("anker_view", True, None, 100), ("ecoflow_app_view", True, 80, 80), ("anker_view", False, 100, 0)):
+        setattr(coord.manager, view, app(custom, soc))
+        ok, own = await ask()
+        row = next(r for r in own["rows"] if r["key"] == "cheap_pct")
+        assert ok == "ok" and own["cheap_pct"] == now and row["on"] == (now == 100) and row["month"] > 1, (view, own)
+        delattr(coord.manager, view)
+    # ... or by one HomePower cannot read: hardly anything was bought at the dear rate
+    was = coord.usage.days
+    coord.usage.days = {k: {**d, "imp": [0.9] * 15 + [0.0] * 32 + [0.9]} for k, d in was.items()}
+    ok, own = await ask()
+    assert own["cheap_pct"] >= 50 and next(r for r in own["rows"] if r["key"] == "cheap_pct")["on"], own
+    coord.usage.days = was
     coord.tariff_bands = None
     coord.apply_settings({"savings_check": True})
     assert "does not know your prices yet" in (await ask())[1]

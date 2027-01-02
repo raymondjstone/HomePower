@@ -256,8 +256,7 @@ def test_the_replay_is_the_what_ifs_where_both_can_say():
             data = days()
             got = simulate(data, tariff, 10, 4, 10, pct, one_way=0.95)["cost"]
             mine = sv.replay(data, tariff, CELLS, sv.Plan(pct))
-            most_left = 9 * 0.95 * tariff["cheap"]                            # what is left at the end is worth something here
-            assert got - most_left - 0.01 <= mine <= got + 0.01, (pct, got, mine)
+            assert got == pytest.approx(mine, abs=0.006), (pct, got, mine)
 
 
 def best_possible(data, tariff, c, steps=180):
@@ -293,18 +292,17 @@ def test_no_plan_beats_the_best_there_could_be(tariff):
 
 
 def test_the_sums_of_the_replay():
-    """By hand: 1 kWh an hour by day (05:30 to 00:30, 19 h), none at night; 10 kWh, half of what it costs to fill given back."""
+    """By hand: 1 kWh an hour by day (05:30 to 00:30, 19 h), none at night; 10 kWh, of which 12.5 fill it and 8 come out."""
     day = {"load": [0.0 if 1 <= i < 11 else 0.5 for i in range(48)], "pv": [0.0] * 48}
     days = {f"2027-01-{d:02d}": day for d in range(1, 15)}
     t = parse_tariffs("Go; peak=0.30; cheap=0.10; window=00:30-05:30; export=0", True)[0]
     c = sv.Cells(10.0, 4.0, 0, 0.8)
     assert sv.replay(days, t, c, sv.Plan()) == pytest.approx(14 * 19 * 0.30)
-    # filled each night with 12.5 kWh, which gives 8: 11 are bought by day. The first day's half-hour before the night finds it empty, and at
-    # the end that half-hour's charge is left over, worth the cheap price
+    # filled each night with 12.5 kWh, which gives 8: 11 are bought by day
     full = sv.replay(days, t, c, sv.Plan(cheap_pct=100))
     assert full == pytest.approx(14 * (11 * 0.30 + 12.5 * 0.10), rel=0.01)
-    late = {k: {**day, "load": [0.0] * 48} for k in days}                # nothing used: filled once, and what is in it is worth its price
-    assert sv.replay(late, t, c, sv.Plan(cheap_pct=100)) == pytest.approx(12.5 * 0.10 - 8 * 0.10)
+    late = {k: {**day, "load": [0.0] * 48} for k in days}                # nothing used: what is in it was there before, and is there after (#1460)
+    assert sv.replay(late, t, c, sv.Plan(cheap_pct=100)) == 0
     got = sv.advise(days, t, c, sv.Plan())
     assert got["now"] == pytest.approx(19 * 0.30 * sv.MONTH, abs=0.01)
     top = next(r for r in got["rows"] if r["key"] == "cheap_pct")
@@ -327,6 +325,36 @@ def test_which_settings_save_and_which_do_already():
     assert next(r for r in three["rows"] if r["key"] == "hold_for_dearer")["month"] > 1                # a small battery, kept for the peak hours
     flat = sv.advise(days(), parse_tariffs("Flat; peak=0.25")[0], CELLS, sv.Plan())
     assert flat["rows"] == [] and flat["best"] == {"cheap_pct": 0, "month": 0.0, "same": True}
+
+
+def test_a_fuller_battery_that_costs_the_same_is_not_advised_against():
+    """#1460: 44 kWh that lose a third, a house that needs half of them: 80 % was advised over 100 % for what was left in them at the end."""
+    data = days(48, sun=0.0)
+    t = parse_tariffs("Mine; peak=0.2886; cheap=0.1358; window=23:30-07:30; export=0", True)[0]
+    c = sv.Cells(43.8, 12.7, 10, 0.82)
+    assert sv.replay(data, t, c, sv.Plan(80)) == pytest.approx(sv.replay(data, t, c, sv.Plan(100)), abs=0.01)
+    assert simulate(data, t, 43.8, 12.7, 10, 80, one_way=0.82) == pytest.approx(simulate(data, t, 43.8, 12.7, 10, 100, one_way=0.82), abs=0.02)
+    now = sv.advise(data, t, c, sv.Plan(100))
+    row = next(r for r in now["rows"] if r["key"] == "cheap_pct")
+    assert row["on"] and row["pct"] == 100 and row["month"] > 10 and now["best"]["same"] and now["best"]["cheap_pct"] == 100
+    new = sv.advise(data, t, c, sv.Plan(0))
+    assert new["rows"][0]["pct"] == new["best"]["cheap_pct"] == 100 and new["rows"][0]["month"] == row["month"]      # as good as 80 %, and more in a power cut
+
+
+def test_batteries_that_charge_by_a_schedule_of_their_own_are_seen_by_what_was_bought():
+    data = days(20, sun=0.3)
+
+    def lived(bought_dear):                                               # the grid as it was really read, in the dear hours and the cheap ones
+        return {k: {**d, "imp": [bought_dear / 38 if not 1 <= i < 11 else 2.0 for i in range(48)], "exp": [0.0] * 48} for k, d in data.items()}
+    without = sv._run(data, GO, CELLS, sv.Plan())[1] / 20
+    with_it = sv._run(data, GO, CELLS, sv.Plan(100))[1] / 20
+    assert without > with_it + 4
+    assert sv.charged_by_itself(lived(with_it), GO, CELLS, sv.Plan()).cheap_pct == 100
+    assert sv.charged_by_itself(lived(without), GO, CELLS, sv.Plan()).cheap_pct == 0
+    assert sv.charged_by_itself(lived(sv._run(data, GO, CELLS, sv.Plan(50))[1] / 20), GO, CELLS, sv.Plan()).cheap_pct == 50
+    assert sv.charged_by_itself(lived(with_it), GO, CELLS, sv.Plan(80)).cheap_pct == 80                # known: not guessed
+    flat = parse_tariffs("Flat; peak=0.25")[0]
+    assert sv.charged_by_itself(lived(0), flat, CELLS, sv.Plan()).cheap_pct == 0
 
 
 def test_selling_only_where_it_pays_and_within_the_limit():

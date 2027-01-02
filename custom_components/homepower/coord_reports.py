@@ -270,11 +270,15 @@ class ReportsMixin:
             asked = [g.target_soc for g in self.goals if g.enabled and g.source != "solar" and g.covers(did)]
             asked += [e.desired.target_soc or 100 for e in self.schedules if e.enabled and e.desired.mode is Mode.CHARGE and e.source != "solar"
                       and (not e.device_ids or did in e.device_ids)]
+            asked += [100 if slot.get("soc") is None else int(slot["soc"]) for app in apps if (own := app.get(did)) and own["custom"]      # (or its own app's schedule, #1460)
+                      for day in own["week"] for slot in day["slots"] if slot["mode"] == "charge"]
             return max(asked, default=0)
+        apps = [(v or {}).get("batteries") or {} for v in (self.manager.anker_view(), self.manager.ecoflow_app_view())]
         now = sv.Plan(round(sum(bought(d) * c for d, c in cells.items()) / whole), s.engine.save_for_peak, s.engine.hold_for_dearer, s.engine.export_discharge)
         limit = s.engine.export_limit_w
         battery = sv.Cells(cap, kw, sum(self._floor_pct(a) * cells[a.config.device_id] for a in self.adapters) / whole, kept, self._wear(self._rates()),
                            limit / 1000 if limit else None)
+        now = await self.hass.async_add_executor_job(sv.charged_by_itself, data, t, battery, now)
         got = await self.hass.async_add_executor_job(sv.advise, data, t, battery, now)
         return {**got, "days": len(data), "tariff": t["name"], "cheap_pct": now.cheap_pct}
 

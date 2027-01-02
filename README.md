@@ -1358,7 +1358,8 @@ battery was "left as it is". EcoFlow's app can take a few minutes to show the se
   setting changed on its own: charging to 50, 80 or 100% in the cheap hours, *Save the battery for peak hours*, *Keep stored energy for dearer
   hours* and paid export. It lists what each would save a month, or saves already, the largest first, and the best of them together. It changes
   nothing. An estimate like the what-if's, with your battery wear and export limit counted; the use to come is taken as the average of those
-  days. Half-hourly prices such as Agile are not in it. No tariff has to be picked or listed: the rates your IHD shows are enough.
+  days. Charging by a schedule in the Anker or EcoFlow app counts as charging you do already; where HomePower cannot read it, it goes by what
+  you bought outside the cheap hours (#1460). Of levels that cost the same, the fullest is advised: it leaves more for a power cut. Half-hourly prices such as Agile are not in it. No tariff has to be picked or listed: the rates your IHD shows are enough.
 
   ![Insights, Which settings would save me money: each money setting, how it is now, and what it would save or cost a month](https://raw.githubusercontent.com/raymondjstone/HomePower/develop/docs/images/money-check.png)
 

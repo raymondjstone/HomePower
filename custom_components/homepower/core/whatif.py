@@ -8,6 +8,9 @@ buy the same energy back the same half-hour would lose a tenth of it or more). I
 yours, with their measured one-way efficiency (`one_way`, #877; 95% where not measured), and none of HomePower's other rules
 (limits, forecast, goals).
 
+The days are gone through twice and the second time counts: the battery begins as full as it ends, or what is left in it would make a
+fuller one look dear (#1460).
+
 A scenario can also add battery capacity (`extra_kwh`, with power in proportion: another battery like the ones there) and
 scale the solar (`solar_pct`: 150 = half as much solar again), to see what an expansion would have saved (#363)."""
 from __future__ import annotations
@@ -29,7 +32,9 @@ def simulate(days: dict[str, dict[str, list[float]]], tariff: dict[str, Any], ca
     soc = floor
     buy = earn = imp_total = exp_total = 0.0
     rates = day_rates(tariff)                                        # (the peak rate in its hours, #421)
-    for k in sorted(days):
+    for n, k in enumerate(sorted(days) * 2):
+        if n == len(days):
+            buy = earn = imp_total = exp_total = 0.0
         d = days[k]
         for i in range(48):
             load, pv = d["load"][i] + (d["port"][i] if "port" in d else 0.0), d["pv"][i] * sun     # (and the backup sockets' use, #784)

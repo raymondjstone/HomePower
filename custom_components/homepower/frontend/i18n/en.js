@@ -1124,7 +1124,7 @@ export default {
  "insights.savings_costs": "costs about {p0}",
  "insights.savings_dearer": "Keep stored energy for dearer hours",
  "insights.savings_export": "Paid export: discharge to the grid where it pays",
- "insights.savings_from": "From the last {days} days recorded, on {tariff}. An estimate: all your batteries as one, and the average of those days as what the house was expected to use. It does not know of your other rules, and half-hourly prices are not in it.",
+ "insights.savings_from": "From the last {days} days recorded, on {tariff}. An estimate: all your batteries as one, and the average of those days as what the house was expected to use. Charging set in the Anker or EcoFlow app counts as yours; where HomePower cannot read it, it goes by what was bought outside the cheap hours. Of levels that cost the same, the fullest is shown. It does not know of your other rules, and half-hourly prices are not in it.",
  "insights.savings_has": "saves about {p0} already",
  "insights.savings_lead": "Replays the house load and solar HomePower has recorded with each money setting changed, one at a time, at the prices you really pay, as HomePower has them from your IHD, a price sensor or Settings (or, if you list tariffs in Settings > Compare tariffs, the first of those). Nothing is changed: you decide.",
  "insights.savings_month": "A month",
