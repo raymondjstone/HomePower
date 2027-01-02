@@ -35,3 +35,4 @@ new = [u.value for u in UnitOfPower if unit_key(u.value) not in POWER_W] + [u.va
 print(("OK  " if not new else "BAD ") + "every unit of power and energy is known (#1025)", new or "")
 ok &= not new
 print("ALL OK" if ok else "PROBLEMS")
+sys.exit(not ok)
