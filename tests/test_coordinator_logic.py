@@ -2286,7 +2286,8 @@ def test_what_a_limit_lowered_waits_where_every_power_wears_the_battery():
     assert sent(4000, 50.0).power_w == 4000                                 # never lowered: no wait
     for k in range(7):
         assert sent(4000, 99.0).power_w == 4000                             # (nor a few times in the hour)
-        assert sent(1000, 94.0 + k).power_w == 1000
+        assert all(sent(1000, 94.0 + k).power_w == 1000 for _ in range(9))  # (wanted, and not sent yet, it does not count, #1421)
+        c._lowered_at["a"] = [*c._lowered_at.get("a", []), 94.0 + k]        # (as _apply_and_verify does)
     st.last_applied = Desired(Mode.DISCHARGE, 1000)
     assert sent(3000, 690.0) == sent(3000, 695.0) == Desired(Mode.DISCHARGE, 1000, 20) and sent(3000, 700.0).power_w == 3000
     assert sent(3000, 200.0, "manual override").power_w == sent(3000, 200.0, "peak shaving").power_w == sent(3000, 200.0, event=True).power_w == 3000

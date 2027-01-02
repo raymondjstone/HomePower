@@ -175,9 +175,9 @@ class CommandBudget:
             if isinstance(kept, list) and len(kept) == 2 and isinstance(kept[0], str) and type(kept[1]) is int:
                 self._n[did] = (kept[0], kept[1])
 
-    def dump(self) -> dict[str, Any]:
-        """To keep over a restart: the day's commands are the day's (#1393)."""
-        return {did: list(v) for did, v in self._n.items()}
+    def dump(self, day: str) -> dict[str, Any]:
+        """To keep over a restart: the day's commands are the day's (#1393), and those of other days nobody's (#1422)."""
+        return {did: list(v) for did, v in self._n.items() if v[0] == day}
 
     def used(self, did: str, day: str) -> int:
         """How many of today's commands this battery has had."""

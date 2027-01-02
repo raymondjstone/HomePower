@@ -103,10 +103,10 @@ def test_command_budget_caps_commands_but_never_the_hand_back():
     assert [b.allow("e", "d1", False) for _ in range(4)] == [True, True, True, False]
     assert b.allow("e", "d1", True)                               # Auto always goes through
     assert b.spent("e", "d1") and not b.spent("e", "d2") and not b.spent("f", "d1")
-    kept = CommandBudget(3, b.dump())                             # after a restart (#1393)
+    kept = CommandBudget(3, b.dump("d1"))                         # after a restart (#1393)
     assert kept.spent("e", "d1") and not kept.allow("e", "d1", False) and kept.allow("e", "d1", True) and kept.used("e", "d2") == 0
     assert b.allow("e", "d2", False)                              # a new day starts again
-    assert CommandBudget(3, {"a": ["d1", 2], "b": None, "c": ["d1"], "d": ["d1", "2"], "e": [1, 2], "f": ["d1", True]}).dump() == {"a": ["d1", 2]}
+    assert CommandBudget(3, {"a": ["d1", 2], "b": None, "c": ["d1"], "d": ["d1", "2"], "e": [1, 2], "f": ["d1", True], "g": ["d0", 3]}).dump("d1") == {"a": ["d1", 2]}      # (nor one of another day, #1422)
 
 
 def test_explain_idle_names_the_main_blocker():

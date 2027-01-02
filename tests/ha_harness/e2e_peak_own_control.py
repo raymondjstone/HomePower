@@ -142,6 +142,20 @@ async def main():
                 await cycle(500)
             assert bat.watts == 2500, (kind, bat.watts)                 # by hand: within the minute, without the wait of ten
             coord.clear_override()
+            # a little less waits for the cooldown, and is lowered once, not at every cycle until then: more is given at once after it
+            coord._lowered_at = {}
+            coord.apply_settings({"grid_import_entity": "sensor.grid", "import_limit_w": 4000, "cooldown_s": 120})
+            for asked, n in ((1500, 2), (1450, 14), (2500, 2)):
+                await mgr.save_schedule({"id": "n", "name": "n", "device_ids": ["b"], "start": "00:00", "end": "23:59", "mode": "charge", "power_w": asked, "target_soc": 100})
+                coord.set_config(*mgr.build())
+                coord.adapters[0].driver = bat
+                for _ in range(n):
+                    await cycle(500)
+            assert bat.watts > 2400 and len(coord._lowered_at["b"]) == 2, (kind, bat.watts, coord._lowered_at)
+            await mgr.save_schedule({"id": "n", "name": "n", "device_ids": ["b"], "start": "00:00", "end": "23:59", "mode": "charge", "power_w": 3000, "target_soc": 100})
+            coord.set_config(*mgr.build())
+            coord.adapters[0].driver = bat
+            coord.apply_settings({"grid_import_entity": "sensor.grid", "import_limit_w": 4000, "cooldown_s": 30})
             if kind == "sunsynk_hybrid":
                 continue
             # the house uses a little more: 200 W less is sent in the same cycle, not after the cooldown; and back up without hurry (#1402)

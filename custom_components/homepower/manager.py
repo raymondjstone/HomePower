@@ -301,7 +301,7 @@ class HomePowerManager(MetersMixin, SocketsMixin, RenamesMixin, AnkerMixin, EcoF
             "firmware": c.firmware.dump() if c else self.firmware_data,
             "appliances": {k: r.dump() for k, r in c.appliances.items()} if c else self.appliances_data,
             "advice": c.advice_dump() if c else self.advice_data, "pv_health": c.pv_health.dump() if c else self.pv_health_data,
-            "own_check": c.own_counters.dump() if c else self.own_check_data, "budget": c.budget.dump() if c else self.budget_data,
+            "own_check": c.own_counters.dump() if c else self.own_check_data, "budget": c.budget_dump() if c else self.budget_data,
             "availability": c.availability.dump() if c else self.availability_data,
             "solar_forecast": c.solar_log.dump() if c else self.solar_forecast_data,
             "overrides": c.dump_overrides() if c else getattr(self, "overrides_data", {}),

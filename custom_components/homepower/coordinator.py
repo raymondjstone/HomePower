@@ -245,8 +245,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         self._forced_ids = set(manager.forced)
         self._held_at_start = len(self._forced_ids & set(manager.devices))       # for the start-up note (#1108)
         self._own_held: dict[str, str] = {}                        # the batteries held by HomePower's own choice or for the limits, and why
-        self._own_hold_starts: dict[str, list[float]] = {}         # when such holds began, in the last hour
-        self._lowered_at: dict[str, list[float]] = {}              # when the power of a battery whose memory wears was lowered, in the last hour
+        self._own_hold_starts: dict[str, list[float]] = {}         # when such holds began, in the last two hours
+        self._lowered_at: dict[str, list[float]] = {}              # when each battery was sent a lower power, in the last hour
         self._let_go_at: dict[str, float] = {}                     # when a battery that takes no order to discharge was last needed for the import limit
         self._retry_handback: set[str] = set()                     # a hand-back that failed (safe mode, the phone button): the loop keeps trying even while paused
         self._last_persist = _time.monotonic()
@@ -750,6 +750,9 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             self._own_hold_starts[did] = [t for t in self._own_hold_starts.get(did, ()) if mono - t < 2 * 3600] + [mono]
         self._own_held = own
 
+    def budget_dump(self) -> dict[str, Any]:
+        return self.budget.dump(dt_util.now().strftime("%Y-%m-%d"))
+
     def _flaps(self, a: DeviceAdapter, mono: float) -> bool:
         """Is it held and let go in turn, and that oftener than its commands last for (#1387), or than is good for it (#1390)?"""
         did = a.config.device_id
@@ -770,8 +773,6 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
         again only ten minutes after that once it happens often, and a little only ten minutes after its last order (#1400). At once by
         hand, in a grid event and for peak shaving (#1390)."""
         change, s, lowered = power_change(st.last_applied, want), world.settings, self._lowered_at.get(did, [])
-        if change < 0:
-            self._lowered_at[did] = [t for t in lowered if mono - t < 3600] + [mono]
         last = st.last_applied.power_w if st.last_applied is not None else None
         little = change > 0 and last is not None and want.power_w is not None and want.power_w < last * (1 + LITTLE) and st.last_apply is not None and mono - st.last_apply < LET_GO_S
         often = bool(lowered) and mono - lowered[-1] < self._wears_s(lowered, mono)
@@ -1268,6 +1269,8 @@ class HomePowerCoordinator(ApplianceMixin, TrialMixin, CoordMetersMixin, CoordSo
             return
         self._log(did, f"{st.reason or 'plan'}: sending {in_words(diffs) if again is None else f'{want.mode.value} {again}'}")
         st.awaiting_confirm = False
+        if power_change(st.last_applied, want) < 0:             # (counted when it is sent: wanted, it was at every cycle until then, #1421)
+            self._lowered_at[did] = [t for t in self._lowered_at.get(did, ()) if st.last_apply - t < 3600] + [st.last_apply]
         st.last_applied = want
         if want.mode is not Mode.AUTO:
             self._set_release(did, st, True)
