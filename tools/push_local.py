@@ -89,7 +89,7 @@ def build(dirty: bool, root: Path = ROOT) -> tuple[Files, str]:
         names = git("ls-files", "-co", "--exclude-standard", "--", HERE, root=root).decode().splitlines()
         files = {n.removeprefix(f"{HERE}/"): (root / n).read_bytes() for n in names if (root / n).is_file()}
     else:
-        with tarfile.open(fileobj=io.BytesIO(git("archive", "HEAD", HERE, root=root))) as tar:
+        with tarfile.open(fileobj=io.BytesIO(git("-c", "core.autocrlf=false", "archive", "HEAD", HERE, root=root))) as tar:
             files = {m.name.removeprefix(f"{HERE}/"): f.read() for m in tar if (f := tar.extractfile(m)) is not None}
     doc = json.loads(files["manifest.json"])
     doc["version"] = f"{doc['version']}-local.g{commit}{time.strftime('.d%H%M%S') if dirty else ''}"
